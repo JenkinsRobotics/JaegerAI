@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
@@ -187,10 +188,135 @@ class UndoReceiptStore:
             return [dict(self._entries[i]) for i in ids if i in self._entries]
 
 
+VALID_UNATTENDED_POLICIES: frozenset[str] = frozenset({"ask", "auto_review", "deny"})
+
+DEFAULT_AUTO_REVIEW_CONFIG: Mapping[str, Any] = {
+    "enabled": False,
+    "min_confidence": 0.72,
+    "tainted_confidence": 0.95,
+    "unattended_policy": "ask",
+    "decider_id": "",
+}
+
+
+def normalize_auto_review_config(
+    raw: Mapping[str, Any] | None,
+    *,
+    base: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Validate and normalize Auto-review ('smart' mode) and unattended approval settings."""
+    cfg = dict(DEFAULT_AUTO_REVIEW_CONFIG)
+    if isinstance(base, Mapping):
+        for k in DEFAULT_AUTO_REVIEW_CONFIG:
+            if k in base:
+                cfg[k] = base[k]
+    if raw is None:
+        return cfg
+    if not isinstance(raw, Mapping):
+        raise ValueError("auto_review must be a JSON object")
+    unknown = set(raw.keys()) - set(DEFAULT_AUTO_REVIEW_CONFIG.keys())
+    if unknown:
+        raise ValueError(f"Unsupported auto_review keys: {', '.join(sorted(unknown))}")
+
+    if "enabled" in raw:
+        if type(raw["enabled"]) is not bool:
+            raise ValueError("auto_review.enabled must be a boolean")
+        cfg["enabled"] = raw["enabled"]
+
+    if "min_confidence" in raw:
+        val = raw["min_confidence"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            raise ValueError("auto_review.min_confidence must be a finite number")
+        fval = float(val)
+        if not (0.50 <= fval <= 0.99):
+            raise ValueError("auto_review.min_confidence must be between 0.50 and 0.99")
+        cfg["min_confidence"] = round(fval, 4)
+
+    if "tainted_confidence" in raw:
+        val = raw["tainted_confidence"]
+        if isinstance(val, bool) or not isinstance(val, (int, float)) or not math.isfinite(float(val)):
+            raise ValueError("auto_review.tainted_confidence must be a finite number")
+        fval = float(val)
+        if not (0.75 <= fval <= 0.99):
+            raise ValueError("auto_review.tainted_confidence must be between 0.75 and 0.99")
+        cfg["tainted_confidence"] = round(fval, 4)
+
+    if float(cfg["tainted_confidence"]) < float(cfg["min_confidence"]):
+        cfg["tainted_confidence"] = float(cfg["min_confidence"])
+
+    if "unattended_policy" in raw:
+        pol = str(raw["unattended_policy"] or "").strip().lower()
+        if pol not in VALID_UNATTENDED_POLICIES:
+            raise ValueError(
+                f"auto_review.unattended_policy must be one of: {', '.join(sorted(VALID_UNATTENDED_POLICIES))}"
+            )
+        cfg["unattended_policy"] = pol
+
+    if "decider_id" in raw:
+        if raw["decider_id"] is not None and not isinstance(raw["decider_id"], str):
+            raise ValueError("auto_review.decider_id must be a string")
+        cfg["decider_id"] = str(raw["decider_id"] or "").strip()[:160]
+
+    return cfg
+
+
+class AutoReviewAuditStore:
+    """Thread-safe bounded ring of recent local JEV Auto-review & unattended policy decisions."""
+
+    def __init__(self, *, max_entries: int = 100) -> None:
+        self._lock = threading.RLock()
+        self._max = max(10, int(max_entries))
+        self._entries: list[dict[str, Any]] = []
+
+    def record(
+        self,
+        *,
+        tool_name: str,
+        arguments_preview: str,
+        approved: bool,
+        reason: str,
+        mode: str,
+        tainted: bool,
+        unattended: bool,
+        session_id: str = "",
+        bot_id: str = "",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        entry = {
+            "review_id": f"arev_{uuid.uuid4().hex[:10]}",
+            "tool_name": str(tool_name)[:120],
+            "arguments_preview": str(arguments_preview)[:280],
+            "approved": bool(approved),
+            "reason": str(reason)[:200],
+            "mode": str(mode)[:60],
+            "tainted": bool(tainted),
+            "unattended": bool(unattended),
+            "session_id": str(session_id)[:120],
+            "bot_id": str(bot_id)[:80],
+            "dry_run": bool(dry_run),
+            "timestamp": time.time(),
+        }
+        if not dry_run:
+            with self._lock:
+                self._entries.append(entry)
+                if len(self._entries) > self._max:
+                    del self._entries[: len(self._entries) - self._max]
+        return dict(entry)
+
+    def list_recent(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), self._max))
+        with self._lock:
+            return [dict(e) for e in reversed(self._entries[-bounded:])]
+
+
 __all__ = [
+    "AutoReviewAuditStore",
+    "DEFAULT_AUTO_REVIEW_CONFIG",
     "LEVEL_RANK",
     "UndoReceiptStore",
+    "VALID_UNATTENDED_POLICIES",
     "evaluate_jev_auto_review",
     "normalize_approval_level",
+    "normalize_auto_review_config",
     "resolve_effective_approval_level",
 ]

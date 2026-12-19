@@ -12,6 +12,7 @@ from jaeger_authority import MacOsSeatbeltSandbox, UnconfinedSandbox
 from jaeger_contracts import AutonomyMode
 from jaeger_loop import AgentMode
 
+from .approval_policy import DEFAULT_AUTO_REVIEW_CONFIG, normalize_auto_review_config
 from .runtime_config_helpers import _env_truthy
 from .tool_dispatcher import invalidate_session_tool_registries
 
@@ -62,6 +63,29 @@ def load_elevated_mode(rt: Any) -> bool:
     return load_autonomy_mode(rt) == AutonomyMode.FULL_ACCESS
 
 
+def load_auto_review_config(rt: Any) -> dict[str, Any]:
+    cfg = dict(DEFAULT_AUTO_REVIEW_CONFIG)
+    cfg_file = rt.state_dir / "execution_mode.json"
+    if cfg_file.is_file():
+        try:
+            data = json.loads(cfg_file.read_text(encoding="utf-8"))
+            if isinstance(data, Mapping) and isinstance(data.get("auto_review"), Mapping):
+                cfg = normalize_auto_review_config(data["auto_review"], base=cfg)
+        except (OSError, ValueError):
+            pass
+    if os.environ.get("JAEGER_AUTO_REVIEW", "").strip():
+        cfg["enabled"] = _env_truthy("JAEGER_AUTO_REVIEW", False)
+    return cfg
+
+
+def get_auto_review_config(rt: Any) -> dict[str, Any]:
+    existing = getattr(rt, "_auto_review_config", None)
+    if not isinstance(existing, Mapping):
+        existing = load_auto_review_config(rt)
+        rt._auto_review_config = dict(existing)
+    return dict(existing)
+
+
 def get_execution_mode(rt: Any) -> dict[str, Any]:
     return {
         "ok": True,
@@ -69,6 +93,7 @@ def get_execution_mode(rt: Any) -> dict[str, Any]:
         "elevated": rt._elevated_mode,
         "sandbox": rt.sandbox.name,
         "profile": "core" if rt.portable_core else "full",
+        "auto_review": get_auto_review_config(rt),
         "modes": [
             {
                 "id": AutonomyMode.ASK_ON_WRITE.value,
@@ -100,8 +125,9 @@ def set_execution_mode(
     mode: str | None = None,
     *,
     elevated: bool | None = None,
+    auto_review: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Set the Gateway execution mode from one explicit owner choice."""
+    """Set the Gateway execution mode and/or Auto-review policy from an explicit owner choice."""
     target: AutonomyMode | None = None
     if mode is not None:
         target = parse_autonomy_mode(mode)
@@ -113,48 +139,75 @@ def set_execution_mode(
             }
     elif elevated is not None:
         target = AutonomyMode.FULL_ACCESS if elevated else AutonomyMode.WORKSPACE_SANDBOX
-    else:
+    elif auto_review is None:
         return get_execution_mode(rt)
 
-    if rt.portable_core and target == AutonomyMode.FULL_ACCESS:
+    if target is not None and rt.portable_core and target == AutonomyMode.FULL_ACCESS:
         return {
             "ok": False,
             "elevated": False,
             "autonomy_mode": rt._autonomy_mode.value,
             "sandbox": rt.sandbox.name,
             "profile": "core",
+            "auto_review": get_auto_review_config(rt),
             "error": "Full access (host process execution) is not enabled in Jaeger Core.",
         }
 
-    rt._autonomy_mode = target
-    rt._elevated_mode = (not rt.portable_core) and (target == AutonomyMode.FULL_ACCESS)
+    next_auto_review = get_auto_review_config(rt)
+    if auto_review is not None:
+        try:
+            next_auto_review = normalize_auto_review_config(auto_review, base=next_auto_review)
+        except ValueError as exc:
+            return {
+                **get_execution_mode(rt),
+                "ok": False,
+                "error": str(exc),
+            }
+
+    mode_changed = target is not None
+    if target is not None:
+        rt._autonomy_mode = target
+        rt._elevated_mode = (not rt.portable_core) and (target == AutonomyMode.FULL_ACCESS)
+    rt._auto_review_config = dict(next_auto_review)
+
     cfg_file = rt.state_dir / "execution_mode.json"
     cfg_file.write_text(
         json.dumps(
             {
                 "autonomy_mode": rt._autonomy_mode.value,
                 "elevated": rt._elevated_mode,
+                "auto_review": rt._auto_review_config,
                 "updated_at": time.time(),
             },
             indent=2,
         ) + "\n",
         encoding="utf-8",
     )
-    if not rt.portable_core:
-        rt.sandbox = (
-            UnconfinedSandbox()
-            if (rt._elevated_mode or sys.platform != "darwin")
-            else MacOsSeatbeltSandbox()
+    if mode_changed:
+        if not rt.portable_core:
+            rt.sandbox = (
+                UnconfinedSandbox()
+                if (rt._elevated_mode or sys.platform != "darwin")
+                else MacOsSeatbeltSandbox()
+            )
+            rt.tools._sandbox = rt.sandbox  # noqa: SLF001
+            rt.tools.register_shell_tool(
+                allow_network=rt._elevated_mode,
+                timeout_s=120.0 if rt._elevated_mode else 45.0,
+            )
+            if rt.pty is not None:
+                rt.pty._sandbox = rt.sandbox  # noqa: SLF001
+        rt.tools._autonomy_mode = rt._autonomy_mode  # noqa: SLF001
+        invalidate_session_tool_registries(rt)
+    if hasattr(rt, "global_bus") and rt.global_bus is not None:
+        rt.global_bus.publish(
+            "approval.policy_changed",
+            {
+                "autonomy_mode": rt._autonomy_mode.value,
+                "elevated": rt._elevated_mode,
+                "auto_review": dict(rt._auto_review_config),
+            },
         )
-        rt.tools._sandbox = rt.sandbox  # noqa: SLF001
-        rt.tools.register_shell_tool(
-            allow_network=rt._elevated_mode,
-            timeout_s=120.0 if rt._elevated_mode else 45.0,
-        )
-        if rt.pty is not None:
-            rt.pty._sandbox = rt.sandbox  # noqa: SLF001
-    rt.tools._autonomy_mode = rt._autonomy_mode  # noqa: SLF001
-    invalidate_session_tool_registries(rt)
     return get_execution_mode(rt)
 
 

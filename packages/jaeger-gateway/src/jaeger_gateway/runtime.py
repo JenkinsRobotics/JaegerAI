@@ -310,8 +310,14 @@ class ModularGatewayRuntime:
     def _load_autonomy_mode(self) -> Any:
         return _exec_mode.load_autonomy_mode(self)
 
-    def _set_execution_mode(self, mode: str | None = None, *, elevated: bool | None = None) -> dict[str, Any]:
-        return _exec_mode.set_execution_mode(self, mode, elevated=elevated)
+    def _set_execution_mode(
+        self,
+        mode: str | None = None,
+        *,
+        elevated: bool | None = None,
+        auto_review: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return _exec_mode.set_execution_mode(self, mode, elevated=elevated, auto_review=auto_review)
 
     def _set_elevated_mode(self, enabled: bool) -> dict[str, Any]:
         return _exec_mode.set_elevated_mode(self, enabled)

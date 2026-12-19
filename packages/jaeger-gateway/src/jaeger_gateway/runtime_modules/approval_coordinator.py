@@ -25,7 +25,9 @@ from ..permissions import (
 )
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from . import _ACTIVE_TURN_CONTEXT
-from .approval_policy import resolve_effective_approval_level
+from .approval_policy import AutoReviewAuditStore, evaluate_jev_auto_review, resolve_effective_approval_level
+from .execution_mode_service import get_auto_review_config
+from .turn_model_router import resolve_jev_scorer
 from .worker_decisions import WorkerDecision
 
 logger = logging.getLogger(__name__)
@@ -205,6 +207,142 @@ def standing_grant_auto_approves(rt: Any, proposal: Any) -> bool:
     return True
 
 
+def _ensure_auto_review_audit(rt: Any) -> AutoReviewAuditStore:
+    store = getattr(rt, "auto_review_audit", None)
+    if not isinstance(store, AutoReviewAuditStore):
+        store = AutoReviewAuditStore()
+        rt.auto_review_audit = store
+    return store
+
+
+def _resolve_auto_review_scorer(rt: Any, decider_id: str = "") -> Any:
+    override = getattr(rt, "_auto_review_scorer", None)
+    if override is not None:
+        return override
+    try:
+        scorer, _ = resolve_jev_scorer(rt, decider_id or "auto", samples=1, use_logprobs=True)
+        return scorer
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def run_auto_review(
+    rt: Any,
+    proposal: Any,
+    *,
+    unattended: bool = False,
+    dry_run: bool = False,
+    owner_prompt: str = "",
+) -> tuple[bool, str, dict[str, Any]]:
+    """Run local JEV Auto-review ('smart' mode) with hard safety-floor invariants.
+
+    Never auto-approves during E-Stop, on catastrophic actions, untrusted actors,
+    explicit owner block rules, bot-disabled tools, external-effect tools, or
+    strict READ_ONLY / ASK_ON_WRITE modes. Fails closed on scorer unavailability/errors.
+    """
+    audit = _ensure_auto_review_audit(rt)
+    tool_name = str(getattr(proposal, "tool_name", "") or "")
+    tier = str(getattr(proposal, "tier", "") or "")
+    args = dict(getattr(proposal, "arguments", {}) or {})
+    ctx = dict(getattr(proposal, "context", {}) or {})
+    actor = str(getattr(proposal, "actor", "owner:local") or "owner:local")
+    session_id = str(getattr(proposal, "session_id", "") or "")
+    bot_id = str(ctx.get("bot_id") or "").strip().lower()
+    tainted = bool(ctx.get("tainted"))
+    preview = str(redact_object(args))[:280]
+
+    bot = rt.bot_roster.get(bot_id) if (bot_id and hasattr(rt, "bot_roster")) else None
+    effective_mode = resolve_effective_approval_level(
+        bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
+        conversation_level=ctx.get("conversation_level") or (rt._autonomy_mode if bot is None else None),
+        chief_level=ctx.get("chief_level"),
+        untrusted=bool(ctx.get("untrusted")),
+    )
+    if rt._autonomy_mode == AutonomyMode.ASK_ON_WRITE:
+        effective_mode = AutonomyMode.ASK_ON_WRITE
+    mode_label = effective_mode.value
+
+    def _finish(approved: bool, reason: str) -> tuple[bool, str, dict[str, Any]]:
+        entry = audit.record(
+            tool_name=tool_name,
+            arguments_preview=preview,
+            approved=approved,
+            reason=reason,
+            mode=mode_label,
+            tainted=tainted,
+            unattended=unattended,
+            session_id=session_id,
+            bot_id=bot_id,
+            dry_run=dry_run,
+        )
+        if not dry_run and hasattr(rt, "global_bus") and rt.global_bus is not None:
+            rt.global_bus.publish("approval.auto_reviewed", entry)
+        return approved, reason, entry
+
+    if rt.governor.snapshot().get("estop_active"):
+        return _finish(False, "blocked_by_estop")
+    if is_catastrophic_action(tool_name, args) or catastrophic_reason(tool_name, args):
+        return _finish(False, "blocked_by_safety_floor")
+    if is_untrusted_actor(actor):
+        return _finish(False, "blocked_untrusted_actor")
+    if rt.permission_rules.match_block(tool_name, args) is not None:
+        return _finish(False, "blocked_by_owner_rule")
+    if bot is not None and tool_name.strip().lower() in set(bot.disabled_tools):
+        return _finish(False, "blocked_bot_disabled_tool")
+    if is_external_effect_tool(tool_name, tier, source=getattr(proposal, "tool_source", "")):
+        return _finish(False, "external_action_requires_owner_approval")
+    if effective_mode in (AutonomyMode.READ_ONLY, AutonomyMode.ASK_ON_WRITE):
+        return _finish(False, "mode_requires_owner_approval")
+
+    cfg = get_auto_review_config(rt)
+    scorer = _resolve_auto_review_scorer(rt, str(cfg.get("decider_id") or ""))
+    prompt_text = owner_prompt or str(ctx.get("owner_prompt") or "")
+    approved, reason = evaluate_jev_auto_review(
+        scorer=scorer,
+        owner_prompt=prompt_text,
+        tool_name=tool_name,
+        arguments=redact_object(args) if isinstance(args, Mapping) else {},
+        tainted=tainted,
+        min_confidence=float(cfg.get("min_confidence", 0.72)),
+        tainted_confidence=float(cfg.get("tainted_confidence", 0.95)),
+    )
+    return _finish(approved, reason)
+
+
+def dry_run_auto_review(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """Evaluate local JEV Auto-review against a hypothetical tool proposal without executing it."""
+    from types import SimpleNamespace
+
+    tool_name = str(payload.get("tool_name") or "").strip()
+    if not tool_name:
+        return {"ok": False, "error": "tool_name is required"}
+    raw_args = payload.get("arguments")
+    if raw_args is None:
+        args: dict[str, Any] = {}
+    elif isinstance(raw_args, Mapping):
+        args = dict(raw_args)
+    else:
+        return {"ok": False, "error": "arguments must be a JSON object"}
+    tainted = bool(payload.get("tainted", False))
+    unattended = bool(payload.get("unattended", False))
+    owner_prompt = str(payload.get("owner_prompt") or "")[:320]
+    tier = str(payload.get("tier") or "write_local")
+    bot_id = str(payload.get("bot_id") or "").strip().lower()
+    proposal = SimpleNamespace(
+        tool_name=tool_name,
+        tier=tier,
+        arguments=args,
+        context={"tainted": tainted, "bot_id": bot_id, "owner_prompt": owner_prompt},
+        actor="owner:local",
+        session_id=str(payload.get("session_id") or ""),
+        tool_source=str(payload.get("tool_source") or ""),
+    )
+    approved, reason, entry = run_auto_review(
+        rt, proposal, unattended=unattended, dry_run=True, owner_prompt=owner_prompt,
+    )
+    return {"ok": True, "approved": approved, "reason": reason, "decision": entry}
+
+
 def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: WorkerDecision | None = None) -> bool:
     """Route delegated decisions to the owner conversation that launched this worker."""
     if worker and worker.has_abort():
@@ -212,6 +350,32 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: Worke
     if standing_grant_auto_approves(rt, proposal):
         return True
     has_ui_listener = has_live_ui(rt)
+    unattended = not has_ui_listener
+    ar_cfg = get_auto_review_config(rt)
+    if ar_cfg.get("enabled") or (unattended and ar_cfg.get("unattended_policy") == "auto_review"):
+        approved, _reason, _entry = run_auto_review(rt, proposal, unattended=unattended, dry_run=False)
+        if approved:
+            return True
+    if unattended and ar_cfg.get("unattended_policy") == "deny":
+        audit = _ensure_auto_review_audit(rt)
+        tool_name = str(getattr(proposal, "tool_name", "") or "")
+        args = dict(getattr(proposal, "arguments", {}) or {})
+        ctx = dict(getattr(proposal, "context", {}) or {})
+        entry = audit.record(
+            tool_name=tool_name,
+            arguments_preview=str(redact_object(args))[:280],
+            approved=False,
+            reason="unattended_policy_deny",
+            mode=rt._autonomy_mode.value,
+            tainted=bool(ctx.get("tainted")),
+            unattended=True,
+            session_id=str(getattr(proposal, "session_id", "") or ""),
+            bot_id=str(ctx.get("bot_id") or ""),
+            dry_run=False,
+        )
+        if hasattr(rt, "global_bus") and rt.global_bus is not None:
+            rt.global_bus.publish("approval.auto_reviewed", entry)
+        return False
     turn_ctx = _ACTIVE_TURN_CONTEXT.get()
     from_worker = False
     if worker:

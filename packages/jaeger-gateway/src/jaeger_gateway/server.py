@@ -210,6 +210,8 @@ def create_gateway_app(
     approval_guard: Callable[[Mapping[str, Any], str], str | None] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
     on_approvals_polled: Callable[[], None] | None = None,
+    auto_review_history: Callable[[int], list[dict[str, Any]]] | None = None,
+    auto_review_tester: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
     permission_rule_creator: Callable[..., dict[str, Any]] | None = None,
@@ -331,6 +333,8 @@ def create_gateway_app(
         browser_grant=browser_grant, browser_stop=browser_stop,
         approval_guard=approval_guard,
         on_approval_resolved=on_approval_resolved, on_approvals_polled=on_approvals_polled,
+        auto_review_history=auto_review_history,
+        auto_review_tester=auto_review_tester,
     )
     active_supervisor = subsystem_supervisor
     if active_supervisor is None and any(s is not None for s in (cognition_loop, board_dispatcher, channel_ingress)):

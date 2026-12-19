@@ -151,6 +151,8 @@ def register_runs_ws_routes(
     approval_guard: Callable[[Mapping[str, Any], str], str | None] | None = None,
     on_approval_resolved: Callable[[str, str, str], None] | None = None,
     on_approvals_polled: Callable[[], None] | None = None,
+    auto_review_history: Callable[[int], list[dict[str, Any]]] | None = None,
+    auto_review_tester: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
 ) -> None:
     """Register `/v1/sessions/{id}/runs*`, `/events`, `/steer`, `/v1/events/*`, `/v1/approvals*`, and `/v1/evidence*`."""
 
@@ -544,7 +546,37 @@ def register_runs_ws_routes(
     app.router.add_get("/v1/sessions/{session_id}/stream", stream_events)
     app.router.add_get("/v1/events/global", stream_global_events)
     app.router.add_get("/v1/events/recent", list_recent_global_events)
+    async def list_approval_history(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Approval history requires owner-local access."}, status=403)
+        try:
+            limit = max(1, min(200, int(request.query.get("limit") or "50")))
+        except ValueError:
+            limit = 50
+        raw_status = (request.query.get("status") or "").strip().lower()
+        status_filter = raw_status if raw_status in ("approved", "denied") else None
+        approvals = store.list_resolved_approvals(status=status_filter, limit=limit)
+        decisions = auto_review_history(limit) if auto_review_history is not None else []
+        return web.json_response({
+            "ok": True,
+            "approvals": approvals,
+            "auto_review_decisions": decisions,
+        })
+
+    async def test_auto_review(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Auto-review test requires owner-local access."}, status=403)
+        if auto_review_tester is None:
+            return web.json_response({"ok": False, "error": "auto-review tester unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        res = await asyncio.to_thread(auto_review_tester, body)
+        return web.json_response(res, status=200 if res.get("ok", True) else 400)
+
     app.router.add_get("/v1/approvals", list_approvals)
+    app.router.add_get("/v1/approvals/history", list_approval_history)
+    app.router.add_post("/v1/approvals/auto-review/test", test_auto_review)
     app.router.add_post("/v1/approvals/{approval_id}/resolve", resolve_approval)
     app.router.add_get("/v1/evidence", list_evidence_route)
     app.router.add_get("/v1/evidence/{evidence_id}", inspect_evidence_route)

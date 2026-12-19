@@ -18,7 +18,7 @@ from jaeger_models import discover_jev_gguf, get_cached_llamacpp_scorer, llamacp
 from ..auth import GatewayAuthPolicy
 from ..extensions import ExtensionRegistry
 from ..server import create_gateway_app
-from .approval_coordinator import approval_problem, note_ui_approval_poll, notify_approval_resolved
+from .approval_coordinator import approval_problem, dry_run_auto_review, note_ui_approval_poll, notify_approval_resolved
 from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
 from .assignment_coordinator import on_goal_status_changed
 from .autodream_coordinator import autodream_http
@@ -287,6 +287,8 @@ def build_runtime_app(
         approval_guard=lambda row, decision: approval_problem(rt, row, decision),
         on_approval_resolved=lambda aid, dec, sid="": notify_approval_resolved(rt, aid, dec, sid),
         on_approvals_polled=lambda: note_ui_approval_poll(rt),
+        auto_review_history=lambda lim: rt.auto_review_audit.list_recent(limit=lim),
+        auto_review_tester=lambda pl: dry_run_auto_review(rt, pl),
         permission_rules_getter=rt.permission_rules.list_rules,
         permission_rule_deleter=rt.permission_rules.remove_rule,
         permission_rule_creator=rt.permission_rules.add_rule,

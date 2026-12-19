@@ -293,8 +293,12 @@ def register_tools_skills_routes(
         if isinstance(body, web.Response):
             return body
         if not valid_execution_choice(body):
-            return web.json_response({"ok": False, "error": "Specify one autonomy_mode or a boolean elevated."}, status=400)
-        res = execution_mode_setter(mode=body.get("autonomy_mode"), elevated=body.get("elevated"))
+            return web.json_response({"ok": False, "error": "Specify one autonomy_mode, a boolean elevated, and/or an auto_review object."}, status=400)
+        res = execution_mode_setter(
+            mode=body.get("autonomy_mode"),
+            elevated=body.get("elevated"),
+            auto_review=body.get("auto_review"),
+        )
         return web.json_response(res, status=200 if res.get("ok", True) else 400)
 
     register_workspace_routes(app, tool_workspace, authorized_tasks)

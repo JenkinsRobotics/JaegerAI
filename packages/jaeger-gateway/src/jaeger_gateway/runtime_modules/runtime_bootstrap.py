@@ -94,7 +94,7 @@ from ..soak import SoakMonitor
 from ..store import GatewayStore
 from ..stream import SessionEventHub
 from ..tool_workspace import ToolWorkspace
-from .approval_policy import GatewayApprovalInspector, UndoReceiptStore
+from .approval_policy import AutoReviewAuditStore, GatewayApprovalInspector, UndoReceiptStore
 from .assignment_coordinator import (
     check_back_and_assignments_tick,
     on_assignment_parent_wake,
@@ -114,7 +114,7 @@ from .droid_embodiment_bridge import (
     autonomous_minecraft_step,
     poll_minecraft_chat_tick,
 )
-from .execution_mode_service import load_autonomy_mode
+from .execution_mode_service import load_auto_review_config, load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
 from .memory_wiki_service import (
     evolve_auto_skill,
@@ -412,6 +412,8 @@ def _init_tools_models_and_coordinator(
     rt._turn_diffs = {}
     rt._session_modes = {}
     rt._autonomy_mode = load_autonomy_mode(rt)
+    rt._auto_review_config = load_auto_review_config(rt)
+    rt.auto_review_audit = AutoReviewAuditStore()
     if portable_core and rt._autonomy_mode == AutonomyMode.FULL_ACCESS:
         rt._autonomy_mode = AutonomyMode.WORKSPACE_SANDBOX
     rt._elevated_mode = (not portable_core) and (rt._autonomy_mode == AutonomyMode.FULL_ACCESS)

@@ -83,10 +83,16 @@ async def strict_json_object(request: web.Request) -> dict[str, Any] | web.Respo
 
 
 def valid_execution_choice(body: Mapping[str, Any]) -> bool:
-    """Require one explicit choice. Strings such as 'false' must never enable host access."""
-    if "elevated" in body:
-        return "autonomy_mode" not in body and type(body["elevated"]) is bool
-    return isinstance(body.get("autonomy_mode"), str) and bool(body["autonomy_mode"].strip())
+    """Require an explicit mode/elevated choice and/or an auto_review policy object."""
+    if "auto_review" in body and not isinstance(body["auto_review"], Mapping):
+        return False
+    has_elevated = "elevated" in body
+    has_mode = "autonomy_mode" in body
+    if has_elevated:
+        return (not has_mode) and type(body["elevated"]) is bool
+    if has_mode:
+        return isinstance(body.get("autonomy_mode"), str) and bool(body["autonomy_mode"].strip())
+    return "auto_review" in body
 
 
 async def optional_json_body(request: web.Request) -> dict[str, Any]:
