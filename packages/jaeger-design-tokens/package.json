@@ -31,7 +31,9 @@
   "scripts": {
     "build": "node scripts/generate.mjs",
     "verify": "node scripts/verify.mjs",
-    "test": "node --test test/tokens.test.mjs",
-    "check": "node scripts/verify.mjs && node --test test/tokens.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "check": "node scripts/verify.mjs && node --test test/*.test.mjs",
+    "audit:nexus": "node scripts/codemod-tokens.mjs --dry-run",
+    "lint:tokens": "node scripts/codemod-tokens.mjs --lint"
   }
 }

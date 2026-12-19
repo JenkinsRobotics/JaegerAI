@@ -23,6 +23,31 @@ node scripts/generate.mjs --check   # fail if any generated file is stale or han
 
 No dependencies; Node >= 18.
 
+## Nexus token migration (`scripts/codemod-tokens.mjs`, mapping in `scripts/token-map.mjs`)
+
+Audits `frontend/nexus/src` (default target) for legacy `--aether-*` references, raw hex/rgb/rgba colour
+literals and third-party fonts, and maps them to `--jg-*` tokens. **Read-only unless `--apply` is given.**
+
+```sh
+npm run audit:nexus                                   # dry-run audit of ../../frontend/nexus/src (never writes)
+node scripts/codemod-tokens.mjs --target <dir> --json  # machine-readable report
+npm run lint:tokens                                   # CI gate: exit 1 if legacy refs, raw colours or font violations remain
+node scripts/codemod-tokens.mjs --lint --max-legacy 40 # ratchet: fail only above a budget while burning down
+node scripts/codemod-tokens.mjs --lint --allowlist allow.txt
+node scripts/codemod-tokens.mjs --target <dir> --apply # rewrite mapped items in place (idempotent)
+```
+
+- Mapped `--aether-*` references become the `--jg-*` token for the same role; unmapped names (scrim, shadows,
+  CAD viewport palette, ...) are listed for manual review. Legacy `--aether-*` definitions are reported, never renamed.
+- Only role-unambiguous colour literals (accent blues, status colours, known Hermes-skin surfaces) are auto-mapped to
+  `var(--jg-*)`. White, black, translucent overlays and other literals are manual review with suggested candidates.
+  Colours in token definition files (`aether-tokens.css`) and in canvas/WebGL scripts are never rewritten.
+- `@font-face`, external font URLs and third-party families (Mona Sans, Oswald, JetBrains Mono, Inter, ...) are flagged
+  as Rev 3 "system fonts only" violations.
+- Allowlist file: one entry per line, `#` comments allowed; `path/to/file.css` skips a file, `--aether-x` or `#fff`
+  skips that name/literal, `file|match` scopes a match to one file. JSON arrays of `{file, match}` also work.
+- Mentions inside comments are counted in the report but never rewritten or linted.
+
 ## Generated outputs (`dist/`, committed, do not edit)
 
 | File | Consumer |
