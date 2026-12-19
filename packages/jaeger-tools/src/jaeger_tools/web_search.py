@@ -10,6 +10,9 @@ Paid/hosted API providers are opt-in and are NEVER selected by `auto`, even when
 key is present in the environment (a leftover `BRAVE_API_KEY`/`TAVILY_API_KEY` must not
 hijack the default route). Select them explicitly with `provider="brave"` or
 `provider="tavily"`.
+When such a provider is named but its key is unset, or the paid
+call fails, the search falls back to the free/local chain instead of raising, and the
+result carries ``fallback_from`` / ``fallback_reason`` so the caller can see it.
 
 All network calls use bounded timeouts, refuse ambient secret leaks, and never retry
 deterministic 401/403/429 responses.
@@ -235,14 +238,20 @@ def web_search(
 
     try:
         # Paid providers are explicit opt-in only (parity C3): auto never reads a key.
-        if pref == "tavily":
-            if not tavily_key:
-                raise ValueError("TAVILY_API_KEY is not configured")
-            return _search_tavily(cleaned, cap, tavily_key, timeout)
-        if pref == "brave":
-            if not brave_key:
-                raise ValueError("BRAVE_API_KEY is not configured")
-            return _search_brave(cleaned, cap, brave_key, timeout)
+        paid_fallback: tuple[str, str] | None = None
+        if pref in ("tavily", "brave"):
+            key_name, key, paid_fn = (
+                ("TAVILY_API_KEY", tavily_key, _search_tavily)
+                if pref == "tavily"
+                else ("BRAVE_API_KEY", brave_key, _search_brave)
+            )
+            if not key:
+                paid_fallback = (pref, f"{key_name} is not configured")
+            else:
+                try:
+                    return paid_fn(cleaned, cap, key, timeout)
+                except Exception as exc:  # noqa: BLE001 - degrade to the free chain
+                    paid_fallback = (pref, f"{pref} request failed ({type(exc).__name__})")
         if pref == "searxng":
             if not searx_url:
                 raise ValueError("SEARXNG_URL is not configured")
@@ -291,7 +300,10 @@ def web_search(
             if unquoted and unquoted != cleaned:
                 broad = _auto_search(unquoted)
                 if len(broad.get("results") or []) > len(res.get("results") or []):
-                    return broad
+                    res = broad
+        if paid_fallback is not None:
+            res = dict(res)
+            res["fallback_from"], res["fallback_reason"] = paid_fallback
         return res
     except urllib.error.HTTPError as exc:
         hint = " Do not retry immediately." if exc.code in (401, 403, 429) else ""

@@ -174,9 +174,64 @@ def test_explicit_brave_selection_is_still_honoured(monkeypatch: pytest.MonkeyPa
     assert headers["x-subscription-token"] == "fixture-not-a-real-key"
 
 
-def test_explicit_brave_without_key_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("provider", "key_name"),
+    [("brave", "BRAVE_API_KEY"), ("tavily", "TAVILY_API_KEY")],
+)
+def test_explicit_paid_provider_without_key_falls_back_to_free(
+    monkeypatch: pytest.MonkeyPatch, provider: str, key_name: str
+) -> None:
+    """Naming a paid provider with no key must not crash: use the free/local chain."""
     _clear_search_env(monkeypatch)
-    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: pytest.fail("no HTTP expected"))
+    _no_ddgs(monkeypatch)
+    seen = _serve(monkeypatch, {"html.duckduckgo.com": DDG_HTML})
 
-    with pytest.raises(ValueError, match="BRAVE_API_KEY is not configured"):
-        ws.web_search("jaeger", provider="brave")
+    res = ws.web_search("jaeger modular ai", limit=2, provider=provider)
+
+    assert res["provider"] == "duckduckgo"
+    assert res["results"][0]["url"] == "https://example.com/docs"
+    assert res["fallback_from"] == provider
+    assert res["fallback_reason"] == f"{key_name} is not configured"
+    assert not any("api.search.brave.com" in u or "api.tavily.com" in u for u in seen)
+
+
+@pytest.mark.parametrize("provider", ["brave", "tavily"])
+def test_explicit_paid_provider_failure_falls_back_to_free(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """A configured paid provider that errors degrades to free search instead of raising."""
+    _clear_search_env(monkeypatch)
+    monkeypatch.setenv("BRAVE_API_KEY" if provider == "brave" else "TAVILY_API_KEY", "fixture-not-a-real-key")
+    _no_ddgs(monkeypatch)
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        if "api.search.brave.com" in req.full_url or "api.tavily.com" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+        return io.BytesIO(DDG_HTML.encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    res = ws.web_search("jaeger modular ai", limit=2, provider=provider)
+
+    assert res["provider"] == "duckduckgo"
+    assert res["results"]
+    assert res["fallback_from"] == provider
+    assert "HTTPError" in res["fallback_reason"]
+    assert "fixture-not-a-real-key" not in json.dumps(res)
+
+
+def test_explicit_paid_provider_without_key_offline_returns_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_search_env(monkeypatch)
+    _no_ddgs(monkeypatch)
+    monkeypatch.setattr(
+        urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: (_ for _ in ()).throw(urllib.error.URLError("offline")),
+    )
+
+    res = ws.web_search("jaeger modular ai", limit=2, provider="brave")
+
+    assert res["results"] == []
+    assert res["fallback_from"] == "brave"
