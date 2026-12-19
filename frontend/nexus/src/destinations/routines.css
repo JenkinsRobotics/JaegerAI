@@ -8,3 +8,11 @@
 .nd-routines .event-form{display:grid;gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid #ffffff17}
 .nd-routines .event-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .nd-routines .event-result ul{margin:6px 0 0;padding-left:18px;font-size:13px}
+
+.nd-routines .timing-box{display:grid;gap:14px}
+.nd-routines .timing-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;align-items:end;margin-top:8px}
+.nd-routines .timing-save{display:flex;align-items:flex-end}
+.nd-routines .timing-details{border:1px solid #ffffff17;border-radius:10px;padding:10px 12px}
+.nd-routines .timing-details summary{cursor:pointer;font-size:13px;color:#f2f2f2cc}
+.nd-routines .hint-chips{display:flex;flex-wrap:wrap;gap:6px}
+.nd-routines .hint-chips button{padding:4px 8px;font-size:12px;border-radius:12px}

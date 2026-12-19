@@ -56,6 +56,31 @@ export type RoutineDeliveryChannel =
   | 'slack'
   | 'webhook'
   | 'email';
+export type RoutineLifecycleStatus =
+  | 'active'
+  | 'paused'
+  | 'outside_window'
+  | 'cooldown'
+  | 'disabled'
+  | 'expired';
+export type RoutineEventSource = {
+  id: string;
+  label: string;
+  category: string;
+  eventTypes: string[];
+  filterHints: string[];
+};
+export type RoutineControlsPatch = {
+  enabled?: boolean;
+  pausedUntil?: number | null;
+  expiresAt?: number | null;
+  maxRuns?: number | null;
+  activeHours?: string;
+  activeDays?: string;
+  cooldownS?: number | null;
+  eventSource?: string;
+  eventFilter?: string;
+};
 export type RoutineDeliveryOptions = {
   deliverTo?: RoutineDeliverTo;
   deliveryChannel?: RoutineDeliveryChannel | string;
@@ -63,6 +88,12 @@ export type RoutineDeliveryOptions = {
   triggerType?: RoutineTriggerType;
   eventSource?: string;
   eventFilter?: string;
+  activeHours?: string;
+  activeDays?: string;
+  cooldownS?: number | null;
+  pausedUntil?: number | null;
+  expiresAt?: number | null;
+  maxRuns?: number | null;
 };
 export type Routine = {
   id: string;
@@ -76,6 +107,14 @@ export type Routine = {
   deliverTo?: RoutineDeliverTo | string;
   deliveryChannel?: RoutineDeliveryChannel | string;
   deliveryRecipient?: string;
+  pausedUntil?: number | null;
+  expiresAt?: number | null;
+  maxRuns?: number | null;
+  runCount?: number;
+  activeHours?: string;
+  activeDays?: string;
+  cooldownS?: number | null;
+  lifecycleStatus?: RoutineLifecycleStatus | string;
 };
 export type RoutineCreatedResult = {
   routine: Routine;
@@ -211,7 +250,15 @@ export interface Gateway {
     terminal(sid:string,cols:number,rows:number):Promise<WebSocket>;
   };
   listRoutines?(): Promise<Routine[]>;
+  /** G4 curated event listener source catalog (GET /v1/routines/event-sources). */
+  listRoutineEventSources?(): Promise<RoutineEventSource[]>;
   enableRoutine?(id: string, enabled: boolean): Promise<void>;
+  /** G4 temporarily pause a routine (POST /v1/routines/{id}/pause). */
+  pauseRoutine?(id: string, options?: { durationS?: number; pausedUntil?: number }): Promise<Routine>;
+  /** G4 resume a paused or expired routine (POST /v1/routines/{id}/resume). */
+  resumeRoutine?(id: string, options?: { clearExpiry?: boolean }): Promise<Routine>;
+  /** G4 update flexible timing windows, expiry, or event listener controls (PATCH /v1/routines/{id}). */
+  updateRoutineControls?(id: string, patch: RoutineControlsPatch): Promise<Routine>;
   createRoutine?(name: string, instruction: string, cron: string, delivery?: RoutineDeliveryOptions): Promise<RoutineCreatedResult>;
   /** H15 rotate a webhook routine's secret token (POST /v1/routines/{id}/webhook/rotate). */
   rotateRoutineWebhookToken?(id: string): Promise<RoutineCreatedResult>;

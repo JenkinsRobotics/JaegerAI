@@ -1,7 +1,7 @@
 // Adapted from Hermes Desktop app/routines (Nous Research, MIT; notice in routines.css).
 import {useEffect, useRef, useState} from 'react';
 import {ChevronRight, Copy, KeyRound, Pause, Pencil, Play, Plus, RefreshCw, Send, X} from 'lucide-react';
-import type {Routine, RoutineCatchUpStatus, RoutineDeliverTo, RoutineDeliveryChannel, RoutineEventActivationResult, RoutineIncident, RoutineRunsReport, RoutineTriggerType} from '../gateway/types';
+import type {Routine, RoutineCatchUpStatus, RoutineControlsPatch, RoutineDeliverTo, RoutineDeliveryChannel, RoutineEventActivationResult, RoutineEventSource, RoutineIncident, RoutineRunsReport, RoutineTriggerType} from '../gateway/types';
 import type {PageProps} from './shared';
 import './routines.css';
 
@@ -18,6 +18,11 @@ type Draft = {
   deliverTo?:RoutineDeliverTo;
   deliveryChannel?:RoutineDeliveryChannel;
   deliveryRecipient?:string;
+  activeHours?:string;
+  activeDays?:string;
+  cooldownS?:number | null;
+  maxRuns?:number | null;
+  expiresAt?:number | null;
 };
 type Template = {name:string; instruction:string; cron:string; category:string};
 type Info = Partial<Draft> & {id:string; agent?:string; schedule?:string; delivery?:string;
@@ -58,13 +63,46 @@ type Extra = {destinations?:{
   action(id:string,action:string,input:Record<string,unknown>):Promise<Record<string,unknown>>;
 }};
 const labels = {failed:'Failed', delivery:'Not delivered', overdue:'Overdue', running:'Running', finished:'Finished'};
+const LIFECYCLE_LABELS: Record<string, string> = {
+  active: 'Active',
+  paused: 'Paused',
+  outside_window: 'Outside window',
+  cooldown: 'Cooldown',
+  disabled: 'Disabled',
+  expired: 'Expired',
+};
 const groups = ['Needs attention','Scheduled','Paused','Finished'];
 const description = 'Let an agent do something on its own at the times you choose, and send you the results.';
 const unavailable = 'Unavailable';
 function group(row:Routine, info?:Info) {
-  if (info?.status === 'finished') return 3;
+  if (info?.status === 'finished' || row.lifecycleStatus === 'expired') return 3;
   if (info?.status && info.status !== 'running') return 0;
-  return row.enabled ? 1 : 2;
+  if (row.lifecycleStatus === 'paused' || row.lifecycleStatus === 'disabled' || !row.enabled) return 2;
+  return 1;
+}
+function lifecycleLabel(row: Routine, info?: Info): string {
+  if (info?.status) return labels[info.status];
+  if (row.lifecycleStatus && LIFECYCLE_LABELS[row.lifecycleStatus]) return LIFECYCLE_LABELS[row.lifecycleStatus];
+  return row.enabled ? 'On' : 'Paused';
+}
+function toLocalDateTimeInput(ts: number | null | undefined): string {
+  if (!ts || !Number.isFinite(ts)) return '';
+  const d = new Date(ts * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-') + 'T' + [pad(d.getHours()), pad(d.getMinutes())].join(':');
+}
+function fromLocalDateTimeInput(value: string): number | null {
+  const clean = value.trim();
+  if (!clean) return null;
+  const ms = Date.parse(clean);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+function formatTimingWindow(row: Routine): string | undefined {
+  const parts: string[] = [];
+  if (row.activeHours) parts.push(row.activeHours);
+  if (row.activeDays) parts.push(row.activeDays);
+  if (typeof row.cooldownS === 'number' && row.cooldownS > 0) parts.push(String(row.cooldownS) + 's cooldown');
+  return parts.length ? parts.join(' · ') : undefined;
 }
 function matches(query:string, text:string) {
   return query.toLowerCase().trim().split(/\s+/).every(word=>text.toLowerCase().includes(word));
@@ -77,6 +115,7 @@ export default function Page({gateway,go,back}:PageProps) {
   const [templates,setTemplates] = useState<Template[]>([]);
   const [incidents,setIncidents] = useState<RoutineIncident[]>([]);
   const [catchUp,setCatchUp] = useState<RoutineCatchUpStatus|null>(null);
+  const [eventSources,setEventSources] = useState<RoutineEventSource[]>([]);
   const [id,select] = useState('');
   const [query,search] = useState('');
   const [sheet,open] = useState<'new'|'edit'|null>(null);
@@ -110,13 +149,15 @@ export default function Page({gateway,go,back}:PageProps) {
         if(Array.isArray(data?.templates)) setTemplates(data.templates.filter(t=>t && [t.name,t.instruction,t.cron,t.category].every(v=>typeof v==='string')));
       } catch { /* Base list and enable controls work without extended metadata. */ }
       try {
-        const [incList, cu] = await Promise.all([
+        const [incList, cu, srcList] = await Promise.all([
           gateway.listRoutineIncidents?.('open', 50).catch(()=>[] as RoutineIncident[]),
           gateway.getRoutineCatchUp?.().catch(()=>null),
+          gateway.listRoutineEventSources?.().catch(()=>[] as RoutineEventSource[]),
         ]);
         if(!active) return;
         if(Array.isArray(incList)) setIncidents(incList);
         setCatchUp(cu ?? null);
+        if(Array.isArray(srcList)) setEventSources(srcList);
       } catch { /* H10 incident/catch-up panels are optional. */ }
     }
     void load(); return ()=>{active=false};
@@ -150,7 +191,7 @@ export default function Page({gateway,go,back}:PageProps) {
     <div className="stage" key={row?.id??'list'}>
       {row && <nav><button onClick={()=>select('')}>Routines</button> / <span>{row.name}</span></nav>}
       <header><div><div className="title"><h1>{row?.name??'Routines'}</h1>
-        {row && <span className="chip">{info?.status?labels[info.status]:row.enabled?'On':'Paused'}</span>}</div>
+        {row && <span className={row.lifecycleStatus==='expired'?'chip bad':(row.lifecycleStatus==='paused'||row.lifecycleStatus==='outside_window'||row.lifecycleStatus==='cooldown')?'chip warn':'chip'}>{lifecycleLabel(row,info)}</span>}</div>
         {!row && !!rows?.length && <p>{description}</p>}</div>
         <div className="actions">{row ? <>
           <button className="primary" disabled={busy||!allow(run)} title={allow(run)?'Control this run':'Run control unavailable'} onClick={()=>void act(run)}>{run==='stop'?'Stop':row.enabled?'Run now':'Run routine'}</button>
@@ -172,7 +213,7 @@ export default function Page({gateway,go,back}:PageProps) {
           </div>
         </section>
       )}
-      {row ? <Detail gateway={gateway} info={info} row={row} go={go} retry={allow('run')&&!busy?()=>void act('run'):undefined}
+      {row ? <Detail gateway={gateway} info={info} row={row} go={go} busy={busy} onChanged={refresh} retry={allow('run')&&!busy?()=>void act('run'):undefined}
         onRotateToken={row.triggerType==='webhook' && gateway.rotateRoutineWebhookToken && !busy ? ()=>void change(async()=>{
           const res = await gateway.rotateRoutineWebhookToken!(row.id);
           if (res.webhookToken) setRevealedToken({routineId: res.routine.id, routineName: res.routine.name, token: res.webhookToken});
@@ -225,6 +266,7 @@ export default function Page({gateway,go,back}:PageProps) {
             open={eventOpen}
             onToggle={()=>setEventOpen(v=>!v)}
             activate={gateway.activateEventRoutines}
+            eventSources={eventSources}
             onActivated={refresh}
           />
         )}
@@ -235,9 +277,11 @@ export default function Page({gateway,go,back}:PageProps) {
           return items?.length ? <section key={name}><h2>{name}<small>{items.length}</small></h2><div className="card">
             {items.map(x=>{
               const meta=infos.get(x.id);
+              const badge = meta?.status ? labels[meta.status] : (x.lifecycleStatus && x.lifecycleStatus !== 'active' && x.lifecycleStatus !== 'disabled' ? LIFECYCLE_LABELS[x.lifecycleStatus] : '');
+              const timing = formatTimingWindow(x);
               return <button key={x.id} className="row" onClick={()=>select(x.id)}>
-                <span className="copy"><span>{x.name}</span><small>{formatTrigger(x,meta)}</small></span>
-                {meta?.status && index!==3 && <span className="chip">{labels[meta.status]}</span>}
+                <span className="copy"><span>{x.name}</span><small>{formatTrigger(x,meta)}{timing ? ' · ' + timing : ''}</small></span>
+                {badge && index!==3 && <span className={x.lifecycleStatus==='expired'?'chip bad':(x.lifecycleStatus==='paused'||x.lifecycleStatus==='outside_window'||x.lifecycleStatus==='cooldown')?'chip warn':'chip'}>{badge}</span>}
                 {meta?.agent && <code>{meta.agent}</code>}<ChevronRight size={16}/>
               </button>
             })}
@@ -246,7 +290,7 @@ export default function Page({gateway,go,back}:PageProps) {
        </div>}
     </div>
     {sheet && <Sheet initial={sheet==='edit' && row?{name:row.name,instruction:info!.instruction!,cron:info!.cron!}:undefined}
-      templates={templates} busy={busy} error={error} close={()=>{open(null);setError('')}}
+      templates={templates} eventSources={eventSources} busy={busy} error={error} close={()=>{open(null);setError('')}}
       save={draft=>sheet==='edit'
         ? void act('edit',{name:draft.name,instruction:draft.instruction,cron:draft.cron})
         : void change(async()=>{
@@ -257,6 +301,11 @@ export default function Page({gateway,go,back}:PageProps) {
               deliverTo:draft.deliverTo,
               deliveryChannel:draft.deliveryChannel,
               deliveryRecipient:draft.deliveryRecipient,
+              activeHours:draft.activeHours,
+              activeDays:draft.activeDays,
+              cooldownS:draft.cooldownS,
+              maxRuns:draft.maxRuns,
+              expiresAt:draft.expiresAt,
             });
             if (res?.webhookToken) {
               setRevealedToken({routineId: res.routine.id, routineName: res.routine.name, token: res.webhookToken});
@@ -270,9 +319,24 @@ function formatWhen(ts: number | null): string {
   try { return new Date(ts * 1000).toLocaleString(); } catch { return '—'; }
 }
 
-function Detail({gateway,row,info,go,retry,onRotateToken}:{gateway:PageProps['gateway'];row:Routine;info?:Info;go:PageProps['go'];retry?:()=>void;onRotateToken?:()=>void}) {
+function Detail({gateway,row,info,go,busy,onChanged,retry,onRotateToken}:{gateway:PageProps['gateway'];row:Routine;info?:Info;go:PageProps['go'];busy:boolean;onChanged:()=>void;retry?:()=>void;onRotateToken?:()=>void}) {
   const [expanded,expand]=useState(false);
   const [h10,setH10]=useState<RoutineRunsReport|null>(null);
+  const [activeHours,setActiveHours]=useState(row.activeHours||'');
+  const [activeDays,setActiveDays]=useState(row.activeDays||'');
+  const [cooldownText,setCooldownText]=useState(typeof row.cooldownS==='number'?String(row.cooldownS):'');
+  const [maxRunsText,setMaxRunsText]=useState(typeof row.maxRuns==='number'?String(row.maxRuns):'');
+  const [expiresText,setExpiresText]=useState(toLocalDateTimeInput(row.expiresAt));
+  const [savingControls,setSavingControls]=useState(false);
+  const [controlsErr,setControlsErr]=useState('');
+  useEffect(()=>{
+    setActiveHours(row.activeHours||'');
+    setActiveDays(row.activeDays||'');
+    setCooldownText(typeof row.cooldownS==='number'?String(row.cooldownS):'');
+    setMaxRunsText(typeof row.maxRuns==='number'?String(row.maxRuns):'');
+    setExpiresText(toLocalDateTimeInput(row.expiresAt));
+    setControlsErr('');
+  },[row.id,row.activeHours,row.activeDays,row.cooldownS,row.maxRuns,row.expiresAt]);
   useEffect(()=>{
     let active=true;
     setH10(null);
@@ -282,12 +346,50 @@ function Detail({gateway,row,info,go,retry,onRotateToken}:{gateway:PageProps['ga
   },[gateway,row.id,info?.runs]);
   const text=info?.instruction||unavailable;
   const long=text.length>640||text.split('\n').length>8;
-  const facts=[
+  const timingSummary = formatTimingWindow(row);
+  const runsSummary = typeof row.maxRuns === 'number'
+    ? String(row.runCount ?? 0) + ' / ' + String(row.maxRuns)
+    : (typeof row.runCount === 'number' && row.runCount > 0 ? String(row.runCount) : undefined);
+  const facts:[string, string | undefined][]=[
     [row.triggerType==='webhook'||row.triggerType==='event'?'Trigger':'Frequency', formatTrigger(row,info)],
     ['Last ran',info?.last],
-    ['Next run',row.triggerType==='webhook'||row.triggerType==='event'?(row.enabled?'Waiting for trigger':'Paused'):(row.enabled?info?.next:'Paused')],
+    ['Next run',row.lifecycleStatus==='expired'?'Expired':row.lifecycleStatus==='paused'&&row.pausedUntil?('Paused until ' + formatWhen(row.pausedUntil)):(row.triggerType==='webhook'||row.triggerType==='event'?(row.enabled?'Waiting for trigger':'Paused'):(row.enabled?info?.next:'Paused'))],
     ['Send results to',formatDelivery(row,info)],
+    ...(timingSummary ? [['Timing window', timingSummary] as [string, string]] : []),
+    ...(row.expiresAt ? [['Expires at', formatWhen(row.expiresAt)] as [string, string]] : []),
+    ...(runsSummary ? [['Runs', runsSummary] as [string, string]] : []),
   ];
+  const hasG4Controls = !!(gateway.pauseRoutine || gateway.resumeRoutine || gateway.updateRoutineControls);
+  async function runControl(work: () => Promise<unknown>) {
+    if (savingControls || busy) return;
+    setSavingControls(true); setControlsErr('');
+    try { await work(); onChanged(); }
+    catch (e) { setControlsErr(e instanceof Error ? e.message : 'Could not update routine controls.'); }
+    finally { setSavingControls(false); }
+  }
+  async function saveTimingControls() {
+    if (!gateway.updateRoutineControls) return;
+    const cooldownVal = cooldownText.trim();
+    const cooldownS = cooldownVal === '' ? null : Number(cooldownVal);
+    if (cooldownS !== null && (!Number.isFinite(cooldownS) || cooldownS < 0)) {
+      setControlsErr('Cooldown must be a non-negative number of seconds.');
+      return;
+    }
+    const maxRunsVal = maxRunsText.trim();
+    const maxRuns = maxRunsVal === '' ? null : Number(maxRunsVal);
+    if (maxRuns !== null && (!Number.isInteger(maxRuns) || maxRuns < 1)) {
+      setControlsErr('Max runs must be a positive integer.');
+      return;
+    }
+    const patch: RoutineControlsPatch = {
+      activeHours: activeHours.trim(),
+      activeDays: activeDays.trim(),
+      cooldownS,
+      maxRuns,
+      expiresAt: fromLocalDateTimeInput(expiresText),
+    };
+    await runControl(() => gateway.updateRoutineControls!(row.id, patch));
+  }
   const healthClass = h10 ? (h10.health.state==='ok'?'chip':h10.health.state==='degraded'?'chip warn':'chip bad') : 'chip';
   return <div className="sections">
     {group(row,info)===0 && <div role="alert">{labels[info!.status!]} {retry && <button onClick={retry}>Retry</button>}</div>}
@@ -295,6 +397,40 @@ function Detail({gateway,row,info,go,retry,onRotateToken}:{gateway:PageProps['ga
       {long && <button aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Collapse':'Expand'}</button>}</div>
       <dl>{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||unavailable}</dd></div>)}</dl>
     </section>
+    {hasG4Controls && (
+      <section className="card timing-box" aria-label="Timing window and lifecycle controls">
+        <div className="event-bar-head">
+          <div>
+            <h2>Timing window &amp; pause/expiry</h2>
+            <small>Restrict active hours/days, enforce cooldowns, pause temporarily, or set automatic expiry.</small>
+          </div>
+          <div className="actions">
+            {gateway.pauseRoutine && row.lifecycleStatus !== 'expired' && <>
+              <button type="button" disabled={savingControls||busy} onClick={()=>void runControl(()=>gateway.pauseRoutine!(row.id,{durationS:3600}))}>Pause 1h</button>
+              <button type="button" disabled={savingControls||busy} onClick={()=>void runControl(()=>gateway.pauseRoutine!(row.id,{durationS:86400}))}>Pause 24h</button>
+            </>}
+            {gateway.resumeRoutine && (row.lifecycleStatus==='paused' || row.lifecycleStatus==='disabled' || row.lifecycleStatus==='expired' || !row.enabled) && (
+              <button type="button" className="primary" disabled={savingControls||busy} onClick={()=>void runControl(()=>gateway.resumeRoutine!(row.id,{clearExpiry:row.lifecycleStatus==='expired'}))}>
+                {row.lifecycleStatus==='expired' ? 'Resume & clear expiry' : 'Resume'}
+              </button>
+            )}
+          </div>
+        </div>
+        {gateway.updateRoutineControls && (
+          <div className="timing-grid">
+            <label>Active hours<input placeholder="09:00-17:00" value={activeHours} onChange={e=>setActiveHours(e.target.value)}/></label>
+            <label>Active days<input placeholder="mon-fri or weekdays" value={activeDays} onChange={e=>setActiveDays(e.target.value)}/></label>
+            <label>Cooldown (s)<input type="number" min={0} placeholder="300" value={cooldownText} onChange={e=>setCooldownText(e.target.value)}/></label>
+            <label>Max runs<input type="number" min={1} placeholder="Unlimited" value={maxRunsText} onChange={e=>setMaxRunsText(e.target.value)}/></label>
+            <label>Expires at<input type="datetime-local" value={expiresText} onChange={e=>setExpiresText(e.target.value)}/></label>
+            <div className="timing-save">
+              <button type="button" className="primary" disabled={savingControls||busy} onClick={()=>void saveTimingControls()}>Save timing</button>
+            </div>
+          </div>
+        )}
+        {controlsErr && <p role="alert">{controlsErr}</p>}
+      </section>
+    )}
     {row.triggerType==='webhook' && (
       <section className="card webhook-box" aria-label="Webhook ingress">
         <div>
@@ -321,10 +457,11 @@ function Detail({gateway,row,info,go,retry,onRotateToken}:{gateway:PageProps['ga
   </div>;
 }
 
-function EventActivator({open,onToggle,activate,onActivated}:{
+function EventActivator({open,onToggle,activate,eventSources,onActivated}:{
   open:boolean;
   onToggle:()=>void;
   activate:NonNullable<PageProps['gateway']['activateEventRoutines']>;
+  eventSources:RoutineEventSource[];
   onActivated:()=>void;
 }) {
   const [eventSource,setEventSource]=useState('');
@@ -375,8 +512,18 @@ function EventActivator({open,onToggle,activate,onActivated}:{
     </div>
     {open && <div className="event-form">
       <div className="event-fields">
-        <label>Event source<input placeholder="github, stripe, linear" value={eventSource} onChange={e=>setEventSource(e.target.value)}/></label>
-        <label>Event type (optional)<input placeholder="pull_request.opened" value={eventType} onChange={e=>setEventType(e.target.value)}/></label>
+        <label>Event source
+          <input list="routine-event-source-options" placeholder="gmail, slack, github, linear" value={eventSource} onChange={e=>setEventSource(e.target.value)}/>
+          <datalist id="routine-event-source-options">
+            {eventSources.map(s=><option key={s.id} value={s.id}>{s.label}</option>)}
+          </datalist>
+        </label>
+        <label>Event type (optional)
+          <input list="routine-event-type-options" placeholder="message.received, pr.opened" value={eventType} onChange={e=>setEventType(e.target.value)}/>
+          <datalist id="routine-event-type-options">
+            {(eventSources.find(s=>s.id===eventSource.trim().toLowerCase())?.eventTypes || []).map(t=><option key={t} value={t}/>)}
+          </datalist>
+        </label>
       </div>
       <label>JSON payload (optional)<textarea rows={3} value={payloadText} onChange={e=>setPayloadText(e.target.value)}/></label>
       {err && <p role="alert">{err}</p>}
@@ -398,12 +545,12 @@ function EventActivator({open,onToggle,activate,onActivated}:{
   </section>;
 }
 
-function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templates:Template[];busy:boolean;error:string;close:()=>void;save:(draft:Draft)=>void}) {
+function Sheet({initial,templates,eventSources,busy,error,close,save}:{initial?:Draft;templates:Template[];eventSources:RoutineEventSource[];busy:boolean;error:string;close:()=>void;save:(draft:Draft)=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [draft,set]=useState(initial);
   const [query,search]=useState('');
   const [triggerType,setTriggerType]=useState<RoutineTriggerType>(initial?.triggerType||'cron');
-  const [eventSource,setEventSource]=useState(initial?.eventSource||'');
+  const [eventSource,setEventSource]=useState(initial?.eventSource||'gmail');
   const [eventFilter,setEventFilter]=useState(initial?.eventFilter||'');
   const [frequency,choose]=useState(initial?'Custom':'Daily');
   const [time,at]=useState('09:00');
@@ -411,6 +558,12 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
   const [deliverTo,setDeliverTo]=useState<RoutineDeliverTo>(initial?.deliverTo||'bot_dm');
   const [deliveryChannel,setDeliveryChannel]=useState<RoutineDeliveryChannel>(initial?.deliveryChannel||'slack');
   const [deliveryRecipient,setDeliveryRecipient]=useState(initial?.deliveryRecipient||'');
+  const [activeHours,setActiveHours]=useState(initial?.activeHours||'');
+  const [activeDays,setActiveDays]=useState(initial?.activeDays||'');
+  const [cooldownText,setCooldownText]=useState(typeof initial?.cooldownS==='number'?String(initial.cooldownS):'');
+  const [maxRunsText,setMaxRunsText]=useState(typeof initial?.maxRuns==='number'?String(initial.maxRuns):'');
+  const [expiresText,setExpiresText]=useState(toLocalDateTimeInput(initial?.expiresAt));
+  const selectedSource = eventSources.find(s=>s.id===eventSource.trim().toLowerCase());
   useEffect(()=>{const el=dialog.current!;el.showModal();return ()=>el.close()},[]);
   const [hour,minute]=time.split(':').map(Number);
   const cron=frequency==='Custom'?draft?.cron.trim():`${minute} ${frequency==='Hourly'?'*':hour} ${frequency==='Monthly'?day:'*'} * ${frequency==='Weekly'?day:frequency==='Weekdays'?'1-5':'*'}`;
@@ -438,6 +591,11 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
         ...(triggerType==='event' ? {eventSource:eventSource.trim(), eventFilter:eventFilter.trim()} : {}),
         deliverTo,
         ...(deliverTo==='channel' ? {deliveryChannel, deliveryRecipient:deliveryRecipient.trim()} : {}),
+        ...(activeHours.trim() ? {activeHours: activeHours.trim()} : {}),
+        ...(activeDays.trim() ? {activeDays: activeDays.trim()} : {}),
+        ...(cooldownText.trim() && Number.isFinite(Number(cooldownText)) ? {cooldownS: Number(cooldownText)} : {}),
+        ...(maxRunsText.trim() && Number.isInteger(Number(maxRunsText)) && Number(maxRunsText) > 0 ? {maxRuns: Number(maxRunsText)} : {}),
+        ...(fromLocalDateTimeInput(expiresText) !== null ? {expiresAt: fromLocalDateTimeInput(expiresText)} : {}),
       } : {}),
     })}}>
       <h2>{initial?'Edit routine':'New routine'}<button type="button" aria-label="Close" disabled={busy} onClick={close}><X size={16}/></button></h2>
@@ -466,9 +624,38 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
           <p>Generates a one-time webhook secret on creation. Calls to <code>/v1/routines/&lt;id&gt;/webhook</code> accept Bearer, X-Routine-Token, or HMAC-SHA256 signatures.</p>
         )}
         {!initial && triggerType==='event' && <>
-          <label>Event source<input required placeholder="github, stripe, or *" value={eventSource} onChange={e=>setEventSource(e.target.value)}/></label>
-          <label>Event filter (optional)<input placeholder="action=opened, repo.private=false" value={eventFilter} onChange={e=>setEventFilter(e.target.value)}/></label>
+          {eventSources.length > 0 && (
+            <label>Listener catalog
+              <select value={selectedSource ? selectedSource.id : '__custom'} onChange={e=>{
+                if (e.target.value !== '__custom') setEventSource(e.target.value);
+              }}>
+                {eventSources.map(s=><option key={s.id} value={s.id}>{s.label} ({s.id})</option>)}
+                <option value="__custom">Custom source / wildcard (*)</option>
+              </select>
+            </label>
+          )}
+          <label>Event source<input required placeholder="gmail, slack, github, linear, or *" value={eventSource} onChange={e=>setEventSource(e.target.value)}/></label>
+          <label>Event filter (optional)<input placeholder={selectedSource?.filterHints.join(', ') || 'event_type=pr.opened, repo=...'} value={eventFilter} onChange={e=>setEventFilter(e.target.value)}/></label>
+          {selectedSource && selectedSource.filterHints.length > 0 && (
+            <div className="hint-chips">
+              {selectedSource.filterHints.map(hint=>(
+                <button key={hint} type="button" onClick={()=>setEventFilter(prev=>prev.trim() ? prev.trim() + ', ' + hint : hint)}>+ {hint}</button>
+              ))}
+            </div>
+          )}
         </>}
+        {!initial && (
+          <details className="timing-details">
+            <summary>Timing window &amp; expiry (optional)</summary>
+            <div className="timing-grid">
+              <label>Active hours<input placeholder="09:00-17:00" value={activeHours} onChange={e=>setActiveHours(e.target.value)}/></label>
+              <label>Active days<input placeholder="mon-fri or weekdays" value={activeDays} onChange={e=>setActiveDays(e.target.value)}/></label>
+              <label>Cooldown (s)<input type="number" min={0} placeholder="300" value={cooldownText} onChange={e=>setCooldownText(e.target.value)}/></label>
+              <label>Max runs<input type="number" min={1} placeholder="Unlimited" value={maxRunsText} onChange={e=>setMaxRunsText(e.target.value)}/></label>
+              <label>Expires at<input type="datetime-local" value={expiresText} onChange={e=>setExpiresText(e.target.value)}/></label>
+            </div>
+          </details>
+        )}
         {!initial && <>
           <label>Send results to<select value={deliverTo} onChange={e=>setDeliverTo(e.target.value as RoutineDeliverTo)}>
             <option value="bot_dm">Bot direct messages</option>

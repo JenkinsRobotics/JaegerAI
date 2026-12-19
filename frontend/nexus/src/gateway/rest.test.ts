@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
 import { RestClient, toChatSearchHit, toEstopStatus, toChannelDraft, toChannelPairingRequest, toChannelApprovedSender, toMcpServer, toMcpCatalogPreset, toPermissionRule, toPermissionRuleSuggestion, toSubagentRun, toTaskBoardAttachment, toTaskBoardComment, toTaskBoardEvent, toTaskBoardItem, toTaskBoardNotification, toTaskBoardReview, toTaskMessageLink, toLivePage, toLivePageRevision,
-  toRoutineCatchUpStatus, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
+  toRoutineCatchUpStatus, toRoutineEventSource, toRoutineHealth, toRoutineIncident, toRoutineRunEntry, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
 
@@ -2225,4 +2225,151 @@ test('H53 plugin runtime REST client covers catalog, install, toggle, reload, se
   await assert.rejects(client.updatePluginSettings('audit-trail', { secret_token: 'x' }), /Invalid plugin settings values/);
   await assert.rejects(client.testPluginHook('../bad'), /Invalid plugin hook name/);
   assert.equal(calls.length, countBefore);
+});
+
+test('G4 routine event sources, flexible timing windows, and pause/expiry controls', async () => {
+  let state: Record<string, unknown> = {
+    routine_id: 'rt_g4',
+    name: 'Gmail urgent watcher',
+    enabled: true,
+    trigger_type: 'event',
+    event_source: 'gmail',
+    event_filter: 'label=URGENT',
+    deliver_to: 'bot_dm',
+    active_hours: '09:00-17:00',
+    active_days: 'mon-fri',
+    cooldown_s: 300,
+    max_runs: 10,
+    run_count: 2,
+    paused_until: null,
+    expires_at: 1900000000,
+    lifecycle_status: 'active',
+  };
+  const fake = await startFakeHttp((req, res, body) => {
+    const url = req.url || '';
+    if (req.method === 'GET' && url === '/v1/routines/event-sources') {
+      return json(res, 200, {
+        ok: true,
+        count: 2,
+        sources: [
+          {
+            id: 'gmail',
+            label: 'Gmail',
+            category: 'grokbot_listener',
+            event_types: ['message.received', 'label.added'],
+            filter_hints: ['from=...', 'label=...'],
+          },
+          {
+            id: 'linear',
+            label: 'Linear',
+            category: 'grokbot_listener',
+            event_types: ['issue.state_changed'],
+            filter_hints: ['team=...'],
+          },
+        ],
+      });
+    }
+    if (req.method === 'GET' && url === '/v1/routines') {
+      return json(res, 200, { ok: true, routines: [state] });
+    }
+    if (req.method === 'POST' && url === '/v1/routines') {
+      state = {
+        ...state,
+        routine_id: 'rt_created',
+        name: body.name,
+        enabled: false,
+        trigger_type: body.trigger_type,
+        event_source: body.event_source || '',
+        event_filter: body.event_filter || '',
+        active_hours: body.active_hours || '',
+        active_days: body.active_days || '',
+        cooldown_s: body.cooldown_s ?? null,
+        max_runs: body.max_runs ?? null,
+        expires_at: body.expires_at ?? null,
+        lifecycle_status: 'disabled',
+      };
+      return json(res, 201, { ok: true, routine: state });
+    }
+    if (req.method === 'POST' && url === '/v1/routines/rt_g4/pause') {
+      state = { ...state, paused_until: 1850000000, lifecycle_status: 'paused' };
+      return json(res, 200, { ok: true, routine: state });
+    }
+    if (req.method === 'POST' && url === '/v1/routines/rt_g4/resume') {
+      state = {
+        ...state,
+        enabled: true,
+        paused_until: null,
+        expires_at: body.clear_expiry ? null : state.expires_at,
+        lifecycle_status: 'active',
+      };
+      return json(res, 200, { ok: true, routine: state });
+    }
+    if (req.method === 'PATCH' && url === '/v1/routines/rt_g4') {
+      state = {
+        ...state,
+        ...(body.active_hours !== undefined ? { active_hours: body.active_hours } : {}),
+        ...(body.active_days !== undefined ? { active_days: body.active_days } : {}),
+        ...(body.cooldown_s !== undefined ? { cooldown_s: body.cooldown_s } : {}),
+        ...(body.max_runs !== undefined ? { max_runs: body.max_runs } : {}),
+      };
+      return json(res, 200, { ok: true, routine: state });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const sources = await rest.listRoutineEventSources();
+    assert.equal(sources.length, 2);
+    assert.equal(sources[0].id, 'gmail');
+    assert.deepEqual(sources[0].eventTypes, ['message.received', 'label.added']);
+    assert.deepEqual(sources[0].filterHints, ['from=...', 'label=...']);
+    assert.equal(toRoutineEventSource(null), null);
+
+    const listed = await rest.listRoutines();
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].activeHours, '09:00-17:00');
+    assert.equal(listed[0].activeDays, 'mon-fri');
+    assert.equal(listed[0].cooldownS, 300);
+    assert.equal(listed[0].maxRuns, 10);
+    assert.equal(listed[0].runCount, 2);
+    assert.equal(listed[0].lifecycleStatus, 'active');
+
+    const paused = await rest.pauseRoutine('rt_g4', { durationS: 3600 });
+    assert.equal(paused.lifecycleStatus, 'paused');
+    assert.equal(paused.pausedUntil, 1850000000);
+    const pauseReq = fake.requests.find(r => r.url === '/v1/routines/rt_g4/pause');
+    assert.deepEqual(pauseReq?.body, { duration_s: 3600 });
+
+    const resumed = await rest.resumeRoutine('rt_g4', { clearExpiry: true });
+    assert.equal(resumed.lifecycleStatus, 'active');
+    assert.equal(resumed.pausedUntil, null);
+    assert.equal(resumed.expiresAt, null);
+
+    const updated = await rest.updateRoutineControls('rt_g4', {
+      activeHours: '08:00-20:00',
+      activeDays: 'weekdays',
+      cooldownS: 600,
+      maxRuns: 25,
+    });
+    assert.equal(updated.activeHours, '08:00-20:00');
+    assert.equal(updated.activeDays, 'weekdays');
+    assert.equal(updated.cooldownS, 600);
+    assert.equal(updated.maxRuns, 25);
+    await assert.rejects(rest.updateRoutineControls('rt_g4', {}), /control field/);
+
+    const created = await rest.createRoutine('Linear triage', 'Summarize new issues', '', {
+      triggerType: 'event',
+      eventSource: 'linear',
+      eventFilter: 'team=ENG',
+      activeHours: '09:00-18:00',
+      activeDays: 'mon-fri',
+      cooldownS: 120,
+      maxRuns: 5,
+    });
+    assert.equal(created.routine.id, 'rt_created');
+    assert.equal(created.routine.activeHours, '09:00-18:00');
+    assert.equal(created.routine.maxRuns, 5);
+  } finally {
+    await fake.close();
+  }
 });

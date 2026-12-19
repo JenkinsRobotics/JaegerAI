@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -282,6 +282,21 @@ export class RestClient {
     if (deliveryChannel) item.deliveryChannel = deliveryChannel;
     const deliveryRecipient = text(r.delivery_recipient);
     if (deliveryRecipient) item.deliveryRecipient = deliveryRecipient;
+    if (typeof r.paused_until === 'number' && Number.isFinite(r.paused_until)) item.pausedUntil = r.paused_until;
+    else if (r.paused_until === null) item.pausedUntil = null;
+    if (typeof r.expires_at === 'number' && Number.isFinite(r.expires_at)) item.expiresAt = r.expires_at;
+    else if (r.expires_at === null) item.expiresAt = null;
+    if (typeof r.max_runs === 'number' && Number.isFinite(r.max_runs)) item.maxRuns = r.max_runs;
+    else if (r.max_runs === null) item.maxRuns = null;
+    if (typeof r.run_count === 'number' && Number.isFinite(r.run_count)) item.runCount = r.run_count;
+    const activeHours = text(r.active_hours);
+    if (activeHours) item.activeHours = activeHours;
+    const activeDays = text(r.active_days);
+    if (activeDays) item.activeDays = activeDays;
+    if (typeof r.cooldown_s === 'number' && Number.isFinite(r.cooldown_s)) item.cooldownS = r.cooldown_s;
+    else if (r.cooldown_s === null) item.cooldownS = null;
+    const lifecycleStatus = text(r.lifecycle_status);
+    if (lifecycleStatus) item.lifecycleStatus = lifecycleStatus;
     return item;
   }
 
@@ -295,9 +310,52 @@ export class RestClient {
     });
   }
 
+  async listRoutineEventSources(): Promise<RoutineEventSource[]> {
+    const data = await this.call<Json>('GET', '/v1/routines/event-sources');
+    if (!Array.isArray(data.sources)) return [];
+    return data.sources.map(toRoutineEventSource).filter((s): s is RoutineEventSource => s !== null);
+  }
+
   async enableRoutine(id: string, enabled: boolean) {
     const {routine} = await this.call<Json>('PATCH', `/v1/routines/${encodeURIComponent(id)}`, {enabled});
     if (!isRecord(routine) || routine.enabled !== enabled) throw new Error('Change not confirmed');
+  }
+
+  async pauseRoutine(id: string, options?: { durationS?: number; pausedUntil?: number }): Promise<Routine> {
+    const body: Json = {};
+    if (typeof options?.durationS === 'number' && Number.isFinite(options.durationS)) body.duration_s = options.durationS;
+    if (typeof options?.pausedUntil === 'number' && Number.isFinite(options.pausedUntil)) body.paused_until = options.pausedUntil;
+    const {routine} = await this.call<Json>('POST', `/v1/routines/${encodeURIComponent(id)}/pause`, body);
+    const parsed = isRecord(routine) ? this.parseRoutine(routine) : null;
+    if (!parsed) throw new Error('Pause not confirmed');
+    return parsed;
+  }
+
+  async resumeRoutine(id: string, options?: { clearExpiry?: boolean }): Promise<Routine> {
+    const body: Json = {};
+    if (options?.clearExpiry === true) body.clear_expiry = true;
+    const {routine} = await this.call<Json>('POST', `/v1/routines/${encodeURIComponent(id)}/resume`, body);
+    const parsed = isRecord(routine) ? this.parseRoutine(routine) : null;
+    if (!parsed) throw new Error('Resume not confirmed');
+    return parsed;
+  }
+
+  async updateRoutineControls(id: string, patch: RoutineControlsPatch): Promise<Routine> {
+    const body: Json = {};
+    if (typeof patch.enabled === 'boolean') body.enabled = patch.enabled;
+    if (patch.pausedUntil !== undefined) body.paused_until = patch.pausedUntil;
+    if (patch.expiresAt !== undefined) body.expires_at = patch.expiresAt;
+    if (patch.maxRuns !== undefined) body.max_runs = patch.maxRuns;
+    if (patch.activeHours !== undefined) body.active_hours = patch.activeHours.trim();
+    if (patch.activeDays !== undefined) body.active_days = patch.activeDays.trim();
+    if (patch.cooldownS !== undefined) body.cooldown_s = patch.cooldownS;
+    if (patch.eventSource !== undefined) body.event_source = patch.eventSource.trim();
+    if (patch.eventFilter !== undefined) body.event_filter = patch.eventFilter.trim();
+    if (Object.keys(body).length === 0) throw new Error('At least one routine control field is required');
+    const {routine} = await this.call<Json>('PATCH', `/v1/routines/${encodeURIComponent(id)}`, body);
+    const parsed = isRecord(routine) ? this.parseRoutine(routine) : null;
+    if (!parsed) throw new Error('Routine update not confirmed');
+    return parsed;
   }
 
   async createRoutine(
@@ -332,6 +390,12 @@ export class RestClient {
       body.delivery_channel = ch;
       body.delivery_recipient = rcpt;
     }
+    if (delivery?.activeHours?.trim()) body.active_hours = delivery.activeHours.trim();
+    if (delivery?.activeDays?.trim()) body.active_days = delivery.activeDays.trim();
+    if (typeof delivery?.cooldownS === 'number' && Number.isFinite(delivery.cooldownS)) body.cooldown_s = delivery.cooldownS;
+    if (typeof delivery?.pausedUntil === 'number' && Number.isFinite(delivery.pausedUntil)) body.paused_until = delivery.pausedUntil;
+    if (typeof delivery?.expiresAt === 'number' && Number.isFinite(delivery.expiresAt)) body.expires_at = delivery.expiresAt;
+    if (typeof delivery?.maxRuns === 'number' && Number.isFinite(delivery.maxRuns)) body.max_runs = delivery.maxRuns;
     const {routine} = await this.call<Json>('POST', '/v1/routines', body);
     if (!isRecord(routine)) throw new Error('Creation not confirmed');
     const parsed = this.parseRoutine(routine);
@@ -2597,5 +2661,18 @@ function toCatalogPluginEntry(raw: unknown): CatalogPluginEntry | null {
     installed: raw.installed === true,
     enabled: raw.enabled === true,
     featured: raw.featured === true,
+  };
+}
+
+export function toRoutineEventSource(raw: unknown): RoutineEventSource | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id);
+  if (!id) return null;
+  return {
+    id,
+    label: text(raw.label) || id,
+    category: text(raw.category) || 'generic',
+    eventTypes: Array.isArray(raw.event_types) ? raw.event_types.filter((v): v is string => typeof v === 'string' && v.length > 0) : [],
+    filterHints: Array.isArray(raw.filter_hints) ? raw.filter_hints.filter((v): v is string => typeof v === 'string' && v.length > 0) : [],
   };
 }
