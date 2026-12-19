@@ -19,7 +19,7 @@ from jaeger_contracts import ModelPort, ModelProfile
 
 from .catalog import ModelCatalog
 from .decide import DecisionRouter, RouteDecision
-from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify_provider_error
+from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify_provider_error, extract_error_rest_info
 from .http_transport import check_cancelled
 from .invocation import complete_model
 from .providers import PartialModelStreamError, invoke_model_attempt
@@ -239,9 +239,9 @@ class StickyFallbackModel:
                                         error=str(exc)[:240], error_category=category)
                 )
                 if self.rests is not None:
-                    reason = classify_provider_error(str(exc))
+                    reason, reset_at = extract_error_rest_info(exc)
                     if reason != FallbackReason.NO_FALLBACK:
-                        self.rests.mark_resting(pkey, reason)
+                        self.rests.mark_resting(pkey, reason, reset_at=reset_at)
                 if category == "fatal" or isinstance(exc, PartialModelStreamError):
                     raise
                 msg = str(exc).lower()
@@ -558,9 +558,9 @@ class JevRoutedModel:
                 check_cancelled(kwargs.get("cancel_event"))
                 last_exc = exc
                 if self.rests is not None:
-                    reason = classify_provider_error(str(exc))
+                    reason, reset_at = extract_error_rest_info(exc)
                     if reason != FallbackReason.NO_FALLBACK:
-                        self.rests.mark_resting(pkey, reason)
+                        self.rests.mark_resting(pkey, reason, reset_at=reset_at)
                 self.last_attempts.append(
                     ModelRequestAttempt(
                         model_name=model.name,

@@ -38,6 +38,7 @@ from .fallback_chain import (
     SharedProviderRestRegistry,
     build_carryover_prompt,
     classify_provider_error,
+    extract_error_rest_info,
     is_network_reachable,
 )
 from .hybrid_routing import VALID_ROUTING_MODES, HybridRoutingConfig, HybridRoutingStore
@@ -219,6 +220,7 @@ __all__ = [
     "check_upstream_jev_release",
     "choose",
     "classify_provider_error",
+    "extract_error_rest_info",
     "clear_llamacpp_scorer_cache",
     "decide",
     "discover_jev_gguf",
