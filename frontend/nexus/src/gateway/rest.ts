@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineDeliveryOptions, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -263,21 +263,35 @@ export class RestClient {
     return lineage;
   }
 
+  private parseRoutine(r: Json): Routine | null {
+    const id = text(r.routine_id);
+    if (!id || typeof r.enabled !== 'boolean') return null;
+    const item: Routine = {id, name: text(r.name) || id, enabled: r.enabled};
+    const triggerType = text(r.trigger_type);
+    if (triggerType) item.triggerType = triggerType;
+    const cronExpr = text(r.cron_expr);
+    if (cronExpr) item.cronExpr = cronExpr;
+    const eventSource = text(r.event_source);
+    if (eventSource) item.eventSource = eventSource;
+    const eventFilter = text(r.event_filter);
+    if (eventFilter) item.eventFilter = eventFilter;
+    if (text(r.webhook_token)) item.hasWebhookToken = true;
+    const deliverTo = text(r.deliver_to);
+    if (deliverTo) item.deliverTo = deliverTo;
+    const deliveryChannel = text(r.delivery_channel);
+    if (deliveryChannel) item.deliveryChannel = deliveryChannel;
+    const deliveryRecipient = text(r.delivery_recipient);
+    if (deliveryRecipient) item.deliveryRecipient = deliveryRecipient;
+    return item;
+  }
+
   /** Live machine and gateway load from `GET /v1/system/monitor` (null values when the gateway does not report them). */
   async listRoutines(): Promise<Routine[]> {
     const data = await this.call<Json>('GET', '/v1/routines');
     if (!Array.isArray(data.routines)) throw new Error('Routines unavailable');
     return data.routines.filter(isRecord).flatMap(r => {
-      const id = text(r.routine_id);
-      if (!id || typeof r.enabled !== 'boolean') return [];
-      const item: Routine = {id, name: text(r.name) || id, enabled: r.enabled};
-      const deliverTo = text(r.deliver_to);
-      if (deliverTo) item.deliverTo = deliverTo;
-      const deliveryChannel = text(r.delivery_channel);
-      if (deliveryChannel) item.deliveryChannel = deliveryChannel;
-      const deliveryRecipient = text(r.delivery_recipient);
-      if (deliveryRecipient) item.deliveryRecipient = deliveryRecipient;
-      return [item];
+      const item = this.parseRoutine(r);
+      return item ? [item] : [];
     });
   }
 
@@ -291,12 +305,24 @@ export class RestClient {
     instruction: string,
     cron: string,
     delivery?: RoutineDeliveryOptions,
-  ) {
+  ): Promise<RoutineCreatedResult> {
+    const triggerType = (delivery?.triggerType || 'cron').trim().toLowerCase();
     const deliverTo = (delivery?.deliverTo || 'bot_dm').trim().toLowerCase();
     const body: Json = {
-      name, instruction, bot_id: 'chief', trigger_type: 'cron', cron_expr: cron,
+      name, instruction, bot_id: 'chief', trigger_type: triggerType,
       timezone: 'local', deliver_to: deliverTo, enabled: false,
     };
+    if (triggerType === 'cron') {
+      body.cron_expr = cron;
+    } else if (triggerType === 'event') {
+      const eventSource = (delivery?.eventSource || '').trim();
+      if (!eventSource) {
+        throw new Error('Event source is required for event-triggered routines');
+      }
+      body.event_source = eventSource;
+      const eventFilter = (delivery?.eventFilter || '').trim();
+      if (eventFilter) body.event_filter = eventFilter;
+    }
     if (deliverTo === 'channel') {
       const ch = (delivery?.deliveryChannel || '').trim().toLowerCase();
       const rcpt = (delivery?.deliveryRecipient || '').trim();
@@ -307,7 +333,70 @@ export class RestClient {
       body.delivery_recipient = rcpt;
     }
     const {routine} = await this.call<Json>('POST', '/v1/routines', body);
-    if (!isRecord(routine) || !routine.routine_id) throw new Error('Creation not confirmed');
+    if (!isRecord(routine)) throw new Error('Creation not confirmed');
+    const parsed = this.parseRoutine(routine);
+    if (!parsed) throw new Error('Creation not confirmed');
+    const rawToken = text(routine.webhook_token);
+    const webhookToken = rawToken && rawToken !== '***' ? rawToken : undefined;
+    return webhookToken ? {routine: parsed, webhookToken} : {routine: parsed};
+  }
+
+  async rotateRoutineWebhookToken(id: string): Promise<RoutineCreatedResult> {
+    const {routine} = await this.call<Json>('POST', `/v1/routines/${encodeURIComponent(id)}/webhook/rotate`, {});
+    if (!isRecord(routine)) throw new Error('Webhook token rotation not confirmed');
+    const parsed = this.parseRoutine(routine);
+    const rawToken = text(routine.webhook_token);
+    if (!parsed || !rawToken || rawToken === '***') {
+      throw new Error('Webhook token rotation did not return a new token');
+    }
+    return {routine: parsed, webhookToken: rawToken};
+  }
+
+  async activateEventRoutines(input: RoutineEventActivationInput): Promise<RoutineEventActivationResult> {
+    const eventSource = (input.eventSource || '').trim();
+    if (!eventSource) throw new Error('Event source is required');
+    const body: Json = {
+      event_source: eventSource,
+      dry_run: Boolean(input.dryRun),
+    };
+    const eventType = (input.eventType || '').trim();
+    if (eventType) body.event_type = eventType;
+    if (input.payload && isRecord(input.payload)) body.payload = input.payload;
+    const data = await this.call<Json>('POST', '/v1/events/activate', body);
+    const matched: RoutineEventMatch[] = Array.isArray(data.matched)
+      ? data.matched.filter(isRecord).flatMap(m => {
+          const routineId = text(m.routine_id);
+          if (!routineId) return [];
+          return [{
+            routineId,
+            botId: text(m.bot_id) || 'chief',
+            name: text(m.name) || routineId,
+            eventSource: text(m.event_source),
+            eventFilter: text(m.event_filter),
+          }];
+        })
+      : [];
+    const errors = Array.isArray(data.errors)
+      ? data.errors.filter(isRecord).flatMap(e => {
+          const routineId = text(e.routine_id);
+          const errMsg = text(e.error);
+          if (!routineId && !errMsg) return [];
+          return [{
+            routineId,
+            name: text(e.name) || routineId,
+            error: errMsg || 'dispatch_failed',
+          }];
+        })
+      : [];
+    return {
+      eventSource: text(data.event_source) || eventSource,
+      eventType: text(data.event_type) || eventType,
+      dryRun: Boolean(data.dry_run),
+      matchedCount: typeof data.matched_count === 'number' ? data.matched_count : matched.length,
+      triggeredCount: typeof data.triggered_count === 'number' ? data.triggered_count : 0,
+      matched,
+      errors,
+    };
   }
 
   async getRoutineRuns(jobId: string, limit = 50): Promise<RoutineRunsReport> {

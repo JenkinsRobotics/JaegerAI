@@ -21,7 +21,7 @@ export function Routines({gateway, onOpen}: {gateway: Gateway; onOpen?: () => vo
     void load();
     return () => {active = false;};
   },[gateway,revision]);
-  async function change(action: () => Promise<void>) {
+  async function change(action: () => Promise<unknown>) {
     setError(''); setPending(true);
     try { await action(); setAdding(false); reload(x => x+1); }
     catch { setError('Could not confirm that change.'); setPending(false); }

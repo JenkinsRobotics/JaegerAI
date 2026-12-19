@@ -1,7 +1,7 @@
 // Adapted from Hermes Desktop app/routines (Nous Research, MIT; notice in routines.css).
 import {useEffect, useRef, useState} from 'react';
-import {ChevronRight, Pause, Pencil, Play, Plus, RefreshCw, X} from 'lucide-react';
-import type {Routine, RoutineCatchUpStatus, RoutineDeliverTo, RoutineDeliveryChannel, RoutineIncident, RoutineRunsReport} from '../gateway/types';
+import {ChevronRight, Copy, KeyRound, Pause, Pencil, Play, Plus, RefreshCw, Send, X} from 'lucide-react';
+import type {Routine, RoutineCatchUpStatus, RoutineDeliverTo, RoutineDeliveryChannel, RoutineEventActivationResult, RoutineIncident, RoutineRunsReport, RoutineTriggerType} from '../gateway/types';
 import type {PageProps} from './shared';
 import './routines.css';
 
@@ -12,6 +12,9 @@ type Draft = {
   name:string;
   instruction:string;
   cron:string;
+  triggerType?:RoutineTriggerType;
+  eventSource?:string;
+  eventFilter?:string;
   deliverTo?:RoutineDeliverTo;
   deliveryChannel?:RoutineDeliveryChannel;
   deliveryRecipient?:string;
@@ -41,6 +44,14 @@ function formatDelivery(row: Routine, info?: Info): string | undefined {
   if (row.deliverTo === 'bot_dm') return 'Bot direct messages';
   if (row.deliverTo === 'silent') return 'Silent';
   return undefined;
+}
+function formatTrigger(row: Routine, info?: Info): string {
+  if (row.triggerType === 'webhook') return 'Inbound webhook';
+  if (row.triggerType === 'event') {
+    const src = row.eventSource || '*';
+    return row.eventFilter ? `Event: ${src} (${row.eventFilter})` : `Event: ${src}`;
+  }
+  return info?.schedule || info?.cron || row.cronExpr || 'Schedule unavailable';
 }
 type Extra = {destinations?:{
   read(id:string):Promise<Record<string,unknown>>;
@@ -72,6 +83,9 @@ export default function Page({gateway,go,back}:PageProps) {
   const [busy,setBusy] = useState(true);
   const [error,setError] = useState('');
   const [revision,reload] = useState(0);
+  const [revealedToken,setRevealedToken] = useState<{routineId:string;routineName:string;token:string}|null>(null);
+  const [copiedToken,setCopiedToken] = useState(false);
+  const [eventOpen,setEventOpen] = useState(false);
   const refresh = () => {setBusy(true); setError(''); reload(x=>x+1)};
   useEffect(()=>{
     let active=true;
@@ -107,11 +121,14 @@ export default function Page({gateway,go,back}:PageProps) {
     }
     void load(); return ()=>{active=false};
   },[gateway,api,revision]);
-  async function change(work:()=>Promise<void>) {
+  async function change(work:()=>Promise<unknown>) {
     if(busy) return;
     setBusy(true); setError('');
     try { await work(); open(null); refresh(); }
     catch {setBusy(false); setError('Change not confirmed. Refresh before trying again.');}
+  }
+  function copyToken(token: string) {
+    try { void navigator.clipboard?.writeText(token); setCopiedToken(true); setTimeout(()=>setCopiedToken(false), 1800); } catch {}
   }
   const row=rows?.find(x=>x.id===id);
   const info=infos.get(id);
@@ -142,7 +159,24 @@ export default function Page({gateway,go,back}:PageProps) {
         </> : !!rows?.length && create}{rows && retry}</div>
       </header>
       {!sheet && error && <div role="alert">{error} <button disabled={busy} onClick={refresh}>Retry</button></div>}
-      {row ? <Detail gateway={gateway} info={info} row={row} go={go} retry={allow('run')&&!busy?()=>void act('run'):undefined}/> :
+      {revealedToken && (
+        <section className="card token-banner" role="status" aria-label="One-time webhook token">
+          <div>
+            <strong>Webhook token for {revealedToken.routineName} (shown once)</strong>
+            <small>Endpoint: <code>POST /v1/routines/{revealedToken.routineId}/webhook</code> · Send via <code>Authorization: Bearer</code>, <code>X-Routine-Token</code>, or HMAC-SHA256 <code>X-Jaeger-Signature-256</code>.</small>
+            <code className="secret-value">{revealedToken.token}</code>
+          </div>
+          <div className="actions">
+            <button type="button" onClick={()=>copyToken(revealedToken.token)}><Copy size={14}/>{copiedToken?'Copied':'Copy token'}</button>
+            <button type="button" aria-label="Dismiss token" onClick={()=>setRevealedToken(null)}><X size={14}/>Dismiss</button>
+          </div>
+        </section>
+      )}
+      {row ? <Detail gateway={gateway} info={info} row={row} go={go} retry={allow('run')&&!busy?()=>void act('run'):undefined}
+        onRotateToken={row.triggerType==='webhook' && gateway.rotateRoutineWebhookToken && !busy ? ()=>void change(async()=>{
+          const res = await gateway.rotateRoutineWebhookToken!(row.id);
+          if (res.webhookToken) setRevealedToken({routineId: res.routine.id, routineName: res.routine.name, token: res.webhookToken});
+        }) : undefined}/> :
        !rows ? busy && <div className="card skeleton" role="status" aria-label="Loading routines">{[0,1,2,3].map(i=><i key={i}/>)}</div> :
        !rows.length ? <div className="empty"><h2>No routines yet</h2><p>{description}</p>{create}</div> :
        <div className="sections">
@@ -186,6 +220,14 @@ export default function Page({gateway,go,back}:PageProps) {
             </div>
           </section>
         )}
+        {gateway.activateEventRoutines && (
+          <EventActivator
+            open={eventOpen}
+            onToggle={()=>setEventOpen(v=>!v)}
+            activate={gateway.activateEventRoutines}
+            onActivated={refresh}
+          />
+        )}
         {searching && <input type="search" aria-label="Search routines" placeholder="Search routines" value={query} onChange={e=>search(e.target.value)}/>}
         {!visible?.length && <p>No routines match your search.</p>}
         {groups.map((name,index)=>{
@@ -194,7 +236,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {items.map(x=>{
               const meta=infos.get(x.id);
               return <button key={x.id} className="row" onClick={()=>select(x.id)}>
-                <span className="copy"><span>{x.name}</span><small>{meta?.schedule||meta?.cron||'Schedule unavailable'}</small></span>
+                <span className="copy"><span>{x.name}</span><small>{formatTrigger(x,meta)}</small></span>
                 {meta?.status && index!==3 && <span className="chip">{labels[meta.status]}</span>}
                 {meta?.agent && <code>{meta.agent}</code>}<ChevronRight size={16}/>
               </button>
@@ -207,11 +249,19 @@ export default function Page({gateway,go,back}:PageProps) {
       templates={templates} busy={busy} error={error} close={()=>{open(null);setError('')}}
       save={draft=>sheet==='edit'
         ? void act('edit',{name:draft.name,instruction:draft.instruction,cron:draft.cron})
-        : void change(()=>gateway.createRoutine!(draft.name,draft.instruction,draft.cron,{
-            deliverTo:draft.deliverTo,
-            deliveryChannel:draft.deliveryChannel,
-            deliveryRecipient:draft.deliveryRecipient,
-          }))}/>}
+        : void change(async()=>{
+            const res = await gateway.createRoutine!(draft.name,draft.instruction,draft.cron,{
+              triggerType:draft.triggerType,
+              eventSource:draft.eventSource,
+              eventFilter:draft.eventFilter,
+              deliverTo:draft.deliverTo,
+              deliveryChannel:draft.deliveryChannel,
+              deliveryRecipient:draft.deliveryRecipient,
+            });
+            if (res?.webhookToken) {
+              setRevealedToken({routineId: res.routine.id, routineName: res.routine.name, token: res.webhookToken});
+            }
+          })}/>}
   </div>;
 }
 
@@ -220,7 +270,7 @@ function formatWhen(ts: number | null): string {
   try { return new Date(ts * 1000).toLocaleString(); } catch { return '—'; }
 }
 
-function Detail({gateway,row,info,go,retry}:{gateway:PageProps['gateway'];row:Routine;info?:Info;go:PageProps['go'];retry?:()=>void}) {
+function Detail({gateway,row,info,go,retry,onRotateToken}:{gateway:PageProps['gateway'];row:Routine;info?:Info;go:PageProps['go'];retry?:()=>void;onRotateToken?:()=>void}) {
   const [expanded,expand]=useState(false);
   const [h10,setH10]=useState<RoutineRunsReport|null>(null);
   useEffect(()=>{
@@ -232,7 +282,12 @@ function Detail({gateway,row,info,go,retry}:{gateway:PageProps['gateway'];row:Ro
   },[gateway,row.id,info?.runs]);
   const text=info?.instruction||unavailable;
   const long=text.length>640||text.split('\n').length>8;
-  const facts=[['Frequency',info?.schedule||info?.cron],['Last ran',info?.last],['Next run',row.enabled?info?.next:'Paused'],['Send results to',formatDelivery(row,info)]];
+  const facts=[
+    [row.triggerType==='webhook'||row.triggerType==='event'?'Trigger':'Frequency', formatTrigger(row,info)],
+    ['Last ran',info?.last],
+    ['Next run',row.triggerType==='webhook'||row.triggerType==='event'?(row.enabled?'Waiting for trigger':'Paused'):(row.enabled?info?.next:'Paused')],
+    ['Send results to',formatDelivery(row,info)],
+  ];
   const healthClass = h10 ? (h10.health.state==='ok'?'chip':h10.health.state==='degraded'?'chip warn':'chip bad') : 'chip';
   return <div className="sections">
     {group(row,info)===0 && <div role="alert">{labels[info!.status!]} {retry && <button onClick={retry}>Retry</button>}</div>}
@@ -240,6 +295,18 @@ function Detail({gateway,row,info,go,retry}:{gateway:PageProps['gateway'];row:Ro
       {long && <button aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'Collapse':'Expand'}</button>}</div>
       <dl>{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||unavailable}</dd></div>)}</dl>
     </section>
+    {row.triggerType==='webhook' && (
+      <section className="card webhook-box" aria-label="Webhook ingress">
+        <div>
+          <h2>Webhook ingress</h2>
+          <p><code>POST /v1/routines/{row.id}/webhook</code></p>
+          <small>Accepts <code>Authorization: Bearer &lt;token&gt;</code>, <code>X-Routine-Token</code>, or HMAC-SHA256 <code>X-Jaeger-Signature-256</code> / <code>X-Hub-Signature-256</code>.</small>
+        </div>
+        {onRotateToken && (
+          <button type="button" onClick={onRotateToken}><KeyRound size={15}/>Rotate token</button>
+        )}
+      </section>
+    )}
     <section><h2>Run history{h10 && <small><span className={healthClass}>{h10.health.state}</span></small>}</h2><div className="card history">
       {Array.isArray(info?.runs) ? (!info.runs.length ? <p>No runs yet.</p> :
        <table><thead><tr><th>When</th><th>Duration</th><th>Outcome</th></tr></thead><tbody>
@@ -254,10 +321,90 @@ function Detail({gateway,row,info,go,retry}:{gateway:PageProps['gateway'];row:Ro
   </div>;
 }
 
+function EventActivator({open,onToggle,activate,onActivated}:{
+  open:boolean;
+  onToggle:()=>void;
+  activate:NonNullable<PageProps['gateway']['activateEventRoutines']>;
+  onActivated:()=>void;
+}) {
+  const [eventSource,setEventSource]=useState('');
+  const [eventType,setEventType]=useState('');
+  const [payloadText,setPayloadText]=useState('{}');
+  const [running,setRunning]=useState(false);
+  const [err,setErr]=useState('');
+  const [result,setResult]=useState<RoutineEventActivationResult|null>(null);
+
+  async function submit(dryRun: boolean) {
+    if (running) return;
+    const src = eventSource.trim();
+    if (!src) { setErr('Event source is required.'); return; }
+    let payload: Record<string,unknown> = {};
+    const raw = payloadText.trim();
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          setErr('Payload must be a JSON object.');
+          return;
+        }
+        payload = parsed as Record<string,unknown>;
+      } catch {
+        setErr('Payload must be valid JSON.');
+        return;
+      }
+    }
+    setRunning(true); setErr('');
+    try {
+      const res = await activate({eventSource: src, eventType: eventType.trim(), payload, dryRun});
+      setResult(res);
+      if (!dryRun && res.triggeredCount > 0) onActivated();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Event activation failed.');
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  return <section className="card event-bar" aria-label="Inbound event activation">
+    <div className="event-bar-head">
+      <div>
+        <strong>Inbound event activation</strong>
+        <small>Preview or dispatch an event payload to enabled event-triggered routines.</small>
+      </div>
+      <button type="button" onClick={onToggle}>{open ? 'Hide' : 'Test event'}</button>
+    </div>
+    {open && <div className="event-form">
+      <div className="event-fields">
+        <label>Event source<input placeholder="github, stripe, linear" value={eventSource} onChange={e=>setEventSource(e.target.value)}/></label>
+        <label>Event type (optional)<input placeholder="pull_request.opened" value={eventType} onChange={e=>setEventType(e.target.value)}/></label>
+      </div>
+      <label>JSON payload (optional)<textarea rows={3} value={payloadText} onChange={e=>setPayloadText(e.target.value)}/></label>
+      {err && <p role="alert">{err}</p>}
+      <div className="actions">
+        <button type="button" disabled={running || !eventSource.trim()} onClick={()=>void submit(true)}>Dry run</button>
+        <button type="button" className="primary" disabled={running || !eventSource.trim()} onClick={()=>void submit(false)}><Send size={14}/>Activate event</button>
+      </div>
+      {result && <div className="event-result" role="status">
+        <small>
+          {result.dryRun ? 'Dry run' : 'Activated'} for <code>{result.eventSource}</code>{result.eventType ? <> (<code>{result.eventType}</code>)</> : null}:{' '}
+          {result.matchedCount} matched{result.dryRun ? '' : `, ${result.triggeredCount} triggered`}.
+        </small>
+        {result.matched.length > 0 && <ul>
+          {result.matched.map(m=><li key={m.routineId}><strong>{m.name}</strong> <small>{m.eventSource}{m.eventFilter ? ` · ${m.eventFilter}` : ''}</small></li>)}
+        </ul>}
+        {result.errors.length > 0 && <p role="alert">{result.errors.map(e=>`${e.name}: ${e.error}`).join(' · ')}</p>}
+      </div>}
+    </div>}
+  </section>;
+}
+
 function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templates:Template[];busy:boolean;error:string;close:()=>void;save:(draft:Draft)=>void}) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [draft,set]=useState(initial);
   const [query,search]=useState('');
+  const [triggerType,setTriggerType]=useState<RoutineTriggerType>(initial?.triggerType||'cron');
+  const [eventSource,setEventSource]=useState(initial?.eventSource||'');
+  const [eventFilter,setEventFilter]=useState(initial?.eventFilter||'');
   const [frequency,choose]=useState(initial?'Custom':'Daily');
   const [time,at]=useState('09:00');
   const [day,on]=useState('1');
@@ -269,6 +416,8 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
   const cron=frequency==='Custom'?draft?.cron.trim():`${minute} ${frequency==='Hourly'?'*':hour} ${frequency==='Monthly'?day:'*'} * ${frequency==='Weekly'?day:frequency==='Weekdays'?'1-5':'*'}`;
   const choices=templates.filter(t=>matches(query,t.name+' '+t.category));
   const channelSpec=DELIVERY_CHANNELS.find(c=>c.value===deliveryChannel)||DELIVERY_CHANNELS[0];
+  const needsCron=(initial || triggerType==='cron') && !cron;
+  const needsEventSource=!initial && triggerType==='event' && !eventSource.trim();
   const needsRecipient=!initial && deliverTo==='channel' && !deliveryRecipient.trim();
   const deliveryHint = deliverTo==='channel'
     ? (deliveryChannel==='local_log'
@@ -280,11 +429,13 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
         ? 'Created paused. Runs stay silent (no message delivered).'
         : 'Created paused. Results go to the bot’s direct messages.';
   return <dialog ref={dialog} aria-label={initial?'Edit routine':'New routine'} onCancel={e=>{e.preventDefault();if(!busy)close()}} onClick={e=>{if(e.target===dialog.current&&!busy)close()}}>
-    <form onSubmit={e=>{e.preventDefault();if(draft && cron && !busy && !needsRecipient)save({
+    <form onSubmit={e=>{e.preventDefault();if(draft && !needsCron && !needsEventSource && !busy && !needsRecipient)save({
       name:draft.name.trim(),
       instruction:draft.instruction.trim(),
-      cron,
+      cron: (initial || triggerType==='cron') ? (cron || '') : '',
       ...(!initial ? {
+        triggerType,
+        ...(triggerType==='event' ? {eventSource:eventSource.trim(), eventFilter:eventFilter.trim()} : {}),
         deliverTo,
         ...(deliverTo==='channel' ? {deliveryChannel, deliveryRecipient:deliveryRecipient.trim()} : {}),
       } : {}),
@@ -296,11 +447,27 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
           {choices.map(t=><button key={t.category+t.name} type="button" onClick={()=>{set(t);choose('Custom')}}><span>{t.name}<small>{t.category}</small></span><ChevronRight size={16}/></button>)}</>:null}</> : <>
         <label>Name<input required value={draft.name} onChange={e=>set({...draft,name:e.target.value})}/></label>
         <label>Instruction<textarea rows={5} required value={draft.instruction} onChange={e=>set({...draft,instruction:e.target.value})}/></label>
-        <label>Frequency (local time)<select value={frequency} onChange={e=>{choose(e.target.value);on('1')}}>{['Hourly','Daily','Weekdays','Weekly','Monthly','Custom'].map(f=><option key={f}>{f}</option>)}</select></label>
-        {frequency==='Custom'?<label>Cron expression<input required placeholder="0 9 * * 1" value={draft.cron} onChange={e=>set({...draft,cron:e.target.value})}/></label>:<>
-          {frequency==='Weekly' && <label>On<select value={day} onChange={e=>on(e.target.value)}>{['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label>}
-          {frequency==='Monthly' && <label>Day of month<input required type="number" min={1} max={31} value={day} onChange={e=>on(e.target.value)}/></label>}
-          {frequency==='Hourly'?<label>Minute of each hour<input type="number" min={0} max={59} required value={time.split(':')[1]} onChange={e=>at('09:'+e.target.value)}/></label>:<label>At<input type="time" required value={time} onChange={e=>at(e.target.value)}/></label>}
+        {!initial && (
+          <label>Trigger<select value={triggerType} onChange={e=>setTriggerType(e.target.value as RoutineTriggerType)}>
+            <option value="cron">Schedule (cron)</option>
+            <option value="webhook">Inbound webhook</option>
+            <option value="event">Inbound event</option>
+          </select></label>
+        )}
+        {(initial || triggerType==='cron') && <>
+          <label>Frequency (local time)<select value={frequency} onChange={e=>{choose(e.target.value);on('1')}}>{['Hourly','Daily','Weekdays','Weekly','Monthly','Custom'].map(f=><option key={f}>{f}</option>)}</select></label>
+          {frequency==='Custom'?<label>Cron expression<input required placeholder="0 9 * * 1" value={draft.cron} onChange={e=>set({...draft,cron:e.target.value})}/></label>:<>
+            {frequency==='Weekly' && <label>On<select value={day} onChange={e=>on(e.target.value)}>{['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'].map((s,i)=><option key={s} value={i}>{s}</option>)}</select></label>}
+            {frequency==='Monthly' && <label>Day of month<input required type="number" min={1} max={31} value={day} onChange={e=>on(e.target.value)}/></label>}
+            {frequency==='Hourly'?<label>Minute of each hour<input type="number" min={0} max={59} required value={time.split(':')[1]} onChange={e=>at('09:'+e.target.value)}/></label>:<label>At<input type="time" required value={time} onChange={e=>at(e.target.value)}/></label>}
+          </>}
+        </>}
+        {!initial && triggerType==='webhook' && (
+          <p>Generates a one-time webhook secret on creation. Calls to <code>/v1/routines/&lt;id&gt;/webhook</code> accept Bearer, X-Routine-Token, or HMAC-SHA256 signatures.</p>
+        )}
+        {!initial && triggerType==='event' && <>
+          <label>Event source<input required placeholder="github, stripe, or *" value={eventSource} onChange={e=>setEventSource(e.target.value)}/></label>
+          <label>Event filter (optional)<input placeholder="action=opened, repo.private=false" value={eventFilter} onChange={e=>setEventFilter(e.target.value)}/></label>
         </>}
         {!initial && <>
           <label>Send results to<select value={deliverTo} onChange={e=>setDeliverTo(e.target.value as RoutineDeliverTo)}>
@@ -318,7 +485,7 @@ function Sheet({initial,templates,busy,error,close,save}:{initial?:Draft;templat
           <p>{deliveryHint}</p>
         </>}
         {error && <p role="alert">{error}</p>}
-        <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||!draft.name.trim()||!draft.instruction.trim()||!cron||needsRecipient}>{initial?'Save changes':'Create routine'}</button></footer>
+        <footer><button type="button" disabled={busy} onClick={close}>Cancel</button><button className="primary" disabled={busy||!draft.name.trim()||!draft.instruction.trim()||needsCron||needsEventSource||needsRecipient}>{initial?'Save changes':'Create routine'}</button></footer>
       </>}
     </form>
   </dialog>;

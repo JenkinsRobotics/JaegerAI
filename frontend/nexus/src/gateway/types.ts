@@ -46,6 +46,7 @@ export type GatewayEvent =
   | { type: 'turn.state'; state: string }
   | { type: 'error'; message: string; requestId?: string };
 
+export type RoutineTriggerType = 'cron' | 'interval' | 'webhook' | 'event';
 export type RoutineDeliverTo = 'bot_dm' | 'main_chat' | 'channel' | 'silent';
 export type RoutineDeliveryChannel =
   | 'local_log'
@@ -59,14 +60,49 @@ export type RoutineDeliveryOptions = {
   deliverTo?: RoutineDeliverTo;
   deliveryChannel?: RoutineDeliveryChannel | string;
   deliveryRecipient?: string;
+  triggerType?: RoutineTriggerType;
+  eventSource?: string;
+  eventFilter?: string;
 };
 export type Routine = {
   id: string;
   name: string;
   enabled: boolean;
+  triggerType?: RoutineTriggerType | string;
+  cronExpr?: string;
+  eventSource?: string;
+  eventFilter?: string;
+  hasWebhookToken?: boolean;
   deliverTo?: RoutineDeliverTo | string;
-  deliveryChannel?: string;
+  deliveryChannel?: RoutineDeliveryChannel | string;
   deliveryRecipient?: string;
+};
+export type RoutineCreatedResult = {
+  routine: Routine;
+  /** One-time webhook secret returned on webhook routine creation or token rotation. */
+  webhookToken?: string;
+};
+export type RoutineEventMatch = {
+  routineId: string;
+  botId: string;
+  name: string;
+  eventSource: string;
+  eventFilter: string;
+};
+export type RoutineEventActivationInput = {
+  eventSource: string;
+  eventType?: string;
+  payload?: Record<string, unknown>;
+  dryRun?: boolean;
+};
+export type RoutineEventActivationResult = {
+  eventSource: string;
+  eventType: string;
+  dryRun: boolean;
+  matchedCount: number;
+  triggeredCount: number;
+  matched: RoutineEventMatch[];
+  errors: Array<{ routineId: string; name: string; error: string }>;
 };
 export type RoutineHealthState = 'ok' | 'degraded' | 'failing' | 'stopped';
 export type RoutineHealth = {
@@ -176,7 +212,11 @@ export interface Gateway {
   };
   listRoutines?(): Promise<Routine[]>;
   enableRoutine?(id: string, enabled: boolean): Promise<void>;
-  createRoutine?(name: string, instruction: string, cron: string, delivery?: RoutineDeliveryOptions): Promise<void>;
+  createRoutine?(name: string, instruction: string, cron: string, delivery?: RoutineDeliveryOptions): Promise<RoutineCreatedResult>;
+  /** H15 rotate a webhook routine's secret token (POST /v1/routines/{id}/webhook/rotate). */
+  rotateRoutineWebhookToken?(id: string): Promise<RoutineCreatedResult>;
+  /** H15 preview or trigger enabled event-triggered routines (POST /v1/events/activate). */
+  activateEventRoutines?(input: RoutineEventActivationInput): Promise<RoutineEventActivationResult>;
   /** H10 routine run history, missed-run gaps, incidents and health (GET /v1/sessions/{main}/jobs/{id}/runs). */
   getRoutineRuns?(jobId: string, limit?: number): Promise<RoutineRunsReport>;
   /** H10 routine incidents (GET /v1/sessions/{main}/routine-incidents). */

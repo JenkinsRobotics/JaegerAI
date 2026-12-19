@@ -1333,3 +1333,170 @@ test('H11 routines: listRoutines parses delivery fields and createRoutine suppor
     await fake.close();
   }
 });
+
+test('H15 routines: webhook/event triggers, one-time token rotation, and event activation', async () => {
+  const requests: Array<{ method: string; url: string; body: Record<string, unknown> }> = [];
+  const fake = await startFakeHttp((req, res, body) => {
+    requests.push({ method: req.method || '', url: req.url || '', body });
+    if (req.method === 'GET' && req.url === '/v1/routines') {
+      json(res, 200, {
+        routines: [
+          {
+            routine_id: 'rt_wh',
+            name: 'Deploy hook',
+            enabled: true,
+            trigger_type: 'webhook',
+            webhook_token: '***',
+            deliver_to: 'bot_dm',
+          },
+          {
+            routine_id: 'rt_ev',
+            name: 'PR triage',
+            enabled: true,
+            trigger_type: 'event',
+            event_source: 'github',
+            event_filter: 'action=opened',
+            deliver_to: 'main_chat',
+          },
+        ],
+      });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/routines') {
+      const trig = String(body.trigger_type || 'cron');
+      json(res, 201, {
+        ok: true,
+        routine: {
+          routine_id: trig === 'webhook' ? 'rt_wh_new' : 'rt_ev_new',
+          name: body.name,
+          enabled: false,
+          trigger_type: trig,
+          event_source: body.event_source ?? '',
+          event_filter: body.event_filter ?? '',
+          webhook_token: trig === 'webhook' ? 'wh_secret_once_123' : '',
+          deliver_to: body.deliver_to ?? 'bot_dm',
+        },
+      });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/routines/rt_wh/webhook/rotate') {
+      json(res, 200, {
+        ok: true,
+        routine: {
+          routine_id: 'rt_wh',
+          name: 'Deploy hook',
+          enabled: true,
+          trigger_type: 'webhook',
+          webhook_token: 'wh_rotated_456',
+          deliver_to: 'bot_dm',
+        },
+      });
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/v1/events/activate') {
+      const dryRun = Boolean(body.dry_run);
+      json(res, 200, {
+        ok: true,
+        event_source: body.event_source,
+        event_type: body.event_type ?? '',
+        dry_run: dryRun,
+        matched_count: 1,
+        triggered_count: dryRun ? 0 : 1,
+        matched: [
+          {
+            routine_id: 'rt_ev',
+            bot_id: 'chief',
+            name: 'PR triage',
+            event_source: 'github',
+            event_filter: 'action=opened',
+          },
+        ],
+        errors: [],
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    const gw = createGateway({ url: fake.origin });
+
+    const list = await gw.listRoutines!();
+    assert.equal(list.length, 2);
+    assert.deepEqual(list[0], {
+      id: 'rt_wh',
+      name: 'Deploy hook',
+      enabled: true,
+      triggerType: 'webhook',
+      hasWebhookToken: true,
+      deliverTo: 'bot_dm',
+    });
+    assert.deepEqual(list[1], {
+      id: 'rt_ev',
+      name: 'PR triage',
+      enabled: true,
+      triggerType: 'event',
+      eventSource: 'github',
+      eventFilter: 'action=opened',
+      deliverTo: 'main_chat',
+    });
+
+    const whCreated = await gw.createRoutine!('Deploy hook', 'Handle deploy', '', {
+      triggerType: 'webhook',
+      deliverTo: 'bot_dm',
+    });
+    assert.equal(whCreated.routine.id, 'rt_wh_new');
+    assert.equal(whCreated.routine.triggerType, 'webhook');
+    assert.equal(whCreated.webhookToken, 'wh_secret_once_123');
+    assert.equal(requests[1].body.trigger_type, 'webhook');
+    assert.equal(requests[1].body.cron_expr, undefined);
+
+    const evCreated = await gw.createRoutine!('PR triage', 'Review PR', '', {
+      triggerType: 'event',
+      eventSource: ' github ',
+      eventFilter: ' action=opened ',
+      deliverTo: 'main_chat',
+    });
+    assert.equal(evCreated.routine.id, 'rt_ev_new');
+    assert.equal(evCreated.routine.eventSource, 'github');
+    assert.equal(evCreated.webhookToken, undefined);
+    assert.equal(requests[2].body.event_source, 'github');
+    assert.equal(requests[2].body.event_filter, 'action=opened');
+
+    await assert.rejects(
+      rest.createRoutine('Bad event', 'Do thing', '', { triggerType: 'event', eventSource: '   ' }),
+      /Event source is required/,
+    );
+
+    const rotated = await gw.rotateRoutineWebhookToken!('rt_wh');
+    assert.equal(rotated.routine.id, 'rt_wh');
+    assert.equal(rotated.webhookToken, 'wh_rotated_456');
+
+    const dry = await gw.activateEventRoutines!({
+      eventSource: 'github',
+      eventType: 'pull_request.opened',
+      payload: { action: 'opened' },
+      dryRun: true,
+    });
+    assert.equal(dry.dryRun, true);
+    assert.equal(dry.matchedCount, 1);
+    assert.equal(dry.triggeredCount, 0);
+    assert.equal(dry.matched[0].routineId, 'rt_ev');
+
+    const live = await gw.activateEventRoutines!({
+      eventSource: 'github',
+      payload: { action: 'opened' },
+      dryRun: false,
+    });
+    assert.equal(live.dryRun, false);
+    assert.equal(live.triggeredCount, 1);
+
+    await assert.rejects(
+      rest.activateEventRoutines({ eventSource: '  ' }),
+      /Event source is required/,
+    );
+  } finally {
+    await fake.close();
+  }
+});
