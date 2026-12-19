@@ -13,6 +13,7 @@ export type HistoryMessage = {
   createdAt: number; // epoch milliseconds
   error?: string;
   thinking?: string;
+  metadata?: Record<string, unknown>;
 };
 
 export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string };
@@ -44,6 +45,7 @@ export type GatewayEvent =
   | { type: 'request.open'; requestId: string; kind: string; prompt?: string }
   | { type: 'message.complete'; requestId: string; content: string }
   | { type: 'turn.state'; state: string }
+  | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
   | { type: 'error'; message: string; requestId?: string };
 
 export type RoutineTriggerType = 'cron' | 'interval' | 'webhook' | 'event';

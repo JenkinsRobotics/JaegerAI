@@ -1,0 +1,858 @@
+/* Jaeger Unified Design Spec & Mobile Fixes (LOCKED Dec 19, 2026)
+ * Breakpoints: <600 compact | 600-839 medium | 840-1199 regular | 1200-1599 expanded | 1600+ wide
+ * Height modifier: <500px short landscape (44px header, 56px left rail)
+ * Foldable: horizontal-viewport-segments: 2 / vertical-viewport-segments: 2
+ */
+
+html,
+body,
+#root {
+  height: 100dvh;
+  max-width: 100vw;
+  overflow-x: clip;
+}
+
+#root .nx-app {
+  height: 100dvh;
+  min-height: 0;
+  max-width: 100vw;
+  overflow: hidden;
+  position: relative;
+}
+
+/* Always keep drawer shade hidden unless drawer is open in compact */
+.nx-drawer-shade {
+  display: none;
+}
+
+/* Compact header, bottom bar, and More sheet are hidden by default on desktop/tablet (>=600px) */
+.nx-compact-header {
+  display: none;
+}
+.nx-bottom-bar {
+  display: none;
+}
+
+/* Single ConversationRail host (Spec §D.3: never rendered twice) */
+.nx-chat-rail-host {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.nx-chat-rail-shade {
+  display: none;
+}
+
+/* Stage background token instead of hard-coded #000 */
+.stage.avatar {
+  background: var(--jg-bg, #121212);
+}
+
+/* Guard 24% stage row to >= 600px only */
+@media (max-width: 599px) {
+  .avatar-chat[data-stage="above"] {
+    grid-template-rows: minmax(0, 1fr) !important;
+  }
+  .avatar-chat > .stage.avatar {
+    display: none !important;
+  }
+  /* Opt-in floating mini avatar dock ONLY when a live voice call is active on compact */
+  .nx-workspace[data-live-voice="true"] .avatar-chat > .stage.avatar[data-live-voice="true"] {
+    display: block !important;
+    position: fixed;
+    right: calc(8px + env(safe-area-inset-right, 0px));
+    top: calc(var(--jg-header-h, 52px) + env(safe-area-inset-top, 0px) + 8px);
+    width: 120px;
+    height: 120px;
+    border-radius: 16px;
+    overflow: hidden;
+    z-index: 25;
+    border: 1px solid var(--jg-border);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+/* ==========================================================================
+ * Chat Bubbles & Message Hierarchy (Spec §1.3)
+ * ========================================================================== */
+#root .nx-chat .nx-chat-bubble {
+  max-width: 78%;
+  padding: 9px 12px;
+  border-radius: var(--jg-radius-xl, 18px);
+  background: var(--jg-accent, #1f6fe5);
+  color: var(--jg-on-accent, #ffffff);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#root .nx-chat .nx-chat-row-assistant {
+  max-width: min(72ch, 100%);
+  background: transparent;
+  font-size: 14px;
+  line-height: 1.54;
+}
+
+.nx-chat-assistant-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.nx-chat-assistant-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: var(--jg-radius-pill, 9999px);
+  object-fit: cover;
+  flex: none;
+}
+
+.nx-chat-assistant-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--jg-text-2, #b3b3b3);
+}
+
+.nx-chat-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--jg-text-3, #9a9a9a);
+  opacity: 0.78;
+}
+
+.nx-chat-row-assistant:hover .nx-chat-meta,
+.nx-chat-row-assistant:focus-within .nx-chat-meta {
+  opacity: 1;
+}
+
+.nx-chat-meta-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.nx-chat-meta-copy:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--jg-text, #f5f5f5);
+}
+
+/* Compact one-line alert & handoff pills (Spec §1.3 & §1.5) */
+.nx-chat-system-pill,
+.nx-chat-handoff-pill {
+  display: inline-block;
+  max-width: 100%;
+  border-radius: var(--jg-radius-pill, 9999px);
+  border: 1px solid var(--jg-border);
+  background: var(--jg-material-thick);
+  color: var(--jg-text-2);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.nx-chat-system-pill > summary,
+.nx-chat-handoff-pill > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.nx-chat-system-pill > summary::-webkit-details-marker,
+.nx-chat-handoff-pill > summary::-webkit-details-marker {
+  display: none;
+}
+
+.nx-chat-pill-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--jg-accent-text, #5ea2ff);
+  flex: none;
+}
+.nx-chat-pill-dot-alert {
+  background: #f59e0b;
+}
+.nx-chat-pill-title {
+  font-weight: 600;
+  color: var(--jg-text);
+}
+.nx-chat-pill-status {
+  font-size: 11.5px;
+  color: var(--jg-text-3);
+}
+.nx-chat-pill-link {
+  border: 0;
+  background: transparent;
+  color: var(--jg-accent-text, #5ea2ff);
+  font: 600 11.5px inherit;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.nx-chat-system-pill-body {
+  padding: 4px 14px 10px;
+  font-size: 12.5px;
+  color: var(--jg-text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ==========================================================================
+ * Single Floating Composer Pill & Secondary Meta Strip (Spec §1.4)
+ * ========================================================================== */
+.nx-chat-composer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  margin-bottom: 6px;
+  padding: 0 6px;
+  transition: opacity 150ms ease, height 150ms ease, margin 150ms ease;
+}
+
+#root .nx-chat .nx-chat-composer-meta .nx-chat-model {
+  max-width: none;
+  flex: 0 1 auto;
+}
+
+#root .nx-chat .nx-chat-composer-meta .nx-chat-model-pill,
+#root .nx-chat .nx-chat-composer-meta .nx-chat-composer-effort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--jg-radius-pill, 9999px);
+  border: 1px solid var(--jg-border);
+  background: var(--jg-material-thick);
+  color: var(--jg-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+#root .nx-chat .nx-chat-composer .nx-chat-composer-row {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 4px 6px;
+  border-radius: var(--jg-radius-composer, 24px);
+  border: 1px solid var(--jg-border);
+  background: var(--jg-material-thick);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+
+#root .nx-chat .nx-chat-composer .nx-chat-input {
+  flex: 1 1 auto !important;
+  order: 0 !important;
+  min-width: 0;
+  font-size: 16px !important;
+  line-height: 1.4;
+  padding: 8px 4px;
+}
+
+#root .nx-chat .nx-chat-composer .nx-chat-composer-add,
+#root .nx-chat .nx-chat-composer .nx-chat-send {
+  flex: 0 0 40px !important;
+  width: 40px !important;
+  height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
+  border-radius: var(--jg-radius-pill, 9999px) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ==========================================================================
+ * Compact Breakpoint (< 600px): iPhone 18, Foldable cover, iPad Split View 1/3 & 1/2, Mac 480px
+ * ========================================================================== */
+@media (max-width: 599px) {
+  #root .nx-app {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) auto !important;
+  }
+
+  #root .nx-app .nx-main {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  #root .nx-workspace[data-page="chat"] .avatar-chat > .pane {
+    border-radius: 0;
+    border: 0;
+  }
+
+  /* Hide desktop topbar, floating second toolbar, and old 32px hamburger (Spec §1.1 & §1.2) */
+  #root .workspace-topbar,
+  #root .nx-chat-floating,
+  #root .nx-drawer-toggle,
+  #root .nx-status {
+    display: none !important;
+  }
+
+  #root .nx-workspace {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: auto minmax(0, 1fr) !important;
+    height: 100%;
+    min-height: 0;
+  }
+  #root .nx-workspace > .nx-compact-header {
+    grid-row: 1;
+    height: calc(var(--jg-header-h, 52px) + env(safe-area-inset-top, 0px));
+  }
+  #root .nx-workspace > .panes {
+    grid-row: 2;
+    min-height: 0;
+  }
+
+  /* Single 52px floating glass header + safe-area-inset-top */
+  .nx-compact-header {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    min-height: calc(var(--jg-header-h, 52px) + env(safe-area-inset-top, 0px));
+    padding: env(safe-area-inset-top, 0px) calc(10px + env(safe-area-inset-right, 0px)) 0 calc(10px + env(safe-area-inset-left, 0px));
+    background: var(--jg-material-thick);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    border-bottom: 1px solid var(--jg-border);
+    position: relative;
+    z-index: 20;
+    flex: none;
+  }
+
+  .nx-compact-btn {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--jg-radius-pill, 9999px);
+    border: 1px solid var(--jg-border);
+    background: var(--jg-raised);
+    color: var(--jg-text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+  }
+
+  .nx-compact-identity {
+    justify-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 4px 12px 4px 6px;
+    border-radius: var(--jg-radius-pill, 9999px);
+    border: 1px solid var(--jg-border);
+    background: var(--jg-raised);
+    color: var(--jg-text);
+    cursor: pointer;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .nx-compact-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--jg-radius-pill, 9999px);
+    object-fit: cover;
+    flex: none;
+  }
+
+  .nx-compact-name {
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .nx-compact-voice-state {
+    font-size: 11px;
+    color: var(--jg-accent-text);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .nx-compact-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .nx-compact-voice-btn.active {
+    background: var(--jg-accent);
+    color: var(--jg-on-accent);
+    border-color: transparent;
+  }
+
+  .nx-compact-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: calc(10px + env(safe-area-inset-right, 0px));
+    min-width: 180px;
+    padding: 6px;
+    border-radius: 14px;
+    border: 1px solid var(--jg-border);
+    background: var(--jg-material-thick);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 40;
+  }
+
+  .nx-compact-menu button {
+    min-height: 44px;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--jg-text);
+    text-align: left;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .nx-compact-menu button:hover {
+    background: rgba(255, 255, 255, 0.08);
+  }
+
+  /* Push-aside / overlay left navigation drawer */
+  #root .nx-sidebar {
+    position: fixed !important;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(340px, 86vw) !important;
+    padding-top: calc(12px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding-left: calc(12px + env(safe-area-inset-left, 0px));
+    z-index: 50;
+    transform: translateX(-104%);
+    transition: transform 180ms ease;
+    box-shadow: 0 0 36px rgba(0, 0, 0, 0.45);
+    background: var(--jg-material-thick) !important;
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+  }
+
+  #root .nx-app[data-drawer="true"] .nx-sidebar {
+    transform: translateX(0);
+  }
+
+  #root .nx-app[data-drawer="true"] .nx-drawer-shade {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.48);
+    border: 0;
+    z-index: 45;
+  }
+
+  #root .nx-sidebar .nx-row {
+    min-height: 48px !important;
+    height: auto !important;
+    font-size: 15px !important;
+  }
+
+  /* Single ConversationRail overlay drawer on compact */
+  .nx-chat-rail-host {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(320px, 86vw);
+    z-index: 48;
+    background: var(--jg-raised);
+    border-right: 1px solid var(--jg-border);
+    transform: translateX(-104%);
+    transition: transform 180ms ease;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .nx-chat-rail-host[data-open="true"] {
+    transform: translateX(0);
+  }
+  .nx-chat-rail-shade {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    border: 0;
+    z-index: 46;
+  }
+
+  /* Safe-area 5-slot Phone Bottom Tab Bar (Spec D1) */
+  .nx-bottom-bar {
+    grid-column: 1;
+    grid-row: 2;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    align-items: center;
+    min-height: calc(var(--jg-tabbar-h, 56px) + env(safe-area-inset-bottom, 0px));
+    padding: 4px calc(4px + env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) calc(4px + env(safe-area-inset-left, 0px));
+    background: var(--jg-material-thick);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    border-top: 1px solid var(--jg-border);
+    z-index: 25;
+  }
+
+  /* Hide bottom bar when software keyboard is open */
+  #root .nx-app[data-keyboard-open="true"] .nx-bottom-bar {
+    display: none;
+  }
+
+  .nx-bottom-tab {
+    min-height: 44px;
+    min-width: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border: 0;
+    background: transparent;
+    color: var(--jg-text-2);
+    cursor: pointer;
+    padding: 4px 2px;
+    border-radius: 10px;
+  }
+
+  .nx-bottom-tab[aria-current="page"] {
+    color: var(--jg-accent-text, #5ea2ff);
+  }
+
+  .nx-bottom-tab-label {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.1;
+  }
+
+  /* More bottom sheet */
+  .nx-more-shade {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    border: 0;
+    z-index: 55;
+  }
+  .nx-more-sheet {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(var(--jg-tabbar-h, 56px) + env(safe-area-inset-bottom, 0px) + 8px);
+    border-radius: 20px;
+    border: 1px solid var(--jg-border);
+    background: var(--jg-material-thick);
+    backdrop-filter: saturate(180%) blur(24px);
+    -webkit-backdrop-filter: saturate(180%) blur(24px);
+    padding: 14px;
+    z-index: 60;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  }
+  .nx-more-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    color: var(--jg-text);
+  }
+  .nx-more-close {
+    width: 44px;
+    height: 44px;
+    border-radius: 999px;
+    border: 0;
+    background: transparent;
+    color: var(--jg-text-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .nx-more-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .nx-more-item {
+    min-height: 48px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid var(--jg-border);
+    background: var(--jg-raised);
+    color: var(--jg-text);
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .nx-more-item[aria-current="page"] {
+    border-color: var(--jg-accent-text);
+    color: var(--jg-accent-text);
+  }
+
+  /* Compact composer sizing: >= 68% typing width at 360-402px, 44px touch targets */
+  #root .nx-chat .nx-chat-composer {
+    width: calc(100% - 16px) !important;
+    margin: 0 8px 8px !important;
+  }
+  #root .nx-chat .nx-chat-composer[data-typing="true"] .nx-chat-composer-meta {
+    height: 0;
+    margin: 0;
+    opacity: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  #root .nx-chat .nx-chat-composer .nx-chat-composer-add,
+  #root .nx-chat .nx-chat-composer .nx-chat-send {
+    flex: 0 0 44px !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+  #root .nx-chat .nx-chat-transcript {
+    padding: 12px 12px 10px;
+  }
+}
+
+/* ==========================================================================
+ * Medium Breakpoint (600px - 839px): 56px icon rail, single column, NO bottom bar
+ * ========================================================================== */
+@media (min-width: 600px) and (max-width: 839px) {
+  #root .nx-app {
+    grid-template-columns: 56px minmax(0, 1fr) !important;
+  }
+  #root .nx-sidebar {
+    width: 56px !important;
+    padding: 12px 6px !important;
+    align-items: center;
+  }
+  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text) {
+    display: none !important;
+  }
+  #root .nx-sidebar .nx-row {
+    width: 40px !important;
+    height: 40px !important;
+    justify-content: center;
+    padding: 0 !important;
+  }
+  .nx-bottom-bar {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+ * Regular Breakpoint (840px - 1199px): 56px rail + 224px list column, tablet two-pane
+ * ========================================================================== */
+@media (min-width: 840px) and (max-width: 1199px) {
+  #root .nx-app {
+    grid-template-columns: 56px minmax(0, 1fr) !important;
+  }
+  #root .nx-sidebar {
+    width: 56px !important;
+    padding: 12px 6px !important;
+    align-items: center;
+  }
+  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text) {
+    display: none !important;
+  }
+  #root .nx-sidebar .nx-row {
+    width: 40px !important;
+    height: 40px !important;
+    justify-content: center;
+    padding: 0 !important;
+  }
+  .nx-chat-rail-host {
+    width: 224px;
+    flex: none;
+    border-right: 1px solid var(--jg-border);
+  }
+  .nx-bottom-bar {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+ * Expanded (1200px - 1599px) & Wide (>= 1600px)
+ * ========================================================================== */
+@media (min-width: 1600px) {
+  #root .nx-chat .nx-chat-transcript,
+  #root .nx-chat .nx-chat-composer {
+    max-width: 1120px;
+    margin-inline: auto;
+    width: 100%;
+  }
+}
+
+/* ==========================================================================
+ * Short Landscape Modifier (height < 500px): Phone / foldable cover landscape
+ * 44px header, 56px left rail instead of bottom bar, Dynamic Island side insets
+ * ========================================================================== */
+@media (max-height: 499px) {
+  :root {
+    --jg-header-h: 44px;
+  }
+  #root .nx-app {
+    display: grid !important;
+    grid-template-columns: calc(56px + env(safe-area-inset-left, 0px)) minmax(0, 1fr) !important;
+    grid-template-rows: minmax(0, 1fr) !important;
+  }
+  #root .nx-sidebar,
+  #root .workspace-topbar,
+  #root .nx-chat-floating,
+  #root .nx-status {
+    display: none !important;
+  }
+  #root .nx-app .nx-main {
+    grid-column: 2 !important;
+    grid-row: 1 !important;
+    margin: 0 !important;
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+  #root .nx-workspace {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: 44px minmax(0, 1fr) !important;
+    height: 100%;
+    min-height: 0;
+  }
+  #root .nx-workspace > .nx-compact-header {
+    grid-row: 1;
+    height: 44px;
+  }
+  #root .nx-workspace > .panes {
+    grid-row: 2;
+    min-height: 0;
+  }
+  .nx-compact-header {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 calc(8px + env(safe-area-inset-right, 0px)) 0 8px;
+    background: var(--jg-material-thick);
+    border-bottom: 1px solid var(--jg-border);
+    z-index: 20;
+  }
+  .nx-bottom-bar {
+    grid-column: 1 !important;
+    grid-row: 1 !important;
+    display: flex !important;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-around;
+    width: calc(56px + env(safe-area-inset-left, 0px));
+    padding: 6px 4px 6px env(safe-area-inset-left, 0px);
+    background: var(--jg-material-thick);
+    border-right: 1px solid var(--jg-border);
+    border-top: 0;
+    z-index: 25;
+  }
+  .nx-bottom-tab {
+    min-width: 44px;
+    min-height: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: var(--jg-text-2);
+    border-radius: 10px;
+  }
+  .nx-bottom-tab[aria-current="page"] {
+    color: var(--jg-accent-text);
+  }
+  .nx-bottom-tab-label {
+    display: none;
+  }
+  /* Hide avatar mini in short landscape to keep chat + composer usable */
+  .avatar-chat > .stage.avatar {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+ * Foldable / Dual-Segment Hinge Safe Zones (Spec §B & §D.2)
+ * ========================================================================== */
+@media (horizontal-viewport-segments: 2) {
+  #root .nx-chat {
+    display: grid !important;
+    grid-template-columns:
+      env(viewport-segment-right 0 0)
+      calc(env(viewport-segment-left 1 0) - env(viewport-segment-right 0 0))
+      minmax(0, 1fr);
+  }
+  #root .nx-chat > .nx-chat-rail-host {
+    grid-column: 1;
+    position: static;
+    transform: none;
+    width: auto;
+    padding-right: 8px;
+  }
+  #root .nx-chat > .nx-chat-main {
+    grid-column: 3;
+    padding-left: 8px;
+  }
+}
+
+@media (vertical-viewport-segments: 2) {
+  #root .nx-chat > .nx-chat-main {
+    display: grid !important;
+    grid-template-rows:
+      env(viewport-segment-bottom 0 0)
+      calc(env(viewport-segment-top 0 1) - env(viewport-segment-bottom 0 0))
+      minmax(0, 1fr);
+  }
+  #root .nx-chat .nx-chat-transcript-wrap {
+    grid-row: 1;
+    padding-bottom: 8px;
+  }
+  #root .nx-chat .nx-chat-composer {
+    grid-row: 3;
+    align-self: end;
+    padding-top: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-sidebar,
+  .nx-chat-rail-host,
+  .nx-chat-composer-meta {
+    transition: none !important;
+  }
+}
+

@@ -118,16 +118,18 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     ? state.pending.answer || state.pending.reasoning || state.pending.tools.length ? 'Responding' : 'Thinking'
     : offline ? 'Offline' : state.turnState && state.turnState !== 'idle' ? state.turnState : 'Ready';
 
-  const rail = (popup: boolean) => (
+  // Single persistent ConversationRail instance (Spec §D.3): placed via CSS as docked column or overlay drawer, never rendered twice.
+  const railOverlay = drawer === 'chats';
+  const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
-        onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(popup)closeDrawer();}}
+        onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(railOverlay)closeDrawer();}}
         connection={state.connection}
         agentName={name}
         sessions={state.sessions}
         selectedId={state.sessionId}
         loaded={state.sessionsLoaded}
-        onNew={async () => { if (await controller.newSession() && popup) closeDrawer(); }}
-        onSelect={(id) => { void controller.selectSession(id); if(popup) closeDrawer(); }}
+        onNew={async () => { if (await controller.newSession() && railOverlay) closeDrawer(); }}
+        onSelect={(id) => { void controller.selectSession(id); if(railOverlay) closeDrawer(); }}
         onSearchMessages={(query) => controller.searchChats(query)}
         onRename={(id, title) => void controller.renameSession(id, title)}
         onDelete={(id) => void controller.deleteSession(id)}
@@ -135,9 +137,9 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   );
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
   return (
-    <div className="nx-chat" data-simple={!!simple} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
-      {view?.sessions ? createPortal(rail(false),view.sessions) : rail(false)}
-      {drawer==='chats' && <EdgeSheet left close={closeDrawer}>{rail(true)}</EdgeSheet>}
+    <div className="nx-chat" data-simple={!!simple} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
+      {railOverlay && <button type="button" className="nx-chat-rail-shade" aria-label="Close chat list" onClick={closeDrawer} />}
+      {view?.sessions ? createPortal(railNode, view.sessions) : <div className="nx-chat-rail-host" data-open={railOverlay}>{railNode}</div>}
       {drawer==='files'&&<EdgeSheet close={closeDrawer}>{gateway.workspace?<WorkspaceTool api={gateway.workspace} sid={state.sessionId} review={false}/>:<p>Workspace not connected.</p>}</EdgeSheet>}
       {drawer==='tour' && <Drawer label="Introduction" close={closeDrawer}>
         <h2>Welcome to Jaeger</h2><p>Open the chat list to start or resume a conversation. Use the plus in the message bar to attach images.</p>
