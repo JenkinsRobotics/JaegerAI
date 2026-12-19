@@ -41,6 +41,8 @@ from .routes_rooms_acp import register_rooms_acp_routes
 from .routes_runs_ws import register_runs_ws_routes
 from .routes_sessions import register_session_routes
 from .routes_openai_api import register_openai_api_routes
+from .routes_web_push import WEB_PUSH_KEY, register_web_push_routes
+from .web_push import WebPushService
 from .routes_settings import register_settings_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
@@ -113,6 +115,7 @@ def create_gateway_app(
     kanban_board_provider: Callable[[], Any] | None = None,
     extension_registry: ExtensionRegistry | None = None,
     plugin_runtime: PluginRuntime | None = None,
+    web_push_service: WebPushService | None = None,
     reminder_store: Any = None,
     avatar_packs_provider: Callable[[], dict[str, Any]] | None = None,
     characters_getter: Callable[[], dict[str, Any]] | None = None,
@@ -335,6 +338,9 @@ def create_gateway_app(
         artifacts_getter=artifacts_getter, artifact_file_resolver=artifact_file_resolver, media_archive=media_archive,
     )
     register_openai_api_routes(app, store=store, coordinator=coordinator)
+    web_push = web_push_service or WebPushService(store.db_path.parent / "web_push.db")
+    app[WEB_PUSH_KEY] = web_push
+    register_web_push_routes(app, web_push=web_push, store=store, coordinator=coordinator, global_bus=global_bus)
     register_runs_ws_routes(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
         browser_grant=browser_grant, browser_stop=browser_stop,
