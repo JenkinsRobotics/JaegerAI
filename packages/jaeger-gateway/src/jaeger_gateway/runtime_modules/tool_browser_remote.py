@@ -56,6 +56,53 @@ def stop_supervised_browser(rt: Any, session_id: str) -> dict[str, Any]:
     return supervised_browser(rt).stop(session_id)
 
 
+def supervised_browser_status(rt: Any, session_id: str | None = None) -> dict[str, Any]:
+    """Return local Chromium worker status and (optionally) session supervision state without launching Chromium."""
+    worker = rt.browser_manager.status()
+    if session_id is None:
+        return {"worker": worker}
+    inst = getattr(rt, "_supervised_browser_instance", None)
+    if inst is None:
+        return {
+            "worker": worker,
+            "session": {
+                "session_id": session_id,
+                "stopped": False,
+                "in_flight": 0,
+                "total_grants_used": 0,
+                "max_total_grants": 20,
+                "max_active_grants": 4,
+                "grant_ttl_s": 600.0,
+                "active_grants": [],
+            },
+        }
+    return {"worker": worker, "session": inst.session_status(session_id)}
+
+
+def execute_supervised_browser_action(
+    rt: Any,
+    session_id: str,
+    action: str,
+    direction: str = "down",
+    *,
+    selector: str = "",
+    element: int | None = None,
+    text: str = "",
+) -> dict[str, Any]:
+    return supervised_browser(rt).execute(
+        session_id,
+        action=action,
+        direction=direction,
+        selector=selector,
+        element=element,
+        text=text,
+    )
+
+
+def revoke_supervised_browser_grant(rt: Any, session_id: str, page_id: str) -> dict[str, Any]:
+    return supervised_browser(rt).revoke(session_id, page_id)
+
+
 def supervised_browser_tool(
     rt: Any,
     action: str,

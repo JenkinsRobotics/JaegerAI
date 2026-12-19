@@ -41,6 +41,7 @@ from .routes_nexus_compat import register_nexus_compat_routes
 from .routes_nexus_ui import register_nexus_ui_routes
 from .routes_office_avatar import register_office_avatar_routes
 from .routes_rooms_acp import register_rooms_acp_routes
+from .routes_browser import register_browser_routes
 from .routes_runs_ws import register_runs_ws_routes
 from .routes_sessions import register_session_routes
 from .routes_openai_api import register_openai_api_routes
@@ -214,7 +215,10 @@ def create_gateway_app(
     cognition_predictions_getter: Callable[[], dict[str, Any]] | None = None,
     autodream_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
     static_ui_dir: Path | None = None,
-    browser_grant: Callable[[str, str], dict[str, Any]] | None = None,
+    browser_status: Callable[[str | None], dict[str, Any]] | None = None,
+    browser_grant: Callable[..., dict[str, Any]] | None = None,
+    browser_action: Callable[..., dict[str, Any]] | None = None,
+    browser_revoke: Callable[[str, str], dict[str, Any]] | None = None,
     browser_stop: Callable[[str], dict[str, Any]] | None = None,
     session_resetter: Callable[..., dict[str, Any]] | None = None,
     health_auditor: Callable[[], dict[str, Any]] | None = None,
@@ -364,9 +368,14 @@ def create_gateway_app(
     vault = vault_service or VaultService(store.db_path.parent / "vault.db")
     app[VAULT_KEY] = vault
     register_vault_routes(app, vault=vault, global_bus=global_bus)
+    register_browser_routes(
+        app, store=store, global_bus=global_bus,
+        browser_status=browser_status, browser_grant=browser_grant,
+        browser_action=browser_action, browser_revoke=browser_revoke,
+        browser_stop=browser_stop,
+    )
     register_runs_ws_routes(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
-        browser_grant=browser_grant, browser_stop=browser_stop,
         approval_guard=approval_guard,
         on_approval_resolved=on_approval_resolved, on_approvals_polled=on_approvals_polled,
         auto_review_history=auto_review_history,
