@@ -408,6 +408,39 @@ class GatewayStore:
     def get_request(self, request_id: str) -> dict[str, Any] | None:
         return self._events.get_request(request_id)
 
+    def list_requests(
+        self, *, session_id: str | None = None, status: str | None = None, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        return self._events.list_requests(session_id=session_id, status=status, limit=limit)
+
+    def save_openai_response(
+        self,
+        *,
+        response_id: str,
+        session_id: str,
+        model: str,
+        status: str,
+        payload: Mapping[str, Any],
+        previous_response_id: str | None = None,
+    ) -> dict[str, Any]:
+        return self._events.save_openai_response(
+            response_id=response_id,
+            session_id=session_id,
+            model=model,
+            status=status,
+            payload=payload,
+            previous_response_id=previous_response_id,
+        )
+
+    def get_openai_response(self, response_id: str) -> dict[str, Any] | None:
+        return self._events.get_openai_response(response_id)
+
+    def list_openai_responses(self, *, session_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+        return self._events.list_openai_responses(session_id=session_id, limit=limit)
+
+    def delete_openai_response(self, response_id: str) -> bool:
+        return self._events.delete_openai_response(response_id)
+
     def find_dispatch_receipt(self, session_id: str, request_id: str) -> dict[str, Any] | None:
         return self._events.find_dispatch_receipt(session_id, request_id)
 

@@ -40,6 +40,7 @@ from .routes_office_avatar import register_office_avatar_routes
 from .routes_rooms_acp import register_rooms_acp_routes
 from .routes_runs_ws import register_runs_ws_routes
 from .routes_sessions import register_session_routes
+from .routes_openai_api import register_openai_api_routes
 from .routes_settings import register_settings_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
@@ -333,6 +334,7 @@ def create_gateway_app(
         routing_provider=routing_provider, session_resetter=session_resetter,
         artifacts_getter=artifacts_getter, artifact_file_resolver=artifact_file_resolver, media_archive=media_archive,
     )
+    register_openai_api_routes(app, store=store, coordinator=coordinator)
     register_runs_ws_routes(
         app, store=store, coordinator=coordinator, hub=hub, global_bus=global_bus, evidence_store=evidence_store,
         browser_grant=browser_grant, browser_stop=browser_stop,

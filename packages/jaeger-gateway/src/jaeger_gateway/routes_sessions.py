@@ -21,7 +21,6 @@ from .routes_helpers import (
     owner_local_only,
     strict_json_object,
 )
-from .client_controls import restrictive_header_controls
 from .store import MAIN_CHAT_SESSION_ID
 
 _ARTIFACT_ATTACHMENT_EXTS = frozenset({".html", ".htm", ".xhtml", ".svg", ".xml", ".js", ".mjs"})
@@ -312,69 +311,6 @@ def register_session_routes(
         )
         return web.json_response({"ok": True, **saved})
 
-    async def openai_chat_completions(request: web.Request) -> web.StreamResponse:
-        body = await request.json()
-        messages = body.get("messages")
-        if not isinstance(messages, list) or not messages:
-            return web.json_response({"error": {"message": "messages list is required", "type": "invalid_request_error"}}, status=400)
-        prompt = ""
-        for msg in reversed(messages):
-            if isinstance(msg, dict) and str(msg.get("role") or "") == "user":
-                content = msg.get("content")
-                if isinstance(content, str):
-                    prompt = content.strip()
-                elif isinstance(content, list):
-                    prompt = " ".join(
-                        str(p.get("text") or "") for p in content if isinstance(p, dict) and p.get("type") == "text"
-                    ).strip()
-                if prompt:
-                    break
-        if not prompt:
-            return web.json_response({"error": {"message": "non-empty user message is required", "type": "invalid_request_error"}}, status=400)
-
-        try:
-            header_controls = restrictive_header_controls(request.headers.get("X-Jaeger-Client-Controls"))
-        except ValueError as exc:
-            return web.json_response({"error": {"message": str(exc), "type": "invalid_request_error"}}, status=400)
-
-        req_sid = (request.headers.get("X-Jaeger-Session-Id") or "").strip()
-        sid = req_sid if (req_sid and store.get_session(req_sid) is not None) else store.main_chat_session()["session_id"]
-        model_name = str(body.get("model") or "jaeger")
-        want_stream = bool(body.get("stream", False))
-        completion_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
-        created = int(time.time())
-
-        # A restricted caller (worker lane) never gets owner-only schedule proposals.
-        _, fut = coordinator.submit(
-            sid, prompt,
-            owner_schedule_proposal_allowed=owner_local_only(request) and header_controls is None,
-            client_controls=header_controls,
-        )
-        outcome = await asyncio.to_thread(fut.result, 180.0)
-        reply_text = str(outcome.get("content") or "")
-
-        if not want_stream:
-            return web.json_response({
-                "id": completion_id, "object": "chat.completion", "created": created,
-                "model": model_name, "session_id": sid,
-                "choices": [{"index": 0, "message": {"role": "assistant", "content": reply_text}, "finish_reason": "stop"}],
-            })
-
-        resp = web.StreamResponse(
-            status=200,
-            headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Jaeger-Session-Id": sid},
-        )
-        await resp.prepare(request)
-        chunk1 = {"id": completion_id, "object": "chat.completion.chunk", "created": created, "model": model_name,
-                  "choices": [{"index": 0, "delta": {"role": "assistant", "content": reply_text}, "finish_reason": None}]}
-        chunk2 = {"id": completion_id, "object": "chat.completion.chunk", "created": created, "model": model_name,
-                  "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
-        await resp.write(f"data: {json.dumps(chunk1)}\n\n".encode("utf-8"))
-        await resp.write(f"data: {json.dumps(chunk2)}\n\n".encode("utf-8"))
-        await resp.write(b"data: [DONE]\n\n")
-        await resp.write_eof()
-        return resp
-
     async def list_artifacts_route(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Artifacts require owner access."}, status=403)
@@ -493,7 +429,6 @@ def register_session_routes(
     app.router.add_post("/v1/chat/session", main_chat_session)
     app.router.add_get("/v1/chat/topics", chat_topics)
     app.router.add_get("/v1/chat/search", chat_search)
-    app.router.add_post("/v1/chat/completions", openai_chat_completions)
     app.router.add_get("/v1/sessions", list_sessions)
     app.router.add_post("/v1/sessions", create_session)
     app.router.add_delete("/v1/sessions/{session_id}", delete_session)

@@ -114,6 +114,120 @@ class EventJournalRepository:
             "result": json.loads(row["result_json"] or "{}"),
         }
 
+    def list_requests(
+        self,
+        *,
+        session_id: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """List recent gateway runs across sessions with optional session/status filters."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if session_id:
+            clauses.append("session_id = ?")
+            params.append(session_id)
+        if status:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        lim = max(1, min(int(limit), 200))
+        params.append(lim)
+        with self._db._lock, self._db.connect() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM requests {where} ORDER BY updated_at DESC, created_at DESC LIMIT ?",
+                params,
+            ).fetchall()
+        return [
+            {
+                "request_id": row["request_id"],
+                "session_id": row["session_id"],
+                "status": row["status"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "result": json.loads(row["result_json"] or "{}"),
+            }
+            for row in rows
+        ]
+
+    def save_openai_response(
+        self,
+        *,
+        response_id: str,
+        session_id: str,
+        model: str,
+        status: str,
+        payload: Mapping[str, Any],
+        previous_response_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Persist an OpenAI Responses API envelope for GET/DELETE and previous_response_id chaining."""
+        now = time.time()
+        payload_json = json.dumps(dict(payload), ensure_ascii=False)
+        with self._db._lock, self._db.connect() as conn:
+            conn.execute(
+                """INSERT INTO openai_responses(
+                       response_id, session_id, previous_response_id, model, status, payload_json, created_at, updated_at
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(response_id) DO UPDATE SET
+                       status = excluded.status,
+                       payload_json = excluded.payload_json,
+                       updated_at = excluded.updated_at""",
+                (response_id, session_id, previous_response_id, model, status, payload_json, now, now),
+            )
+            conn.commit()
+        return dict(payload)
+
+    def get_openai_response(self, response_id: str) -> dict[str, Any] | None:
+        with self._db._lock, self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM openai_responses WHERE response_id = ?",
+                (response_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        payload = json.loads(row["payload_json"] or "{}")
+        if isinstance(payload, dict):
+            payload.setdefault("id", row["response_id"])
+            payload.setdefault("session_id", row["session_id"])
+            payload.setdefault("previous_response_id", row["previous_response_id"])
+            payload.setdefault("model", row["model"])
+            payload.setdefault("status", row["status"])
+            return payload
+        return None
+
+    def list_openai_responses(
+        self,
+        *,
+        session_id: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        lim = max(1, min(int(limit), 200))
+        with self._db._lock, self._db.connect() as conn:
+            if session_id:
+                rows = conn.execute(
+                    "SELECT * FROM openai_responses WHERE session_id = ? ORDER BY created_at DESC LIMIT ?",
+                    (session_id, lim),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM openai_responses ORDER BY created_at DESC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(row["payload_json"] or "{}")
+            if isinstance(payload, dict):
+                payload.setdefault("id", row["response_id"])
+                payload.setdefault("session_id", row["session_id"])
+                out.append(payload)
+        return out
+
+    def delete_openai_response(self, response_id: str) -> bool:
+        with self._db._lock, self._db.connect() as conn:
+            cur = conn.execute("DELETE FROM openai_responses WHERE response_id = ?", (response_id,))
+            conn.commit()
+        return cur.rowcount > 0
+
     def find_dispatch_receipt(self, session_id: str, request_id: str) -> dict[str, Any] | None:
         with self._db.connect() as conn:
             row = conn.execute("""SELECT content, metadata_json FROM messages

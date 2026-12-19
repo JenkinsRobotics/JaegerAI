@@ -237,6 +237,19 @@ CREATE TABLE IF NOT EXISTS agent_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_agent_messages_to_status
     ON agent_messages(to_agent, status, created_at);
+CREATE TABLE IF NOT EXISTS openai_responses (
+    response_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    previous_response_id TEXT,
+    model TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'completed',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    FOREIGN KEY(session_id) REFERENCES sessions(session_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_openai_responses_session
+    ON openai_responses(session_id, created_at DESC);
 """
 
 
