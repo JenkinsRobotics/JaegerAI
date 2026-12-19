@@ -13,19 +13,25 @@ from .adapters import (
     build_telegram_adapter,
 )
 from .discord_guard import AmbientMessage, AmbientRoomBuffer, BotLoopGuard, is_mentioned
+from .pairing import ApprovedSender, ChannelPairingStore, PAIRING_POLICIES, PairingConflict, PairingRequest
 from .relay import ChannelHub, OutboxMessage, SUPPORTED_CHANNELS
 from .webhook import WEBHOOK_TIMEOUT_S, WebhookConfigError, build_webhook_adapter
 
 __all__ = [
     "AmbientMessage",
+    "ApprovedSender",
     "AmbientRoomBuffer",
     "BotLoopGuard",
     "ChannelConfigError",
     "ChannelConfigStore",
     "ChannelHub",
+    "ChannelPairingStore",
     "ChannelIngressSupervisor",
     "DiscordChannelPoller",
     "OutboxMessage",
+    "PAIRING_POLICIES",
+    "PairingConflict",
+    "PairingRequest",
     "SUPPORTED_CHANNELS",
     "SlackChannelPoller",
     "TelegramPoller",

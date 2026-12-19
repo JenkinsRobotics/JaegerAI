@@ -121,3 +121,80 @@ async def test_channel_drafts_list_edit_discard_and_approve_flow(tmp_path):
             assert (await client.post("/v1/channels/messages/msg_unknown/discard", json={})).status == 404
     finally:
         coordinator.close()
+
+
+@pytest.mark.asyncio
+async def test_channel_pairing_routes_and_inbound_authorization(tmp_path):
+    store, hub = GatewayStore(tmp_path / "gateway.sqlite"), SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {})
+    channels = ChannelHub(tmp_path)
+    try:
+        async with TestClient(TestServer(create_gateway_app(
+            store=store, hub=hub, coordinator=coordinator, channel_hub=channels,
+        ))) as client:
+            pol = await client.put("/v1/channels/pairing/policy", json={"channel": "telegram", "policy": "pairing"})
+            assert pol.status == 200
+            assert (await pol.json())["policy"] == "pairing"
+
+            inb1 = await client.post("/v1/channels/inbound", json={
+                "channel": "telegram",
+                "external_thread_id": "chat_77",
+                "external_message_id": "m1",
+                "sender": "tg_stranger",
+                "body": "hello",
+            })
+            assert inb1.status == 403
+            b1 = await inb1.json()
+            assert b1["error"] == "sender_not_authorized" and b1["pairing_required"] is True
+            code = b1["code"]
+            assert isinstance(code, str) and len(code) == 8
+
+            ov = await (await client.get("/v1/channels/pairing?channel=telegram")).json()
+            assert ov["ok"] is True and ov["pending_count"] == 1 and ov["pending"][0]["code"] == code
+
+            appr = await client.post("/v1/channels/pairing/approve", json={"code": code, "label": "Friend"})
+            assert appr.status == 200
+            assert (await appr.json())["approved"]["sender_id"] == "tg_stranger"
+
+            inb2 = await client.post("/v1/channels/inbound", json={
+                "channel": "telegram",
+                "external_thread_id": "chat_77",
+                "external_message_id": "m2",
+                "sender": "tg_stranger",
+                "body": "hello again",
+            })
+            assert inb2.status == 201
+
+            rev = await client.delete("/v1/channels/pairing/approved/telegram/tg_stranger")
+            assert rev.status == 200
+            inb3 = await client.post("/v1/channels/inbound", json={
+                "channel": "telegram",
+                "external_thread_id": "chat_77",
+                "external_message_id": "m3",
+                "sender": "tg_stranger",
+                "body": "after revoke",
+            })
+            assert inb3.status == 403
+
+            req_r = await client.post("/v1/channels/pairing/request", json={"channel": "slack", "sender_id": "U123", "display_name": "Bob"})
+            assert req_r.status == 201
+            slack_code = (await req_r.json())["request"]["code"]
+            deny_r = await client.post("/v1/channels/pairing/deny", json={"code": slack_code})
+            assert deny_r.status == 200
+            assert (await client.post("/v1/channels/pairing/approve", json={"code": slack_code})).status == 409
+            assert (await client.post("/v1/channels/pairing/approve", json={"code": "ZZZZZZZZ"})).status == 404
+
+            assert (await client.put("/v1/channels/pairing/policy", json={"channel": "slack", "policy": "allowlist"})).status == 200
+            blocked = await client.post("/v1/channels/inbound", json={
+                "channel": "slack", "external_thread_id": "C1", "external_message_id": "s1", "sender": "U999", "body": "hi",
+            })
+            assert blocked.status == 403
+            assert (await blocked.json())["pairing_required"] is False
+            add_r = await client.post("/v1/channels/pairing/approved", json={"channel": "slack", "sender_id": "U999", "label": "Ops"})
+            assert add_r.status == 201
+            ok_r = await client.post("/v1/channels/inbound", json={
+                "channel": "slack", "external_thread_id": "C1", "external_message_id": "s2", "sender": "U999", "body": "hi",
+            })
+            assert ok_r.status == 201
+    finally:
+        coordinator.close()

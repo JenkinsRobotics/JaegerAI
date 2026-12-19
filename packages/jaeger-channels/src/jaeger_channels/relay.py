@@ -31,6 +31,8 @@ except ImportError:  # pragma: no cover - standalone fallback
         return value
 
 
+from .pairing import ChannelPairingStore
+
 SUPPORTED_CHANNELS = ("local_log", "imessage", "telegram", "discord", "slack", "webhook", "email")
 
 _OUTBOX_COLS = (
@@ -74,6 +76,7 @@ class ChannelHub:
             "local_log": lambda recipient, body: {"delivered": True, "recipient": recipient, "bytes": len(body)},
         }
         self._init_db()
+        self.pairing = ChannelPairingStore(self._dir)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self._db), timeout=10.0)
@@ -266,6 +269,7 @@ class ChannelHub:
         return {
             "supported_channels": list(SUPPORTED_CHANNELS),
             "configured_adapters": sorted(self._adapters.keys()),
+            "pairing": self.pairing.status(),
             "pending_approval": counts.get("queued_for_approval", 0),
             "sent_count": counts.get("sent", 0),
             "delivery_unknown": counts.get("delivery_unknown", 0),

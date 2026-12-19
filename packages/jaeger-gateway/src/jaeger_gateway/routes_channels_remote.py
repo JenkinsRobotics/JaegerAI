@@ -10,6 +10,9 @@ from aiohttp import web
 
 from jaeger_channels.relay import DeliveryConflict
 
+from jaeger_channels.pairing import PairingConflict
+
+from .routes_channels_pairing import register_channel_pairing_routes
 from .routes_helpers import owner_local_only, strict_json_object
 from .store import RequestConflictError
 
@@ -221,6 +224,15 @@ def register_channels_remote_routes(
         for field in ("external_thread_id", "external_message_id", "sender", "body"):
             if not isinstance(body[field], str):
                 return web.json_response({"ok": False, "error": f"{field} must be a string"}, status=400)
+        if channel_hub is not None and getattr(channel_hub, "pairing", None) is not None:
+            try:
+                auth_check = await asyncio.to_thread(channel_hub.pairing.check_inbound, channel, body["sender"])
+            except PairingConflict as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=429)
+            except ValueError:
+                return web.json_response({"ok": False, "error": "invalid inbound channel message"}, status=400)
+            if not auth_check.get("authorized"):
+                return web.json_response({"ok": False, "error": "sender_not_authorized", **auth_check}, status=403)
         try:
             result = await asyncio.to_thread(
                 store.ingest_channel_message, channel, body["external_thread_id"], body["external_message_id"], body["sender"], body["body"],
@@ -360,6 +372,7 @@ def register_channels_remote_routes(
     app.router.add_post("/v1/channels/messages/{message_id}/approve", channels_approve)
     app.router.add_post("/v1/channels/messages/{message_id}/reconcile", partial(channels_reconcile, channel_hub=channel_hub))
     app.router.add_post("/v1/channels/inbound", channels_inbound)
+    register_channel_pairing_routes(app, channel_hub=channel_hub)
     app.router.add_post("/v1/sessions/{session_id}/channel-reply", channels_reply)
     app.router.add_get("/v1/remote/hosts", list_remote_hosts)
     app.router.add_get("/v1/remote/discover", discover_remote_routes_route)
