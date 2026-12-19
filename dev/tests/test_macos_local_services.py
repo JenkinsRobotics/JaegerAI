@@ -137,3 +137,63 @@ def test_macos_app_stamps_bundle_version():
     assert 'MACOS_APP_VERSION = "0.0.9-dev"' in source
     assert 'plist["CFBundleShortVersionString"] = MACOS_APP_VERSION' in source
     assert 'plist["CFBundleVersion"] = MACOS_APP_VERSION' in source
+
+
+CHROME = MACOS / "ShellChrome.swift"
+
+
+def test_window_resize_bounds_allow_compact_medium_and_desktop_sizes():
+    main = (MACOS / "main.swift").read_text()
+    chrome = CHROME.read_text()
+    show = _section(main, "@objc private func showWindow", "@objc private func awakeSettings")
+    assert ".resizable" in show
+    assert "ShellChrome.apply(to: window, webView: view)" in show
+    # No stale fixed minimum that disagrees with the chrome bounds.
+    assert "window.minSize" not in show
+    assert "static let minimumContentSize = NSSize(width: 480, height: 600)" in chrome
+    assert "window.styleMask.insert(.resizable)" in chrome
+    assert "window.contentMinSize = minimumContentSize" in chrome
+    # The web view fills the content area at every size.
+    assert "webView.autoresizingMask = [.width, .height]" in chrome
+
+
+def test_dark_light_canvas_uses_dynamic_token_colors():
+    chrome = CHROME.read_text()
+    assert "NSColor(name: NSColor.Name(\"JaegerCanvas\"))" in chrome
+    assert "bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? darkCanvas : lightCanvas" in chrome
+    # Locked tokens v1.0.0: color.light.bg #fcfcfc, color.dark.bg #121212.
+    assert "lightCanvas = NSColor(srgbRed: 0xFC / 255, green: 0xFC / 255, blue: 0xFC / 255, alpha: 1)" in chrome
+    assert "darkCanvas = NSColor(srgbRed: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255, alpha: 1)" in chrome
+    assert "window.backgroundColor = canvas" in chrome
+    assert "webView.underPageBackgroundColor = canvas" in chrome
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit dynamic colours")
+def test_dynamic_canvas_resolves_token_colors_in_light_and_dark(tmp_path):
+    harness = tmp_path / "main.swift"  # top-level code needs main.swift
+    harness.write_text(
+        """
+import AppKit
+func hex(_ color: NSColor, in name: NSAppearance.Name) -> String {
+    var out = ""
+    NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
+        let c = color.usingColorSpace(.sRGB)!
+        out = String(format: "#%02x%02x%02x", Int((c.redComponent * 255).rounded()),
+                     Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+    }
+    return out
+}
+precondition(hex(ShellChrome.canvas, in: .aqua) == "#fcfcfc")
+precondition(hex(ShellChrome.canvas, in: .darkAqua) == "#121212")
+precondition(ShellChrome.minimumContentSize == NSSize(width: 480, height: 600))
+print("chrome ok")
+"""
+    )
+    executable = tmp_path / "chrome"
+    subprocess.run(
+        ["xcrun", "swiftc", "-module-cache-path", str(tmp_path / "swift-cache"),
+         str(CHROME), str(harness), "-o", str(executable)],
+        check=True, timeout=120,
+    )
+    result = subprocess.run([str(executable)], check=True, timeout=10, capture_output=True, text=True)
+    assert result.stdout.strip() == "chrome ok"
