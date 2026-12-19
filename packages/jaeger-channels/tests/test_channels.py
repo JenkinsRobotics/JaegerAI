@@ -119,3 +119,52 @@ def test_discord_ambient_room_buffer_and_bot_loop_guard() -> None:
     assert delivered[0][0] == "bob"
     assert "alice: servo wiring done" in delivered[0][1]
     assert "@jaeger what did alice finish?" in delivered[0][1]
+
+
+def test_outbox_draft_edit_discard_and_filter(tmp_path: Path) -> None:
+    hub = ChannelHub(tmp_path)
+    sent: list[tuple[str, str]] = []
+    hub.register_adapter("telegram", lambda r, b: sent.append((r, b)) or {"delivered": True})
+
+    draft = hub.enqueue(channel="telegram", recipient="alice", body="Initial text")
+    assert draft.status == "queued_for_approval"
+
+    # Edit recipient and body (secret in body is redacted)
+    edited = hub.update_draft(
+        draft.message_id,
+        recipient="bob",
+        body="Updated with sk-1234567890abcdef1234567890abcdef",
+    )
+    assert edited.recipient == "bob"
+    assert "sk-1234567890abcdef" not in edited.body
+    assert "edited_at" in edited.receipt
+
+    # Pending filter returns only queued_for_approval
+    pending = hub.list_outbox(status="queued_for_approval")
+    assert [m.message_id for m in pending] == [draft.message_id]
+
+    # Discard draft (idempotent) and verify approve_delivery cannot send it
+    discarded = hub.discard_draft(draft.message_id, reason="changed mind")
+    assert discarded.status == "discarded"
+    assert discarded.receipt["discard_reason"] == "changed mind"
+    assert hub.discard_draft(draft.message_id).status == "discarded"
+    assert hub.approve_delivery(draft.message_id).status == "discarded"
+    assert sent == []
+    assert hub.list_outbox(status="queued_for_approval") == []
+    assert hub.status()["discarded_count"] == 1
+
+    # Editing a discarded draft or unknown id fails closed
+    with pytest.raises(DeliveryConflict):
+        hub.update_draft(draft.message_id, body="too late")
+    with pytest.raises(KeyError):
+        hub.update_draft("msg_missing", body="nope")
+    with pytest.raises(ValueError):
+        hub.update_draft(draft.message_id)
+
+    # Already-sent message cannot be edited or discarded
+    live = hub.enqueue(channel="telegram", recipient="carol", body="Send me")
+    assert hub.approve_delivery(live.message_id).status == "sent"
+    with pytest.raises(DeliveryConflict):
+        hub.update_draft(live.message_id, body="mutate")
+    with pytest.raises(DeliveryConflict):
+        hub.discard_draft(live.message_id)

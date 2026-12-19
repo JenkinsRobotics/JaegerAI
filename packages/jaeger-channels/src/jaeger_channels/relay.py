@@ -52,7 +52,7 @@ class OutboxMessage:
     channel: str
     recipient: str
     body: str
-    status: str  # queued_for_approval | sending | sent | delivery_unknown | dry_run
+    status: str  # queued_for_approval | sending | sent | delivery_unknown | dry_run | discarded
     dry_run: bool
     approved: bool
     receipt: dict[str, Any]
@@ -269,6 +269,7 @@ class ChannelHub:
             "pending_approval": counts.get("queued_for_approval", 0),
             "sent_count": counts.get("sent", 0),
             "delivery_unknown": counts.get("delivery_unknown", 0),
+            "discarded_count": counts.get("discarded", 0),
         }
 
     def recover_interrupted_deliveries(self) -> int:
@@ -378,15 +379,86 @@ class ChannelHub:
                 (message_id, recipient, label, time.time()),
             )
 
-    def list_outbox(self, *, limit: int = 50) -> list[OutboxMessage]:
+    def update_draft(
+        self,
+        message_id: str,
+        *,
+        recipient: str | None = None,
+        body: str | None = None,
+    ) -> OutboxMessage:
+        """Edit an unapproved outbox draft before sending (with secret redaction)."""
+        if recipient is None and body is None:
+            raise ValueError("At least one of recipient or body must be provided.")
+        new_recipient: str | None = None
+        if recipient is not None:
+            if not isinstance(recipient, str) or not recipient.strip():
+                raise ValueError("recipient must be a non-empty string.")
+            new_recipient = recipient.strip()
+        new_body: str | None = None
+        if body is not None:
+            if not isinstance(body, str) or not body.strip():
+                raise ValueError("body must be a non-empty string.")
+            new_body = redact_text(body)
         with self._lock, self._connect() as conn:
-            rows = conn.execute(
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(f"SELECT {_OUTBOX_COLS} FROM outbox WHERE message_id = ?", (message_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"unknown message_id: {message_id}")
+            msg = self._row_to_message(row)
+            if msg.status != "queued_for_approval" or msg.approved:
+                raise DeliveryConflict("Only an unapproved draft can be edited.")
+            final = replace(
+                msg,
+                recipient=new_recipient if new_recipient is not None else msg.recipient,
+                body=new_body if new_body is not None else msg.body,
+                receipt={**msg.receipt, "edited_at": time.time()},
+            )
+            updated = conn.execute(
                 """
-                SELECT message_id, channel, recipient, body, status, dry_run, approved, receipt_json, created_at
-                FROM outbox ORDER BY created_at DESC LIMIT ?
+                UPDATE outbox SET recipient = ?, body = ?, receipt_json = ?
+                WHERE message_id = ? AND status = 'queued_for_approval' AND approved = 0
                 """,
-                (limit,),
-            ).fetchall()
+                (final.recipient, final.body, json.dumps(final.receipt), final.message_id),
+            ).rowcount
+            if updated != 1:
+                raise DeliveryConflict("Only an unapproved draft can be edited.")
+            conn.commit()
+            return final
+
+    def discard_draft(self, message_id: str, *, reason: str = "") -> OutboxMessage:
+        """Discard an unapproved outbox draft so it cannot be approved or sent."""
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(f"SELECT {_OUTBOX_COLS} FROM outbox WHERE message_id = ?", (message_id,)).fetchone()
+            if row is None:
+                raise KeyError(f"unknown message_id: {message_id}")
+            msg = self._row_to_message(row)
+            if msg.status == "discarded":
+                return msg
+            if msg.status != "queued_for_approval" or msg.approved:
+                raise DeliveryConflict("Only an unapproved draft can be discarded.")
+            receipt = {**msg.receipt, "discarded_at": time.time()}
+            clean_reason = redact_text(reason.strip()) if isinstance(reason, str) and reason.strip() else ""
+            if clean_reason:
+                receipt["discard_reason"] = clean_reason
+            final = replace(msg, status="discarded", approved=False, receipt=receipt)
+            if not self._persist(conn, final, expected="queued_for_approval"):
+                raise DeliveryConflict("Only an unapproved draft can be discarded.")
+            conn.commit()
+            return final
+
+    def list_outbox(self, *, limit: int = 50, status: str | None = None) -> list[OutboxMessage]:
+        with self._lock, self._connect() as conn:
+            if status is None:
+                rows = conn.execute(
+                    f"SELECT {_OUTBOX_COLS} FROM outbox ORDER BY created_at DESC LIMIT ?",
+                    (limit,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    f"SELECT {_OUTBOX_COLS} FROM outbox WHERE status = ? ORDER BY created_at DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
         return [self._row_to_message(r) for r in rows]
 
 

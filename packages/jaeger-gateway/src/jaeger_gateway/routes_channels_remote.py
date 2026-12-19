@@ -35,6 +35,86 @@ async def channels_reconcile(request: web.Request, *, channel_hub: Any) -> web.R
     return web.json_response({"ok": True, "message": msg.to_dict()})
 
 
+async def channels_drafts_list(request: web.Request, *, store: Any, channel_hub: Any) -> web.Response:
+    if not owner_local_only(request):
+        return web.json_response({"ok": False, "error": "Channel drafts are owner-local only."}, status=403)
+    if channel_hub is None:
+        return web.json_response({"ok": True, "drafts": [], "pending_count": 0})
+    raw_limit = request.query.get("limit")
+    limit = 50
+    if raw_limit is not None:
+        try:
+            limit = max(1, min(200, int(raw_limit)))
+        except ValueError:
+            return web.json_response({"ok": False, "error": "limit must be an integer"}, status=400)
+    status_filter = (request.query.get("status") or "queued_for_approval").strip()
+    await asyncio.to_thread(store.stage_notification_emails, channel_hub)
+    drafts = await asyncio.to_thread(
+        channel_hub.list_outbox,
+        limit=limit,
+        status=None if status_filter == "all" else status_filter,
+    )
+    return web.json_response({"ok": True, "drafts": [m.to_dict() for m in drafts], "pending_count": len(drafts)})
+
+
+async def channels_draft_patch(request: web.Request, *, channel_hub: Any) -> web.Response:
+    if not owner_local_only(request):
+        return web.json_response({"ok": False, "error": "Draft editing is owner-local only."}, status=403)
+    if channel_hub is None:
+        return web.json_response({"ok": False, "error": "channel hub unavailable"}, status=501)
+    body = await strict_json_object(request)
+    if isinstance(body, web.Response):
+        return body
+    if not body or not set(body).issubset({"recipient", "body"}):
+        return web.json_response({"ok": False, "error": "Provide recipient and/or body to update a draft."}, status=400)
+    recipient = body.get("recipient")
+    if "recipient" in body and (not isinstance(recipient, str) or not recipient.strip() or len(recipient) > 512):
+        return web.json_response({"ok": False, "error": "recipient must be a non-empty string up to 512 chars"}, status=400)
+    content = body.get("body")
+    if "body" in body and (not isinstance(content, str) or not content.strip() or len(content) > 20_000):
+        return web.json_response({"ok": False, "error": "body must be a non-empty string up to 20000 chars"}, status=400)
+    try:
+        msg = await asyncio.to_thread(
+            channel_hub.update_draft,
+            request.match_info["message_id"],
+            recipient=recipient if "recipient" in body else None,
+            body=content if "body" in body else None,
+        )
+    except KeyError:
+        return web.json_response({"ok": False, "error": "message not found"}, status=404)
+    except DeliveryConflict as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=409)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+    return web.json_response({"ok": True, "message": msg.to_dict()})
+
+
+async def channels_draft_discard(request: web.Request, *, channel_hub: Any) -> web.Response:
+    if not owner_local_only(request):
+        return web.json_response({"ok": False, "error": "Draft discard is owner-local only."}, status=403)
+    if channel_hub is None:
+        return web.json_response({"ok": False, "error": "channel hub unavailable"}, status=501)
+    reason = ""
+    raw = await request.text()
+    if raw.strip():
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        if not set(body).issubset({"reason"}):
+            return web.json_response({"ok": False, "error": "Only optional reason is accepted."}, status=400)
+        if "reason" in body:
+            if not isinstance(body["reason"], str) or len(body["reason"]) > 500:
+                return web.json_response({"ok": False, "error": "reason must be a string up to 500 chars"}, status=400)
+            reason = body["reason"]
+    try:
+        msg = await asyncio.to_thread(channel_hub.discard_draft, request.match_info["message_id"], reason=reason)
+    except KeyError:
+        return web.json_response({"ok": False, "error": "message not found"}, status=404)
+    except DeliveryConflict as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=409)
+    return web.json_response({"ok": True, "message": msg.to_dict()})
+
+
 def register_channels_remote_routes(
     app: web.Application,
     *,
@@ -274,6 +354,9 @@ def register_channels_remote_routes(
     app.router.add_get("/v1/channels/status", channels_status)
     app.router.add_put("/v1/channels/email/preferences", email_preferences)
     app.router.add_post("/v1/channels/send", channels_send)
+    app.router.add_get("/v1/channels/drafts", partial(channels_drafts_list, store=store, channel_hub=channel_hub))
+    app.router.add_patch("/v1/channels/messages/{message_id}", partial(channels_draft_patch, channel_hub=channel_hub))
+    app.router.add_post("/v1/channels/messages/{message_id}/discard", partial(channels_draft_discard, channel_hub=channel_hub))
     app.router.add_post("/v1/channels/messages/{message_id}/approve", channels_approve)
     app.router.add_post("/v1/channels/messages/{message_id}/reconcile", partial(channels_reconcile, channel_hub=channel_hub))
     app.router.add_post("/v1/channels/inbound", channels_inbound)
