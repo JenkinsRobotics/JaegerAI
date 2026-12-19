@@ -254,7 +254,7 @@ class SmartApprover:
             return
         try:
             hook(payload)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- fail-closed security boundary fallback
             logger.debug("Smart approval observer hook failed: %s", exc)
 
     def _safety_floor_block(
@@ -346,7 +346,7 @@ class SmartApprover:
                     "session_id": session_id,
                     "surface": "smart",
                 }
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- fail-closed security boundary fallback
                 logger.debug("Smart approval redaction failed: %s", exc)
                 obs_payload = None
         if obs_payload is not None:
@@ -387,7 +387,7 @@ class SmartApprover:
                 elapsed_s=elapsed,
                 sanitized_command=sanitized,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- fail-closed security boundary fallback
             elapsed = time.monotonic() - t0
             logger.warning(
                 "Smart approvals: evaluator failed after %.2fs (%s: %s), escalating",

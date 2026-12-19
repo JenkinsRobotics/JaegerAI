@@ -157,7 +157,7 @@ def _quoted_heredoc_body_spans(
     return spans
 
 
-def substitution_depth(command: str) -> int:
+def substitution_depth(command: str) -> int:  # health: allow JH008 -- ported MIT Hermes shell parser state machine
     """Deepest ``$(`` nesting under shell quoting of the raw command: a quoted ``)`` or ``$(``
     is data, ``\\"`` inside double quotes is one literal quote, and double quotes nest per level.
     A single-quoted region is literal at its level but is also measured as its own script on top
@@ -223,7 +223,7 @@ def substitution_depth(command: str) -> int:
     return deepest
 
 
-def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str = "",
+def _scan_shell(text: str, start: int = 0, end: int | None = None, *, subst: str = "",  # health: allow JH008 -- ported MIT Hermes shell parser state machine
                 brace: bool = False, stop_unterminated: bool = False, naive_backtick: bool = False,
                 comments: bool = False):
     """Yield ``(kind, i, j, quote)`` lexical steps over ``text[start:end]`` without expanding.

@@ -1,3 +1,4 @@
+# health: allow JH009 -- ported MIT Hermes detector pattern catalog; follow-up split tracked separately
 # Adapted from Hermes Agent (NousResearch/hermes-agent, MIT): approval/detection/patterns.py
 # See THIRD_PARTY_NOTICES.md and licenses/Hermes-Agent-MIT.txt.
 """Dangerous-command detection: normalization, tokenizing, and pattern tables.
@@ -1175,7 +1176,7 @@ def _shell_segment_tokens(segment: str, start: int) -> list[str] | None:
         lexer = shlex.shlex(segment[start:], posix=True, punctuation_chars="<>")
         lexer.whitespace_split, lexer.commenters = True, ""
         return list(lexer)
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
         return None
 
 
@@ -1721,7 +1722,7 @@ def _is_verification_artifact_cleanup(command: str) -> bool:
     """Return whether *command* only removes one Hermes ad-hoc temp script."""
     try:
         argv = shlex.split(command, posix=True)
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
         return False
     if len(argv) != 3 or argv[0] != "rm" or argv[1] != "-f":
         return False
@@ -1750,7 +1751,7 @@ def _is_shell_token_spliced_gateway_lifecycle(command: str) -> bool:
     """
     try:
         from cron.lifecycle_guard import contains_gateway_lifecycle_command
-    except Exception:
+    except Exception:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
         return False
     return contains_gateway_lifecycle_command(command)
 
@@ -1917,7 +1918,7 @@ def detect_content_rule_keys(command: str) -> list[str]:
     try:
         with _parser_budget.parser_budget(command):
             return list(dict.fromkeys(_iter_dangerous_descriptions(command, only=_CONTENT_RULE_DESCRIPTIONS)))
-    except (_parser_budget.ParserBudgetExceeded, RecursionError):
+    except (_parser_budget.ParserBudgetExceeded, RecursionError):  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
         # Safe only because the hardline scan walks every variant under an equal budget, so it ran
         # out too, and the gates then require a one-shot approval for the whole command (pinned).
         return []

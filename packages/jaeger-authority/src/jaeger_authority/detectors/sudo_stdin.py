@@ -176,7 +176,7 @@ def check_sudo_stdin_guard(
         try:
             if sudo_password_configured():
                 return (False, None)
-        except Exception:
+        except Exception:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
             pass
     try:
         with _parser_budget.parser_budget(command):

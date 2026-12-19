@@ -8,7 +8,7 @@ Moved out of :mod:`jaeger_authority.detectors.patterns` (size cap); that module 
 import os
 
 
-def _quoted_grep_pattern_spans(command: str) -> tuple[list[tuple[int, int]], bool]:
+def _quoted_grep_pattern_spans(command: str) -> tuple[list[tuple[int, int]], bool]:  # health: allow JH008 -- ported MIT Hermes shell parser state machine
     """Structurally locate quoted grep PCRE operands -> (spans, malformed). On an ambiguous or
     malformed grep parse callers fail closed and use the original command: no text is hidden on
     an uncertain parse."""

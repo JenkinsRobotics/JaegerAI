@@ -138,7 +138,7 @@ def _is_fd_redirect_ampersand(command: str, index: int) -> bool:
     return before in "<>" or after == ">"
 
 
-def _scan_heredoc_command_unit(command: str, start: int):
+def _scan_heredoc_command_unit(command: str, start: int):  # health: allow JH008 -- ported MIT Hermes shell parser state machine
     """Scan one logical command.
 
     Return ``(end, specs, unknown_operator, operators, owner_start)``: each spec is

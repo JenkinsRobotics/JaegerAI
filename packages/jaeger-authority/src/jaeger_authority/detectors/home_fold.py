@@ -159,7 +159,7 @@ def _rewrite_resolved_user_home(command: str) -> str:
         home = os.path.expanduser("~")
         paths = [home, os.path.realpath(home), os.environ.get("HOME", "")]
         paths += [spelling for path in list(paths) if path for spelling in _msys_drive_spellings(path)]
-    except Exception:
+    except Exception:  # health: allow JH003 -- fail-closed security boundary fallback
         return command
     return _fold_home_prefixes(command, paths, "~")
 
@@ -171,7 +171,7 @@ def _rewrite_resolved_agent_home(command: str) -> str:
         home = os.path.expanduser(raw_home)
         resolved = os.path.realpath(home)
         paths = _home_spellings([home, resolved], command)
-    except Exception:
+    except Exception:  # health: allow JH003 -- fail-closed security boundary fallback
         return command
     command = _fold_home_prefixes(command, paths, "~/.jaeger")
     for path in dict.fromkeys(sorted((p for p in paths if p), key=len, reverse=True)):

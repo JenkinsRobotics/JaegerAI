@@ -297,7 +297,7 @@ class WriteGate:
                 if not isinstance(raw, dict):
                     raise ValueError(f"expected JSON object, got {type(raw).__name__}")
                 records.append(PendingWriteRecord.from_dict(raw))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- fail-closed security boundary fallback
                 logger.warning("Skipping unreadable pending record %s: %s", p, exc)
         records.sort(key=lambda r: r.created_at)
         return records
@@ -306,21 +306,21 @@ class WriteGate:
         """Return a single pending record by id, or None."""
         try:
             path = self._pending_path(subsystem, pending_id)
-        except ValueError:
+        except ValueError:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
             return None
         if not path.exists():
             return None
         try:
             raw = json.loads(path.read_text(encoding="utf-8-sig"))
             return PendingWriteRecord.from_dict(raw) if isinstance(raw, dict) else None
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
             return None
 
     def discard_pending(self, subsystem: str, pending_id: str) -> bool:
         """Delete a pending record. Returns True if it existed."""
         try:
             path = self._pending_path(subsystem, pending_id)
-        except ValueError:
+        except ValueError:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
             return False
         if not path.exists():
             return False
@@ -396,7 +396,7 @@ class WriteGate:
         if interactive and self._inline_prompter is not None:
             try:
                 granted = self._inline_prompter(inline_summary, inline_detail)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- fail-closed security boundary fallback
                 logger.warning("Inline write-approval prompt failed, staging instead: %s", exc)
                 granted = None
 

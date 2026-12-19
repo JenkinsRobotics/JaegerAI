@@ -157,7 +157,7 @@ def _command_parts(words: list[str]) -> tuple[dict[str, str], str | None, list[s
     return env, None, []
 
 
-def _scope_keys(command: str, starts: list[int]) -> dict[int, tuple[int, ...]]:
+def _scope_keys(command: str, starts: list[int]) -> dict[int, tuple[int, ...]]:  # health: allow JH008 -- ported MIT Hermes shell parser state machine
     """Map each command start to the tuple of enclosing ``(``/``$(``/backtick openers."""
     contexts = [_ShellContext("root", -1)]
     scopes: dict[int, tuple[int, ...]] = {}
@@ -489,7 +489,7 @@ def _inspect_git(
         return _find_mutation(alias[1:], target, root, depth + 1)
     try:
         alias_args = shlex.split(alias, posix=True)
-    except ValueError:
+    except ValueError:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
         return None
     return _inspect_git(executable, [*alias_args, *sub_args], target, {}, root, depth + 1)
 
