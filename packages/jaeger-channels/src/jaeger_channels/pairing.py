@@ -34,7 +34,7 @@ MAX_TTL_SECONDS = 86_400.0
 DEFAULT_MAX_PENDING_PER_CHANNEL = 20
 DEFAULT_MAX_PENDING_TOTAL = 100
 
-VALID_CHANNELS = frozenset({"local_log", "imessage", "telegram", "discord", "slack", "webhook", "email"})
+VALID_CHANNELS = frozenset({"local_log", "imessage", "telegram", "discord", "slack", "matrix", "webhook", "email"})
 
 
 class PairingConflict(ValueError):
