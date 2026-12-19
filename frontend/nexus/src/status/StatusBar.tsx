@@ -3,7 +3,8 @@ import { FooterIcon } from './FooterIcon.tsx';
 import type { FooterAPI } from '../gateway/index.ts';
 import type { useStatusBar } from './useStatusBar.ts';
 import { FooterMenu, type Target } from './FooterMenu.tsx';
-import { loadStatusCollapsed, saveStatusCollapsed, workspaceLabel, versionChipLabel } from './model.ts';
+import { OctagonAlert } from 'lucide-react';
+import { estopChipLabel, loadStatusCollapsed, saveStatusCollapsed, workspaceLabel, versionChipLabel } from './model.ts';
 import { loadChips } from './model.ts';
 import './status.css';
 
@@ -22,12 +23,12 @@ const labels = {
   workspace: 'Workspace', 'running-timer': 'Running timer', 'context-usage': 'Context usage',
   'cache-hit-rate': 'Cache hit rate', 'prompt-cache': 'Prompt cache', 'tokens-per-second': 'Tokens per second',
   'session-timer': 'Session timer', 'plan-usage': 'Plan usage', 'system-resources': 'System resources',
-  approvals: 'Approvals', client: 'Client version', backend: 'Backend version',
+  approvals: 'Approvals', estop: 'E-Stop', client: 'Client version', backend: 'Backend version',
 };
 type Id = keyof typeof labels;
 const ids = Object.keys(labels) as Id[];
 const fixed = (id:Id) => id==='client'||id==='backend';
-const defaults = {order:ids, visible:['workspace','approvals','client','backend'] as Id[]};
+const defaults = {order:ids, visible:['workspace','approvals','estop','client','backend'] as Id[]};
 const prefKey = 'nexus.status.items.v1';
 function preferences(){
   try {
@@ -47,7 +48,7 @@ export function StatusBar({bar,sid,api,target,open,intro,files}:StatusBarProps){
   const {facts,pending,cwd}=bar;
   const [collapsed,setCollapsed]=useState(()=>loadStatusCollapsed(browserStorage()));
   const [prefs,setPrefs]=useState(preferences);
-  const visible=prefs.order.filter(id=>prefs.visible.includes(id));
+  const visible=prefs.order.filter(id=>prefs.visible.includes(id)||(id==='estop'&&Boolean(facts.estop?.active)));
   function save(next:typeof defaults){
     setPrefs(next);
     try {browserStorage()?.setItem(prefKey,JSON.stringify(next));} catch { /* Session only. */ }
@@ -71,15 +72,18 @@ export function StatusBar({bar,sid,api,target,open,intro,files}:StatusBarProps){
         }
       }
     };
-    if(id!=='workspace'&&id!=='approvals'&&id!=='client'&&id!=='backend'){
+    if(id!=='workspace'&&id!=='approvals'&&id!=='estop'&&id!=='client'&&id!=='backend'){
       const value=id==='system-resources'?loadChips(facts.monitor).map(pair=>pair.join(' ')).join(' · '):bar.metrics[id];
       return <span key={key} {...attrs} {...drag} tabIndex={0} title={value||'Not reported by Jaeger'}>{labels[id]} {value||'—'}</span>;
     }
     return <button key={key} type="button" {...attrs} {...drag} aria-haspopup="dialog" aria-expanded={target?.panel===id}
-      title={id==='workspace'?cwd||labels[id]:labels[id]} data-pending={id==='approvals'&&pending>0||undefined}
+      title={id==='workspace'?cwd||labels[id]:id==='estop'&&facts.estop?.active?(facts.estop.reason?`E-Stop active: ${facts.estop.reason}`:'E-Stop active: dispatch & routines paused'):labels[id]}
+      data-pending={id==='approvals'&&pending>0||undefined}
+      data-active={id==='estop'&&facts.estop?.active||undefined}
       onClick={e=>open(target?.panel===id?null:{panel:id,anchor:e.currentTarget})}>
       {id==='workspace'?<><FooterIcon name="folder" size={12}/><span>{workspaceLabel(cwd)}</span></>:
        id==='approvals'?<><FooterIcon name="shield" size={14}/>{facts.approvalsMode}{pending>0&&<b className="nx-sb-count">{pending}</b>}</>:
+       id==='estop'?<><OctagonAlert size={13} aria-hidden="true"/><span>{estopChipLabel(facts.estop)}</span></>:
        <><FooterIcon name="hash" size={12}/>{versionChipLabel(id,id==='client'?facts.uiVersion:facts.version)}</>}
     </button>;
   }
@@ -95,6 +99,7 @@ export function StatusBar({bar,sid,api,target,open,intro,files}:StatusBarProps){
   </span>
   {target&&<FooterMenu key={target.panel} target={target} api={api} sid={sid} close={()=>open(null)} cwd={cwd}
     mode={facts.approvalsMode} version={target.panel==='client'?facts.uiVersion:facts.version} account={bar.account}
+    estop={facts.estop??null} onSetEstop={bar.setEstop}
     refresh={bar.refresh} intro={intro} files={files} customize={customize}/>}
   </>;
 }

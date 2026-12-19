@@ -74,3 +74,7 @@ button.nx-sb-chip {border:none;cursor:pointer}
 .nx-foot-menu svg{width:15px;height:15px;flex:none}
 .nx-foot-menu article button{float:right;width:auto}
 .nx-foot-menu form input{box-sizing:border-box;width:100%;padding:8px;color:inherit;background:#141429;border:1px solid #ffffff30;border-radius:6px}
+.nx-sb-chip[data-chip=estop][data-active=true]{background:#b91c1c;color:#fff;font-weight:600}
+.nx-sb-chip[data-chip=estop][data-active=true]:is(:hover,[aria-expanded=true]){background:#dc2626}
+.nx-foot-menu button[data-danger=true]{color:#fca5a5}
+.nx-foot-menu button[data-danger=true]:enabled:hover{background:#b91c1c40;color:#fff}

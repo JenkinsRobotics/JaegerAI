@@ -124,6 +124,10 @@ export interface Gateway {
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
   health(): Promise<{ ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }>;
   systemMonitor(): Promise<SystemSnapshot | null>;
+  /** Current global emergency stop state (`GET /v1/system/estop`). */
+  getEstop?(): Promise<EstopStatus | null>;
+  /** Engage or release global emergency stop (`POST /v1/system/estop`). */
+  setEstop?(active: boolean, reason?: string): Promise<EstopStatus>;
   /** Approvals waiting for the user (`GET /v1/approvals`). */
   pendingApprovals(): Promise<number>;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
@@ -331,3 +335,6 @@ export function asRequestRespondResult(value: unknown): RequestRespondResult {
 
 /** Machine and gateway load as reported by `/v1/system/monitor`; null when not reported. */
 export type SystemSnapshot = { cpuPct: number | null; gpuPct: number | null; ramPct: number | null; swapGb: number | null; pressure: string | null; cores: number | null };
+
+/** Global emergency stop state as reported by `/v1/system/estop`. */
+export type EstopStatus = { active: boolean; dispatchPaused: boolean; reason: string };

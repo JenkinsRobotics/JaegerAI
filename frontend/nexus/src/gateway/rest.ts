@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup } from './settings.ts';
-import type { ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutingInfo, SessionLineage, SessionSummary, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -495,6 +495,26 @@ export class RestClient {
     }
   }
 
+  async getEstop(): Promise<EstopStatus | null> {
+    try {
+      const data = await this.call<Json>('GET', '/v1/system/estop');
+      return toEstopStatus(data);
+    } catch {
+      return null;
+    }
+  }
+
+  async setEstop(active: boolean, reason?: string): Promise<EstopStatus> {
+    const body: Json = { active };
+    const clean = (reason ?? '').trim();
+    if (active && clean) body.reason = clean;
+    const data = await this.call<Json>('POST', '/v1/system/estop', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update E-Stop state.', 400);
+    }
+    return toEstopStatus(data);
+  }
+
   async listModels(refresh=false): Promise<ModelInfo[]> {
     const data = await this.call<Json>('GET', refresh?'/v1/models?refresh=1':'/v1/models');
     const entries = Array.isArray(data.models) ? data.models : Array.isArray(data.data) ? data.data : [];
@@ -529,4 +549,14 @@ export class RestClient {
     if (text(data.sandbox)) out.sandbox = text(data.sandbox);
     return out;
   }
+}
+
+export function toEstopStatus(value: unknown): EstopStatus {
+  const r = isRecord(value) ? value : {};
+  const active = r.active === true;
+  return {
+    active,
+    dispatchPaused: r.dispatch_paused === true || active,
+    reason: active ? text(r.reason) : '',
+  };
 }

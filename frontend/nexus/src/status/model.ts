@@ -1,6 +1,6 @@
 // Status bar: turns gateway facts into the bar's connection state and one line of text.
 // Pure functions only (tested with node); the hook in useStatusBar.ts feeds them from the one client.
-import type { RoutingInfo, SystemSnapshot } from '../gateway/index.ts';
+import type { EstopStatus, RoutingInfo, SystemSnapshot } from '../gateway/index.ts';
 
 export type StatusBarConnection = 'connected' | 'offline' | 'local';
 
@@ -13,6 +13,7 @@ export type StatusBarFacts = {
   effort: 'low' | 'medium' | 'high' | null; // thinking effort from the routing settings
   approvalsMode: string; // the gateway's approvals posture, as it names it
   monitor: SystemSnapshot | null;
+  estop?: EstopStatus | null;
 };
 
 export const UI_VERSION = '0.1.0';
@@ -29,6 +30,7 @@ export function routingChip(facts: Pick<StatusBarFacts, 'routingMode' | 'primary
 /** The one line shown in the bar: machine load first (when reported), then the routing, model and versions. */
 export function statusBarText(facts: StatusBarFacts): string {
   const parts: string[] = [];
+  if (facts.estop?.active) parts.push(facts.estop.reason ? `E-STOP (${facts.estop.reason})` : 'E-STOP');
   const m = facts.monitor;
   const cpu = pct(m?.cpuPct), gpu = pct(m?.gpuPct), ram = pct(m?.ramPct), swap = gb(m?.swapGb);
   if (cpu) parts.push(`CPU ${cpu}`);
@@ -48,7 +50,7 @@ export function statusBarConnection(facts: Pick<StatusBarFacts, 'healthy'>): Sta
 }
 
 export function emptyStatusBarFacts(): StatusBarFacts {
-  return { healthy: false, version: '', uiVersion: UI_VERSION, primaryModel: '', routingMode: 'primary_fallback', effort: null, approvalsMode: 'unknown', monitor: null };
+  return { healthy: false, version: '', uiVersion: UI_VERSION, primaryModel: '', routingMode: 'primary_fallback', effort: null, approvalsMode: 'unknown', monitor: null, estop: null };
 }
 
 export function effortLabel(effort: 'low' | 'medium' | 'high' | null): string {
@@ -128,4 +130,9 @@ export function workspaceLabel(path:string):string {
   const value=path.trim();
   if(!value)return 'Workspace';
   return value.split(/[\\/]/).filter(Boolean).at(-1) || '/';
+}
+
+/** Status bar chip text for the global emergency stop control. */
+export function estopChipLabel(estop: EstopStatus | null | undefined): string {
+  return estop?.active ? 'E-Stop ON' : 'E-Stop';
 }

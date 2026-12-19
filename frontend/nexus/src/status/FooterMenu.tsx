@@ -1,25 +1,26 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
 import {Check,ChevronRight,Copy,FolderOpen,RefreshCw,X} from 'lucide-react';
-import type {FooterAPI,TrayNotice,ApprovalChoice} from '../gateway/index.ts';
+import type {FooterAPI,TrayNotice,ApprovalChoice,EstopStatus} from '../gateway/index.ts';
 import {workspaceLabel,versionChipLabel} from './model.ts';
 
-export type Panel='notifications'|'account'|'workspace'|'approvals'|'client'|'backend'|'customize';
+export type Panel='notifications'|'account'|'workspace'|'approvals'|'estop'|'client'|'backend'|'customize';
 export type Target={panel:Panel;anchor:HTMLElement};
 type Props={target:Target;close:()=>void;api?:FooterAPI;cwd:string;sid:string|null;mode:string;version:string;account:string;
+ estop?:EstopStatus|null;onSetEstop?:(active:boolean,reason?:string)=>Promise<void>;
  refresh:()=>void;intro:()=>void;files:()=>void;customize:ReactNode};
 const modes: [ApprovalChoice,string,string][]=[
  ['manual','Manual','Ask before actions that require approval'],
  ['smart','Smart','Automatically assess actions and ask when needed'],
  ['off','Off','Run without approval prompts']
 ];
-export function FooterMenu({target:{anchor,panel},close,api,cwd,sid,mode,version,account,refresh,intro,files,customize}:Props){
+export function FooterMenu({target:{anchor,panel},close,api,cwd,sid,mode,version,account,estop,onSetEstop,refresh,intro,files,customize}:Props){
  const box=useRef<HTMLDivElement>(null),alive=useRef(true);
  const [notice,tell]=useState(''),[busy,wait]=useState(false),[confirm,ask]=useState(false);
  const [items,setItems]=useState<TrayNotice[]|null>(null);
  const [projects,setProjects]=useState<{name:string;path:string}[]>([]);
  const [release,setRelease]=useState<Awaited<ReturnType<FooterAPI['updates']>>|null>(null);
- const [path,enter]=useState(''),[changing,edit]=useState(false);
+ const [path,enter]=useState(''),[changing,edit]=useState(false),[estopReason,setEstopReason]=useState('');
  const tray=panel==='notifications',side=tray||panel==='account';
  const exit=useRef(close);exit.current=close;
  useLayoutEffect(()=>{
@@ -40,7 +41,7 @@ export function FooterMenu({target:{anchor,panel},close,api,cwd,sid,mode,version
    return()=>{ro.disconnect();window.removeEventListener('resize',place);window.removeEventListener('keydown',keys,true);document.removeEventListener('pointerdown',outside,true);document.removeEventListener('focusin',outside,true);};
  },[anchor,side]);
  async function run(job:()=>Promise<void>,error:string){
-   if(busy)return;wait(true);tell('');try{await job();}catch{if(alive.current)tell(error);}finally{if(alive.current)wait(false);}
+   if(busy)return;wait(true);tell('');try{await job();}catch(e){if(alive.current)tell(e instanceof Error&&e.message?e.message:error);}finally{if(alive.current)wait(false);}
  }
  function check(){if(panel==='client'||panel==='backend')void run(async()=>setRelease(await api!.updates(panel)),'Update checks are not connected to Jaeger yet.');}
  useEffect(()=>{
@@ -84,6 +85,21 @@ export function FooterMenu({target:{anchor,panel},close,api,cwd,sid,mode,version
      <button disabled={busy} onClick={check}>Check for updates<RefreshCw/></button>
      {release?.available&&<button disabled={busy} onClick={()=>{if(!confirm)return ask(true);void run(async()=>{await api!.apply(panel,release.latest);tell('Update requested.');ask(false);},'Update request was not confirmed.');}}>{confirm?'Confirm update':'Update '+panel}</button>}
      <button onClick={close}>Close</button></>}
+   {panel==='estop'&&<><h3>Emergency Stop</h3><hr/>
+     {estop?.active
+       ? <><strong>Active — dispatch &amp; routines paused</strong>
+           {estop.reason&&<p>Reason: {estop.reason}</p>}
+           {!confirm
+             ? <button disabled={busy||!onSetEstop} onClick={()=>ask(true)}>Release E-Stop</button>
+             : <><hr/><p>Resume autonomous dispatch and routines?</p>
+                 <button disabled={busy} onClick={()=>{ask(false);void run(async()=>{await onSetEstop!(false);if(alive.current)close();},'E-Stop release failed.');}}>Confirm release</button>
+                 <button disabled={busy} onClick={()=>ask(false)}>Cancel</button></>}</>
+       : <><p>Standby — autonomous dispatch and routines enabled.</p>
+           <form onSubmit={e=>{e.preventDefault();if(!onSetEstop)return;void run(async()=>{await onSetEstop(true,estopReason);if(alive.current){setEstopReason('');close();}},'Failed to engage E-Stop.');}}>
+             <input value={estopReason} aria-label="E-Stop reason" placeholder="Optional reason" onChange={e=>setEstopReason(e.target.value)}/>
+             <button type="submit" data-danger="true" disabled={busy||!onSetEstop}>Engage E-Stop</button>
+           </form></>}
+     <small>Engaging E-Stop pauses autonomous dispatch and routine triggers until an owner releases it.</small></>}
    {panel==='customize'&&customize}
    {(busy||notice)&&<p role="status">{busy?'Loading…':notice}</p>}
  </div>,document.body);

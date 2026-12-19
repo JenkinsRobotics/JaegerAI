@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { createGateway, GatewayHttpError } from './index.ts';
-import { RestClient, toChatSearchHit, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
+import { RestClient, toChatSearchHit, toEstopStatus, toModelInfo, toRoutingInfo, toSessionLineage, toSessionSummary } from './rest.ts';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, body: Record<string, unknown>) => void;
 
@@ -199,6 +199,42 @@ test('searchChats queries /v1/chat/search and maps hits; sessionLineage maps par
     await assert.rejects(rest.sessionLineage('sess_missing'), (e: unknown) => e instanceof GatewayHttpError && e.message === 'session not found');
     assert.equal(toChatSearchHit(null), null);
     assert.equal(toSessionLineage({ session: {} }), null);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('getEstop and setEstop round-trip /v1/system/estop and surface owner-only errors', async () => {
+  let state = { active: false, dispatch_paused: false, reason: '' };
+  let forbidRelease = false;
+  const fake = await startFakeHttp((req, res, body) => {
+    if (req.method === 'GET' && req.url === '/v1/system/estop') {
+      return json(res, 200, { ok: true, ...state });
+    }
+    if (req.method === 'POST' && req.url === '/v1/system/estop') {
+      if (body.active === false && forbidRelease) {
+        return json(res, 403, { ok: false, error: 'E-Stop release requires authenticated owner privileges.' });
+      }
+      state = {
+        active: body.active === true,
+        dispatch_paused: body.active === true,
+        reason: body.active === true ? String(body.reason || '') : '',
+      };
+      return json(res, 200, { ok: true, ...state });
+    }
+    return json(res, 404, { ok: false, error: 'not found' });
+  });
+  try {
+    const rest = new RestClient({ baseUrl: fake.origin });
+    assert.deepEqual(await rest.getEstop(), { active: false, dispatchPaused: false, reason: '' });
+    assert.deepEqual(await rest.setEstop(true, '  maintenance  '), { active: true, dispatchPaused: true, reason: 'maintenance' });
+    assert.deepEqual(await rest.getEstop(), { active: true, dispatchPaused: true, reason: 'maintenance' });
+    forbidRelease = true;
+    await assert.rejects(rest.setEstop(false), (e: unknown) => e instanceof GatewayHttpError && e.status === 403);
+    forbidRelease = false;
+    assert.deepEqual(await rest.setEstop(false), { active: false, dispatchPaused: false, reason: '' });
+    assert.deepEqual(toEstopStatus({ active: true, reason: 'test' }), { active: true, dispatchPaused: true, reason: 'test' });
+    assert.deepEqual(toEstopStatus(null), { active: false, dispatchPaused: false, reason: '' });
   } finally {
     await fake.close();
   }

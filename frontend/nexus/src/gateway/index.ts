@@ -309,6 +309,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     workspace: rest.workspace,
     composer: rest.composer,
     systemMonitor: () => rest.systemMonitor(),
+    getEstop: () => rest.getEstop(),
+    setEstop: (active: boolean, reason?: string) => rest.setEstop(active, reason),
     listRoutines: () => rest.listRoutines(),
     enableRoutine: (id, enabled) => rest.enableRoutine(id, enabled),
     createRoutine: (name, instruction, cron) => rest.createRoutine(name, instruction, cron),

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  approvalsLabel, emptyStatusBarFacts, effortLabel, loadChips, loadStatusCollapsed, parseStatusCollapsed, routingChip,
+  approvalsLabel, emptyStatusBarFacts, estopChipLabel, effortLabel, loadChips, loadStatusCollapsed, parseStatusCollapsed, routingChip,
   saveStatusCollapsed, statusBarConnection, statusBarText, STATUS_COLLAPSED_KEY, statusCollapsedValue,
   userChipLabel, versionChipLabel,
 } from './model.ts';
@@ -119,4 +119,25 @@ test('workspace chip shows the folder leaf, not the account or a full private pa
 });
 test('donor approval modes are separate from Jaeger autonomy',()=>{
  assert.equal(approvalsLabel('manual'),'Manual');assert.equal(approvalsLabel('smart'),'Smart');assert.equal(approvalsLabel('off'),'Off');assert.equal(approvalsLabel('full_access'),'Full access');
+});
+
+test('estopChipLabel and statusBarText reflect active global E-Stop state', () => {
+  assert.equal(estopChipLabel(null), 'E-Stop');
+  assert.equal(estopChipLabel({ active: false, dispatchPaused: false, reason: '' }), 'E-Stop');
+  assert.equal(estopChipLabel({ active: true, dispatchPaused: true, reason: 'drill' }), 'E-Stop ON');
+  const activeText = statusBarText({
+    ...emptyStatusBarFacts(),
+    healthy: true,
+    version: '0.0.8',
+    primaryModel: 'qwen',
+    estop: { active: true, dispatchPaused: true, reason: 'drill' },
+  });
+  assert.ok(activeText.startsWith('E-STOP (drill)  ·  '), activeText);
+  const noReasonText = statusBarText({
+    ...emptyStatusBarFacts(),
+    healthy: true,
+    version: '0.0.8',
+    estop: { active: true, dispatchPaused: true, reason: '' },
+  });
+  assert.ok(noReasonText.startsWith('E-STOP  ·  '), noReasonText);
 });
