@@ -211,6 +211,9 @@ def create_gateway_app(
     on_approvals_polled: Callable[[], None] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
+    permission_rule_creator: Callable[..., dict[str, Any]] | None = None,
+    permission_rule_updater: Callable[..., dict[str, Any] | None] | None = None,
+    permission_rule_suggestions_getter: Callable[..., list[dict[str, Any]]] | None = None,
     agent_available: Callable[[str], bool] | None = None,
     bots_status_getter: Callable[..., dict[str, Any]] | None = None,
     bot_upserter: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
@@ -395,7 +398,9 @@ def create_gateway_app(
     register_tools_skills_routes(
         app, tools_provider=tools_provider, tool_workspace=tool_workspace, skills_provider=skills_provider,
         agent_importer=agent_importer, permission_rules_getter=permission_rules_getter,
-        permission_rule_deleter=permission_rule_deleter, authorized_tasks=authorized_tasks,
+        permission_rule_deleter=permission_rule_deleter, permission_rule_creator=permission_rule_creator,
+        permission_rule_updater=permission_rule_updater,
+        permission_rule_suggestions_getter=permission_rule_suggestions_getter, authorized_tasks=authorized_tasks,
         execution_mode_getter=execution_mode_getter, execution_mode_setter=execution_mode_setter,
     )
     register_channels_remote_routes(

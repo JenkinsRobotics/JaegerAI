@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 __all__ = ["OwnerPermissionAllowlist", "derive_permission_pattern", "is_catastrophic_action"]
 
@@ -115,6 +115,60 @@ def derive_permission_pattern(tool_name: str, arguments: Mapping[str, Any] | Non
             return f"{tool}:{parent}", f"`{tool}` under {parent}"
         return f"{tool}:*", f"`{tool}` actions"
     return f"{tool}:*", f"`{tool}` actions"
+
+
+
+_POSITIVE_APPROVAL_DECISIONS = frozenset({
+    "approve",
+    "approved",
+    "allow",
+    "allow_once",
+    "allow_session",
+    "session",
+    "allow_always",
+    "always",
+    "yes",
+})
+
+_NON_RULE_TOOLS = frozenset({"schedule-proposal"})
+_ACTION_LINE_RE = re.compile(r"Action:\s*([A-Za-z0-9_.-]+)\((.*)\)\s*$", re.DOTALL)
+_HOST_FIELD_RE = re.compile(r"""['"]?(?:host|alias|target)['"]?\s*[:=]\s*['"]([A-Za-z0-9._-]+)['"]""", re.IGNORECASE)
+_CMD_FIELD_RE = re.compile(r"""['"]?(?:command|cmd)['"]?\s*[:=]\s*['"]([^'"]{1,240})['"]""", re.IGNORECASE)
+_PATH_FIELD_RE = re.compile(r"""['"]?(?:path|file_path|target_path|TargetFile)['"]?\s*[:=]\s*['"]([^'"]{1,240})['"]""", re.IGNORECASE)
+
+
+def _extract_approval_arguments(tool_name: str, prompt: str) -> dict[str, Any]:
+    """Best-effort extraction of tool arguments from an approval prompt string."""
+    tool = str(tool_name or "").strip().lower()
+    text = str(prompt or "").strip()
+    m = _ACTION_LINE_RE.search(text)
+    preview = m.group(2).strip() if m else ""
+    if not preview:
+        return {}
+    if tool == "remote_exec":
+        hm = _HOST_FIELD_RE.search(preview)
+        cm = _CMD_FIELD_RE.search(preview)
+        out: dict[str, Any] = {}
+        if hm:
+            out["host"] = hm.group(1)
+        if cm:
+            out["command"] = cm.group(1)
+        return out
+    if tool in ("shell", "run_command"):
+        if preview.startswith("{"):
+            cm = _CMD_FIELD_RE.search(preview)
+            if cm:
+                return {"command": cm.group(1)}
+            return {}
+        return {"command": preview}
+    if tool in ("write_file", "edit_file", "delete_file"):
+        if preview.startswith("{"):
+            pm = _PATH_FIELD_RE.search(preview)
+            if pm:
+                return {"path": pm.group(1)}
+            return {}
+        return {"path": preview}
+    return {}
 
 
 class OwnerPermissionAllowlist:
@@ -230,6 +284,111 @@ class OwnerPermissionAllowlist:
                 return False
             self._save(kept)
             return True
+
+    def update_rule(
+        self,
+        rule_id: str,
+        *,
+        pattern: str | None = None,
+        summary: str | None = None,
+        effect: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Edit an existing persistent permission rule's pattern, label, or effect."""
+        rid = str(rule_id or "").strip()
+        if not rid:
+            return None
+        clean_effect: str | None = None
+        if effect is not None:
+            raw_eff = str(effect).strip().lower()
+            if raw_eff == "allow":
+                clean_effect = "allow"
+            elif raw_eff in ("block", "deny"):
+                clean_effect = "block"
+            else:
+                raise ValueError("effect must be 'allow' or 'block'")
+        clean_pat: str | None = None
+        if pattern is not None:
+            clean_pat = str(pattern).strip().lower()[:180]
+            if not clean_pat:
+                raise ValueError("pattern cannot be empty")
+        with self._lock:
+            rules = self._load()
+            target: dict[str, Any] | None = None
+            for r in rules:
+                if str(r.get("rule_id") or "") == rid:
+                    target = r
+                    break
+            if target is None:
+                return None
+            if clean_pat is not None:
+                for other in rules:
+                    if str(other.get("rule_id") or "") != rid and str(other.get("pattern") or "").lower() == clean_pat:
+                        raise ValueError(f"duplicate pattern: {clean_pat}")
+                target["pattern"] = clean_pat
+                if ":" in clean_pat:
+                    prefix = clean_pat.split(":", 1)[0].strip()
+                    if prefix:
+                        target["tool_name"] = prefix
+            if clean_effect is not None:
+                target["effect"] = clean_effect
+            if summary is not None:
+                clean_label = str(summary).strip()[:180]
+                if not clean_label:
+                    raise ValueError("label cannot be empty")
+                target["label"] = clean_label
+            target["updated_at"] = time.time()
+            self._save(rules)
+            return dict(target)
+
+    def mine_approval_suggestions(
+        self,
+        approvals: Iterable[Mapping[str, Any]],
+        *,
+        min_count: int = 2,
+    ) -> list[dict[str, Any]]:
+        """Mine repeated past approvals into candidate allowlist rules not yet covered."""
+        threshold = max(1, min(50, int(min_count)))
+        existing_patterns = {str(r.get("pattern") or "").strip().lower() for r in self.list_rules()}
+        buckets: dict[str, dict[str, Any]] = {}
+        for row in approvals:
+            status = str(row.get("status") or "").strip().lower()
+            decision = str(row.get("decision") or "").strip().lower()
+            if status != "approved" or (decision and decision not in _POSITIVE_APPROVAL_DECISIONS):
+                continue
+            tool = str(row.get("tool_name") or "").strip().lower()
+            if not tool or tool in _NON_RULE_TOOLS or is_external_effect_tool(tool):
+                continue
+            prompt = str(row.get("prompt") or "")
+            raw_args = row.get("arguments")
+            args = dict(raw_args) if isinstance(raw_args, Mapping) else _extract_approval_arguments(tool, prompt)
+            if is_catastrophic_action(tool, args):
+                continue
+            pat, label = derive_permission_pattern(tool, args)
+            pat_key = pat.strip().lower()
+            if not pat_key or pat_key in existing_patterns:
+                continue
+            ts = float(row.get("resolved_at") or row.get("created_at") or 0.0)
+            entry = buckets.get(pat_key)
+            if entry is None:
+                entry = {
+                    "tool_name": tool,
+                    "pattern": pat_key,
+                    "label": label,
+                    "effect": "allow",
+                    "approved_count": 0,
+                    "last_approved_at": ts,
+                    "sample_prompts": [],
+                }
+                buckets[pat_key] = entry
+            entry["approved_count"] += 1
+            if ts > entry["last_approved_at"]:
+                entry["last_approved_at"] = ts
+            snippet = " ".join(prompt.split())[:140]
+            if snippet and snippet not in entry["sample_prompts"] and len(entry["sample_prompts"]) < 3:
+                entry["sample_prompts"].append(snippet)
+        results = [item for item in buckets.values() if item["approved_count"] >= threshold]
+        results.sort(key=lambda item: (-item["approved_count"], -item["last_approved_at"], item["pattern"]))
+        return results
 
     def check_spending_limit(
         self,

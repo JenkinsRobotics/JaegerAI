@@ -7,6 +7,7 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
+from .permissions import is_catastrophic_action
 from .routes_helpers import ACTOR_KEY, is_owner_actor, owner_local_only, strict_json_object, valid_execution_choice
 from .routes_workspace import register_workspace_routes
 from .tool_workspace import SourceConflict, ToolWorkspace
@@ -21,6 +22,9 @@ def register_tools_skills_routes(
     agent_importer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
+    permission_rule_creator: Callable[..., dict[str, Any]] | None = None,
+    permission_rule_updater: Callable[..., dict[str, Any] | None] | None = None,
+    permission_rule_suggestions_getter: Callable[..., list[dict[str, Any]]] | None = None,
     authorized_tasks: Any = None,
     execution_mode_getter: Callable[[], dict[str, Any]] | None = None,
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
@@ -105,6 +109,87 @@ def register_tools_skills_routes(
         rid = request.match_info["rule_id"]
         ok = await asyncio.to_thread(permission_rule_deleter, rid)
         return web.json_response({"ok": ok, "rule_id": rid}, status=200 if ok else 404)
+
+    async def create_permission_rule(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Permission rule creation requires owner-local access."}, status=403)
+        if permission_rule_creator is None:
+            return web.json_response({"ok": False, "error": "permission rules unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        pattern = str(body.get("pattern") or "").strip()
+        tool_name = str(body.get("tool_name") or "").strip()
+        if not tool_name and ":" in pattern:
+            tool_name = pattern.split(":", 1)[0].strip()
+        if not tool_name:
+            return web.json_response({"ok": False, "error": "tool_name or pattern is required."}, status=400)
+        raw_effect = str(body.get("effect") or "allow").strip().lower()
+        if raw_effect not in ("allow", "block", "deny"):
+            return web.json_response({"ok": False, "error": "effect must be 'allow' or 'block'."}, status=400)
+        raw_args = body.get("arguments")
+        arguments = dict(raw_args) if isinstance(raw_args, Mapping) else None
+        if raw_effect == "allow" and arguments and is_catastrophic_action(tool_name, arguments):
+            return web.json_response({"ok": False, "error": "Catastrophic actions cannot be allowlisted."}, status=400)
+        summary = str(body.get("label") if "label" in body else body.get("summary") or "").strip()
+        try:
+            rule = await asyncio.to_thread(
+                permission_rule_creator,
+                tool_name=tool_name,
+                arguments=arguments,
+                pattern=pattern,
+                summary=summary,
+                effect=raw_effect,
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        return web.json_response({"ok": True, "rule": rule})
+
+    async def update_permission_rule(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Permission rule updates require owner-local access."}, status=403)
+        if permission_rule_updater is None:
+            return web.json_response({"ok": False, "error": "permission rules unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        rid = request.match_info["rule_id"]
+        kwargs: dict[str, Any] = {}
+        if "pattern" in body:
+            kwargs["pattern"] = str(body.get("pattern") or "")
+        if "label" in body or "summary" in body:
+            kwargs["summary"] = str(body.get("label") if "label" in body else body.get("summary") or "")
+        if "effect" in body:
+            kwargs["effect"] = str(body.get("effect") or "")
+        if not kwargs:
+            return web.json_response({"ok": False, "error": "Provide pattern, label, or effect to update."}, status=400)
+        try:
+            updated = await asyncio.to_thread(permission_rule_updater, rid, **kwargs)
+        except ValueError as exc:
+            msg = str(exc)
+            status = 409 if "duplicate pattern" in msg else 400
+            return web.json_response({"ok": False, "error": msg}, status=status)
+        if updated is None:
+            return web.json_response({"ok": False, "error": "rule not found", "rule_id": rid}, status=404)
+        return web.json_response({"ok": True, "rule": updated})
+
+    async def list_permission_rule_suggestions(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Approval mining requires owner-local access."}, status=403)
+        if permission_rule_suggestions_getter is None:
+            return web.json_response({"ok": False, "error": "permission rule suggestions unavailable"}, status=501)
+        raw_min = request.query.get("min_count", "2")
+        try:
+            min_count = max(1, min(50, int(raw_min)))
+        except ValueError:
+            return web.json_response({"ok": False, "error": "min_count must be an integer."}, status=400)
+        suggestions = await asyncio.to_thread(permission_rule_suggestions_getter, min_count=min_count)
+        return web.json_response({
+            "ok": True,
+            "suggestions": suggestions,
+            "count": len(suggestions),
+            "min_count": min_count,
+        })
 
     async def authorized_run_route(request: web.Request) -> web.Response:
         if not owner_local_only(request):
@@ -222,6 +307,9 @@ def register_tools_skills_routes(
     app.router.add_get("/v1/skills/importers", list_importers_route)
     app.router.add_post("/v1/skills/import", run_importer_route)
     app.router.add_get("/v1/permissions/rules", list_permission_rules)
+    app.router.add_post("/v1/permissions/rules", create_permission_rule)
+    app.router.add_get("/v1/permissions/rules/suggestions", list_permission_rule_suggestions)
+    app.router.add_patch("/v1/permissions/rules/{rule_id}", update_permission_rule)
     app.router.add_delete("/v1/permissions/rules/{rule_id}", delete_permission_rule)
     app.router.add_post("/v1/authorized/run", authorized_run_route)
     app.router.add_get("/v1/authorized/grants", authorized_grants_get)

@@ -281,6 +281,12 @@ def build_runtime_app(
         on_approvals_polled=lambda: note_ui_approval_poll(rt),
         permission_rules_getter=rt.permission_rules.list_rules,
         permission_rule_deleter=rt.permission_rules.remove_rule,
+        permission_rule_creator=rt.permission_rules.add_rule,
+        permission_rule_updater=rt.permission_rules.update_rule,
+        permission_rule_suggestions_getter=lambda min_count=2: rt.permission_rules.mine_approval_suggestions(
+            rt.store.list_resolved_approvals(status="approved", limit=500),
+            min_count=min_count,
+        ),
         agent_available=lambda bot_id: bool(getattr(rt.bot_roster.get(bot_id), "enabled", False)),
         bots_status_getter=lambda **kw: list_bots_status(rt, **kw),
         bot_upserter=lambda pl: upsert_bot_profile(rt, pl),

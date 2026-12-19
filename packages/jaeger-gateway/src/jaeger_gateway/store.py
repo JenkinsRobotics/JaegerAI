@@ -475,6 +475,11 @@ class GatewayStore:
     def list_pending_approvals(self, *, session_id: str | None = None) -> list[dict[str, Any]]:
         return self._events.list_pending_approvals(session_id=session_id)
 
+    def list_resolved_approvals(
+        self, *, status: str | None = "approved", limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        return self._events.list_resolved_approvals(status=status, limit=limit)
+
     # ── External Channels & Agent-to-Agent Bus ──────────────────────────────
 
     @staticmethod

@@ -498,3 +498,20 @@ class EventJournalRepository:
                     "SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at ASC"
                 ).fetchall()
         return [dict(r) for r in rows]
+
+    def list_resolved_approvals(
+        self, *, status: str | None = "approved", limit: int = 500,
+    ) -> list[dict[str, Any]]:
+        bounded = max(1, min(2000, int(limit)))
+        with self._db._lock, self._db.connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM approvals WHERE status = ? ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT ?",
+                    (status, bounded),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM approvals WHERE status != 'pending' ORDER BY COALESCE(resolved_at, created_at) DESC LIMIT ?",
+                    (bounded,),
+                ).fetchall()
+        return [dict(r) for r in rows]
