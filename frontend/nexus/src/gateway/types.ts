@@ -458,6 +458,20 @@ export interface Gateway {
   sendPeerMessage?(peerId: string, input: PeerMessageInput): Promise<PeerMessageResult>;
   /** H23: list recent peer message exchanges (GET /v1/peers/exchanges or /v1/peers/{peer_id}/exchanges). */
   listPeerExchanges?(opts?: { peer_id?: string; direction?: 'inbound' | 'outbound'; limit?: number }): Promise<PeerExchangeRecord[]>;
+  /** G1/H22: list specialist bots with presence and DM preview (GET /v1/bots). */
+  listBots?(opts?: { includeDisabled?: boolean }): Promise<BotProfileRecord[]>;
+  /** G1/H22: create or update a specialist bot profile (POST /v1/bots). */
+  upsertBot?(input: BotUpsertInput): Promise<BotProfileRecord>;
+  /** G1/H22: delete a custom specialist bot (DELETE /v1/bots/{bot_id}). */
+  deleteBot?(botId: string): Promise<{ bot_id: string; deleted: boolean }>;
+  /** G1/H22: fetch 1-on-1 DM thread and live assignments for a bot (GET /v1/bots/{bot_id}/messages). */
+  getBotMessages?(botId: string, opts?: { limit?: number }): Promise<BotDmThreadResult>;
+  /** G1/H22: send a 1-on-1 direct message to a specialist bot (POST /v1/bots/{bot_id}/chat). */
+  sendBotDm?(botId: string, input: BotDmSendInput): Promise<BotDmSendResult>;
+  /** G1/H22: list direct bot-to-bot exchanges between two bots (GET /v1/bots/{bot_id}/exchanges/{peer_id}). */
+  listBotExchanges?(botId: string, peerId: string, opts?: { limit?: number }): Promise<BotPairExchangesResult>;
+  /** G1/H22: send a direct bot-to-bot message (POST /v1/bots/message). */
+  sendBotMessage?(input: BotExchangeSendInput): Promise<BotExchangeSendResult>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -1618,4 +1632,119 @@ export interface PeerMessageResult {
   ok: boolean;
   exchange: PeerExchangeRecord;
   peer: PeerLinkRecord | null;
+}
+
+export interface BotPendingQuestion {
+  assignment_id: string;
+  title: string;
+  question: string;
+  updated_at: number;
+}
+
+export interface BotProfileRecord {
+  bot_id: string;
+  name: string;
+  role: string;
+  specialty: string;
+  instructions: string;
+  model_override: string;
+  backend: string;
+  acp_agent: string;
+  use_worktree: boolean;
+  enabled: boolean;
+  approval_level: string;
+  is_chief: boolean;
+  color: string;
+  specialties: string[];
+  presence: string;
+  status_line: string;
+  running_agent_id: string;
+  pending_questions: BotPendingQuestion[];
+  waiting_count: number;
+  message_count: number;
+  last_message: string;
+  last_activity_at: number;
+}
+
+export interface BotUpsertInput {
+  bot_id?: string;
+  name: string;
+  specialty?: string;
+  instructions?: string;
+  model_override?: string;
+  backend?: string;
+  acp_agent?: string;
+  use_worktree?: boolean;
+  enabled?: boolean;
+  approval_level?: string;
+  is_chief?: boolean;
+}
+
+export interface BotDmMessage {
+  id: number | string;
+  role: string;
+  content: string;
+  created_at: number;
+  metadata: Record<string, unknown>;
+}
+
+export interface BotDmThreadResult {
+  bot: {
+    bot_id: string;
+    name: string;
+    role: string;
+    color: string;
+    specialties: string[];
+  };
+  session_id: string;
+  messages: BotDmMessage[];
+  assignments: Record<string, unknown>[];
+  running: Record<string, unknown> | null;
+}
+
+export interface BotDmSendInput {
+  message: string;
+  mode?: 'work' | 'consult';
+  title?: string;
+  assignment_id?: string;
+  rework?: boolean;
+}
+
+export interface BotDmSendResult {
+  ok: boolean;
+  bot_id: string;
+  session_id: string;
+  message_id: number | null;
+  action: string;
+  assignment_id?: string;
+}
+
+export interface BotExchangeRecord {
+  exchange_id: string;
+  source_bot_id: string;
+  target_bot_id: string;
+  text: string;
+  created_at: number;
+  hops: number;
+  hop_chain: string[];
+  status: string;
+}
+
+export interface BotPairExchangesResult {
+  exchanges: BotExchangeRecord[];
+  count: number;
+}
+
+export interface BotExchangeSendInput {
+  source_bot_id?: string;
+  target_bot_id: string;
+  text: string;
+  dispatch?: boolean;
+  wait?: boolean;
+}
+
+export interface BotExchangeSendResult {
+  ok: boolean;
+  exchange: BotExchangeRecord | null;
+  raw: Record<string, unknown>;
 }

@@ -420,6 +420,13 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     pingPeer: (peerId) => rest.pingPeer(peerId),
     sendPeerMessage: (peerId, input) => rest.sendPeerMessage(peerId, input),
     listPeerExchanges: (opts) => rest.listPeerExchanges(opts),
+    listBots: (opts) => rest.listBots(opts),
+    upsertBot: (input) => rest.upsertBot(input),
+    deleteBot: (botId) => rest.deleteBot(botId),
+    getBotMessages: (botId, opts) => rest.getBotMessages(botId, opts),
+    sendBotDm: (botId, input) => rest.sendBotDm(botId, input),
+    listBotExchanges: (botId, peerId, opts) => rest.listBotExchanges(botId, peerId, opts),
+    sendBotMessage: (input) => rest.sendBotMessage(input),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

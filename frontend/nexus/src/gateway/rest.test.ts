@@ -2916,3 +2916,150 @@ test('H23: LAN peer links CRUD, token rotation, ping, message relay, and exchang
   await assert.rejects(rest.sendPeerMessage(' ', { content: 'hi' }), /Peer ID is required/);
   await assert.rejects(rest.sendPeerMessage('peer_lab', { content: '  ' }), /Message content is required/);
 });
+
+
+test('G1/H22 specialist bots roster, profiles, 1-on-1 DMs, and bot-to-bot exchanges routes', async () => {
+  const jsonResponse = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const calls: Array<{ method: string; path: string; body?: unknown }> = [];
+  const sampleBot = {
+    bot_id: 'coder',
+    name: 'Coder',
+    role: 'TypeScript & Python',
+    specialty: 'TypeScript & Python',
+    instructions: 'Write clean code.',
+    model_override: 'mimo-v2.6:9b',
+    backend: 'jaeger_loop',
+    acp_agent: '',
+    use_worktree: true,
+    enabled: true,
+    approval_level: 'full_access',
+    is_chief: false,
+    color: '#38bdf8',
+    specialties: ['TypeScript', 'Python'],
+    presence: 'idle',
+    status_line: 'Ready',
+    running_agent_id: '',
+    pending_questions: [],
+    waiting_count: 0,
+    message_count: 2,
+    last_message: 'Build passed.',
+    last_activity_at: 1766131000,
+  };
+  const rest = new RestClient({
+    baseUrl: 'http://127.0.0.1:8790',
+    fetchImpl: async (input, init) => {
+      const url = new URL(String(input));
+      const method = init?.method || 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      const path = url.pathname + url.search;
+      calls.push({ method, path, body });
+      if (method === 'GET' && path === '/v1/bots?include_disabled=1') {
+        return jsonResponse({ ok: true, bots: [sampleBot], count: 1 });
+      }
+      if (method === 'POST' && path === '/v1/bots') {
+        return jsonResponse({ ok: true, bot: { ...sampleBot, bot_id: 'qa', name: 'QA Bot' } });
+      }
+      if (method === 'DELETE' && path === '/v1/bots/qa') {
+        return jsonResponse({ ok: true, deleted: true, bot_id: 'qa' });
+      }
+      if (method === 'GET' && path === '/v1/bots/coder/messages?limit=50') {
+        return jsonResponse({
+          ok: true,
+          bot: { bot_id: 'coder', name: 'Coder', role: 'TypeScript & Python', color: '#38bdf8', specialties: ['TypeScript'] },
+          session_id: 'sess_bot_coder',
+          messages: [{ id: 10, role: 'assistant', content: 'Build passed.', created_at: 1766131000, metadata: {} }],
+          assignments: [],
+          running: null,
+        });
+      }
+      if (method === 'POST' && path === '/v1/bots/coder/chat') {
+        return jsonResponse({
+          ok: true,
+          bot_id: 'coder',
+          session_id: 'sess_bot_coder',
+          message_id: 11,
+          action: 'dispatched',
+          assignment_id: 'asg_1',
+        });
+      }
+      if (method === 'GET' && path === '/v1/bots/coder/exchanges/ops?limit=25') {
+        return jsonResponse({
+          ok: true,
+          exchanges: [{
+            exchange_id: 'bex_1',
+            source_bot_id: 'coder',
+            target_bot_id: 'ops',
+            text: 'Ready for staging check',
+            created_at: 1766131050,
+            hops: 1,
+            hop_chain: ['coder', 'ops'],
+            status: 'delivered',
+          }],
+          count: 1,
+        });
+      }
+      if (method === 'POST' && path === '/v1/bots/message') {
+        return jsonResponse({
+          ok: true,
+          exchange: {
+            exchange_id: 'bex_2',
+            source_bot_id: 'coder',
+            target_bot_id: 'ops',
+            text: 'Deploying fix',
+            created_at: 1766131090,
+            hops: 1,
+            hop_chain: ['coder', 'ops'],
+            status: 'sent',
+          },
+        }, 201);
+      }
+      throw new Error('Unexpected request: ' + method + ' ' + path);
+    },
+  });
+
+  const bots = await rest.listBots({ includeDisabled: true });
+  assert.equal(bots.length, 1);
+  assert.equal(bots[0].bot_id, 'coder');
+  assert.equal(bots[0].color, '#38bdf8');
+
+  const saved = await rest.upsertBot({ bot_id: 'qa', name: 'QA Bot', specialty: 'Verification' });
+  assert.equal(saved.bot_id, 'qa');
+  assert.equal(saved.name, 'QA Bot');
+
+  const removed = await rest.deleteBot('qa');
+  assert.equal(removed.deleted, true);
+
+  const thread = await rest.getBotMessages('coder', { limit: 50 });
+  assert.equal(thread.session_id, 'sess_bot_coder');
+  assert.equal(thread.messages.length, 1);
+  assert.equal(thread.messages[0].content, 'Build passed.');
+
+  const sentDm = await rest.sendBotDm('coder', { message: 'Run the test suite', mode: 'consult' });
+  assert.equal(sentDm.ok, true);
+  assert.equal(sentDm.message_id, 11);
+  assert.equal(sentDm.assignment_id, 'asg_1');
+
+  const pair = await rest.listBotExchanges('coder', 'ops', { limit: 25 });
+  assert.equal(pair.count, 1);
+  assert.equal(pair.exchanges[0].exchange_id, 'bex_1');
+
+  const relay = await rest.sendBotMessage({
+    source_bot_id: 'coder',
+    target_bot_id: 'ops',
+    text: 'Deploying fix',
+    dispatch: false,
+  });
+  assert.equal(relay.ok, true);
+  assert.equal(relay.exchange?.exchange_id, 'bex_2');
+
+  assert.equal(calls.length, 7);
+
+  await assert.rejects(rest.upsertBot({ name: '  ' }), /Bot name is required/);
+  await assert.rejects(rest.deleteBot(' '), /Bot ID is required/);
+  await assert.rejects(rest.getBotMessages(' '), /Bot ID is required/);
+  await assert.rejects(rest.sendBotDm(' ', { message: 'hi' }), /Bot ID is required/);
+  await assert.rejects(rest.sendBotDm('coder', { message: '  ' }), /Message is required/);
+  await assert.rejects(rest.listBotExchanges('coder', ' '), /Both bot ID and peer bot ID are required/);
+  await assert.rejects(rest.sendBotMessage({ target_bot_id: ' ', text: 'hi' }), /Target bot ID is required/);
+  await assert.rejects(rest.sendBotMessage({ target_bot_id: 'ops', text: '  ' }), /Message text is required/);
+});

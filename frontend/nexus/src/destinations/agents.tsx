@@ -2,7 +2,7 @@
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
-import type {SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
+import type {BotDmThreadResult, BotExchangeRecord, BotProfileRecord, SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
 import './agents.css';
 
 type Agent = {id:string; name:string};
@@ -59,6 +59,452 @@ function formatTs(ts: number | null): string {
   } catch {
     return "";
   }
+}
+
+
+function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageProps["go"]}) {
+  const [bots, setBots] = useState<BotProfileRecord[] | null>();
+  const [includeDisabled, setIncludeDisabled] = useState(false);
+  const [selectedId, setSelectedId] = useState("");
+  const [tab, setTab] = useState<"dm" | "exchanges" | "profile">("dm");
+  const [dmThread, setDmThread] = useState<BotDmThreadResult | null>(null);
+  const [dmLoading, setDmLoading] = useState(false);
+  const [dmText, setDmText] = useState("");
+  const [dmMode, setDmMode] = useState<"work" | "consult">("work");
+  const [peerId, setPeerId] = useState("");
+  const [exchanges, setExchanges] = useState<BotExchangeRecord[]>([]);
+  const [exLoading, setExLoading] = useState(false);
+  const [exText, setExText] = useState("");
+  const [exDispatch, setExDispatch] = useState(true);
+  const [showNew, setShowNew] = useState(false);
+  const [formBotId, setFormBotId] = useState("");
+  const [formName, setFormName] = useState("");
+  const [formSpecialty, setFormSpecialty] = useState("");
+  const [formModel, setFormModel] = useState("");
+  const [formInstructions, setFormInstructions] = useState("");
+  const [formApproval, setFormApproval] = useState("full_access");
+  const [formEnabled, setFormEnabled] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [notice, setNotice] = useState("");
+  const [err, setErr] = useState("");
+  const [tick, setTick] = useState(0);
+
+  const canList = typeof gateway.listBots === "function";
+
+  useEffect(() => {
+    if (!canList) {
+      setBots(null);
+      return;
+    }
+    let active = true;
+    async function load() {
+      try {
+        const list = await gateway.listBots!({includeDisabled});
+        if (active) setBots(list);
+      } catch {
+        if (active) setBots(null);
+      }
+    }
+    void load();
+    return () => { active = false; };
+  }, [gateway, canList, includeDisabled, tick]);
+
+  const selectedBot = bots?.find((b) => b.bot_id === selectedId) ?? null;
+
+  useEffect(() => {
+    if (!selectedBot) return;
+    setFormBotId(selectedBot.bot_id);
+    setFormName(selectedBot.name);
+    setFormSpecialty(selectedBot.specialty);
+    setFormModel(selectedBot.model_override);
+    setFormInstructions(selectedBot.instructions);
+    setFormApproval(selectedBot.approval_level || "full_access");
+    setFormEnabled(selectedBot.enabled);
+  }, [selectedBot]);
+
+  useEffect(() => {
+    if (!selectedId || tab !== "dm" || typeof gateway.getBotMessages !== "function") {
+      return;
+    }
+    let active = true;
+    setDmLoading(true);
+    async function loadDm() {
+      try {
+        const res = await gateway.getBotMessages!(selectedId, {limit: 60});
+        if (active) {
+          setDmThread(res);
+          setErr("");
+        }
+      } catch (e) {
+        if (active) {
+          setDmThread(null);
+          setErr(e instanceof Error && e.message ? e.message : "Could not load bot DM thread.");
+        }
+      } finally {
+        if (active) setDmLoading(false);
+      }
+    }
+    void loadDm();
+    return () => { active = false; };
+  }, [gateway, selectedId, tab, tick]);
+
+  useEffect(() => {
+    if (!selectedId || tab !== "exchanges") return;
+    const others = (bots ?? []).filter((b) => b.bot_id !== selectedId);
+    if (!peerId || peerId === selectedId || !others.some((b) => b.bot_id === peerId)) {
+      if (others.length > 0) setPeerId(others[0].bot_id);
+      else setPeerId("");
+    }
+  }, [bots, selectedId, peerId, tab]);
+
+  useEffect(() => {
+    if (!selectedId || !peerId || tab !== "exchanges" || typeof gateway.listBotExchanges !== "function") {
+      return;
+    }
+    let active = true;
+    setExLoading(true);
+    async function loadEx() {
+      try {
+        const res = await gateway.listBotExchanges!(selectedId, peerId, {limit: 50});
+        if (active) {
+          setExchanges(res.exchanges);
+          setErr("");
+        }
+      } catch (e) {
+        if (active) {
+          setExchanges([]);
+          setErr(e instanceof Error && e.message ? e.message : "Could not load bot-to-bot exchanges.");
+        }
+      } finally {
+        if (active) setExLoading(false);
+      }
+    }
+    void loadEx();
+    return () => { active = false; };
+  }, [gateway, selectedId, peerId, tab, tick]);
+
+  if (!canList) return null;
+
+  async function handleSaveBot(e: React.FormEvent, isCreate: boolean) {
+    e.preventDefault();
+    if (!gateway.upsertBot || !formName.trim()) return;
+    setBusy("save");
+    setErr("");
+    setNotice("");
+    try {
+      const saved = await gateway.upsertBot({
+        bot_id: isCreate ? (formBotId.trim() || undefined) : selectedId,
+        name: formName.trim(),
+        specialty: formSpecialty.trim(),
+        model_override: formModel.trim(),
+        instructions: formInstructions,
+        approval_level: formApproval,
+        enabled: formEnabled,
+      });
+      setNotice(isCreate ? "Created bot @" + saved.bot_id + "." : "Updated @" + saved.bot_id + ".");
+      setShowNew(false);
+      setSelectedId(saved.bot_id);
+      setTick((t) => t + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not save bot profile.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleDeleteBot(botId: string) {
+    if (!gateway.deleteBot) return;
+    setBusy("delete");
+    setErr("");
+    setNotice("");
+    try {
+      await gateway.deleteBot(botId);
+      setNotice("Removed @" + botId + ".");
+      setSelectedId("");
+      setDmThread(null);
+      setTick((t) => t + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not delete bot.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleSendDm(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedId || !gateway.sendBotDm || !dmText.trim()) return;
+    setBusy("dm");
+    setErr("");
+    setNotice("");
+    try {
+      const res = await gateway.sendBotDm(selectedId, {message: dmText.trim(), mode: dmMode});
+      setDmText("");
+      setNotice("Sent 1-on-1 DM to @" + selectedId + " (" + res.action + ").");
+      setTick((t) => t + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not send DM.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function handleSendExchange(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedId || !peerId || !gateway.sendBotMessage || !exText.trim()) return;
+    setBusy("exchange");
+    setErr("");
+    setNotice("");
+    try {
+      await gateway.sendBotMessage({
+        source_bot_id: selectedId,
+        target_bot_id: peerId,
+        text: exText.trim(),
+        dispatch: exDispatch,
+      });
+      setExText("");
+      setNotice("Sent direct message @" + selectedId + " -> @" + peerId + ".");
+      setTick((t) => t + 1);
+    } catch (ex) {
+      setErr(ex instanceof Error && ex.message ? ex.message : "Could not send bot-to-bot message.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  function openNewForm() {
+    setShowNew((v) => !v);
+    setSelectedId("");
+    setFormBotId("");
+    setFormName("");
+    setFormSpecialty("");
+    setFormModel("");
+    setFormInstructions("");
+    setFormApproval("full_access");
+    setFormEnabled(true);
+    setErr("");
+    setNotice("");
+  }
+
+  const otherBots = (bots ?? []).filter((b) => b.bot_id !== selectedId);
+
+  return (
+    <section className="bot-team-section">
+      <div className="subagent-section-head">
+        <h2>Specialist bots &amp; DMs <small>{bots ? bots.length : 0}</small></h2>
+        <div className="subagent-filters">
+          <label className="bot-team-toggle">
+            <input type="checkbox" checked={includeDisabled} onChange={(e) => setIncludeDisabled(e.target.checked)} />
+            Show disabled
+          </label>
+          <button type="button" onClick={openNewForm}>{showNew ? "Close form" : "+ New bot"}</button>
+          <button type="button" onClick={() => setTick((t) => t + 1)}>Refresh</button>
+        </div>
+      </div>
+
+      {notice && <p role="status" className="subagent-notice">{notice}</p>}
+      {err && <p role="alert">{err}</p>}
+
+      {showNew && (
+        <form className="bot-team-form" onSubmit={(e) => void handleSaveBot(e, true)}>
+          <h3>Create specialist bot</h3>
+          <div className="bot-team-form-grid">
+            <input aria-label="New bot ID" placeholder="Bot ID (optional, e.g. qa)" value={formBotId} disabled={!!busy} onChange={(e) => setFormBotId(e.target.value)} />
+            <input required aria-label="New bot name" placeholder="Display name" value={formName} disabled={!!busy} onChange={(e) => setFormName(e.target.value)} />
+            <input aria-label="New bot specialty" placeholder="Specialty (e.g. Testing, Security)" value={formSpecialty} disabled={!!busy} onChange={(e) => setFormSpecialty(e.target.value)} />
+            <input aria-label="New bot model override" placeholder="Model override (optional)" value={formModel} disabled={!!busy} onChange={(e) => setFormModel(e.target.value)} />
+          </div>
+          <textarea aria-label="New bot instructions" rows={2} placeholder="Role instructions (optional)" value={formInstructions} disabled={!!busy} onChange={(e) => setFormInstructions(e.target.value)} />
+          <div className="bot-team-form-actions">
+            <button type="submit" className="agent-open-chat" disabled={!!busy || !formName.trim()}>
+              {busy === "save" ? "Saving..." : "Create bot"}
+            </button>
+            <button type="button" disabled={!!busy} onClick={() => setShowNew(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {bots === undefined ? (
+        <p role="status">Loading specialist bots…</p>
+      ) : bots === null ? (
+        <p role="alert">Specialist bot roster unavailable.</p>
+      ) : bots.length === 0 ? (
+        <p className="subagent-empty">No specialist bots configured yet.</p>
+      ) : (
+        <div className="bot-team-grid">
+          {bots.map((b) => {
+            const isSelected = selectedId === b.bot_id;
+            const cardClass = "bot-team-card" + (isSelected ? " selected" : "") + (!b.enabled ? " disabled" : "");
+            return (
+              <button
+                key={b.bot_id}
+                type="button"
+                className={cardClass}
+                onClick={() => {
+                  setShowNew(false);
+                  setSelectedId(isSelected ? "" : b.bot_id);
+                  setNotice("");
+                  setErr("");
+                }}
+              >
+                <span className="bot-team-avatar" style={{background: b.color}} aria-hidden>
+                  {Array.from(b.name)[0]?.toUpperCase() || "B"}
+                </span>
+                <span className="bot-team-copy">
+                  <span className="bot-team-head">
+                    <strong>{b.name}</strong>
+                    <span className={"bot-team-presence presence-" + b.presence}>{b.presence}</span>
+                    {!b.enabled && <span className="bot-team-badge">disabled</span>}
+                    {b.waiting_count > 0 && <span className="bot-team-badge waiting">{b.waiting_count} waiting</span>}
+                  </span>
+                  <span className="bot-team-meta">
+                    {"@" + b.bot_id + (b.specialty ? " · " + b.specialty : "") + (b.model_override ? " · " + b.model_override : "")}
+                  </span>
+                  {(b.last_message || b.status_line) && (
+                    <span className="bot-team-preview">{b.last_message || b.status_line}</span>
+                  )}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {selectedBot && (
+        <div className="bot-team-detail">
+          <div className="bot-team-detail-head">
+            <div>
+              <strong>{selectedBot.name}</strong> <span className="bot-team-meta">@{selectedBot.bot_id} · {selectedBot.presence}</span>
+            </div>
+            <div className="subagent-filters">
+              <button type="button" className={tab === "dm" ? "active" : ""} onClick={() => setTab("dm")}>1-on-1 DM</button>
+              <button type="button" className={tab === "exchanges" ? "active" : ""} onClick={() => setTab("exchanges")}>Bot-to-Bot</button>
+              <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>Profile</button>
+            </div>
+          </div>
+
+          {tab === "dm" && (
+            <div className="bot-team-panel">
+              {dmThread?.session_id && (
+                <div className="bot-team-panel-bar">
+                  <span className="bot-team-meta">Session: {dmThread.session_id}</span>
+                  <button type="button" onClick={() => go("chat", dmThread.session_id)}>Open in Chat</button>
+                </div>
+              )}
+              {selectedBot.pending_questions.length > 0 && (
+                <div className="bot-team-callout" role="status">
+                  Waiting on your reply: {selectedBot.pending_questions[0].question || selectedBot.pending_questions[0].title}
+                </div>
+              )}
+              {dmLoading ? (
+                <p role="status">Loading direct messages…</p>
+              ) : (dmThread?.messages?.length ?? 0) === 0 ? (
+                <p className="subagent-empty">No direct messages with @{selectedBot.bot_id} yet.</p>
+              ) : (
+                <div className="bot-team-messages">
+                  {dmThread!.messages.slice(-20).map((m) => (
+                    <div key={String(m.id)} className={"bot-team-msg role-" + m.role}>
+                      <div className="bot-team-msg-meta">
+                        <strong>{m.role === "user" ? "You" : selectedBot.name}</strong>
+                        {m.created_at > 0 && <span>{formatTs(m.created_at)}</span>}
+                      </div>
+                      <div className="bot-team-msg-body">{m.content}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <form className="bot-team-composer" onSubmit={(e) => void handleSendDm(e)}>
+                <select aria-label="DM mode" value={dmMode} disabled={!!busy} onChange={(e) => setDmMode(e.target.value as "work" | "consult")}>
+                  <option value="work">Work</option>
+                  <option value="consult">Consult</option>
+                </select>
+                <input aria-label="Direct message" placeholder={"Message @" + selectedBot.bot_id + "…"} value={dmText} disabled={!!busy} onChange={(e) => setDmText(e.target.value)} />
+                <button type="submit" className="agent-open-chat" disabled={!!busy || !dmText.trim()}>
+                  {busy === "dm" ? "Sending…" : "Send DM"}
+                </button>
+              </form>
+            </div>
+          )}
+
+          {tab === "exchanges" && (
+            <div className="bot-team-panel">
+              <div className="bot-team-panel-bar">
+                <label className="bot-team-meta">
+                  Direct peer:{" "}
+                  <select aria-label="Peer bot" value={peerId} onChange={(e) => setPeerId(e.target.value)}>
+                    {otherBots.map((o) => (
+                      <option key={o.bot_id} value={o.bot_id}>{o.name} (@{o.bot_id})</option>
+                    ))}
+                  </select>
+                </label>
+                <span className="bot-team-meta">Direct 1-to-1 bot exchanges (replaces group rooms)</span>
+              </div>
+              {otherBots.length === 0 ? (
+                <p className="subagent-empty">Add another specialist bot to inspect direct bot-to-bot exchanges.</p>
+              ) : exLoading ? (
+                <p role="status">Loading exchanges…</p>
+              ) : exchanges.length === 0 ? (
+                <p className="subagent-empty">No exchanges between @{selectedBot.bot_id} and @{peerId} yet.</p>
+              ) : (
+                <div className="bot-team-messages">
+                  {exchanges.slice(-20).map((ex) => (
+                    <div key={ex.exchange_id} className="bot-team-msg">
+                      <div className="bot-team-msg-meta">
+                        <strong>@{ex.source_bot_id} -&gt; @{ex.target_bot_id}</strong>
+                        <span>{ex.status + (ex.created_at > 0 ? " · " + formatTs(ex.created_at) : "")}</span>
+                      </div>
+                      <div className="bot-team-msg-body">{ex.text}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {otherBots.length > 0 && (
+                <form className="bot-team-composer" onSubmit={(e) => void handleSendExchange(e)}>
+                  <input aria-label="Bot-to-bot message" placeholder={"Send from @" + selectedBot.bot_id + " to @" + peerId + "…"} value={exText} disabled={!!busy} onChange={(e) => setExText(e.target.value)} />
+                  <label className="bot-team-toggle">
+                    <input type="checkbox" checked={exDispatch} disabled={!!busy} onChange={(e) => setExDispatch(e.target.checked)} />
+                    Dispatch
+                  </label>
+                  <button type="submit" className="agent-open-chat" disabled={!!busy || !exText.trim() || !peerId}>
+                    {busy === "exchange" ? "Sending…" : "Send"}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {tab === "profile" && (
+            <form className="bot-team-form" onSubmit={(e) => void handleSaveBot(e, false)}>
+              <div className="bot-team-form-grid">
+                <input required aria-label="Edit bot name" placeholder="Display name" value={formName} disabled={!!busy} onChange={(e) => setFormName(e.target.value)} />
+                <input aria-label="Edit bot specialty" placeholder="Specialty" value={formSpecialty} disabled={!!busy} onChange={(e) => setFormSpecialty(e.target.value)} />
+                <input aria-label="Edit bot model override" placeholder="Model override" value={formModel} disabled={!!busy} onChange={(e) => setFormModel(e.target.value)} />
+                <select aria-label="Approval level" value={formApproval} disabled={!!busy} onChange={(e) => setFormApproval(e.target.value)}>
+                  <option value="full_access">Full access</option>
+                  <option value="ask">Ask</option>
+                  <option value="read_only">Read only</option>
+                </select>
+              </div>
+              <textarea aria-label="Edit bot instructions" rows={3} placeholder="Role instructions" value={formInstructions} disabled={!!busy} onChange={(e) => setFormInstructions(e.target.value)} />
+              <div className="bot-team-form-actions">
+                <label className="bot-team-toggle">
+                  <input type="checkbox" checked={formEnabled} disabled={!!busy} onChange={(e) => setFormEnabled(e.target.checked)} />
+                  Enabled
+                </label>
+                <button type="submit" className="agent-open-chat" disabled={!!busy || !formName.trim()}>
+                  {busy === "save" ? "Saving…" : "Save profile"}
+                </button>
+                {!selectedBot.is_chief && typeof gateway.deleteBot === "function" && (
+                  <button type="button" disabled={!!busy} onClick={() => void handleDeleteBot(selectedBot.bot_id)}>
+                    {busy === "delete" ? "Removing…" : "Delete bot"}
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
 
 function SubagentRunsSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageProps["go"]}) {
@@ -1678,7 +2124,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
           </>}
         </>}
-      </section><SubagentRunsSection gateway={gateway} go={go}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
+      </section><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>
