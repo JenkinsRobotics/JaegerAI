@@ -213,6 +213,8 @@ class ModularGatewayRuntime:
             "idle_restart": ("jaeger_gateway.idle_restart", "IdleRestartController", lambda: ((), {})),
             "delivery_ledger": ("jaeger_gateway.delivery_ledger", "DeliveryLedger", lambda: ((sd / "delivery_ledger.sqlite3",), {})),
             "worktree_pool": ("jaeger_tools.worktree_pool", "WorktreePool", lambda: ((), {"base_dir": sd / "worktree-pool"})),
+            "assignments": ("jaeger_orchestration", "AssignmentRuntime", lambda: ((sd,), {})),
+            "subagent_resume": ("jaeger_orchestration", "SubagentResumeController", lambda: ((self.assignments,), {})),
             "coordinator": ("jaeger_gateway.coordinator", "RunCoordinator", lambda: ((), {"store": self.store, "hub": self.hub, "executor": self._execute_turn, "idle_restart": self.idle_restart})),
             "soak": ("jaeger_gateway.soak", "SoakMonitor", lambda: ((sd,), {})),
             "nudges": ("jaeger_loop", "LearningNudgeTracker", lambda: ((), {})),

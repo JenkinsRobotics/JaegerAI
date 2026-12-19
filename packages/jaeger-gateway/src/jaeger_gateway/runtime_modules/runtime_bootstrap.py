@@ -54,6 +54,7 @@ from jaeger_models import (
 )
 from jaeger_orchestration import (
     AssignmentRuntime,
+    SubagentResumeController,
     BotExchangeStore,
     BotRoster,
     CheckBackStore,
@@ -351,7 +352,8 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         max_continuations=4,
         on_wake=lambda parent, items: on_assignment_parent_wake(rt, parent, items),
     )
-    rt.assignments.reconcile_on_boot()
+    rt.subagent_resume = SubagentResumeController(rt.assignments)
+    rt._last_boot_auto_resume = rt.subagent_resume.run_post_restart_auto_resume()
     rt.task_board = TaskBoard(rt.state_dir)
     rt.check_backs = CheckBackStore(rt.state_dir)
     rt._active_board_items = {}

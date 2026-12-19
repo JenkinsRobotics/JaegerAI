@@ -655,6 +655,16 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             if result.get("ok") and result["assignment"]["status"] == "pausing" and rec.agent_id:
                 rt.subagents.cancel(rec.agent_id, reason=msg or "Paused by owner")
             return result
+        if kind == "continue":
+            result = rt.subagent_resume.continue_subagent(
+                aid,
+                instruction=msg,
+                reset_schema_retries=bool(payload.get("reset_schema_retries", False)),
+                requester="owner",
+            )
+            if result.get("ok"):
+                run_assignment_worker(rt, aid)
+            return result
         if rec.status == "needs_input":
             ans = rt.assignments.answer_question(aid, msg, answered_by="owner")
             if ans.get("ok"):
