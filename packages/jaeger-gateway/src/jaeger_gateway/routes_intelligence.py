@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
 
 from aiohttp import web
+
+logger = logging.getLogger(__name__)
 
 from jaeger_models.intelligence_manager import (
     IntelligenceUsageManager,
@@ -77,6 +80,7 @@ def _read_json(path: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, json.JSONDecodeError):
+        logger.debug("Failed to read JSON file %s", path, exc_info=True)
         return {}
 
 
