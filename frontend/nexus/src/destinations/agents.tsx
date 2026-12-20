@@ -62,20 +62,59 @@ type PaperclipAdapterRow = {
 
 function PaperclipAdaptersSection() {
   const [adapters, setAdapters] = useState<PaperclipAdapterRow[] | null>(null);
-  useEffect(() => {
-    let active = true;
-    fetch('/v1/adapters')
-      .then(r => (r.ok ? r.json() : null))
-      .then(d => {
-        if (active && d && Array.isArray(d.adapters)) setAdapters(d.adapters);
-      })
-      .catch(() => { if (active) setAdapters([]); });
-    return () => { active = false; };
-  }, []);
+  const [probing, setProbing] = useState<string>('');
+  const [importNote, setImportNote] = useState<string>('');
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  async function loadAdapters() {
+    try {
+      const r = await fetch('/v1/adapters');
+      const d = r.ok ? await r.json() : null;
+      if (d && Array.isArray(d.adapters)) setAdapters(d.adapters);
+    } catch {
+      setAdapters([]);
+    }
+  }
+
+  useEffect(() => { void loadAdapters(); }, []);
+
+  async function reprobe(adapterType: string) {
+    setProbing(adapterType);
+    try {
+      await fetch(`/v1/adapters/${encodeURIComponent(adapterType)}/probe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await loadAdapters();
+    } finally {
+      setProbing('');
+    }
+  }
+
+  async function handleImportFile(file: File) {
+    setImportNote('');
+    try {
+      const raw = JSON.parse(await file.text());
+      const r = await fetch('/v1/profiles/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(raw),
+      });
+      const d = await r.json();
+      setImportNote(d.ok ? `Imported agent profile "${d.profile?.name || 'ok'}".` : (d.error || 'Import failed.'));
+    } catch {
+      setImportNote('Invalid JSON agent profile file.');
+    }
+  }
+
   if (!adapters || adapters.length === 0) return null;
   return (
     <section>
-      <h2>3rd-Party Agent Adapters <small>{adapters.length}</small></h2>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+        <h2>3rd-Party Agent Adapters <small>{adapters.length}</small></h2>
+        <div>
+          <input ref={fileRef} type="file" accept=".json" style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; if (f) void handleImportFile(f); e.target.value = ''; }} />
+          <button type="button" onClick={() => fileRef.current?.click()}>Import JSON profile…</button>
+        </div>
+      </div>
+      {importNote && <p role="status">{importNote}</p>}
       <div className="agent-directory-grid">
         {adapters.map(a => {
           const ok = a.probe?.available === true;
@@ -86,9 +125,14 @@ function PaperclipAdaptersSection() {
                   <div style={{ fontWeight: 600 }}>{a.label || a.adapter_type}</div>
                   <div style={{ fontSize: 12, opacity: 0.65 }}>{a.probe?.binary_or_url || a.description || a.adapter_type}</div>
                 </div>
-                <span style={{ fontSize: 12, color: ok ? '#34d399' : '#9ca3af', whiteSpace: 'nowrap' }}>
-                  {ok ? '● Ready' : '○ Offline'}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12, color: ok ? '#34d399' : '#9ca3af', whiteSpace: 'nowrap' }}>
+                    {ok ? '● Ready' : '○ Offline'}
+                  </span>
+                  <button type="button" disabled={probing === a.adapter_type} onClick={() => void reprobe(a.adapter_type)}>
+                    {probing === a.adapter_type ? '…' : 'Probe'}
+                  </button>
+                </div>
               </div>
             </div>
           );
