@@ -650,7 +650,7 @@ async def test_local_models_skills_hub_ops_audio_cron_oneshot_and_auth(tmp_path:
         assert run_row.get("series_id") is None and run_row.get("interval_s") is None and run_row.get("cron_expr") is None
 
         # Logout works
-        assert (await client.post("/auth/logout", headers=headers)).status == 200
+        assert (await client.post("/auth/logout", headers=headers, allow_redirects=False)).status == 302
 
 
 @pytest.mark.asyncio
@@ -821,3 +821,64 @@ async def test_round6_lifecycle_git_worktrees_terminal_update_import_and_backfil
             await pws.send_json({"type": "input", "data": "echo hi\n"})
             out = await pws.receive_json()
             assert out["type"] == "output" and out["data"] == "jaeger-pty-ok"
+
+
+@pytest.mark.asyncio
+async def test_round7_hermes_auth_shapes_and_real_additive_import(tmp_path: Path):
+    import json as _json
+    app, store, ws = _build_test_app(tmp_path)
+    store.create_session(session_id="sess_keep", title="Existing Title")
+
+    async with TestClient(TestServer(app)) as client:
+        # Unauthenticated protected and unknown /api routes both return Hermes 401 JSON
+        for path in ("/api/local-models/catalog", "/api/hermes/update/check", "/api/definitely-unknown-route"):
+            r = await client.get(path)
+            assert r.status == 401
+            body = await r.json()
+            assert body == {"error": "unauthenticated", "detail": "Unauthorized", "reason": "no_cookie", "login_url": "/login"}
+
+        # Empty body on native token/refresh returns 422 matching Hermes
+        for path in ("/auth/native/token", "/auth/native/refresh"):
+            r = await client.post(path)
+            assert r.status == 422
+            body = await r.json()
+            assert body["detail"][0]["type"] == "missing" and body["detail"][0]["loc"] == ["body"]
+
+        # Unauthenticated logout redirects 302 to /login
+        r_lo = await client.post("/auth/logout", allow_redirects=False)
+        assert r_lo.status == 302 and r_lo.headers.get("Location") == "/login"
+
+        headers = await _login(client)
+
+        # Authenticated unknown /api route still returns 404
+        assert (await client.get("/api/definitely-unknown-route", headers=headers)).status == 404
+
+        # Ops import stores full sanitized JSON on disk and applies additively without overwriting existing data
+        imp = await client.post(
+            "/api/ops/import",
+            headers=headers,
+            json={
+                "sessions": [
+                    {"session_id": "sess_keep", "title": "OVERWRITE_ATTEMPT"},
+                    {"session_id": "sess_new_imp", "title": "Imported Chat"},
+                ],
+                "ops_hooks": {"imp_hook": {"name": "imp_hook", "event": "tool", "pattern": "*"}},
+                "api_key": "MUST_BE_STRIPPED",
+            },
+        )
+        assert imp.status == 201
+        ib = await imp.json()
+        assert ib["applied_sessions"] == 1 and ib["skipped_existing"] == 1 and ib["overwrote_existing"] is False
+        stored_file = Path(ib["stored_path"])
+        assert stored_file.is_file()
+        stored_data = _json.loads(stored_file.read_text(encoding="utf-8"))
+        assert "api_key" not in stored_data
+        assert store.get_session("sess_keep")["title"] == "Existing Title"
+        assert store.get_session("sess_new_imp")["title"] == "Imported Chat"
+
+        # Chunked transfer + restore + config-migrate
+        payload_bytes = _json.dumps({"sessions": [{"session_id": "sess_tr_1", "title": "Transferred"}]}).encode("utf-8")
+        assert (await client.post("/api/ops/transfer/chunk?transfer_id=tr1&index=0", headers=headers, data=payload_bytes)).status == 200
+        tr = await client.post("/api/ops/transfer/restore", headers=headers, json={"transfer_id": "tr1"})
+        assert tr.status == 200 and (await tr.json())["applied_sessions"] == 1
+        assert (await client.post("/api/ops/config-migrate", headers=headers)).status == 200

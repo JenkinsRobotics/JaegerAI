@@ -17,6 +17,82 @@ from .runtime_modules.runtime_config_helpers import probe_git_commit
 
 logger = logging.getLogger(__name__)
 
+_SECRET_KEY_TOKENS = ("secret", "token", "password", "passwd", "api_key", "apikey", "private_key", "credential", "auth_header", "cookie")
+_TRANSFER_CHUNKS: dict[str, dict[int, bytes]] = {}
+
+
+def _strip_secrets(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {
+            str(k): _strip_secrets(v)
+            for k, v in obj.items()
+            if not any(tok in str(k).lower() for tok in _SECRET_KEY_TOKENS) and str(k).lower() != "env"
+        }
+    if isinstance(obj, list):
+        return [_strip_secrets(x) for x in obj]
+    return obj
+
+
+def _apply_additive_import(
+    sanitized: dict[str, Any],
+    *,
+    root: Path,
+    state: PhoneBridgeState,
+    store: Any,
+) -> dict[str, Any]:
+    iid = f"imp_{secrets.token_hex(6)}"
+    imp_dir = root / ".jaeger_imports"
+    imp_dir.mkdir(parents=True, exist_ok=True)
+    stored_file = imp_dir / f"{iid}.json"
+    stored_file.write_text(json.dumps(sanitized, indent=2, default=str), encoding="utf-8")
+
+    applied_sections: list[str] = []
+    skipped_existing = 0
+    raw_sections = sanitized.get("sections") if isinstance(sanitized.get("sections"), dict) else {}
+    for sec_name in ("profiles", "ops_hooks", "agent_plugins", "custom_endpoints", "plugin_visibility"):
+        incoming = raw_sections.get(sec_name) if sec_name in raw_sections else sanitized.get(sec_name)
+        if not isinstance(incoming, dict):
+            continue
+        cur = dict(state.get_section(sec_name))
+        added = 0
+        for k, v in incoming.items():
+            if k in cur:
+                skipped_existing += 1
+            else:
+                cur[k] = v
+                added += 1
+        if added:
+            state.set_section(sec_name, cur)
+            applied_sections.append(sec_name)
+
+    applied_sessions = 0
+    if isinstance(sanitized.get("sessions"), list) and store is not None and hasattr(store, "create_session"):
+        for s in sanitized["sessions"]:
+            if not isinstance(s, dict):
+                continue
+            sid = str(s.get("session_id") or s.get("id") or "").strip()
+            if not sid:
+                continue
+            exists = store.get_session(sid) if hasattr(store, "get_session") else None
+            if exists is not None:
+                skipped_existing += 1
+                continue
+            store.create_session(session_id=sid, title=str(s.get("title") or "Imported Session"))
+            applied_sessions += 1
+
+    idx = dict(state.get_section("imported_bundles"))
+    idx[iid] = {
+        "import_id": iid,
+        "imported_at": time.time(),
+        "stored_path": str(stored_file),
+        "applied_sections": applied_sections,
+        "applied_sessions": applied_sessions,
+        "skipped_existing": skipped_existing,
+        "overwrote_existing": False,
+    }
+    state.set_section("imported_bundles", idx)
+    return idx[iid]
+
 async def _dispatch_pty_frame(terminal_manager: Any, pty_id: str, raw: str, ws: web.WebSocketResponse) -> None:
     try:
         frame = json.loads(raw)
@@ -89,26 +165,59 @@ def register_phone_terminal_update_routes(
         if "multipart/form-data" in ctype:
             reader = await request.multipart()
             raw_bytes = b""
-            filename = "import.json"
             while (field := await reader.next()) is not None:
                 if field.filename:
-                    filename = field.filename
                     raw_bytes = await field.read(decode=False)
                     break
             try:
                 parsed = json.loads(raw_bytes.decode("utf-8"))
             except (UnicodeDecodeError, ValueError):
                 return json_error(400, "Import upload must be valid UTF-8 JSON.")
-            payload = parsed if isinstance(parsed, dict) else {"items": parsed, "filename": filename}
+            payload = parsed if isinstance(parsed, dict) else {"items": parsed}
         else:
             payload = await read_json_object(request)
-        sanitized = {k: v for k, v in payload.items() if not any(s in str(k).lower() for s in ("secret", "token", "password", "api_key", "env"))}
-        iid = f"imp_{secrets.token_hex(6)}"
-        sec = dict(state.get_section("imported_bundles"))
-        sec[iid] = {"import_id": iid, "imported_at": time.time(), "keys": sorted(sanitized.keys()), "overwrote_existing": False}
-        state.set_section("imported_bundles", sec)
-        return no_store_json({"ok": True, "import_id": iid, "overwrote_existing": False, "keys": sorted(sanitized.keys()), "backend": "jaeger"}, status=201)
+        sanitized = _strip_secrets(payload)
+        if not isinstance(sanitized, dict) or not sanitized:
+            return json_error(400, "Import payload has no non-secret data to import.")
+        summary = await asyncio.to_thread(_apply_additive_import, sanitized, root=root, state=state, store=store)
+        return no_store_json({"ok": True, **summary, "keys": sorted(sanitized.keys()), "backend": "jaeger"}, status=201)
 
+    async def ops_transfer_chunk(request: web.Request) -> web.Response:
+        await require_auth(request)
+        tid = (request.query.get("transfer_id") or request.headers.get("X-Transfer-Id") or "").strip()
+        if not tid:
+            return json_error(400, "transfer_id is required.")
+        try:
+            idx = int(request.query.get("index") or request.headers.get("X-Chunk-Index") or "0")
+        except ValueError:
+            return json_error(400, "Invalid chunk index.")
+        raw = await request.read()
+        if not raw:
+            return json_error(400, "Empty transfer chunk.")
+        _TRANSFER_CHUNKS.setdefault(tid, {})[idx] = raw
+        return no_store_json({"ok": True, "transfer_id": tid, "index": idx, "bytes": len(raw), "backend": "jaeger"})
+
+    async def ops_transfer_restore(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        tid = str(body.get("transfer_id") or "").strip()
+        chunks = _TRANSFER_CHUNKS.pop(tid, None)
+        if not tid or not chunks:
+            return json_error(404, f"Transfer '{tid}' not found.")
+        assembled = b"".join(chunks[k] for k in sorted(chunks))
+        try:
+            parsed = json.loads(assembled.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            return json_error(400, "Transfer payload must be valid UTF-8 JSON.")
+        sanitized = _strip_secrets(parsed if isinstance(parsed, dict) else {"items": parsed})
+        if not isinstance(sanitized, dict) or not sanitized:
+            return json_error(400, "Transfer payload has no non-secret data.")
+        summary = await asyncio.to_thread(_apply_additive_import, sanitized, root=root, state=state, store=store)
+        return no_store_json({"ok": True, "transfer_id": tid, **summary, "backend": "jaeger"})
+
+    async def ops_config_migrate(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"ok": True, "already_current": True, "version": "0.0.9", "migrations_applied": 0, "backend": "jaeger"})
     async def terminal_ws(request: web.Request) -> web.StreamResponse:
         await require_auth(request)
         if terminal_manager is None or not hasattr(terminal_manager, "start"):
@@ -156,6 +265,9 @@ def register_phone_terminal_update_routes(
     app.router.add_post("/api/hermes/update/channel", update_channel)
     app.router.add_post("/api/ops/import", ops_import)
     app.router.add_post("/api/ops/import-upload", ops_import)
+    app.router.add_post("/api/ops/transfer/chunk", ops_transfer_chunk)
+    app.router.add_post("/api/ops/transfer/restore", ops_transfer_restore)
+    app.router.add_post("/api/ops/config-migrate", ops_config_migrate)
     app.router.add_get("/api/console", terminal_ws)
     app.router.add_get("/api/host-terminal", terminal_ws)
     app.router.add_get("/api/pty", terminal_ws)

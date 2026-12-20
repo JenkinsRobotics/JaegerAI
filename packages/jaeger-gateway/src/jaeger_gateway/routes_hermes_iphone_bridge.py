@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import base64
 import hashlib
 import hmac
@@ -102,6 +103,22 @@ def _loopback_redirect(raw: str) -> str | None:
     return urlunparse(parsed._replace(path=parsed.path or "/"))
 
 
+
+_HERMES_UNAUTH_BODY = json.dumps({
+    "error": "unauthenticated",
+    "detail": "Unauthorized",
+    "reason": "no_cookie",
+    "login_url": "/login",
+})
+
+
+def _hermes_unauthorized() -> web.HTTPUnauthorized:
+    return web.HTTPUnauthorized(
+        text=_HERMES_UNAUTH_BODY,
+        content_type="application/json",
+        headers={"Cache-Control": "no-store"},
+    )
+
 LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="en">
 <meta charset="utf-8">
@@ -190,18 +207,18 @@ def register_local_chat(app, tokens, config_path, *, models_provider=None, skill
 
         async def authenticated(self, token):
             if not token:
-                raise web.HTTPUnauthorized()
+                raise _hermes_unauthorized()
             info = self._tokens.get(token)
             if not info or "refresh_for" in info:
-                raise web.HTTPUnauthorized()
+                raise _hermes_unauthorized()
             expires_at = info.get("expires_at")
             user_id = info.get("user_id")
             if expires_at is None or not user_id:
-                raise web.HTTPUnauthorized()
+                raise _hermes_unauthorized()
             if float(expires_at) < time.time():
-                raise web.HTTPUnauthorized()
+                raise _hermes_unauthorized()
             if info.get("revision") != revision(self._config_path):
-                raise web.HTTPUnauthorized()
+                raise _hermes_unauthorized()
             return _opaque_device_id(user_id)
 
         async def profile_listing(self, device_id, *, include_sessions=True):
@@ -320,9 +337,16 @@ async def _handle_standalone_fallback(
         raise web.HTTPFound(target)
 
     if path == "/auth/native/token" and method == "POST":
+        raw_body = await request.read()
+        if not raw_body.strip():
+            return web.json_response(
+                {"detail": [{"type": "missing", "loc": ["body"], "msg": "Field required", "input": None}]},
+                status=422,
+                headers={"Cache-Control": "no-store"},
+            )
         try:
-            body = await request.json()
-        except ValueError:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
             return web.json_response({"detail": "Invalid JSON"}, status=400)
         if not isinstance(body, dict):
             raise web.HTTPBadRequest()
@@ -340,9 +364,16 @@ async def _handle_standalone_fallback(
         })
 
     if path == "/auth/native/refresh" and method == "POST":
+        raw_body = await request.read()
+        if not raw_body.strip():
+            return web.json_response(
+                {"detail": [{"type": "missing", "loc": ["body"], "msg": "Field required", "input": None}]},
+                status=422,
+                headers={"Cache-Control": "no-store"},
+            )
         try:
-            body = await request.json()
-        except ValueError:
+            body = json.loads(raw_body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
             return web.json_response({"detail": "Invalid JSON"}, status=400)
         if not isinstance(body, dict):
             raise web.HTTPBadRequest()
@@ -439,7 +470,7 @@ async def _handle_standalone_fallback(
             fallback_tokens.pop(tok, None)
             for k in [key for key, info in fallback_tokens.items() if info.get("refresh_for") == tok]:
                 fallback_tokens.pop(k, None)
-        resp = web.json_response({"ok": True})
+        resp = web.HTTPFound("/login")
         resp.del_cookie("jaeger_hermes_session", path="/")
         return resp
 
@@ -484,6 +515,13 @@ async def _handle_standalone_fallback(
                 _log.debug("Standalone fallback could not list Jaeger sessions", exc_info=True)
         return web.json_response({"sessions": rows, "total": len(rows)})
 
+    if path.startswith("/api/") and _auth_user() is None:
+        return web.Response(
+            text=_HERMES_UNAUTH_BODY,
+            status=401,
+            content_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
     return web.json_response(
         {"error": "Endpoint not available."},
         status=404,
@@ -566,17 +604,17 @@ def register_hermes_iphone_bridge_routes(
         if not token:
             token = request.cookies.get("jaeger_hermes_session") or ""
         if not token:
-            raise web.HTTPUnauthorized()
+            raise _hermes_unauthorized()
         info = tokens.get(token)
         if not info or "refresh_for" in info:
-            raise web.HTTPUnauthorized()
+            raise _hermes_unauthorized()
         expires_at = info.get("expires_at")
         user_id = info.get("user_id")
         if expires_at is None or not user_id or float(expires_at) < time.time():
             tokens.pop(token, None)
-            raise web.HTTPUnauthorized()
+            raise _hermes_unauthorized()
         if info.get("revision") != revision(config):
-            raise web.HTTPUnauthorized()
+            raise _hermes_unauthorized()
         return _opaque_device_id(user_id)
 
     register_phone_model_routes(
