@@ -3366,6 +3366,38 @@ export class RestClient {
     return { prune };
   }
 
+  async listAdapters(): Promise<Json> {
+    return this.call<Json>('GET', '/v1/adapters');
+  }
+
+  async probeAdapter(adapterType: string): Promise<Json> {
+    return this.call<Json>('POST', `/v1/adapters/${encodeURIComponent(adapterType)}/probe`, {});
+  }
+
+  async importAgentProfile(payload: Json): Promise<Json> {
+    return this.call<Json>('POST', '/v1/profiles/import', payload);
+  }
+
+  async getLocalModelsStatus(): Promise<Json> {
+    return this.call<Json>('GET', '/v1/local-models/status');
+  }
+
+  async getLocalModelsHardware(): Promise<Json> {
+    return this.call<Json>('GET', '/v1/local-models/hardware');
+  }
+
+  async getLocalModelsCatalog(): Promise<Json> {
+    return this.call<Json>('GET', '/v1/local-models/catalog');
+  }
+
+  async ejectLocalModel(modelId: string): Promise<Json> {
+    return this.call<Json>('POST', '/v1/local-models/eject', { model_id: modelId });
+  }
+
+  async getProvidersStatus(): Promise<Json> {
+    return this.call<Json>('GET', '/v1/providers/status');
+  }
+
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {

@@ -564,6 +564,22 @@ export interface Gateway {
   restoreBackup?(backupId: string, input: SystemBackupRestoreInput): Promise<SystemBackupRestoreResult>;
   /** P1-4 / M7: prune older SQLite backup snapshots (POST /v1/system/backups/prune). */
   pruneBackups?(input?: SystemBackupPruneInput): Promise<SystemBackupPruneResult>;
+  /** 3rd-party Paperclip agent adapters (GET /v1/adapters). */
+  listAdapters?(): Promise<Record<string, unknown>>;
+  /** Probe a 3rd-party agent adapter (POST /v1/adapters/{adapter_type}/probe). */
+  probeAdapter?(adapterType: string): Promise<Record<string, unknown>>;
+  /** Import a JSON agent profile (POST /v1/profiles/import). */
+  importAgentProfile?(payload: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** Local oMLX server status (GET /v1/local-models/status). */
+  getLocalModelsStatus?(): Promise<Record<string, unknown>>;
+  /** Local Apple Silicon hardware profile (GET /v1/local-models/hardware). */
+  getLocalModelsHardware?(): Promise<Record<string, unknown>>;
+  /** Local oMLX model catalog (GET /v1/local-models/catalog). */
+  getLocalModelsCatalog?(): Promise<Record<string, unknown>>;
+  /** Unload a resident model from oMLX (POST /v1/local-models/eject). */
+  ejectLocalModel?(modelId: string): Promise<Record<string, unknown>>;
+  /** Connected providers & credential health (GET /v1/providers/status). */
+  getProvidersStatus?(): Promise<Record<string, unknown>>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */

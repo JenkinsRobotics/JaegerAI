@@ -59,35 +59,32 @@ export default function Page({gateway,open}:TabProps) {
 
   useEffect(() => {
     let active = true
+    if (!gateway) return () => { active = false }
     Promise.allSettled([
-      fetch('/v1/local-models/status').then(r => (r.ok ? r.json() : null)),
-      fetch('/v1/local-models/hardware').then(r => (r.ok ? r.json() : null)),
-      fetch('/v1/local-models/catalog').then(r => (r.ok ? r.json() : null)),
-      fetch('/v1/providers/status').then(r => (r.ok ? r.json() : null)),
+      Promise.resolve().then(() => gateway.getLocalModelsStatus?.()),
+      Promise.resolve().then(() => gateway.getLocalModelsHardware?.()),
+      Promise.resolve().then(() => gateway.getLocalModelsCatalog?.()),
+      Promise.resolve().then(() => gateway.getProvidersStatus?.()),
     ]).then(([st, hw, cat, prov]) => {
       if (!active) return
-      if (st.status === 'fulfilled' && st.value?.ok) setOmlxStatus(st.value)
-      if (hw.status === 'fulfilled' && hw.value?.ok) setHwInfo(hw.value)
-      if (cat.status === 'fulfilled' && Array.isArray(cat.value?.models)) setOmlxCatalog(cat.value.models)
-      if (prov.status === 'fulfilled' && Array.isArray(prov.value?.auth_health?.checks)) {
-        setAuthChecks(prov.value.auth_health.checks)
+      if (st.status === 'fulfilled' && st.value?.ok) setOmlxStatus(st.value as unknown as OmlxStatus)
+      if (hw.status === 'fulfilled' && hw.value?.ok) setHwInfo(hw.value as unknown as HardwareInfo)
+      if (cat.status === 'fulfilled' && Array.isArray(cat.value?.models)) setOmlxCatalog(cat.value.models as OmlxCatalogEntry[])
+      const authHealth = prov.status === 'fulfilled' ? (prov.value?.auth_health as { checks?: AuthHealthCheck[] } | undefined) : undefined
+      if (Array.isArray(authHealth?.checks)) {
+        setAuthChecks(authHealth.checks)
       }
     })
     return () => { active = false }
-  }, [revision])
+  }, [gateway, revision])
 
   async function ejectOmlx(modelId: string) {
-    if (busy) return
+    if (busy || !gateway?.ejectLocalModel) return
     setBusy(true)
     setNotice('')
     try {
-      const r = await fetch('/v1/local-models/eject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model_id: modelId }),
-      })
-      const d = await r.json()
-      setNotice(d.ok ? `Unloaded ${modelId} from oMLX.` : (d.error || 'Failed to unload model.'))
+      const d = await gateway.ejectLocalModel(modelId)
+      setNotice(d?.ok ? `Unloaded ${modelId} from oMLX.` : (String(d?.error || '') || 'Failed to unload model.'))
       refresh(v => v + 1)
     } catch {
       setNotice('Failed to contact oMLX unload route.')
