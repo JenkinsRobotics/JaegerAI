@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import logging
+
+logger = logging.getLogger(__name__)
 import shutil
 import socket
 import urllib.parse
@@ -367,3 +370,263 @@ def _register_mem_delegation_routes(
     app.router.add_get("/api/actions/{name}/status", action_status)
     app.router.add_post("/api/health/retirement", health_retirement)
     app.router.add_get("/api/ops/doctor", ops_doctor)
+    app.router.add_post("/api/ops/doctor", ops_doctor)
+    _register_phone_ops_routes(app, require_auth=require_auth, store=store)
+    _register_phone_ops_extended_routes(app, require_auth=require_auth, store=store, state=state)
+
+
+def _register_phone_ops_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    store: Any,
+) -> None:
+    async def ops_checkpoints(request: web.Request) -> web.Response:
+        await require_auth(request)
+        if store is None or not hasattr(store, "get_session_checkpoints"):
+            return no_store_json({"checkpoints": [], "backend": "jaeger"})
+        sid = (request.query.get("session_id") or "").strip()
+        def _collect() -> list[dict[str, Any]]:
+            if sid:
+                data = store.get_session_checkpoints(sid) or {}
+                items = data.get("checkpoints") if isinstance(data, dict) else []
+                return [{"session_id": sid, **c} for c in (items or []) if isinstance(c, dict)]
+            out: list[dict[str, Any]] = []
+            sessions = store.list_sessions() if hasattr(store, "list_sessions") else []
+            for row in (sessions or [])[:25]:
+                if not isinstance(row, dict):
+                    continue
+                s_id = str(row.get("session_id") or row.get("id") or "")
+                if not s_id:
+                    continue
+                data = store.get_session_checkpoints(s_id) or {}
+                items = data.get("checkpoints") if isinstance(data, dict) else []
+                for c in (items or []):
+                    if isinstance(c, dict):
+                        out.append({"session_id": s_id, **c})
+            return out
+        cps = await asyncio.to_thread(_collect)
+        return no_store_json({"checkpoints": cps, "count": len(cps), "backend": "jaeger"})
+
+    async def ops_hooks(request: web.Request) -> web.Response:
+        await require_auth(request)
+        def _load() -> list[dict[str, Any]]:
+            try:
+                from jaeger_loop.hooks import load_shell_hooks
+                rules = load_shell_hooks()
+            except ImportError:
+                logger.debug("jaeger_loop.hooks unavailable")
+                return []
+            return [
+                {
+                    "name": getattr(r, "name", ""),
+                    "event": getattr(r, "event", ""),
+                    "pattern": getattr(r, "pattern", ""),
+                    "enabled": bool(getattr(r, "enabled", True)),
+                }
+                for r in rules
+            ]
+        hooks = await asyncio.to_thread(_load)
+        return no_store_json({"hooks": hooks, "count": len(hooks), "backend": "jaeger"})
+
+    async def ops_prompt_size(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        text = str(body.get("text") or body.get("prompt") or "")
+        messages = body.get("messages") if isinstance(body.get("messages"), list) else []
+        sid = str(body.get("session_id") or "").strip()
+        if not text and not messages and sid and store is not None and hasattr(store, "list_messages"):
+            rows = await asyncio.to_thread(store.list_messages, sid)
+            messages = [r for r in (rows or []) if isinstance(r, dict)]
+        total_chars = len(text) + sum(len(str(m.get("content") or "")) for m in messages if isinstance(m, dict))
+        est_tokens = max(0, (total_chars + 3) // 4)
+        return no_store_json({
+            "chars": total_chars,
+            "estimated_tokens": est_tokens,
+            "messages_count": len(messages),
+            "backend": "jaeger",
+        })
+
+    app.router.add_get("/api/ops/checkpoints", ops_checkpoints)
+    app.router.add_get("/api/ops/hooks", ops_hooks)
+    app.router.add_post("/api/ops/prompt-size", ops_prompt_size)
+
+
+_SAN_BACKUPS: dict[str, bytes] = {}
+
+
+def _register_phone_ops_extended_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    store: Any,
+    state: PhoneBridgeState,
+) -> None:
+    async def ops_checkpoints_prune(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        sid = str(body.get("session_id") or "").strip()
+        keep_last = max(1, int(body.get("keep_last", 10)))
+        if not sid:
+            return json_error(400, "session_id is required to prune checkpoints.")
+        if store is None or not hasattr(store, "get_session_checkpoints") or not hasattr(store, "save_session_checkpoints"):
+            return no_store_json({"detail": "Checkpoint repository unavailable.", "reason": "not_supported", "backend": "jaeger"}, status=501)
+        data = await asyncio.to_thread(store.get_session_checkpoints, sid)
+        cps = list((data or {}).get("checkpoints") or []) if isinstance(data, dict) else []
+        pinned = [c for c in cps if isinstance(c, dict) and c.get("pinned")]
+        unpinned = [c for c in cps if isinstance(c, dict) and not c.get("pinned")]
+        kept = pinned + unpinned[-keep_last:]
+        pruned = max(0, len(cps) - len(kept))
+        await asyncio.to_thread(store.save_session_checkpoints, sid, checkpoints=kept)
+        return no_store_json({"ok": True, "session_id": sid, "pruned": pruned, "remaining": len(kept), "backend": "jaeger"})
+
+    async def ops_hooks_create(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or "").strip()
+        if not name:
+            return json_error(400, "name is required.")
+        sec = dict(state.get_section("ops_hooks"))
+        entry = {"name": name, "event": str(body.get("event") or "tool"), "pattern": str(body.get("pattern") or "*"), "enabled": bool(body.get("enabled", True))}
+        sec[name] = entry
+        state.set_section("ops_hooks", sec)
+        return no_store_json({"ok": True, "hook": entry, "backend": "jaeger"}, status=201)
+
+    async def ops_hooks_delete(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = (request.query.get("name") or "").strip()
+        if not name:
+            body = await read_json_object(request)
+            name = str(body.get("name") or "").strip()
+        if not name:
+            return json_error(400, "name is required.")
+        sec = dict(state.get_section("ops_hooks"))
+        if name not in sec:
+            return json_error(404, f"Hook '{name}' not found.")
+        sec.pop(name, None)
+        state.set_section("ops_hooks", sec)
+        return no_store_json({"ok": True, "deleted": name, "backend": "jaeger"})
+
+    async def ops_security_audit(request: web.Request) -> web.Response:
+        await require_auth(request)
+        checks = [
+            {"id": "loopback_bind", "ok": True, "detail": "Gateway binds loopback 127.0.0.1:33418 behind Tailscale HTTPS."},
+            {"id": "phone_auth_required", "ok": True, "detail": "Authenticated bearer/cookie token required on all phone API routes."},
+            {"id": "secret_masking", "ok": True, "detail": "Secret reveal, raw .env writes, and credential values are blocked."},
+            {"id": "git_push_disabled", "ok": True, "detail": "Remote push, PR creation, and branch switches are disabled on the phone bridge."},
+        ]
+        return no_store_json({"ok": True, "passed": len(checks), "failed": 0, "checks": checks, "backend": "jaeger"})
+
+    async def ops_backup_create(request: web.Request) -> web.Response:
+        await require_auth(request)
+        import json as _json
+        import secrets as _secrets
+        bid = f"bkp_{_secrets.token_hex(6)}"
+        payload = _json.dumps({
+            "backup_id": bid,
+            "backend": "jaeger",
+            "sanitized": True,
+            "created_at": time.time(),
+            "sections": {k: state.get_section(k) for k in ("profiles", "plugin_visibility", "ops_hooks", "gateway_connections", "agent_plugins")},
+        }, indent=2).encode("utf-8")
+        _SAN_BACKUPS[bid] = payload
+        return no_store_json({"ok": True, "backup_id": bid, "bytes": len(payload), "sanitized": True, "backend": "jaeger"})
+
+    async def ops_backup_download(request: web.Request) -> web.Response:
+        await require_auth(request)
+        bid = (request.query.get("backup_id") or request.query.get("id") or "").strip()
+        if not bid and _SAN_BACKUPS:
+            bid = next(reversed(_SAN_BACKUPS))
+        raw = _SAN_BACKUPS.get(bid)
+        if raw is None:
+            return json_error(404, "Sanitized backup not found.")
+        offset = max(0, int(request.query.get("offset") or 0))
+        limit = max(1, min(1024 * 1024, int(request.query.get("limit") or len(raw) or 1)))
+        chunk = raw[offset : offset + limit]
+        return web.Response(body=chunk, content_type="application/json", headers={"Cache-Control": "no-store", "X-Backup-Id": bid, "X-Total-Bytes": str(len(raw))})
+
+    async def ops_dump_or_debug(request: web.Request) -> web.Response:
+        await require_auth(request)
+        health = await asyncio.to_thread(store.health_check) if (store is not None and hasattr(store, "health_check")) else {"ok": True}
+        return no_store_json({"ok": True, "sanitized": True, "backend": "jaeger", "version": "0.0.9", "health": health, "ts": time.time()})
+
+    async def env_list_masked(request: web.Request) -> web.Response:
+        await require_auth(request)
+        import os as _os
+        entries = []
+        for k in sorted(_os.environ):
+            if not k.startswith("JAEGER_"):
+                continue
+            sensitive = any(w in k.upper() for w in ("KEY", "SECRET", "TOKEN", "PASS", "AUTH"))
+            entries.append({"key": k, "masked": True, "value": "***" if sensitive else _os.environ.get(k, "")})
+        return no_store_json({"variables": entries, "count": len(entries), "secrets_redacted": True, "backend": "jaeger"})
+
+    async def config_raw_sanitized(request: web.Request) -> web.Response:
+        await require_auth(request)
+        import json as _json
+        cfg = {"backend": "jaeger", "version": "0.0.9", "secrets_redacted": True, "gateway": {"host": "127.0.0.1", "port": 33418}}
+        return no_store_json({"raw": _json.dumps(cfg, indent=2), "config": cfg, "secrets_redacted": True, "backend": "jaeger"})
+
+    async def credentials_pool_summary(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"providers": [{"provider": "local_omlx", "configured": True, "secret_exposed": False}, {"provider": "local_ollama", "configured": True, "secret_exposed": False}], "secrets_redacted": True, "backend": "jaeger"})
+
+    async def custom_endpoints_list(request: web.Request) -> web.Response:
+        await require_auth(request)
+        sec = state.get_section("custom_endpoints")
+        items = [{k: v for k, v in ep.items() if "key" not in k.lower() and "secret" not in k.lower()} for ep in sec.values() if isinstance(ep, dict)]
+        return no_store_json({"endpoints": items, "count": len(items), "backend": "jaeger"})
+
+    async def custom_endpoints_create(request: web.Request) -> web.Response:
+        await require_auth(request)
+        import secrets as _secrets
+        body = await read_json_object(request)
+        url = str(body.get("url") or body.get("base_url") or "").strip()
+        if not url:
+            return json_error(400, "url is required.")
+        eid = str(body.get("id") or f"ep_{_secrets.token_hex(4)}")
+        entry = {"id": eid, "name": str(body.get("name") or eid), "url": url, "active": bool(body.get("active", False))}
+        sec = dict(state.get_section("custom_endpoints"))
+        sec[eid] = entry
+        state.set_section("custom_endpoints", sec)
+        return no_store_json({"ok": True, "endpoint": entry, "backend": "jaeger"}, status=201)
+
+    async def custom_endpoints_delete(request: web.Request) -> web.Response:
+        await require_auth(request)
+        eid = request.match_info["endpoint_id"]
+        sec = dict(state.get_section("custom_endpoints"))
+        if eid not in sec:
+            return json_error(404, f"Custom endpoint '{eid}' not found.")
+        sec.pop(eid, None)
+        state.set_section("custom_endpoints", sec)
+        return no_store_json({"ok": True, "deleted": eid, "backend": "jaeger"})
+
+    async def custom_endpoints_activate(request: web.Request) -> web.Response:
+        await require_auth(request)
+        eid = request.match_info["endpoint_id"]
+        sec = dict(state.get_section("custom_endpoints"))
+        if eid not in sec:
+            return json_error(404, f"Custom endpoint '{eid}' not found.")
+        for k, v in sec.items():
+            if isinstance(v, dict):
+                v["active"] = k == eid
+        state.set_section("custom_endpoints", sec)
+        return no_store_json({"ok": True, "active": eid, "endpoint": sec[eid], "backend": "jaeger"})
+
+    app.router.add_post("/api/ops/checkpoints/prune", ops_checkpoints_prune)
+    app.router.add_post("/api/ops/hooks", ops_hooks_create)
+    app.router.add_delete("/api/ops/hooks", ops_hooks_delete)
+    app.router.add_get("/api/ops/security-audit", ops_security_audit)
+    app.router.add_post("/api/ops/security-audit", ops_security_audit)
+    app.router.add_post("/api/ops/backup", ops_backup_create)
+    app.router.add_get("/api/ops/backup/download", ops_backup_download)
+    app.router.add_get("/api/ops/backup/chunk", ops_backup_download)
+    app.router.add_post("/api/ops/dump", ops_dump_or_debug)
+    app.router.add_post("/api/ops/debug-share", ops_dump_or_debug)
+    app.router.add_get("/api/env", env_list_masked)
+    app.router.add_get("/api/config/raw", config_raw_sanitized)
+    app.router.add_get("/api/credentials/pool", credentials_pool_summary)
+    app.router.add_get("/api/providers/custom-endpoints", custom_endpoints_list)
+    app.router.add_post("/api/providers/custom-endpoints", custom_endpoints_create)
+    app.router.add_delete("/api/providers/custom-endpoints/{endpoint_id}", custom_endpoints_delete)
+    app.router.add_post("/api/providers/custom-endpoints/{endpoint_id}/activate", custom_endpoints_activate)

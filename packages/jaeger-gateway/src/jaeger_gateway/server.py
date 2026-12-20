@@ -622,6 +622,10 @@ def create_gateway_app(
         memory_store=memory_store,
         channel_hub=channel_hub,
         install_id=mobile_store.phone_install_id(),
+        cookbook_provider=cookbook_provider,
+        model_puller=model_puller,
+        governor=governor,
+        transcribe_clip_fn=transcribe_fn,
     )
 
     if active_supervisor is not None:

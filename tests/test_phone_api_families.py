@@ -282,7 +282,9 @@ async def test_cron_skills_profiles_sessions_and_extras(tmp_path: Path):
 
         # Honest 403/501 responses for secret, Nous-cloud, and Hermes-only endpoints
         r_env = await client.get("/api/env", headers=headers)
-        assert r_env.status == 403 and (await r_env.json())["reason"] == "secret_protection"
+        assert r_env.status == 200 and (await r_env.json())["secrets_redacted"] is True
+        r_rev = await client.post("/api/env/reveal", headers=headers)
+        assert r_rev.status == 403 and (await r_rev.json())["reason"] == "secret_protection"
         for gap, expected_reason in (
             ("/api/hermes/update/check", "hermes_specific"),
             ("/api/cloud/agents", "requires_nous_credentials"),
@@ -458,9 +460,6 @@ async def test_no_fake_success_placeholders_and_real_doctor(tmp_path: Path):
         # Honest 501s for unsupported actions (no fake ok:True)
         for method, path, payload in (
             ("POST", "/api/sessions/owner-backfill", {}),
-            ("POST", "/api/pairing/approve", {}),
-            ("POST", "/api/pairing/clear-pending", {}),
-            ("POST", "/api/pairing/revoke", {}),
             ("POST", "/api/tools/toolsets/jaeger/post-setup", {}),
             ("POST", "/api/curator/run", {}),
             ("POST", "/api/health/retirement", {}),
@@ -508,3 +507,221 @@ async def test_no_fake_success_placeholders_and_real_doctor(tmp_path: Path):
         assert doc.status == 200
         doc_body = await doc.json()
         assert doc_body["ok"] is True and doc_body["checks"][0]["name"] == "gateway_store"
+
+
+@pytest.mark.asyncio
+async def test_local_models_skills_hub_ops_audio_cron_oneshot_and_auth(tmp_path: Path):
+    import time
+    from aiohttp import web
+    from jaeger_gateway.routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+    pulled: list[dict] = []
+    evicted_calls: list[str] = []
+
+    class _FakeGovernor:
+        def list_resident_models(self):
+            return [{"backend": "omlx", "model": "omlx:gemma-4-e4b-it-4bit"}]
+
+        def evict_all_resident(self, *, keep_model_id=None, reason=""):
+            evicted_calls.append(reason)
+            return {"evicted": 1}
+
+    def _cookbook():
+        return {"models": [{"id": "omlx:qwen-demo", "name": "Qwen Demo", "description": "Local demo"}]}
+
+    def _puller(payload):
+        pulled.append(payload)
+        return {"pulled": payload.get("model"), "ok": True}
+
+    def _transcribe(raw: bytes, *, require_speaker_gate: bool = False):
+        return {"text": f"heard {len(raw)} bytes"}
+
+    store = GatewayStore(tmp_path / "gw_r5.db")
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    selected = {"model": "omlx:gemma-4-e4b-it-4bit"}
+    skills_dir = tmp_path / "skills"
+    skills_dir.mkdir()
+    (skills_dir / "demo-skill.md").write_text("# Demo Skill\n\nHelpful local skill.", encoding="utf-8")
+
+    (tmp_path / "state").mkdir(exist_ok=True)
+    cfg = _write_phone_login_yaml(tmp_path / "state", "matthew", "test-pass-123")
+    app = web.Application()
+    register_hermes_iphone_bridge_routes(
+        app,
+        store=store,
+        models_provider=lambda: {
+            "active_model": selected["model"],
+            "models": [{"id": "omlx:gemma-4-e4b-it-4bit", "name": "Gemma 4", "provider": "omlx", "is_cloud": False}],
+        },
+        model_selector=lambda mid: selected.update({"model": mid}) or {"ok": True, "active_model": mid},
+        skills_provider=lambda: {"skills": [{"name": "demo-skill", "description": "Demo", "path": str(skills_dir / "demo-skill.md")}]},
+        tools_provider=lambda: {"tools": []},
+        tool_workspace=ws,
+        cookbook_provider=_cookbook,
+        model_puller=_puller,
+        governor=_FakeGovernor(),
+        transcribe_clip_fn=_transcribe,
+        hermes_config_path=cfg,
+    )
+
+    async with TestClient(TestServer(app)) as client:
+        # Auth routes work end-to-end
+        assert (await client.get("/auth/login")).status == 200
+        assert (await client.post("/auth/native/token", json={"code": "bad"})).status in (400, 401)
+        assert (await client.post("/auth/native/refresh", json={"refresh_token": "bad"})).status in (400, 401)
+
+        headers = await _login(client)
+
+        # Local-model management backed by Jaeger catalog, selector, puller, and residency governor
+        cat = await (await client.get("/api/local-models/catalog", headers=headers)).json()
+        assert len(cat["installed"]) == 1 and len(cat["catalog"]) == 1
+
+        act = await client.post("/api/local-models/activate", headers=headers, json={"model_id": "omlx:qwen-demo"})
+        assert act.status == 200 and selected["model"] == "omlx:qwen-demo"
+
+        ej = await client.post("/api/local-models/eject", headers=headers)
+        assert ej.status == 200 and evicted_calls == ["phone_eject"]
+
+        dl = await client.post("/api/local-models/download", headers=headers, json={"model_id": "omlx:qwen-demo"})
+        assert dl.status == 200
+        jid = (await dl.json())["job_id"]
+        assert len(pulled) == 1
+        assert (await client.get(f"/api/local-models/jobs/{jid}", headers=headers)).status == 200
+        assert (await client.get("/api/local-models/jobs", headers=headers)).status == 200
+
+        srch = await (await client.get("/api/local-models/search?q=qwen", headers=headers)).json()
+        assert srch["count"] == 1
+        srv = await (await client.get("/api/local-models/server", headers=headers)).json()
+        assert srv["running"] is True and srv["available"] is True
+        assert (await client.post("/api/local-models/server", headers=headers, json={"action": "restart"})).status == 501
+        assert (await client.post("/api/local-models/download/pause", headers=headers, json={"job_id": jid})).status == 200
+        assert (await client.post("/api/local-models/download/resume", headers=headers, json={"job_id": jid})).status == 200
+        assert (await client.post("/api/local-models/quickstart", headers=headers)).status == 200
+        assert (await client.get("/api/local-models/search/files", headers=headers)).status == 200
+        assert (await client.delete("/api/local-models/models/omlx:qwen-demo", headers=headers)).status == 501
+
+        # Skills Hub reads backed by Jaeger's local skills
+        off = await (await client.get("/api/skills/hub/official", headers=headers)).json()
+        assert off["total"] >= 1 and off["source"] == "jaeger_local"
+        srcs = await (await client.get("/api/skills/hub/sources", headers=headers)).json()
+        assert srcs["sources"][0]["id"] == "jaeger_local"
+        hs = await (await client.get("/api/skills/hub/search?q=demo", headers=headers)).json()
+        assert hs["total"] >= 1
+        hp = await (await client.get("/api/skills/hub/preview?name=demo-skill", headers=headers)).json()
+        assert "Helpful local skill" in hp["content"]
+        hu = await (await client.get("/api/skills/hub/updates", headers=headers)).json()
+        assert hu["up_to_date"] is True
+        hsc = await (await client.get("/api/skills/hub/scan", headers=headers)).json()
+        assert hsc["scanned"] >= 1
+
+        # Ops endpoints (POST doctor, checkpoints, hooks, prompt-size)
+        assert (await client.post("/api/ops/doctor", headers=headers)).status == 200
+        cps = await (await client.get("/api/ops/checkpoints", headers=headers)).json()
+        assert "checkpoints" in cps
+        hooks = await (await client.get("/api/ops/hooks", headers=headers)).json()
+        assert "hooks" in hooks
+        ps = await (await client.post("/api/ops/prompt-size", headers=headers, json={"text": "hello world 1234"})).json()
+        assert ps["chars"] == 16 and ps["estimated_tokens"] == 4
+
+        # Local audio transcribe-stream WebSocket works with Jaeger's local transcribe_clip_fn
+        async with client.ws_connect("/api/audio/transcribe-stream", headers=headers) as ws_conn:
+            await ws_conn.send_bytes(b"RIFF12345678")
+            await ws_conn.send_json({"type": "end"})
+            msg = await ws_conn.receive_json()
+            assert msg["type"] == "transcript" and "12 bytes" in msg["text"]
+        assert (await client.get("/api/audio/elevenlabs/voices", headers=headers)).status == 501
+        assert (await client.post("/api/audio/voice-live/session", headers=headers)).status == 501
+
+        # Cron fire & trigger on a recurring job create ONE-SHOT jobs, NEVER duplicate recurring series
+        store.create_session(session_id="sess_cron_rec", title="Cron Test")
+        rec_job = store.create_scheduled_job(
+            session_id="sess_cron_rec",
+            prompt="Recurring ping",
+            due_at=time.time() + 3600,
+            recurrence={"interval_s": 3600},
+        )
+        rec_id = rec_job["job_id"]
+        fire_r = await client.post("/api/cron/fire", headers=headers, json={"job_id": rec_id})
+        assert fire_r.status == 200
+        run_id = (await fire_r.json())["run_job_id"]
+        run_row = store.get_scheduled_job(run_id)
+        assert run_row is not None
+        assert run_row.get("recurrence") is None
+        assert run_row.get("series_id") is None and run_row.get("interval_s") is None and run_row.get("cron_expr") is None
+
+        # Logout works
+        assert (await client.post("/auth/logout", headers=headers)).status == 200
+
+
+@pytest.mark.asyncio
+async def test_parity_skills_hub_writes_gateway_desktop_messaging_git_ops_and_ws(tmp_path: Path):
+    import subprocess
+    app, store, ws = _build_test_app(tmp_path)
+    # Initialize a local git repo inside tmp workspace (never touching JaegerAI repo)
+    subprocess.run(["git", "-C", str(ws), "init", "-b", "feature-test"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "config", "user.email", "test@jaeger.local"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "config", "user.name", "Jaeger Test"], check=True, capture_output=True)
+    (ws / "hello.txt").write_text("hello parity\n", encoding="utf-8")
+
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        # Skills Hub install / update / uninstall (archived)
+        inst = await client.post("/api/skills/hub/install", headers=headers, json={"name": "hub-demo", "content": "# Hub Demo\n"})
+        assert inst.status == 201
+        upd = await client.post("/api/skills/hub/update", headers=headers, json={"name": "hub-demo", "content": "# Hub Demo v2\n"})
+        assert upd.status == 200
+        uninst = await client.post("/api/skills/hub/uninstall", headers=headers, json={"name": "hub-demo"})
+        assert uninst.status == 200 and (await uninst.json())["archived_to"]
+
+        # Gateway controls & connections (lifecycle stop/restart guarded with 403 unless opt-in)
+        conns = await (await client.get("/api/gateway-connections", headers=headers)).json()
+        assert conns["count"] >= 1
+        assert (await client.post("/api/gateway/start", headers=headers)).status == 200
+        assert (await client.post("/api/gateway/restart", headers=headers)).status == 403
+        assert (await client.post("/api/gateway/drain", headers=headers, json={"draining": False})).status == 200
+        assert (await client.put("/api/gateway-connections/launch-mode", headers=headers, json={"launch_mode": "local"})).status == 200
+
+        # Desktop & agent plugins + webapp tickets + SSE events
+        assert (await client.get("/api/desktop-plugins/root", headers=headers)).status == 200
+        assert (await client.post("/api/desktop-plugins/reconcile", headers=headers)).status == 200
+        assert (await client.post("/api/dashboard/agent-plugins/install", headers=headers, json={"name": "plug-a"})).status == 201
+        assert (await client.post("/api/dashboard/agent-plugins/plug-a/disable", headers=headers)).status == 200
+        assert (await client.post("/api/webapp/socket-ticket", headers=headers)).status == 200
+        assert (await client.get("/api/events?once=1", headers=headers)).status == 200
+
+        # Messaging setup, relay, onboarding, and persisted pairing
+        assert (await client.post("/api/messaging/catalog/telegram/install", headers=headers)).status == 200
+        lnk = await (await client.post("/api/messaging/relay/telegram/link", headers=headers)).json()
+        assert (await client.post(f"/api/messaging/relay/link/{lnk['code']}", headers=headers)).status == 200
+        ob = await (await client.post("/api/messaging/telegram/onboarding/start", headers=headers)).json()
+        assert (await client.post(f"/api/messaging/telegram/onboarding/{ob['pairing_id']}/apply", headers=headers, json={"chat_id": "123", "bot_token": "SECRET_STRIPPED"})).status == 200
+        ob_read = await (await client.get(f"/api/messaging/telegram/onboarding/{ob['pairing_id']}", headers=headers)).json()
+        assert "bot_token" not in (ob_read.get("settings") or {})
+        assert (await client.post("/api/pairing/approve", headers=headers, json={"code": "PAIR-1"})).status == 200
+        assert (await client.post("/api/pairing/revoke", headers=headers, json={"code": "PAIR-1"})).status == 200
+        assert (await client.post("/api/pairing/clear-pending", headers=headers)).status == 200
+
+        # Git review: stage + local commit work; push / PR / branch switch blocked (403)
+        assert (await client.post("/api/git/review/stage", headers=headers, json={"paths": ["hello.txt"]})).status == 200
+        cm = await client.post("/api/git/review/commit", headers=headers, json={"message": "test commit"})
+        assert cm.status == 200 and len((await cm.json())["commit"]) >= 7
+        assert (await client.post("/api/git/review/push", headers=headers)).status == 403
+        assert (await client.post("/api/git/review/create-pr", headers=headers)).status == 403
+        assert (await client.post("/api/git/branch/switch", headers=headers, json={"branch": "master"})).status == 403
+
+        # Ops extended + secret-safe metadata (no secret values exposed; secret writes stay 403)
+        assert (await client.post("/api/ops/security-audit", headers=headers)).status == 200
+        bkp = await (await client.post("/api/ops/backup", headers=headers)).json()
+        assert (await client.get(f"/api/ops/backup/download?backup_id={bkp['backup_id']}", headers=headers)).status == 200
+        assert (await client.post("/api/ops/hooks", headers=headers, json={"name": "h1", "event": "tool"})).status == 201
+        assert (await client.delete("/api/ops/hooks?name=h1", headers=headers)).status == 200
+        env_r = await (await client.get("/api/env", headers=headers)).json()
+        assert env_r["secrets_redacted"] is True
+        assert (await client.post("/api/env/reveal", headers=headers)).status == 403
+        assert (await client.get("/api/config/raw", headers=headers)).status == 200
+        assert (await client.put("/api/config/raw", headers=headers, json={})).status == 403
+        assert (await client.get("/api/credentials/pool", headers=headers)).status == 200
+        ep = await (await client.post("/api/providers/custom-endpoints", headers=headers, json={"name": "local-ep", "url": "http://127.0.0.1:8000"})).json()
+        assert (await client.post(f"/api/providers/custom-endpoints/{ep['endpoint']['id']}/activate", headers=headers)).status == 200
+        assert (await client.delete(f"/api/providers/custom-endpoints/{ep['endpoint']['id']}", headers=headers)).status == 200

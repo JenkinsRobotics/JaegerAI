@@ -149,7 +149,8 @@ def register_phone_profiles_cron_git_routes(
             session_id=str(row.get("session_id") or "sess_jaeger_chat"),
             prompt=str(row.get("prompt") or ""),
             due_at=now,
-            metadata={"triggered_from": jid, "source": "phone_cron_fire"},
+            recurrence=None,
+            metadata={"one_shot_trigger": True, "triggered_from": jid, "source": "phone_cron_fire"},
         )
         return no_store_json({
             "ok": True,
@@ -283,11 +284,34 @@ def _register_webhooks_git_routes(
 
     async def pairing_action(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {"detail": "Hermes DM pairing management is not configured on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
-            status=501,
-        )
-
+        action = request.path.rsplit("/", 1)[-1]
+        pending = dict(state.get_section("pairing_pending"))
+        approved = dict(state.get_section("pairing_approved"))
+        if action not in ("approve", "revoke"):
+            cleared = len(pending)
+            state.set_section("pairing_pending", {})
+            return no_store_json({"ok": True, "cleared": cleared, "backend": "jaeger"})
+        body = await read_json_object(request)
+        code = str(body.get("code") or body.get("id") or "").strip()
+        if action == "approve":
+            if not code:
+                return json_error(400, "code is required.")
+            entry = pending.pop(code, None) or {"code": code, "platform": str(body.get("platform") or "phone")}
+            entry["approved_at"] = time.time()
+            approved[code] = entry
+            state.set_section("pairing_pending", pending)
+            state.set_section("pairing_approved", approved)
+            return no_store_json({"ok": True, "approved": code, "entry": entry, "backend": "jaeger"})
+        if action == "revoke":
+            if not code:
+                return json_error(400, "code is required.")
+            if approved.pop(code, None) is None:
+                return json_error(404, f"Approved pairing '{code}' not found.")
+            state.set_section("pairing_approved", approved)
+            return no_store_json({"ok": True, "revoked": code, "backend": "jaeger"})
+        cleared = len(pending)
+        state.set_section("pairing_pending", {})
+        return no_store_json({"ok": True, "cleared": cleared, "backend": "jaeger"})
     async def messaging_platform_update(request: web.Request) -> web.Response:
         await require_auth(request)
         pid = request.match_info["platform_id"]
@@ -335,15 +359,4 @@ def _register_webhooks_git_routes(
     app.router.add_get("/api/git/github-pr", git_readonly_info)
     app.router.add_post("/api/git/review/pr-list", git_readonly_info)
     app.router.add_get("/api/git/review/ship-info", git_readonly_info)
-    for p in (
-        "/api/git/branch/switch",
-        "/api/git/worktree/add",
-        "/api/git/worktree/remove",
-        "/api/git/review/stage",
-        "/api/git/review/unstage",
-        "/api/git/review/revert",
-        "/api/git/review/commit",
-        "/api/git/review/push",
-        "/api/git/review/create-pr",
-    ):
-        app.router.add_post(p, git_write_disabled)
+

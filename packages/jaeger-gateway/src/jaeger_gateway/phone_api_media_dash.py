@@ -260,7 +260,8 @@ def _register_git_cron_local_routes(
             session_id=str(row.get("session_id") or "sess_jaeger_chat"),
             prompt=str(row.get("prompt") or ""),
             due_at=now,
-            metadata={"triggered_from": job_id, "source": "phone_cron_trigger"},
+            recurrence=None,
+            metadata={"one_shot_trigger": True, "triggered_from": job_id, "source": "phone_cron_trigger"},
         )
         return no_store_json({
             "ok": True,

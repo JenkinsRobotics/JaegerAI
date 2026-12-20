@@ -91,3 +91,9 @@ class PhoneBridgeState:
             self._data[key] = updated
             self._save_locked()
             return json.loads(json.dumps(updated))
+
+    def set_section(self, key: str, value: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._data[key] = dict(value)
+            self._save_locked()
+            return dict(self._data[key])

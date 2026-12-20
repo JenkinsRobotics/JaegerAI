@@ -766,8 +766,48 @@ def register_canonical_ws_routes(
             return resp
         if method == "approval.respond":
             return authority.dispatch("request.respond", params, lambda s, c: pending.append((s, c)), caller=caller)
-        if method in ("prompt.replace_queued", "clarify.lock", "clarify.respond"):
-            raise ContractValidationError(4003, f"{method} is not active for this Jaeger session.")
+        if method == "prompt.replace_queued":
+            return authority.dispatch(
+                "prompt.queue_replace",
+                {
+                    "session_id": params.get("session_id"),
+                    "input_id": params.get("input_id") or params.get("queue_id") or "",
+                    "text": params.get("text") if "text" in params else params.get("prompt", ""),
+                },
+                lambda s, c: pending.append((s, c)),
+                caller=caller,
+            )
+        if method == "clarify.lock":
+            sid = str(params.get("session_id") or "")
+            rid = str(params.get("request_id") or params.get("clarify_id") or "default")
+            if not sid:
+                raise ContractValidationError(4000, "session_id is required", field_path="session_id")
+            locks = app.setdefault("_phone_clarify_locks", {})
+            key = f"{sid}:{rid}"
+            owner = str(getattr(caller, "actor_id", "") or "phone")
+            existing = locks.get(key)
+            if existing and existing != owner:
+                raise ContractValidationError(4009, f"Clarify lock already held by {existing}")
+            if params.get("unlock") is True:
+                locks.pop(key, None)
+                return {"ok": True, "locked": False, "session_id": sid, "request_id": rid}
+            locks[key] = owner
+            return {"ok": True, "locked": True, "session_id": sid, "request_id": rid, "owner": owner}
+        if method == "clarify.respond":
+            sid = str(params.get("session_id") or "")
+            rid = str(params.get("request_id") or params.get("clarify_id") or "")
+            locks = app.get("_phone_clarify_locks") or {}
+            locks.pop(f"{sid}:{rid or 'default'}", None)
+            return authority.dispatch(
+                "request.respond",
+                {
+                    "session_id": sid,
+                    "request_id": rid,
+                    "response": params.get("response") if "response" in params else params.get("answer", ""),
+                },
+                lambda s, c: pending.append((s, c)),
+                caller=caller,
+            )
         if method == "session.close":
             # The phone releases only its own subscription. A Mac can still be following the turn.
             return await subscriptions.detach(params.get("session_id"))

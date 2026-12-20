@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -158,3 +159,184 @@ def register_phone_skill_routes(
     app.router.add_put("/api/skills/content", update_skill_content)
     app.router.add_put("/api/skills/toggle", toggle_skill)
     app.router.add_put("/api/skills/lock", lock_skill)
+    _register_phone_skill_hub_routes(app, require_auth=require_auth, skills_provider=skills_provider, state=state, managed_dir=managed_dir)
+
+
+
+def _collect_skills(
+    skills_provider: Callable[[], dict[str, Any]] | None,
+    state: PhoneBridgeState,
+) -> list[dict[str, Any]]:
+    raw = skills_provider() if skills_provider else {}
+    rows = raw.get("skills") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    disabled = set(state.get_section("skills_disabled").keys())
+    out: list[dict[str, Any]] = []
+    for r in (rows or []):
+        if not isinstance(r, dict):
+            continue
+        name = str(r.get("name") or r.get("id") or "").strip()
+        if not name:
+            continue
+        out.append({
+            "name": name,
+            "description": str(r.get("description") or ""),
+            "path": str(r.get("path") or ""),
+            "enabled": name not in disabled,
+        })
+    return out
+
+
+def _register_phone_skill_hub_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    skills_provider: Callable[[], dict[str, Any]] | None,
+    state: PhoneBridgeState,
+    managed_dir: Path | None = None,
+) -> None:
+
+    def _hub_entries() -> list[dict[str, Any]]:
+        entries: list[dict[str, Any]] = []
+        for s in _collect_skills(skills_provider, state):
+            entries.append({
+                "id": s["name"],
+                "name": s["name"],
+                "title": s["name"],
+                "description": s.get("description", ""),
+                "source": "jaeger_local",
+                "installed": True,
+                "enabled": s.get("enabled", True),
+                "path": s.get("path", ""),
+            })
+        return entries
+
+    async def hub_official(request: web.Request) -> web.Response:
+        await require_auth(request)
+        items = await asyncio.to_thread(_hub_entries)
+        return no_store_json({"items": items, "skills": items, "total": len(items), "source": "jaeger_local"})
+
+    async def hub_sources(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({
+            "sources": [{"id": "jaeger_local", "name": "Jaeger Local Skills", "kind": "local", "enabled": True}],
+            "backend": "jaeger",
+        })
+
+    async def hub_search(request: web.Request) -> web.Response:
+        await require_auth(request)
+        q = (request.query.get("q") or request.query.get("query") or "").strip().lower()
+        items = await asyncio.to_thread(_hub_entries)
+        if q:
+            items = [x for x in items if q in x["name"].lower() or q in x["description"].lower()]
+        return no_store_json({"items": items, "results": items, "total": len(items), "source": "jaeger_local"})
+
+    async def hub_preview(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = (request.query.get("name") or request.query.get("id") or "").strip()
+        if not name:
+            return json_error(400, "name is required.")
+        for s in await asyncio.to_thread(_collect_skills, skills_provider, state):
+            if s["name"] == name:
+                fp = Path(s["path"]) if s.get("path") else None
+                content = await asyncio.to_thread(fp.read_text, encoding="utf-8", errors="replace") if fp and fp.is_file() else ""
+                return no_store_json({"name": name, "skill": s, "content": content, "source": "jaeger_local"})
+        return json_error(404, f"Skill '{name}' not found.")
+
+    async def hub_updates(request: web.Request) -> web.Response:
+        await require_auth(request)
+        items = await asyncio.to_thread(_hub_entries)
+        return no_store_json({"updates": [], "up_to_date": True, "checked_local": len(items), "source": "jaeger_local"})
+
+    async def hub_scan(request: web.Request) -> web.Response:
+        await require_auth(request)
+        def _scan() -> list[dict[str, Any]]:
+            try:
+                from jaeger_skills.skill_linter import lint_content
+            except ImportError:
+                lint_content = None
+            out: list[dict[str, Any]] = []
+            for s in _collect_skills(skills_provider, state):
+                fp = Path(s["path"]) if s.get("path") else None
+                findings: list[dict[str, Any]] = []
+                if lint_content and fp and fp.is_file():
+                    text = fp.read_text(encoding="utf-8", errors="replace")
+                    for f in lint_content(text):
+                        findings.append({
+                            "level": getattr(f, "level", "info"),
+                            "code": getattr(f, "code", ""),
+                            "message": getattr(f, "message", str(f)),
+                        })
+                out.append({"name": s["name"], "findings": findings, "ok": not any(x["level"] == "error" for x in findings)})
+            return out
+        results = await asyncio.to_thread(_scan)
+        return no_store_json({"results": results, "scanned": len(results), "source": "jaeger_local"})
+
+    app.router.add_get("/api/skills/hub/official", hub_official)
+    app.router.add_get("/api/skills/hub/sources", hub_sources)
+    app.router.add_get("/api/skills/hub/search", hub_search)
+    app.router.add_get("/api/skills/hub/preview", hub_preview)
+    app.router.add_get("/api/skills/hub/updates", hub_updates)
+    app.router.add_get("/api/skills/hub/scan", hub_scan)
+
+    def _skills_root() -> Path:
+        root_dir = managed_dir if managed_dir is not None else (Path.home() / ".jaeger" / "skills")
+        root_dir.mkdir(parents=True, exist_ok=True)
+        return root_dir
+
+    async def hub_install(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or body.get("id") or "").strip()
+        if not name or not _valid_skill_name(name):
+            return json_error(400, "Valid skill name is required.")
+        content = str(body.get("content") or f"# {name}\n\n{body.get('description') or 'Installed via Jaeger phone bridge.'}\n")
+        def _write() -> str:
+            target = _skills_root() / f"{name}.md"
+            target.write_text(content, encoding="utf-8")
+            return str(target)
+        path = await asyncio.to_thread(_write)
+        return no_store_json({"ok": True, "installed": True, "name": name, "path": path, "source": "jaeger_local"}, status=201)
+
+    async def hub_uninstall(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or body.get("id") or "").strip()
+        if not name or not _valid_skill_name(name):
+            return json_error(400, "Valid skill name is required.")
+        def _archive() -> str | None:
+            src_file = _skills_root() / f"{name}.md"
+            if not src_file.is_file():
+                return None
+            arch = _skills_root() / ".archived"
+            arch.mkdir(parents=True, exist_ok=True)
+            dst = arch / f"{name}-{int(time.time())}.md"
+            src_file.rename(dst)
+            return str(dst)
+        archived_to = await asyncio.to_thread(_archive)
+        if archived_to is None:
+            return json_error(404, f"Managed skill '{name}' not found.")
+        return no_store_json({"ok": True, "uninstalled": True, "name": name, "archived_to": archived_to, "source": "jaeger_local"})
+
+    async def hub_update(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or body.get("id") or "").strip()
+        if not name or not _valid_skill_name(name):
+            return json_error(400, "Valid skill name is required.")
+        content = body.get("content")
+        def _update() -> str | None:
+            target = _skills_root() / f"{name}.md"
+            if not target.is_file():
+                return None
+            if isinstance(content, str) and content.strip():
+                target.write_text(content, encoding="utf-8")
+            return str(target)
+        updated = await asyncio.to_thread(_update)
+        if updated is None:
+            return json_error(404, f"Managed skill '{name}' not found.")
+        return no_store_json({"ok": True, "updated": True, "name": name, "path": updated, "source": "jaeger_local"})
+
+    app.router.add_post("/api/skills/hub/install", hub_install)
+    app.router.add_post("/api/skills/hub/uninstall", hub_uninstall)
+    app.router.add_post("/api/skills/hub/update", hub_update)
+

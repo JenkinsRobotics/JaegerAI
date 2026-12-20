@@ -11,7 +11,7 @@ import logging
 import secrets
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from urllib.parse import urlencode, urlparse, urlunparse
 
@@ -495,6 +495,10 @@ def register_hermes_iphone_bridge_routes(
     memory_store=None,
     channel_hub=None,
     install_id: str | None = None,
+    cookbook_provider: Callable[..., dict[str, Any]] | None = None,
+    model_puller: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    governor: Any = None,
+    transcribe_clip_fn: Callable[..., dict[str, Any]] | None = None,
     upstream_url: str | None = None,
     hermes_config_path: Path | None = None,
 ) -> None:
@@ -505,6 +509,9 @@ def register_hermes_iphone_bridge_routes(
     from .phone_api_agents_history import register_phone_agent_history_routes
     from .phone_api_cron import register_phone_cron_routes
     from .phone_api_imports_proxy import register_phone_import_proxy_routes
+    from .phone_api_gateway_desktop import register_phone_gateway_desktop_routes
+    from .phone_api_git_review import register_phone_git_review_routes
+    from .phone_api_local_models import register_phone_local_models_and_audio_routes
     from .phone_api_media_dash import register_phone_media_dash_routes
     from .phone_api_profiles_cron_git import register_phone_profiles_cron_git_routes
     from .phone_api_tools_mcp_mem import register_phone_tools_mcp_mem_routes
@@ -658,6 +665,18 @@ def register_hermes_iphone_bridge_routes(
             native_pending=pending, native_codes=codes, install_id=install_id,
         )
 
+    register_phone_local_models_and_audio_routes(
+        app,
+        require_auth=require_auth,
+        models_provider=models_provider,
+        model_selector=model_selector,
+        cookbook_provider=cookbook_provider,
+        model_puller=model_puller,
+        governor=governor,
+        transcribe_clip_fn=transcribe_clip_fn,
+    )
+    register_phone_git_review_routes(app, require_auth=require_auth, workspace_root=workspace_root)
+    register_phone_gateway_desktop_routes(app, require_auth=require_auth, state=bridge_state, workspace_root=workspace_root, channel_hub=channel_hub)
     register_phone_honest_unsupported_routes(app, require_auth=require_auth)
 
     app.router.add_route("*", "/login", local_http)
