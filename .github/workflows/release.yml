@@ -39,6 +39,13 @@ jobs:
           unzip -q "$RUNNER_TEMP"/jaeger-mac-dist/JaegerAI-*.zip -d "$RUNNER_TEMP/unpacked"
           cd "$RUNNER_TEMP"/unpacked/JaegerAI-*
           env -i HOME="$RUNNER_TEMP/customer" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$TMPDIR" /bin/zsh "Install Jaeger AI.command" --check-install
+      - name: Test the installed setup UI without a subscription
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium
+          stages=("$RUNNER_TEMP/customer/Library/Application Support/JaegerAI"/build.*)
+          test "${#stages[@]}" = 1
+          python -B dev/tests/check_mac_setup.py "${stages[0]}" "$RUNNER_TEMP/setup-test"
       - uses: actions/upload-artifact@v4
         with:
           name: jaeger-macos-bundle

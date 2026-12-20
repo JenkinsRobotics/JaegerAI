@@ -4,9 +4,11 @@
 **Base (`origin/master`):** `edf7b17ad92e7febd5e498eb62153f4a3b53a567` (18 master-exclusive commits)
 **Merged (`dev`):** `740eee768e1016fcc91352d781f394989cc0a24f` (80 dev-exclusive commits)
 **Reconciliation merge commit:** `6d01d1ef0`
-**Scope:** Reconciled both branches in an isolated worktree (`/Users/matthewjenkins/GitHub/JaegerAI-release-0.0.9`) while keeping active `~/GitHub/JaegerAI` services and the separate `jaeger-0.0.9` Hermes-derived checkout untouched.
+**Scope:** Reconciled both branches in an isolated worktree while keeping active `~/GitHub/JaegerAI` services and the separate `jaeger-0.0.9` Hermes-derived checkout untouched.
 
 ---
+
+The tables inventory source features at integration. Recheck behavior on the installed build using the [release plan](../../RELEASE-PLAN-0.0.9.md).
 
 ## 1. Preserved Capabilities from `origin/master` (`edf7b17ad`)
 
@@ -38,17 +40,13 @@
 
 ---
 
-## 3. New Capabilities Added on `release/0.0.9`
+## 3. Release branch follow-up
 
-| Phase | Commit | Summary |
-|---|---|---|
-| Phase 2 | `cd237beae` | Resolved all 41 `check_health.py` violations on newly merged modules; replaced 2 skipped obsolete room tests in `dev/tests/test_stale_specialist_dispatch.py` with active `coordinate_bots` group coordination tests; added `0.0.9-dev` & `release/**` CI triggers; unified product version to `0.0.9`. |
-| Phase 3 | `c41cce323` | Added provider-neutral `IntelligenceUsageManager`, atomic reservation & subscription-only failover (reproducing and eliminating 36-exhaustion loops), routing explainability (`GET /v1/models/routing/check`, `/v1/intelligence/route-explain`), `/v1/intelligence/connections`, `/v1/intelligence/usage`, real `/v1/onboarding/readiness`, and 6 built-in guided lessons (`/v1/onboarding/lessons`). |
-| Phases 4–6 | `0f48ebb2d` | Added `/v1/perception/policy` (independent camera/mic toggles off by default, raw-media-local-only, bounded rolling buffer, hard `voice_face_auth_allowed: false`, `max_heavy_resident_models: 1`, Experimental badges), upgraded double-click `Install Jaeger AI.command` with pre-flight & automatic `~/.jaeger-backups/` snapshot, added mobile device expiration + revocation (`POST /v1/mobile/devices/{id}/revoke`) and Wi-Fi / Tailscale Serve setup guidance (`GET /v1/mobile/setup`), and added `scripts/build-macos-release.py` + `.github/workflows/release.yml` macOS artifact publication. |
-| Phases 7–8 | `6ae45eb20` | Rewrote `README.md` customer-first, authored `RELEASE-NOTES.md`, `KNOWN-LIMITATIONS.md`, and responsive `docs/website/index.html`. |
-| Phase 9 | `596fae6e2` | Moved 8 direct `fetch('/v1/...')` calls in `destinations/agents.tsx` and `settings/providers.tsx` into `frontend/nexus/src/gateway/`, restoring 100% `check-boundary.mjs` compliance. |
-
----
+- Source at `976794f41` supplied API scaffolding, installer scripts, a proxy and launch material. See [independent findings](EVIDENCE_LEDGER.md).
+- The experimental plan route uses Gateway-owned proof, per-request reservations and a local usage summary. A plan cannot select a metered fallback.
+- The private phone listener shares the canonical dispatcher. Existing upstream proxy behavior requires explicit configuration.
+- Installer payload now contains built wheels and the compiled interface. The production installer creates a backup in its per-build directory.
+- Camera and microphone controls apply to selected capture paths. Audit all remaining paths before claiming comprehensive privacy.
 
 ## 4. Merge Conflict Resolution Summary (`6d01d1ef0`)
 

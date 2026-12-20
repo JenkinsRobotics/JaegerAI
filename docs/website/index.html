@@ -1,239 +1,72 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>JaegerAI — Bring your own intelligence. JaegerAI handles the rest.</title>
-  <meta name="description" content="Connect your existing AI subscription and get a personal agent that can plan, research, create and get work done across your Mac and iPhone." />
-  <style>
-    :root {
-      --bg: #0b0b18;
-      --surface: #121226;
-      --surface-2: #181834;
-      --border: rgba(242, 242, 242, 0.11);
-      --text: #f2f2f7;
-      --muted: rgba(242, 242, 247, 0.72);
-      --accent: #4141ff;
-      --accent-soft: rgba(65, 65, 255, 0.18);
-      --crimson: #d63a3a;
-      --ok: #22c55e;
-      --warn: #eab308;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      background: radial-gradient(circle at 18% 0%, rgba(65, 65, 255, 0.16), transparent 46%), var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
-      line-height: 1.6;
-    }
-    a { color: #9c9cff; text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
-    nav {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 20px 0; border-bottom: 1px solid var(--border);
-    }
-    .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; color: var(--text); }
-    .badge {
-      display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px;
-      background: var(--accent-soft); color: #b6b6ff; font-size: 12px; font-weight: 600;
-    }
-    .nav-links { display: flex; gap: 20px; font-size: 14px; color: var(--muted); }
-    .hero { padding: 72px 0 56px; text-align: center; }
-    .hero h1 { font-size: clamp(36px, 5.5vw, 60px); line-height: 1.06; margin: 16px 0 12px; letter-spacing: -0.03em; }
-    .hero h2 { font-size: clamp(20px, 2.8vw, 28px); font-weight: 500; color: #b8b8ff; margin: 0 0 20px; }
-    .hero p { max-width: 720px; margin: 0 auto 32px; font-size: 18px; color: var(--muted); }
-    .cta-row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-      height: 46px; padding: 0 22px; border-radius: 10px; font-weight: 600; font-size: 15px;
-      border: 1px solid var(--border); color: var(--text); background: var(--surface-2);
-    }
-    .btn-primary { background: var(--accent); border-color: transparent; color: #fff; }
-    .btn-primary:hover { background: #5252ff; text-decoration: none; }
-    section { padding: 52px 0; border-top: 1px solid var(--border); }
-    section h3 { font-size: 28px; margin: 0 0 12px; letter-spacing: -0.02em; }
-    .sub { color: var(--muted); margin: 0 0 28px; max-width: 720px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 18px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 18px; }
-    .card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 22px;
-    }
-    .card h4 { margin: 0 0 8px; font-size: 17px; }
-    .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-    .step-num {
-      display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px;
-      background: var(--accent-soft); color: #b8b8ff; font-weight: 700; font-size: 13px; margin-bottom: 12px;
-    }
-    .pill-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
-    .pill {
-      padding: 6px 12px; border-radius: 8px; background: var(--surface-2);
-      border: 1px solid var(--border); font-size: 13.5px; font-weight: 500;
-    }
-    .pill.exp { border-color: rgba(234, 179, 8, 0.35); color: #facc15; }
-    .demo-box {
-      background: #080818; border: 1px solid var(--border); border-radius: 16px; padding: 22px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: #d6d6f5;
-      overflow-x: auto;
-    }
-    footer { padding: 40px 0 60px; border-top: 1px solid var(--border); color: var(--muted); font-size: 14px; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>JaegerAI for Mac · 0.0.9 preview</title>
+<meta name="description" content="Preview JaegerAI for Mac. Explore guided tasks, plan setup and permission controls while the beta is being tested.">
+<style>
+:root{color-scheme:dark;--ink:#f7f6ff;--muted:#babacf;--line:#343447;--accent:#b2aaff;--base:#0c0c17}
+*{box-sizing:border-box}html{scroll-padding-top:2rem}body{margin:0;background:var(--base);color:var(--ink);font:17px/1.58 system-ui,sans-serif}
+main,header,footer{width:min(1180px,89%);margin:auto}a{color:inherit;text-underline-offset:.3em}a:hover{color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:6px}
+header,footer,nav,.brand{display:flex;align-items:center;justify-content:space-between;gap:24px}
+header,footer{padding:26px 0;font-size:15px}header{border-bottom:1px solid var(--line)}nav a,.brand{text-decoration:none}
+.brand{font-weight:760;font-size:21px;letter-spacing:-.05em;gap:.55em}.logo{display:grid;place-items:center;width:29px;height:32px;background:#d33b37;border-radius:8px 8px 13px 13px;font-size:18px}
+.hero{display:grid;grid-template-columns:44fr 56fr;gap:4%;align-items:center;padding:96px 0 105px}
+.eyebrow,small{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
+h1,h2,h3{line-height:1.07;letter-spacing:-.052em;margin:.36em 0}
+h1{font-size:clamp(48px,5.5vw,80px)}h2{font-size:clamp(36px,4.2vw,59px)}h3{font-size:clamp(26px,2.7vw,36px)}
+p{margin:1.15em 0;color:var(--muted);max-width:53ch}.hero p{font-size:clamp(17px,1.5vw,21px);max-width:37ch}
+.action{display:inline-block;text-decoration:none;font-size:16px;border-radius:11px;background:#c6bfff;color:#15132c;padding:13px 21px;font-weight:670;margin-top:8px}
+.action:hover{background:white;color:var(--base)}
+figure{margin:0;min-width:0}img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid #484860;box-shadow:0 26px 74px #02020991}
+figcaption{color:var(--muted);font-size:14px;margin-top:16px}section,footer{border-top:1px solid var(--line)}section{padding:70px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:5%;align-items:start;margin-top:44px}.grid img{margin:0 0 26px;box-shadow:none}
+details{padding:22px 0;border-bottom:1px solid var(--line)}summary{font-size:20px;font-weight:600;cursor:pointer}details p{max-width:76ch}
+footer{color:var(--muted)}footer a{color:var(--ink)}
+@media(max-width:850px){.hero,.grid{display:flex;flex-direction:column;gap:42px;align-items:stretch}.hero,section{padding:46px 0}.hero h1{max-width:12ch}header,footer,nav{gap:16px;flex-wrap:wrap}header,footer{font-size:14px}footer{padding-bottom:45px}nav{gap:18px}.brand{font-size:19px}}
+</style>
 </head>
 <body>
-  <div class="wrap">
-    <nav>
-      <div class="brand">
-        <svg width="26" height="26" viewBox="0 0 512 512" aria-hidden="true">
-          <rect width="512" height="512" rx="112" fill="#181834"/>
-          <path d="M256 84 400 140v108c0 92-62 156-144 180-82-24-144-88-144-180V140z" fill="#d63a3a"/>
-          <path d="M290 176v128c0 40-26 62-62 62-22 0-40-8-52-22l22-26c8 8 18 14 30 14 16 0 24-10 24-30V176z" fill="#fff"/>
-        </svg>
-        <span>JaegerAI</span>
-        <span class="badge">0.0.9 Public Beta</span>
-      </div>
-      <div class="nav-links">
-        <a href="#how-it-works">How it works</a>
-        <a href="#intelligence">Intelligence</a>
-        <a href="#iphone">iPhone</a>
-        <a href="#privacy">Privacy</a>
-        <a href="https://github.com/JenkinsRobotics/JaegerAI">GitHub</a>
-      </div>
-    </nav>
-
-    <!-- 1. Main headline and Mac download -->
-    <header class="hero">
-      <span class="badge">Apple Silicon Mac + iPhone · Preconfigured Personal AI</span>
-      <h1>Bring your own intelligence.</h1>
-      <h2>JaegerAI handles the rest.</h2>
-      <p>
-        Connect your existing AI subscription and get a personal agent that can plan, research, create and get work done across your Mac and iPhone.
-        JaegerAI manages models, context, tools and usage limits for you, with local processing for supported camera and audio features.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/JenkinsRobotics/JaegerAI/releases/tag/v0.0.9">Download for Mac (0.0.9 Beta)</a>
-        <a class="btn" href="#how-it-works">See how it works</a>
-      </div>
-    </header>
-
-    <!-- 2. Short product demonstration -->
-    <section id="demo">
-      <h3>One Gateway. Every Device. Real Work Finished.</h3>
-      <p class="sub">JaegerAI routes complex reasoning to your connected cloud subscription while keeping local perception, files, memory, and approvals under your control on your Mac.</p>
-      <div class="demo-box">
-Mac · iPhone (Hermes App) · Web · Voice
-                 │
-         JaegerAI Gateway (v0.0.9)
-   Identity · Memory · Scoped Approvals
-                 │
-        Intelligence Management
-        /                      \
-Local oMLX (Apple Silicon)   Connected Subscriptions
-• Audio &amp; Transcription      • ChatGPT · Grok · Gemini · Claude
-• Camera &amp; Scene Events      • Atomic Usage &amp; Exhaustion Protection
-• Privacy-First Buffers      • Automatic Context &amp; Failover
-      </div>
-    </section>
-
-    <!-- 3. Three-step setup walkthrough -->
-    <section id="how-it-works">
-      <h3>Ready in Three Steps</h3>
-      <p class="sub">No Python virtualenvs, no config files, no terminal setup required.</p>
-      <div class="grid-3">
-        <div class="card">
-          <div class="step-num">1</div>
-          <h4>Double-click Install on Mac</h4>
-          <p>Download the Apple Silicon bundle, double-click <code>Install Jaeger AI.command</code>, and Jaeger verifies hardware, backs up prior versions, and opens the native Mac app.</p>
-        </div>
-        <div class="card">
-          <div class="step-num">2</div>
-          <h4>Connect One Subscription</h4>
-          <p>Sign in to ChatGPT, Grok, Gemini, or Claude in Intelligence Settings. Jaeger automatically configures routing, context budgets, and allowance protection.</p>
-        </div>
-        <div class="card">
-          <div class="step-num">3</div>
-          <h4>Continue on iPhone</h4>
-          <p>Pair the official Hermes Agent iPhone app over home Wi-Fi or private Tailscale Serve so the same conversation, approvals, and tasks follow you anywhere.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 4. Supported intelligence subscriptions & 5. Automatic usage/context -->
-    <section id="intelligence">
-      <h3>Provider-Neutral Intelligence &amp; Automatic Usage Controls</h3>
-      <p class="sub">Use the AI subscription you already pay for. One verified subscription is all you need — metered API keys stay off unless you explicitly opt in.</p>
-      <div class="grid-2">
-        <div class="card">
-          <h4>Supported Connections</h4>
-          <p>Connect one or more supported subscriptions with zero commercial preference or vendor lock-in.</p>
-          <div class="pill-row">
-            <span class="pill">ChatGPT</span>
-            <span class="pill">Grok</span>
-            <span class="pill">Gemini</span>
-            <span class="pill">Claude</span>
-            <span class="pill">Optional Metered API Keys</span>
-            <span class="pill">Local oMLX (Free)</span>
-          </div>
-        </div>
-        <div class="card">
-          <h4>Usage, Failover &amp; Context Management</h4>
-          <p>Every request reserves allowance atomically across profiles and background workers. Exhausted accounts suspend cleanly and fail over to another connected subscription — never converting to paid API spend behind your back.</p>
-        </div>
-      </div>
-    </section>
-
-    <!-- 6. Mac and iPhone continuity & 7. Local perception & privacy -->
-    <section id="iphone">
-      <h3>Mac &amp; iPhone Continuity, With Local Privacy</h3>
-      <div class="grid-2">
-        <div class="card">
-          <h4>Official Hermes iPhone App Support</h4>
-          <p>JaegerAI speaks the Hermes client protocol natively over home Wi-Fi or encrypted Tailscale Serve — zero public ports or router port forwarding. Revoke or expire paired devices anytime.</p>
-        </div>
-        <div class="card" id="privacy">
-          <h4>Local Audio, Camera &amp; Privacy</h4>
-          <p>Camera and microphone are off by default with independent toggles. Raw media stays on your Mac, rolling buffers are bounded, and recognized voices or faces can never authorize sensitive actions.</p>
-          <div class="pill-row">
-            <span class="pill exp">Experimental: Watch Along</span>
-            <span class="pill exp">Experimental: Speaker ID</span>
-            <span class="pill exp">Experimental: Duplex Voice</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 8. Real example workflows -->
-    <section id="workflows">
-      <h3>Six Built-In Guided Workflows</h3>
-      <p class="sub">Learn by accomplishing real work on day one — each lesson explains what Jaeger did, which model ran, and which permissions were requested.</p>
-      <div class="grid-3">
-        <div class="card"><h4>Organize my files</h4><p>Preview folder cleanup, approve safely, and verify results.</p></div>
-        <div class="card"><h4>Plan my day</h4><p>Turn messy notes into a clear, realistic daily schedule.</p></div>
-        <div class="card"><h4>Research something for me</h4><p>Produce a sourced comparison with a concrete recommendation.</p></div>
-        <div class="card"><h4>Create something</h4><p>Draft and save clean markdown reports right in your workspace.</p></div>
-        <div class="card"><h4>Work with me</h4><p>Run background tasks with live steering and scoped approvals.</p></div>
-        <div class="card"><h4>Connect my phone</h4><p>Guided Wi-Fi and Tailscale setup for your iPhone.</p></div>
-      </div>
-    </section>
-
-    <!-- 9. System requirements & 10. Beta limitations -->
-    <section id="requirements">
-      <h3>Requirements, Costs &amp; Beta Status</h3>
-      <div class="grid-2">
-        <div class="card">
-          <h4>System Requirements</h4>
-          <p>Apple Silicon Mac (M1 or newer), macOS 14+, 16 GB+ unified memory recommended (32 GB+ for optional local 35B models), and at least one supported AI subscription or local oMLX setup.</p>
-        </div>
-        <div class="card">
-          <h4>Public Beta Transparency</h4>
-          <p>Read <a href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/KNOWN-LIMITATIONS.md">KNOWN-LIMITATIONS.md</a> and <a href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/RELEASE-NOTES.md">RELEASE-NOTES.md</a> for current experimental labels, Gatekeeper signing notes, and upgrade/rollback documentation.</p>
-        </div>
-      </div>
-    </section>
-
-    <footer>
-      <p>JaegerAI 0.0.9 Public Beta · JenkinsRobotics · Open-source under MIT/project license with full third-party attribution.</p>
-    </footer>
-  </div>
+<header>
+<a class="brand" href="#top"><span class="logo" aria-hidden="true">J</span>JaegerAI</a>
+<nav aria-label="Main"><a href="#inside">Inside the app</a><a href="#faq">Beta FAQ</a></nav>
+</header>
+<main id="top">
+<div class="hero">
+<div>
+<div class="eyebrow">Apple Silicon · 0.0.9 preview</div>
+<h1>Bring your own intelligence.</h1>
+<p>Start with a task on your Mac. JaegerAI helps you shape the request, choose what to share and review the work.</p>
+<a class="action" href="#inside">Explore setup <span aria-hidden="true">↓</span></a>
+</div>
+<figure>
+<img width="1280" height="850" src="images/welcome.png" alt="JaegerAI's Mac welcome screen with setup and guided tasks above the chat composer.">
+<figcaption>Private beta preview. Public downloads are on hold while we test the full setup.</figcaption>
+</figure>
+</div>
+<section id="inside">
+<small>Inside the Mac app</small>
+<h2>From a blank chat to a plan.</h2>
+<div class="grid">
+<article><img loading="lazy" width="1280" height="850" src="images/setup.png" alt="Connection test details, usage and separate camera and microphone controls in the off position.">
+<h3>Choose what to connect.</h3>
+<p>Review how the experimental plan check works and what it uses. Camera and microphone access start off. You can try a text task without enabling either one.</p></article>
+<article><img loading="lazy" width="1280" height="850" src="images/plan.png" alt="An editable Plan my day request asking the agent to seek permission before changes.">
+<h3>Make the task yours.</h3>
+<p>Choose <strong>Plan my day</strong>, add your errands and ask for a schedule. Edit the request before sending it. You decide whether to save the result.</p></article>
+</div>
+</section>
+<section id="faq">
+<small>Before you try it</small>
+<h2>Beta questions</h2>
+<details open><summary>When can I download JaegerAI?</summary><p>The team is testing a guided installer on Apple Silicon Macs. A public download will follow the clean Mac, subscription and iPhone trials. The test installer opens Terminal and downloads its prerequisites.</p></details>
+<details><summary>Which plans work?</summary><p>No plan has finished qualification yet. The preview includes an experimental ChatGPT sign-in. We'll list eligible plans here after we verify connection, tool use, billing and recovery. API keys can carry separate charges.</p></details>
+<details><summary>Can I use Hermes on my iPhone?</summary><p>We're testing the App Store client on home Wi-Fi and away from home over a private connection. Your Mac will need to stay awake and online. Compatibility is still under review.</p></details>
+<details><summary>What does the cloud receive?</summary><p>A cloud request can include your prompt, conversation context and tool results. Review files and permissions before sharing. Live audio, video and identification are experimental.</p></details>
+</section>
+</main>
+<footer><span>JaegerAI for Mac · Private preview</span><a href="https://github.com/JenkinsRobotics/JaegerAI">View the repository ↗</a></footer>
 </body>
 </html>
