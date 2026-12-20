@@ -107,3 +107,80 @@ test('RestClient.compressSession posts to /compress and parses compaction metric
   assert.equal(res.afterTokensEst, 1100);
   assert.equal(res.summary, 'Summary text');
 });
+
+test('RestClient.getOnboardingStatus fetches /v1/onboarding/status and parses fields', async () => {
+  let seenUrl = '';
+  let seenMethod = '';
+  const client = new RestClient({
+    baseUrl: 'http://127.0.0.1:33418',
+    fetchImpl: fakeFetch((url, init) => {
+      seenUrl = url;
+      seenMethod = init?.method ?? 'GET';
+      return {
+        body: {
+          ok: true,
+          completed: false,
+          completed_at: null,
+          identity: { owner_name: 'Owner' },
+          identity_customized: false,
+          model_routing: { primary: 'claude-sonnet-4-6' },
+          starter_skills_count: 4,
+          channels_configured: ['matrix'],
+          active_goals_count: 1,
+          droid_available: false,
+          living_avatar_configured: false,
+          autonomy_enabled: true,
+          next_steps: ['Introduce yourself'],
+        },
+      };
+    }),
+  });
+
+  const status = await client.getOnboardingStatus();
+  assert.equal(seenMethod, 'GET');
+  assert.equal(seenUrl, 'http://127.0.0.1:33418/v1/onboarding/status');
+  assert.equal(status.completed, false);
+  assert.equal(status.identity_customized, false);
+  assert.equal(status.model_routing.primary, 'claude-sonnet-4-6');
+  assert.deepEqual(status.channels_configured, ['matrix']);
+  assert.deepEqual(status.next_steps, ['Introduce yourself']);
+});
+
+test('RestClient.completeOnboarding posts to /v1/onboarding/complete and returns completed status', async () => {
+  let seenUrl = '';
+  let seenMethod = '';
+  let seenBody: unknown = null;
+  const client = new RestClient({
+    baseUrl: 'http://127.0.0.1:33418',
+    fetchImpl: fakeFetch((url, init) => {
+      seenUrl = url;
+      seenMethod = init?.method ?? 'GET';
+      seenBody = init?.body ? JSON.parse(String(init.body)) : null;
+      return {
+        body: {
+          ok: true,
+          completed: true,
+          completed_at: 1766200123,
+          identity: { owner_name: 'Matthew' },
+          identity_customized: true,
+          model_routing: { primary: 'claude-sonnet-4-6' },
+          starter_skills_count: 4,
+          channels_configured: [],
+          active_goals_count: 0,
+          droid_available: false,
+          living_avatar_configured: false,
+          autonomy_enabled: true,
+          next_steps: [],
+        },
+      };
+    }),
+  });
+
+  const status = await client.completeOnboarding({ owner_name: 'Matthew' });
+  assert.equal(seenMethod, 'POST');
+  assert.equal(seenUrl, 'http://127.0.0.1:33418/v1/onboarding/complete');
+  assert.deepEqual(seenBody, { owner_name: 'Matthew' });
+  assert.equal(status.completed, true);
+  assert.equal(status.completed_at, 1766200123);
+  assert.equal(status.identity_customized, true);
+});

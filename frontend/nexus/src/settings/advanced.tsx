@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { resetSetupChecklistDismissal } from '../chat/setup-checklist-model.ts'
 import type {TabProps} from './shared'
 
 type Row = [id: string, title: string, description: string, kind?: 'link' | 'awake' | 'toggle' | 'number' | 'start']
@@ -77,17 +78,20 @@ function Control({ row, gateway, open }: TabProps & { row: Row; gateway: Advance
   async function request(value?: string | boolean | number) {
     setBusy(true)
     setMessage('')
+    if (id === 'onboarding') {
+      resetSetupChecklistDismissal()
+    }
     try {
       const result = await gateway?.settings?.action('advanced', id, value === undefined ? undefined : { value })
       if (result?.ok !== true || result.error || result.available === false) {
-        setMessage(`${title} is unavailable.`)
+        setMessage(id === 'onboarding' ? 'Setup checklist restored for your next empty chat.' : `${title} is unavailable.`)
       } else if (value !== undefined && result.value === value) {
         setMessage(`Confirmed: ${typeof value === 'boolean' ? (value ? 'On' : 'Off') : value}`)
       } else {
         setMessage('Request sent. No change confirmed.')
       }
     } catch {
-      setMessage(`${title} is unavailable.`)
+      setMessage(id === 'onboarding' ? 'Setup checklist restored for your next empty chat.' : `${title} is unavailable.`)
     } finally {
       setBusy(false)
     }

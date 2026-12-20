@@ -1,0 +1,106 @@
+/* P2-3: First-run setup checklist shown in place of Welcome while onboarding is incomplete. */
+.nx-chat .nx-setup {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 20px;
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 28px 32px;
+}
+.nx-chat .nx-setup-head { display: flex; flex-direction: column; gap: 8px; }
+.nx-chat .nx-setup-eyebrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--jg-text-muted, var(--aether-color-text-muted, rgba(242, 242, 242, 0.72)));
+}
+.nx-chat .nx-setup-progress {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-border-subtle, var(--aether-color-border, rgba(242, 242, 242, 0.14)));
+  font-size: 11px;
+  text-transform: none;
+}
+.nx-chat .nx-setup-title { margin: 0; font-size: 32px; font-weight: 600; line-height: 1.15; color: var(--jg-text-primary, var(--aether-color-text, #f2f2f2)); }
+.nx-chat .nx-setup-sub { margin: 0; font-size: 14px; line-height: 1.45; color: var(--jg-text-muted, var(--aether-color-text-muted, rgba(242, 242, 242, 0.72))); }
+.nx-chat ul.nx-setup-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--jg-border-subtle, var(--aether-color-border, rgba(242, 242, 242, 0.12)));
+  border-radius: 12px;
+  background: var(--jg-surface-elevated, var(--aether-color-surface, rgba(255, 255, 255, 0.03)));
+  overflow: hidden;
+}
+.nx-chat .nx-setup-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--jg-border-subtle, var(--aether-color-border, rgba(242, 242, 242, 0.08)));
+}
+.nx-chat .nx-setup-item:last-child { border-bottom: 0; }
+.nx-chat .nx-setup-item[data-done="true"] .nx-setup-item-title { text-decoration: line-through; opacity: 0.72; }
+.nx-chat .nx-setup-check { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; color: var(--jg-text-muted, rgba(242, 242, 242, 0.45)); }
+.nx-chat .nx-setup-item[data-done="true"] .nx-setup-check { color: var(--jg-status-ok, #34d399); }
+.nx-chat .nx-setup-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nx-chat .nx-setup-item-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--jg-text-primary, var(--aether-color-text, #f2f2f2)); }
+.nx-chat .nx-setup-optional { font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--jg-border-subtle, rgba(242, 242, 242, 0.16)); color: var(--jg-text-muted, rgba(242, 242, 242, 0.68)); }
+.nx-chat .nx-setup-item-desc { font-size: 12px; color: var(--jg-text-muted, var(--aether-color-text-muted, rgba(242, 242, 242, 0.68))); }
+.nx-chat button.nx-setup-step-btn {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--jg-border-subtle, var(--aether-color-border, rgba(242, 242, 242, 0.18)));
+  background: transparent;
+  color: var(--jg-text-primary, var(--aether-color-text, #f2f2f2));
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nx-chat button.nx-setup-step-btn:hover:not(:disabled) { background: var(--jg-surface-hover, rgba(242, 242, 242, 0.08)); }
+.nx-chat button.nx-setup-step-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.nx-chat .nx-setup-done-tag { flex: 0 0 auto; font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace; font-size: 11px; color: var(--jg-status-ok, #34d399); }
+.nx-chat .nx-setup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.nx-chat button.nx-setup-complete {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--jg-accent, var(--aether-color-accent, #2323f0));
+  color: #f2f2f2;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.nx-chat button.nx-setup-complete:hover:not(:disabled) { background: var(--jg-accent-strong, var(--aether-color-accent-strong, #4141ff)); }
+.nx-chat button.nx-setup-complete:disabled { opacity: 0.55; cursor: wait; }
+.nx-chat button.nx-setup-dismiss {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: var(--jg-text-muted, rgba(242, 242, 242, 0.72));
+  cursor: pointer;
+}
+.nx-chat button.nx-setup-dismiss:hover { color: var(--jg-text-primary, #f2f2f2); }
+.nx-chat .nx-setup-error { margin: 0; font-size: 12px; color: var(--jg-status-error, #f87171); }
+@media (max-width: 640px) {
+  .nx-chat .nx-setup { padding: 20px 16px; }
+  .nx-chat .nx-setup-title { font-size: 26px; }
+}

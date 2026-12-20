@@ -503,6 +503,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     verifyBackup: (backupId, full) => rest.verifyBackup(backupId, full),
     restoreBackup: (backupId, input) => rest.restoreBackup(backupId, input),
     pruneBackups: (input) => rest.pruneBackups(input),
+    getOnboardingStatus: () => rest.getOnboardingStatus(),
+    completeOnboarding: (input) => rest.completeOnboarding(input),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

@@ -596,6 +596,10 @@ export interface Gateway {
   restoreBackup?(backupId: string, input: SystemBackupRestoreInput): Promise<SystemBackupRestoreResult>;
   /** P1-4 / M7: prune older SQLite backup snapshots (POST /v1/system/backups/prune). */
   pruneBackups?(input?: SystemBackupPruneInput): Promise<SystemBackupPruneResult>;
+  /** P2-3: inspect Day-1 onboarding completion & setup signals (GET /v1/onboarding/status). */
+  getOnboardingStatus?(): Promise<OnboardingStatus>;
+  /** P2-3: mark Day-1 onboarding complete and optionally apply setup updates (POST /v1/onboarding/complete). */
+  completeOnboarding?(input?: OnboardingCompleteInput): Promise<OnboardingStatus>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2686,4 +2690,41 @@ export interface SystemBackupPruneReport {
 
 export interface SystemBackupPruneResult {
   prune: SystemBackupPruneReport;
+}
+
+export interface OnboardingStatus {
+  completed: boolean;
+  completed_at: number | null;
+  identity: Record<string, unknown>;
+  identity_customized: boolean;
+  model_routing: {
+    primary?: string;
+    background?: string;
+    vision?: string;
+    fallback?: string;
+    [key: string]: unknown;
+  };
+  starter_skills_count: number;
+  channels_configured: string[];
+  active_goals_count: number;
+  droid_available: boolean;
+  living_avatar_configured: boolean;
+  autonomy_enabled: boolean;
+  next_steps: string[];
+}
+
+export interface OnboardingCompleteInput {
+  owner_name?: string;
+  ai_name?: string;
+  personality?: string;
+  mission?: string;
+  voice_id?: string;
+  primary_model?: string;
+  background_model?: string;
+  vision_model?: string;
+  fallback_model?: string;
+  first_goal?: string;
+  first_goal_domain?: string;
+  first_goal_priority?: number;
+  autonomy_enabled?: boolean;
 }
