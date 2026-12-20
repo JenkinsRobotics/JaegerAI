@@ -286,7 +286,6 @@ async def test_cron_skills_profiles_sessions_and_extras(tmp_path: Path):
         r_rev = await client.post("/api/env/reveal", headers=headers)
         assert r_rev.status == 403 and (await r_rev.json())["reason"] == "secret_protection"
         for gap, expected_reason in (
-            ("/api/hermes/update/check", "hermes_specific"),
             ("/api/cloud/agents", "requires_nous_credentials"),
             ("/api/linear/issue", "requires_nous_credentials"),
         ):
@@ -459,7 +458,6 @@ async def test_no_fake_success_placeholders_and_real_doctor(tmp_path: Path):
 
         # Honest 501s for unsupported actions (no fake ok:True)
         for method, path, payload in (
-            ("POST", "/api/sessions/owner-backfill", {}),
             ("POST", "/api/tools/toolsets/jaeger/post-setup", {}),
             ("POST", "/api/curator/run", {}),
             ("POST", "/api/health/retirement", {}),
@@ -566,7 +564,9 @@ async def test_local_models_skills_hub_ops_audio_cron_oneshot_and_auth(tmp_path:
 
     async with TestClient(TestServer(app)) as client:
         # Auth routes work end-to-end
-        assert (await client.get("/auth/login")).status == 200
+        assert (await client.get("/auth/login")).status == 422
+        assert (await client.get("/auth/login?provider=basic")).status == 200
+        assert (await client.get("/auth/login?provider=nope")).status == 404
         assert (await client.post("/auth/native/token", json={"code": "bad"})).status in (400, 401)
         assert (await client.post("/auth/native/refresh", json={"refresh_token": "bad"})).status in (400, 401)
 
@@ -691,7 +691,7 @@ async def test_parity_skills_hub_writes_gateway_desktop_messaging_git_ops_and_ws
         assert (await client.get("/api/events?once=1", headers=headers)).status == 200
 
         # Messaging setup, relay, onboarding, and persisted pairing
-        assert (await client.post("/api/messaging/catalog/telegram/install", headers=headers)).status == 200
+        assert (await client.post("/api/messaging/catalog/telegram/install", headers=headers)).status == 501
         lnk = await (await client.post("/api/messaging/relay/telegram/link", headers=headers)).json()
         assert (await client.post(f"/api/messaging/relay/link/{lnk['code']}", headers=headers)).status == 200
         ob = await (await client.post("/api/messaging/telegram/onboarding/start", headers=headers)).json()
@@ -725,3 +725,99 @@ async def test_parity_skills_hub_writes_gateway_desktop_messaging_git_ops_and_ws
         ep = await (await client.post("/api/providers/custom-endpoints", headers=headers, json={"name": "local-ep", "url": "http://127.0.0.1:8000"})).json()
         assert (await client.post(f"/api/providers/custom-endpoints/{ep['endpoint']['id']}/activate", headers=headers)).status == 200
         assert (await client.delete(f"/api/providers/custom-endpoints/{ep['endpoint']['id']}", headers=headers)).status == 200
+
+
+@pytest.mark.asyncio
+async def test_round6_lifecycle_git_worktrees_terminal_update_import_and_backfill(tmp_path: Path):
+    import subprocess
+    from aiohttp import web
+    from jaeger_gateway.routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+
+    restart_calls: list[dict] = []
+
+    class _FakePty:
+        def start(self, *, command="", cwd=""):
+            return {"session_id": "pty_1"}
+        def send(self, sid, data):
+            pass
+        def read(self, sid):
+            return "jaeger-pty-ok"
+        def stop(self, sid):
+            pass
+
+    class _FakeHub:
+        def status(self):
+            return {"adapters": {"local_relay": {"connected": True}}}
+
+    store = GatewayStore(tmp_path / "gw_r6.db")
+    store.create_session(session_id="sess_bf_1", title="Backfill Me")
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    subprocess.run(["git", "-C", str(ws), "init", "-b", "dev-a"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "config", "user.email", "t@jaeger.local"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "config", "user.name", "Jaeger"], check=True, capture_output=True)
+    (ws / "a.txt").write_text("v1\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(ws), "add", "a.txt"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "commit", "-m", "init"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "branch", "dev-b"], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(ws), "branch", "dev-wt"], check=True, capture_output=True)
+
+    (tmp_path / "state").mkdir(exist_ok=True)
+    cfg = _write_phone_login_yaml(tmp_path / "state", "matthew", "test-pass-123")
+    app = web.Application()
+    register_hermes_iphone_bridge_routes(
+        app,
+        store=store,
+        tool_workspace=ws,
+        channel_hub=_FakeHub(),
+        gateway_restarter=lambda payload: restart_calls.append(payload) or {"ok": True, "preflight_ok": True, "dry_run": payload.get("dry_run")},
+        terminal_manager=_FakePty(),
+        hermes_config_path=cfg,
+    )
+
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        # Lifecycle: dry_run restart calls real gateway_restarter; stop returns honest 501
+        dr = await client.post("/api/gateway/restart", headers=headers, json={"dry_run": True})
+        assert dr.status == 200 and len(restart_calls) == 1 and restart_calls[0]["dry_run"] is True
+        assert (await client.post("/api/gateway/stop", headers=headers)).status == 501
+
+        # Messaging catalog install checks real channel_hub adapters
+        assert (await client.post("/api/messaging/catalog/local_relay/install", headers=headers)).status == 200
+        assert (await client.post("/api/messaging/catalog/missing_chan/install", headers=headers)).status == 501
+
+        # Local git branch switch & worktree add/remove (non-master only, clean tree)
+        sw = await client.post("/api/git/branch/switch", headers=headers, json={"branch": "dev-b"})
+        assert sw.status == 200 and (await sw.json())["branch"] == "dev-b"
+        assert (await client.post("/api/git/branch/switch", headers=headers, json={"branch": "master"})).status == 403
+        wta = await client.post("/api/git/worktree/add", headers=headers, json={"name": "wt1", "branch": "dev-wt"})
+        assert wta.status == 201
+        wtr = await client.post("/api/git/worktree/remove", headers=headers, json={"name": "wt1"})
+        assert wtr.status == 200
+
+        # Real owner-backfill updates unattributed sessions once
+        bf1 = await (await client.post("/api/sessions/owner-backfill", headers=headers)).json()
+        assert bf1["ok"] is True and bf1["updated"] >= 1
+        bf2 = await (await client.post("/api/sessions/owner-backfill", headers=headers)).json()
+        assert bf2["updated"] == 0
+
+        # Update status, additive ops import, display WS, and PTY WS
+        uc = await (await client.get("/api/hermes/update/check", headers=headers)).json()
+        assert uc["current_version"] == "0.0.9" and uc["backend"] == "jaeger"
+        assert (await client.get("/api/hermes/update/active-work", headers=headers)).status == 200
+        assert (await client.get("/api/hermes/update/receipt", headers=headers)).status == 200
+        assert (await client.post("/api/hermes/update/channel", headers=headers, json={"channel": "0.0.9-dev"})).status == 200
+        imp = await client.post("/api/ops/import", headers=headers, json={"notes": ["hi"], "api_key": "STRIPPED"})
+        assert imp.status == 201 and "api_key" not in (await imp.json())["keys"]
+
+        async with client.ws_connect("/api/display/ws", headers=headers) as dws:
+            first = await dws.receive_json()
+            assert first["type"] == "display.status" and first["available"] is True
+
+        async with client.ws_connect("/api/pty", headers=headers) as pws:
+            ready = await pws.receive_json()
+            assert ready["type"] == "ready" and ready["session_id"] == "pty_1"
+            await pws.send_json({"type": "input", "data": "echo hi\n"})
+            out = await pws.receive_json()
+            assert out["type"] == "output" and out["data"] == "jaeger-pty-ok"

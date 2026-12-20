@@ -51,10 +51,11 @@ def register_phone_gateway_desktop_routes(
     state: PhoneBridgeState,
     workspace_root: Path | None,
     channel_hub: Any = None,
+    gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> None:
     """Register Jaeger gateway control, desktop plugin, webapp ticket, and messaging setup routes."""
     plugins_dir = (Path.home() / ".jaeger" / "plugins") if workspace_root is None else (workspace_root / "plugins")
-    _register_gateway_routes(app, require_auth=require_auth, state=state)
+    _register_gateway_routes(app, require_auth=require_auth, state=state, gateway_restarter=gateway_restarter)
     _register_desktop_webapp_routes(app, require_auth=require_auth, state=state, plugins_dir=plugins_dir)
     _register_messaging_setup_routes(app, require_auth=require_auth, state=state, channel_hub=channel_hub)
 
@@ -64,6 +65,7 @@ def _register_gateway_routes(
     *,
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
+    gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> None:
     def _conns() -> dict[str, dict[str, Any]]:
         sec = dict(state.get_section("gateway_connections"))
@@ -171,16 +173,42 @@ def _register_gateway_routes(
         action = request.path.rsplit("/", 1)[-1]
         if action == "start":
             return no_store_json({"ok": True, "state": "running", "already_running": True, "backend": "jaeger"})
-        if os.environ.get("JAEGER_PHONE_ALLOW_LIFECYCLE") != "1":
+        if action == "stop":
             return no_store_json(
                 {
-                    "detail": f"Gateway '{action}' from the phone bridge is locked unless JAEGER_PHONE_ALLOW_LIFECYCLE=1 is enabled.",
+                    "detail": "Jaeger gateway is supervised by launchd KeepAlive and cannot be stopped from the phone HTTP API.",
+                    "reason": "not_supported",
+                    "backend": "jaeger",
+                },
+                status=501,
+            )
+        raw_body = await request.read()
+        body: dict[str, Any] = {}
+        if raw_body.strip():
+            try:
+                parsed = json.loads(raw_body.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    body = parsed
+            except (UnicodeDecodeError, ValueError):
+                return json_error(400, "Invalid JSON payload.")
+        dry_run = bool(body.get("dry_run", False))
+        if not dry_run and os.environ.get("JAEGER_PHONE_ALLOW_LIFECYCLE") != "1":
+            return no_store_json(
+                {
+                    "detail": "Gateway restart from the phone bridge requires dry_run=true or JAEGER_PHONE_ALLOW_LIFECYCLE=1.",
                     "reason": "lifecycle_guard",
                     "backend": "jaeger",
                 },
                 status=403,
             )
-        return no_store_json({"ok": True, "action": action, "accepted": True, "backend": "jaeger"})
+        if gateway_restarter is None:
+            return no_store_json(
+                {"detail": "Jaeger gateway_restarter service is unavailable.", "reason": "not_supported", "backend": "jaeger"},
+                status=501,
+            )
+        res = await asyncio.to_thread(gateway_restarter, {"reason": "phone_requested", "dry_run": dry_run})
+        ok = bool((res or {}).get("ok", False)) if isinstance(res, dict) else False
+        return no_store_json({"ok": ok, "action": "restart", "dry_run": dry_run, "result": res, "backend": "jaeger"}, status=200 if ok else 503)
 
     async def gw_migrate_info(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -384,11 +412,25 @@ def _register_messaging_setup_routes(
 ) -> None:
     async def catalog_install(request: web.Request) -> web.Response:
         await require_auth(request)
-        name = request.match_info["name"]
-        sec = dict(state.get_section("messaging_adapters"))
-        sec[name] = {"name": name, "installed": True, "enabled": True, "installed_at": time.time()}
-        state.set_section("messaging_adapters", sec)
-        return no_store_json({"ok": True, "adapter": sec[name], "backend": "jaeger"})
+        name = request.match_info["name"].strip().lower()
+        hub_status = channel_hub.status() if (channel_hub is not None and hasattr(channel_hub, "status")) else {}
+        adapters = hub_status.get("adapters") if isinstance(hub_status, dict) else None
+        registered = (
+            [str(k).lower() for k in adapters.keys()] if isinstance(adapters, dict)
+            else [str(x).lower() for x in adapters] if isinstance(adapters, list)
+            else []
+        )
+        if name not in registered:
+            return no_store_json(
+                {
+                    "detail": f"Channel adapter '{name}' is not installed in Jaeger's channel_hub (registered: {registered}).",
+                    "reason": "not_supported",
+                    "installed": False,
+                    "backend": "jaeger",
+                },
+                status=501,
+            )
+        return no_store_json({"ok": True, "installed": True, "adapter": name, "hub": hub_status, "backend": "jaeger"})
 
     async def relay_status(request: web.Request) -> web.Response:
         await require_auth(request)

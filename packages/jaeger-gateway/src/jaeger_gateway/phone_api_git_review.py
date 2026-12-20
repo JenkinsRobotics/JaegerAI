@@ -101,11 +101,64 @@ def register_phone_git_review_routes(
         _, sha, _ = await asyncio.to_thread(_run_git, root, ["rev-parse", "HEAD"])
         return no_store_json({"ok": True, "commit": sha.strip(), "output": out.strip(), "backend": "jaeger"})
 
+    async def git_branch_switch(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        branch = str(body.get("branch") or "").strip()
+        if not branch or branch.startswith("-"):
+            return json_error(400, "Valid local branch name is required.")
+        if branch in ("master", "main"):
+            return no_store_json({"detail": "Switching to master/main is blocked by repository safety policy.", "reason": "branch_policy", "backend": "jaeger"}, status=403)
+        rc_s, st_out, _ = await asyncio.to_thread(_run_git, root, ["status", "--porcelain", "-uno"])
+        if rc_s != 0 or st_out.strip():
+            return json_error(409, "Working tree has uncommitted changes; commit or stash before switching branches.")
+        rc_ref, _, _ = await asyncio.to_thread(_run_git, root, ["show-ref", "--verify", f"refs/heads/{branch}"])
+        if rc_ref != 0:
+            return json_error(404, f"Local branch '{branch}' does not exist (creating new branches is disabled).")
+        rc, out, err = await asyncio.to_thread(_run_git, root, ["checkout", branch])
+        if rc != 0:
+            return json_error(400, err.strip() or "git checkout failed.")
+        return no_store_json({"ok": True, "branch": branch, "output": out.strip(), "backend": "jaeger"})
+
+    async def git_worktree_add(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or body.get("path") or "").strip()
+        branch = str(body.get("branch") or "").strip()
+        if not name or "/" in name or chr(92) in name or name.startswith("."):
+            return json_error(400, "Simple worktree directory name is required.")
+        if not branch or branch in ("master", "main") or branch.startswith("-"):
+            return no_store_json({"detail": "A valid non-master local branch is required.", "reason": "branch_policy", "backend": "jaeger"}, status=403)
+        wt_dir = (root / ".worktrees" / name).resolve()
+        wt_parent = (root / ".worktrees").resolve()
+        if wt_parent not in wt_dir.parents:
+            return json_error(403, "Worktree path outside workspace .worktrees/ is forbidden.")
+        wt_parent.mkdir(parents=True, exist_ok=True)
+        rc, out, err = await asyncio.to_thread(_run_git, root, ["worktree", "add", str(wt_dir), branch])
+        if rc != 0:
+            return json_error(400, err.strip() or "git worktree add failed.")
+        return no_store_json({"ok": True, "path": str(wt_dir), "branch": branch, "output": out.strip(), "backend": "jaeger"}, status=201)
+
+    async def git_worktree_remove(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or body.get("path") or "").strip()
+        if not name or "/" in name or chr(92) in name or name.startswith("."):
+            return json_error(400, "Simple worktree directory name is required.")
+        wt_dir = (root / ".worktrees" / name).resolve()
+        wt_parent = (root / ".worktrees").resolve()
+        if wt_parent not in wt_dir.parents or not wt_dir.exists():
+            return json_error(404, f"Worktree '{name}' not found under .worktrees/.")
+        rc, out, err = await asyncio.to_thread(_run_git, root, ["worktree", "remove", str(wt_dir)])
+        if rc != 0:
+            return json_error(409, err.strip() or "git worktree remove refused (uncommitted changes or busy).")
+        return no_store_json({"ok": True, "removed": str(wt_dir), "output": out.strip(), "backend": "jaeger"})
+
     async def git_policy_blocked(request: web.Request) -> web.Response:
         await require_auth(request)
         return no_store_json(
             {
-                "detail": "Remote push, PR creation, branch switching, and worktree mutations are disabled by repository safety policy on the phone bridge.",
+                "detail": "Remote push and PR creation are disabled by repository safety policy on the phone bridge.",
                 "reason": "git_policy_blocked",
                 "backend": "jaeger",
             },
@@ -116,8 +169,8 @@ def register_phone_git_review_routes(
     app.router.add_post("/api/git/review/unstage", git_unstage)
     app.router.add_post("/api/git/review/revert", git_revert)
     app.router.add_post("/api/git/review/commit", git_commit)
+    app.router.add_post("/api/git/branch/switch", git_branch_switch)
+    app.router.add_post("/api/git/worktree/add", git_worktree_add)
+    app.router.add_post("/api/git/worktree/remove", git_worktree_remove)
     app.router.add_post("/api/git/review/push", git_policy_blocked)
     app.router.add_post("/api/git/review/create-pr", git_policy_blocked)
-    app.router.add_post("/api/git/branch/switch", git_policy_blocked)
-    app.router.add_post("/api/git/worktree/add", git_policy_blocked)
-    app.router.add_post("/api/git/worktree/remove", git_policy_blocked)

@@ -41,11 +41,7 @@ _NOUS_CLOUD_ROUTES = (
 
 _HERMES_ONLY_ROUTES = (
     ("POST", "/api/hermes/update"),
-    ("GET", "/api/hermes/update/active-work"),
     ("POST", "/api/hermes/update/cancel"),
-    ("POST", "/api/hermes/update/channel"),
-    ("GET", "/api/hermes/update/check"),
-    ("GET", "/api/hermes/update/receipt"),
     ("POST", "/api/gateway/migrate"),
     ("POST", "/api/gateway/migrate/backends/apply"),
     ("POST", "/api/gateway/migrate/backends/restore"),
@@ -57,8 +53,6 @@ _HERMES_ONLY_ROUTES = (
     ("POST", "/api/webapp-access/stop"),
     ("POST", "/api/webapp-access/restart"),
     ("POST", "/api/ops/config-migrate"),
-    ("POST", "/api/ops/import"),
-    ("POST", "/api/ops/import-upload"),
     ("POST", "/api/ops/transfer/chunk"),
     ("POST", "/api/ops/transfer/restore"),
     ("DELETE", "/api/local-models/models/{model_id}"),
@@ -68,10 +62,6 @@ _HERMES_ONLY_ROUTES = (
     ("GET", "/api/audio/voice-live/gemini/models"),
     ("POST", "/api/audio/voice-live/release"),
     ("POST", "/api/audio/voice-live/session"),
-    ("GET", "/api/console"),
-    ("GET", "/api/display/ws"),
-    ("GET", "/api/host-terminal"),
-    ("GET", "/api/pty"),
 )
 
 

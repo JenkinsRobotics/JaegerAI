@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 import base64
 import ipaddress
 import json
@@ -231,15 +232,24 @@ def register_phone_import_proxy_routes(
 
     async def backfill_session_owners(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "detail": "Session owner backfill is not supported by Jaeger's session store.",
-                "reason": "not_supported",
-                "backend": "jaeger",
-            },
-            status=501,
-        )
-
+        if store is None or not hasattr(store, "list_sessions") or state is None:
+            return no_store_json(
+                {"detail": "Session store unavailable for owner backfill.", "reason": "not_supported", "backend": "jaeger"},
+                status=501,
+            )
+        sessions = await asyncio.to_thread(store.list_sessions)
+        owners = dict(state.get_section("session_owners"))
+        updated = 0
+        for row in (sessions or []):
+            if not isinstance(row, dict):
+                continue
+            sid = str(row.get("session_id") or row.get("id") or "").strip()
+            if sid and sid not in owners:
+                owners[sid] = {"owner": "matthew", "backfilled_at": time.time()}
+                updated += 1
+        if updated:
+            state.set_section("session_owners", owners)
+        return no_store_json({"ok": True, "updated": updated, "total_sessions": len(sessions or []), "backend": "jaeger"})
     async def import_profile(request: web.Request) -> web.Response:
         await require_auth(request)
         body = await read_json_object(request)

@@ -241,6 +241,15 @@ async def _handle_standalone_fallback(
     path = request.path
     method = request.method.upper()
     if path == "/auth/login" and method == "GET":
+        provider = (request.query.get("provider") or "").strip()
+        if not provider:
+            return web.json_response(
+                {"detail": [{"type": "missing", "loc": ["query", "provider"], "msg": "Field required"}]},
+                status=422,
+                headers={"Cache-Control": "no-store"},
+            )
+        if provider != "basic":
+            return web.json_response({"detail": f"Unknown provider: {provider!r}"}, status=404, headers={"Cache-Control": "no-store"})
         raise web.HTTPFound("/login")
     if path == "/login" and method == "GET":
         return web.Response(text=LOGIN_PAGE, content_type="text/html", headers={
@@ -499,6 +508,8 @@ def register_hermes_iphone_bridge_routes(
     model_puller: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     governor: Any = None,
     transcribe_clip_fn: Callable[..., dict[str, Any]] | None = None,
+    gateway_restarter: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    terminal_manager: Any = None,
     upstream_url: str | None = None,
     hermes_config_path: Path | None = None,
 ) -> None:
@@ -512,6 +523,7 @@ def register_hermes_iphone_bridge_routes(
     from .phone_api_gateway_desktop import register_phone_gateway_desktop_routes
     from .phone_api_git_review import register_phone_git_review_routes
     from .phone_api_local_models import register_phone_local_models_and_audio_routes
+    from .phone_api_terminal_update import register_phone_terminal_update_routes
     from .phone_api_media_dash import register_phone_media_dash_routes
     from .phone_api_profiles_cron_git import register_phone_profiles_cron_git_routes
     from .phone_api_tools_mcp_mem import register_phone_tools_mcp_mem_routes
@@ -535,7 +547,9 @@ def register_hermes_iphone_bridge_routes(
 
     state_dir = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
     bridge_state = PhoneBridgeState(state_dir)
-    if tool_workspace is not None and getattr(tool_workspace, "root", None) is not None:
+    if isinstance(tool_workspace, Path):
+        workspace_root = tool_workspace
+    elif tool_workspace is not None and getattr(tool_workspace, "root", None) is not None:
         workspace_root = Path(tool_workspace.root)
     elif state_dir is not None:
         workspace_root = state_dir
@@ -676,7 +690,8 @@ def register_hermes_iphone_bridge_routes(
         transcribe_clip_fn=transcribe_clip_fn,
     )
     register_phone_git_review_routes(app, require_auth=require_auth, workspace_root=workspace_root)
-    register_phone_gateway_desktop_routes(app, require_auth=require_auth, state=bridge_state, workspace_root=workspace_root, channel_hub=channel_hub)
+    register_phone_gateway_desktop_routes(app, require_auth=require_auth, state=bridge_state, workspace_root=workspace_root, channel_hub=channel_hub, gateway_restarter=gateway_restarter)
+    register_phone_terminal_update_routes(app, require_auth=require_auth, state=bridge_state, store=store, workspace_root=workspace_root, terminal_manager=terminal_manager)
     register_phone_honest_unsupported_routes(app, require_auth=require_auth)
 
     app.router.add_route("*", "/login", local_http)

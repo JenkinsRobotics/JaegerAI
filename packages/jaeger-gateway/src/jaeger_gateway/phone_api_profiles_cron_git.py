@@ -338,9 +338,6 @@ def _register_webhooks_git_routes(
         await require_auth(request)
         return no_store_json({"authenticated": False, "pull_requests": [], "can_ship": False, "backend": "jaeger"})
 
-    async def git_write_disabled(request: web.Request) -> web.Response:
-        await require_auth(request)
-        return json_error(403, "Mutating git and PR operations are disabled on the Jaeger phone bridge.")
 
     app.router.add_route("GET", "/api/webhooks", webhooks_collection)
     app.router.add_route("POST", "/api/webhooks", webhooks_collection)

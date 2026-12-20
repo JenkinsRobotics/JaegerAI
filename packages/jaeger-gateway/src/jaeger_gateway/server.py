@@ -626,6 +626,8 @@ def create_gateway_app(
         model_puller=model_puller,
         governor=governor,
         transcribe_clip_fn=transcribe_fn,
+        gateway_restarter=gateway_restarter,
+        terminal_manager=terminal_manager,
     )
 
     if active_supervisor is not None:
