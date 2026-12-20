@@ -280,16 +280,19 @@ async def test_cron_skills_profiles_sessions_and_extras(tmp_path: Path):
         assert (await client.get("/api/host/identity", headers=headers)).status == 200
         assert (await client.get("/api/health/idle", headers=headers)).status == 200
 
-        # Honest 404s for Hermes-only / unsupported features
-        for gap in (
-            "/api/hermes/update/check",
-            "/api/cloud/agents",
-            "/api/providers/oauth/nous/handoff",
-            "/api/linear/issue",
+        # Honest 403/501 responses for secret, Nous-cloud, and Hermes-only endpoints
+        r_env = await client.get("/api/env", headers=headers)
+        assert r_env.status == 403 and (await r_env.json())["reason"] == "secret_protection"
+        for gap, expected_reason in (
+            ("/api/hermes/update/check", "hermes_specific"),
+            ("/api/cloud/agents", "requires_nous_credentials"),
+            ("/api/linear/issue", "requires_nous_credentials"),
         ):
             r = await client.get(gap, headers=headers)
-            assert r.status == 404
-            assert await r.json() == {"error": "Endpoint not available."}
+            assert r.status == 501
+            assert (await r.json())["reason"] == expected_reason
+        r_nous = await client.post("/api/providers/oauth/nous/handoff", headers=headers, json={})
+        assert r_nous.status == 501 and (await r_nous.json())["reason"] == "requires_nous_credentials"
 
 
 @pytest.mark.asyncio
@@ -366,3 +369,81 @@ async def test_agents_history_media_dashboard_and_local_models(tmp_path: Path):
         assert mp["provider"] == "jaeger" and mp["available"] is True
         bp = await (await client.get("/api/cron/blueprints", headers=headers)).json()
         assert bp["blueprints"] == []
+
+
+@pytest.mark.asyncio
+async def test_imports_upload_stream_media_proxy_ssrf_and_ws_activate(tmp_path: Path):
+    import aiohttp
+    app, store, ws_dir = _build_test_app(tmp_path)
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        # /api/sessions/import: imports into Jaeger store and never overwrites existing session
+        existing = store.create_session(title="Keep me")
+        imp = await client.post(
+            "/api/sessions/import",
+            headers=headers,
+            json={
+                "sessions": [
+                    {"id": existing["session_id"], "title": "Overwrite attempt", "messages": []},
+                    {
+                        "title": "Imported thread",
+                        "messages": [
+                            {"role": "user", "content": "imported question"},
+                            {"role": "assistant", "content": "imported answer"},
+                        ],
+                    },
+                ]
+            },
+        )
+        assert imp.status == 200
+        imp_body = await imp.json()
+        assert existing["session_id"] in imp_body["skipped"]
+        assert imp_body["count"] == 1
+        assert store.get_session(existing["session_id"])["title"] == "Keep me"
+        new_sid = imp_body["imported"][0]
+        assert len(store.list_messages(new_sid)) == 2
+
+        # /api/profiles/import: creates custom profile, rejects overwriting existing/built-in with 409
+        p1 = await client.post(
+            "/api/profiles/import",
+            headers=headers,
+            json={"name": "field-ops", "display_name": "Field Ops", "description": "Jaeger field ops"},
+        )
+        assert p1.status == 201
+        p_dup = await client.post("/api/profiles/import", headers=headers, json={"name": "field-ops"})
+        assert p_dup.status == 409
+        p_def = await client.post("/api/profiles/import", headers=headers, json={"name": "default"})
+        assert p_def.status == 409
+        agents = await (await client.get("/api/agents", headers=headers)).json()
+        assert any(a["id"] == "field-ops" for a in agents["agents"])
+
+        # /api/files/upload-stream: multipart upload jailed to workspace
+        form = aiohttp.FormData()
+        form.add_field("path", "uploads/streamed.txt")
+        form.add_field("file", b"streamed-jaeger-bytes", filename="streamed.txt", content_type="text/plain")
+        up = await client.post("/api/files/upload-stream", headers=headers, data=form)
+        assert up.status == 200
+        assert (ws_dir / "uploads" / "streamed.txt").read_bytes() == b"streamed-jaeger-bytes"
+
+        # /api/media/proxy: strictly blocks loopback, private IPs, file://, and non-allowlisted hosts
+        for bad_url, expected in (
+            ("file:///etc/passwd", 400),
+            ("http://127.0.0.1:9120/api/status", 403),
+            ("http://localhost:33418/health", 403),
+            ("http://169.254.169.254/latest/meta-data/", 403),
+            ("http://10.0.0.1/secret.png", 403),
+            ("https://example.com/image.png", 403),
+        ):
+            r = await client.get(f"/api/media/proxy?url={bad_url}", headers=headers)
+            assert r.status == expected, f"{bad_url} expected {expected}, got {r.status}"
+
+        # WS session.activate works on Jaeger's phone websocket
+        tkt = await (await client.post("/api/auth/ws-ticket", headers=headers)).json()
+        async with client.ws_connect(f"/api/ws?ticket={tkt['ticket']}", protocols=("hermes-gateway-v1",)) as ws:
+            ready = await ws.receive_json(timeout=5)
+            assert ready["params"]["event"] == "gateway.ready"
+            await ws.send_json({"jsonrpc": "2.0", "id": 10, "method": "session.activate", "params": {"session_id": new_sid}})
+            res = await ws.receive_json(timeout=5)
+            assert res["id"] == 10 and "error" not in res
+            assert res["result"]["info"]["profile"] == "default"

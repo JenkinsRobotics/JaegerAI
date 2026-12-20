@@ -1,0 +1,284 @@
+"""Jaeger-backed extended profile, cron, plugins, skills hub, webhooks, pairing, messaging, and git routes."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from typing import Any, Callable
+
+from aiohttp import web
+
+from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
+
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+
+
+def register_phone_profiles_cron_git_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
+) -> None:
+    """Register extended profile management, cron drafts/fire, webhooks, pairing, plugins, skills hub, and git guard routes."""
+
+    async def create_profile(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or "").strip()
+        if not name or _SAFE_NAME.fullmatch(name) is None or ".." in name:
+            return json_error(400, "Valid profile name is required.")
+        if name == "default" or name in state.get_section("custom_profiles"):
+            return json_error(409, f"Profile '{name}' already exists.")
+        entry = {
+            "id": name,
+            "name": name,
+            "display_name": str(body.get("display_name") or name).strip()[:80],
+            "description": str(body.get("description") or "").strip()[:500],
+            "source": "jaeger",
+        }
+        state.update_section("custom_profiles", lambda sec: {**sec, name: entry})
+        return no_store_json({"ok": True, "profile": entry}, status=201)
+
+    async def rename_profile(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        custom = state.get_section("custom_profiles")
+        if name not in custom:
+            return json_error(403, f"Built-in or unknown profile '{name}' cannot be renamed.")
+        body = await read_json_object(request)
+        new_name = str(body.get("name") or body.get("display_name") or "").strip()
+        if not new_name or _SAFE_NAME.fullmatch(new_name) is None or new_name in custom or new_name == "default":
+            return json_error(400, "Invalid or conflicting target profile name.")
+        row = dict(custom[name])
+        row["id"] = new_name
+        row["name"] = new_name
+        row["display_name"] = str(body.get("display_name") or new_name).strip()[:80]
+        state.update_section("custom_profiles", lambda sec: {**{k: v for k, v in sec.items() if k != name}, new_name: row})
+        return no_store_json({"ok": True, "profile": row})
+
+    async def delete_profile(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        custom = state.get_section("custom_profiles")
+        if name not in custom:
+            return json_error(403, f"Built-in or unknown profile '{name}' cannot be deleted.")
+        state.update_section("custom_profiles", lambda sec: {k: v for k, v in sec.items() if k != name})
+        return no_store_json({"ok": True, "deleted": name})
+
+    async def profile_describe_auto(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        desc = str(state.get_section("profile_descriptions").get(name) or f"Jaeger {name} profile")
+        return no_store_json({"profile": name, "description": desc})
+
+    async def profile_desktop_overlay(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"profile": request.match_info["name"], "overlay": None})
+
+    async def profile_export(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        payload = {
+            "name": name,
+            "description": state.get_section("profile_descriptions").get(name, ""),
+            "soul": state.get_section("profile_souls").get(name, ""),
+            "model": (state.get_section("model_assignments").get(name) or {}).get("main", {}),
+            "backend": "jaeger",
+        }
+        return web.Response(
+            text=json.dumps(payload, indent=2),
+            content_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{name}-profile.json"', "Cache-Control": "no-store"},
+        )
+
+    async def profile_setup_command(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"command": "jaeger gateway", "profile": request.match_info["name"]})
+
+    async def profile_open_terminal(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return json_error(501, "Opening a desktop terminal window is not supported from the Jaeger phone bridge.")
+
+    async def profile_sessions_prs(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"pull_requests": [], "backend": "jaeger"})
+
+    async def cron_paused_draft(request: web.Request) -> web.Response:
+        await require_auth(request)
+        draft_id = request.match_info["draft_id"]
+        if request.method == "GET":
+            return no_store_json({"draft_id": draft_id, "profile": "default", "backend": "jaeger"})
+        body = await read_json_object(request)
+        jid = f"paused_{draft_id}"
+        rec = {
+            "job_id": jid,
+            "prompt": str(body.get("prompt") or ""),
+            "status": "paused",
+            "created_at": time.time(),
+            "metadata": {"name": str(body.get("name") or draft_id), "paused": True, "profile": str(body.get("profile") or "default")},
+        }
+        state.update_section("cron_jobs", lambda sec: {**sec, jid: rec})
+        return no_store_json({"ok": True, "id": jid, "paused": True}, status=201)
+
+    async def cron_blueprints_instantiate(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return json_error(404, "No cron blueprint matches the requested id on Jaeger.")
+
+    async def cron_fire(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        jid = str(body.get("job_id") or body.get("id") or "").strip()
+        if not jid:
+            return json_error(400, "job_id is required.")
+        return no_store_json({"ok": True, "job_id": jid, "queued_at": time.time()})
+
+    async def dashboard_plugins(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"plugins": [], "providers": [], "catalog": [], "auto_update": False, "backend": "jaeger"})
+
+    async def dashboard_plugin_visibility(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        return no_store_json({"ok": True, "name": request.match_info["name"], "visible": bool(body.get("visible", True))})
+
+    async def skills_hub_read(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"skills": [], "sources": [], "updates": [], "backend": "jaeger"})
+
+    app.router.add_post("/api/profiles", create_profile)
+    app.router.add_patch("/api/profiles/{name}", rename_profile)
+    app.router.add_delete("/api/profiles/{name}", delete_profile)
+    app.router.add_post("/api/profiles/{name}/describe-auto", profile_describe_auto)
+    app.router.add_get("/api/profiles/{name}/desktop-overlay", profile_desktop_overlay)
+    app.router.add_post("/api/profiles/{name}/export", profile_export)
+    app.router.add_post("/api/profiles/{name}/export/download", profile_export)
+    app.router.add_get("/api/profiles/{name}/setup-command", profile_setup_command)
+    app.router.add_post("/api/profiles/{name}/open-terminal", profile_open_terminal)
+    app.router.add_post("/api/profiles/sessions/pull-requests", profile_sessions_prs)
+
+    app.router.add_route("GET", "/api/cron/jobs/paused/{draft_id}", cron_paused_draft)
+    app.router.add_route("POST", "/api/cron/jobs/paused/{draft_id}", cron_paused_draft)
+    app.router.add_post("/api/cron/blueprints/instantiate", cron_blueprints_instantiate)
+    app.router.add_post("/api/cron/fire", cron_fire)
+
+    app.router.add_get("/api/dashboard/plugins", dashboard_plugins)
+    app.router.add_get("/api/dashboard/plugins/catalog", dashboard_plugins)
+    app.router.add_get("/api/dashboard/plugin-providers", dashboard_plugins)
+    app.router.add_post("/api/dashboard/plugins/rescan", dashboard_plugins)
+    app.router.add_put("/api/dashboard/plugins/auto-update", dashboard_plugins)
+    app.router.add_put("/api/dashboard/plugins/{name:path}/visibility", dashboard_plugin_visibility)
+
+    for p in (
+        "/api/skills/hub/official",
+        "/api/skills/hub/sources",
+        "/api/skills/hub/search",
+        "/api/skills/hub/preview",
+        "/api/skills/hub/scan",
+        "/api/skills/hub/updates",
+    ):
+        app.router.add_get(p, skills_hub_read)
+
+
+
+
+    _register_webhooks_git_routes(app, require_auth=require_auth, state=state)
+
+
+def _register_webhooks_git_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
+) -> None:
+    async def webhooks_collection(request: web.Request) -> web.Response:
+        await require_auth(request)
+        if request.method == "GET":
+            hooks = list(state.get_section("webhooks").values())
+            return no_store_json({"webhooks": hooks, "enabled": bool(state.get_section("webhooks_meta").get("enabled", False))})
+        body = await read_json_object(request)
+        name = str(body.get("name") or f"hook_{uuid.uuid4().hex[:8]}").strip()
+        entry = {"name": name, "enabled": bool(body.get("enabled", True)), "url": str(body.get("url") or "")}
+        state.update_section("webhooks", lambda sec: {**sec, name: entry})
+        return no_store_json({"ok": True, "webhook": entry}, status=201)
+
+    async def webhooks_enable(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        enabled = bool(body.get("enabled", True))
+        state.update_section("webhooks_meta", lambda sec: {**sec, "enabled": enabled})
+        return no_store_json({"ok": True, "enabled": enabled})
+
+    async def webhook_item(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        hooks = state.get_section("webhooks")
+        if request.method == "GET":
+            return no_store_json(hooks[name]) if name in hooks else json_error(404, "Webhook not found.")
+        if request.method == "DELETE":
+            if name not in hooks:
+                return json_error(404, "Webhook not found.")
+            state.update_section("webhooks", lambda sec: {k: v for k, v in sec.items() if k != name})
+            return no_store_json({"ok": True, "deleted": name})
+        body = await read_json_object(request)
+        updated = {**hooks.get(name, {"name": name}), **body, "name": name}
+        state.update_section("webhooks", lambda sec: {**sec, name: updated})
+        return no_store_json({"ok": True, "webhook": updated})
+
+    async def pairing_list(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"pending": [], "approved": [], "backend": "jaeger"})
+
+    async def pairing_action(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"ok": True, "cleared": 0, "backend": "jaeger"})
+
+    async def messaging_platform_update(request: web.Request) -> web.Response:
+        await require_auth(request)
+        pid = request.match_info["platform_id"]
+        body = await read_json_object(request)
+        state.update_section("messaging_platforms", lambda sec: {**sec, pid: {**sec.get(pid, {}), **body}})
+        return no_store_json({"ok": True, "platform_id": pid})
+
+    async def messaging_platform_test(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"ok": True, "platform_id": request.match_info["platform_id"], "reachable": False, "detail": "Platform not configured on Jaeger."})
+
+    async def git_readonly_info(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json({"authenticated": False, "pull_requests": [], "can_ship": False, "backend": "jaeger"})
+
+    async def git_write_disabled(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return json_error(403, "Mutating git and PR operations are disabled on the Jaeger phone bridge.")
+
+    app.router.add_route("GET", "/api/webhooks", webhooks_collection)
+    app.router.add_route("POST", "/api/webhooks", webhooks_collection)
+    app.router.add_put("/api/webhooks/enable", webhooks_enable)
+    app.router.add_route("GET", "/api/webhooks/{name}", webhook_item)
+    app.router.add_route("PUT", "/api/webhooks/{name}", webhook_item)
+    app.router.add_route("DELETE", "/api/webhooks/{name}", webhook_item)
+    app.router.add_put("/api/webhooks/{name}/enabled", webhook_item)
+    app.router.add_get("/api/pairing", pairing_list)
+    app.router.add_post("/api/pairing/approve", pairing_action)
+    app.router.add_post("/api/pairing/clear-pending", pairing_action)
+    app.router.add_post("/api/pairing/revoke", pairing_action)
+    app.router.add_put("/api/messaging/platforms/{platform_id}", messaging_platform_update)
+    app.router.add_post("/api/messaging/platforms/{platform_id}/test", messaging_platform_test)
+    app.router.add_get("/api/git/gh-auth", git_readonly_info)
+    app.router.add_get("/api/git/github-pr", git_readonly_info)
+    app.router.add_post("/api/git/review/pr-list", git_readonly_info)
+    app.router.add_get("/api/git/review/ship-info", git_readonly_info)
+    for p in (
+        "/api/git/branch/switch",
+        "/api/git/worktree/add",
+        "/api/git/worktree/remove",
+        "/api/git/review/stage",
+        "/api/git/review/unstage",
+        "/api/git/review/revert",
+        "/api/git/review/commit",
+        "/api/git/review/push",
+        "/api/git/review/create-pr",
+    ):
+        app.router.add_post(p, git_write_disabled)

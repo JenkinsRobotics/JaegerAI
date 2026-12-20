@@ -504,7 +504,11 @@ def register_hermes_iphone_bridge_routes(
     del upstream_url
     from .phone_api_agents_history import register_phone_agent_history_routes
     from .phone_api_cron import register_phone_cron_routes
+    from .phone_api_imports_proxy import register_phone_import_proxy_routes
     from .phone_api_media_dash import register_phone_media_dash_routes
+    from .phone_api_profiles_cron_git import register_phone_profiles_cron_git_routes
+    from .phone_api_tools_mcp_mem import register_phone_tools_mcp_mem_routes
+    from .phone_api_unsupported_honest import register_phone_honest_unsupported_routes
     from .phone_api_extras import register_phone_extra_routes
     from .phone_api_files import register_phone_file_routes
     from .phone_api_models import register_phone_model_routes
@@ -599,6 +603,24 @@ def register_hermes_iphone_bridge_routes(
         store=store,
         models_provider=models_provider,
     )
+    register_phone_import_proxy_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        workspace_root=workspace_root,
+        store=store,
+    )
+    register_phone_tools_mcp_mem_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        mcp_provider=mcp_provider,
+    )
+    register_phone_profiles_cron_git_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+    )
     register_phone_extra_routes(
         app,
         require_auth=require_auth,
@@ -632,6 +654,8 @@ def register_hermes_iphone_bridge_routes(
             request, store=store, hermes_config_path=config, fallback_tokens=tokens,
             native_pending=pending, native_codes=codes, install_id=install_id,
         )
+
+    register_phone_honest_unsupported_routes(app, require_auth=require_auth)
 
     app.router.add_route("*", "/login", local_http)
     app.router.add_route("*", "/auth/{tail:.*}", local_http)

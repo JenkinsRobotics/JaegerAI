@@ -60,6 +60,22 @@ def _jaeger_agent_roster(state: PhoneBridgeState) -> list[dict[str, Any]]:
             })
     except ImportError as exc:
         _log.debug("jaeger_cognition unavailable while building agent roster: %s", exc)
+    seen = {r["id"] for r in roster}
+    for cid, citem in state.get_section("custom_profiles").items():
+        if not isinstance(citem, dict) or cid in seen:
+            continue
+        cp, cm = _model_for(cid)
+        roster.append({
+            "id": cid,
+            "name": cid,
+            "display_name": str(citem.get("display_name") or cid),
+            "description": str(descs.get(cid) or citem.get("description") or ""),
+            "active": active == cid,
+            "provider": cp,
+            "model": cm,
+            "source": "jaeger",
+            "backend": "jaeger",
+        })
     return roster
 
 

@@ -23,7 +23,8 @@ PHONE_METHODS = CHAT_READS | frozenset({
     "session.close", "session.active_list", "model.options", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",
     "ping", "client.capabilities", "gateway.capabilities", "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
-    "request.respond",
+    "request.respond", "approval.respond", "session.activate",
+    "prompt.replace_queued", "clarify.lock", "clarify.respond",
 })
 
 

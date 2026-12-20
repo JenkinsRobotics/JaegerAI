@@ -754,6 +754,20 @@ def register_canonical_ws_routes(
             return phone_result(method, listing, hermes_wire=subscriptions.hermes_wire)
         if method in ("client.capabilities", "client.hello"):
             subscriptions.hermes_wire = method == "client.capabilities"
+        if method == "session.activate":
+            act = authority.dispatch(
+                "session.resume",
+                dict(session_id=params.get("session_id"), include_messages=False, subscribe=True),
+                lambda s, c: pending.append((s, c)),
+                caller=caller,
+            )
+            resp = phone_result("session.resume", act, model=phone_model(), hermes_wire=subscriptions.hermes_wire)
+            resp["info"]["profile"] = profile
+            return resp
+        if method == "approval.respond":
+            return authority.dispatch("request.respond", params, lambda s, c: pending.append((s, c)), caller=caller)
+        if method in ("prompt.replace_queued", "clarify.lock", "clarify.respond"):
+            raise ContractValidationError(4003, f"{method} is not active for this Jaeger session.")
         if method == "session.close":
             # The phone releases only its own subscription. A Mac can still be following the turn.
             return await subscriptions.detach(params.get("session_id"))
