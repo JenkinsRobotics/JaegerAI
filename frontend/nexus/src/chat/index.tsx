@@ -18,7 +18,9 @@ import { ConversationRail } from './ConversationRail.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
 import { ContextMeter } from './ContextMeter.tsx';
+import { FileDiff } from 'lucide-react';
 import { RewindDialog } from './RewindDialog.tsx';
+import { ReviewPane } from './ReviewPane.tsx';
 import { Transcript } from './Transcript.tsx';
 import { Welcome } from './Welcome.tsx';
 import { SetupChecklist } from './SetupChecklist.tsx';
@@ -76,6 +78,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const closeDrawer = () => setDrawer(null);
   const [help, setHelp] = useState(false);
   const [rewindOpen, setRewindOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
   const [welcomeKey, setWelcomeKey] = useState(0);
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
   const [setupDismissed, setSetupDismissed] = useState<boolean>(() => isSetupChecklistDismissed());
@@ -98,6 +101,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     else void controller.newSession();
   },[chatRequest,controller]);
   const helpOpen = useRefValue(help);
+  const reviewOpenRef = useRefValue(reviewOpen);
 
   // Keyboard shortcuts: new chat, focus the composer, stop a streaming reply, show help.
   useEffect(() => {
@@ -106,7 +110,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
       'new-chat': () => void controller.newSession(),
       'focus-composer': () => root.current?.querySelector<HTMLTextAreaElement>('textarea.nx-chat-input')?.focus(),
       'toggle-help': () => setHelp((h) => !h),
-      stop: () => (helpOpen.current ? setHelp(false) : void controller.stop()),
+      'toggle-review': () => setReviewOpen((r) => !r),
+      stop: () => (reviewOpenRef.current ? setReviewOpen(false) : helpOpen.current ? setHelp(false) : void controller.stop()),
     };
     const target = shortcuts === 'document' ? document : root.current;
     if (!target) return;
@@ -266,9 +271,21 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         {simple ? <div className="nx-chat-floating" data-slot="portal-simple-panel-toggle">
           {leftControl}{rightControl}
         </div> : <header className="nx-chat-bar" data-window-drag="">
-          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')} rewind={()=>setRewindOpen(true)}/>
+          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
             <ContextMeter state={state} controller={controller} disabled={offline} onOpenRewind={() => setRewindOpen(true)} />
+            {state.sessionId && (
+              <button
+                type="button"
+                className="nx-review-btn"
+                aria-label="Review changes"
+                title="Review session diff (⌘⇧R)"
+                aria-pressed={reviewOpen}
+                onClick={() => setReviewOpen((r) => !r)}
+              >
+                <FileDiff size={14} aria-hidden="true" />
+              </button>
+            )}
             {leftControl}{rightControl}
             <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
           </div>
@@ -288,6 +305,17 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         />
       </main>
       {rewindOpen && <RewindDialog state={state} controller={controller} onClose={() => setRewindOpen(false)} />}
+      {reviewOpen && (
+        <ReviewPane
+          state={state}
+          controller={controller}
+          onClose={() => setReviewOpen(false)}
+          onOpenRewind={() => setRewindOpen(true)}
+          onSendComments={async (prompt) => {
+            if (!offline) await controller.send(prompt);
+          }}
+        />
+      )}
       <ShortcutHelp open={help} onClose={() => setHelp(false)} />
     </div>
   );
