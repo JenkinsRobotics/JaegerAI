@@ -19,6 +19,14 @@ This is an engineering trial for the stock Hermes app. The product guide still n
 - In [Hermes Agent by Nous Research](https://apps.apple.com/us/app/hermes-agent-by-nous-research/id6807440627), add a separate self-hosted connection and choose Direct. Enter the full HTTPS address printed by Serve, including its port. Omitting a custom port can open a different server. Keep previous connections saved. Use device credentials if supported. If it requires another login flow, record the app build, method, path and redacted error. Implement missing behavior in Jaeger's Gateway. Do not substitute a second Hermes server.
 - Test login, a streamed turn, approval, denial, reopening the Mac transcript, reconnect and revocation on home Wi-Fi. Repeat on cellular with Wi-Fi disabled and the private connection enabled. Check failure with the private connection off. Revoke the device and confirm the open socket and subsequent logins fail. Press Control-C in the dedicated Serve window. Check that only the test route disappeared.
 
+### Existing Hermes sign-in for an internal trial
+
+An operator can link one active Jaeger chat pairing to the existing local Hermes dashboard login. Set both variables in the isolated Gateway process and restart that process. `JAEGER_PHONE_HERMES_CONFIG` holds the absolute path to the local Hermes YAML file. `JAEGER_PHONE_HERMES_DEVICE` holds the chosen device ID. Leave both unset for the usual independent pairing. Never copy the password, password hash, or dashboard secret into the environment or the build.
+
+The phone signs in with the configured Hermes username and password. Its Jaeger access stays tied to that pairing. The generated device password for the linked pairing is disabled while linked. Revoking the device disconnects live sockets. Changing the config file requires a new sign-in. To unlink, revoke that pairing, remove both variables from the isolated Gateway process and restart it. Retain other routes and services that are still in use.
+
+Expect one **JaegerAI** profile and this Gateway's chat history. The older Hermes server keeps its own profiles and chats. In a device test, check both the profile list and its most recent chat. Send text and confirm a streamed response and the saved transcript after a reconnect. A successful sign-in alone cannot prove the app displayed a reply. Remote workspace discovery and administrative dashboards are outside the paired chat scope.
+
 ## Recovery
 
 - The private stage lives in `~/Library/Application Support/JaegerAI/build.*`. Keep it in place while installed. The launch item references that environment. Inspect `smoke.log` or `gateway.log` privately. For upgrades the stage can contain `previous.plist`, `previous.app` and `previous-profile`. That profile copy excludes virtual environments, sockets and locks. It may contain sensitive material. Keep an independent backup.

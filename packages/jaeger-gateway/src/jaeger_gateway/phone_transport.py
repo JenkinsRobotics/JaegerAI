@@ -11,13 +11,15 @@ import time
 from aiohttp import web
 
 from .routes_hermes_iphone_bridge import _load_basic_auth_config, verify_scrypt_password
+from .contracts import ContractValidationError
+from .phone_protocol import transcript
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
 PHONE_SESSIONS = web.AppKey("phone_session_list", object)
 PHONE = web.AppKey("phone_session", object)
 PHONE_METHODS = frozenset({
-    "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
+    "ping", "client.capabilities", "gateway.capabilities", "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
     "request.respond",
 })
@@ -44,6 +46,9 @@ class PhoneListener:
                 return
             self.install_id = await asyncio.to_thread(self.store.phone_install_id)
             app = web.Application(client_max_size=8192)
+            app.router.add_get("/", self.landing)
+            app.router.add_get("/api/sessions/{session_id}/mutation-snapshot", self.snapshot)
+            app.router.add_get("/api/sessions/{session_id}/messages", self.messages)
             app.router.add_get("/api/status", self.status)
             app.router.add_get("/api/health", self.status)
             app.router.add_get("/api/auth/providers", self.providers)
@@ -73,6 +78,10 @@ class PhoneListener:
             self.runner = None
         self.sessions.clear()
         self.tickets.clear()
+
+    async def landing(self, request):
+        return web.Response(text="JaegerAI phone beta is online. Use this address in Direct mode in the Hermes Agent app.",
+                            headers={"Cache-Control": "no-store"})
 
     async def status(self, request):
         return web.json_response(dict(ok=True, gateway_running=True, gateway_state="running",
@@ -174,13 +183,53 @@ class PhoneListener:
             offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
         except ValueError:
             raise web.HTTPBadRequest() from None
-        listing = await asyncio.to_thread(self.session_list, did, limit, offset)
+        listing = await asyncio.to_thread(self.session_list, did, "session.list", dict(limit=limit, offset=offset))
         rows = [dict(id=s["session_id"], session_id=s["session_id"], title=s["title"],
-                     created_at=s["created_at"], last_active=s["updated_at"], source="jaeger",
+                     created_at=s["created_at"], started_at=s["created_at"], last_active=s["updated_at"],
+                     profile="default", source="jaeger", is_default_profile=True, preview="",
+                     is_active=s["execution_state"] != "idle", archived=s["archived"], pinned=s["pinned"],
                      message_count=s.get("message_count") or 0) for s in listing["sessions"]]
         more = listing["next_offset"] is not None
-        return web.json_response(dict(sessions=rows, limit=limit, offset=offset,
+        return web.json_response(dict(sessions=rows, storage={}, limit=limit, offset=offset,
                                       total=offset + len(rows) + int(more), has_more=more))
+
+    async def snapshot(self, request):
+        did = await self.authenticated(self.bearer(request))
+        if self.session_list is None:
+            raise web.HTTPServiceUnavailable()
+        sid = request.match_info["session_id"]
+        try:
+            result = await asyncio.to_thread(self.session_list, did, "session.resume",
+                                             dict(session_id=sid, subscribe=False, include_messages=False))
+            row = result["handle"]
+        except ContractValidationError as exc:
+            if exc.code != 4004:
+                raise web.HTTPBadRequest() from exc
+            row = {}
+        return web.json_response(dict(session_id=sid, exists=bool(row), project_id=None,
+                                      runtime_revision=row.get("revision", 0),
+                                      runtime_generation=row.get("execution_generation")),
+                                 headers={"Cache-Control": "no-store"})
+
+    async def messages(self, request):
+        did = await self.authenticated(self.bearer(request))
+        if self.session_list is None:
+            raise web.HTTPServiceUnavailable()
+        sid = request.match_info["session_id"]
+        try:
+            limit = min(500, max(1, int(request.query.get("limit", "200"))))
+            offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
+            page = await asyncio.to_thread(self.session_list, did, "session.history",
+                                           dict(session_id=sid, limit=limit, offset=offset))
+        except ContractValidationError as exc:
+            raise web.HTTPNotFound() from exc
+        except ValueError:
+            raise web.HTTPBadRequest() from None
+        rows = transcript(page["messages"])
+        return web.json_response(dict(session_id=sid, profile="default", messages=rows,
+                                      pagination=dict(limit=limit, offset=page["offset"], returned=len(rows),
+                                                      has_more=page["has_older"], total=page["total"])),
+                                 headers={"Cache-Control": "no-store"})
 
     async def projects(self, request):
         await self.authenticated(self.bearer(request))
@@ -189,18 +238,25 @@ class PhoneListener:
 
     async def workspaces(self, request):
         await self.authenticated(self.bearer(request))
-        return web.json_response({"workspaces": []})
+        return web.json_response(dict(workspaces=[], projects=[], repos=[], default_cwd="", home="", scan_enabled=False))
 
-    def profile_listing(self):
+    async def profile_listing(self, device_id, *, include_sessions=True):
         """One paired Gateway profile. Never enumerate unrelated Hermes accounts or home paths."""
         profile = dict(name="default", display_name="JaegerAI", active=True, is_default=True,
                        path="", model="", provider="", description="JaegerAI on this Mac",
                        skill_count=0, previous_names=[], has_avatar=False)
-        return dict(profiles=[profile], active="default", install_id=self.install_id)
+        if include_sessions and self.session_list:
+            listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=1))
+            if listing["sessions"]:
+                latest = listing["sessions"][0]
+                profile["last_session"] = dict(id=latest["session_id"], title=latest["title"], preview="",
+                                               message_count=latest["message_count"] or 0,
+                                               started_at=latest["created_at"], last_active=latest["updated_at"])
+        return dict(profiles=[profile], active="default", bot_mode_protocol=False, install_id=self.install_id)
 
     async def profiles(self, request):
-        await self.authenticated(self.bearer(request))
-        return web.json_response(self.profile_listing())
+        device_id = await self.authenticated(self.bearer(request))
+        return web.json_response(await self.profile_listing(device_id), headers={"Cache-Control": "no-store"})
 
     async def ticket(self, request):
         token = self.bearer(request)

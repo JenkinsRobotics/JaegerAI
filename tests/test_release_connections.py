@@ -81,7 +81,15 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
             key = await (await client.post(base+"/api/auth/ws-ticket",headers=headers)).json()
             url = base+"/api/ws?ticket="+key["ticket"]
             async with client.ws_connect(url, protocols=["hermes-gateway-v1"]) as ws:
-                assert (await ws.receive_json(timeout=5))["params"]["event"] == "gateway.ready"
+                ready = (await ws.receive_json(timeout=5))["params"]
+                assert ready["event"] == ready["type"] == "gateway.ready"
+                assert ready["payload"]["resumed_handshake"] is False
+                await ws.send_json({"jsonrpc":"2.0", "id":1, "method":"client.capabilities",
+                                    "params":{"server_requests":True, "desktop_local":True}})
+                features = (await ws.receive_json(timeout=5))["result"]
+                assert features["server_requests"] == [] and not features["device_bridge"]
+                await ws.send_json({"jsonrpc":"2.0", "id":2, "method":"ping", "params":{}})
+                assert (await ws.receive_json(timeout=5))["result"]["pong"]
                 with pytest.raises(aiohttp.WSServerHandshakeError):
                     await client.ws_connect(url)
                 await ws.send_json({"jsonrpc":"2.0","method":"profiles.list","params":{},"id":31})
@@ -101,11 +109,19 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                 await ws.send_json({"jsonrpc":"2.0","method":"profiles.create","params":{},"id":0})
                 denied = await ws.receive_json(timeout=5)
                 assert denied["id"] == 0 and denied["error"]["code"] == 4003
-                await ws.send_json({"jsonrpc":"2.0","method":"session.create","params":{"title":"From phone"},"id":"1"})
-                sid = (await ws.receive_json(timeout=5))["result"]["handle"]["session_id"]
+                await ws.send_json({"jsonrpc":"2.0","method":"session.create","params":{"title":"From phone","source":"ios","profile":"default","cols":80},"id":"1"})
+                created = (await ws.receive_json(timeout=5))["result"]
+                sid = created["handle"]["session_id"]
+                assert created["session_id"] == sid == created["stored_session_id"]
                 assert store.get_session(sid)["title"] == "From phone"
                 sessions = await (await client.get(base+"/api/sessions", headers=headers)).json()
                 assert sessions["sessions"][0]["id"] == sid
+                profiles = await (await client.get(base+"/api/profiles", headers=headers)).json()
+                assert profiles["profiles"][0]["last_session"]["id"] == sid
+                workspaces = await (await client.get(base+"/api/chat/workspaces", headers=headers)).json()
+                assert workspaces["repos"] == workspaces["projects"] == [] and workspaces["home"] == ""
+                await ws.send_json({"jsonrpc":"2.0","method":"profiles.list","params":{"include_sessions":True},"id":32})
+                assert (await ws.receive_json(timeout=5))["result"] == profiles
                 assert str(tmp_path) not in str(sessions)
                 async with desktop.ws_connect("/v1/rpc/ws") as mac:
                     await mac.receive_json(timeout=5)
@@ -113,7 +129,7 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                     resumed = await mac.receive_json(timeout=5)
                     assert resumed["result"]["handle"]["session_id"] == sid
                     await ws.send_json({"id":"submit","jsonrpc":"2.0","method":"prompt.submit",
-                                        "params":{"session_id":sid,"input_id":"mobile-1","prompt":"hello"}})
+                                        "params":{"session_id":sid,"input_id":"mobile-1","text":"hello","surface":"mobile"}})
                     for _ in range(20):
                         message = await mac.receive_json(timeout=5)
                         if message.get("params", {}).get("event") == "message.complete":
@@ -121,6 +137,22 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                             break
                     else:
                         pytest.fail("Mac did not see the phone turn")
+                for _ in range(30):
+                    event = (await ws.receive_json(timeout=5)).get("params", {})
+                    if event.get("type") == "message.complete":
+                        assert event["payload"]["text"] == "done"
+                        break
+                else:
+                    pytest.fail("Missing Hermes completion")
+                path = base + "/api/sessions/" + sid + "/messages"
+                snap = base + "/api/sessions/" + sid + "/mutation-snapshot"
+                assert (await client.get(snap)).status == 401
+                assert (await (await client.get(snap, headers=headers)).json())["exists"]
+                assert (await client.get(path)).status == 401
+                response = await client.get(path, headers=headers)
+                assert response.status == 200
+                assert (await response.json())["messages"][-1]["text"] == "done"
+                assert (await client.get(base + "/api/sessions/missing/messages", headers=headers)).status == 404
                 devices.revoke_device(device["device_id"])
                 assert (await client.post(base+"/api/auth/ws-ticket",headers=headers)).status == 401
                 while not ws.closed:

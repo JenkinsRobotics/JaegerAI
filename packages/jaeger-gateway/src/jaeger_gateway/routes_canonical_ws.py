@@ -67,6 +67,7 @@ from .routes_helpers import (
 )
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
+from .phone_protocol import PhoneSubscriptions, phone_params, phone_probe, phone_result
 from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 
 logger = logging.getLogger(__name__)
@@ -724,7 +725,8 @@ def register_canonical_ws_routes(
         ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
         await ws.prepare(request)
         caller = _caller_from_request(request)
-        subscriptions = SocketSubscriptions(ws, hub, caller=caller, authority_epoch=authority.authority_epoch)
+        subscriber = PhoneSubscriptions if phone else SocketSubscriptions
+        subscriptions = subscriber(ws, hub, caller=caller, authority_epoch=authority.authority_epoch)
 
         ready_payload = validate_event_payload(
             "gateway.ready",
@@ -771,22 +773,25 @@ def register_canonical_ws_routes(
                         if method not in PHONE_METHODS:
                             raise ContractValidationError(4003, "Not available on the paired phone.")
                         try:
-                            await phone[0].authenticated(phone[1])
+                            device_id = await phone[0].authenticated(phone[1])
                         except web.HTTPUnauthorized:
                             await ws.close(code=1008)
                             break
+                        params = phone_params(method, params)
                     pending_subs: list[tuple[str, int]] = []
+                    result = phone_probe(method) if phone else None
                     if phone and method == "profiles.list":
-                        if not isinstance(params, dict):
-                            raise ContractValidationError(-32602, "Expected a parameter object.")
-                        result = phone[0].profile_listing()
-                    else:
+                        include = params.get("include_sessions", True) not in (False, "false", "0")
+                        result = await phone[0].profile_listing(device_id, include_sessions=include)
+                    if result is None:
                         result = authority.dispatch(
                             method,
                             params,
                             lambda s, c: pending_subs.append((s, c)),
                             caller=caller,
                         )
+                        if phone:
+                            result = phone_result(method, result)
                         if phone and method == "runtime.describe":
                             result = {**result, "methods": sorted(PHONE_METHODS)}
                     await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
@@ -821,10 +826,11 @@ def register_canonical_ws_routes(
             await subscriptions.close()
         return ws
 
-    def phone_sessions(device_id: str, limit: int, offset: int):
+    def phone_sessions(device_id: str, method: str, params: dict):
+        if method not in ("session.list", "session.history", "session.resume"):
+            raise ContractValidationError(4003, "Only chat history is available.")
         caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
-        return authority.dispatch("session.list", {"limit": limit, "offset": offset},
-                                  lambda _sid, _cursor: None, caller=caller)
+        return authority.dispatch(method, params, lambda _sid, _cursor: None, caller=caller)
 
     app[PHONE_SESSIONS] = phone_sessions
     app[CHAT_WS] = canonical_ws
