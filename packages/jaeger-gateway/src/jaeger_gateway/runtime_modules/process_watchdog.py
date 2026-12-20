@@ -72,8 +72,8 @@ class StartupWatchdog:
             data = json.loads(self.registry_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return {str(k): v for k, v in data.items() if isinstance(v, dict)}
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError):
+            logger.debug("StartupWatchdog failed to load child registry %s", self.registry_path, exc_info=True)
         return {}
 
     def _save_registry(self, reg: dict[str, dict[str, Any]]) -> None:
@@ -118,12 +118,13 @@ class StartupWatchdog:
             try:
                 os.kill(pid, 0)
             except (ProcessLookupError, PermissionError):
+                logger.debug("StartupWatchdog skipping unreachable PID %d", pid)
                 continue
             if not dry_run:
                 try:
                     os.kill(pid, signal.SIGTERM)
                 except OSError:
-                    pass
+                    logger.debug("StartupWatchdog SIGTERM failed for PID %d", pid, exc_info=True)
             reaped.append(pid)
         if not dry_run:
             self._save_registry(kept)

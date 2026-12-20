@@ -125,8 +125,8 @@ def _load_roster(roster_path: Path) -> dict[str, Any]:
             data = json.loads(roster_path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("bots"), list):
                 return data
-        except Exception:
-            pass
+        except (OSError, json.JSONDecodeError):
+            return {"version": 1, "bots": []}
     return {"version": 1, "bots": []}
 
 
@@ -135,18 +135,16 @@ def _save_roster(roster_path: Path, data: dict[str, Any]) -> None:
     roster_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 
-def register_hermes_parity_routes(
-    app: web.Application,
-    *,
-    state_dir: Path,
-    default_repo: Path | None = None,
-    autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
-) -> None:
-    repo_default = (default_repo or (Path.home() / "GitHub" / "JaegerAI")).expanduser()
-    roster_path = state_dir / "bot_roster.json"
-    webhooks = WebhookStore(state_dir / "webhooks.sqlite3")
+def _read_json_file(path: Path, default: Any) -> Any:
+    if not path.is_file():
+        return default
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return default
 
-    # ── 1. /v1/git/* ──────────────────────────────────────────────────────────
+
+def _register_git_parity_routes(app: web.Application, repo_default: Path) -> None:
     async def git_status_get(request: web.Request) -> web.Response:
         try:
             repo = _safe_repo_dir(request.query.get("repo"), repo_default)
@@ -157,11 +155,7 @@ def register_hermes_parity_routes(
             return web.json_response({"ok": False, "error": err.strip()}, status=400)
         lines = out.splitlines()
         branch = lines[0][3:].strip() if lines and lines[0].startswith("## ") else ""
-        files = [
-            {"status": l[:2].strip(), "path": l[3:].strip()}
-            for l in lines[1:]
-            if len(l) >= 4
-        ]
+        files = [{"status": l[:2].strip(), "path": l[3:].strip()} for l in lines[1:] if len(l) >= 4]
         return web.json_response({"ok": True, "repo": str(repo), "branch": branch, "dirty_count": len(files), "files": files})
 
     async def git_branches_get(request: web.Request) -> web.Response:
@@ -225,9 +219,7 @@ def register_hermes_parity_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         limit = max(1, min(int(request.query.get("limit", "20")), 100))
-        rc, out, err = await asyncio.to_thread(
-            _run_git, repo, ["log", f"-n{limit}", "--format=%H|%h|%an|%ai|%s"]
-        )
+        rc, out, err = await asyncio.to_thread(_run_git, repo, ["log", f"-n{limit}", "--format=%H|%h|%an|%ai|%s"])
         if rc != 0:
             return web.json_response({"ok": False, "error": err.strip()}, status=400)
         commits = []
@@ -241,9 +233,7 @@ def register_hermes_parity_routes(
         gh_bin = shutil.which("gh") or ""
         if not gh_bin:
             return web.json_response({"ok": True, "installed": False, "authenticated": False, "detail": "gh CLI not installed"})
-        proc = await asyncio.to_thread(
-            subprocess.run, [gh_bin, "auth", "status"], capture_output=True, text=True, timeout=8.0
-        )
+        proc = await asyncio.to_thread(subprocess.run, [gh_bin, "auth", "status"], capture_output=True, text=True, timeout=8.0)
         return web.json_response({
             "ok": True,
             "installed": True,
@@ -295,7 +285,19 @@ def register_hermes_parity_routes(
         rc, out, err = await asyncio.to_thread(_run_git, repo, ["checkout", branch])
         return web.json_response({"ok": rc == 0, "branch": branch, "output": out.strip(), "error": err.strip() if rc != 0 else ""}, status=200 if rc == 0 else 400)
 
-    # ── 2. /v1/local-models/* (oMLX-only) ────────────────────────────────────
+    app.router.add_get("/v1/git/status", git_status_get)
+    app.router.add_get("/v1/git/branches", git_branches_get)
+    app.router.add_get("/v1/git/worktrees", git_worktrees_get)
+    app.router.add_get("/v1/git/diff", git_diff_get)
+    app.router.add_get("/v1/git/log", git_log_get)
+    app.router.add_get("/v1/git/gh-auth", git_gh_auth_get)
+    app.router.add_post("/v1/git/stage", git_stage_post)
+    app.router.add_post("/v1/git/unstage", git_unstage_post)
+    app.router.add_post("/v1/git/commit", git_commit_post)
+    app.router.add_post("/v1/git/branch/switch", git_branch_switch_post)
+
+
+def _register_local_and_provider_parity_routes(app: web.Application, state_dir: Path) -> None:
     async def local_models_status_get(request: web.Request) -> web.Response:
         api_key = os.environ.get("OMLX_API_KEY")
         base_url = os.environ.get("OMLX_BASE_URL") or "http://127.0.0.1:8000"
@@ -306,7 +308,7 @@ def register_hermes_parity_routes(
             from jaeger_models.omlx import list_resident_omlx_models
             resident = await asyncio.to_thread(list_resident_omlx_models, base_url=base_url, api_key=api_key)
             omlx_ok = True
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, ImportError) as exc:
             err_msg = str(exc)
         return web.json_response({
             "ok": True,
@@ -321,34 +323,38 @@ def register_hermes_parity_routes(
         total_bytes = 0
         try:
             total_bytes = int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
-        except Exception:
-            pass
+        except (AttributeError, OSError, ValueError):
+            total_bytes = 0
+        mem_gb = round(total_bytes / (1024 ** 3), 1) if total_bytes else None
+        recommended = (
+            ["gemma-4-e4b-it-4bit", "LFM3-Omni-2B-MLX-4bit", "Qwen4-35B-A3B-oQ3e-mtp"]
+            if (mem_gb or 0) >= 32
+            else ["gemma-4-e4b-it-4bit", "LFM3-Omni-2B-MLX-4bit"]
+        )
         return web.json_response({
             "ok": True,
             "platform": platform.platform(),
             "machine": platform.machine(),
             "cpu_count": os.cpu_count() or 1,
-            "memory_gb": round(total_bytes / (1024 ** 3), 1) if total_bytes else None,
+            "memory_gb": mem_gb,
             "recommended_engine": "omlx",
+            "recommended_models": recommended,
+            "max_heavy_resident": 1,
         })
 
     async def local_models_catalog_get(request: web.Request) -> web.Response:
         settings_path = Path.home() / ".omlx" / "model_settings.json"
+        raw = await asyncio.to_thread(_read_json_file, settings_path, {})
         models: list[dict[str, Any]] = []
-        if settings_path.is_file():
-            try:
-                raw = json.loads(settings_path.read_text(encoding="utf-8"))
-                m_dict = raw.get("models") if isinstance(raw, dict) else {}
-                if isinstance(m_dict, dict):
-                    for mid, cfg in m_dict.items():
-                        if isinstance(cfg, dict):
-                            models.append({
-                                "id": mid,
-                                "pinned": bool(cfg.get("pinned")),
-                                "idle_timeout": cfg.get("idle_timeout"),
-                            })
-            except Exception:
-                pass
+        m_dict = raw.get("models") if isinstance(raw, dict) else {}
+        if isinstance(m_dict, dict):
+            for mid, cfg in m_dict.items():
+                if isinstance(cfg, dict):
+                    models.append({
+                        "id": mid,
+                        "pinned": bool(cfg.get("pinned")),
+                        "idle_timeout": cfg.get("idle_timeout"),
+                    })
         return web.json_response({"ok": True, "engine": "omlx", "models": models})
 
     async def local_models_eject_post(request: web.Request) -> web.Response:
@@ -364,22 +370,19 @@ def register_hermes_parity_routes(
             from jaeger_models.omlx import unload_omlx_model
             await asyncio.to_thread(unload_omlx_model, model_id, base_url=base_url, api_key=api_key)
             return web.json_response({"ok": True, "ejected": model_id})
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, ImportError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-    # ── 3. /v1/providers/status ──────────────────────────────────────────────
     async def providers_status_get(request: web.Request) -> web.Response:
-        routing_path = state_dir / "model_routing.json"
-        cloud_path = state_dir / "cloud_models.json"
-        routing = json.loads(routing_path.read_text(encoding="utf-8")) if routing_path.is_file() else {}
-        cloud = json.loads(cloud_path.read_text(encoding="utf-8")) if cloud_path.is_file() else []
+        routing = await asyncio.to_thread(_read_json_file, state_dir / "model_routing.json", {})
+        cloud = await asyncio.to_thread(_read_json_file, state_dir / "cloud_models.json", [])
         providers = [
             {
                 "id": "omlx",
                 "label": "oMLX (Local)",
                 "configured": True,
                 "base_url": os.environ.get("OMLX_BASE_URL") or "http://127.0.0.1:8000",
-                "primary": routing.get("primary"),
+                "primary": routing.get("primary") if isinstance(routing, dict) else None,
             }
         ]
         by_prov: dict[str, int] = {}
@@ -392,14 +395,14 @@ def register_hermes_parity_routes(
         try:
             from jaeger_models.oauth_health import check_provider_auth_health
             auth_health = await asyncio.to_thread(check_provider_auth_health, state_dir, check_gh=True)
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, ImportError) as exc:
             auth_health = {"ok": False, "error": str(exc)}
         return web.json_response({
             "ok": True,
             "providers": providers,
             "auth_health": auth_health,
-            "daily_cloud_budget_usd": routing.get("daily_cloud_budget_usd"),
-            "autonomous_cloud_budget_usd": routing.get("autonomous_cloud_budget_usd"),
+            "daily_cloud_budget_usd": routing.get("daily_cloud_budget_usd") if isinstance(routing, dict) else None,
+            "autonomous_cloud_budget_usd": routing.get("autonomous_cloud_budget_usd") if isinstance(routing, dict) else None,
         })
 
     async def system_stability_get(request: web.Request) -> web.Response:
@@ -421,7 +424,21 @@ def register_hermes_parity_routes(
             "watchdog": wd.snapshot(),
         })
 
-    # ── 4. /v1/profiles/* (Agent Profile CRUD + Import/Export) ───────────────
+    app.router.add_get("/v1/local-models/status", local_models_status_get)
+    app.router.add_get("/v1/local-models/hardware", local_models_hardware_get)
+    app.router.add_get("/v1/local-models/catalog", local_models_catalog_get)
+    app.router.add_post("/v1/local-models/eject", local_models_eject_post)
+    app.router.add_get("/v1/providers/status", providers_status_get)
+    app.router.add_get("/v1/system/stability", system_stability_get)
+
+
+def _register_profile_and_webhook_parity_routes(
+    app: web.Application,
+    *,
+    roster_path: Path,
+    webhooks: WebhookStore,
+    autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None,
+) -> None:
     async def profiles_list_get(request: web.Request) -> web.Response:
         data = await asyncio.to_thread(_load_roster, roster_path)
         return web.json_response({"ok": True, "profiles": data.get("bots", [])})
@@ -479,7 +496,6 @@ def register_hermes_parity_routes(
         await asyncio.to_thread(_save_roster, roster_path, data)
         return web.json_response({"ok": True, "deleted": bid})
 
-    # ── 5. /v1/webhooks/* ────────────────────────────────────────────────────
     async def webhooks_list_get(request: web.Request) -> web.Response:
         rows = await asyncio.to_thread(webhooks.list_all)
         return web.json_response({"ok": True, "webhooks": rows})
@@ -518,11 +534,11 @@ def register_hermes_parity_routes(
             raw_body = await request.json() if request.can_read_body else {}
             if isinstance(raw_body, dict):
                 body = raw_body
-        except Exception:
-            pass
+        except ValueError:
+            body = {}
         task_item = None
         if autonomy_subagents_handler is not None and body.get("title"):
-            res = await asyncio.to_thread(
+            task_item = await asyncio.to_thread(
                 autonomy_subagents_handler,
                 "board_create",
                 {
@@ -531,36 +547,32 @@ def register_hermes_parity_routes(
                     "for_bot": hit["target_bot"],
                 },
             )
-            task_item = res
         return web.json_response({"ok": True, "trigger": hit, "board_result": task_item})
-
-    # Register all routes
-    app.router.add_get("/v1/git/status", git_status_get)
-    app.router.add_get("/v1/git/branches", git_branches_get)
-    app.router.add_get("/v1/git/worktrees", git_worktrees_get)
-    app.router.add_get("/v1/git/diff", git_diff_get)
-    app.router.add_get("/v1/git/log", git_log_get)
-    app.router.add_get("/v1/git/gh-auth", git_gh_auth_get)
-    app.router.add_post("/v1/git/stage", git_stage_post)
-    app.router.add_post("/v1/git/unstage", git_unstage_post)
-    app.router.add_post("/v1/git/commit", git_commit_post)
-    app.router.add_post("/v1/git/branch/switch", git_branch_switch_post)
-
-    app.router.add_get("/v1/local-models/status", local_models_status_get)
-    app.router.add_get("/v1/local-models/hardware", local_models_hardware_get)
-    app.router.add_get("/v1/local-models/catalog", local_models_catalog_get)
-    app.router.add_post("/v1/local-models/eject", local_models_eject_post)
-
-    app.router.add_get("/v1/providers/status", providers_status_get)
-    app.router.add_get("/v1/system/stability", system_stability_get)
 
     app.router.add_get("/v1/profiles", profiles_list_get)
     app.router.add_post("/v1/profiles", profiles_create_or_import_post)
     app.router.add_post("/v1/profiles/import", profiles_create_or_import_post)
     app.router.add_get("/v1/profiles/{profile_id}/export", profile_export_get)
     app.router.add_delete("/v1/profiles/{profile_id}", profile_delete)
-
     app.router.add_get("/v1/webhooks", webhooks_list_get)
     app.router.add_post("/v1/webhooks", webhooks_create_post)
     app.router.add_delete("/v1/webhooks/{webhook_id}", webhooks_delete)
     app.router.add_post("/v1/webhooks/{webhook_id}/trigger", webhooks_trigger_post)
+
+
+def register_hermes_parity_routes(
+    app: web.Application,
+    *,
+    state_dir: Path,
+    default_repo: Path | None = None,
+    autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+) -> None:
+    repo_default = (default_repo or (Path.home() / "GitHub" / "JaegerAI")).expanduser()
+    _register_git_parity_routes(app, repo_default)
+    _register_local_and_provider_parity_routes(app, state_dir)
+    _register_profile_and_webhook_parity_routes(
+        app,
+        roster_path=state_dir / "bot_roster.json",
+        webhooks=WebhookStore(state_dir / "webhooks.sqlite3"),
+        autonomy_subagents_handler=autonomy_subagents_handler,
+    )
