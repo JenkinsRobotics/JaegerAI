@@ -24,6 +24,7 @@ from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_footer_compat import register_footer_compat_routes
+from .routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
 from .routes_hermes_mobile import register_hermes_mobile_routes
 from .routes_hermes_parity import register_hermes_parity_routes
 from .routes_paperclip_adapters import register_paperclip_adapter_routes
@@ -567,6 +568,7 @@ def create_gateway_app(
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
     register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
+    register_hermes_iphone_bridge_routes(app, store=store)
 
     if active_supervisor is not None:
         async def _start_subsystems(_app: web.Application) -> None:
