@@ -60,7 +60,7 @@ export function LayoutZones({chatToggle,reveal,layout,chat,logs,routines,browser
   const hasBottom=!!zones.bottom || (!pair && !!zones.bottom2);
   const side=tools && !narrow;
   const rows=hasBottom?(shape==='default' && side?'1.6fr 1fr':'3fr 1fr'):'1fr';
-  const railW=rail?(quad?'25%':'18%'):'0px';
+  const railW=rail?(quad?'clamp(260px, 25%, 340px)':'clamp(280px, 24%, 340px)'):'0px';
   const end=side?(pair?'minmax(108px,1fr) minmax(112px,1.2fr)':'0px 26%'):'0px 0px';
   const columns=railW+' minmax(0,'+(side&&pair?'6fr':'1fr')+') '+end;
   const stacked=tools&&narrow;

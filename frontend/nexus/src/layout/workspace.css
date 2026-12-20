@@ -209,11 +209,11 @@ body .nx-edge-sheet.nx-chat>.nx-chat-rail{flex:1 1 auto!important;padding:0!impo
 .nx-command :is(input,button){background:none;color:inherit;font:inherit;border:none;border-radius:6px;width:100%;padding:10px 12px;box-sizing:border-box}
 .nx-command input{background:#0d0d20}.nx-command button{display:flex;justify-content:space-between;gap:12px;cursor:pointer}.nx-command button:is(:hover,[data-active=true]){background:#ffffff12}.nx-command button span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}.nx-command small{color:#fff9}
 /* Hermes-faithful dark canvas & clean rail width (fixes light-mode bleed and cramped New chat row) */
-#root .nx-chat .nx-chat-rail-host,#root .nx-chat .nx-rail{flex:0 0 300px!important;width:300px!important;min-width:300px!important}
+#root .nx-session-host .nx-rail,#root .nx-chat .nx-chat-rail-host .nx-rail{flex:1 1 auto!important;width:100%!important;min-width:0!important}
 #root .nx-chat .nx-chat-main{background:#0d0d23!important;color:rgba(242,242,242,.92)!important}
 #root .nx-chat .nx-chat-composer .nx-chat-composer-row{background:#15152e!important;border:1px solid rgba(242,242,242,.16)!important;color:#f2f2f2!important}
 #root .nx-chat .nx-chat-composer .nx-chat-input{color:#f2f2f2!important;background:transparent!important}
 #root .nx-chat .nx-chat-composer .nx-chat-input::placeholder{color:rgba(242,242,242,.48)!important}
-#root .nx-chat .nx-chat-composer .nx-chat-model-pill,#root .nx-chat .nx-chat-composer select{background:rgba(242,242,242,.07)!important;border:1px solid rgba(242,242,242,.14)!important;color:rgba(242,242,242,.88)!important}
+#root .nx-chat .nx-chat-composer .nx-chat-model-pill,#root .nx-chat .nx-chat-composer select,#root .nx-chat .nx-chat-composer .nb-trigger,#root .nx-chat .nx-chat-composer [aria-haspopup=menu],#root .nx-chat .nx-chat-composer [aria-haspopup=listbox]{background:rgba(242,242,242,.08)!important;border:1px solid rgba(242,242,242,.16)!important;color:rgba(242,242,242,.9)!important}
 #root .nx-chat .nx-chat-welcome-actions button:not(.primary):not([data-primary=true]){background:rgba(242,242,242,.08)!important;color:rgba(242,242,242,.88)!important;border:1px solid rgba(242,242,242,.14)!important}
 #root .nx-chat .nx-chat-welcome-dismiss{color:rgba(242,242,242,.58)!important}
