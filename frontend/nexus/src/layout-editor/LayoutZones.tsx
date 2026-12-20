@@ -11,6 +11,7 @@ export type LayoutZonesProps = {
   reveal?:{path:string};
   layout: Layout;
   chat: ReactNode;
+  overview?: ReactNode;
 
   logs: ReactNode;
   routines: ReactNode;
@@ -21,9 +22,21 @@ export type LayoutZonesProps = {
   onRemove: (zone: ZoneId) => void;
 };
 
-export function LayoutZones({chatToggle,reveal,layout,chat,logs,routines,browserUrl,onLayouts,onRemove,gateway,sid,settings,change}:LayoutZonesProps){
+const OVERVIEW_KEY = 'nexus.overview.open.v1';
+
+export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routines,browserUrl,onLayouts,onRemove,gateway,sid,settings,change}:LayoutZonesProps){
   const [sessions,setHost]=useState<HTMLDivElement|null>(null);
   const [tab,select]=useState<'chat'|'files'|'review'>('chat');
+  const [overviewOpen,setOverviewOpen]=useState<boolean>(()=>{
+    try { return window.localStorage.getItem(OVERVIEW_KEY)==='true'; } catch { return false; }
+  });
+  const toggleOverview=()=>{
+    setOverviewOpen(prev=>{
+      const next=!prev;
+      try { window.localStorage.setItem(OVERVIEW_KEY, String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const grid=useRef<HTMLDivElement>(null);
   const [width,size]=useState(0);
   useEffect(()=>{const ro=new ResizeObserver(([e])=>size(e.contentRect.width));ro.observe(grid.current!);return ()=>ro.disconnect();},[]);
@@ -33,7 +46,8 @@ export function LayoutZones({chatToggle,reveal,layout,chat,logs,routines,browser
   const focus=shape==='focus', quad=shape==='quad', deck=shape==='terminal-deck';
   const pair=shape==='default'||shape==='basic';
   const tools=!!zones.right || (pair && !!zones.bottom2);
-  const wide=width>=(tools?1000:860);
+  const dockedOverview=Boolean(overview && overviewOpen && !tools && width>=760);
+  const wide=width>=(tools?1000:dockedOverview?900:860);
   const [folded,fold]=useState(false);
   const rail=wide&&!folded;
   const toggleRail=()=>{if(quad&&tab==='files')select('chat');else fold(old=>!old);};
@@ -60,8 +74,8 @@ export function LayoutZones({chatToggle,reveal,layout,chat,logs,routines,browser
   const hasBottom=!!zones.bottom || (!pair && !!zones.bottom2);
   const side=tools && !narrow;
   const rows=hasBottom?(shape==='default' && side?'1.6fr 1fr':'3fr 1fr'):'1fr';
-  const railW=rail?(quad?'clamp(260px, 25%, 340px)':'clamp(280px, 24%, 340px)'):'0px';
-  const end=side?(pair?'minmax(108px,1fr) minmax(112px,1.2fr)':'0px 26%'):'0px 0px';
+  const railW=rail?(dockedOverview?'clamp(248px, 21%, 300px)':quad?'clamp(260px, 25%, 340px)':'clamp(280px, 24%, 340px)'):'0px';
+  const end=side?(pair?'minmax(108px,1fr) minmax(112px,1.2fr)':'0px 26%'):dockedOverview?'0px clamp(316px, 31%, 430px)':'0px 0px';
   const columns=railW+' minmax(0,'+(side&&pair?'6fr':'1fr')+') '+end;
   const stacked=tools&&narrow;
   const area=(column:string,row:string)=>({gridColumn:column,gridRow:row,minHeight:0,minWidth:0,marginLeft:"0px",marginRight:"0px",height:'auto',alignSelf:'stretch'});
@@ -79,19 +93,24 @@ export function LayoutZones({chatToggle,reveal,layout,chat,logs,routines,browser
   const tool=(review:boolean)=>api?<WorkspaceTool reveal={review?undefined:reveal} api={api} sid={sid} review={review}/>:null;
   const tabs=(review:boolean)=><div className="nx-tabs">{(['chat','files','review'] as const).map(t=>t==='review'&&!review?null:<button key={t} aria-pressed={tab===t} onClick={()=>select(t)}>{PANE_NAMES[t]}</button>)}</div>;
   const inMain=focus||(quad&&!rail);
-  return (<View.Provider value={{rail:rail&&!(quad&&tab==='files'),wide,toggleRail,chatToggle,sideOpen:focus||quad?tab!=='chat':tools,terminalOpen:Object.values(zones).includes('terminal'),sidebar,terminal,settings,layouts:onLayouts,sessions}}>
-    <div ref={grid} className="nx-layout" data-mode={layout.mode} data-template={shape} data-rail={rail}
+  return (<View.Provider value={{rail:rail&&!(quad&&tab==='files'),wide,toggleRail,toggleOverview,overviewOpen:dockedOverview,chatToggle,sideOpen:focus||quad?tab!=='chat':(tools||dockedOverview),terminalOpen:Object.values(zones).includes('terminal'),sidebar,terminal,settings,layouts:onLayouts,sessions}}>
+    <div ref={grid} className="nx-layout" data-mode={layout.mode} data-template={shape} data-rail={rail} data-overview={dockedOverview||undefined}
       style={{gap:0,gridTemplateColumns:stacked?'repeat(4,minmax(0,1fr))':columns,gridTemplateRows:stacked?'3fr 1fr'+(hasBottom?' 1fr':''):rows}}>
       <div className="nx-session-column" style={{...area('1/2',pair||focus?'1/-1':'1'),display:rail?'flex':'none'}}>
         {quad&&tabs(false)}
         <div ref={setHost} className="nx-chat nx-session-host" style={{display:quad&&tab==='files'?'none':'flex'}}/>
         {quad&&tab==='files'&&tool(false)}
       </div>
-      <div className="nx-zone nx-zone-main" data-zone="main" style={area(stacked?'1/5':side?'2/3':'2/5',shape==='default'&&side?'1/-1':'1')}>
+      <div className="nx-zone nx-zone-main" data-zone="main" style={area(stacked?'1/5':(side||dockedOverview)?'2/3':'2/5',(shape==='default'&&side)||dockedOverview?'1/-1':'1')}>
         {inMain&&<div className="nx-tool-tabs">{tabs(focus)}{tab!=='chat'&&<PanelActions/>}</div>}
         <div className="nx-live-chat" hidden={inMain&&tab!=='chat'}>{chat}</div>
         {inMain&&tab!=='chat'&&tool(tab==='review')}
       </div>
+      {dockedOverview && (
+        <div className="nx-zone nx-dock nx-dock-overview" data-zone="right" data-pane="overview" style={area('3/5', '1/-1')}>
+          {overview}
+        </div>
+      )}
       {(['right','bottom','bottom2'] as const).map(zone=>{
         const pane=zones[zone];if(!pane)return null;
         const split=!pair&&zones.bottom&&zones.bottom2;

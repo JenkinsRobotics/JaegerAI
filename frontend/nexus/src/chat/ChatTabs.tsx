@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Pin, X} from 'lucide-react';
+import {Pin, Plus, X} from 'lucide-react';
 import type {ChatController} from './controller.ts';
 import type {ChatState} from './state.ts';
 import type {SessionExportFile} from '../gateway/index.ts';
@@ -75,7 +75,10 @@ export function ChatTabs({state,controller,chats,agent}:{state:ChatState;control
         {tabs.length>1&&key&&<button type="button" aria-label={'Close tab '+title} disabled={!!state.pending&&key===id}
           onKeyDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();remove(key);}}><X size={14}/></button>}
       </div>;
-    })}</div>
+    })}
+      <button type="button" className="nx-session-tab-new" aria-label="New chat tab" title="New chat" disabled={!!state.pending}
+        onClick={()=>void controller.newSession()}><Plus size={15}/></button>
+    </div>
     <div ref={pop} className="nx-chat-tab-menu" role="dialog" aria-label="Chat actions" onKeyDown={e=>e.stopPropagation()}>
       {mode==='actions'&&<>
         <button disabled={!!state.pending} onClick={()=>{close();void controller.newSession();}}>New chat</button>
