@@ -19,6 +19,7 @@ CHAT_WS = web.AppKey("jaeger_chat_socket", object)
 PHONE_SESSIONS = web.AppKey("phone_session_list", object)
 PHONE = web.AppKey("phone_session", object)
 PHONE_METHODS = frozenset({
+    "session.active_list", "model.options", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",
     "ping", "client.capabilities", "gateway.capabilities", "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
     "request.respond",
@@ -59,6 +60,7 @@ class PhoneListener:
             app.router.add_get("/api/sessions", self.list_sessions)
             app.router.add_get("/api/profiles/projects/tree", self.projects)
             app.router.add_get("/api/chat/workspaces", self.workspaces)
+            app.router.add_get("/api/plugins/kanban/boards", self.boards)
             app.router.add_post("/api/auth/ws-ticket", self.ticket)
             app.router.add_get("/api/ws", self.upgrade)
             runner = web.AppRunner(app, access_log=None, shutdown_timeout=3)
@@ -236,6 +238,11 @@ class PhoneListener:
         # The paired chat scope does not share Mac folders or repository discovery.
         return web.json_response(dict(projects=[], active_id=None, scoped_session_ids=[], errors=[]))
 
+    async def boards(self, request):
+        await self.authenticated(self.bearer(request))
+        # A chat pairing cannot browse the owner's Kanban boards.
+        return web.json_response(dict(boards=[], current=""))
+
     async def workspaces(self, request):
         await self.authenticated(self.bearer(request))
         return web.json_response(dict(workspaces=[], projects=[], repos=[], default_cwd="", home="", scan_enabled=False))
@@ -246,6 +253,15 @@ class PhoneListener:
                        path="", model="", provider="", description="JaegerAI on this Mac",
                        skill_count=0, previous_names=[], has_avatar=False)
         if include_sessions and self.session_list:
+            # The main chat is the stable target of the agent card, independent of recent chats.
+            home = await asyncio.to_thread(self.session_list, device_id, "phone.home", {})
+            profile.update(model=home["model"], provider=home["provider"])
+            if home["chat"]:
+                chat = home["chat"]
+                profile["canonical_session"] = dict(
+                    id=chat["session_id"], resolved_id=chat["session_id"], root_title=chat["title"],
+                    title=chat["title"], started_at=chat["created_at"], last_active=chat["updated_at"],
+                    message_count=chat.get("message_count") or 0, preview="")
             listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=1))
             if listing["sessions"]:
                 latest = listing["sessions"][0]
