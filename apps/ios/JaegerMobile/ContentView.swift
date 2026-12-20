@@ -1,0 +1,232 @@
+import AVFoundation
+import SwiftUI
+import WebKit
+
+struct ContentView: View {
+    @AppStorage("jaegerServerURL") private var serverURLString: String = "https://matthews-mac-studio.tail80f206.ts.net/"
+    @State private var isLoading: Bool = true
+    @State private var loadError: String? = nil
+    @State private var reloadTrigger: UUID = UUID()
+    @State private var showSettings: Bool = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            if let url = URL(string: serverURLString), url.scheme == "https" || url.scheme == "http" {
+                NexusWebView(
+                    url: url,
+                    reloadTrigger: reloadTrigger,
+                    isLoading: $isLoading,
+                    loadError: $loadError
+                )
+                .ignoresSafeArea(.container, edges: .bottom)
+            } else {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.largeTitle)
+                    Text("Invalid Jaeger URL")
+                        .font(.headline)
+                    Button("Configure Server") { showSettings = true }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding()
+            }
+
+            if let err = loadError {
+                VStack(spacing: 14) {
+                    Image(systemName: "wifi.slash")
+                        .font(.system(size: 36))
+                        .foregroundStyle(.secondary)
+                    Text("Cannot reach Jaeger")
+                        .font(.headline)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                    HStack(spacing: 12) {
+                        Button("Retry") {
+                            loadError = nil
+                            reloadTrigger = UUID()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        Button("Settings") { showSettings = true }
+                            .buttonStyle(.bordered)
+                    }
+                }
+                .padding(24)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            HStack(spacing: 8) {
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button {
+                    loadError = nil
+                    reloadTrigger = UUID()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(8)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Reload Jaeger")
+
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 14, weight: .semibold))
+                        .padding(8)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .accessibilityLabel("Server Settings")
+            }
+            .padding(.top, 8)
+            .padding(.trailing, 12)
+        }
+        .sheet(isPresented: $showSettings) {
+            ServerSettingsSheet(serverURLString: $serverURLString) {
+                loadError = nil
+                reloadTrigger = UUID()
+            }
+        }
+        .onAppear {
+            configureAudioSession()
+        }
+    }
+
+    private func configureAudioSession() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(
+            .playAndRecord,
+            mode: .voiceChat,
+            options: [.defaultToSpeaker, .allowBluetoothHFP]
+        )
+        #endif
+    }
+}
+
+private struct ServerSettingsSheet: View {
+    @Binding var serverURLString: String
+    var onSave: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var draftURL: String = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Jaeger Gateway (Tailscale HTTPS)") {
+                    TextField("https://matthews-mac-studio.tail80f206.ts.net/", text: $draftURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                }
+                Section {
+                    Button("Reset to Mac Studio Tailnet Default") {
+                        draftURL = "https://matthews-mac-studio.tail80f206.ts.net/"
+                    }
+                }
+            }
+            .navigationTitle("Jaeger Connection")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        serverURLString = draftURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                        onSave()
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear { draftURL = serverURLString }
+        }
+    }
+}
+
+struct NexusWebView: UIViewRepresentable {
+    let url: URL
+    let reloadTrigger: UUID
+    @Binding var isLoading: Bool
+    @Binding var loadError: String?
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isLoading: $isLoading, loadError: $loadError)
+    }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        webView.allowsBackForwardNavigationGestures = true
+        webView.scrollView.bounces = true
+        context.coordinator.lastReloadTrigger = reloadTrigger
+        context.coordinator.lastLoadedURL = url
+        webView.load(URLRequest(url: url))
+        return webView
+    }
+
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        if context.coordinator.lastReloadTrigger != reloadTrigger || context.coordinator.lastLoadedURL != url {
+            context.coordinator.lastReloadTrigger = reloadTrigger
+            context.coordinator.lastLoadedURL = url
+            webView.load(URLRequest(url: url))
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        @Binding var isLoading: Bool
+        @Binding var loadError: String?
+        var lastReloadTrigger: UUID = UUID()
+        var lastLoadedURL: URL?
+
+        init(isLoading: Binding<Bool>, loadError: Binding<String?>) {
+            _isLoading = isLoading
+            _loadError = loadError
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            isLoading = true
+            loadError = nil
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            isLoading = false
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            isLoading = false
+            if (error as NSError).code != NSURLErrorCancelled {
+                loadError = error.localizedDescription
+            }
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            isLoading = false
+            if (error as NSError).code != NSURLErrorCancelled {
+                loadError = error.localizedDescription
+            }
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+            initiatedByFrame frame: WKFrameInfo,
+            type: WKMediaCaptureType,
+            decisionHandler: @escaping (WKPermissionDecision) -> Void
+        ) {
+            decisionHandler(.grant)
+        }
+    }
+}
