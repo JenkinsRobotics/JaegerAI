@@ -2,14 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections import deque
+from pathlib import Path
 import secrets
 import time
 
 from aiohttp import web
 
+from .routes_hermes_iphone_bridge import _load_basic_auth_config, verify_scrypt_password
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
+PHONE_SESSIONS = web.AppKey("phone_session_list", object)
 PHONE = web.AppKey("phone_session", object)
 PHONE_METHODS = frozenset({
     "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
@@ -19,7 +24,12 @@ PHONE_METHODS = frozenset({
 
 
 class PhoneListener:
-    def __init__(self, store, handler):
+    def __init__(self, store, handler, *, session_list=None, login_config="", login_device=""):
+        self.session_list = session_list
+        self.login_device = login_device
+        self.config = Path(login_config) if login_device and login_config else None
+        self.attempts = deque()
+        self.login_lock = asyncio.Lock()
         self.store, self.handler = store, handler
         self.sessions = {}
         self.tickets = {}
@@ -40,6 +50,10 @@ class PhoneListener:
             app.router.add_post("/auth/password-login", self.login)
             app.router.add_get("/api/auth/me", self.me)
             app.router.add_get("/api/profiles", self.profiles)
+            app.router.add_get("/api/profiles/active", self.active_profile)
+            app.router.add_get("/api/sessions", self.list_sessions)
+            app.router.add_get("/api/profiles/projects/tree", self.projects)
+            app.router.add_get("/api/chat/workspaces", self.workspaces)
             app.router.add_post("/api/auth/ws-ticket", self.ticket)
             app.router.add_get("/api/ws", self.upgrade)
             runner = web.AppRunner(app, access_log=None, shutdown_timeout=3)
@@ -74,20 +88,55 @@ class PhoneListener:
         self.sessions = {k: v for k, v in self.sessions.items() if v[2] > now}
         self.tickets = {k: v for k, v in self.tickets.items() if v[1] > now}
 
+    def _config_revision(self):
+        if self.config is None:
+            return None
+        try:
+            stat = self.config.stat()
+            return stat.st_ino, stat.st_mtime_ns, stat.st_size
+        except OSError:
+            logging.getLogger(__name__).debug('Linked login configuration is unavailable')
+            return None
+
+    def _check_login(self, name, password):
+        if self.config:
+            revision = self._config_revision()
+            config = _load_basic_auth_config(self.config) if revision else {}
+            username, verifier = config.get("username"), config.get("password_hash")
+            if username and verifier and secrets.compare_digest(name.encode(), username.encode()):
+                binding = self.store.chat_binding(self.login_device)
+                if binding and verify_scrypt_password(password, verifier) and revision == self._config_revision():
+                    return self.login_device, binding, revision
+                return None
+        if name == self.login_device:
+            return None
+        binding = self.store.authenticate_chat(name, password)
+        return (name, binding, None) if binding else None
+
     async def login(self, request):
         if request.content_type != "application/json":
             raise web.HTTPBadRequest()
         body = await request.json()
         if not isinstance(body, dict) or body.get("provider") != "basic":
             raise web.HTTPUnauthorized()
-        did, key = str(body.get("username", "")), str(body.get("password", ""))
-        binding = await asyncio.to_thread(self.store.authenticate_chat, did, key)
-        if not binding:
+        name, password = body.get("username"), body.get("password")
+        if not isinstance(name, str) or not isinstance(password, str) or not name or not password:
             raise web.HTTPUnauthorized()
+        async with self.login_lock:
+            now = time.monotonic()
+            while self.attempts and self.attempts[0] <= now - 60:
+                self.attempts.popleft()
+            if len(self.attempts) >= 20:
+                raise web.HTTPTooManyRequests(headers={"Retry-After": "60"})
+            login = await asyncio.to_thread(self._check_login, name, password)
+            if not login:
+                self.attempts.append(now)
+                raise web.HTTPUnauthorized()
+        did, binding, revision = login
         self.prune()
         token = secrets.token_urlsafe(32)
         expires = time.time() + 86400
-        self.sessions[token] = (did, binding, expires)
+        self.sessions[token] = (did, binding, expires, revision)
         result = web.json_response(dict(ok=True, next="/", access_token=token, token_type="Bearer", expires_at=expires),
                                    headers={"Cache-Control": "no-store"})
         result.set_cookie("jaeger_phone", token, secure=True, httponly=True, samesite="Strict", max_age=86400)
@@ -99,13 +148,48 @@ class PhoneListener:
 
     async def authenticated(self, token):
         session = self.sessions.get(token)
+        if session and session[3] and session[3] != self._config_revision():
+            self.sessions.pop(token, None)
+            raise web.HTTPUnauthorized()
         if session and session[2] > time.time() and await asyncio.to_thread(self.store.valid_chat, *session[:2]):
             return session[0]
         raise web.HTTPUnauthorized()
 
     async def me(self, request):
+        token = self.bearer(request)
+        did = await self.authenticated(token)
+        return web.json_response(dict(user_id=did, display_name="Paired iPhone", provider="basic",
+                                      email="", org_id="", expires_at=int(self.sessions[token][2])))
+
+    async def active_profile(self, request):
+        await self.authenticated(self.bearer(request))
+        return web.json_response({"active": "default", "current": "default"})
+
+    async def list_sessions(self, request):
         did = await self.authenticated(self.bearer(request))
-        return web.json_response(dict(user_id=did, display_name="Paired iPhone", provider="basic"))
+        if self.session_list is None:
+            raise web.HTTPServiceUnavailable()
+        try:
+            limit = min(100, max(1, int(request.query.get("limit", "50"))))
+            offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
+        except ValueError:
+            raise web.HTTPBadRequest() from None
+        listing = await asyncio.to_thread(self.session_list, did, limit, offset)
+        rows = [dict(id=s["session_id"], session_id=s["session_id"], title=s["title"],
+                     created_at=s["created_at"], last_active=s["updated_at"], source="jaeger",
+                     message_count=s.get("message_count") or 0) for s in listing["sessions"]]
+        more = listing["next_offset"] is not None
+        return web.json_response(dict(sessions=rows, limit=limit, offset=offset,
+                                      total=offset + len(rows) + int(more), has_more=more))
+
+    async def projects(self, request):
+        await self.authenticated(self.bearer(request))
+        # The paired chat scope does not share Mac folders or repository discovery.
+        return web.json_response(dict(projects=[], active_id=None, scoped_session_ids=[], errors=[]))
+
+    async def workspaces(self, request):
+        await self.authenticated(self.bearer(request))
+        return web.json_response({"workspaces": []})
 
     def profile_listing(self):
         """One paired Gateway profile. Never enumerate unrelated Hermes accounts or home paths."""

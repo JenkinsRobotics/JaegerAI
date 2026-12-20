@@ -55,9 +55,14 @@ def _load_basic_auth_config(hermes_config_path: Path | None = None) -> dict[str,
         return {}
     try:
         import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        _log.debug("Hermes login requires PyYAML")
+        return {}
+    try:
         data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-    except (OSError, ValueError, ImportError):
-        _log.debug("Could not read Hermes basic_auth config at %s", cfg_path, exc_info=True)
+    except (OSError, ValueError, yaml.YAMLError):
+        # YAML errors can include credential lines. Never log the exception text.
+        _log.debug("Could not read Hermes basic_auth config")
         return {}
     dash = data.get("dashboard") if isinstance(data, dict) else None
     basic = dash.get("basic_auth") if isinstance(dash, dict) else None

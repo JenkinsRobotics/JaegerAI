@@ -67,7 +67,7 @@ from .routes_helpers import (
 )
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
-from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS
+from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -821,6 +821,12 @@ def register_canonical_ws_routes(
             await subscriptions.close()
         return ws
 
+    def phone_sessions(device_id: str, limit: int, offset: int):
+        caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
+        return authority.dispatch("session.list", {"limit": limit, "offset": offset},
+                                  lambda _sid, _cursor: None, caller=caller)
+
+    app[PHONE_SESSIONS] = phone_sessions
     app[CHAT_WS] = canonical_ws
     app.router.add_get(CANONICAL_WS_PATH, canonical_ws)
     return authority
