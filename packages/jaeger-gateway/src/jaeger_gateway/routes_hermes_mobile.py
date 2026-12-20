@@ -12,6 +12,7 @@ import asyncio
 import json
 import hashlib
 import logging
+import os
 import secrets
 import sqlite3
 import time
@@ -22,7 +23,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 from .routes_helpers import has_owner_access, owner_local_only
-from .phone_transport import CHAT_WS, PhoneListener
+from .phone_transport import CHAT_WS, PHONE_SESSIONS, PhoneListener
 
 
 class MobileBridgeStore:
@@ -134,14 +135,19 @@ class MobileBridgeStore:
         digest = hashlib.sha256(token.encode()).hexdigest()
         return digest if self.valid_chat(device_id, digest) else None
 
-    def valid_chat(self, device_id: str, binding: str) -> bool:
+    def chat_binding(self, device_id: str) -> str | None:
         with self._connect() as conn:
             row = conn.execute(
                 "SELECT pair_token, capabilities_json FROM mobile_devices WHERE device_id=? AND revoked=0 AND expires_at>?",
                 (device_id, time.time()),
             ).fetchone()
-            return bool(row and "jaeger_chat" in json.loads(row["capabilities_json"])
-                        and secrets.compare_digest(row["pair_token"], binding))
+            if row and "jaeger_chat" in json.loads(row["capabilities_json"]):
+                return row["pair_token"] or None
+            return None
+
+    def valid_chat(self, device_id: str, binding: str) -> bool:
+        active = self.chat_binding(device_id)
+        return bool(active and secrets.compare_digest(active, binding))
 
     def revoke_device(self, device_id: str) -> bool:
         with self._connect() as conn:
@@ -272,7 +278,13 @@ def register_hermes_mobile_routes(
 ) -> MobileBridgeStore:
     store = MobileBridgeStore(state_dir / "mobile_bridge.sqlite3")
 
-    listener = PhoneListener(store, app[CHAT_WS]) if CHAT_WS in app else None
+    # A local operator can explicitly link one existing pairing to one Hermes login.
+    # Normal installations never look up another agent's configuration.
+    listener = PhoneListener(
+        store, app[CHAT_WS], session_list=app.get(PHONE_SESSIONS),
+        login_config=os.environ.get("JAEGER_PHONE_HERMES_CONFIG", ""),
+        login_device=os.environ.get("JAEGER_PHONE_HERMES_DEVICE", ""),
+    ) if CHAT_WS in app else None
     if listener:
         async def restore(_app):
             if any("jaeger_chat" in d["capabilities"] and not d["expired"] and not d["revoked"]

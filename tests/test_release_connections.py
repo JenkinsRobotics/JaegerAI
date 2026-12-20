@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
 from jaeger_gateway import plan_access
-from jaeger_gateway.phone_transport import CHAT_WS, PhoneListener
+from jaeger_gateway.phone_transport import CHAT_WS, PHONE_SESSIONS, PhoneListener
 from jaeger_gateway.routes_hermes_mobile import MobileBridgeStore
 from jaeger_models import plan_responses
 
@@ -67,7 +67,7 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
     coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {"content":"done","ok":True})
     app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
     devices = MobileBridgeStore(tmp_path / "mobile_bridge.sqlite3")
-    listener = PhoneListener(devices, app[CHAT_WS])
+    listener = PhoneListener(devices, app[CHAT_WS], session_list=app[PHONE_SESSIONS])
     try:
         async with TestClient(TestServer(app)) as desktop, aiohttp.ClientSession() as client:
             assert (await desktop.get("/api/sessions")).status == 401
@@ -104,6 +104,9 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                 await ws.send_json({"jsonrpc":"2.0","method":"session.create","params":{"title":"From phone"},"id":"1"})
                 sid = (await ws.receive_json(timeout=5))["result"]["handle"]["session_id"]
                 assert store.get_session(sid)["title"] == "From phone"
+                sessions = await (await client.get(base+"/api/sessions", headers=headers)).json()
+                assert sessions["sessions"][0]["id"] == sid
+                assert str(tmp_path) not in str(sessions)
                 async with desktop.ws_connect("/v1/rpc/ws") as mac:
                     await mac.receive_json(timeout=5)
                     await mac.send_json({"id":"resume","jsonrpc":"2.0","method":"session.resume","params":{"session_id":sid}})

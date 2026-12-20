@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 import pytest
-from aiohttp import WSMsgType, web
+from aiohttp import ClientSession, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from jaeger_gateway.routes_hermes_iphone_bridge import (
@@ -150,3 +150,51 @@ async def test_standalone_fallback_verifies_scrypt_account_when_upstream_offline
         sess = await client.get("/api/sessions", headers={"Authorization": f"Bearer {token}"})
         assert sess.status == 200
         assert (await sess.json())["sessions"][0]["title"] == "Jaeger Chat"
+
+
+@pytest.mark.asyncio
+async def test_explicit_phone_login_uses_hermes_password_and_obeys_revocation(tmp_path):
+    from jaeger_gateway.phone_transport import PhoneListener
+    from jaeger_gateway.routes_hermes_mobile import MobileBridgeStore
+
+    devices = MobileBridgeStore(tmp_path / "mobile.sqlite3")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("dashboard:\n  basic_auth:\n    username: visitor\n    password_hash: '" +
+                   _make_scrypt_hash("test-only") + "'\n")
+    login = dict(provider="basic", username="visitor", password="test-only")
+    listener = PhoneListener(devices, None, login_device="testphone", login_config=str(cfg))
+    assert PhoneListener(devices, None)._check_login("visitor", "test-only") is None
+    assert listener._check_login("visitor", "test-only") is None
+    device = devices.pair_device(device_id="testphone", name="Test", capabilities=["jaeger_chat"])
+    assert listener._check_login("testphone", device["pair_token"]) is None
+    try:
+        await listener.start(port=0)
+        base = "http://127.0.0.1:" + str(listener.runner.addresses[0][1])
+        async with ClientSession() as client:
+            path = base + "/auth/password-login"
+            for invalid in (dict(login, password="wrong"), dict(login, username="wrong")):
+                assert (await client.post(path, json=invalid)).status == 401
+            response = await client.post(path, json=login)
+            assert response.status == 200
+            headers = {"Authorization": "Bearer " + (await response.json())["access_token"]}
+            for route in ("/api/profiles/active", "/api/chat/workspaces", "/api/sessions", "/api/profiles/projects/tree"):
+                assert (await client.get(base + route)).status == 401
+                if route != "/api/sessions":
+                    assert (await client.get(base + route, headers=headers)).status == 200
+            me = await (await client.get(base + "/api/auth/me", headers=headers)).json()
+            assert me["user_id"] == "testphone" and me["expires_at"] > 0
+            cfg.write_text(cfg.read_text() + "\n")
+            assert (await client.get(base + "/api/auth/me", headers=headers)).status == 401
+            refreshed = await client.post(path, json=login)
+            assert refreshed.status == 200
+            headers = {"Authorization": "Bearer " + (await refreshed.json())["access_token"]}
+            malformed = tmp_path / "invalid.yaml"
+            malformed.write_text("dashboard: [")
+            broken = PhoneListener(devices, None, login_device="testphone", login_config=str(malformed))
+            assert broken._check_login("visitor", "test-only") is None
+            assert broken._check_login("testphone", device["pair_token"]) is None
+            devices.revoke_device("testphone")
+            assert (await client.get(base + "/api/auth/me", headers=headers)).status == 401
+            assert (await client.post(path, json=login)).status == 401
+    finally:
+        await listener.stop()
