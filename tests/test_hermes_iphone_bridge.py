@@ -249,4 +249,15 @@ def test_gap_manifest_lists_unimplemented_hermes_routes_only():
         assert owned not in listed
     assert "/api/cron/jobs" in listed
     assert "/auth/login" in listed
+    for path in (
+        "/api/audio/speak-stream",
+        "/api/audio/transcribe-stream",
+        "/api/console",
+        "/api/display/ws",
+        "/api/events",
+        "/api/host-terminal",
+        "/api/pty",
+        "/api/pub",
+    ):
+        assert path in listed, path
     assert "HTTP 200" in text

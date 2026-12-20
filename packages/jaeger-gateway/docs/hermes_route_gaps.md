@@ -32,8 +32,10 @@ If a Hermes upstream is reachable they may still be proxied; that is forwarding,
 - `/api/analytics/usage`
 - `/api/audio/elevenlabs/voices`
 - `/api/audio/speak`
+- `/api/audio/speak-stream`
 - `/api/audio/stt-lease`
 - `/api/audio/transcribe`
+- `/api/audio/transcribe-stream`
 - `/api/audio/tts-lease`
 - `/api/audio/voice-config`
 - `/api/audio/voice-live/gemini/models`
@@ -61,6 +63,7 @@ If a Hermes upstream is reachable they may still be proxied; that is forwarding,
 - `/api/config/issues`
 - `/api/config/raw`
 - `/api/config/schema`
+- `/api/console`
 - `/api/credentials/pool`
 - `/api/credentials/pool/{provider}/{index}`
 - `/api/cron/blueprints`
@@ -104,9 +107,11 @@ If a Hermes upstream is reachable they may still be proxied; that is forwarding,
 - `/api/desktop-plugins/read`
 - `/api/desktop-plugins/reconcile`
 - `/api/desktop-plugins/root`
+- `/api/display/ws`
 - `/api/egress/status`
 - `/api/env`
 - `/api/env/reveal`
+- `/api/events`
 - `/api/files`
 - `/api/files/download`
 - `/api/files/mkdir`
@@ -176,6 +181,7 @@ If a Hermes upstream is reachable they may still be proxied; that is forwarding,
 - `/api/hermes/update/channel`
 - `/api/hermes/update/check`
 - `/api/hermes/update/receipt`
+- `/api/host-terminal`
 - `/api/host/identity`
 - `/api/jobs`
 - `/api/jobs/{job_id}`
@@ -297,6 +303,8 @@ If a Hermes upstream is reachable they may still be proxied; that is forwarding,
 - `/api/providers/oauth/{provider_id}/start`
 - `/api/providers/oauth/{provider_id}/submit`
 - `/api/providers/validate`
+- `/api/pty`
+- `/api/pub`
 - `/api/sessions/bulk-delete`
 - `/api/sessions/empty`
 - `/api/sessions/empty/count`
