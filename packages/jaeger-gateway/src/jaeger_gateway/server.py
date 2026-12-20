@@ -572,7 +572,7 @@ def create_gateway_app(
     )
     register_paperclip_adapter_routes(app)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
-    register_hermes_mobile_routes(
+    mobile_store = register_hermes_mobile_routes(
         app,
         state_dir=_parity_state_dir,
         autonomy_subagents_handler=autonomy_subagents_handler,
@@ -610,7 +610,8 @@ def create_gateway_app(
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
     register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
-    register_hermes_iphone_bridge_routes(app, store=store)
+    register_hermes_iphone_bridge_routes(app, store=store, models_provider=models_provider,
+                                         skills_provider=skills_provider, install_id=mobile_store.phone_install_id())
 
     if active_supervisor is not None:
         async def _start_subsystems(_app: web.Application) -> None:

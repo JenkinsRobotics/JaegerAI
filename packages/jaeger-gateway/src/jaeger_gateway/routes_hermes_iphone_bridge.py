@@ -1,7 +1,4 @@
-"""Experimental Hermes compatibility. Forward only to an explicitly configured upstream.
-
-Standalone discovery and session listing are not proof of a working iPhone chat.
-"""
+"""Serve the native phone protocol on Jaeger. No upstream HTTP or WS transport."""
 
 from __future__ import annotations
 
@@ -9,41 +6,18 @@ import asyncio
 import base64
 import hashlib
 import hmac
-import json
+import html
 import logging
-import os
 import secrets
 import time
 from pathlib import Path
 from typing import Any
 
-import aiohttp
-from aiohttp import WSMsgType, web
+from urllib.parse import urlencode, urlparse, urlunparse
+
+from aiohttp import web
 
 _log = logging.getLogger(__name__)
-
-
-_HOP_BY_HOP_HEADERS = frozenset({
-    "connection",
-    "keep-alive",
-    "proxy-authenticate",
-    "proxy-authorization",
-    "te",
-    "trailers",
-    "transfer-encoding",
-    "upgrade",
-    "content-length",
-    "content-encoding",
-})
-
-
-def _upstream_base(override: str | None = None) -> str:
-    if override is not None:
-        return override.strip().rstrip("/")
-    env_val = os.environ.get("JAEGER_HERMES_BRIDGE_UPSTREAM")
-    if env_val is not None:
-        return env_val.strip().rstrip("/")
-    return ""
 
 
 def _load_basic_auth_config(hermes_config_path: Path | None = None) -> dict[str, str]:
@@ -101,35 +75,160 @@ def verify_scrypt_password(password: str, stored_hash: str) -> bool:
         return False
 
 
-def _forward_request_headers(request: web.Request, *, include_ws: bool = False) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for k, v in request.headers.items():
-        kl = k.lower()
-        if kl in _HOP_BY_HOP_HEADERS:
-            continue
-        if not include_ws and kl.startswith("sec-websocket-"):
-            continue
-        out[k] = v
-
-    host_hdr = request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or ""
-    if host_hdr:
-        out["X-Forwarded-Host"] = host_hdr
-        out["Host"] = host_hdr
-    proto = request.headers.get("X-Forwarded-Proto")
-    if not proto:
-        proto = "https" if (".ts.net" in host_hdr.lower() or request.scheme == "https") else request.scheme
-    out["X-Forwarded-Proto"] = proto
-    if request.remote:
-        prior_xff = request.headers.get("X-Forwarded-For", "").strip()
-        out["X-Forwarded-For"] = f"{prior_xff}, {request.remote}" if prior_xff else request.remote
-    return out
+def _pkce_s256(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
 
 
-def _build_upstream_url(base: str, request: web.Request) -> str:
-    raw_pq = request.raw_path
-    if not raw_pq.startswith("/"):
-        raw_pq = "/" + raw_pq
-    return f"{base}{raw_pq}"
+def _loopback_redirect(raw: str) -> str | None:
+    """Accept only an http loopback IP redirect, the same rule Hermes uses."""
+    if not raw or not raw.isascii() or "\\" in raw or "#" in raw:
+        return None
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw):
+        return None
+    try:
+        parsed = urlparse(raw)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.scheme != "http" or parsed.username or parsed.password:
+        return None
+    if host not in {"127.0.0.1", "::1"}:
+        return None
+    netloc = ("[::1]" if host == "::1" else host) + (f":{port}" if port is not None else "")
+    if parsed.netloc != netloc:
+        return None
+    return urlunparse(parsed._replace(path=parsed.path or "/"))
+
+
+LOGIN_PAGE = """<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jaeger</title>
+<style>
+body{font:16px system-ui;margin:1.5rem;max-width:18rem}
+label,input,button{display:block;width:100%;box-sizing:border-box}
+input{margin:.3rem 0 1rem;padding:.5rem}
+button{padding:.6rem}
+</style>
+<body>
+<h1>Jaeger</h1><p id="status" role="status"></p>
+<label>Username <input id="u" type="text" autocomplete="username"></label>
+<label>Password <input id="p" type="password" autocomplete="current-password"></label>
+<button type="button" id="b">Sign in</button>
+<script>
+document.getElementById("b").onclick=async function(){
+var u=document.getElementById("u"),p=document.getElementById("p");
+var body=JSON.stringify({provider:"basic",username:u.value,password:p.value});
+p.value="";
+try{
+var r=await fetch("/auth/password-login",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:body});
+u.value="";
+if(!r.ok){document.getElementById("status").textContent="Sign-in failed.";return;}
+document.body.textContent="Signed in to Jaeger";
+}catch(e){u.value="";}
+};
+</script>
+</body>
+</html>
+"""
+
+def revision(config_path):
+    path = Path(config_path)
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_ino, st.st_mtime_ns, st.st_size
+
+
+def _opaque_device_id(user_id):
+    return hashlib.sha256(f"jaeger-device:{user_id}".encode()).hexdigest()
+
+
+def register_local_chat(app, tokens, config_path, *, models_provider=None, skills_provider=None):
+    from .phone_transport import PhoneListener, CHAT_WS, PHONE_SESSIONS
+
+    if CHAT_WS not in app or PHONE_SESSIONS not in app:
+        return
+
+    class LocalChatListener(PhoneListener):
+        specialist_access = True
+
+        async def model_inventory(self):
+            return await asyncio.to_thread(models_provider) if models_provider else {}
+
+        async def skill_inventory(self, request):
+            from .phone_catalog import skills
+            await self.authenticated(self.bearer(request))
+            self.request_profile(request)
+            rows = await asyncio.to_thread(skills_provider) if skills_provider else []
+            return web.json_response(skills(rows), headers={"Cache-Control": "no-store"})
+
+        def __init__(self):
+            super().__init__(
+                store=None,
+                handler=app[CHAT_WS],
+                session_list=app[PHONE_SESSIONS],
+            )
+            self._tokens = tokens
+            self._config_path = config_path
+
+        def bearer(self, request):
+            auth = request.headers.get("Authorization") or ""
+            scheme, sep, rest = auth.partition(" ")
+            if sep and scheme.lower() == "bearer":
+                token = rest.strip()
+                if token:
+                    return token
+            cookie = request.cookies.get("jaeger_hermes_session")
+            if cookie:
+                return cookie
+            return ""
+
+        async def authenticated(self, token):
+            if not token:
+                raise web.HTTPUnauthorized()
+            info = self._tokens.get(token)
+            if not info or "refresh_for" in info:
+                raise web.HTTPUnauthorized()
+            expires_at = info.get("expires_at")
+            user_id = info.get("user_id")
+            if expires_at is None or not user_id:
+                raise web.HTTPUnauthorized()
+            if float(expires_at) < time.time():
+                raise web.HTTPUnauthorized()
+            if info.get("revision") != revision(self._config_path):
+                raise web.HTTPUnauthorized()
+            return _opaque_device_id(user_id)
+
+        async def profile_listing(self, device_id, *, include_sessions=True):
+            listing = await super().profile_listing(
+                device_id, include_sessions=include_sessions
+            )
+            if isinstance(listing, dict):
+                listing["profiles"][0]["display_name"] = "Jaeger"
+            return await self.session_list.directory.enrich(
+                listing, device_id, self.session_list, include_sessions)
+
+    listener = LocalChatListener()
+    router = app.router
+    router.add_get("/api/profiles", listener.profiles)
+    router.add_get("/api/profiles/active", listener.active_profile)
+    router.add_get("/api/sessions", listener.list_sessions)
+    router.add_get("/api/profiles/projects/tree", listener.projects)
+    router.add_get("/api/chat/workspaces", listener.workspaces)
+    router.add_get("/api/skills", listener.skill_inventory)
+    router.add_get("/api/cron/jobs", listener.empty_catalog)
+    router.add_get("/api/dashboard/plugins/hub", listener.plugins)
+    router.add_get("/api/plugins/kanban/boards", listener.boards)
+    router.add_get("/api/ws", listener.upgrade)
+    router.add_post("/api/auth/ws-ticket", listener.ticket)
+    router.add_get("/api/sessions/{session_id}/messages", listener.messages)
+    router.add_get("/api/sessions/{session_id}/mutation-snapshot", listener.snapshot)
+    return listener
 
 
 async def _handle_standalone_fallback(
@@ -137,13 +236,18 @@ async def _handle_standalone_fallback(
     *,
     store: Any,
     hermes_config_path: Path | None,
+    native_pending: dict, native_codes: dict, install_id: str,
     fallback_tokens: dict[str, dict[str, Any]],
 ) -> web.StreamResponse:
-    """Graceful Jaeger-native fallback when the local Hermes protocol process is stopped."""
+    """Local credential verification and discovery; canonical chat routes take priority."""
     path = request.path
     method = request.method.upper()
+    if path == "/login" and method == "GET":
+        return web.Response(text=LOGIN_PAGE, content_type="text/html", headers={
+            "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+    rev = revision(hermes_config_path)
     basic = await asyncio.to_thread(_load_basic_auth_config, hermes_config_path)
-    has_basic = bool(basic.get("username") and basic.get("password_hash"))
+    has_basic = bool(rev and rev == revision(hermes_config_path) and basic.get("username") and basic.get("password_hash"))
 
     def _auth_user() -> dict[str, Any] | None:
         auth = request.headers.get("Authorization", "")
@@ -151,20 +255,117 @@ async def _handle_standalone_fallback(
         if not token:
             return None
         info = fallback_tokens.get(token)
-        if not info or info["expires_at"] < time.time():
+        if not info or "refresh_for" in info or info["revision"] != rev:
+            return None
+        if info["expires_at"] < time.time():
             fallback_tokens.pop(token, None)
             return None
         return info
 
+    if path == "/auth/native/authorize" and method == "GET":
+        if not has_basic:
+            return web.json_response({"detail": "Password login is not configured"}, status=404)
+        challenge = request.query.get("code_challenge") or ""
+        method_name = (request.query.get("code_challenge_method") or "").upper()
+        redirect = _loopback_redirect(request.query.get("redirect_uri") or "")
+        client_state = request.query.get("state") or ""
+        if method_name != "S256" or not challenge or not challenge.isascii() or redirect is None:
+            return web.json_response({"detail": "code_challenge_method must be S256 and redirect_uri must be loopback"}, status=400)
+        broker = secrets.token_urlsafe(24)
+        native_pending[broker] = {
+            "challenge": challenge,
+            "redirect": redirect,
+            "state": client_state,
+            "expires": time.time() + 600,
+        }
+        page = (
+            "<!doctype html><meta charset=utf-8><title>Jaeger</title>"
+            "<form method=post action=/auth/native/finish>"
+            f"<input type=hidden name=broker value=\"{html.escape(broker)}\">"
+            "<label>Username <input name=username autocomplete=username></label>"
+            "<label>Password <input name=password type=password autocomplete=current-password></label>"
+            "<button type=submit>Sign in</button></form>"
+        )
+        return web.Response(text=page, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+    if path == "/auth/native/finish" and method == "POST":
+        form = await request.post()
+        broker = str(form.get("broker") or "")
+        pending = native_pending.get(broker)
+        username = str(form.get("username") or "").strip()
+        password = str(form.get("password") or "")
+        if not pending or pending["expires"] < time.time():
+            native_pending.pop(broker, None)
+            return web.json_response({"detail": "Sign-in expired"}, status=400)
+        if not has_basic or not hmac.compare_digest(username.encode(), basic["username"].encode()) or not verify_scrypt_password(password, basic["password_hash"]):
+            return web.json_response({"detail": "Invalid credentials"}, status=401)
+        native_pending.pop(broker, None)
+        code = secrets.token_urlsafe(32)
+        access = secrets.token_urlsafe(32)
+        refresh = secrets.token_urlsafe(32)
+        expires = time.time() + 86400 * 7
+        native_codes[code] = {"challenge": pending["challenge"], "expires": time.time() + 120, "access": access, "refresh": refresh, "expires_at": expires, "user_id": f"basic:{username}"}
+        fallback_tokens[access] = {"user_id": f"basic:{username}", "display_name": username, "email": "", "org_id": "", "provider": "basic", "expires_at": expires, "revision": rev}
+        fallback_tokens[refresh] = {"user_id": f"basic:{username}", "display_name": username, "email": "", "org_id": "", "provider": "basic", "expires_at": expires, "refresh_for": access, "revision": rev}
+        target = pending["redirect"] + ("&" if "?" in pending["redirect"] else "?") + urlencode({"code": code, "state": pending["state"]})
+        raise web.HTTPFound(target)
+
+    if path == "/auth/native/token" and method == "POST":
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"detail": "Invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        issued = native_codes.pop(str(body.get("code") or ""), None)
+        verifier = str(body.get("code_verifier") or "")
+        if not issued or issued["expires"] < time.time() or not verifier or not verifier.isascii() or not hmac.compare_digest(_pkce_s256(verifier), issued["challenge"]):
+            return web.json_response({"detail": "Invalid or expired authorization code."}, status=400)
+        return web.json_response({
+            "access_token": issued["access"],
+            "refresh_token": issued["refresh"],
+            "token_type": "Bearer",
+            "expires_at": issued["expires_at"],
+            "provider": "basic",
+            "user_id": issued["user_id"],
+        })
+
+    if path == "/auth/native/refresh" and method == "POST":
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"detail": "Invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
+        current = fallback_tokens.get(str(body.get("refresh_token") or ""))
+        if not current or current.get("revision") != rev or "refresh_for" not in current or current["expires_at"] < time.time():
+            return web.json_response({"error": "session_expired", "detail": "Refresh token expired or invalid; start a new sign-in."}, status=401)
+        username = str(current["display_name"])
+        access = secrets.token_urlsafe(32)
+        refresh = secrets.token_urlsafe(32)
+        expires = time.time() + 86400 * 7
+        fallback_tokens.pop(str(body.get("refresh_token")), None)
+        fallback_tokens[access] = {"user_id": current["user_id"], "display_name": username, "email": "", "org_id": "", "provider": "basic", "expires_at": expires, "revision": rev}
+        fallback_tokens[refresh] = {"user_id": current["user_id"], "display_name": username, "email": "", "org_id": "", "provider": "basic", "expires_at": expires, "refresh_for": access, "revision": rev}
+        return web.json_response({
+            "access_token": access,
+            "refresh_token": refresh,
+            "token_type": "Bearer",
+            "expires_at": expires,
+            "provider": "basic",
+            "user_id": current["user_id"],
+        })
+
     if path == "/api/status" and method == "GET":
         return web.json_response({
             "version": "0.0.9",
+            "ok": True, "install_id": install_id,
             "release_date": "2026.12.19",
             "gateway_running": True,
             "gateway_state": "running",
             "auth_required": True,
             "auth_providers": ["basic"] if has_basic else [],
-            "auth_flows": ["cookie"] if has_basic else [],
+            "auth_flows": ["cookie", "native_pkce"] if has_basic else [],
             "bound_host": "127.0.0.1",
             "auth_provider_issuers": {"basic": None} if has_basic else {},
             "components": {
@@ -174,7 +375,7 @@ async def _handle_standalone_fallback(
                 "platforms": {"status": "ok", "configured": 1, "connected": 1},
             },
             "overall": "ok",
-            "backend": "jaeger-standalone-fallback",
+            "backend": "jaeger",
         })
 
     if path == "/api/health" and method == "GET":
@@ -183,7 +384,7 @@ async def _handle_standalone_fallback(
             "version": "0.0.9",
             "displayVersion": "Jaeger AI 0.0.9",
             "auth_required": True,
-            "backend": "jaeger-standalone-fallback",
+            "backend": "jaeger",
         })
 
     if path == "/api/auth/providers" and method == "GET":
@@ -195,9 +396,11 @@ async def _handle_standalone_fallback(
             body = await request.json()
         except ValueError:
             return web.json_response({"detail": "Invalid JSON"}, status=400)
+        if not isinstance(body, dict):
+            raise web.HTTPBadRequest()
         username = str(body.get("username") or "").strip()
         password = str(body.get("password") or "")
-        if not has_basic or not hmac.compare_digest(username, basic["username"]) or not verify_scrypt_password(password, basic["password_hash"]):
+        if not has_basic or not hmac.compare_digest(username.encode(), basic["username"].encode()) or not verify_scrypt_password(password, basic["password_hash"]):
             return web.json_response({"detail": "Invalid credentials"}, status=401)
         tok = secrets.token_urlsafe(32)
         exp = time.time() + 86400 * 7
@@ -208,6 +411,7 @@ async def _handle_standalone_fallback(
             "org_id": "",
             "provider": "basic",
             "expires_at": exp,
+            "revision": rev,
         }
         resp = web.json_response({
             "ok": True,
@@ -216,14 +420,14 @@ async def _handle_standalone_fallback(
             "token_type": "Bearer",
             "expires_at": exp,
         })
-        resp.set_cookie("jaeger_hermes_session", tok, httponly=True, samesite="Lax", path="/")
+        resp.set_cookie("jaeger_hermes_session", tok, secure=True, httponly=True, samesite="Lax", path="/")
         return resp
 
     if path == "/api/auth/me" and method == "GET":
         user = _auth_user()
         if user is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
-        return web.json_response(user or {
+        return web.json_response({k: v for k, v in user.items() if k != "revision"} or {
             "user_id": "local",
             "email": "",
             "display_name": basic.get("username") or "Jaeger",
@@ -266,149 +470,51 @@ async def _handle_standalone_fallback(
     )
 
 
-async def _proxy_ws_request(
-    request: web.Request,
-    *,
-    base: str,
-    sess: aiohttp.ClientSession,
-) -> web.StreamResponse:
-    target = _build_upstream_url(base, request)
-    ws_target = target.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-    raw_protos = request.headers.get("Sec-WebSocket-Protocol", "")
-    protocols = [p.strip() for p in raw_protos.split(",") if p.strip()]
-    headers = _forward_request_headers(request, include_ws=False)
-
-    try:
-        upstream = await sess.ws_connect(
-            ws_target,
-            headers=headers,
-            protocols=protocols,
-            autoping=True,
-            heartbeat=25.0,
-            max_msg_size=0,
-        )
-    except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
-        _log.warning("Hermes iPhone WS bridge failed to connect to %s: %s", ws_target, exc)
-        return web.json_response({"error": "upstream_ws_unavailable", "detail": str(exc)}, status=502)
-
-    client_protos = [upstream.protocol] if upstream.protocol else protocols
-    client_ws = web.WebSocketResponse(protocols=client_protos, autoping=True, heartbeat=25.0, max_msg_size=0)
-    await client_ws.prepare(request)
-
-    async def _c2u() -> None:
-        async for msg in client_ws:
-            if msg.type == WSMsgType.TEXT:
-                await upstream.send_str(msg.data)
-            elif msg.type == WSMsgType.BINARY:
-                await upstream.send_bytes(msg.data)
-            elif msg.type == WSMsgType.CLOSE:
-                await upstream.close(code=msg.data or 1000, message=(msg.extra or "").encode("utf-8"))
-                break
-            elif msg.type == WSMsgType.ERROR:
-                break
-
-    async def _u2c() -> None:
-        async for msg in upstream:
-            if msg.type == WSMsgType.TEXT:
-                await client_ws.send_str(msg.data)
-            elif msg.type == WSMsgType.BINARY:
-                await client_ws.send_bytes(msg.data)
-            elif msg.type == WSMsgType.CLOSE:
-                await client_ws.close(code=msg.data or 1000, message=(msg.extra or "").encode("utf-8"))
-                break
-            elif msg.type == WSMsgType.ERROR:
-                break
-
-    try:
-        tasks = [asyncio.create_task(_c2u()), asyncio.create_task(_u2c())]
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for t in pending:
-            t.cancel()
-        await asyncio.gather(*pending, *done, return_exceptions=True)
-    finally:
-        if not upstream.closed:
-            await upstream.close()
-        if not client_ws.closed:
-            await client_ws.close()
-    return client_ws
-
-
 def register_hermes_iphone_bridge_routes(
     app: web.Application,
     *,
     store: Any = None,
+    models_provider=None,
+    skills_provider=None,
+    install_id: str | None = None,
     upstream_url: str | None = None,
     hermes_config_path: Path | None = None,
 ) -> None:
     """Register Hermes iPhone/client HTTP + WebSocket bridge routes on *app*."""
 
-    session_holder: dict[str, aiohttp.ClientSession | None] = {"session": None}
-    fallback_tokens: dict[str, dict[str, Any]] = {}
+    # Kept for callers using the old signature. Even explicit URLs cannot redirect chat.
+    del upstream_url
+    from .phone_login import select_config
+    config = select_config(store, hermes_config_path)
+    tokens: dict[str, dict[str, Any]] = {}
+    pending: dict[str, dict[str, Any]] = {}
+    codes: dict[str, dict[str, Any]] = {}
+    listener = register_local_chat(app, tokens, config, models_provider=models_provider, skills_provider=skills_provider)
+    install_id = install_id or secrets.token_hex(16)
+    if listener is not None:
+        listener.install_id = install_id
 
-    async def _ensure_session() -> aiohttp.ClientSession:
-        sess = session_holder["session"]
-        if sess is None or sess.closed:
-            timeout = aiohttp.ClientTimeout(total=None, connect=5.0, sock_connect=5.0, sock_read=None)
-            sess = aiohttp.ClientSession(timeout=timeout, auto_decompress=False)
-            session_holder["session"] = sess
-        return sess
+    attempts: list[float] = []
 
-    async def _close_session(_app: web.Application) -> None:
-        sess = session_holder["session"]
-        if sess is not None and not sess.closed:
-            await sess.close()
-            session_holder["session"] = None
+    async def local_http(request: web.Request) -> web.StreamResponse:
+        now = time.time()
+        if request.method == "POST" and request.path in ("/auth/native/finish", "/auth/password-login"):
+            attempts[:] = [ts for ts in attempts if ts > now - 60]
+            if len(attempts) >= 20:
+                raise web.HTTPTooManyRequests(headers={"Retry-After": "60"})
+            attempts.append(now)
+        for table, key in ((pending, "expires"), (codes, "expires"), (tokens, "expires_at")):
+            for token in list(table):
+                if table[token][key] <= now:
+                    table.pop(token, None)
+        if request.path == "/auth/native/authorize" and len(pending) >= 256:
+            raise web.HTTPTooManyRequests()
+        return await _handle_standalone_fallback(
+            request, store=store, hermes_config_path=config, fallback_tokens=tokens,
+            native_pending=pending, native_codes=codes, install_id=install_id,
+        )
 
-    app.on_cleanup.append(_close_session)
-
-    async def _proxy_http(request: web.Request) -> web.StreamResponse:
-        base = _upstream_base(upstream_url)
-        if not base:
-            return await _handle_standalone_fallback(
-                request, store=store, hermes_config_path=hermes_config_path, fallback_tokens=fallback_tokens
-            )
-
-        sess = await _ensure_session()
-        if (request.headers.get("Upgrade") or "").strip().lower() == "websocket":
-            return await _proxy_ws_request(request, base=base, sess=sess)
-
-        target = _build_upstream_url(base, request)
-        headers = _forward_request_headers(request, include_ws=False)
-        body = await request.read() if request.can_read_body else None
-
-        try:
-            async with sess.request(
-                request.method,
-                target,
-                headers=headers,
-                data=body,
-                allow_redirects=False,
-            ) as upstream_resp:
-                ctype = (upstream_resp.headers.get("Content-Type") or "").lower()
-                if "text/event-stream" in ctype:
-                    stream = web.StreamResponse(status=upstream_resp.status)
-                    for k, v in upstream_resp.headers.items():
-                        if k.lower() not in _HOP_BY_HOP_HEADERS:
-                            stream.headers.add(k, v)
-                    await stream.prepare(request)
-                    async for chunk in upstream_resp.content.iter_any():
-                        await stream.write(chunk)
-                    await stream.write_eof()
-                    return stream
-
-                payload = await upstream_resp.read()
-                resp = web.Response(status=upstream_resp.status, body=payload)
-                for k, v in upstream_resp.headers.items():
-                    if k.lower() not in _HOP_BY_HOP_HEADERS:
-                        resp.headers.add(k, v)
-                return resp
-        except (aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, asyncio.TimeoutError, OSError) as exc:
-            _log.warning("Hermes iPhone bridge upstream %s unreachable (%s); using standalone fallback", base, exc)
-            return await _handle_standalone_fallback(
-                request, store=store, hermes_config_path=hermes_config_path, fallback_tokens=fallback_tokens
-            )
-
-    app.router.add_route("*", "/login", _proxy_http)
-    app.router.add_route("*", "/auth/{tail:.*}", _proxy_http)
-    app.router.add_route("*", "/webapp/{tail:.*}", _proxy_http)
-    app.router.add_route("*", "/api/{tail:.*}", _proxy_http)
+    app.router.add_route("*", "/login", local_http)
+    app.router.add_route("*", "/auth/{tail:.*}", local_http)
+    app.router.add_route("*", "/webapp/{tail:.*}", local_http)
+    app.router.add_route("*", "/api/{tail:.*}", local_http)

@@ -65,10 +65,13 @@ from .routes_helpers import (
     is_owner_actor,
     owner_local_only,
 )
-from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
+from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
+from .phone_binding import prepare
+from .phone_directory import PhoneDirectory
+from .phone_profiles import home_id, session_profile
 from .phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
-                             phone_params, phone_probe, phone_result)
+                             phone_probe, phone_result)
 from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 
 logger = logging.getLogger(__name__)
@@ -138,6 +141,11 @@ class CanonicalRpcAuthority:
     def _require_owner(self, caller: CallerContext, action: str) -> None:
         if not caller.is_owner:
             raise ContractValidationError(4003, f"{action} requires owner access.")
+
+    def _phone_specialist(self, caller, agent_id):
+        return (caller.is_owner and caller.actor.startswith("owner:phone:")
+                and "phone:specialist" in caller.scopes
+                and agent_id in PhoneDirectory(self._store, self, None).rows())
 
     def _check_session_visible(self, caller: CallerContext, session_id: str) -> bool:
         if not caller.approvals.sessions.permits(session_id):
@@ -330,9 +338,13 @@ class CanonicalRpcAuthority:
         if req_sid and not self._check_session_visible(caller, req_sid):
             raise ContractValidationError(4004, "Session not_found", field_path="session_id")
         if params.agent_id is not None:
-            if not caller.is_owner_local:
+            if self._phone_specialist(caller, params.agent_id):
+                existing = self._store.get_session(req_sid) if req_sid else None
+                if existing and session_profile(existing) != params.agent_id:
+                    raise ContractValidationError(4004, "Session not found")
+            elif not caller.is_owner_local:
                 raise ContractValidationError(4003, "Agent selection requires local owner access.", field_path="agent_id")
-            if req_sid or not self._agent_available or not self._agent_available(params.agent_id):
+            elif req_sid or not self._agent_available or not self._agent_available(params.agent_id):
                 raise ContractValidationError(4004, "Select an available agent for a fresh chat.", field_path="agent_id")
         row = self._store.get_session(req_sid) if req_sid else None
         if row is None:
@@ -476,7 +488,9 @@ class CanonicalRpcAuthority:
         metadata = session.get("metadata") or {}
         saved_model = metadata.get("model") or None
         agent_id = metadata.get("bot_id") if metadata.get("kind") == "agent_chat" else None
-        if agent_id and (not caller.is_owner_local or not self._agent_available or not self._agent_available(agent_id)):
+        if agent_id and not self._phone_specialist(caller, agent_id) and (
+            not caller.is_owner_local or not self._agent_available or not self._agent_available(agent_id)
+        ):
             return self._refuse_submit(params, "agent_unavailable")
         try:
             if session.get("workspace"):
@@ -725,12 +739,19 @@ def register_canonical_ws_routes(
         info = runtime_info() if callable(runtime_info) else {}
         return str(info.get("model") or info.get("default_model") or "")
 
+    directory = PhoneDirectory(store, authority, lambda: model_options(phone_model()))
+
     def phone_message_count(caller, session_id):
         page = authority.dispatch("session.history", {"session_id": session_id, "limit": 1},
                                   lambda _s, _c: None, caller=caller)
         return page["total"]
 
-    async def phone_rpc(listener, device_id, method, params, caller, subscriptions, pending):
+    specialist_methods = frozenset({"session.title", "session.archive", "config.set"})
+
+    async def phone_rpc(listener, device_id, method, params, caller, subscriptions, pending, profile):
+        if method == "session.list":
+            listing = directory.listing(caller, profile, params)
+            return phone_result(method, listing, hermes_wire=subscriptions.hermes_wire)
         if method in ("client.capabilities", "client.hello"):
             subscriptions.hermes_wire = method == "client.capabilities"
         if method == "session.close":
@@ -742,14 +763,30 @@ def register_canonical_ws_routes(
                 snapshot = authority.dispatch("session.resume", dict(session_id=params.get("session_id"),
                                               include_messages=False, subscribe=False), lambda *_: None, caller=caller)
                 model = snapshot["handle"].get("model") or model
+            if method == "config.get" and params.get("key") == "provider" and "phone:specialist" in caller.scopes:
+                from .phone_catalog import picker, provider_config
+                return provider_config(picker(await listener.model_inventory(), model))
             return chat_read(method, params, model)
         result = phone_probe(method)
         if result is not None:
             return result
+        if method in ("session.title", "session.archive"):
+            from .phone_mutations import mutate
+            return mutate(directory, caller, method, params, profile)
+        if method == "config.set":
+            from .phone_switch import switch_local
+            return switch_local(directory, caller, profile, params, await listener.model_inventory())
         if method == "model.options":
-            return model_options(phone_model())
+            if "phone:specialist" not in caller.scopes:
+                return model_options(phone_model())
+            from .phone_catalog import picker
+            selected = phone_model()
+            if params.get("session_id"):
+                row = directory.require_session(caller, params["session_id"], profile)
+                selected = (row.get("metadata") or {}).get("model") or selected
+            return picker(await listener.model_inventory(), selected)
         if method == "session.active_list":
-            listing = authority.dispatch("session.list", {"limit": 100}, lambda _s, _c: None, caller=caller)
+            listing = directory.listing(caller, profile, {"limit": 100})
             return active_sessions(listing["sessions"], params.get("current_session_id"),
                                    subscriptions.attached(), phone_model())
         if method == "profiles.list":
@@ -757,20 +794,26 @@ def register_canonical_ws_routes(
             return await listener.profile_listing(device_id, include_sessions=include)
         result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
         if method == "runtime.describe":
-            return {**result, "methods": sorted(PHONE_METHODS)}
+            allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS
+            return {**result, "methods": sorted(allowed)}
         if method == "session.resume" and params.get("include_messages") is False:
             # A deferred resume still needs the visible count for its transcript.
             handle = result["handle"]
             handle["message_count"] = phone_message_count(caller, handle["session_id"])
             result["messages_omitted"] = True
         model = phone_model() if method in ("session.create", "session.resume") else ""
-        return phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire)
+        response = phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire)
+        if method in ("session.create", "session.resume"):
+            response["info"]["profile"] = profile
+        return response
 
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
         phone = request.get(PHONE)
         ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
         await ws.prepare(request)
         caller = _caller_from_request(request)
+        if phone and getattr(phone[0], "specialist_access", False):
+            caller = CallerContext(caller.actor, caller.scopes | {"phone:specialist"}, caller.is_owner, False)
         subscriber = PhoneSubscriptions if phone else SocketSubscriptions
         subscriptions = subscriber(ws, hub, caller=caller, authority_epoch=authority.authority_epoch)
 
@@ -817,15 +860,40 @@ def register_canonical_ws_routes(
                     params = frame.get("params") if frame.get("params") is not None else {}
                     pending_subs: list[tuple[str, int]] = []
                     if phone:
-                        if method not in PHONE_METHODS:
+                        extended = method in specialist_methods and "phone:specialist" in caller.scopes
+                        if method not in PHONE_METHODS and not extended:
                             raise ContractValidationError(4003, "Not available on the paired phone.")
                         try:
                             device_id = await phone[0].authenticated(phone[1])
                         except web.HTTPUnauthorized:
                             await ws.close(code=1008)
                             break
-                        params = phone_params(method, params, device_id=device_id)
-                        result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs)
+                        bound = request.query.get("profile")
+                        if "phone:specialist" not in caller.scopes:
+                            if bound not in (None, "", "default"):
+                                raise ContractValidationError(4004, "Profile unavailable")
+                            bound = "default"
+                        if bound and isinstance(params, dict):
+                            if params.get("profile") not in (None, "", bound):
+                                raise ContractValidationError(4004, "Profile mismatch")
+                            params = {**params, "profile": bound}
+                        initial_model = None
+                        if (method == "session.create" and isinstance(params, dict)
+                                and params.get("model") is not None and caller.is_owner
+                                and "phone:specialist" in caller.scopes):
+                            from .phone_catalog import parse_choice
+                            try:
+                                initial_model = parse_choice(await phone[0].model_inventory(), {
+                                    "value": params["model"], "provider": params.get("provider")})
+                            except ValueError as exc:
+                                raise ContractValidationError(4003, "Choose an available local model and provider.") from exc
+                            params = {k: v for k, v in params.items() if k not in ("model", "provider")}
+                        profile, params = prepare(directory, caller, method, params, device_id)
+                        if initial_model:
+                            params["model"] = initial_model
+                        if profile != "default" and "phone:specialist" not in caller.scopes:
+                            raise ContractValidationError(4003, "Profile unavailable on this pairing")
+                        result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
                     else:
                         result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
                     await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
@@ -867,18 +935,26 @@ def register_canonical_ws_routes(
     def phone_sessions(device_id: str, method: str, params: dict):
         caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
         if method == "phone.home":
+            profile = directory.select(params)
+            hid = home_id(profile)
             info = model_options(phone_model())
             home = dict(model=info["model"], provider=info["provider"], chat=None)
-            if authority._check_session_visible(caller, MAIN_CHAT_SESSION_ID):
-                row = store.main_chat_session()
+            row = store.get_session(hid)
+            if row and authority._check_session_visible(caller, hid) and session_profile(row) == profile:
+                directory.require_session(caller, hid, profile)
                 handle = authority._session_handle(row, caller=caller)
                 if not handle["archived"]:
-                    home["chat"] = dict(handle, message_count=phone_message_count(caller, MAIN_CHAT_SESSION_ID))
+                    home["chat"] = dict(handle, message_count=phone_message_count(caller, hid))
             return home
         if method not in ("session.list", "session.history", "session.resume"):
             raise ContractValidationError(4003, "Only chat history is available.")
-        return authority.dispatch(method, params, lambda _sid, _cursor: None, caller=caller)
+        profile, params = prepare(directory, caller, method, params, device_id)
+        if method == "session.list":
+            return directory.listing(caller, profile, params)
+        result = authority.dispatch(method, params, lambda _sid, _cursor: None, caller=caller)
+        return {**result, "profile": profile}
 
+    phone_sessions.directory = directory
     app[PHONE_SESSIONS] = phone_sessions
     app[CHAT_WS] = canonical_ws
     app.router.add_get(CANONICAL_WS_PATH, canonical_ws)

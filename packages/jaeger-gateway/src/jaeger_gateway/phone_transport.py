@@ -185,9 +185,21 @@ class PhoneListener:
         return web.json_response(dict(plugins=[], orphan_dashboard_plugins=[], providers=dict(
             memory_provider="", memory_options=[], context_engine="", context_options=[])))
 
+    def request_profile(self, request):
+        key = request.query.get("profile") or "default"
+        if key != "default" and not getattr(self, "specialist_access", False):
+            raise web.HTTPNotFound()
+        if key != "default":
+            try:
+                self.session_list.directory.select({"profile": key})
+            except ContractValidationError as exc:
+                raise web.HTTPNotFound() from exc
+        return key
+
     async def active_profile(self, request):
         await self.authenticated(self.bearer(request))
-        return web.json_response({"active": "default", "current": "default"})
+        key = self.request_profile(request)
+        return web.json_response({"active": key, "current": key})
 
     async def list_sessions(self, request):
         did = await self.authenticated(self.bearer(request))
@@ -198,10 +210,15 @@ class PhoneListener:
             offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
         except ValueError:
             raise web.HTTPBadRequest() from None
-        listing = await asyncio.to_thread(self.session_list, did, "session.list", dict(limit=limit, offset=offset))
+        try:
+            profile = self.request_profile(request)
+            listing = await asyncio.to_thread(self.session_list, did, "session.list", dict(
+                limit=limit, offset=offset, profile=profile, search=request.query.get("search", "")))
+        except ContractValidationError as exc:
+            raise web.HTTPNotFound() from exc
         rows = [dict(id=s["session_id"], session_id=s["session_id"], title=s["title"],
                      created_at=s["created_at"], started_at=s["created_at"], last_active=s["updated_at"],
-                     profile="default", source="jaeger", is_default_profile=True, preview="",
+                     profile=profile, source="jaeger", is_default_profile=profile == "default", preview="",
                      is_active=s["execution_state"] != "idle", archived=s["archived"], pinned=s["pinned"],
                      message_count=s.get("message_count") or 0) for s in listing["sessions"]]
         more = listing["next_offset"] is not None
@@ -215,7 +232,7 @@ class PhoneListener:
         sid = request.match_info["session_id"]
         try:
             result = await asyncio.to_thread(self.session_list, did, "session.resume",
-                                             dict(session_id=sid, subscribe=False, include_messages=False))
+                                             dict(session_id=sid, profile=self.request_profile(request), subscribe=False, include_messages=False))
             row = result["handle"]
         except ContractValidationError as exc:
             if exc.code != 4004:
@@ -238,14 +255,14 @@ class PhoneListener:
             if order not in ("latest", "oldest"):
                 raise web.HTTPBadRequest()
             page = await asyncio.to_thread(self.session_list, did, "session.history",
-                                           dict(session_id=sid, limit=limit, offset=offset, order=order))
+                                           dict(session_id=sid, profile=self.request_profile(request), limit=limit, offset=offset, order=order))
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
         except ValueError:
             raise web.HTTPBadRequest() from None
         rows = [dict(row, session_id=sid, observed=0, active=1, compacted=0)
                 for row in transcript(page["messages"])]
-        return web.json_response(dict(session_id=sid, profile="default", messages=rows,
+        return web.json_response(dict(session_id=sid, profile=page.get("profile", "default"), messages=rows,
                                       pagination=dict(limit=limit, order=order, offset=offset, returned=len(rows),
                                                       has_more=page["has_older"], total=page["total"])),
                                  headers={"Cache-Control": "no-store"})

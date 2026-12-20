@@ -1,0 +1,194 @@
+import re
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+
+def _ok(s):
+    return isinstance(s, str) and _ID.fullmatch(s) is not None and ".." not in s and "//" not in s
+
+def _parts(mid):
+    if not isinstance(mid, str) or mid.count(":") != 1:
+        return None
+    a, b = mid.split(":")
+    return (a, b) if _ok(a) and _ok(b) else None
+
+def _label(v):
+    if not isinstance(v, str) or not v or len(v) > 80:
+        return None
+    if any(c in v for c in "/\\:\n\r\t") or ".." in v or "://" in v:
+        return None
+    if not v.isascii() or any(ord(c) < 32 for c in v):
+        return None
+    return v
+
+def skills(rows):
+    seen, names = set(), []
+    for row in rows or ():
+        if not isinstance(row, dict) or row.get("security_verdict") != "safe":
+            continue
+        n = row.get("name")
+        if not _ok(n) or n in seen:
+            continue
+        seen.add(n)
+        names.append(n)
+    return [{"name": n, "description": "", "category": "Jaeger", "enabled": True} for n in sorted(names)]
+
+def options(data, selected):
+    groups, labels = {}, {}
+    for m in (data or {}).get("models") or ():
+        if not isinstance(m, dict) or m.get("chat_capable") is not True:
+            continue
+        p = _parts(m.get("id"))
+        if not p:
+            continue
+        if m.get("provider") == "ollama_cloud":
+            slug, bare = "ollama_cloud", m["id"]
+        else:
+            slug, bare = p
+        bucket = groups.setdefault(slug, [])
+        if bare not in bucket:
+            bucket.append(bare)
+        if slug not in labels:
+            lab = _label(m.get("provider_label"))
+            if lab:
+                labels[slug] = lab
+    sel = (("ollama_cloud", selected) if selected in groups.get("ollama_cloud", ())
+           else _parts(selected))
+    cur_p, cur_m = ("", "") if not sel else sel
+    if sel:
+        bucket = groups.setdefault(cur_p, [])
+        if cur_m not in bucket:
+            bucket.append(cur_m)
+    providers = []
+    for slug in sorted(groups):
+        mods = sorted(groups[slug])
+        providers.append({"slug": slug, "name": labels.get(slug, slug), "is_current": slug == cur_p, "models": mods, "total_models": len(mods)})
+    return {"model": cur_m, "provider": cur_p, "providers": providers}
+
+def local_choice(data, provider, model):
+    if not _ok(provider) or not _ok(model) or provider not in ("omlx", "gguf"):
+        raise ValueError("invalid")
+    want = "%s:%s" % (provider, model)
+    for m in (data or {}).get("models") or ():
+        if not isinstance(m, dict):
+            continue
+        if m.get("id") == want and m.get("chat_capable") is True and m.get("is_cloud") is False:
+            return want
+    raise ValueError("unmatched")
+
+
+def picker(data, selected):
+    result = dict(options(data, selected))
+    rows = []
+    for row in result.get("providers") or []:
+        item = dict(row)
+        slug = item.get("slug")
+        models = list(item.get("models") or [])
+        selectable = []
+        for name in models:
+            try:
+                local_choice(data, slug, name)
+            except ValueError:
+                continue
+            selectable.append(name)
+        item["selectable_models"] = selectable
+        item["authenticated"] = bool(selectable)
+        item["capabilities"] = {
+            name: {"fast": False, "reasoning": False} for name in models
+        }
+        rows.append(item)
+    result["providers"] = rows
+    return result
+
+def parse_choice(data, params):
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        raise ValueError("params must be a dict")
+    raw = params.get("value")
+    if raw is None:
+        raw = ""
+    if not isinstance(raw, str):
+        raise ValueError("params value must be a string")
+    if not raw.isprintable():
+        raise ValueError("invalid choice")
+    declared = params.get("provider")
+    if declared is not None and not isinstance(declared, str):
+        raise ValueError("params provider must be a string")
+    if declared is not None:
+        declared = declared.strip()
+        if not declared:
+            raise ValueError("empty provider")
+
+    flag_provider = None
+    positionals = []
+    tokens = raw.split()
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token.startswith("-"):
+            if token == "--provider":
+                i += 1
+                if i >= len(tokens) or tokens[i].startswith("-"):
+                    raise ValueError("missing --provider value")
+                slug = tokens[i]
+            elif token.startswith("--provider="):
+                slug = token.split("=", 1)[1]
+                if not slug:
+                    raise ValueError("missing --provider value")
+            else:
+                raise ValueError("unsafe flag: %s" % token)
+            if flag_provider is not None:
+                raise ValueError("conflicting providers")
+            flag_provider = slug
+        else:
+            positionals.append(token)
+        i += 1
+
+    if len(positionals) > 1:
+        raise ValueError("invalid choice")
+    token = positionals[0] if positionals else ""
+    prefix = None
+    model = token
+    if token and ":" in token:
+        prefix, model = token.split(":", 1)
+        if not prefix or not model:
+            raise ValueError("invalid choice")
+
+    sources = [p for p in (declared, flag_provider, prefix) if p]
+    if sources and any(p != sources[0] for p in sources):
+        raise ValueError("conflicting providers")
+    slug = sources[0] if sources else None
+    if not model:
+        raise ValueError("invalid choice")
+
+    if slug is None:
+        seen = []
+        for row in (options(data, None).get("providers") or []):
+            names = row.get("models") or []
+            if model in names:
+                row_slug = row.get("slug")
+                if row_slug not in seen:
+                    seen.append(row_slug)
+        if len(seen) > 1:
+            raise ValueError("nonunique name: %s" % model)
+        if len(seen) == 1:
+            slug = seen[0]
+        else:
+            raise ValueError("invalid choice")
+
+    return local_choice(data, slug, model)
+
+def provider_config(pick):
+    return {
+        "model": pick["model"],
+        "provider": pick["provider"],
+        "providers": [
+            {
+                "id": row["slug"],
+                "label": row["name"],
+                "aliases": [],
+                "authenticated": row["authenticated"],
+            }
+            for row in pick.get("providers") or []
+        ],
+    }
