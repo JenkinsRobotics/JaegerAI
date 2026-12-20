@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var loadError: String? = nil
     @State private var reloadTrigger: UUID = UUID()
     @State private var showSettings: Bool = false
+    @State private var liveSnapshot: LiveActivitySnapshot? = nil
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -60,6 +61,13 @@ struct ContentView: View {
             }
 
             HStack(spacing: 8) {
+                if let snap = liveSnapshot, (snap.activeBots > 0 || snap.queuedTasks > 0) {
+                    Text("\(snap.activeBots) active · \(snap.queuedTasks) queued")
+                        .font(.caption2.monospacedDigit())
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
                 if isLoading {
                     ProgressView()
                         .controlSize(.small)
@@ -96,6 +104,14 @@ struct ContentView: View {
         }
         .onAppear {
             configureAudioSession()
+            refreshLiveActivity()
+        }
+    }
+
+    private func refreshLiveActivity() {
+        guard let url = URL(string: serverURLString) else { return }
+        Task {
+            liveSnapshot = await MobileBridgeClient.shared.fetchLiveActivity(baseURL: url)
         }
     }
 
@@ -116,6 +132,8 @@ private struct ServerSettingsSheet: View {
     var onSave: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draftURL: String = ""
+    @State private var pairStatus: String = ""
+    @State private var pairing: Bool = false
 
     var body: some View {
         NavigationStack {
@@ -125,6 +143,28 @@ private struct ServerSettingsSheet: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                }
+                Section("Mobile Pairing") {
+                    Button(pairing ? "Pairing…" : "Pair This Device with Jaeger") {
+                        guard let url = URL(string: draftURL.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+                        pairing = true
+                        pairStatus = ""
+                        Task {
+                            do {
+                                let dev = try await MobileBridgeClient.shared.pairDevice(baseURL: url, name: UIDevice.current.name)
+                                pairStatus = "Paired as \(dev.deviceId)"
+                            } catch {
+                                pairStatus = "Pairing failed: \(error.localizedDescription)"
+                            }
+                            pairing = false
+                        }
+                    }
+                    .disabled(pairing)
+                    if !pairStatus.isEmpty {
+                        Text(pairStatus).font(.caption).foregroundStyle(.secondary)
+                    } else if !MobileBridgeClient.shared.savedDeviceId.isEmpty {
+                        Text("Paired ID: \(MobileBridgeClient.shared.savedDeviceId)").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Section {
                     Button("Reset to Mac Studio Tailnet Default") {
