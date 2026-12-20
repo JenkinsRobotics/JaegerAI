@@ -89,14 +89,14 @@ export function Welcome({ setup, name, suggestions, onSuggestion, onTour, resetK
           </li>
         ))}
       </ul>
-      <div className="nx-chat-welcome-answers">
+      {!firstVisit && <div className="nx-chat-welcome-answers">
         <button type="button" className="nx-chat-welcome-answer nx-chat-welcome-answer-primary" onClick={() => onSuggestion(WELCOME_GOING_WELL)}>
           {WELCOME_GOING_WELL}
         </button>
         <button type="button" className="nx-chat-welcome-answer nx-chat-welcome-answer-secondary" onClick={() => onSuggestion(WELCOME_COULD_BE_BETTER)}>
           {WELCOME_COULD_BE_BETTER}
         </button>
-      </div>
+      </div>}
       <button type="button" className="nx-chat-welcome-dismiss" onClick={dismiss}>
         {WELCOME_DISMISS}
         <X aria-hidden className="nx-chat-welcome-close" />

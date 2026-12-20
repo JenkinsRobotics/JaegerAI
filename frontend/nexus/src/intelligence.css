@@ -11,7 +11,12 @@
 .ja-intelligence button:disabled { opacity:.55; cursor:default; }
 .ja-intelligence textarea { box-sizing:border-box; width:100%; resize:vertical; }
 
-.ja-intelligence > button { background: #4541cd; color: #fff; font-weight: 600; margin-left: min(32px, 3vw); }
+.nx-chat .nx-chat-welcome .ja-intelligence > button, div.ja-intelligence > button {
+  display:inline-block; padding:12px 18px; border:1px solid #8684ff; border-radius:10px;
+  background:#403bbf; color:white; font:600 15px/1.35 system-ui,sans-serif; cursor:pointer;
+}
+.nx-chat .nx-chat-welcome .ja-intelligence > button { margin-left:min(32px, 3vw); }
+.nx-chat .nx-chat-welcome .ja-intelligence > button:hover { background:#514bde; }
 .ja-intelligence dialog[open] :is(header,strong,button,h3,p,section,input,summary,textarea,code,div) { color: #eef3f9; }
 .ja-intelligence dialog[open] :is(input,textarea)::placeholder { color: #b9c1d3; }
 .ja-intelligence dialog[open] :is(button,a,input,textarea) { border:1px solid #8792ac73; border-radius:9px; padding:9px 12px; background-color:#282e45; max-width:100%; }
