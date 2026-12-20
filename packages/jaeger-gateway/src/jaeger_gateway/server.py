@@ -24,6 +24,8 @@ from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_footer_compat import register_footer_compat_routes
+from .routes_hermes_mobile import register_hermes_mobile_routes
+from .routes_hermes_parity import register_hermes_parity_routes
 from .routes_paperclip_adapters import register_paperclip_adapter_routes
 from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_chat_audio import register_chat_audio_routes
@@ -531,6 +533,17 @@ def create_gateway_app(
         state_dir=store.db_path.parent if getattr(store, "db_path", None) is not None else None,
     )
     register_paperclip_adapter_routes(app)
+    _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
+    register_hermes_mobile_routes(
+        app,
+        state_dir=_parity_state_dir,
+        autonomy_subagents_handler=autonomy_subagents_handler,
+    )
+    register_hermes_parity_routes(
+        app,
+        state_dir=_parity_state_dir,
+        autonomy_subagents_handler=autonomy_subagents_handler,
+    )
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,
         droid_actor=droid_actor, droid_looker=droid_looker, droid_object_identifier=droid_object_identifier,
