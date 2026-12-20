@@ -61,7 +61,8 @@ async def test_local_account_callback_tool_proof_and_429(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
+async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monkeypatch):
+    monkeypatch.setenv("JAEGER_MODEL", "omlx:local-phone-model")
     store = GatewayStore(tmp_path / "gateway.sqlite3")
     hub = SessionEventHub()
     coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {"content":"done","ok":True})
@@ -100,6 +101,32 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                 assert roster["result"]["profiles"] == listing["profiles"]
                 assert listing["profiles"][0]["display_name"] == "JaegerAI"
                 assert listing["profiles"][0]["is_default"] is True
+                main = listing["profiles"][0]["canonical_session"]
+                home = main["resolved_id"]
+                assert home == main["id"] == store.main_chat_session()["session_id"]
+                assert main["message_count"] == 0
+                async def phone_request(method, **kwargs):
+                    await ws.send_json(dict(id=55, jsonrpc="2.0", method=method,
+                                            params=dict(profile="default", **kwargs)))
+                    reply = await ws.receive_json(timeout=4)
+                    assert reply["id"] == 55 and "result" in reply, reply
+                    return reply["result"]
+                assert not (await phone_request("groups.capabilities"))["driver"]
+                assert (await phone_request("groups.list"))["rooms"] == []
+                boards = base + "/api/plugins/kanban/boards"
+                assert (await client.get(boards)).status == 401
+                assert (await (await client.get(boards, headers=headers)).json())["boards"] == []
+                assert not (await phone_request("display.status"))["supported"]
+                assert (await phone_request("projects.tree", preview_limit=5))["projects"] == []
+                assert (await phone_request("projects.list"))["active_id"] is None
+                assert (await phone_request("model.options"))["model"] == "local-phone-model"
+                assert (await phone_request("session.active_list"))["sessions"] == []
+                restored = await phone_request("session.resume", session_id=home, cols=50, source="ios",
+                                               defer_history=True, omit_messages=True)
+                assert restored["info"]["stored_session_id"] == restored["session_id"] == home
+                assert restored["messages_omitted"] and restored["messages"] == []
+                assert (await phone_request("session.active_list"))["sessions"][0]["id"] == home
+                assert (await client.get(base+"/api/sessions/"+home+"/messages",headers=headers)).status == 200
                 assert str(tmp_path) not in str(listing)
                 status = await (await client.get(base+"/api/status")).json()
                 assert roster["result"]["install_id"] == status["install_id"]
@@ -118,6 +145,7 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                 assert sessions["sessions"][0]["id"] == sid
                 profiles = await (await client.get(base+"/api/profiles", headers=headers)).json()
                 assert profiles["profiles"][0]["last_session"]["id"] == sid
+                assert profiles["profiles"][0]["canonical_session"]["id"] == home != sid
                 workspaces = await (await client.get(base+"/api/chat/workspaces", headers=headers)).json()
                 assert workspaces["repos"] == workspaces["projects"] == [] and workspaces["home"] == ""
                 await ws.send_json({"jsonrpc":"2.0","method":"profiles.list","params":{"include_sessions":True},"id":32})
@@ -151,7 +179,10 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                 assert (await client.get(path)).status == 401
                 response = await client.get(path, headers=headers)
                 assert response.status == 200
-                assert (await response.json())["messages"][-1]["text"] == "done"
+                stored = (await response.json())["messages"]
+                assert stored[-1]["text"] == "done"
+                deferred = await phone_request("session.resume", session_id=sid, omit_messages=True, defer_history=True)
+                assert deferred["message_count"] == len(stored) > 0 and not deferred["messages"]
                 assert (await client.get(base + "/api/sessions/missing/messages", headers=headers)).status == 404
                 devices.revoke_device(device["device_id"])
                 assert (await client.post(base+"/api/auth/ws-ticket",headers=headers)).status == 401

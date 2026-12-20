@@ -65,9 +65,9 @@ from .routes_helpers import (
     is_owner_actor,
     owner_local_only,
 )
-from .store import GatewayStore, RequestConflictError
+from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
 from .stream import SessionEventHub
-from .phone_protocol import PhoneSubscriptions, phone_params, phone_probe, phone_result
+from .phone_protocol import PhoneSubscriptions, active_sessions, model_options, phone_params, phone_probe, phone_result
 from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 
 logger = logging.getLogger(__name__)
@@ -720,6 +720,39 @@ def register_canonical_ws_routes(
         tool_workspace=tool_workspace,
     )
 
+    def phone_model():
+        info = runtime_info() if callable(runtime_info) else {}
+        return str(info.get("model") or info.get("default_model") or "")
+
+    def phone_message_count(caller, session_id):
+        page = authority.dispatch("session.history", {"session_id": session_id, "limit": 1},
+                                  lambda _s, _c: None, caller=caller)
+        return page["total"]
+
+    async def phone_rpc(listener, device_id, method, params, caller, subscriptions, pending):
+        result = phone_probe(method)
+        if result is not None:
+            return result
+        if method == "model.options":
+            return model_options(phone_model())
+        if method == "session.active_list":
+            listing = authority.dispatch("session.list", {"limit": 100}, lambda _s, _c: None, caller=caller)
+            return active_sessions(listing["sessions"], params.get("current_session_id"),
+                                   subscriptions.attached(), phone_model())
+        if method == "profiles.list":
+            include = params.get("include_sessions", True) not in (False, "false", "0")
+            return await listener.profile_listing(device_id, include_sessions=include)
+        result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
+        if method == "runtime.describe":
+            return {**result, "methods": sorted(PHONE_METHODS)}
+        if method == "session.resume" and params.get("include_messages") is False:
+            # A deferred resume still needs the visible count for its transcript.
+            handle = result["handle"]
+            handle["message_count"] = phone_message_count(caller, handle["session_id"])
+            result["messages_omitted"] = True
+        model = phone_model() if method in ("session.create", "session.resume") else ""
+        return phone_result(method, result, model=model)
+
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
         phone = request.get(PHONE)
         ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
@@ -769,6 +802,7 @@ def register_canonical_ws_routes(
                     req_id = raw_id if phone and type(raw_id) in (int, float) else str(raw_id or "")
                     method = str(frame.get("method") or "")
                     params = frame.get("params") if frame.get("params") is not None else {}
+                    pending_subs: list[tuple[str, int]] = []
                     if phone:
                         if method not in PHONE_METHODS:
                             raise ContractValidationError(4003, "Not available on the paired phone.")
@@ -778,22 +812,9 @@ def register_canonical_ws_routes(
                             await ws.close(code=1008)
                             break
                         params = phone_params(method, params)
-                    pending_subs: list[tuple[str, int]] = []
-                    result = phone_probe(method) if phone else None
-                    if phone and method == "profiles.list":
-                        include = params.get("include_sessions", True) not in (False, "false", "0")
-                        result = await phone[0].profile_listing(device_id, include_sessions=include)
-                    if result is None:
-                        result = authority.dispatch(
-                            method,
-                            params,
-                            lambda s, c: pending_subs.append((s, c)),
-                            caller=caller,
-                        )
-                        if phone:
-                            result = phone_result(method, result)
-                        if phone and method == "runtime.describe":
-                            result = {**result, "methods": sorted(PHONE_METHODS)}
+                        result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs)
+                    else:
+                        result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
                     await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
                     for sub_sid, sub_cursor in pending_subs:
                         subscriptions.subscribe(sub_sid, sub_cursor)
@@ -827,9 +848,18 @@ def register_canonical_ws_routes(
         return ws
 
     def phone_sessions(device_id: str, method: str, params: dict):
+        caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
+        if method == "phone.home":
+            info = model_options(phone_model())
+            home = dict(model=info["model"], provider=info["provider"], chat=None)
+            if authority._check_session_visible(caller, MAIN_CHAT_SESSION_ID):
+                row = store.main_chat_session()
+                handle = authority._session_handle(row, caller=caller)
+                if not handle["archived"]:
+                    home["chat"] = dict(handle, message_count=phone_message_count(caller, MAIN_CHAT_SESSION_ID))
+            return home
         if method not in ("session.list", "session.history", "session.resume"):
             raise ContractValidationError(4003, "Only chat history is available.")
-        caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
         return authority.dispatch(method, params, lambda _sid, _cursor: None, caller=caller)
 
     app[PHONE_SESSIONS] = phone_sessions
