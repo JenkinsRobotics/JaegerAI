@@ -52,6 +52,52 @@ function Overview({agent,gateway}:{agent:Agent;gateway:PageProps['gateway']}) {
   </div>;
 }
 
+type PaperclipAdapterRow = {
+  adapter_type: string;
+  label: string;
+  billing_type?: string;
+  description?: string;
+  probe?: { available?: boolean; binary_or_url?: string; detail?: string };
+};
+
+function PaperclipAdaptersSection() {
+  const [adapters, setAdapters] = useState<PaperclipAdapterRow[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    fetch('/v1/adapters')
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (active && d && Array.isArray(d.adapters)) setAdapters(d.adapters);
+      })
+      .catch(() => { if (active) setAdapters([]); });
+    return () => { active = false; };
+  }, []);
+  if (!adapters || adapters.length === 0) return null;
+  return (
+    <section>
+      <h2>3rd-Party Agent Adapters <small>{adapters.length}</small></h2>
+      <div className="agent-directory-grid">
+        {adapters.map(a => {
+          const ok = a.probe?.available === true;
+          return (
+            <div key={a.adapter_type} className="agent-directory-card" style={{ cursor: 'default' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 8 }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>{a.label || a.adapter_type}</div>
+                  <div style={{ fontSize: 12, opacity: 0.65 }}>{a.probe?.binary_or_url || a.description || a.adapter_type}</div>
+                </div>
+                <span style={{ fontSize: 12, color: ok ? '#34d399' : '#9ca3af', whiteSpace: 'nowrap' }}>
+                  {ok ? '● Ready' : '○ Offline'}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function formatTs(ts: number | null): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const ms = ts > 1e12 ? ts : ts * 1000;
@@ -2111,13 +2157,13 @@ export default function Page({gateway,go,back}:PageProps) {
       {error && <p role="alert">{error}</p>}
       <Overview key={current.id} gateway={gateway} agent={current}/>
     </> : <>
-      <header><div><h1>Agents</h1><p>Manage your Jaeger agents and their preferences.</p></div>
-        <button disabled={!api||busy} onClick={()=>promptFor('section')}>＋ New section</button>
-        <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent</button>
+      <header><div><h1>Agents</h1><p>Every agent on this device and the machines you connect. Open one to see and change its settings.</p></div>
+        <button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
+        <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent from file…</button>
         <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>＋ Create agent</button>
       </header>
       {error && !dialog.current?.open && <p role="alert">{error}</p>}
-      {(roster?.length??0)>=9 && <input type="search" aria-label="Search agents" placeholder="Search" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>}
+      <input type="search" aria-label="Search agents" placeholder="Search" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>
       <div className="agent-directory-sections"><section><h2>Your agents <small>{roster && visible.length}</small></h2>
         {roster===undefined?<p role="status">Loading agents…</p>:roster===null?<p role="alert">Agent list unavailable. <button onClick={()=>refresh(i=>i+1)}>Retry</button></p>:<>
           {!visible.length && <p>{needle?'No results':'No agents yet.'}</p>}
@@ -2125,7 +2171,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
           </>}
         </>}
-      </section><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row">Agent preferences {prefs}</div></section></div>
+      </section><PaperclipAdaptersSection/><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>
