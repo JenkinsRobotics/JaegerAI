@@ -388,11 +388,37 @@ def register_hermes_parity_routes(
                 by_prov[str(m["provider"])] = by_prov.get(str(m["provider"]), 0) + 1
         for pid, cnt in sorted(by_prov.items()):
             providers.append({"id": pid, "label": pid.title(), "configured": True, "models_count": cnt})
+        auth_health: dict[str, Any] = {}
+        try:
+            from jaeger_models.oauth_health import check_provider_auth_health
+            auth_health = await asyncio.to_thread(check_provider_auth_health, state_dir, check_gh=True)
+        except Exception as exc:
+            auth_health = {"ok": False, "error": str(exc)}
         return web.json_response({
             "ok": True,
             "providers": providers,
+            "auth_health": auth_health,
             "daily_cloud_budget_usd": routing.get("daily_cloud_budget_usd"),
             "autonomous_cloud_budget_usd": routing.get("autonomous_cloud_budget_usd"),
+        })
+
+    async def system_stability_get(request: web.Request) -> web.Response:
+        from jaeger_gateway.runtime_modules.config_hot_reload import ConfigHotReloader
+        from jaeger_gateway.runtime_modules.process_watchdog import StartupWatchdog
+        from jaeger_models.oauth_health import check_provider_auth_health
+        from jaeger_reliability.storage_guard import check_disk_space
+
+        disk = await asyncio.to_thread(check_disk_space, state_dir, min_free_gb=10.0)
+        auth = await asyncio.to_thread(check_provider_auth_health, state_dir, check_gh=True)
+        reloader = ConfigHotReloader(state_dir=state_dir)
+        wd = StartupWatchdog(state_dir=state_dir)
+        wd.mark_ready()
+        return web.json_response({
+            "ok": disk.ok and auth.get("ok", True),
+            "disk": disk.to_dict(),
+            "auth_health": auth,
+            "config_watcher": reloader.snapshot(),
+            "watchdog": wd.snapshot(),
         })
 
     # ── 4. /v1/profiles/* (Agent Profile CRUD + Import/Export) ───────────────
@@ -526,6 +552,7 @@ def register_hermes_parity_routes(
     app.router.add_post("/v1/local-models/eject", local_models_eject_post)
 
     app.router.add_get("/v1/providers/status", providers_status_get)
+    app.router.add_get("/v1/system/stability", system_stability_get)
 
     app.router.add_get("/v1/profiles", profiles_list_get)
     app.router.add_post("/v1/profiles", profiles_create_or_import_post)
