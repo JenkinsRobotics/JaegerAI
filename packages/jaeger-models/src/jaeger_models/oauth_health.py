@@ -7,12 +7,15 @@ credentials without ever exposing secret values.
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def _env_or_secrets(state_dir: Path) -> set[str]:
@@ -27,7 +30,7 @@ def _env_or_secrets(state_dir: Path) -> set[str]:
                     if v.strip().strip('"').strip("'"):
                         present.add(k.strip())
         except OSError:
-            pass
+            logger.debug("Could not read secrets.env at %s", sec_path, exc_info=True)
     return present
 
 
@@ -62,7 +65,7 @@ def check_provider_auth_health(state_dir: Path, *, check_gh: bool = True) -> dic
                     "status": "ok" if proc.returncode == 0 else "expired",
                     "detail": "Authenticated via gh CLI" if proc.returncode == 0 else "Run `gh auth login` to refresh",
                 })
-            except Exception as exc:
+            except (OSError, subprocess.SubprocessError) as exc:
                 checks.append({"provider": "github_cli", "status": "error", "detail": str(exc)})
 
     warnings = [c for c in checks if c["status"] in ("expired", "missing_key", "error")]

@@ -31,6 +31,7 @@ def _file_digest(path: Path) -> str:
     try:
         return hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
+        logger.debug("ConfigHotReloader could not hash %s", path, exc_info=True)
         return ""
 
 
@@ -69,7 +70,7 @@ class ConfigHotReloader:
                 parsed = json.loads(path.read_text(encoding="utf-8"))
                 if not isinstance(parsed, dict):
                     raise ValueError("Top-level JSON value must be an object")
-            except Exception as exc:
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
                 # Fail-closed: keep prior digest/state if file is mid-write or invalid JSON
                 self.last_errors[fn] = str(exc)
                 logger.warning("ConfigHotReloader skipped invalid %s: %s", fn, exc)
@@ -85,7 +86,7 @@ class ConfigHotReloader:
                     cb(fn, parsed)
                 except Exception as exc:
                     self.last_errors[fn] = str(exc)
-                    logger.warning("ConfigHotReloader callback error for %s: %s", fn, exc)
+                    logger.warning("ConfigHotReloader callback error for %s: %s", fn, exc, exc_info=True)
         return changed
 
     def snapshot(self) -> dict[str, Any]:

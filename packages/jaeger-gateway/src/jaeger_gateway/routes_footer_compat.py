@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Any, Callable
@@ -12,6 +13,7 @@ from aiohttp import web
 
 from .routes_helpers import has_owner_access
 
+logger = logging.getLogger(__name__)
 _TARGET_RE = re.compile(r"^[a-zA-Z0-9._-]{1,64}$")
 
 
@@ -20,9 +22,9 @@ def _read_gateway_version() -> str:
         from . import __version__  # type: ignore[attr-defined]
         if isinstance(__version__, str) and __version__.strip():
             return __version__.strip()
-    except Exception:
-        pass
-    return "0.0.8"
+    except ImportError:
+        logger.debug("jaeger_gateway.__version__ unavailable", exc_info=True)
+    return "0.0.9"
 
 
 def _read_identity(state_dir: Path | None) -> dict[str, Any]:
@@ -33,8 +35,8 @@ def _read_identity(state_dir: Path | None) -> dict[str, Any]:
                 data = json.loads(id_path.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
                     return data
-            except Exception:
-                pass
+            except (OSError, json.JSONDecodeError):
+                logger.debug("Failed to read identity.json at %s", id_path, exc_info=True)
     return {}
 
 
@@ -71,7 +73,7 @@ def register_footer_compat_routes(
             return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
         try:
             body = await request.json() if request.can_read_body else {}
-        except Exception:
+        except (ValueError, json.JSONDecodeError):
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         ids = body.get("ids") if isinstance(body, dict) else None
         if not isinstance(ids, list):
@@ -95,7 +97,7 @@ def register_footer_compat_routes(
             return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
         try:
             body = await request.json() if request.can_read_body else {}
-        except Exception:
+        except (ValueError, json.JSONDecodeError):
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         nid = str(body.get("id") or "").strip() if isinstance(body, dict) else ""
         if not nid:
@@ -131,7 +133,7 @@ def register_footer_compat_routes(
             return web.json_response({"ok": False, "error": "Invalid update target."}, status=400)
         try:
             body = await request.json() if request.can_read_body else {}
-        except Exception:
+        except (ValueError, json.JSONDecodeError):
             body = {}
         req_version = str(body.get("version") or _read_gateway_version()).strip() if isinstance(body, dict) else _read_gateway_version()
         return web.json_response({
@@ -157,7 +159,7 @@ def register_footer_compat_routes(
             return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
         try:
             body = await request.json() if request.can_read_body else {}
-        except Exception:
+        except (ValueError, json.JSONDecodeError):
             body = {}
         return_to = str(body.get("return_to") or "/").strip() if isinstance(body, dict) else "/"
         if not return_to.startswith("/"):

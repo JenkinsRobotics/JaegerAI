@@ -37,7 +37,7 @@ def register_paperclip_adapter_routes(
             return web.json_response({"ok": False, "error": f"Unknown adapter '{adapter_type}'."}, status=404)
         try:
             body = await request.json() if request.can_read_body else {}
-        except Exception:
+        except ValueError:
             body = {}
         cfg = body.get("config") if isinstance(body, dict) and isinstance(body.get("config"), dict) else None
         res = await asyncio.to_thread(ad.probe, cfg)
@@ -49,7 +49,7 @@ def register_paperclip_adapter_routes(
         adapter_type = request.match_info.get("adapter_type", "").strip()
         try:
             body = await request.json()
-        except Exception:
+        except ValueError:
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "JSON object required."}, status=400)

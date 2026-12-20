@@ -6,7 +6,6 @@ import pytest
 from jaeger_gateway import ModularGatewayRuntime
 from jaeger_gateway.runtime_modules import assignment_coordinator as assignments
 from jaeger_gateway.runtime_modules import board_worker_coordinator as board
-from jaeger_gateway.runtime_modules import grokbot_rooms_service as rooms
 from jaeger_gateway.runtime_modules import subagent_loop_builder as workers
 from jaeger_models import ReplayModel
 
@@ -170,64 +169,58 @@ def test_empty_roster_still_allows_an_on_demand_worker(desktop):
     assert not rt.bot_roster.list_bots() and len(model.calls) == 1
 
 
-@pytest.mark.skip(reason="group rooms retired in 74cb1ddd1")
 @pytest.mark.parametrize("enabled", [False, None])
-def test_stale_room_lead_and_explicit_mentions(desktop, enabled):
+def test_group_coordination_skips_stale_specialist_and_dispatches_active_peer(desktop, enabled):
+    """Multi-agent group coordination (replacing retired group rooms) must skip disabled or deleted members."""
     rt, model = desktop
     editor(rt)
     rt.bot_roster.upsert(
         bot_id="translator", name="Translator", specialty="Translation"
     )
-    room = rt.rooms.upsert_room(
-        name="Review", members=["editor", "translator"], lead_bot_id="editor"
-    )
     if enabled is None:
-        rt.bot_roster.remove("editor")
+        assert rt.bot_roster.remove("editor")
     else:
         editor(rt, False)
-    assert rooms.pick_room_bot_auto(rt, room, "Review") == ["translator"]
-    assert rooms._invoke_bot_in_room(rt, room, "editor", "Review", 1) == "(pass)"
-    assert not model.calls
-    invoked = []
 
-    def invoke(_room, bot_id, _prompt, _round):
-        invoked.append(bot_id)
-        return "Consult @editor."
-
-    for asynchronous in (False, True):
-        res = rooms.post_room_message(
-            rt,
-            room.room_id,
-            text="@editor review",
-            async_turn=asynchronous,
-            sync_invoke=invoke,
-        )
-        assert res["ok"] and res["unavailable_targets"] == ["editor"]
-        assert not res.get("dispatched_targets") and not res.get("replies")
-    result = rooms.post_room_message(
-        rt, room.room_id, text="@all review", sync_invoke=invoke
+    # Targeting only the stale/disabled member must refuse cleanly with zero model calls.
+    stale_only = assignments.coordinate_bots(
+        rt, bot_ids=["editor"], message="Review the draft.", record_request_in_dm=False
     )
-    assert [reply["author"] for reply in result["replies"]] == ["translator"]
-    assert invoked == ["translator"]
+    assert not stale_only["ok"] and stale_only["errors"] and not stale_only["dispatched"]
+    assert not model.calls
+
+    # Group coordination including both stale and active members dispatches ONLY the active peer.
+    mixed = assignments.coordinate_bots(
+        rt, bot_ids=["editor", "translator"], message="Review and translate.", record_request_in_dm=False
+    )
+    assert [row["bot_id"] for row in mixed["dispatched"]] == ["translator"]
+    assert len(mixed["errors"]) == 1
+    res = rt.subagents.await_result(mixed["dispatched"][0]["agent_id"], timeout=5)
+    assert res["verdict"] == "complete"
+    assert len(model.calls) == 1
 
 
-@pytest.mark.skip(reason="group rooms retired in 74cb1ddd1")
-def test_room_rechecks_specialist_on_follow_up_round(desktop):
-    rt, _ = desktop
+def test_group_coordination_rechecks_specialist_on_follow_up_handoff(desktop):
+    """If a specialist is removed between group rounds, follow-up coordination must not dispatch it."""
+    rt, model = desktop
     editor(rt)
     rt.bot_roster.upsert(bot_id="custom", name="Custom", specialty="Review")
-    room = rt.rooms.upsert_room(name="Follow-up", members=["custom", "editor"])
 
-    def invoke(_room, bot_id, _prompt, _round):
-        if bot_id == "custom":
-            rt.bot_roster.remove("editor")
-            return "Consult @editor."
-        return "Unexpected dispatch."
-
-    result = rooms.post_room_message(
-        rt, room.room_id, text="@custom review", sync_invoke=invoke
+    round1 = assignments.coordinate_bots(
+        rt, bot_ids=["custom"], message="Initial group review.", record_request_in_dm=False
     )
-    assert [reply["author"] for reply in result["replies"]] == ["custom"]
+    assert round1["ok"] and [r["bot_id"] for r in round1["dispatched"]] == ["custom"]
+    rt.subagents.await_result(round1["dispatched"][0]["agent_id"], timeout=5)
+
+    # Remove editor before round 2 follow-up
+    assert rt.bot_roster.remove("editor")
+    round2 = assignments.coordinate_bots(
+        rt, bot_ids=["editor", "custom"], message="Follow-up check.", record_request_in_dm=False
+    )
+    assert [r["bot_id"] for r in round2["dispatched"]] == ["custom"]
+    assert any("editor" in str(err) for err in round2["errors"])
+    rt.subagents.await_result(round2["dispatched"][0]["agent_id"], timeout=5)
+    assert len(model.calls) == 2
 
 
 def test_deleted_before_execution_lease_never_reaches_worker_pool(desktop, monkeypatch):

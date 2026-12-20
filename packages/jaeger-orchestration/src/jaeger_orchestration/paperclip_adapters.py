@@ -316,7 +316,7 @@ class HttpAgentAdapter:
                         msg = choices[0].get("message") or {}
                         text_out = str(msg.get("content") or raw)
                 except ValueError:
-                    pass
+                    text_out = raw
                 return AdapterExecutionResult(
                     ok=True,
                     adapter_type=self.adapter_type,
@@ -341,7 +341,7 @@ class HttpAgentAdapter:
                 billing_type=self.billing_type,
                 duration_ms=dur,
             )
-        except Exception as exc:
+        except (OSError, urllib.error.URLError, TimeoutError, ValueError) as exc:
             dur = int((time.monotonic() - started) * 1000)
             return AdapterExecutionResult(
                 ok=False,

@@ -238,7 +238,7 @@ def register_hermes_mobile_routes(
             return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
         try:
             body = await request.json()
-        except Exception:
+        except ValueError:
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         name = str(body.get("name") or "iPhone").strip() if isinstance(body, dict) else "iPhone"
         platform = str(body.get("platform") or "ios").strip() if isinstance(body, dict) else "ios"
@@ -276,7 +276,7 @@ def register_hermes_mobile_routes(
         did = request.match_info["device_id"]
         try:
             body = await request.json()
-        except Exception:
+        except ValueError:
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         tool = str(body.get("tool") or "").strip() if isinstance(body, dict) else ""
         if not tool:
@@ -300,7 +300,7 @@ def register_hermes_mobile_routes(
         rid = request.match_info["request_id"]
         try:
             body = await request.json()
-        except Exception:
+        except ValueError:
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         result = body.get("result") if isinstance(body, dict) else None
         error = str(body.get("error") or "").strip() if isinstance(body, dict) else ""
@@ -332,8 +332,8 @@ def register_hermes_mobile_routes(
                         ready += 1
                     elif st == "waiting":
                         waiting += 1
-            except Exception:
-                pass
+            except (OSError, RuntimeError, ValueError):
+                working, ready, waiting = 0, 0, 0
         return web.json_response({
             "ok": True,
             "snapshot": {

@@ -62,7 +62,7 @@ def checkpoint_sqlite_databases(state_dir: Path, *, max_dbs: int = 30) -> dict[s
                 checked.append(db.name)
             finally:
                 conn.close()
-        except Exception as exc:
+        except (sqlite3.Error, OSError) as exc:
             errors[db.name] = str(exc)
     return {"checked": checked, "errors": errors}
 
@@ -78,7 +78,7 @@ def rescue_corrupt_json_files(directory: Path, *, quarantine_dir: Path | None = 
             continue
         try:
             json.loads(p.read_text(encoding="utf-8"))
-        except Exception:
+        except (OSError, ValueError, json.JSONDecodeError):
             qdir.mkdir(parents=True, exist_ok=True)
             dest = qdir / f"{p.stem}.{int(time.time())}{p.suffix}"
             shutil.move(str(p), str(dest))

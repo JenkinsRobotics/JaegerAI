@@ -16,7 +16,7 @@ from .stack import stack_up
 from .webui import installed_webui
 
 ROOT = Path(__file__).resolve().parents[1]
-MACOS_APP_VERSION = "0.0.9-dev"
+MACOS_APP_VERSION = "0.0.9"
 _LSREGISTER = Path(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
     "LaunchServices.framework/Support/lsregister"

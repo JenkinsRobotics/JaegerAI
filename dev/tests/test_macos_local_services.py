@@ -134,7 +134,7 @@ def test_main_swift_retries_failed_load_only_during_startup_window():
 
 def test_macos_app_stamps_bundle_version():
     source = (MACOS.parents[1] / "jaeger_ai/macos_app.py").read_text()
-    assert 'MACOS_APP_VERSION = "0.0.9-dev"' in source
+    assert 'MACOS_APP_VERSION = "0.0.9"' in source
     assert 'plist["CFBundleShortVersionString"] = MACOS_APP_VERSION' in source
     assert 'plist["CFBundleVersion"] = MACOS_APP_VERSION' in source
 
