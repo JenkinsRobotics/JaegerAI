@@ -60,7 +60,7 @@ type PaperclipAdapterRow = {
   probe?: { available?: boolean; binary_or_url?: string; detail?: string };
 };
 
-function PaperclipAdaptersSection() {
+function PaperclipAdaptersSection({gateway}: {gateway: PageProps['gateway']}) {
   const [adapters, setAdapters] = useState<PaperclipAdapterRow[] | null>(null);
   const [probing, setProbing] = useState<string>('');
   const [importNote, setImportNote] = useState<string>('');
@@ -68,20 +68,20 @@ function PaperclipAdaptersSection() {
 
   async function loadAdapters() {
     try {
-      const r = await fetch('/v1/adapters');
-      const d = r.ok ? await r.json() : null;
-      if (d && Array.isArray(d.adapters)) setAdapters(d.adapters);
+      const d = await gateway?.listAdapters?.();
+      if (d && Array.isArray(d.adapters)) setAdapters(d.adapters as PaperclipAdapterRow[]);
+      else setAdapters([]);
     } catch {
       setAdapters([]);
     }
   }
 
-  useEffect(() => { void loadAdapters(); }, []);
+  useEffect(() => { void loadAdapters(); }, [gateway]);
 
   async function reprobe(adapterType: string) {
     setProbing(adapterType);
     try {
-      await fetch(`/v1/adapters/${encodeURIComponent(adapterType)}/probe`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+      await gateway?.probeAdapter?.(adapterType);
       await loadAdapters();
     } finally {
       setProbing('');
@@ -91,14 +91,10 @@ function PaperclipAdaptersSection() {
   async function handleImportFile(file: File) {
     setImportNote('');
     try {
-      const raw = JSON.parse(await file.text());
-      const r = await fetch('/v1/profiles/import', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(raw),
-      });
-      const d = await r.json();
-      setImportNote(d.ok ? `Imported agent profile "${d.profile?.name || 'ok'}".` : (d.error || 'Import failed.'));
+      const raw = JSON.parse(await file.text()) as Record<string, unknown>;
+      const d = await gateway?.importAgentProfile?.(raw);
+      const profile = d?.profile as { name?: string } | undefined;
+      setImportNote(d?.ok ? `Imported agent profile "${profile?.name || 'ok'}".` : (String(d?.error || '') || 'Import failed.'));
     } catch {
       setImportNote('Invalid JSON agent profile file.');
     }
@@ -2215,7 +2211,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
           </>}
         </>}
-      </section><PaperclipAdaptersSection/><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></div>
+      </section><PaperclipAdaptersSection gateway={gateway}/><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>

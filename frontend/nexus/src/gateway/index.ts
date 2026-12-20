@@ -509,6 +509,14 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     verifyBackup: (backupId, full) => rest.verifyBackup(backupId, full),
     restoreBackup: (backupId, input) => rest.restoreBackup(backupId, input),
     pruneBackups: (input) => rest.pruneBackups(input),
+    listAdapters: () => rest.listAdapters(),
+    probeAdapter: (adapterType) => rest.probeAdapter(adapterType),
+    importAgentProfile: (payload) => rest.importAgentProfile(payload),
+    getLocalModelsStatus: () => rest.getLocalModelsStatus(),
+    getLocalModelsHardware: () => rest.getLocalModelsHardware(),
+    getLocalModelsCatalog: () => rest.getLocalModelsCatalog(),
+    ejectLocalModel: (modelId) => rest.ejectLocalModel(modelId),
+    getProvidersStatus: () => rest.getProvidersStatus(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);
