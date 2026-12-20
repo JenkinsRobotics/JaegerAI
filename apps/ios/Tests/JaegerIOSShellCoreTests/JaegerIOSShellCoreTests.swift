@@ -2,6 +2,15 @@ import XCTest
 @testable import JaegerIOSShellCore
 
 final class GatewayURLTests: XCTestCase {
+    func testMobileRequiresExplicitServerAndKeepsSavedAddress() throws {
+        XCTAssertThrowsError(try GatewayURL.configuredServer(""))
+        XCTAssertThrowsError(try GatewayURL.configuredServer("   "))
+        XCTAssertThrowsError(try GatewayURL.configuredServer("http://remote.example.com"))
+        XCTAssertThrowsError(try GatewayURL.configuredServer("https://name:pass@example.com"))
+        let saved = "https://your-mac.example.ts.net:8443/?ui=apple"
+        XCTAssertEqual(try GatewayURL.configuredServer("  " + saved).absoluteString, saved)
+    }
+
     func testDefaultAddsHostMarker() throws {
         XCTAssertEqual(try GatewayURL.resolve(nil).absoluteString, "http://127.0.0.1:8790/?host=ios")
         XCTAssertEqual(try GatewayURL.resolve("  ").absoluteString, "http://127.0.0.1:8790/?host=ios")

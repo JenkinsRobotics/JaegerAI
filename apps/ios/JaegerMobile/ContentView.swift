@@ -3,8 +3,8 @@ import SwiftUI
 import WebKit
 
 struct ContentView: View {
-    @AppStorage("jaegerServerURL") private var serverURLString: String = "https://mac.example-tailnet.ts.net/"
-    @State private var isLoading: Bool = true
+    @AppStorage("jaegerServerURL") private var serverURLString: String = ""
+    @State private var isLoading: Bool = false
     @State private var loadError: String? = nil
     @State private var reloadTrigger: UUID = UUID()
     @State private var showSettings: Bool = false
@@ -12,7 +12,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            if let url = URL(string: serverURLString), url.scheme == "https" || url.scheme == "http" {
+            if let url = try? GatewayURL.configuredServer(serverURLString) {
                 NexusWebView(
                     url: url,
                     reloadTrigger: reloadTrigger,
@@ -22,9 +22,9 @@ struct ContentView: View {
                 .ignoresSafeArea(.container, edges: .bottom)
             } else {
                 VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle")
+                    Image(systemName: "network")
                         .font(.largeTitle)
-                    Text("Invalid Jaeger URL")
+                    Text("Connect to your Jaeger server")
                         .font(.headline)
                     Button("Configure Server") { showSettings = true }
                         .buttonStyle(.borderedProminent)
@@ -99,17 +99,25 @@ struct ContentView: View {
         .sheet(isPresented: $showSettings) {
             ServerSettingsSheet(serverURLString: $serverURLString) {
                 loadError = nil
+                liveSnapshot = nil
+                isLoading = true
                 reloadTrigger = UUID()
+                refreshLiveActivity()
             }
         }
         .onAppear {
-            configureAudioSession()
+            guard (try? GatewayURL.configuredServer(serverURLString)) != nil else {
+                showSettings = true
+                return
+            }
+            isLoading = true
             refreshLiveActivity()
         }
     }
 
     private func refreshLiveActivity() {
-        guard let url = URL(string: serverURLString) else { return }
+        guard let url = try? GatewayURL.configuredServer(serverURLString) else { return }
+        configureAudioSession()
         Task {
             liveSnapshot = await MobileBridgeClient.shared.fetchLiveActivity(baseURL: url)
         }
@@ -134,19 +142,24 @@ private struct ServerSettingsSheet: View {
     @State private var draftURL: String = ""
     @State private var pairStatus: String = ""
     @State private var pairing: Bool = false
+    private var server: URL? { try? GatewayURL.configuredServer(draftURL) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Jaeger Gateway (Tailscale HTTPS)") {
-                    TextField("https://mac.example-tailnet.ts.net/", text: $draftURL)
+                    TextField("https://your-mac.example.ts.net", text: $draftURL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .keyboardType(.URL)
+                    if !draftURL.isEmpty && server == nil {
+                        Text("Enter an HTTPS address without a username or password.")
+                            .font(.caption)
+                    }
                 }
                 Section("Mobile Pairing") {
                     Button(pairing ? "Pairing…" : "Pair This Device with Jaeger") {
-                        guard let url = URL(string: draftURL.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+                        guard let url = server else { return }
                         pairing = true
                         pairStatus = ""
                         Task {
@@ -159,16 +172,11 @@ private struct ServerSettingsSheet: View {
                             pairing = false
                         }
                     }
-                    .disabled(pairing)
+                    .disabled(pairing || server == nil)
                     if !pairStatus.isEmpty {
                         Text(pairStatus).font(.caption).foregroundStyle(.secondary)
                     } else if !MobileBridgeClient.shared.savedDeviceId.isEmpty {
                         Text("Paired ID: \(MobileBridgeClient.shared.savedDeviceId)").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Section {
-                    Button("Reset to Mac Studio Tailnet Default") {
-                        draftURL = "https://mac.example-tailnet.ts.net/"
                     }
                 }
             }
@@ -183,6 +191,7 @@ private struct ServerSettingsSheet: View {
                         onSave()
                         dismiss()
                     }
+                    .disabled(pairing || server == nil)
                 }
             }
             .onAppear { draftURL = serverURLString }

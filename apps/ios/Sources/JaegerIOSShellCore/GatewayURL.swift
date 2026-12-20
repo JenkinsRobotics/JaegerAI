@@ -33,7 +33,13 @@ public enum GatewayURL {
     public static func resolve(_ raw: String?) throws -> URL {
         let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let source = trimmed.isEmpty ? defaultGateway : trimmed
-        guard let components = URLComponents(string: source), let url = components.url else {
+        return withHostMarker(try configuredServer(source))
+    }
+
+    /// A user-supplied server must be explicit. An empty entry never connects to loopback.
+    public static func configuredServer(_ raw: String) throws -> URL {
+        let source = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !source.isEmpty, let components = URLComponents(string: source), let url = components.url else {
             throw ValidationError.malformed
         }
         guard let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme) else {
@@ -48,7 +54,7 @@ public enum GatewayURL {
         if scheme == "http" && !isLoopback(url) {
             throw ValidationError.insecureRemoteHost
         }
-        return withHostMarker(url)
+        return url
     }
 
     /// Returns `url` with exactly one `host=ios` query item, keeping other query items.

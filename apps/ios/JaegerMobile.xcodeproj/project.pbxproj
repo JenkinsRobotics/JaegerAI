@@ -10,6 +10,7 @@
 		AA0000010000000000000001 /* JaegerMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* JaegerMobileApp.swift */; };
 		AA0000020000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* ContentView.swift */; };
 		AA0000030000000000000001 /* MobileBridgeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* MobileBridgeClient.swift */; };
+		AA0000040000000000000001 /* GatewayURL.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000060000000000000001 /* GatewayURL.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -18,6 +19,7 @@
 		BB0000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* JaegerMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JaegerMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000050000000000000001 /* MobileBridgeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBridgeClient.swift; sourceTree = "<group>"; };
+		BB0000060000000000000001 /* GatewayURL.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/JaegerIOSShellCore/GatewayURL.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -45,6 +47,7 @@
 				BB0000010000000000000001 /* JaegerMobileApp.swift */,
 				BB0000020000000000000001 /* ContentView.swift */,
 				BB0000050000000000000001 /* MobileBridgeClient.swift */,
+				BB0000060000000000000001 /* GatewayURL.swift */,
 				BB0000030000000000000001 /* Info.plist */,
 			);
 			path = JaegerMobile;
@@ -113,6 +116,7 @@
 				AA0000010000000000000001 /* JaegerMobileApp.swift in Sources */,
 				AA0000020000000000000001 /* ContentView.swift in Sources */,
 				AA0000030000000000000001 /* MobileBridgeClient.swift in Sources */,
+				AA0000040000000000000001 /* GatewayURL.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
