@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 import json
 import re
 import time
@@ -23,6 +24,7 @@ def register_phone_profiles_cron_git_routes(
     state: PhoneBridgeState,
     store: Any = None,
     channel_hub: Any = None,
+    workspace_root: Path | None = None,
 ) -> None:
     """Register extended profile management, cron drafts/fire, webhooks, pairing, plugins, skills hub, and git guard routes."""
 
@@ -181,11 +183,17 @@ def register_phone_profiles_cron_git_routes(
 
     async def dashboard_plugins_rescan(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {"detail": "Hermes dashboard plugin rescan is not configured on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
-            status=501,
-        )
-
+        pdir = (workspace_root / "plugins") if workspace_root is not None else (Path.home() / ".jaeger" / "plugins")
+        def _scan() -> list[str]:
+            if not pdir.is_dir():
+                return []
+            return [e.name for e in sorted(pdir.iterdir()) if not e.name.startswith(".")]
+        found = await asyncio.to_thread(_scan)
+        reg = dict(state.get_section("agent_plugins"))
+        for name in found:
+            reg.setdefault(name, {"name": name, "enabled": True, "installed": True, "source": "jaeger_local"})
+        state.set_section("agent_plugins", reg)
+        return no_store_json({"ok": True, "rescanned": len(found), "plugins": found, "root": str(pdir), "backend": "jaeger"})
     async def dashboard_plugin_visibility(request: web.Request) -> web.Response:
         await require_auth(request)
         name = request.match_info["name"]

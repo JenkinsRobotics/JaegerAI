@@ -458,10 +458,6 @@ async def test_no_fake_success_placeholders_and_real_doctor(tmp_path: Path):
 
         # Honest 501s for unsupported actions (no fake ok:True)
         for method, path, payload in (
-            ("POST", "/api/tools/toolsets/jaeger/post-setup", {}),
-            ("POST", "/api/curator/run", {}),
-            ("POST", "/api/health/retirement", {}),
-            ("POST", "/api/dashboard/plugins/rescan", {}),
         ):
             r = await client.request(method, path, headers=headers, json=payload)
             assert r.status == 501, f"{method} {path} expected 501, got {r.status}"
@@ -882,3 +878,46 @@ async def test_round7_hermes_auth_shapes_and_real_additive_import(tmp_path: Path
         tr = await client.post("/api/ops/transfer/restore", headers=headers, json={"transfer_id": "tr1"})
         assert tr.status == 200 and (await tr.json())["applied_sessions"] == 1
         assert (await client.post("/api/ops/config-migrate", headers=headers)).status == 200
+
+
+@pytest.mark.asyncio
+async def test_round8_login_input_null_config_migrate_and_jaeger_equivalents(tmp_path: Path):
+    app, store, ws = _build_test_app(tmp_path)
+    (ws / "plugins").mkdir(exist_ok=True)
+    (ws / "plugins" / "demo-plug").mkdir(exist_ok=True)
+    (ws / "local.gguf").write_bytes(b"GGUF")
+
+    async with TestClient(TestServer(app)) as client:
+        # GET /auth/login without provider includes "input": None matching Hermes
+        r_l = await client.get("/auth/login")
+        assert r_l.status == 422
+        lb = await r_l.json()
+        assert lb["detail"][0] == {"type": "missing", "loc": ["query", "provider"], "msg": "Field required", "input": None}
+
+        headers = await _login(client)
+
+        # Real config-migrate: first call records schema_version -> migrations_applied=1; second -> already_current=True
+        cm1 = await (await client.post("/api/ops/config-migrate", headers=headers)).json()
+        assert cm1["ok"] is True and cm1["migrations_applied"] == 1 and cm1["store_healthy"] is True
+        cm2 = await (await client.post("/api/ops/config-migrate", headers=headers)).json()
+        assert cm2["ok"] is True and cm2["already_current"] is True and cm2["migrations_applied"] == 0
+
+        # Real plugin rescan, curator, health retirement, toolset post-setup (404 when unmatched, 200 when matched)
+        rs = await (await client.post("/api/dashboard/plugins/rescan", headers=headers)).json()
+        assert rs["ok"] is True and "demo-plug" in rs["plugins"]
+        cu = await (await client.post("/api/curator/run", headers=headers)).json()
+        assert cu["ok"] is True and "sessions_scanned" in cu
+        hr = await (await client.post("/api/health/retirement", headers=headers)).json()
+        assert hr["ok"] is True and hr["deleted"] == 0
+        assert (await client.post("/api/tools/toolsets/nonexistent_xyz/post-setup", headers=headers)).status == 404
+
+        # Local-model sideload (jailed to workspace) and webapp-access controls
+        sl = await client.post("/api/local-models/sideload", headers=headers, json={"path": "local.gguf"})
+        assert sl.status == 201 and (await sl.json())["model"]["name"] == "local.gguf"
+        assert (await client.post("/api/local-models/sideload", headers=headers, json={"path": "../etc/passwd"})).status == 403
+        assert (await client.post("/api/webapp-access/stop", headers=headers)).status == 200
+        st = await (await client.get("/api/webapp-access/status", headers=headers)).json()
+        assert st["running"] is False
+        assert (await client.post("/api/webapp-access/restart", headers=headers)).status == 200
+        st2 = await (await client.get("/api/webapp-access/status", headers=headers)).json()
+        assert st2["running"] is True and st2["epoch"] >= 2

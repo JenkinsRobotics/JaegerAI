@@ -359,7 +359,26 @@ def _register_desktop_webapp_routes(
 
     async def webapp_status(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"running": True, "port": 33418, "backend": "jaeger"})
+        sec = state.get_section("webapp_access")
+        enabled = bool(sec.get("enabled", True))
+        return no_store_json({"running": enabled, "enabled": enabled, "port": 33418, "epoch": sec.get("epoch", 1), "backend": "jaeger"})
+
+    async def webapp_access_control(request: web.Request) -> web.Response:
+        await require_auth(request)
+        action = request.path.rsplit("/", 1)[-1]
+        sec = dict(state.get_section("webapp_access"))
+        epoch = int(sec.get("epoch") or 1)
+        if action == "stop":
+            sec["enabled"] = False
+        elif action == "start":
+            sec["enabled"] = True
+        else:
+            sec["enabled"] = True
+            sec["epoch"] = epoch + 1
+            _TICKETS.clear()
+        sec["updated_at"] = time.time()
+        state.set_section("webapp_access", sec)
+        return no_store_json({"ok": True, "action": action, "running": sec["enabled"], "epoch": sec.get("epoch", epoch), "backend": "jaeger"})
 
     async def webapp_launch_or_window(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -396,6 +415,9 @@ def _register_desktop_webapp_routes(
     app.router.add_post("/api/webapp/socket-ticket", webapp_ticket)
     app.router.add_post("/api/webapp/window-ticket", webapp_ticket)
     app.router.add_get("/api/webapp-access/status", webapp_status)
+    app.router.add_post("/api/webapp-access/start", webapp_access_control)
+    app.router.add_post("/api/webapp-access/stop", webapp_access_control)
+    app.router.add_post("/api/webapp-access/restart", webapp_access_control)
     app.router.add_get("/webapp/launch", webapp_launch_or_window)
     app.router.add_get("/webapp/window", webapp_launch_or_window)
     app.router.add_post("/webapp/window-session", webapp_launch_or_window)

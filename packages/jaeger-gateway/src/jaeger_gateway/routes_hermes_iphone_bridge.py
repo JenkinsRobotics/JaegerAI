@@ -261,7 +261,7 @@ async def _handle_standalone_fallback(
         provider = (request.query.get("provider") or "").strip()
         if not provider:
             return web.json_response(
-                {"detail": [{"type": "missing", "loc": ["query", "provider"], "msg": "Field required"}]},
+                {"detail": [{"type": "missing", "loc": ["query", "provider"], "msg": "Field required", "input": None}]},
                 status=422,
                 headers={"Cache-Control": "no-store"},
             )
@@ -470,7 +470,7 @@ async def _handle_standalone_fallback(
             fallback_tokens.pop(tok, None)
             for k in [key for key, info in fallback_tokens.items() if info.get("refresh_for") == tok]:
                 fallback_tokens.pop(k, None)
-        resp = web.HTTPFound("/login")
+        resp = web.Response(status=302, headers={"Location": "/login", "Cache-Control": "no-store"})
         resp.del_cookie("jaeger_hermes_session", path="/")
         return resp
 
@@ -682,6 +682,7 @@ def register_hermes_iphone_bridge_routes(
         state=bridge_state,
         store=store,
         channel_hub=channel_hub,
+        workspace_root=workspace_root,
     )
     register_phone_extra_routes(
         app,
@@ -726,6 +727,8 @@ def register_hermes_iphone_bridge_routes(
         model_puller=model_puller,
         governor=governor,
         transcribe_clip_fn=transcribe_clip_fn,
+        state=bridge_state,
+        workspace_root=workspace_root,
     )
     register_phone_git_review_routes(app, require_auth=require_auth, workspace_root=workspace_root)
     register_phone_gateway_desktop_routes(app, require_auth=require_auth, state=bridge_state, workspace_root=workspace_root, channel_hub=channel_hub, gateway_restarter=gateway_restarter)

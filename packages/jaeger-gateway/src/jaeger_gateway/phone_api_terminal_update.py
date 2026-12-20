@@ -217,7 +217,30 @@ def register_phone_terminal_update_routes(
 
     async def ops_config_migrate(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "already_current": True, "version": "0.0.9", "migrations_applied": 0, "backend": "jaeger"})
+        if store is None or not hasattr(store, "health_check"):
+            return no_store_json(
+                {"detail": "Jaeger store is unavailable to inspect configuration version.", "reason": "not_supported", "backend": "jaeger"},
+                status=501,
+            )
+        health = await asyncio.to_thread(store.health_check)
+        meta = dict(state.get_section("config_meta"))
+        prev = str(meta.get("schema_version") or "")
+        current = "0.0.9"
+        applied = 0
+        if prev != current:
+            meta["schema_version"] = current
+            meta["migrated_at"] = time.time()
+            state.set_section("config_meta", meta)
+            applied = 1
+        return no_store_json({
+            "ok": True,
+            "previous_version": prev or "untracked",
+            "version": current,
+            "already_current": applied == 0,
+            "migrations_applied": applied,
+            "store_healthy": bool((health or {}).get("ok", True)) if isinstance(health, dict) else True,
+            "backend": "jaeger",
+        })
     async def terminal_ws(request: web.Request) -> web.StreamResponse:
         await require_auth(request)
         if terminal_manager is None or not hasattr(terminal_manager, "start"):

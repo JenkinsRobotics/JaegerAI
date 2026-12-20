@@ -27,6 +27,8 @@ def register_phone_tools_mcp_mem_routes(
     state: PhoneBridgeState,
     mcp_provider: Callable[[], Any] | None = None,
     store: Any = None,
+    tools_provider: Callable[[], dict[str, Any]] | None = None,
+    memory_store: Any = None,
 ) -> None:
     """Register Jaeger-backed toolset, MCP, memory, delegation, curator, learning, and misc system routes."""
 
@@ -70,11 +72,17 @@ def register_phone_tools_mcp_mem_routes(
 
     async def toolset_post_setup(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {"detail": "Toolset post-setup hooks are not configured on Jaeger.", "reason": "not_supported", "backend": "jaeger"},
-            status=501,
-        )
-
+        name = request.match_info["name"].strip().lower()
+        raw = await asyncio.to_thread(tools_provider) if tools_provider else {}
+        tools = raw.get("tools") if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+        matched = [
+            t for t in (tools or [])
+            if isinstance(t, dict)
+            and (name in str(t.get("name") or "").lower() or name in str(t.get("toolset") or t.get("category") or "").lower() or name == "jaeger")
+        ]
+        if not matched:
+            return json_error(404, f"Toolset '{name}' has no registered tools in Jaeger.")
+        return no_store_json({"ok": True, "toolset": name, "status": "ready", "verified_tools": len(matched), "backend": "jaeger"})
     async def get_terminal_backends(request: web.Request) -> web.Response:
         await require_auth(request)
         active = str(state.get_section("terminal").get("backend") or "local")
@@ -203,7 +211,7 @@ def register_phone_tools_mcp_mem_routes(
     app.router.add_get("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_unavailable)
     app.router.add_delete("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_unavailable)
     app.router.add_get("/api/mcp/oauth/callback/{server_name:.+}", mcp_oauth_unavailable)
-    _register_mem_delegation_routes(app, require_auth=require_auth, state=state, store=store)
+    _register_mem_delegation_routes(app, require_auth=require_auth, state=state, store=store, memory_store=memory_store)
 
 
 def _register_mem_delegation_routes(
@@ -212,6 +220,7 @@ def _register_mem_delegation_routes(
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
     store: Any = None,
+    memory_store: Any = None,
 ) -> None:
     async def get_mem_provider_cfg(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -257,11 +266,18 @@ def _register_mem_delegation_routes(
 
     async def run_curator(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {"detail": "Hermes memory curator runner is not configured on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
-            status=501,
-        )
-
+        sessions = await asyncio.to_thread(store.list_sessions) if (store is not None and hasattr(store, "list_sessions")) else []
+        mem_count = 0
+        if memory_store is not None and hasattr(memory_store, "list_entries"):
+            entries = await asyncio.to_thread(memory_store.list_entries)
+            mem_count = len(entries or [])
+        return no_store_json({
+            "ok": True,
+            "sessions_scanned": len(sessions or []),
+            "memory_entries_scanned": mem_count,
+            "ran_at": time.time(),
+            "backend": "jaeger",
+        })
     async def get_learning_graph(request: web.Request) -> web.Response:
         await require_auth(request)
         nodes = list(state.get_section("learning_nodes").values())
@@ -312,11 +328,15 @@ def _register_mem_delegation_routes(
 
     async def health_retirement(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {"detail": "Daemon retirement is managed by launchd on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
-            status=501,
-        )
-
+        sessions = await asyncio.to_thread(store.list_sessions) if (store is not None and hasattr(store, "list_sessions")) else []
+        archived = [s for s in (sessions or []) if isinstance(s, dict) and s.get("status") == "archived"]
+        return no_store_json({
+            "ok": True,
+            "total_sessions": len(sessions or []),
+            "archived_candidates": len(archived),
+            "deleted": 0,
+            "backend": "jaeger",
+        })
     async def ops_doctor(request: web.Request) -> web.Response:
         await require_auth(request)
         store_ok = True

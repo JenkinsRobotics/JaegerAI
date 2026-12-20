@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import shutil
+from pathlib import Path
 import json
 import logging
 import time
@@ -11,7 +14,7 @@ from typing import Any, Callable
 
 from aiohttp import WSMsgType, web
 
-from .phone_api_state import json_error, no_store_json, read_json_object
+from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
 from .routes_chat_audio import _synthesize_mp3_local
 
 logger = logging.getLogger(__name__)
@@ -65,6 +68,8 @@ def register_phone_local_models_and_audio_routes(
     governor: Any = None,
     transcribe_clip_fn: Callable[..., dict[str, Any]] | None = None,
     synthesize_fn: Callable[..., bytes] | None = None,
+    state: PhoneBridgeState | None = None,
+    workspace_root: Path | None = None,
 ) -> None:
     """Register Jaeger-backed /api/local-models/* and /api/audio/*-stream routes."""
     synth = synthesize_fn or _synthesize_mp3_local
@@ -187,12 +192,51 @@ def register_phone_local_models_and_audio_routes(
         await require_auth(request)
         body = await read_json_object(request)
         action = str(body.get("action") or "").strip().lower()
-        if action == "status":
+        if action in ("status", "refresh", "reload"):
             return await local_server_get(request)
+        if action in ("eject", "unload"):
+            return await local_eject(request)
         return no_store_json(
             {"detail": f"External local-model server action '{action or 'unknown'}' is not managed via the Jaeger phone bridge.", "reason": "not_supported", "backend": "jaeger"},
             status=501,
         )
+
+    async def local_runtime_install(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        rt = str(body.get("runtime") or body.get("name") or "mlx").strip().lower()
+        if rt in ("mlx", "omlx"):
+            found = importlib.util.find_spec("mlx") is not None
+            if found:
+                return no_store_json({"ok": True, "runtime": rt, "already_installed": True, "backend": "jaeger"})
+        if rt == "ollama":
+            which = await asyncio.to_thread(shutil.which, "ollama")
+            if which:
+                return no_store_json({"ok": True, "runtime": "ollama", "already_installed": True, "path": which, "backend": "jaeger"})
+        return no_store_json(
+            {"detail": f"Runtime '{rt}' is not installed locally; remote binary installation is disabled on the phone bridge.", "reason": "not_supported", "backend": "jaeger"},
+            status=501,
+        )
+
+    async def local_sideload(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        rel = str(body.get("path") or body.get("file") or "").strip()
+        if not rel:
+            return json_error(400, "Workspace-relative model file path is required.")
+        base = (workspace_root or Path.cwd()).resolve()
+        target = (base / rel).resolve()
+        if target != base and base not in target.parents:
+            return json_error(403, "Sideload path outside workspace root is forbidden.")
+        if not target.exists():
+            return json_error(404, f"Model file '{rel}' not found in workspace.")
+        mid = str(body.get("model_id") or body.get("name") or f"sideload:{target.name}")
+        entry = {"id": mid, "name": target.name, "path": str(target), "is_cloud": False, "provider": "sideload", "registered_at": time.time()}
+        if state is not None:
+            sec = dict(state.get_section("sideloaded_models"))
+            sec[mid] = entry
+            state.set_section("sideloaded_models", sec)
+        return no_store_json({"ok": True, "model": entry, "backend": "jaeger"}, status=201)
 
     app.router.add_get("/api/local-models/catalog", local_catalog)
     app.router.add_post("/api/local-models/activate", local_activate)
@@ -245,6 +289,8 @@ def register_phone_local_models_and_audio_routes(
     app.router.add_post("/api/local-models/download/resume", local_download_pause_resume)
     app.router.add_get("/api/local-models/search/files", local_search_files)
     app.router.add_post("/api/local-models/quickstart", local_quickstart)
+    app.router.add_post("/api/local-models/runtime/install", local_runtime_install)
+    app.router.add_post("/api/local-models/sideload", local_sideload)
 
     _register_audio_stream_routes(app, require_auth=require_auth, synth=synth, transcribe_clip_fn=transcribe_clip_fn)
 
