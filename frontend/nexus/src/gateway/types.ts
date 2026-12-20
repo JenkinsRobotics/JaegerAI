@@ -402,6 +402,13 @@ export interface Gateway {
   patchMcpServer?(name: string, patch: McpServerPatchInput): Promise<McpServer[]>;
   deleteMcpServer?(name: string): Promise<McpServer[]>;
   reloadMcpServers?(): Promise<McpServer[]>;
+  startMcpOAuth?(input: McpOAuthStartInput): Promise<McpOAuthStartResult>;
+  getMcpOAuthStatus?(flowId?: string): Promise<McpOAuthStatusResult>;
+  completeMcpOAuth?(input: McpOAuthCompleteInput): Promise<McpOAuthCompleteResult>;
+  refreshMcpOAuth?(name: string): Promise<McpOAuthRefreshResult>;
+  clearMcpOAuth?(name: string): Promise<McpOAuthClearResult>;
+  listMcpServerTools?(name: string): Promise<McpServerToolsResult>;
+  patchMcpServerPolicy?(name: string, patch: McpToolPolicyPatchInput): Promise<McpToolPolicyPatchResult>;
 
   connect(): Promise<void>;
   close(): void;
@@ -1008,11 +1015,56 @@ export type ChannelPairingPolicyUpdate = {
   updatedAt: number;
 };
 
+export type McpAuthState =
+  | 'disabled'
+  | 'pending'
+  | 'connected'
+  | 'needs_auth'
+  | 'failed'
+  | 'unknown';
+
+export type McpToolPermission = 'allow' | 'ask' | 'block';
+
+export type McpToolPolicy = {
+  include: string[];
+  exclude: string[];
+  readOnly: string[];
+  maxTools: number;
+  gated: boolean;
+};
+
+export type McpOAuthPublicToken = {
+  serverName: string;
+  mcpUrl: string;
+  issuer: string;
+  clientId: string;
+  hasAccessToken: boolean;
+  hasRefreshToken: boolean;
+  scope: string;
+  expiresAt: number;
+  expiresInS: number | null;
+  expired: boolean;
+  updatedAt: number;
+};
+
+export type McpOAuthFlow = {
+  flowId: string;
+  serverName: string;
+  mcpUrl: string;
+  authorizationUrl: string;
+  redirectUri: string;
+  scope: string;
+  status: string;
+  error: string;
+  createdAt: number;
+};
+
 export type McpServer = {
   name: string;
   transport: string;
   connected: boolean;
   enabled: boolean;
+  authState: McpAuthState;
   toolsCount: number;
   error: string;
   lastCheckedAt: number;
@@ -1020,6 +1072,90 @@ export type McpServer = {
   accountLabel: string;
   instructions: string;
   presetId: string;
+  oauth?: McpOAuthPublicToken;
+  toolPolicy?: McpToolPolicy;
+};
+
+export type McpServerTool = {
+  name: string;
+  agentName: string;
+  description: string;
+  permission: McpToolPermission;
+  readOnly: boolean;
+  blocked: boolean;
+};
+
+export type McpServerToolsResult = {
+  server: string;
+  policy: McpToolPolicy;
+  tools: McpServerTool[];
+};
+
+export type McpOAuthStartInput = {
+  name: string;
+  url?: string;
+  scope?: string;
+  openBrowser?: boolean;
+};
+
+export type McpOAuthStartResult = {
+  ok: boolean;
+  browserOpened: boolean;
+  flow: McpOAuthFlow;
+};
+
+export type McpOAuthStatusResult = {
+  ok: boolean;
+  flow: McpOAuthFlow | null;
+  flows: McpOAuthFlow[];
+  tokens: Record<string, McpOAuthPublicToken>;
+  servers: McpServer[];
+};
+
+export type McpOAuthCompleteInput = {
+  flowId?: string;
+  callbackUrl: string;
+};
+
+export type McpOAuthCompleteResult = {
+  ok: boolean;
+  message: string;
+  error: string;
+  flow: McpOAuthFlow | null;
+  tokens: Record<string, McpOAuthPublicToken>;
+  servers: McpServer[];
+};
+
+export type McpOAuthRefreshResult = {
+  ok: boolean;
+  oauth: McpOAuthPublicToken | null;
+  servers: McpServer[];
+};
+
+export type McpOAuthClearResult = {
+  ok: boolean;
+  name: string;
+  cleared: boolean;
+  tokens: Record<string, McpOAuthPublicToken>;
+  servers: McpServer[];
+};
+
+export type McpToolPolicyPatchInput = {
+  permissions?: Record<string, McpToolPermission>;
+  include?: string[];
+  exclude?: string[];
+  readOnly?: string[];
+  maxTools?: number;
+  gated?: boolean;
+  connect?: boolean;
+};
+
+export type McpToolPolicyPatchResult = {
+  ok: boolean;
+  server: string;
+  policy: McpToolPolicy;
+  tools: McpServerTool[];
+  servers: McpServer[];
 };
 
 export type McpCatalogPreset = {
