@@ -8,7 +8,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,7 +69,8 @@ test(
 
       const health = await gateway.health();
       assert.equal(health.ok, true);
-      assert.equal(health.version, '0.0.8');
+      const uiVersion = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+      assert.equal(health.version, uiVersion, 'Gateway and Nexus must use the same release version');
       console.log('health', JSON.stringify(health));
 
       const sessions = await gateway.listSessions();

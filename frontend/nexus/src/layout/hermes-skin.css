@@ -7,7 +7,9 @@
 @font-face { font-family: "JetBrains Mono"; src: url("/fonts/JetBrainsMono-Regular-CA-Os4ii.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 
 /* Measured on the Hermes interface: background #0d0d23, text #f2f2f2, selected rows white at 10%, rows 32 px. */
-body, .nx-app.nx-app {
+/* The workspace keeps its dark chat canvas even with light system chrome.
+   Resolve the foreground and panel tokens together on the chat itself. */
+body, .nx-app.nx-app, .nx-app .nx-chat {
   --aether-font-family: "Mona Sans", "Noto Sans Thai", "Sukhumvit Set", -apple-system, "SF Pro Text", Inter, ui-sans-serif, sans-serif;
   --aether-font-mono: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
   --aether-color-bg-app: #0b0b1a;

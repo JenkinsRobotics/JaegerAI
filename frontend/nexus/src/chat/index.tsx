@@ -147,7 +147,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     ? state.pending.answer || state.pending.reasoning || state.pending.tools.length ? 'Responding' : 'Thinking'
     : offline ? 'Offline' : state.turnState && state.turnState !== 'idle' ? state.turnState : 'Ready';
 
-  // Single persistent ConversationRail instance (Spec §D.3): placed via CSS as docked column or overlay drawer, never rendered twice.
+  // A hidden dock cannot host the narrow drawer. Mount only one conversation list at a time.
   const railOverlay = drawer === 'chats';
   const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
@@ -167,8 +167,9 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
   return (
     <div className="nx-chat" data-simple={!!simple} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
-      {railOverlay && <button type="button" className="nx-chat-rail-shade" aria-label="Close chat list" onClick={closeDrawer} />}
-      {view?.sessions ? createPortal(railNode, view.sessions) : <div className="nx-chat-rail-host" data-open={railOverlay}>{railNode}</div>}
+      {railOverlay
+        ? <EdgeSheet left close={closeDrawer}>{railNode}</EdgeSheet>
+        : view?.sessions ? createPortal(railNode, view.sessions) : <div className="nx-chat-rail-host">{railNode}</div>}
       {drawer==='files'&&<EdgeSheet close={closeDrawer}>{gateway.workspace?<WorkspaceTool api={gateway.workspace} sid={state.sessionId} review={false}/>:<p>Workspace not connected.</p>}</EdgeSheet>}
       {drawer==='tour' && <Drawer label="Introduction" close={closeDrawer}>
         <h2>Welcome to Jaeger</h2><p>Open the chat list to start or resume a conversation. Use the plus in the message bar to attach images.</p>
