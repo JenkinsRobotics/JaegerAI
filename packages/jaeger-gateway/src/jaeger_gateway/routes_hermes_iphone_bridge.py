@@ -55,8 +55,14 @@ _HOP_BY_HOP_HEADERS = frozenset({
 
 
 def _upstream_base(override: str | None = None) -> str:
-    raw = (override if override is not None else os.environ.get("JAEGER_HERMES_BRIDGE_UPSTREAM", DEFAULT_HERMES_UPSTREAM))
-    return (raw or "").strip().rstrip("/")
+    if override is not None:
+        return override.strip().rstrip("/")
+    env_val = os.environ.get("JAEGER_HERMES_BRIDGE_UPSTREAM")
+    if env_val is not None:
+        return env_val.strip().rstrip("/")
+    if os.environ.get("JAEGER_TEST_HEADLESS") == "1":
+        return ""
+    return DEFAULT_HERMES_UPSTREAM
 
 
 def _load_basic_auth_config(hermes_config_path: Path | None = None) -> dict[str, str]:
@@ -267,8 +273,8 @@ async def _handle_standalone_fallback(
         return web.json_response({"sessions": rows, "total": len(rows)})
 
     return web.json_response(
-        {"error": "hermes_protocol_upstream_unavailable", "detail": "Local Hermes protocol worker is offline."},
-        status=503,
+        {"error": "Endpoint not available."},
+        status=404,
     )
 
 
