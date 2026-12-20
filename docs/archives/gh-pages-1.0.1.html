@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="JaegerAI v1.0.1 — A 100% modular, local-first cognitive AI platform for macOS (Apple Silicon & Intel), Linux, and Windows x64. Portable Jaeger Core installer + full 32 GB Apple Silicon stack.">
+<meta property="og:title" content="JaegerAI v1.0.1 — Cross-Platform Local-First Cognitive AI Platform">
+<meta property="og:description" content="Portable Jaeger Core for macOS, Linux & Windows + 30 standalone Python packages, 6 React 19 UI packages, Authorized Task Handling, OWASP Model Risk Cards, and 24/7 voice & VRM avatar presence.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#0a0e14">
+<title>JaegerAI v1.0.1 — Cross-Platform Local-First Cognitive AI Platform</title>
+<link rel="icon" type="image/png" href="https://jenkinsrobotics.com/wp-content/uploads/2021/04/cropped-cropped-Jenkins-logo-transparent-1.png">
+<style>
+  :root {
+    --bg:        #0a0e14;
+    --bg2:       #0d1117;
+    --panel:     #11161d;
+    --panel2:    #161b22;
+    --fg:        #c9d1d9;
+    --heading:   #f0f6fc;
+    --muted:     #8b949e;
+    --border:    #21262d;
+    --border2:   #30363d;
+    --accent:    #58a6ff;
+    --accent2:   #79c0ff;
+    --accent3:   #1f6feb;
+    --glow:      rgba(88, 166, 255, 0.18);
+    --green:     #3fb950;
+    --warn:      #d29922;
+    --red:       #f85149;
+    --radius:    12px;
+    --mono:      'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans:      -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+
+  body {
+    margin: 0;
+    color: var(--fg);
+    font-family: var(--sans);
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(1200px 600px at 80% -15%, rgba(88,166,255,0.16), transparent 60%),
+      radial-gradient(900px 600px at -5% 5%, rgba(31,111,235,0.18), transparent 55%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { color: var(--accent2); }
+
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  code.inline {
+    background: var(--panel2); padding: 2px 7px; border-radius: 5px;
+    border: 1px solid var(--border); font-family: var(--mono);
+    font-size: 13px; color: var(--accent2);
+  }
+
+  nav {
+    position: sticky; top: 0; z-index: 50;
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    background: rgba(10, 14, 20, 0.86);
+    border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { display: flex; align-items: center; justify-content: space-between; height: 64px; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 17px; color: var(--heading); letter-spacing: -0.01em; }
+  .brand-logo { flex-shrink: 0; border-radius: 6px; filter: drop-shadow(0 0 8px var(--glow)); }
+  .version-pill {
+    font-family: var(--mono); font-size: 11px; font-weight: 600;
+    padding: 2px 8px; border-radius: 999px;
+    background: rgba(63, 185, 80, 0.14); color: var(--green);
+    border: 1px solid rgba(63, 185, 80, 0.35);
+  }
+  .nav-links { display: flex; align-items: center; gap: 22px; }
+  .nav-links a { color: var(--muted); font-size: 14px; font-weight: 500; transition: color .15s ease; }
+  .nav-links a:hover { color: var(--heading); }
+
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 18px; border-radius: 10px; font-weight: 600; font-size: 14px;
+    border: 1px solid var(--border2); color: var(--heading); background: var(--panel);
+    transition: transform .12s ease, border-color .15s ease, background .15s ease;
+    cursor: pointer; font-family: inherit;
+  }
+  .btn:hover { transform: translateY(-1px); border-color: var(--accent); color: var(--accent2); }
+  .btn.primary {
+    background: linear-gradient(135deg, var(--accent3), var(--accent));
+    color: #fff; border: 1px solid var(--accent3);
+    box-shadow: 0 4px 20px rgba(88, 166, 255, 0.25);
+  }
+  .btn.primary:hover { color: #fff; filter: brightness(1.08); }
+
+  .hero {
+    padding: 96px 0 72px;
+    position: relative; overflow: hidden;
+  }
+  /* The hero background of the Jaeger site template: drifting grid, glows, scan line and points of light. */
+  .hero .wrap { position: relative; z-index: 2; }
+  .hero-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+  .hero-bg::before {
+    content: ""; position: absolute; inset: -40px;
+    background-image:
+      linear-gradient(rgba(88,166,255,0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(88,166,255,0.07) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%);
+    -webkit-mask-image: radial-gradient(ellipse at center, #000 30%, transparent 78%);
+    animation: grid-drift 32s linear infinite;
+  }
+  @keyframes grid-drift { from { transform: translate(0, 0); } to { transform: translate(48px, 48px); } }
+  .hero-bg .orb { position: absolute; width: 540px; height: 540px; border-radius: 50%; filter: blur(80px); opacity: 0.55; will-change: transform; }
+  .hero-bg .orb.one { background: radial-gradient(circle, rgba(88,166,255,0.55), transparent 70%); top: -180px; left: -120px; animation: orb-float-1 22s ease-in-out infinite; }
+  .hero-bg .orb.two { background: radial-gradient(circle, rgba(31,111,235,0.5), transparent 70%); bottom: -200px; right: -120px; animation: orb-float-2 28s ease-in-out infinite; }
+  .hero-bg .orb.three { width: 320px; height: 320px; background: radial-gradient(circle, rgba(121,192,255,0.35), transparent 70%); top: 30%; left: 50%; transform: translate(-50%, -50%); animation: orb-pulse 9s ease-in-out infinite; }
+  @keyframes orb-float-1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(140px, 80px) scale(1.12); } }
+  @keyframes orb-float-2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-100px, -60px) scale(1.08); } }
+  @keyframes orb-pulse { 0%, 100% { opacity: 0.32; transform: translate(-50%, -50%) scale(1); } 50% { opacity: 0.55; transform: translate(-50%, -50%) scale(1.18); } }
+  .hero-bg .scan {
+    position: absolute; left: 0; right: 0; height: 180px;
+    background: linear-gradient(180deg, transparent 0%, rgba(88,166,255,0.10) 50%, transparent 100%);
+    animation: scan-sweep 14s linear infinite; will-change: transform;
+  }
+  @keyframes scan-sweep { 0% { transform: translateY(-100%); opacity: 0; } 8% { opacity: 1; } 92% { opacity: 1; } 100% { transform: translateY(110vh); opacity: 0; } }
+  .hero-bg .dot { position: absolute; width: 4px; height: 4px; border-radius: 50%; background: var(--accent2); box-shadow: 0 0 8px var(--accent2); opacity: 0.7; }
+  .hero-bg .dot.a { top: 22%; left: 14%; animation: dot-drift 13s ease-in-out infinite; }
+  .hero-bg .dot.b { top: 70%; left: 22%; animation: dot-drift 17s ease-in-out infinite reverse; }
+  .hero-bg .dot.c { top: 30%; right: 18%; animation: dot-drift 19s ease-in-out infinite; }
+  .hero-bg .dot.d { top: 78%; right: 12%; animation: dot-drift 15s ease-in-out infinite reverse; }
+  .hero-bg .dot.e { top: 12%; left: 52%; animation: dot-drift 21s ease-in-out infinite; }
+  @keyframes dot-drift { 0%, 100% { transform: translate(0, 0); opacity: 0.5; } 50% { transform: translate(20px, -16px); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .hero-bg::before, .hero-bg .orb, .hero-bg .scan, .hero-bg .dot { animation: none !important; }
+  }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-family: var(--mono); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--accent2); background: rgba(88,166,255,0.1);
+    border: 1px solid rgba(88,166,255,0.28); padding: 5px 12px; border-radius: 999px;
+    margin-bottom: 22px;
+  }
+  .hero h1 {
+    margin: 0 0 20px; font-size: clamp(36px, 5.4vw, 60px); line-height: 1.08;
+    letter-spacing: -0.03em; color: var(--heading); max-width: 920px;
+  }
+  .grad {
+    background: linear-gradient(120deg, var(--accent2), var(--accent), #a5d6ff);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .lead {
+    font-size: clamp(16px, 2vw, 19px); color: var(--muted); max-width: 780px; margin: 0 0 30px;
+  }
+  .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 44px; }
+
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px;
+  }
+  .stat {
+    background: rgba(17, 22, 29, 0.85); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 18px 20px;
+  }
+  .stat-val { font-family: var(--mono); font-size: 26px; font-weight: 700; color: var(--heading); line-height: 1.15; }
+  .stat-lbl { font-size: 13px; color: var(--muted); margin-top: 4px; }
+
+  section {
+    padding: 84px 0;
+    border-top: 1px solid var(--border);
+  }
+  section:nth-of-type(odd) {
+    background-color: var(--bg2);
+    background-image: radial-gradient(circle, rgba(88,166,255,0.05) 1px, transparent 1.4px);
+    background-size: 28px 28px;
+  }
+  section:nth-of-type(even) {
+    background-color: var(--bg);
+    background-image: radial-gradient(circle, rgba(88,166,255,0.035) 1px, transparent 1.4px);
+    background-size: 28px 28px;
+  }
+
+  .sec-tag {
+    font-family: var(--mono); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--accent); margin-bottom: 8px;
+  }
+  h2.h {
+    margin: 0 0 12px; font-size: clamp(26px, 3.6vw, 38px); line-height: 1.16;
+    letter-spacing: -0.02em; color: var(--heading);
+  }
+  .sub { color: var(--muted); max-width: 760px; margin: 0 0 36px; font-size: 16px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 24px;
+    transition: border-color .18s ease, transform .18s ease;
+  }
+  .card:hover { border-color: var(--border2); transform: translateY(-2px); }
+  .card h3 { margin: 0 0 8px; font-size: 18px; color: var(--heading); letter-spacing: -0.01em; }
+  .card p { margin: 0; font-size: 14.5px; color: var(--muted); }
+  .card .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+  .pill {
+    font-family: var(--mono); font-size: 11.5px; color: var(--accent2);
+    background: rgba(88,166,255,0.08); border: 1px solid rgba(88,166,255,0.22);
+    padding: 2px 8px; border-radius: 6px;
+  }
+
+  .layers { display: grid; gap: 10px; }
+  .layer {
+    display: grid; grid-template-columns: 220px 1fr; gap: 18px; align-items: baseline;
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 16px 20px;
+  }
+  .layer-name { font-weight: 700; color: var(--heading); font-size: 14.5px; }
+  .layer-desc { font-size: 14px; color: var(--muted); }
+  .layer-desc code { color: var(--accent2); font-family: var(--mono); font-size: 12.5px; }
+
+  .tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+  .tier {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 24px; border-top: 3px solid var(--accent);
+  }
+  .tier.t2 { border-top-color: var(--green); }
+  .tier.t3 { border-top-color: var(--warn); }
+  .tier .t-label { font-family: var(--mono); font-size: 12px; color: var(--accent2); margin-bottom: 6px; }
+  .tier.t2 .t-label { color: var(--green); }
+  .tier.t3 .t-label { color: var(--warn); }
+  .tier h3 { margin: 0 0 8px; color: var(--heading); font-size: 18px; }
+  .tier p { margin: 0; font-size: 14.5px; color: var(--muted); }
+
+  .install-grid { display: grid; gap: 20px; }
+  .terminal {
+    background: #070a0f; border: 1px solid var(--border2); border-radius: var(--radius);
+    overflow: hidden; box-shadow: 0 18px 48px rgba(0,0,0,0.4);
+  }
+  .term-bar {
+    display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+    background: var(--panel2); border-bottom: 1px solid var(--border);
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--border2); }
+  .dot.r { background: #f85149; } .dot.y { background: #d29922; } .dot.g { background: #3fb950; }
+  pre {
+    margin: 0; padding: 20px 22px; overflow-x: auto;
+    font-family: var(--mono); font-size: 13.5px; line-height: 1.7; color: #e6edf3;
+  }
+  .c { color: #8b949e; }
+  .k { color: var(--accent2); }
+
+  .milestones { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .milestone {
+    background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 22px;
+  }
+  .milestone.live {
+    border-color: rgba(63,185,80,0.45);
+    background: linear-gradient(180deg, rgba(63,185,80,0.08), var(--panel));
+  }
+  .milestone h4 { margin: 0 0 6px; font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+  .milestone.live h4 { color: var(--green); }
+  .milestone h3 { margin: 0 0 8px; font-size: 18px; color: var(--heading); }
+  .milestone p { margin: 0; font-size: 14px; color: var(--muted); }
+
+  footer {
+    border-top: 1px solid var(--border); background: #070a0f; padding: 48px 0;
+  }
+  footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 36px; }
+  .foot-brand { display: flex; gap: 14px; align-items: flex-start; max-width: 420px; }
+  .foot-line { font-weight: 700; color: var(--heading); font-size: 15px; }
+  .foot-sub { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  .foot-motto { color: var(--muted); font-size: 13px; font-style: italic; margin-top: 8px; }
+  .foot-cols { display: flex; flex-wrap: wrap; gap: 40px; }
+  .foot-col { display: flex; flex-direction: column; gap: 8px; }
+  .foot-h { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: var(--heading); margin-bottom: 4px; }
+  .foot-col a { font-size: 13.5px; color: var(--muted); }
+  .foot-col a:hover { color: var(--accent2); }
+
+  @media (max-width: 780px) {
+    .nav-links { display: none; }
+    .layer { grid-template-columns: 1fr; gap: 6px; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#">
+      <img class="brand-logo" src="https://jenkinsrobotics.com/wp-content/uploads/2021/04/cropped-cropped-Jenkins-logo-transparent-1.png" alt="Jenkins Robotics" width="30" height="30">
+      <span>JaegerAI</span>
+      <span class="version-pill">v1.0.1</span>
+    </a>
+    <div class="nav-links">
+      <a href="#capabilities">Capabilities</a>
+      <a href="#architecture">Architecture</a>
+      <a href="#memory">32 GB Budget</a>
+      <a href="#install">Install</a>
+      <a href="#roadmap">History</a>
+      <a class="btn" href="https://github.com/JenkinsRobotics/JaegerAI" target="_blank" rel="noopener">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="hero-bg" aria-hidden="true">
+    <div class="orb one"></div>
+    <div class="orb two"></div>
+    <div class="orb three"></div>
+    <div class="scan"></div>
+    <div class="dot a"></div>
+    <div class="dot b"></div>
+    <div class="dot c"></div>
+    <div class="dot d"></div>
+    <div class="dot e"></div>
+  </div>
+  <div class="wrap">
+    <div class="eyebrow">Apache-2.0 · macOS (Apple Silicon &amp; Intel) · Linux · Windows x64</div>
+    <h1>A persistent, modular cognitive platform — <span class="grad">built to run locally on your machine.</span></h1>
+    <p class="lead">
+      <em>Conversation is an interface to the intelligence, not its execution loop.</em>
+      Install browser-first <strong>Jaeger Core</strong> on macOS, Linux, or Windows x64 in one step — or deploy the full 32 GB Apple Silicon stack with 30 standalone Python packages, 6 React 19 UI packages, embedded SQLite WAL, and zero external infrastructure daemons.
+    </p>
+    <div class="cta-row">
+      <a class="btn primary" href="https://github.com/JenkinsRobotics/JaegerAI/releases/latest" target="_blank" rel="noopener">Download Jaeger Core v1.0.1</a>
+      <a class="btn" href="#install">Quick Start</a>
+      <a class="btn" href="https://github.com/JenkinsRobotics/JaegerAI" target="_blank" rel="noopener">View Source on GitHub</a>
+      <a class="btn" href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="stat-val">4 OS</div><div class="stat-lbl">CI-verified: Apple Silicon, Intel Mac, Linux &amp; Windows</div></div>
+      <div class="stat"><div class="stat-val">30 + 6</div><div class="stat-lbl">Standalone Python &amp; React 19 VRM UI packages</div></div>
+      <div class="stat"><div class="stat-val">0</div><div class="stat-lbl">External daemons (no Docker, Redis, or Postgres)</div></div>
+      <div class="stat"><div class="stat-val">100%</div><div class="stat-lbl">Local-first state with neutral first-run profile</div></div>
+    </div>
+  </div>
+</header>
+
+<section id="capabilities">
+  <div class="wrap">
+    <div class="sec-tag">Capabilities</div>
+    <h2 class="h">Everything modular. Owner-controlled by design.</h2>
+    <p class="sub">Every capability lives in an independently testable package under <code class="inline">packages/</code> with strict AST-enforced layering, fail-closed authority, and Gateway-owned permissions.</p>
+    <div class="grid">
+      <div class="card">
+        <h3>Portable Jaeger Core &amp; 5-Tab Studio UI</h3>
+        <p>Run the full Gateway (<code class="inline">:33418</code>) and React 19 WebUI (<code class="inline">:8790</code>) on macOS, Linux, or Windows with only Python 3.11–3.12 — bundled WebUI, neutral owner profile, 2D/3D VRM avatar stage, and Virtual Office.</p>
+        <div class="pill-row"><span class="pill">jaeger core</span><span class="pill">@jaeger/ui-avatar</span><span class="pill">@jaeger/ui-office</span></div>
+      </div>
+      <div class="card">
+        <h3>Gateway-Owned Authorized Tasks</h3>
+        <p>Model-free owner workflows (<code class="inline">/find</code>, <code class="inline">/audit</code>, <code class="inline">/connect</code>, <code class="inline">/recover</code>) with scoped grants, untrusted-origin rejection, automatic cloud refusal recovery, and saved <code class="inline">~/.ssh/config</code> &amp; Tailscale reuse.</p>
+        <div class="pill-row"><span class="pill">jaeger-gateway</span><span class="pill">jaeger-authority</span><span class="pill">jaeger-tools</span></div>
+      </div>
+      <div class="card">
+        <h3>Provider Telemetry &amp; OWASP Model Risk Cards</h3>
+        <p>Live Ollama Cloud &amp; OpenRouter balance/usage telemetry, SQLite WAL cost ledger, 18 standard industry risk flags (OWASP LLM Top 10, over-refusal, BFCL, 32 GB fit), and Cloud vs Local head-to-head evals.</p>
+        <div class="pill-row"><span class="pill">jaeger-models</span><span class="pill">jaeger-orchestration</span></div>
+      </div>
+      <div class="card">
+        <h3>24/7 Voice &amp; Living Avatar Presence</h3>
+        <p>Apple Silicon MLX Kokoro TTS + Whisper STT paired with layered <code class="inline">&lt;ignore&gt;</code>/<code class="inline">&lt;reply&gt;</code> ambient speech gating, self-speech echo filtering, <code class="inline">avatar-control/v1</code> stage link, and optional NexusUI Vita VRM shell.</p>
+        <div class="pill-row"><span class="pill">jaeger-realtime</span><span class="pill">jaeger-avatar</span><span class="pill">jaeger-kokoro-tts</span></div>
+      </div>
+      <div class="card">
+        <h3>Native macOS &amp; Robotics Embodiment</h3>
+        <p>Direct Apple Mail, Calendar, Reminders, and Notes integration alongside macOS Seatbelt sandboxing, JP01 droid hardware (<code class="inline">EStopLatch</code>), fail-closed <code class="inline">NexusStationBridge</code>, and headless Mineflayer Minecraft co-op.</p>
+        <div class="pill-row"><span class="pill">jaeger-macos</span><span class="pill">jaeger-hardware</span><span class="pill">jaeger-droid</span></div>
+      </div>
+      <div class="card">
+        <h3>Open Ecosystem Interop</h3>
+        <p>OpenAI-compatible <code class="inline">/v1/chat/completions</code>, zero-dependency stdlib <code class="inline">JaegerClient</code> Python SDK, 1-click MCP 2.x presets (<code class="inline">aether_studio</code>, <code class="inline">jaeger_arena</code>, <code class="inline">rea</code>), Deep Research, Kanban board, and Discord room guard.</p>
+        <div class="pill-row"><span class="pill">jaeger-mcp</span><span class="pill">jaeger-channels</span><span class="pill">jaeger-evals</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="architecture">
+  <div class="wrap">
+    <div class="sec-tag">Architecture</div>
+    <h2 class="h">Strict package layering. Zero in-repo junk.</h2>
+    <p class="sub">Standalone packages under <code class="inline">packages/jaeger-*</code> never import the app composition root. Virtualenvs live outside the repo at <code class="inline">~/.jaeger/</code> and releases stage only tracked source files.</p>
+    <div class="layers">
+      <div class="layer"><div class="layer-name">Core Spine &amp; Models</div><div class="layer-desc"><code>jaeger-contracts</code>, <code>jaeger-events</code>, <code>jaeger-reliability</code>, <code>jaeger-models</code> — zero-dep Protocol ports, Ollama/OpenAI/Anthropic streaming, provider telemetry, OWASP risk cards, Cookbook &amp; Roundtable.</div></div>
+      <div class="layer"><div class="layer-name">Authority &amp; Security</div><div class="layer-desc"><code>jaeger-authority</code>, <code>jaeger-skills</code>, <code>jaeger-mcp</code>, <code>jaeger-checkpoints</code> — Seatbelt sandboxing, secret redaction, AST Skills Guard, external agent importer, live MCP 2.x.</div></div>
+      <div class="layer"><div class="layer-name">Cognition &amp; Memory 2.0</div><div class="layer-desc"><code>jaeger-cognition</code>, <code>jaeger-memory</code>, <code>jaeger-loop</code>, <code>jaeger-orchestration</code> — 24/7 CognitiveLifeLoop, SQLite WAL WorldModel, BUILD/PLAN modes, Deep Research, Kanban board &amp; reminders.</div></div>
+      <div class="layer"><div class="layer-name">Presence &amp; Embodiment</div><div class="layer-desc"><code>jaeger-realtime</code>, <code>jaeger-vision</code>, <code>jaeger-droid</code>, <code>jaeger-hardware</code>, <code>jaeger-embodiment-minecraft</code> — voice gate + echo filter, JP01 E-Stop latch, NexusUI bridge, Minecraft co-op.</div></div>
+      <div class="layer"><div class="layer-name">Studio UI &amp; Gateway</div><div class="layer-desc"><code>jaeger-gateway</code>, <code>jaeger-avatar</code>, <code>jaeger-macos</code>, <code>jaeger-tools</code>, <code>@jaeger/ui-*</code> — standalone aiohttp Gateway (:33418), Authorized Task Engine, 5-Tab Studio WebUI (:8790), NexusUI &amp; Swift shell.</div></div>
+    </div>
+  </div>
+</section>
+
+<section id="memory">
+  <div class="wrap">
+    <div class="sec-tag">32 GB Apple Silicon Discipline</div>
+    <h2 class="h">Three priority tiers keep one machine aware 24/7.</h2>
+    <p class="sub">Enforced in-process by <code class="inline">jaeger_orchestration.ResourceGovernor</code> — max one heavy model resident at a time, instant SQLite WAL preemption, and hard-pruned camera frame buffers.</p>
+    <div class="tiers">
+      <div class="tier">
+        <div class="t-label">TIER 1 · HIGHEST</div>
+        <h3>OWNER_WORK</h3>
+        <p>Instantly preempts idle background tasks and reserves the single heavy model slot (LLM or VLM, never both simultaneously) for interactive coding, research, or studio production.</p>
+      </div>
+      <div class="tier t2">
+        <div class="t-label">TIER 2 · ALWAYS-ON</div>
+        <h3>AWARENESS_SAFETY</h3>
+        <p>Lightweight 24/7 Kokoro MLX TTS, Whisper STT, rolling-pruned camera buffer (max 6 resident frames), and hardware/software L2 E-Stop latch.</p>
+      </div>
+      <div class="tier t3">
+        <div class="t-label">TIER 3 · BACKGROUND</div>
+        <h3>IDLE_LIFE</h3>
+        <p>When the owner is away and RAM headroom is healthy, pursues persistent multi-day goals (such as headless Minecraft co-op at ~150 MB RAM / 0 GPU) with instant checkpointing on return.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <div class="sec-tag">Quick Start</div>
+    <h2 class="h">Install on macOS, Linux, or Windows in minutes.</h2>
+    <p class="sub">Choose portable <strong>Jaeger Core</strong> (Python 3.11–3.12 only, zero Node.js/MLX required) or the full macOS source checkout.</p>
+    <div class="install-grid">
+      <div class="terminal">
+        <div class="term-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>Option A — Portable Jaeger Core (macOS Apple Silicon &amp; Intel · Linux · Windows x64)</span></div>
+        <pre><span class="c"># 1. Download &amp; extract jaeger-core-1.0.1.zip from GitHub Releases</span>
+<span class="c">#    https://github.com/JenkinsRobotics/JaegerAI/releases/latest</span>
+
+<span class="c"># 2. Install into ~/.jaeger/core-venv (macOS / Linux):</span>
+<span class="k">python3</span> install-core.py
+
+<span class="c">#    Or on Windows (PowerShell):</span>
+<span class="k">py</span> -3.12 install-core.py
+
+<span class="c"># 3. Run the exact launch command printed by the installer, then open:</span>
+<span class="k">http://127.0.0.1:8790</span></pre>
+      </div>
+
+      <div class="terminal">
+        <div class="term-bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>Option B — Full macOS / Linux Source Setup (32 GB Apple Silicon Stack)</span></div>
+        <pre><span class="c"># Clone and run reproducible setup (profiles: core | business | companion | droid | full)</span>
+<span class="k">git clone</span> https://github.com/JenkinsRobotics/JaegerAI.git
+<span class="k">cd</span> JaegerAI
+<span class="k">./install.sh</span> --profile full
+
+<span class="c"># Verify packages, binaries, WebUI build, and live Gateway</span>
+<span class="k">./jaeger</span> doctor
+
+<span class="c"># Start Gateway (:33418) + 5-Tab Studio WebUI (:8790) and open in browser</span>
+<span class="k">./jaeger</span> start
+<span class="k">./jaeger</span> open
+
+<span class="c"># Run full backend + AST layering + frontend Vitest + external Vite verification</span>
+<span class="k">./jaeger</span> verify</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="roadmap">
+  <div class="wrap">
+    <div class="sec-tag">Release History</div>
+    <h2 class="h">From monorepo experiment to cross-platform cognitive platform.</h2>
+    <p class="sub">See the complete release history in <a href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/CHANGELOG.md" target="_blank" rel="noopener">CHANGELOG.md</a>.</p>
+    <div class="milestones">
+      <div class="milestone">
+        <h4>v0.13 — Qualified Loop</h4>
+        <h3>Proven execution &amp; continuity</h3>
+        <p>Qualified streaming cancel, gated write approvals, IDE/WebUI same-session continuity, and advisory claim locking.</p>
+      </div>
+      <div class="milestone">
+        <h4>v1.0.0 — Modular Core</h4>
+        <h3>30 Python + 6 React 19 packages</h3>
+        <p>Zero external daemons, 5-Tab Studio UI + VRM avatar, Cookbook &amp; Roundtable, Deep Research, Apple apps, VoiceLLM gating, and NexusUI hardware bridge.</p>
+      </div>
+      <div class="milestone live">
+        <h4>v1.0.1 — Live Now</h4>
+        <h3>Cross-Platform Core &amp; Owner Control</h3>
+        <p>CI-verified portable Core installer for Apple Silicon, Intel Mac, Linux &amp; Windows x64; public privacy hardening; Gateway Authorized Task Handling; Provider Telemetry &amp; OWASP Model Risk Cards; NexusUI Vita VRM shell.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-brand">
+      <img src="https://jenkinsrobotics.com/wp-content/uploads/2021/04/cropped-cropped-Jenkins-logo-transparent-1.png" alt="Jenkins Robotics" width="42" height="42" loading="lazy">
+      <div>
+        <div class="foot-line">JaegerAI v1.0.1 · Apache-2.0</div>
+        <div class="foot-sub">
+          A <a href="https://jenkinsrobotics.com" target="_blank" rel="noopener">Jenkins Robotics</a> project — local-first cognitive AI for desktop &amp; robotics.
+        </div>
+        <div class="foot-motto">&ldquo;Engineering the future, one robot at a time.&rdquo;</div>
+      </div>
+    </div>
+    <div class="foot-cols">
+      <div class="foot-col">
+        <div class="foot-h">Project</div>
+        <a href="https://github.com/JenkinsRobotics/JaegerAI" target="_blank" rel="noopener">GitHub repo</a>
+        <a href="https://github.com/JenkinsRobotics/JaegerAI/releases/latest" target="_blank" rel="noopener">Latest Release</a>
+        <a href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/docs/getting-started.md" target="_blank" rel="noopener">Getting Started</a>
+        <a href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
+        <a href="https://github.com/JenkinsRobotics/JaegerAI/blob/master/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Attributions</a>
+      </div>
+      <div class="foot-col">
+        <div class="foot-h">Ecosystem</div>
+        <a href="https://github.com/JenkinsRobotics/JaegerAvatar" target="_blank" rel="noopener">JaegerAvatar</a>
+        <a href="https://github.com/JenkinsRobotics/JaegerArena" target="_blank" rel="noopener">JaegerArena</a>
+        <a href="https://github.com/JenkinsRobotics/NexusUI" target="_blank" rel="noopener">NexusUI</a>
+        <a href="https://github.com/JenkinsRobotics/AetherStudio" target="_blank" rel="noopener">AetherStudio</a>
+      </div>
+      <div class="foot-col">
+        <div class="foot-h">Jenkins Robotics</div>
+        <a href="https://jenkinsrobotics.com" target="_blank" rel="noopener">jenkinsrobotics.com</a>
+        <a href="https://jenkinsrobotics.github.io" target="_blank" rel="noopener">Project index</a>
+        <a href="https://discord.gg/sAnE5pRVyT" target="_blank" rel="noopener">Discord</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
