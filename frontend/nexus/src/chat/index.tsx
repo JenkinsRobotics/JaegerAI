@@ -18,9 +18,10 @@ import { ConversationRail } from './ConversationRail.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
 import { ContextMeter } from './ContextMeter.tsx';
-import { FileDiff } from 'lucide-react';
+import { FileDiff, Layers } from 'lucide-react';
 import { RewindDialog } from './RewindDialog.tsx';
 import { ReviewPane } from './ReviewPane.tsx';
+import { TaskRoster } from './TaskRoster.tsx';
 import { Transcript } from './Transcript.tsx';
 import { Welcome } from './Welcome.tsx';
 import { SetupChecklist } from './SetupChecklist.tsx';
@@ -79,6 +80,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [help, setHelp] = useState(false);
   const [rewindOpen, setRewindOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [welcomeKey, setWelcomeKey] = useState(0);
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
   const [setupDismissed, setSetupDismissed] = useState<boolean>(() => isSetupChecklistDismissed());
@@ -102,6 +104,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   },[chatRequest,controller]);
   const helpOpen = useRefValue(help);
   const reviewOpenRef = useRefValue(reviewOpen);
+  const tasksOpenRef = useRefValue(tasksOpen);
 
   // Keyboard shortcuts: new chat, focus the composer, stop a streaming reply, show help.
   useEffect(() => {
@@ -111,7 +114,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
       'focus-composer': () => root.current?.querySelector<HTMLTextAreaElement>('textarea.nx-chat-input')?.focus(),
       'toggle-help': () => setHelp((h) => !h),
       'toggle-review': () => setReviewOpen((r) => !r),
-      stop: () => (reviewOpenRef.current ? setReviewOpen(false) : helpOpen.current ? setHelp(false) : void controller.stop()),
+      'toggle-tasks': () => setTasksOpen((t) => !t),
+      stop: () => (tasksOpenRef.current ? setTasksOpen(false) : reviewOpenRef.current ? setReviewOpen(false) : helpOpen.current ? setHelp(false) : void controller.stop()),
     };
     const target = shortcuts === 'document' ? document : root.current;
     if (!target) return;
@@ -271,7 +275,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         {simple ? <div className="nx-chat-floating" data-slot="portal-simple-panel-toggle">
           {leftControl}{rightControl}
         </div> : <header className="nx-chat-bar" data-window-drag="">
-          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)}/>
+          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
             <ContextMeter state={state} controller={controller} disabled={offline} onOpenRewind={() => setRewindOpen(true)} />
             {state.sessionId && (
@@ -286,6 +290,21 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
                 <FileDiff size={14} aria-hidden="true" />
               </button>
             )}
+            <button
+              type="button"
+              className="nx-review-btn"
+              aria-label="Background tasks"
+              title="Background task roster (⌘⇧T)"
+              aria-pressed={tasksOpen}
+              onClick={() => setTasksOpen((t) => !t)}
+            >
+              <Layers size={14} aria-hidden="true" />
+              {(state.openRequest || state.pending) && (
+                <span className="nx-roster-trigger-badge" data-needs-you={Boolean(state.openRequest) || undefined}>
+                  {state.openRequest ? '!' : '1'}
+                </span>
+              )}
+            </button>
             {leftControl}{rightControl}
             <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
           </div>
@@ -314,6 +333,15 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           onSendComments={async (prompt) => {
             if (!offline) await controller.send(prompt);
           }}
+        />
+      )}
+      {tasksOpen && (
+        <TaskRoster
+          state={state}
+          controller={controller}
+          gateway={gateway}
+          offline={offline}
+          onClose={() => setTasksOpen(false)}
         />
       )}
       <ShortcutHelp open={help} onClose={() => setHelp(false)} />

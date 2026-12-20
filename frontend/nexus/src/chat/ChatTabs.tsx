@@ -13,7 +13,7 @@ function download(file:SessionExportFile){
 }
 
 // Tabs are local views. Closing a tab must never delete its session.
-export function ChatTabs({state,controller,chats,agent,rewind,review}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void;rewind?:()=>void;review?:()=>void}){
+export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void;rewind?:()=>void;review?:()=>void;tasks?:()=>void}){
   const id=state.sessionId||'';
   const [opened,setOpened]=useState<string[]>([]);
   const [mode,setMode]=useState<'actions'|'rename'|'delete'|'branches'>('actions');
@@ -87,6 +87,7 @@ export function ChatTabs({state,controller,chats,agent,rewind,review}:{state:Cha
           <button onClick={openBranches}>Branches…</button>
           <button disabled={!!state.pending} onClick={async()=>{try{const r=await controller.compressSession(id);if(!r)report('Compaction is unavailable on this gateway.');else report(summarizeCompressResult(r));}catch(e){report(e instanceof Error?e.message:'Could not compact context.');}}}>Compact context</button>
           {review&&<button onClick={()=>{close();review();}}>Review changes…</button>}
+          {tasks&&<button onClick={()=>{close();tasks();}}>Background tasks…</button>}
           {rewind&&<button disabled={!!state.pending} onClick={()=>{close();rewind();}}>Rewind…</button>}
           <button onClick={async()=>{const file=await controller.exportSession(id,'md');if(file){download(file);close();}else report('Export is unavailable on this gateway.');}}>Export chat (Markdown)</button>
           <button onClick={async()=>{if(await controller.pinChat(id,!current?.pinned))close();else report('Chat pinning is unavailable on this gateway.');}}>{current?.pinned?'Unpin chat':'Pin chat'}</button>
