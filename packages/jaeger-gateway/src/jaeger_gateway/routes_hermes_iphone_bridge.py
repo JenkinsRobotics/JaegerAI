@@ -240,6 +240,8 @@ async def _handle_standalone_fallback(
     """Local credential verification and discovery; canonical chat routes take priority."""
     path = request.path
     method = request.method.upper()
+    if path == "/auth/login" and method == "GET":
+        raise web.HTTPFound("/login")
     if path == "/login" and method == "GET":
         return web.Response(text=LOGIN_PAGE, content_type="text/html", headers={
             "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
@@ -500,7 +502,9 @@ def register_hermes_iphone_bridge_routes(
 
     # Kept for callers using the old signature. Even explicit URLs cannot redirect chat.
     del upstream_url
+    from .phone_api_agents_history import register_phone_agent_history_routes
     from .phone_api_cron import register_phone_cron_routes
+    from .phone_api_media_dash import register_phone_media_dash_routes
     from .phone_api_extras import register_phone_extra_routes
     from .phone_api_files import register_phone_file_routes
     from .phone_api_models import register_phone_model_routes
@@ -580,6 +584,20 @@ def register_hermes_iphone_bridge_routes(
         require_auth=require_auth,
         state=bridge_state,
         store=store,
+    )
+    register_phone_agent_history_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        store=store,
+    )
+    register_phone_media_dash_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        workspace_root=workspace_root,
+        store=store,
+        models_provider=models_provider,
     )
     register_phone_extra_routes(
         app,

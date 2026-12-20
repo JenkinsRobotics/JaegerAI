@@ -290,3 +290,79 @@ async def test_cron_skills_profiles_sessions_and_extras(tmp_path: Path):
             r = await client.get(gap, headers=headers)
             assert r.status == 404
             assert await r.json() == {"error": "Endpoint not available."}
+
+
+@pytest.mark.asyncio
+async def test_agents_history_media_dashboard_and_local_models(tmp_path: Path):
+    app, store, ws_dir = _build_test_app(tmp_path)
+    async with TestClient(TestServer(app)) as client:
+        assert (await client.get("/api/agents")).status == 401
+        headers = await _login(client)
+
+        # /api/agents and /api/agents/{id} return Jaeger, never Hermes Dispatch
+        agents_resp = await client.get("/api/agents", headers=headers)
+        assert agents_resp.status == 200
+        agents_body = await agents_resp.json()
+        assert agents_body["backend"] == "jaeger"
+        names = [a["display_name"] for a in agents_body["agents"]]
+        assert "Jaeger" in names
+        assert not any("Hermes" in n or "Dispatch" in n for n in names)
+
+        ag0 = await (await client.get("/api/agents/default", headers=headers)).json()
+        assert ag0["display_name"] == "Jaeger" and ag0["source"] == "jaeger"
+        assert (await client.get("/api/agents/does-not-exist", headers=headers)).status == 404
+
+        # /api/profiles/{name}
+        prof0 = await (await client.get("/api/profiles/default", headers=headers)).json()
+        assert prof0["display_name"] == "Jaeger" and prof0["source"] == "jaeger"
+
+        # Session history: message lookup, around, timeline, latest-descendant, bulk-delete, prune
+        s = store.create_session(title="History test")
+        sid = s["session_id"]
+        store.append_message(sid, "user", "hello from phone")
+        store.append_message(sid, "assistant", "hello from jaeger")
+        msgs = store.list_messages(sid)
+        assert len(msgs) >= 2
+        first_id = msgs[0]["id"]
+
+        one = await (await client.get(f"/api/sessions/{sid}/messages/{first_id}", headers=headers)).json()
+        assert one["message"]["content"] == "hello from phone"
+        around = await (await client.get(f"/api/sessions/{sid}/messages/around?message_id={first_id}", headers=headers)).json()
+        assert len(around["messages"]) >= 2
+        tl = await (await client.get(f"/api/sessions/{sid}/timeline", headers=headers)).json()
+        assert tl["total"] >= 2
+        ld = await (await client.get(f"/api/sessions/{sid}/latest-descendant", headers=headers)).json()
+        assert ld["latest_descendant_id"] == sid
+
+        s2 = store.create_session(title="Bulk delete me")
+        bd = await (await client.post("/api/sessions/bulk-delete", headers=headers, json={"session_ids": [s2["session_id"], "sess_jaeger_chat"]})).json()
+        assert s2["session_id"] in bd["deleted"] and "sess_jaeger_chat" in bd["skipped"]
+
+        # Chat upload + /api/media + /api/fs/read-data-url
+        up = await client.post(
+            "/api/chat/image-upload",
+            headers=headers,
+            json={"filename": "ping.txt", "content_base64": base64.b64encode(b"jaeger-media").decode()},
+        )
+        assert up.status == 200
+        up_path = (await up.json())["path"]
+        med = await (await client.get(f"/api/media?path={up_path}", headers=headers)).json()
+        assert med["data_url"].startswith("data:text/plain;base64,")
+        med2 = await (await client.get(f"/api/fs/read-data-url?path={up_path}", headers=headers)).json()
+        assert med2["dataUrl"] == med["data_url"]
+
+        # Dashboard theme/font, local models status/hardware, cron blueprints/trigger, memory provider
+        assert (await client.get("/api/dashboard/themes", headers=headers)).status == 200
+        assert (await client.put("/api/dashboard/theme", headers=headers, json={"theme": "light"})).status == 200
+        assert (await (await client.get("/api/dashboard/theme", headers=headers)).json())["theme"] == "light"
+        assert (await client.put("/api/dashboard/font", headers=headers, json={"font": "mono"})).status == 200
+        assert (await (await client.get("/api/dashboard/font", headers=headers)).json())["font"] == "mono"
+
+        lm = await (await client.get("/api/local-models/status", headers=headers)).json()
+        assert lm["backend"] == "jaeger" and lm["count"] == 2
+        hw = await (await client.get("/api/local-models/hardware", headers=headers)).json()
+        assert hw["backend"] == "jaeger" and hw["cpu_count"] >= 1
+        mp = await (await client.get("/api/memory/provider", headers=headers)).json()
+        assert mp["provider"] == "jaeger" and mp["available"] is True
+        bp = await (await client.get("/api/cron/blueprints", headers=headers)).json()
+        assert bp["blueprints"] == []
