@@ -12,14 +12,15 @@ from aiohttp import web
 
 from .routes_hermes_iphone_bridge import _load_basic_auth_config, verify_scrypt_password
 from .contracts import ContractValidationError
-from .phone_protocol import transcript
+from .phone_protocol import CHAT_READS, transcript
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
 PHONE_SESSIONS = web.AppKey("phone_session_list", object)
 PHONE = web.AppKey("phone_session", object)
-PHONE_METHODS = frozenset({
-    "session.active_list", "model.options", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",
+PHONE_METHODS = CHAT_READS | frozenset({
+    "connectors.accounts", "mcp.servers.list", "delegation.status",
+    "session.close", "session.active_list", "model.options", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",
     "ping", "client.capabilities", "gateway.capabilities", "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
     "request.respond",
@@ -60,6 +61,9 @@ class PhoneListener:
             app.router.add_get("/api/sessions", self.list_sessions)
             app.router.add_get("/api/profiles/projects/tree", self.projects)
             app.router.add_get("/api/chat/workspaces", self.workspaces)
+            app.router.add_get("/api/skills", self.empty_catalog)
+            app.router.add_get("/api/cron/jobs", self.empty_catalog)
+            app.router.add_get("/api/dashboard/plugins/hub", self.plugins)
             app.router.add_get("/api/plugins/kanban/boards", self.boards)
             app.router.add_post("/api/auth/ws-ticket", self.ticket)
             app.router.add_get("/api/ws", self.upgrade)
@@ -172,6 +176,15 @@ class PhoneListener:
         return web.json_response(dict(user_id=did, display_name="Paired iPhone", provider="basic",
                                       email="", org_id="", expires_at=int(self.sessions[token][2])))
 
+    async def empty_catalog(self, request):
+        await self.authenticated(self.bearer(request))
+        return web.json_response([])
+
+    async def plugins(self, request):
+        await self.authenticated(self.bearer(request))
+        return web.json_response(dict(plugins=[], orphan_dashboard_plugins=[], providers=dict(
+            memory_provider="", memory_options=[], context_engine="", context_options=[])))
+
     async def active_profile(self, request):
         await self.authenticated(self.bearer(request))
         return web.json_response({"active": "default", "current": "default"})
@@ -221,15 +234,19 @@ class PhoneListener:
         try:
             limit = min(500, max(1, int(request.query.get("limit", "200"))))
             offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
+            order = request.query.get("order", "latest" if not {"limit", "offset"}.intersection(request.query) else "oldest")
+            if order not in ("latest", "oldest"):
+                raise web.HTTPBadRequest()
             page = await asyncio.to_thread(self.session_list, did, "session.history",
-                                           dict(session_id=sid, limit=limit, offset=offset))
+                                           dict(session_id=sid, limit=limit, offset=offset, order=order))
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
         except ValueError:
             raise web.HTTPBadRequest() from None
-        rows = transcript(page["messages"])
+        rows = [dict(row, session_id=sid, observed=0, active=1, compacted=0)
+                for row in transcript(page["messages"])]
         return web.json_response(dict(session_id=sid, profile="default", messages=rows,
-                                      pagination=dict(limit=limit, offset=page["offset"], returned=len(rows),
+                                      pagination=dict(limit=limit, order=order, offset=offset, returned=len(rows),
                                                       has_more=page["has_older"], total=page["total"])),
                                  headers={"Cache-Control": "no-store"})
 
@@ -249,7 +266,7 @@ class PhoneListener:
 
     async def profile_listing(self, device_id, *, include_sessions=True):
         """One paired Gateway profile. Never enumerate unrelated Hermes accounts or home paths."""
-        profile = dict(name="default", display_name="JaegerAI", active=True, is_default=True,
+        profile = dict(name="default", display_name="JaegerAI", is_default=True,
                        path="", model="", provider="", description="JaegerAI on this Mac",
                        skill_count=0, previous_names=[], has_avatar=False)
         if include_sessions and self.session_list:
@@ -268,7 +285,7 @@ class PhoneListener:
                 profile["last_session"] = dict(id=latest["session_id"], title=latest["title"], preview="",
                                                message_count=latest["message_count"] or 0,
                                                started_at=latest["created_at"], last_active=latest["updated_at"])
-        return dict(profiles=[profile], active="default", bot_mode_protocol=False, install_id=self.install_id)
+        return dict(profiles=[profile], bot_mode_protocol=False, install_id=self.install_id)
 
     async def profiles(self, request):
         device_id = await self.authenticated(self.bearer(request))

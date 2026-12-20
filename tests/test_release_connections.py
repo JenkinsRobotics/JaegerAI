@@ -113,6 +113,10 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                     return reply["result"]
                 assert not (await phone_request("groups.capabilities"))["driver"]
                 assert (await phone_request("groups.list"))["rooms"] == []
+                for path in ("/api/skills", "/api/cron/jobs", "/api/dashboard/plugins/hub"):
+                    assert (await client.get(base + path)).status == 401
+                    catalog = await (await client.get(base + path, headers=headers)).json()
+                    assert (catalog["plugins"] if path.endswith("/hub") else catalog) == []
                 boards = base + "/api/plugins/kanban/boards"
                 assert (await client.get(boards)).status == 401
                 assert (await (await client.get(boards, headers=headers)).json())["boards"] == []
@@ -124,8 +128,26 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                 restored = await phone_request("session.resume", session_id=home, cols=50, source="ios",
                                                defer_history=True, omit_messages=True)
                 assert restored["info"]["stored_session_id"] == restored["session_id"] == home
+                assert "queued" not in restored and "handle" not in restored
+                assert restored["session_key"] == home
+                assert (await phone_request("process.list", session_id=home))["processes"] == []
+                assert not (await phone_request("rollback.list", session_id=home))["enabled"]
+                assert (await phone_request("session.usage", session_id=home)) == {"model":"local-phone-model"}
+                assert (await phone_request("session.control.read", session_id=home))["control"]["goal"] is None
+                assert (await phone_request("commands.catalog", session_id=home))["commands"] == {}
+                assert (await phone_request("config.get", session_id=home, key="full")) == {"config": {}}
+                assert (await phone_request("config.get", key="api_key")) == {"value": None}
+                assert (await phone_request("delegation.status"))["active"] == []
+                assert (await phone_request("mcp.servers.list"))["servers"] == []
+                assert (await phone_request("connectors.accounts"))["accounts"] == []
+                await ws.send_json(dict(id=97, jsonrpc="2.0", method="session.control.read",
+                                        params=dict(session_id="missing")))
+                assert (await ws.receive_json(timeout=5))["error"]["code"] == 4004
                 assert restored["messages_omitted"] and restored["messages"] == []
                 assert (await phone_request("session.active_list"))["sessions"][0]["id"] == home
+                assert (await phone_request("session.close", session_id=home))["closed"]
+                assert not (await phone_request("session.close", session_id=home))["closed"]
+                assert (await phone_request("session.active_list"))["sessions"] == []
                 assert (await client.get(base+"/api/sessions/"+home+"/messages",headers=headers)).status == 200
                 assert str(tmp_path) not in str(listing)
                 status = await (await client.get(base+"/api/status")).json()
@@ -138,7 +160,8 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                 assert denied["id"] == 0 and denied["error"]["code"] == 4003
                 await ws.send_json({"jsonrpc":"2.0","method":"session.create","params":{"title":"From phone","source":"ios","profile":"default","cols":80},"id":"1"})
                 created = (await ws.receive_json(timeout=5))["result"]
-                sid = created["handle"]["session_id"]
+                sid = created["session_id"]
+                assert "handle" not in created and "queued" not in created
                 assert created["session_id"] == sid == created["stored_session_id"]
                 assert store.get_session(sid)["title"] == "From phone"
                 sessions = await (await client.get(base+"/api/sessions", headers=headers)).json()
@@ -156,6 +179,7 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                     await mac.send_json({"id":"resume","jsonrpc":"2.0","method":"session.resume","params":{"session_id":sid}})
                     resumed = await mac.receive_json(timeout=5)
                     assert resumed["result"]["handle"]["session_id"] == sid
+                    assert resumed["result"]["queued"] == []
                     await ws.send_json({"id":"submit","jsonrpc":"2.0","method":"prompt.submit",
                                         "params":{"session_id":sid,"input_id":"mobile-1","text":"hello","surface":"mobile"}})
                     for _ in range(20):
@@ -168,7 +192,7 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                 for _ in range(30):
                     event = (await ws.receive_json(timeout=5)).get("params", {})
                     if event.get("type") == "message.complete":
-                        assert event["payload"]["text"] == "done"
+                        assert event["payload"] == {"text": "done", "status": "complete"}
                         break
                 else:
                     pytest.fail("Missing Hermes completion")
@@ -180,10 +204,13 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                 response = await client.get(path, headers=headers)
                 assert response.status == 200
                 stored = (await response.json())["messages"]
-                assert stored[-1]["text"] == "done"
+                assert stored[-1]["text"] == "done" and stored[-1]["session_id"] == sid
                 deferred = await phone_request("session.resume", session_id=sid, omit_messages=True, defer_history=True)
                 assert deferred["message_count"] == len(stored) > 0 and not deferred["messages"]
                 assert (await client.get(base + "/api/sessions/missing/messages", headers=headers)).status == 404
+                first = await phone_request("session.create", idempotency_key="new-chat", cols=80)
+                retry = await phone_request("session.create", idempotency_key="new-chat", cols=80)
+                assert first["session_id"] == retry["session_id"] != sid
                 devices.revoke_device(device["device_id"])
                 assert (await client.post(base+"/api/auth/ws-ticket",headers=headers)).status == 401
                 while not ws.closed:
@@ -291,3 +318,78 @@ def test_sse_response_and_quota(monkeypatch):
     with pytest.raises(plan_responses.PlanLimit) as failure:
         plan_responses.stream_plan("fixture", {})
     assert failure.value.reset_at
+
+
+def test_hermes_session_resume_projects_one_queued_prompt_without_changing_gateway_queue():
+    from jaeger_gateway.phone_protocol import phone_result
+
+    queue = [dict(text="one", input_id="a"), dict(text="two", input_id="b")]
+    result = dict(handle=dict(session_id="s", execution_state="running", title="Test", created_at=1),
+                  messages=[], queued=queue)
+    native = phone_result("session.resume", result, hermes_wire=True)
+    assert native["queued"] == {"user": "one"}
+    assert phone_result("session.resume", result)["queued"] == queue
+    assert len(result["queued"]) == 2
+
+
+@pytest.mark.parametrize("name,raw,kind,body", [
+    ("message.delta", {"delta":"yes"}, "message.delta", {"text":"yes"}),
+    ("message.delta", {"delta":"note", "channel":"reasoning"}, "reasoning.delta", {"text":"note"}),
+    ("message.complete", {"content":"partial", "verdict":"cancelled"}, "message.complete",
+     {"text":"partial", "status":"interrupted"}),
+    ("tool.start", {"call_id":"1", "tool_name":"list", "arguments":{"key":"private"}}, "tool.start",
+     {"tool_id":"1", "name":"list", "preview":""}),
+    ("tool.complete", {"call_id":"1", "tool_name":"list", "output_preview":"ok"}, "tool.complete",
+     {"tool_id":"1", "name":"list", "result_text":"ok"}),
+    ("turn.state", {"state":"running"}, "status.update", {"kind":"running", "text":"running"}),
+])
+def test_hermes_replay_matches_stream(name, raw, kind, body):
+    from jaeger_gateway.phone_protocol import event_params, phone_result
+
+    event = dict(event=name, payload=raw, seq=1, authority_epoch=4, session_id="phone")
+    live = event_params(event, hermes_wire=True)
+    assert live["type"] == kind and live["payload"] == body
+    result = dict(events=[event], authority_epoch=4, latest_seq=1, truncated=False)
+    assert phone_result("session.events.since", result, hermes_wire=True) == dict(
+        events=[live], epoch="4", count=1, latest_seq=1, truncated=False, open_requests=[])
+
+
+def test_against_local_hermes_contracts(monkeypatch):
+    """Optional independent validation. Hermes is never imported by the product."""
+    import os
+    from jaeger_gateway.phone_protocol import CHAT_READS, chat_read, event_params, phone_probe, phone_result
+    from scripts.hermes_phone_inventory import OBSERVED, STREAM
+
+    source = os.environ.get("HERMES_CONTRACT_SOURCE")
+    if not source:
+        pytest.skip("Point HERMES_CONTRACT_SOURCE at a trusted Hermes checkout")
+    monkeypatch.syspath_prepend(source)
+    from tui_gateway.contracts import registry
+
+    model = "local:chat"
+    handle = dict(session_id="phone", execution_state="idle", title="Chat", created_at=1)
+    snapshot = dict(handle=handle, messages=[], queued=[])
+    cases = {
+        "session.create": snapshot, "session.resume": snapshot,
+        "session.history": {"messages":[]}, "session.list": {"sessions":[]},
+        "session.events.since": dict(events=[], authority_epoch=5, latest_seq=0, truncated=False),
+        "prompt.submit": dict(admitted=True, queued=False),
+    }
+    for method, result in cases.items():
+        registry.METHODS[method].result.model_validate(phone_result(method, result, model=model, hermes_wire=True))
+    for method in OBSERVED:
+        value = phone_probe(method)
+        if method in CHAT_READS:
+            value = chat_read(method, {"key":"theme"}, model)
+        if value is not None:
+            registry.METHODS[method].result.model_validate(value)
+    payload = dict(delta="fragment", content="done", state="running", call_id="1", tool_name="list")
+    seen = set()
+    for name in ("gateway.ready", "message.delta", "message.complete", "turn.state", "tool.start", "tool.complete",
+                 "message.delta"):
+        if name == "message.delta" and name in seen:
+            payload["channel"] = "reasoning"
+        event = event_params(dict(event=name, authority_epoch=4, payload=payload), hermes_wire=True)
+        registry.EVENTS[event["type"]].payload.model_validate(event["payload"])
+        seen.add(event["type"])
+    assert seen == STREAM
