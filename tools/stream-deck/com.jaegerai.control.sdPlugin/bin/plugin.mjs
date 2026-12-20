@@ -194,7 +194,7 @@ function parseArgs(argv) {
 
 const CANDIDATES = process.env.JAEGER_DECK_URL
   ? [process.env.JAEGER_DECK_URL.replace(/\/+$/, '')]
-  : ['http://127.0.0.1:8799', 'http://127.0.0.1:8798', 'http://127.0.0.1:8788'];
+  : ['http://127.0.0.1:33418', 'http://127.0.0.1:8799', 'http://127.0.0.1:8798', 'http://127.0.0.1:8788'];
 
 let activeBase = CANDIDATES[0];
 let latestState = null;

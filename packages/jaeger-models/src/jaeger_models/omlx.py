@@ -59,7 +59,7 @@ _CLOUD_PREFIXES = (
     "deepseek:",
 )
 _CLOUD_BARE_PREFIXES = ("gemini-", "claude-", "gpt-", "grok-", "o1", "o3", "o4")
-_PARAM_SIZE_RE = re.compile(r"(?:^|[-_:/])(\d+(?:\.\d+)?)b(?:$|[-_:/])", re.IGNORECASE)
+_PARAM_SIZE_RE = re.compile(r"(?:^|[-_:/])e?(\d+(?:\.\d+)?)b(?:$|[-_:/])", re.IGNORECASE)
 
 
 class ResidencyProbeError(RuntimeError):
@@ -111,6 +111,15 @@ def is_local_heavy_model(model_id: str) -> bool:
 def estimate_local_model_gb(model_id: str, *, model: Any = None) -> float:
     """Conservative resident RAM estimate (GiB) for Apple Silicon 32 GB cap enforcement."""
     low = str(model_id or "").strip().lower()
+    # Gateway guards (governor, pre-flight) wrap the serving instance; look through
+    # those wrappers so a confirmed SSD-offload oMLX model keeps its discounted estimate.
+    for _ in range(8):
+        if model is None or isinstance(model, OmlxLocalModel):
+            break
+        inner = getattr(model, "_inner", None)
+        if inner is None or inner is model:
+            break
+        model = inner
     if "qwen4-35b" in low:
         # The oQ3e checkpoint alone uses 28.7 GiB with its n-gram table
         # resident. Only discount it when this serving instance confirms
@@ -355,6 +364,21 @@ def unload_omlx_model(
     return True
 
 
+def _can_coreside_pinned_omlx(item: Mapping[str, Any], *, keep_model_id: str) -> bool:
+    """Small pinned oMLX models (<= 8 GiB, e.g. 2B/4B pair) may stay co-resident for oMLX requests."""
+    if not str(keep_model_id or "").strip():
+        return False
+    if not item.get("pinned"):
+        return False
+    bare = str(item.get("bare_id") or bare_local_model_id(str(item.get("id") or "")))
+    mem_gb = item.get("loaded_memory_gb")
+    try:
+        est_gb = float(mem_gb) if mem_gb is not None else estimate_local_model_gb(bare)
+    except (TypeError, ValueError):
+        est_gb = estimate_local_model_gb(bare)
+    return est_gb <= 8.0
+
+
 def unload_resident_omlx_models(
     *,
     keep_model_id: str = "",
@@ -364,7 +388,12 @@ def unload_resident_omlx_models(
 ) -> list[str]:
     """Evict all conflicting loaded oMLX models and re-probe to verify zero remain resident."""
     resident = list_resident_omlx_models(base_url=base_url, api_key=api_key)
-    targets = [r for r in resident if not _same_resident_id(str(r.get("bare_id") or r.get("id") or ""), keep_model_id)]
+    targets = [
+        r
+        for r in resident
+        if not _same_resident_id(str(r.get("bare_id") or r.get("id") or ""), keep_model_id)
+        and not _can_coreside_pinned_omlx(r, keep_model_id=keep_model_id)
+    ]
     if not targets:
         return []
     unloaded: list[str] = []
@@ -381,6 +410,7 @@ def unload_resident_omlx_models(
             r
             for r in list_resident_omlx_models(base_url=base_url, api_key=api_key)
             if not _same_resident_id(str(r.get("bare_id") or r.get("id") or ""), keep_model_id)
+            and not _can_coreside_pinned_omlx(r, keep_model_id=keep_model_id)
         ]
         if not remaining:
             return unloaded

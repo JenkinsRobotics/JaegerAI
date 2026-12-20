@@ -9,7 +9,8 @@ import NavNotifications from './destinations/notifications';
 import './destinations/frame.css';
 import { FooterIcon as NavGlyph } from './status/FooterIcon.tsx';
 import {useMarketTabs} from './app-shell/useMarketTabs.ts';
-import { Activity, Bot, Brain, Building2, Clapperboard, Cpu, Laptop, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench, Cable, Clock, Inbox as InboxIcon, File, Link2 }
+import { RemoteMachinesSection } from './app-shell/RemoteMachinesSection.tsx';
+import { Activity, BookOpen, Bot, Brain, Briefcase, Building2, Clapperboard, Cpu, Ellipsis, Laptop, Menu, MessageSquare, Mic, MicOff, PhoneOff, Plug, Radio, Rss, ScrollText, Server, SlidersHorizontal, Sparkles, Users, Video, VolumeX, Workflow, Wrench, Cable, Clock, Inbox as InboxIcon, File, Link2 }
 from 'lucide-react';
 import { LayoutEditor } from './layout-editor/LayoutEditor.tsx';
 import { LayoutZones, EventLog } from './layout-editor/LayoutZones.tsx';
@@ -52,8 +53,9 @@ import { createSentenceStreamer, startVoiceConversation, type VoiceConversationH
 import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
 import { AppShell, type ShellSection } from './app-shell/AppShell.tsx';
 import './chat-focus.css';
-import { Routines } from './chat/AgentPanel.tsx';
+import { AgentOverviewPane, Routines } from './chat/AgentPanel.tsx';
 import './layout/workspace.css';
+import './layout/mobile-unified.css';
 
 // The one gateway client: every module talks to the backend through this.
 const gateway = createGateway();
@@ -62,7 +64,9 @@ const speaker = voice();   // her voice: each reply's sound, played here; the fa
 type Seen = { at: string; kind: string; text: string };
 const PILL = location.hash === '#pill';
 type Destination = { id: string; label: string; icon: React.ReactNode; path?: string };
-// The sidebar follows Hermes's structure. Screens that only Nexus has live under Jaeger Market.
+// Stock Jaeger mirrors Hermes Agent's exact 7 core tabs.
+// All Jaeger-specific features (Live Office, Work, Studio, Machine, Research, Logs, Feed)
+// are modular add-ons toggled in Jaeger Market and rendered below the sidebar divider.
 const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   { id: 'primary', items: [
     { id: 'chat', label: 'Chats', icon: <NavGlyph name="message" /> },
@@ -77,7 +81,10 @@ const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
 const sidebarViews={agents:NavAgents,connections:NavConnections,library:NavLibrary,routines:NavRoutines,inbox:NavInbox};
 const MARKET_ITEMS: Destination[] = [
   { id: 'office', label: 'Live Office', icon: <Building2 strokeWidth={1.8} /> },
-  { id: 'mac', label: 'This Mac', icon: <Laptop strokeWidth={1.8} /> },
+  { id: 'work', label: 'Work', icon: <Briefcase size={16} strokeWidth={1.75} /> },
+  { id: 'studio', label: 'Studio', icon: <Clapperboard size={16} strokeWidth={1.75} /> },
+  { id: 'machine', label: 'Machine', icon: <Laptop size={16} strokeWidth={1.75} /> },
+  { id: 'research', label: 'Research', icon: <BookOpen size={16} strokeWidth={1.75} /> },
   { id: 'logs', label: 'Logs', icon: <ScrollText strokeWidth={1.8} /> },
   { id: 'feed', label: 'Feed', icon: <Rss strokeWidth={1.8} />, path: '/feed' },
   { id: 'creator', label: 'Creator', icon: <Clapperboard strokeWidth={1.8} />, path: '/creator' },
@@ -504,6 +511,9 @@ function App() {
     return saved === 'above' || saved === 'beside' || saved === 'hidden' ? saved : 'hidden';
   });
   const [officeTab, setOfficeTab] = useState('office');
+  const [workTab, setWorkTab] = useState<'queue' | 'routines' | 'inbox' | 'office'>('queue');
+  const [researchTab, setResearchTab] = useState<'library' | 'feed'>('library');
+  const [compactMenuOpen, setCompactMenuOpen] = useState(false);
   const [macTab, setMacTab] = useState('monitor');
   useSettingsAppearance(gateway);
   const [settingsRequest,showSettings]=useState({tab:''});
@@ -720,9 +730,18 @@ function App() {
   const chat = (
     <LayoutZones reveal={reveal}
       chatToggle={chatToggle} layout={layout} gateway={gateway} sid={layoutSession} change={setLayout} settings={()=>go('settings')}
-      chat={<ChatModule chatRequest={chatRequest} tourRequest={tourRequest} onSessionChange={setLayoutSession} gateway={gateway} shortcuts="root" name="Jaeger" simple={layout.mode==='simple'}
+      chat={<ChatModule chatRequest={chatRequest} tourRequest={tourRequest} onSessionChange={setLayoutSession} gateway={gateway} shortcuts="root" name={face.name || 'Jaeger'} simple={layout.mode==='simple'}
         startBlank={new URLSearchParams(location.search).has('welcome')}
         onRoutines={() => setPage('routines')} onTogglePane={() => setBrowserOpen(open=>!open)} onOpenLayouts={() => setLayoutsOpen(true)} />}
+      overview={<AgentOverviewPane
+        gateway={gateway}
+        name={face.name || 'Jaeger'}
+        online={bar.connection === 'connected'}
+        status={a.chat.busy ? 'Working' : bar.connection === 'connected' ? 'Ready' : 'Offline'}
+        avatarSrc={face.kind === 'vrm' && face.card ? face.card : 'jaeger-mark.svg'}
+        onOpenRoutines={() => setPage('routines')}
+        onAddPane={() => setLayoutsOpen(true)}
+      />}
       routines={<Routines gateway={gateway} />}
       onLayouts={() => setLayoutsOpen(true)}
 
@@ -750,9 +769,8 @@ function App() {
   );
   // Unmount Stage completely when avatarPosition is 'hidden' so zero Metal/WebGL GPU resources are consumed!
   const stage = avatarPosition !== 'hidden' ? (
-    <section className="pane stage avatar">
+    <section className="pane stage avatar" data-live-voice={a.liveVoice || undefined}>
       <Stage look={face} mood={a.mood} level={speaker.level} vowels={speaker.vowels} playing={speaker.current} action={a.avatarAction} affect={a.avatarAffect} hud={a.avatarHud} maxFps={effectiveVrmFps} degraded={sysSummary?.pressure === 'high' || sysSummary?.pressure === 'critical'} offline={h !== null && !h.ready} />
-      <div className="voice-line"><span className={`dot ${h?.voice && !h.voice.startsWith('no voice') ? 'ok' : ''}`} />{h?.voice ?? 'Voice: —'}</div>
     </section>
   ) : null;
   const destination = destinations.find(item => item.id === page) ?? MARKET_ITEMS.find(item=>item.id===page);
@@ -771,6 +789,55 @@ function App() {
   const navProps={gateway,go,back:()=>go('chat')};
   const Popup=footerTarget?.panel==='account'?NavAccount:footerTarget?.panel==='notifications'?NavNotifications:null;
   const body = page === 'chat' ? <>{stage}<section className="pane">{chat}</section></>
+    : page === 'work' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="Work sections">
+            <button type="button" aria-pressed={workTab === 'queue'} onClick={() => setWorkTab('queue')}><Workflow size={14} strokeWidth={1.75} /><span>Work &amp; Queue</span></button>
+            <button type="button" aria-pressed={workTab === 'routines'} onClick={() => setWorkTab('routines')}><Clock size={14} strokeWidth={1.75} /><span>Routines</span></button>
+            <button type="button" aria-pressed={workTab === 'inbox'} onClick={() => setWorkTab('inbox')}><InboxIcon size={14} strokeWidth={1.75} /><span>Inbox</span></button>
+            <button type="button" aria-pressed={workTab === 'office'} onClick={() => setWorkTab('office')}><Building2 size={14} strokeWidth={1.75} /><span>Live Office</span></button>
+          </nav>
+          {workTab === 'routines' ? <div className="nd-view"><NavRoutines {...navProps} /></div>
+            : workTab === 'inbox' ? <div className="nd-view"><NavInbox {...navProps} /></div>
+            : workTab === 'office' ? <LiveOffice onOpenChat={() => setPage('chat')} onOpenWork={() => setWorkTab('queue')} onOpenLogs={() => setPage('logs')} />
+            : <div className="nx-settings-scroll"><Work session={session} canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')} onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }} onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} /></div>}
+        </div>
+      </section>
+    : page === 'research' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="Research sections">
+            <button type="button" aria-pressed={researchTab === 'library'} onClick={() => setResearchTab('library')}><File size={14} strokeWidth={1.75} /><span>Library</span></button>
+            <button type="button" aria-pressed={researchTab === 'feed'} onClick={() => setResearchTab('feed')}><Rss size={14} strokeWidth={1.75} /><span>Feed</span></button>
+          </nav>
+          {researchTab === 'library' ? <div className="nd-view"><NavLibrary {...navProps} /></div>
+            : <iframe className="tab-page" title="Feed" src="/feed?nexus=1" />}
+        </div>
+      </section>
+    : page === 'studio' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="Studio sections">
+            {OFFICE_TABS.map(tab => (
+              <button key={tab.id} type="button" aria-pressed={activeOfficeTab.id === tab.id} onClick={() => setOfficeTab(tab.id)}>{tab.icon}<span>{tab.label}</span></button>
+            ))}
+          </nav>
+          {activeOfficeTab.id === 'office' ? <LiveOffice onOpenChat={() => setPage('chat')} onOpenWork={() => { setWorkTab('queue'); setPage('work'); }} onOpenLogs={() => setPage('logs')} />
+            : activeOfficeTab.id === 'work' ? <div className="nx-settings-scroll"><Work session={session} canJump={id => a.chat.messages.some(message => message.id === id && message.role === 'user')} onCoachDraft={text => { setCoachingDraft(text); setPage('chat'); }} onJump={messageId => { setChatJump({messageId, request: ++request.current}); setPage('chat'); }} /></div>
+            : <iframe key={activeOfficeTab.id} className="tab-page" title={activeOfficeTab.label} src={activeOfficeTab.path + '?nexus=1'} />}
+        </div>
+      </section>
+    : page === 'machine' ? <section className="pane">
+        <div className="nx-workspace-settings">
+          <nav className="nx-settings-tabs" aria-label="Machine sections">
+            {MAC_TABS.map(tab => (
+              <button key={tab.id} type="button" aria-pressed={activeMacTab.id === tab.id} onClick={() => setMacTab(tab.id)}>{tab.icon}<span>{tab.label}</span></button>
+            ))}
+            <button type="button" aria-pressed={false} onClick={() => setPage('logs')}><ScrollText size={14} strokeWidth={1.75} /><span>Logs</span></button>
+          </nav>
+          <div className="nx-settings-scroll">
+            {activeMacTab.id === 'stack' ? <><Shell webui={location.origin} only="stack" />{agent}</> : <Shell webui={location.origin} only={activeMacTab.id} />}
+          </div>
+        </div>
+      </section>
     : page === 'office' ? <section className="pane">
         <div className="nx-workspace-settings">
           <nav className="nx-settings-tabs" aria-label="Office sections">
@@ -855,7 +922,60 @@ function App() {
         company: cfg.company,
       }}>
       <BesideChat.Provider value={openBeside}>
-        <div className="nx-workspace" data-mode={layout.mode} data-page={page} data-browser={browserOpen}>
+        <div className="nx-workspace" data-mode={layout.mode} data-page={page} data-browser={browserOpen} data-live-voice={a.liveVoice || undefined}>
+          <header className="nx-compact-header" aria-label="Workspace header">
+            <button
+              type="button"
+              className="nx-compact-btn nx-compact-drawer-btn"
+              aria-label="Open navigation"
+              aria-controls="nexus-navigation"
+              onClick={() => window.dispatchEvent(new CustomEvent('jaeger:open-nav-drawer'))}
+            >
+              <Menu size={20} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              className="nx-compact-identity"
+              aria-label="Jaeger agent details"
+              onClick={() => { if (page === 'chat') toggleChats(n => n + 1); else go('chat'); }}
+            >
+              <img className="nx-compact-avatar" src={face.kind === 'vrm' && face.card ? face.card : 'jaeger-mark.svg'} alt="" width={28} height={28} />
+              <span className="nx-compact-name">{face.name || 'Jaeger'}</span>
+              {a.liveVoice ? <span className="nx-compact-voice-state">{voicePhaseLabel[a.voicePhase]}</span> : null}
+            </button>
+            <div className="nx-compact-actions">
+              <button
+                type="button"
+                className="nx-compact-btn"
+                aria-label="More chat actions"
+                aria-expanded={compactMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setCompactMenuOpen(o => !o)}
+              >
+                <Ellipsis size={20} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                className={"nx-compact-btn nx-compact-voice-btn" + (a.liveVoice ? " active" : "")}
+                aria-label={a.liveVoice ? 'End voice call' : 'Start voice call'}
+                aria-pressed={a.liveVoice}
+                onClick={() => a.setLiveVoice(v => !v)}
+              >
+                <Radio size={18} strokeWidth={1.75} />
+              </button>
+            </div>
+            {compactMenuOpen && (
+              <div className="nx-compact-menu" role="menu" aria-label="Chat actions">
+                <button type="button" role="menuitem" onClick={() => { setCompactMenuOpen(false); void startTopic(); }}>New topic</button>
+                <button type="button" role="menuitem" onClick={() => { setCompactMenuOpen(false); toggleChats(n => n + 1); }}>Chat list</button>
+                <button type="button" role="menuitem" onClick={() => { const next = avatarPosition === 'hidden' ? 'above' : 'hidden'; setAvatarPosition(next); localStorage.setItem('nexus.avatar.position', next); setCompactMenuOpen(false); }}>
+                  {avatarPosition === 'hidden' ? 'Show avatar dock' : 'Hide avatar dock'}
+                </button>
+                <button type="button" role="menuitem" onClick={() => { setCompactMenuOpen(false); setLiveDockOpen(o => !o); }}>Live camera</button>
+                <button type="button" role="menuitem" onClick={() => { setCompactMenuOpen(false); setBrowserOpen(o => !o); }}>Toggle browser</button>
+              </div>
+            )}
+          </header>
           <div className="workspace-topbar">
             {page === 'chat' && <>
               <div className="workspace-chat-identity" title={`${face.name} · ${a.chat.status}`}>

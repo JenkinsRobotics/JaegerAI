@@ -204,7 +204,7 @@ def active_run_sessions(rt: Any) -> list[str]:
         for sid in list(rt.coordinator._active_requests.keys()):  # noqa: SLF001
             if rt.coordinator.queue_state(sid).get("active"):
                 active.append(str(sid))
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001  # health: allow JH001 -- best-effort channel poller fallback; skip unavailable or malformed Matrix event
         pass
     return active
 

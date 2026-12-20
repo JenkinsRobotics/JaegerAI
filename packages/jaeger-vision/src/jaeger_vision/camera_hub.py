@@ -312,6 +312,7 @@ class SharedCameraHub:
                 "running": self._running,
                 "active_owners": self._active_owners,
                 "handle_open": handle_open,
+                "simulated": isinstance(self._producer, SimulatedCameraProducer),
                 "stop_epoch": self._stop_epoch,
                 "auto_tracking_disabled": self._auto_tracking_disabled,
                 "subscribers": {k: dict(v) for k, v in self._subscribers.items()},

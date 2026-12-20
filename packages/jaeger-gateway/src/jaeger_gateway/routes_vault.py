@@ -32,7 +32,7 @@ def register_vault_routes(
         if global_bus is not None:
             try:
                 global_bus.publish(event, payload)
-            except Exception:
+            except Exception:  # health: allow JH001 -- best-effort event-bus broadcast
                 pass
 
     async def list_entries(request: web.Request) -> web.Response:
@@ -70,7 +70,7 @@ def register_vault_routes(
             )
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- return 409 conflict without leaking secrets
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         _emit("vault.entry.updated", {"action": "created", "entry": entry})
         return web.json_response({"ok": True, "entry": entry}, status=201)

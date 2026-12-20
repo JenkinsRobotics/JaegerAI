@@ -1,0 +1,13 @@
+JaegerAI
+Copyright 2026 Jenkins Robotics
+
+This product includes software and design assets reused and adapted from
+AetherStudio (commit ece0209), including icon assets, design token structure
+(core/ui/tokens/tokens.json and generated CSS custom property patterns), and
+shared UI widget patterns.
+
+AetherStudio is licensed under the Apache License, Version 2.0.
+Copyright Jonathan Jenkins and Jenkins Robotics.
+
+Additional third-party attributions and license notices are listed in
+THIRD_PARTY_NOTICES.md and the licenses/ directory.

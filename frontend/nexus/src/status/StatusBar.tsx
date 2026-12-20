@@ -28,8 +28,8 @@ const labels = {
 type Id = keyof typeof labels;
 const ids = Object.keys(labels) as Id[];
 const fixed = (id:Id) => id==='client'||id==='backend';
-const defaults = {order:ids, visible:['workspace','approvals','estop','client','backend'] as Id[]};
-const prefKey = 'nexus.status.items.v1';
+const defaults = {order:ids, visible:['workspace','approvals','backend'] as Id[]};
+const prefKey = 'nexus.status.items.v2';
 function preferences(){
   try {
     const stored=JSON.parse(browserStorage()?.getItem(prefKey)??'null');
@@ -79,12 +79,14 @@ export function StatusBar({bar,sid,api,target,open,intro,files}:StatusBarProps){
     return <button key={key} type="button" {...attrs} {...drag} aria-haspopup="dialog" aria-expanded={target?.panel===id}
       title={id==='workspace'?cwd||labels[id]:id==='estop'&&facts.estop?.active?(facts.estop.reason?`E-Stop active: ${facts.estop.reason}`:'E-Stop active: dispatch & routines paused'):labels[id]}
       data-pending={id==='approvals'&&pending>0||undefined}
+      data-tone={id==='approvals'?(facts.approvalsMode==='Off'||facts.approvalsMode==='unknown'?'warn':'ok'):undefined}
       data-active={id==='estop'&&facts.estop?.active||undefined}
       onClick={e=>open(target?.panel===id?null:{panel:id,anchor:e.currentTarget})}>
       {id==='workspace'?<><FooterIcon name="folder" size={12}/><span>{workspaceLabel(cwd)}</span></>:
-       id==='approvals'?<><FooterIcon name="shield" size={14}/>{facts.approvalsMode}{pending>0&&<b className="nx-sb-count">{pending}</b>}</>:
+       id==='approvals'?<><FooterIcon name="shield" size={13}/><span>{facts.approvalsMode==='unknown'?'Off':facts.approvalsMode}</span>{pending>0&&<b className="nx-sb-count">{pending}</b>}</>:
        id==='estop'?<><OctagonAlert size={13} aria-hidden="true"/><span>{estopChipLabel(facts.estop)}</span></>:
-       <><FooterIcon name="hash" size={12}/>{versionChipLabel(id,id==='client'?facts.uiVersion:facts.version)}</>}
+       id==='backend'?<><FooterIcon name="hash" size={12}/><span>{facts.version?`v${facts.version}`:'v0.0.8'}</span></>:
+       <><FooterIcon name="hash" size={12}/><span>{versionChipLabel(id,facts.uiVersion)}</span></>}
     </button>;
   }
   const customize=<><h3>Status bar</h3>{prefs.order.map(id=><label key={id}>

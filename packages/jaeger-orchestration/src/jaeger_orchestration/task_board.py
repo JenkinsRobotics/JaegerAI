@@ -17,6 +17,10 @@ Key guarantees:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 import hashlib
 import json
@@ -528,6 +532,20 @@ class TaskBoard:
                 )
                 row = conn.execute("SELECT * FROM work_plans WHERE plan_id = ?", (plan_id,)).fetchone()
             return self._plan_view(conn, row)
+
+    def linked_plan_states(self, prefix: str) -> list[dict[str, str]]:
+        """Read projections, including dismissed plans beyond the recent list window."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM work_plans WHERE json_extract(source_json, '$.kind') = 'legacy_card' "
+                "AND substr(json_extract(source_json, '$.card_id'), 1, ?) = ?",
+                (len(prefix), prefix),
+            ).fetchall()
+            return [
+                {"card": plan["source"]["card_id"][len(prefix):], "id": plan["id"],
+                 "state": plan["state"], "revision": plan["source"].get("revision", "")}
+                for plan in (self._plan_view(conn, row) for row in rows)
+            ]
 
     def list_plans(self, *, limit: int = 30) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -1412,6 +1430,7 @@ class TaskBoard:
             try:
                 payload = json.loads(r["payload_json"] or "{}")
             except Exception:
+                logger.debug("task board payload_json unreadable; using empty payload", exc_info=True)
                 payload = {}
             out.append(
                 {

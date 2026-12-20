@@ -196,9 +196,9 @@ def verify_native(env: dict[str, str], base: str, launch: bool) -> int | None:
         subprocess.run(command, cwd=ROOT, env=env, timeout=240, check=True)
         (app,) = cache.glob("*/JaegerAI.app")
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-        if info.get("JaegerGatewayURL") != base or info.get("LSUIElement") is not True:
+        if info.get("JaegerGatewayURL") != base or info.get("CFBundleIconFile") != "AppIcon":
             raise RuntimeError(
-                "Built app has the wrong Gateway URL or menu-bar configuration"
+                "Built app has the wrong Gateway URL or app bundle icon configuration"
             )
         version = subprocess.check_output(
             [

@@ -277,7 +277,8 @@ def _worker_model(
 ) -> Any:
     """An admitted delegate must never fall through to a newly selected route."""
     if bot is not None and (override := bot.model_override.strip()):
-        model = build_default_model(model=override)
+        from .turn_model_router import resolve_model_or_tier
+        model, _ = resolve_model_or_tier(rt, override, allow_fallback=True, is_autonomous=is_autonomous)
     elif inherited_route is not None:
         model = inherited_route.launch(rt)
     elif admitted:
@@ -288,11 +289,16 @@ def _worker_model(
     resolved_mid = str(getattr(primary_model, "model_id", getattr(primary_model, "name", "")))
     if child_id in rt._subagent_meta:
         rt._subagent_meta[child_id]["model_id"] = resolved_mid
-    if getattr(rt, "governor", None) is None:
-        return model
-    return guard_local_model_port(
-        model, governor=rt.governor, owner_tag=child_id, is_autonomous=is_autonomous,
-    )
+    from .turn_model_router import guard_with_preflight
+    model = guard_with_preflight(rt, model, is_autonomous=is_autonomous, allow_local_fallback=True)
+    if getattr(rt, "governor", None) is not None:
+        model = guard_local_model_port(
+            model, governor=rt.governor, owner_tag=child_id, is_autonomous=is_autonomous,
+        )
+    # Subagent and routine runs are background work: their local Ollama calls yield to live chat.
+    from jaeger_models.local_concurrency import mark_background_local_model
+
+    return mark_background_local_model(model)
 
 
 def _select_child_sandbox(rt: Any, *, child_elevated: bool) -> Any:

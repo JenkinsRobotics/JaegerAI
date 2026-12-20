@@ -69,6 +69,7 @@ def _unique(pairs):
 
 
 def register_settings_routes(app: web.Application, store: GatewayStore, *, model_ledger: Any = None, plugin_runtime: Any = None) -> None:
+    # health: allow JH008 -- pre-existing structure on master; split tracked separately
     async def settings(request: web.Request) -> web.Response:
         if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
             return _error("Owner access required", 403)

@@ -16,7 +16,9 @@ from aiohttp import web
 from jaeger_models import discover_jev_gguf, get_cached_llamacpp_scorer, llamacpp_available
 
 from ..auth import GatewayAuthPolicy
+from ..capture_indicator import HeadlightsController
 from ..extensions import ExtensionRegistry
+from ..native_deck import NATIVE_DECK
 from ..server import create_gateway_app
 from .approval_coordinator import approval_problem, dry_run_auto_review, note_ui_approval_poll, notify_approval_resolved
 from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
@@ -138,6 +140,7 @@ def build_runtime_app(
         auth=auth or rt.auth,
         runtime_info=lambda: runtime_info(rt),
         tools_provider=lambda: list(rt.tools.list_tools(limit=sys.maxsize)),
+        tool_executor=rt.tools.execute,
         tool_workspace=rt.tool_workspace,
         models_provider=lambda: models_info(rt),
         model_selector=lambda mid: select_model(rt, mid),
@@ -335,6 +338,7 @@ def build_runtime_app(
             "safety_supervisor": rt.safety_supervisor,
             "power_manager": rt.power_manager,
             "headless_voice": rt.headless_voice,
+            "headlights": getattr(rt, "headlights", None),
             "expression_sync": rt.expression_sync,
             "spatial_world": rt.spatial_world,
             "hive_node": rt.hive_node,
@@ -402,6 +406,8 @@ async def run_serve_modular_gateway(
     startup_watchdog = arm_startup_watchdog(state_dir=effective_state_dir)
 
     runtime: Any = None
+    native_deck = None
+    indicator = None
     api_runner: Any = None
     ui_runner: Any = None
     try:
@@ -445,6 +451,8 @@ async def run_serve_modular_gateway(
 
         if startup_watchdog is not None:
             startup_watchdog.report_progress("bind_listeners")
+        if not portable_core and sys.platform == "darwin" and getattr(runtime, "modules", None) is not None:
+            indicator = runtime.headlights = HeadlightsController(runtime)
         api_app = runtime.build_app(serve_ui=ui_on_gateway and static_ui_dir is not None, auth=api_auth)
         api_runner = rt_web.AppRunner(api_app)
         await api_runner.setup()
@@ -472,10 +480,26 @@ async def run_serve_modular_gateway(
             except NotImplementedError:
                 pass
 
+        # Only the primary serving instance owns USB. UI listeners and test apps never claim it.
+        if not portable_core:
+            native_deck = api_app.get(NATIVE_DECK)
+            if native_deck is not None:
+                await native_deck.start()
+        if indicator is not None:
+            indicator.start()
         await stop_event.wait()
     finally:
         if startup_watchdog is not None:
             startup_watchdog.disarm(reason="shutdown")
+        cleanup = []
+        if indicator is not None:
+            cleanup.append(asyncio.to_thread(indicator.stop))
+        if native_deck is not None:
+            cleanup.append(native_deck.stop())
+        if cleanup:
+            for result in await asyncio.gather(*cleanup, return_exceptions=True):
+                if isinstance(result, BaseException):
+                    print(f"[jaeger-gateway] device shutdown failed: {result}", file=sys.stderr, flush=True)
         if runtime is not None:
             runtime.close()
         if ui_runner is not None:

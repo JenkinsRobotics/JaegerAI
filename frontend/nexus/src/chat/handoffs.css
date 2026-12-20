@@ -1,0 +1,299 @@
+/* Grok Bot-style inline bot/subagent handoff pills & live working indicator in chat.
+ * Styled strictly with Jaeger / Aether tokens (--jg-* / --aether-*). */
+
+.nx-handoff-row {
+  display: flex;
+  justify-content: flex-start;
+  margin: 6px 0;
+}
+
+.nx-handoff-card {
+  width: 100%;
+  max-width: 680px;
+  border: 1px solid var(--jg-border, var(--aether-color-border-subtle, #2a3646));
+  border-radius: 12px;
+  background: var(--jg-raised, var(--aether-color-bg-panel, #1b2532));
+  color: var(--jg-text, var(--aether-color-text, #f1f5fa));
+  overflow: hidden;
+}
+
+.nx-handoff-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 12px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.nx-handoff-summary::-webkit-details-marker {
+  display: none;
+}
+
+.nx-handoff-summary:hover {
+  background: rgba(242, 242, 242, 0.06);
+}
+
+.nx-handoff-summary:focus-visible,
+.nx-handoff-action:focus-visible,
+.nx-working-btn:focus-visible {
+  outline: 2px solid var(--aether-color-border-focus, var(--jg-accent, #3b82f6));
+  outline-offset: -2px;
+}
+
+.nx-handoff-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: rgba(59, 130, 246, 0.16);
+  color: var(--jg-accent-text, var(--aether-color-accent-icon, #60a5fa));
+}
+
+.nx-handoff-label {
+  font-weight: 600;
+  color: var(--jg-text, var(--aether-color-text, #f1f5fa));
+  white-space: nowrap;
+}
+
+.nx-handoff-preview {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--jg-text-2, var(--aether-color-text-dim, #a0b1c2));
+  font-size: 12px;
+}
+
+.nx-handoff-chevron {
+  flex: none;
+  color: var(--jg-text-2, var(--aether-color-text-dim, #a0b1c2));
+  transition: transform 140ms ease;
+}
+
+.nx-handoff-card[open] .nx-handoff-chevron {
+  transform: rotate(180deg);
+}
+
+.nx-handoff-body {
+  padding: 10px 12px;
+  border-top: 1px solid var(--jg-border, var(--aether-color-border-subtle, #2a3646));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.nx-handoff-entry {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--jg-surface, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--jg-border, var(--aether-color-border-subtle, #2a3646));
+}
+
+.nx-handoff-entry-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  color: var(--jg-text-2, var(--aether-color-text-dim, #a0b1c2));
+}
+
+.nx-handoff-entry-route {
+  font-weight: 600;
+  color: var(--jg-text, var(--aether-color-text, #f1f5fa));
+}
+
+.nx-handoff-entry-status {
+  margin-left: auto;
+  padding: 1px 6px;
+  border-radius: 9999px;
+  background: rgba(59, 130, 246, 0.14);
+  color: var(--jg-accent-text, var(--aether-color-accent-icon, #60a5fa));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.nx-handoff-entry-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--jg-text, rgba(242, 242, 242, 0.9));
+}
+
+.nx-handoff-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.nx-handoff-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--jg-border, var(--aether-color-border-control, #46596f));
+  background: var(--jg-surface, rgba(255, 255, 255, 0.05));
+  color: var(--jg-accent-text, var(--aether-color-accent-icon, #60a5fa));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* Live working pill for active /v1/autonomy/subagents runs */
+.nx-working-wrap {
+  margin: 8px 0 4px;
+}
+
+.nx-working-pill {
+  width: 100%;
+  max-width: 680px;
+  border: 1px solid rgba(59, 130, 246, 0.32);
+  border-radius: 12px;
+  background: var(--jg-raised, var(--aether-color-bg-panel, #1b2532));
+  color: var(--jg-text, var(--aether-color-text, #f1f5fa));
+  overflow: hidden;
+}
+
+.nx-working-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+}
+
+.nx-working-toggle {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.nx-working-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--aether-color-ok, var(--jg-ok, #32cf84));
+  animation: nx-working-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes nx-working-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.nx-working-headline {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nx-working-detail {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--jg-text-2, var(--aether-color-text-dim, #a0b1c2));
+}
+
+.nx-working-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 9px;
+  border-radius: 9999px;
+  border: 1px solid var(--jg-border, var(--aether-color-border-control, #46596f));
+  background: var(--jg-surface, rgba(255, 255, 255, 0.05));
+  color: var(--jg-text, var(--aether-color-text, #f1f5fa));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nx-working-btn-stop {
+  border-color: rgba(255, 90, 98, 0.4);
+  color: var(--aether-color-error, #ff5a62);
+}
+
+.nx-working-list {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--jg-border, var(--aether-color-border-subtle, #2a3646));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nx-working-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.nx-working-item-name {
+  font-weight: 600;
+  color: var(--jg-text, var(--aether-color-text, #f1f5fa));
+}
+
+.nx-working-item-step {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--jg-text-2, var(--aether-color-text-dim, #a0b1c2));
+}
+
+.nx-working-item-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--aether-color-text-faint, #8193a7);
+}
+
+@media (max-width: 599px) {
+  .nx-handoff-summary {
+    min-height: 44px;
+    padding: 8px 12px;
+  }
+  .nx-handoff-action,
+  .nx-working-toggle,
+  .nx-working-btn {
+    min-height: 44px;
+  }
+  .nx-working-head {
+    min-height: 46px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nx-working-dot {
+    animation: none;
+  }
+  .nx-handoff-chevron {
+    transition: none;
+  }
+}

@@ -1,3 +1,4 @@
+# health: allow JH009 -- cohesive G9 vault service and pluggable secret backends
 """Local credential vault and masked secret requests (parity map G9).
 
 Stores credential metadata, masked secret requests, and audit events in SQLite WAL
@@ -175,7 +176,7 @@ class EncryptedFileSecretBackend:
             os.close(fd)
         try:
             os.chmod(self._key_path, 0o600)
-        except OSError:
+        except OSError:  # health: allow JH001 -- best-effort POSIX chmod on non-POSIX filesystems
             pass
         return key
 
@@ -205,7 +206,7 @@ class EncryptedFileSecretBackend:
         os.replace(tmp_path, self._blob_path)
         try:
             os.chmod(self._blob_path, 0o600)
-        except OSError:
+        except OSError:  # health: allow JH001 -- best-effort POSIX chmod on non-POSIX filesystems
             pass
 
     def set_secret(self, entry_id: str, payload: dict[str, str]) -> None:

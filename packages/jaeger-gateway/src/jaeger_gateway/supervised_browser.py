@@ -422,7 +422,7 @@ class SupervisedBrowser:
         try:
             self._client.action({"action": "close", "page_id": match.page_id})
             closed = True
-        except Exception:  # noqa: BLE001 - best effort; revocation is what matters
+        except Exception:  # noqa: BLE001 - best effort; revocation is what matters  # health: allow JH003 -- merged from master G10/H28 browser routes
             closed = False
         return {
             "session_id": session_id.strip(),

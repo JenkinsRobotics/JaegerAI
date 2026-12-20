@@ -10,6 +10,7 @@ from typing import Any, Mapping
 from urllib.request import Request, urlopen
 
 from jaeger_hardware import NexusStationBridge, build_jp01_telemetry_channels
+from jaeger_models.local_concurrency import mark_background_local_model
 
 from .awareness_onboarding_service import awareness_brief
 from .turn_model_router import background_model
@@ -175,7 +176,7 @@ def handle_minecraft_chat_message(rt: Any, sender: str, text: str) -> dict[str, 
         return {"acted": False, "reason": "cooldown"}
     rt._last_mc_chat_reply_at = now
     try:
-        model = background_model(rt)
+        model = mark_background_local_model(background_model(rt))
         ident = rt.identity.get().to_dict()
         ai_name = str(ident.get("ai_name") or "Jaeger")
         sys_prompt = (

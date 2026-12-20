@@ -1,3 +1,4 @@
+# health: allow JH009 -- pre-existing module size on master; split tracked separately
 """Gateway runtime orchestration for Wave 1 Grok Bot Routines, Silent Follow-Ups & Async Bot Exchanges."""
 
 from __future__ import annotations
@@ -356,9 +357,13 @@ def trigger_routine_webhook(
         raise RoutineError("outside_window", f"Routine {routine_id} is outside its active timing window.", status=409)
     if status == "cooldown":
         raise RoutineError("cooldown", f"Routine {routine_id} is in cooldown.", status=429)
+    # Count the trigger before dispatch: a synchronous run can record
+    # completed/failed inside dispatch, and recording afterwards would
+    # overwrite that outcome with 'running'.
+    rt.routines.record_trigger_run(routine.routine_id, now=now)
     res = dispatch_routine_run(rt, routine, trigger_payload=payload)
-    if res.get("ok"):
-        rt.routines.record_trigger_run(routine.routine_id, now=now)
+    if not res.get("ok"):
+        rt.routines.record_outcome(routine.routine_id, str(res.get("error") or "failed"))
     return res
 
 
@@ -412,6 +417,7 @@ def _matches_event_filter(event_filter: str, *, event_type: str, payload: Mappin
     try:
         haystack = json.dumps(payload, sort_keys=True, default=str)[:8000].lower()
     except Exception:  # noqa: BLE001
+        logger.debug("handled exception in grokbot_team_service", exc_info=True)
         haystack = str(payload)[:8000].lower()
     return needle in haystack
 
@@ -484,13 +490,17 @@ def activate_event_routines(
         if dry_run:
             continue
         try:
+            # Count before dispatch so a synchronous completion is not
+            # overwritten by record_trigger_run setting last_status='running'.
+            rt.routines.record_trigger_run(routine.routine_id, now=ts)
             res = dispatch_routine_run(rt, routine, trigger_payload=trigger_envelope)
             if res.get("ok"):
-                rt.routines.record_trigger_run(routine.routine_id, now=ts)
                 triggered.append({**entry, "run": res})
             else:
+                rt.routines.record_outcome(routine.routine_id, str(res.get("error") or "failed"))
                 errors.append({**entry, "error": str(res.get("error") or "dispatch_failed")})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in grokbot_team_service", exc_info=True)
             errors.append({**entry, "error": str(exc)})
     if not dry_run and triggered and getattr(rt, "global_bus", None) is not None:
         try:
@@ -506,6 +516,7 @@ def activate_event_routines(
                 },
             )
         except Exception:  # noqa: BLE001
+            logger.debug("handled exception in grokbot_team_service", exc_info=True)
             pass
     return {
         "ok": True,

@@ -395,6 +395,45 @@ class OllamaModel:
         think: bool | str | None = None,
         cancel_event: threading.Event | None = None,
     ) -> Mapping[str, Any]:
+        if self._is_local_runner():
+            from .local_concurrency import shared_local_ollama_gate
+
+            # Hold one interactive-priority slot for the whole call (retries included).
+            with shared_local_ollama_gate().slot():
+                return self._complete_gated(
+                    messages,
+                    tools=tools,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    think=think,
+                    cancel_event=cancel_event,
+                )
+        return self._complete_gated(
+            messages,
+            tools=tools,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            think=think,
+            cancel_event=cancel_event,
+        )
+
+    def _is_local_runner(self) -> bool:
+        # True for the local Ollama app on loopback, not hosted Ollama Cloud models.
+        if self.declared_cloud or self._model.endswith((":cloud", "-cloud")):
+            return False
+        host = (urllib.parse.urlsplit(self._base_url).hostname or "").lower()
+        return host in ("localhost", "127.0.0.1", "::1")
+
+    def _complete_gated(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        *,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int | None = None,
+        think: bool | str | None = None,
+        cancel_event: threading.Event | None = None,
+    ) -> Mapping[str, Any]:
         check_cancelled(cancel_event)
         sink = _stream_sink_var.get()
         emitted = False
@@ -1106,8 +1145,30 @@ def build_default_model(
     model: str | None = None,
     ollama_url: str | None = None,
     timeout_s: float | None = None,
+    preflight_gate: Any = None,
+    is_autonomous: bool = False,
+    allow_local_fallback: bool = True,
 ) -> Any:
     """Resolve the active model provider from env, ContextVar overlay, or explicit override."""
+    built = _build_default_model_inner(model=model, ollama_url=ollama_url, timeout_s=timeout_s)
+    if preflight_gate is not None:
+        from .preflight import PreflightGuardedModel
+        if not isinstance(built, PreflightGuardedModel):
+            return PreflightGuardedModel(
+                built,
+                gate=preflight_gate,
+                is_autonomous=is_autonomous,
+                allow_local_fallback=allow_local_fallback,
+            )
+    return built
+
+
+def _build_default_model_inner(
+    *,
+    model: str | None = None,
+    ollama_url: str | None = None,
+    timeout_s: float | None = None,
+) -> Any:
     from .overlay import resolve_overlaid_model
 
     chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()

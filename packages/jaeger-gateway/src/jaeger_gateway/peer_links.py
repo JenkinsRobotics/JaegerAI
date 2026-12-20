@@ -5,8 +5,11 @@ inbound bearer token generation/rotation (stored only as SHA-256 hashes),
 strict LAN/loopback/Tailscale URL validation, outbound health pings and
 authenticated bot-to-bot message relay, and durable peer exchange history.
 """
-
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 import hashlib
 import hmac
@@ -220,6 +223,7 @@ class PeerLinkService:
             if not isinstance(meta, dict):
                 meta = {}
         except Exception:
+            logger.debug("handled exception in peer_links", exc_info=True)
             meta = {}
         return {
             "exchange_id": str(row["exchange_id"]),
@@ -313,6 +317,7 @@ class PeerLinkService:
         with self._lock, self._connect() as conn:
             return conn.execute("SELECT * FROM peer_links WHERE peer_id = ?", (peer_id,)).fetchone()
 
+    # health: allow JH008 -- pre-existing structure on master; split tracked separately
     def update_peer(self, peer_id: str, **fields: Any) -> dict[str, Any] | None:
         allowed = {"name", "base_url", "remote_bot_id", "local_bot_id", "scope", "outbound_token", "enabled", "notes"}
         updates: dict[str, Any] = {}
@@ -517,6 +522,7 @@ class PeerLinkService:
             peer = self._set_health(peer_id, status="offline", latency_ms=latency_ms, error=err, seen=False)
             return {"ok": False, "reachable": False, "http_status": http_status, "latency_ms": latency_ms, "error": err, "peer": peer}
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in peer_links", exc_info=True)
             latency_ms = int((time.monotonic() - t0) * 1000)
             err = f"{type(exc).__name__}: {exc}"[:240]
             peer = self._set_health(peer_id, status="offline", latency_ms=latency_ms, error=err, seen=False)
@@ -570,6 +576,7 @@ class PeerLinkService:
                 if isinstance(decoded, dict):
                     parsed = decoded
             except Exception:
+                logger.debug("handled exception in peer_links", exc_info=True)
                 parsed = {}
             if 200 <= http_status < 300:
                 reply_text = str(parsed.get("reply") or parsed.get("reply_content") or "").strip() or None
@@ -604,6 +611,7 @@ class PeerLinkService:
             )
             return ex, peer
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in peer_links", exc_info=True)
             latency_ms = int((time.monotonic() - t0) * 1000)
             err = f"{type(exc).__name__}: {exc}"[:240]
             peer = self._set_health(peer_id, status="offline", latency_ms=latency_ms, error=err, seen=False)

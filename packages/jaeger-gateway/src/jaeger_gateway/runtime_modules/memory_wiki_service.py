@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -108,10 +109,46 @@ def load_unified_skill(rt: Any, *, name: str, workspace: Path | None = None) -> 
     raise FileNotFoundError(f"Skill not found in state or workspace stores: {name}")
 
 
+def _shared_skills_parent() -> Path:
+    raw = os.environ.get("JAEGER_SHARED_SKILLS_DIR", "").strip()
+    if raw:
+        p = Path(raw).expanduser()
+        return p.parent if p.name == "skills" else p
+    return Path.home() / ".agents"
+
+
+def _iter_skill_mds(root: Path, *, limit: int = 150) -> list[Path]:
+    found: list[Path] = []
+    seen: set[str] = set()
+    if not root.is_dir():
+        return found
+    for child in sorted(root.iterdir()):
+        cand = child / "SKILL.md"
+        if child.is_dir() and cand.is_file():
+            key = str(cand)
+            if key not in seen:
+                seen.add(key)
+                found.append(cand)
+                if len(found) >= limit:
+                    return found
+    for md in sorted(root.rglob("SKILL.md")):
+        key = str(md)
+        if key not in seen:
+            seen.add(key)
+            found.append(md)
+            if len(found) >= limit:
+                break
+    return found
+
+
 def search_unified_skills(rt: Any, *, query: str, limit: int = 5, workspace: Path | None = None) -> dict[str, Any]:
     seen: set[str] = set()
     ws_hits: list[dict[str, Any]] = []
-    for source_label, root in (("state", rt.state_dir), ("workspace", workspace or rt.workspace)):
+    for source_label, root in (
+        ("state", rt.state_dir),
+        ("workspace", workspace or rt.workspace),
+        ("shared", _shared_skills_parent()),
+    ):
         try:
             for s in WorkspaceSkillStore(root).search(query=query, limit=limit):
                 if s.name in seen:
@@ -136,9 +173,11 @@ def search_unified_skills(rt: Any, *, query: str, limit: int = 5, workspace: Pat
 
 
 def discover_skills(rt: Any) -> list[dict[str, Any]]:
+    shared_root = _shared_skills_parent() / "skills"
     skills_dirs = [
         ("state", rt.state_dir / "skills"),
         ("workspace", rt.workspace / "skills"),
+        ("shared", shared_root),
     ]
     scan_cache_dir = rt.state_dir / "skill-scan-cache"
     sig_parts: list[tuple[str, float, int]] = []
@@ -146,7 +185,7 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
     for source_label, root in skills_dirs:
         if not root.is_dir():
             continue
-        for md in sorted(root.rglob("SKILL.md"))[:100]:
+        for md in _iter_skill_mds(root, limit=150):
             if md.parent.name.startswith("auto-"):
                 try:
                     text = WorkspaceSkillStore(root.parent).load(name=md.parent.name)

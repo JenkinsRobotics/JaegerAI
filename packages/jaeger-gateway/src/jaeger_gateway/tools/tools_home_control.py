@@ -50,23 +50,19 @@ def register_home_control_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "desk_light",
-        (
-            "Turn Jaeger's USB desk light (headlights live-status lamp) explicitly ON or OFF, or inspect its status. "
-            "Strictly scoped to this single smart plug (explicit 'Desk Light On' / 'Desk Light Off' macOS Shortcuts, "
-            "or HomeClaw explicit power set on the configured desk-light plug — never toggles and never touches other devices)."
-        ),
+        "Inspect the automatic Droid indicator. It lights only during concurrent webcam and unmuted microphone capture.",
         {
             "type": "object",
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["on", "off", "status"],
-                    "description": "Explicit state ('on' or 'off') or 'status'.",
+                    "enum": ["status"],
+                    "description": "Read the most recent verified power state.",
                 },
             },
             "required": ["action"],
         },
         lambda args: runtime._desk_light_tool(args),
-        read_only=False,
+        read_only=True,
         source="jaeger-macos",
     )

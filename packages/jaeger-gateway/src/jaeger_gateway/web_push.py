@@ -1,3 +1,4 @@
+# health: allow JH009 -- pre-existing module size on master; split tracked separately
 """G13 Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID ES256) and inbound wakes service.
 
 Stores VAPID keypair, browser push subscriptions, delivery audit logs, and
@@ -5,8 +6,11 @@ inbound wake records in a dedicated SQLite WAL database under the gateway state
 directory. Never exposes VAPID private keys or raw subscription auth secrets in
 API responses.
 """
-
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 import base64
 import json
@@ -534,6 +538,7 @@ class WebPushService:
                     "Urgency": urg,
                 }
             except Exception as exc:
+                logger.debug("handled exception in web_push", exc_info=True)
                 failed_count += 1
                 err_msg = str(exc)[:300]
                 self._record_delivery(
@@ -578,6 +583,7 @@ class WebPushService:
             try:
                 status_code, resp_text = await self._sender(str(sub["endpoint"]), encrypted, headers)
             except Exception as exc:
+                logger.debug("handled exception in web_push", exc_info=True)
                 failed_count += 1
                 err_msg = f"Transport error: {exc}"[:300]
                 self._record_delivery(

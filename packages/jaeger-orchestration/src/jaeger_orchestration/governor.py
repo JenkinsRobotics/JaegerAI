@@ -251,7 +251,19 @@ class ResourceGovernor:
                 logger.warning("Residency probe failed on backend '%s': %s", rb.name, exc, exc_info=True)
                 return False, evicted, f"residency_probe_failed:{rb.name}:{exc}"
 
-            conflicting = [r for r in resident if isinstance(r, Mapping) and not _resident_matches(r, keep_id)]
+            def _is_conflicting(row: Any) -> bool:
+                if not isinstance(row, Mapping) or _resident_matches(row, keep_id):
+                    return False
+                if rb.name == "omlx" and keep_id and row.get("pinned"):
+                    try:
+                        from jaeger_models.omlx import _can_coreside_pinned_omlx
+                        if _can_coreside_pinned_omlx(row, keep_model_id=keep_id):
+                            return False
+                    except Exception:
+                        pass
+                return True
+
+            conflicting = [r for r in resident if _is_conflicting(r)]
             if not conflicting:
                 continue
 
@@ -267,7 +279,7 @@ class ResourceGovernor:
                 logger.warning("Post-eviction residency probe failed on backend '%s': %s", rb.name, exc, exc_info=True)
                 return False, evicted, f"residency_verify_failed:{rb.name}:{exc}"
 
-            still_conflicting = [r for r in after if isinstance(r, Mapping) and not _resident_matches(r, keep_id)]
+            still_conflicting = [r for r in after if _is_conflicting(r)]
             if still_conflicting:
                 names = ",".join(
                     str(r.get("id") or r.get("bare_id") or r.get("model_id") or "unknown")

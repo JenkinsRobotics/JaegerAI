@@ -16,13 +16,12 @@ def schedule_app_restart(*, reason: str = "estop") -> dict[str, Any]:
 def _wake_ritual(screen: Any, act: str, params: dict[str, Any]) -> dict[str, Any]:
     first_boot = bool(params.get("first_boot")) or act == "droid.first_boot"
     with_camera = bool(params.get("with_camera")) or act == "droid.first_boot"
-    estop = bool(screen.deck_state().get("estop_latched"))
     try:
         payload = {"modules": {"voice_duplex": True, "camera_gimbal": True, "people_recognition": True}} if with_camera else {"preset": "voice"}
         screen.bridge.gw.call("POST", "/v1/system/modules", payload, timeout=3.0)
     except Exception:  # noqa: BLE001
         pass
-    hl_res = screen.headlights.set_power(True, reason="droid.wake_ritual", estop_latched=estop) if screen._is_module_enabled("headlights", default=False) else None
+    hl_res = screen.headlights.status(enabled=screen._is_module_enabled("headlights", default=False))
     try:
         screen.bridge.gw.call("POST", "/v1/system/warm", {"keep_alive": "15m"}, timeout=1.5)
     except Exception:  # noqa: BLE001
@@ -94,7 +93,7 @@ def _estop_restart(screen: Any, params: dict[str, Any]) -> dict[str, Any]:
             pass
     hl_res = None
     try:
-        hl_res = screen.headlights.set_power(False, reason="estop")
+        hl_res = screen.headlights.status()
     except Exception:  # noqa: BLE001
         pass
     for ep, body, to in (
@@ -265,11 +264,7 @@ def execute_deck_action(screen: Any, action: str, args: dict[str, Any] | None = 
     if act in ("droid.headlights_toggle", "headlights.toggle", "headlights", "droid.headlights_on", "headlights.on", "droid.headlights_off", "headlights.off"):
         st = screen.deck_state()
         hl = st.get("headlights") or {}
-        want_on = False if act.endswith("_off") or act.endswith(".off") else (True if act.endswith("_on") or act.endswith(".on") else not bool(hl.get("lit")))
-        canon = "droid.headlights_off" if not want_on and (act.endswith("_off") or act.endswith(".off")) else ("droid.headlights_on" if act.endswith("_on") or act.endswith(".on") else "droid.headlights_toggle")
-        if want_on and not bool(hl.get("enabled")):
-            return {"ok": False, "error": "headlights_disabled", "action": canon, "headlights": hl}
-        return {**screen.headlights.set_power(want_on, reason="stream_deck", estop_latched=bool(st.get("estop_latched"))), "action": canon}
+        return {"ok": True, "automatic": True, "headlights": hl}
     if act in ("droid.wake_ritual", "wake_ritual", "c3po_wake", "droid.first_boot"):
         return _wake_ritual(screen, act, params)
     if act in ("droid.os1_calibration_start", "os1_calibration"):
@@ -292,8 +287,6 @@ def execute_deck_action(screen: Any, action: str, args: dict[str, Any] | None = 
                 time.sleep(0.15)
         screen.host_duplex.stop()
         screen.watch_live.stop()
-        if screen.headlights.lit or screen._is_module_enabled("headlights", default=False):
-            screen.headlights.set_power(False, reason="droid.sleep_mode")
         screen.bridge.gw.call("POST", "/v1/droid/live-vision/stop", {}, timeout=3.0)
         code_p, park_d = screen.bridge.gw.call("POST", "/v1/droid/act", {"action": "camera_off"}, timeout=6.0)
         try:

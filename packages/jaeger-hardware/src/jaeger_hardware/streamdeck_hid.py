@@ -12,6 +12,10 @@ requiring Elgato Stream Deck.app:
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import ctypes
 from collections import deque
 from collections.abc import Sequence
@@ -22,7 +26,7 @@ import struct
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -46,7 +50,7 @@ DEFAULT_KEY_LAYOUT: tuple[str, ...] = (
     "droid.live_vision_toggle", # 8: Row 2 Col 4 — Sense 3: VISION (Gemma Scene Understanding)
     "screen.toggle",            # 9: Row 2 Col 5 — Sense 4: SCREEN (Monitor Read Permission)
     "watch.toggle",             # 10: Row 3 Col 1 — Sense 5: WATCH (Media / YouTube Audio Watch)
-    "droid.headlights_toggle",  # 11: Row 3 Col 2 — Desk Light / Headlights Actuator
+    "droid.headlights_toggle",  # 11: Row 3 Col 2 — Automatic webcam and microphone indicator
     "audio.output_toggle",      # 12: Row 3 Col 3 — Media Audio Output (Monitor <-> Mac Speakers)
     "droid.look_now",           # 13: Row 3 Col 4 — Single-Frame Camera Glance
     "droid.sleep_mode",         # 14: Row 3 Col 5 — Zero-Resource Standby Sleep
@@ -64,7 +68,7 @@ AVAILABLE_KEY_ACTIONS: tuple[dict[str, str], ...] = (
     {"id": "screen.toggle", "label": "Screen Input", "group": "Sensory Inputs", "hint": "Toggle whether Jaeger can inspect your screen"},
     {"id": "watch.toggle", "label": "Watch-Along", "group": "Sensory Inputs", "hint": "Toggle media / YouTube audio watch-along"},
     {"id": "droid.wake_ritual", "label": "Jaeger Core / Wake", "group": "Controls", "hint": "Wake from standby; interrupt while speaking"},
-    {"id": "droid.headlights_toggle", "label": "Desk Light", "group": "Controls", "hint": "Toggle physical desk light / headlights"},
+    {"id": "droid.headlights_toggle", "label": "Capture light", "group": "Controls", "hint": "Show automatic webcam and microphone indicator"},
     {"id": "audio.output_toggle", "label": "Audio Output", "group": "Controls", "hint": "Toggle Safari/media audio Monitor <-> Mac Speakers"},
     {"id": "droid.look_now", "label": "Look Now", "group": "Controls", "hint": "Single-frame camera look right now"},
     {"id": "droid.sleep_mode", "label": "Sleep (Standby)", "group": "Controls", "hint": "Zero-resource standby (parks eyes, unloads models)"},
@@ -271,8 +275,9 @@ class MacIOKitStreamDeckV2:
             for ref in (k_vid, k_pid, v_vid, v_pid, mdict):
                 cf.CFRelease(ref)
 
-            rc = iokit.IOHIDManagerOpen(mgr, 0)
+            rc = iokit.IOHIDManagerOpen(mgr, 1)
             if rc != 0:
+                self.last_error = f"Exclusive HID manager open failed (0x{rc & 0xFFFFFFFF:08x})"
                 cf.CFRelease(mgr)
                 continue
             dev_set = iokit.IOHIDManagerCopyDevices(mgr)
@@ -292,10 +297,8 @@ class MacIOKitStreamDeckV2:
             cf.CFRetain(dev)
             cf.CFRelease(dev_set)
 
-            # Try exclusive seize first so no competing app hijacks keys; fall back to normal open
+            # A shared open would let another application repaint keys behind our back.
             open_rc = iokit.IOHIDDeviceOpen(dev, 1)  # kIOHIDOptionsTypeSeizeDevice = 1
-            if open_rc != 0:
-                open_rc = iokit.IOHIDDeviceOpen(dev, 0)
             if open_rc != 0:
                 cf.CFRelease(dev)
                 iokit.IOHIDManagerClose(mgr, 0)
@@ -404,15 +407,16 @@ class MacIOKitStreamDeckV2:
     def close(self, *, blank_hardware: bool = True) -> None:
         self._stop_ev.set()
         if blank_hardware and self.connected:
+            if not self.set_brightness(0):
+                self.last_error = "Could not turn off the Stream Deck backlight"
             try:
                 from PIL import Image
 
                 black_jpg = image_to_v2_jpeg(Image.new("RGB", (KEY_PX, KEY_PX), (0, 0, 0)), quality=80)
                 for k in range(KEY_COUNT):
                     self.set_key_jpeg(k, black_jpg)
-                self.set_brightness(0)
-            except Exception:  # noqa: BLE001
-                pass
+            except (ImportError, OSError, ValueError) as exc:
+                self.last_error = f"Could not blank the Stream Deck: {exc}"
         rl = self._run_loop
         if rl and self._cf is not None:
             try:
@@ -425,24 +429,12 @@ class MacIOKitStreamDeckV2:
             dev, mgr = self._dev, self._mgr
             self._dev = self._mgr = None
             self._connected = False
-        if dev and self._iokit is not None:
-            try:
-                self._iokit.IOHIDDeviceClose(dev, 0)
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                self._cf.CFRelease(dev)
-            except Exception:  # noqa: BLE001
-                pass
-        if mgr and self._iokit is not None:
-            try:
-                self._iokit.IOHIDManagerClose(mgr, 0)
-            except Exception:  # noqa: BLE001
-                pass
-            try:
-                self._cf.CFRelease(mgr)
-            except Exception:  # noqa: BLE001
-                pass
+        self._run_loop = None
+        if self._iokit is not None:
+            for ref, close in ((dev, self._iokit.IOHIDDeviceClose), (mgr, self._iokit.IOHIDManagerClose)):
+                if ref:
+                    close(ref, 0)
+                    self._cf.CFRelease(ref)
 
     def status(self) -> dict[str, Any]:
         return {
@@ -901,21 +893,7 @@ class NativeStreamDeckController:
             self._slideshow_last_advance = time.monotonic()
             self._settings_path.parent.mkdir(parents=True, exist_ok=True)
             self._settings_path.write_text(
-                json.dumps(
-                    {
-                        "awake_brightness": nxt.awake_brightness,
-                        "idle_brightness": nxt.idle_brightness,
-                        "quiet_brightness": nxt.quiet_brightness,
-                        "wallpaper_path": nxt.wallpaper_path,
-                        "wallpaper_mode": nxt.wallpaper_mode,
-                        "standby_mode": nxt.standby_mode,
-                        "slideshow_interval_s": nxt.slideshow_interval_s,
-                        "wallpaper_gallery": list(nxt.wallpaper_gallery),
-                        "key_layout": list(nxt.key_layout),
-                    },
-                    indent=2,
-                )
-                + "\n",
+                json.dumps(asdict(nxt), indent=2) + "\n",
                 encoding="utf-8",
             )
         return self.status()
@@ -982,9 +960,9 @@ class NativeStreamDeckController:
         if not (0 <= key_index < len(layout)):
             return
         action = layout[key_index]
-        if action == "none":
+        if action == "none" or self._stop_ev.is_set() or not self._last_state:
             return
-        st = self._last_state or {}
+        st = self._last_state
         awake = bool(st.get("droid_awake"))
         estop = bool(st.get("estop_latched"))
         if not awake and action != "droid.wake_ritual" and not (action == "estop.toggle" and estop):
@@ -1055,7 +1033,7 @@ class NativeStreamDeckController:
             lit = bool(hl.get("lit"))
             sub = "SETUP" if not has_backend else "OFFLINE" if not ready else "OPT-IN" if not enabled else "LIVE ON" if lit else "OFF"
             acc = "#fbbf24" if lit else "#ef4444" if (has_backend and not ready) else "#38bdf8" if enabled else "#64748b"
-            return _render_simple_tile("LAMP", "LIGHTS", sub, acc, active=lit)
+            return _render_simple_tile("AUTO", "CAM+MIC", sub, acc, active=lit)
         if action == "droid.look_now":
             return _render_simple_tile("CAMERA", "LOOK", "Inspect" if state.get("camera_awake") else "Wake Cam", "#38bdf8", active=bool(state.get("camera_awake")))
         if action == "voice.interrupt":
@@ -1094,37 +1072,48 @@ class NativeStreamDeckController:
         if self._thread is not None and self._thread.is_alive():
             return self.status()
         self._stop_ev.clear()
-        self._hid.open()
+        self._last_state = {}
         self._thread = threading.Thread(target=self._render_loop, name="jaeger-native-deck", daemon=True)
         self._thread.start()
         return self.status()
 
     def _render_loop(self) -> None:
+        while not self._stop_ev.is_set():
+            try:
+                self._run_display()
+            except Exception as exc:  # noqa: BLE001 - blank a failed frame before reconnect
+                logger.warning("Stream Deck render failed: %s", exc, exc_info=True)
+                self._hid.last_error = f"Stream Deck render failed: {exc}"
+                self._last_state = {}
+                self._hid.close(blank_hardware=True)
+                self._stop_ev.wait(1.0)
+
+    def _run_display(self) -> None:
         last_poll = 0.0
         while not self._stop_ev.is_set():
             if not self._hid.connected:
                 if not self._hid.open():
                     self._stop_ev.wait(3.0)
                     continue
+                if not self._hid.set_brightness(0):
+                    raise OSError("backlight blackout failed")
                 self._last_jpegs.clear()
                 self._last_brightness = None
+                self._last_state = {}
+                last_poll = 0.0
             now = time.monotonic()
             awake = bool(self._last_state.get("droid_awake"))
             poll_interval = 0.25 if awake else 1.2
             if now - last_poll >= poll_interval:
-                try:
-                    self._last_state = self._state_provider() or {}
-                    r = self._last_state.get("resources") or {}
-                    self._gpu_history.append(float(r.get("gpu_pct") or 0.0))
-                except Exception:  # noqa: BLE001
-                    pass
+                self._last_state = self._state_provider() or {}
+                if not self._last_state:
+                    raise ValueError("empty device state")
+                r = self._last_state.get("resources") or {}
+                self._gpu_history.append(float(r.get("gpu_pct") or 0.0))
                 last_poll = now
             state = self._last_state
-            if state:
+            if state and not self._stop_ev.is_set():
                 target_b = self._target_brightness(state)
-                if target_b != self._last_brightness:
-                    if self._hid.set_brightness(target_b):
-                        self._last_brightness = target_b
                 self._frame += 1
                 for k in range(KEY_COUNT):
                     jpg = self._render_tile_for_key(k, state, self._frame)
@@ -1135,6 +1124,12 @@ class NativeStreamDeckController:
                             # Device disconnected — reopen on next pass
                             self._hid.close(blank_hardware=False)
                             break
+                else:
+                    # Never illuminate the previous owner's pixels before the full first frame.
+                    if target_b != self._last_brightness:
+                        if not self._hid.set_brightness(target_b):
+                            raise OSError("brightness write failed")
+                        self._last_brightness = target_b
             self._stop_ev.wait(0.066 if awake else 0.18)
 
     def stop(self) -> None:
@@ -1142,10 +1137,12 @@ class NativeStreamDeckController:
         if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
         self._hid.close(blank_hardware=True)
+        self._last_brightness = 0
+        self._last_state = {}
 
     def status(self) -> dict[str, Any]:
         return {
-            "owner": "jaeger_native_hid",
+            "owner": "jaeger_native_hid" if self._hid.connected else "none",
             "hid": self._hid.status(),
             "brightness": self._last_brightness,
             "available_actions": list(AVAILABLE_KEY_ACTIONS),

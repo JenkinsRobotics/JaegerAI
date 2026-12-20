@@ -1,0 +1,13 @@
+Jaeger Design Tokens
+Copyright 2026 Jenkins Robotics
+
+This product includes token structure and architecture derived from
+AetherStudio (core/ui/tokens/tokens.json and the generated tokens.css pattern:
+a single JSON theme source, generated CSS custom properties, grouped colour,
+font, space, radius and size tokens).
+
+AetherStudio is licensed under the Apache License, Version 2.0.
+Copyright Jonathan Jenkins and Jenkins Robotics.
+
+No AetherStudio colour values, fonts, logos or other assets are copied here;
+only the structural pattern is reused.
