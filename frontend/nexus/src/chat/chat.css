@@ -603,7 +603,7 @@
 
 @media (max-width: 760px) {
   .nx-chat-rail { flex-basis: 56px; }
-  .nx-chat-rail-title, .nx-chat-rail-time { display: none; }
+  .nx-chat:not(.nx-edge-sheet) .nx-chat-rail :is(.nx-chat-rail-title, .nx-chat-rail-time) { display: none; }
   .nx-chat-new { width: auto; align-self: center; padding: 7px; font-size: 0; gap: 0; }
   .nx-chat-rail-select { grid-template-columns: auto 1fr; padding: 9px 10px; }
   .nx-chat-row-assistant { max-width: 100%; }

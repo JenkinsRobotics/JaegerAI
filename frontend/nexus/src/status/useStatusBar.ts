@@ -18,7 +18,9 @@ export function useStatusBar(gateway: Gateway): { connection: 'connected' | 'off
 
   useEffect(() => {
     let alive = true;
-    const fallback=gateway.workspace?.defaultCwd?.().catch(()=>'')??Promise.resolve('');
+    // The workspace file API is local-only. Remote clients still receive health updates.
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+    const fallback = (local ? gateway.workspace?.defaultCwd?.().catch(() => '') : undefined) ?? Promise.resolve('');
     let liveCwd='';
     void fallback.then(path=>{if(alive&&!liveCwd)setCwd(path);});
     const refresh = async () => {

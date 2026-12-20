@@ -68,18 +68,18 @@
 [data-theme="light"] #root .nx-chat .nx-chat-input::placeholder,
 [data-light="true"] .nx-chat .nx-chat-input::placeholder,
 [data-theme="light"] .nx-chat .nx-chat-input::placeholder {
-  color: #595959 !important;
+  color: var(--nx-chat-dim, #595959) !important;
   opacity: 1 !important;
 }
 [data-light="true"] .nx-chat-meta,
 [data-theme="light"] .nx-chat-meta {
-  color: #595959 !important;
+  color: var(--nx-chat-dim, #595959) !important;
   opacity: 1 !important;
 }
 [data-light="true"] .nx-chat-meta-copy:hover,
 [data-theme="light"] .nx-chat-meta-copy:hover {
   background: rgba(28, 28, 28, 0.08);
-  color: #1c1c1c;
+  color: var(--nx-chat-text, #1c1c1c);
 }
 [data-light="true"] .nx-bottom-tab[aria-current="page"],
 [data-theme="light"] .nx-bottom-tab[aria-current="page"] {
