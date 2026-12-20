@@ -64,22 +64,27 @@ const speaker = voice();   // her voice: each reply's sound, played here; the fa
 type Seen = { at: string; kind: string; text: string };
 const PILL = location.hash === '#pill';
 type Destination = { id: string; label: string; icon: React.ReactNode; path?: string };
-// The sidebar follows Hermes's structure. Screens that only Nexus has live under Jaeger Market.
-// Locked Rev 3 six-tab sidebar IA (Spec D2): extras (Routines, Inbox, Library, Connections, Market) fold into their tab homes.
+// Stock Jaeger mirrors Hermes Agent's exact 7 core tabs.
+// All Jaeger-specific features (Live Office, Work, Studio, Machine, Research, Logs, Feed)
+// are modular add-ons toggled in Jaeger Market and rendered below the sidebar divider.
 const SECTIONS: (Omit<ShellSection, 'items'> & { items: Destination[] })[] = [
   { id: 'primary', items: [
-    { id: 'chat', label: 'Chat', icon: <NavGlyph name="message" /> },
+    { id: 'chat', label: 'Chats', icon: <NavGlyph name="message" /> },
     { id: 'agents', label: 'Agents', icon: <NavGlyph name="robot" /> },
-    { id: 'work', label: 'Work', icon: <Briefcase size={16} strokeWidth={1.75} /> },
-    { id: 'research', label: 'Research', icon: <BookOpen size={16} strokeWidth={1.75} /> },
-    { id: 'studio', label: 'Studio', icon: <Clapperboard size={16} strokeWidth={1.75} /> },
-    { id: 'machine', label: 'Machine', icon: <Laptop size={16} strokeWidth={1.75} /> },
+    { id: 'connections', label: 'Connections', icon: <NavGlyph name="circle-square" /> },
+    { id: 'market', label: 'Jaeger Market', icon: <NavGlyph name="plug" /> },
+    { id: 'library', label: 'Library', icon: <NavGlyph name="file" /> },
+    { id: 'routines', label: 'Routines', icon: <NavGlyph name="clock" /> },
+    { id: 'inbox', label: 'Inbox', icon: <NavGlyph name="inbox" /> },
   ] },
 ];
 const sidebarViews={agents:NavAgents,connections:NavConnections,library:NavLibrary,routines:NavRoutines,inbox:NavInbox};
 const MARKET_ITEMS: Destination[] = [
   { id: 'office', label: 'Live Office', icon: <Building2 strokeWidth={1.8} /> },
-  { id: 'mac', label: 'This Mac', icon: <Laptop strokeWidth={1.8} /> },
+  { id: 'work', label: 'Work', icon: <Briefcase size={16} strokeWidth={1.75} /> },
+  { id: 'studio', label: 'Studio', icon: <Clapperboard size={16} strokeWidth={1.75} /> },
+  { id: 'machine', label: 'Machine', icon: <Laptop size={16} strokeWidth={1.75} /> },
+  { id: 'research', label: 'Research', icon: <BookOpen size={16} strokeWidth={1.75} /> },
   { id: 'logs', label: 'Logs', icon: <ScrollText strokeWidth={1.8} /> },
   { id: 'feed', label: 'Feed', icon: <Rss strokeWidth={1.8} />, path: '/feed' },
   { id: 'creator', label: 'Creator', icon: <Clapperboard strokeWidth={1.8} />, path: '/creator' },
