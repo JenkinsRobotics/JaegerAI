@@ -474,6 +474,12 @@ async def _handle_standalone_fallback(
         resp.del_cookie("jaeger_hermes_session", path="/")
         return resp
 
+    if path == "/auth/status" and method == "GET":
+        user = _auth_user()
+        if user is None:
+            return web.Response(status=302, headers={"Location": "/login", "Cache-Control": "no-store"})
+        return web.json_response({"authenticated": True, "user": {k: v for k, v in user.items() if k != "revision"}}, headers={"Cache-Control": "no-store"})
+
     if path == "/api/auth/me" and method == "GET":
         user = _auth_user()
         if user is None:

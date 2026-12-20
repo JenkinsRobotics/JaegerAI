@@ -359,30 +359,29 @@ def _register_desktop_webapp_routes(
 
     async def webapp_status(request: web.Request) -> web.Response:
         await require_auth(request)
-        sec = state.get_section("webapp_access")
-        enabled = bool(sec.get("enabled", True))
-        return no_store_json({"running": enabled, "enabled": enabled, "port": 33418, "epoch": sec.get("epoch", 1), "backend": "jaeger"})
+        return no_store_json({"running": True, "enabled": True, "port": 33418, "backend": "jaeger"})
 
     async def webapp_access_control(request: web.Request) -> web.Response:
         await require_auth(request)
-        action = request.path.rsplit("/", 1)[-1]
-        sec = dict(state.get_section("webapp_access"))
-        epoch = int(sec.get("epoch") or 1)
-        if action == "stop":
-            sec["enabled"] = False
-        elif action == "start":
-            sec["enabled"] = True
-        else:
-            sec["enabled"] = True
-            sec["epoch"] = epoch + 1
-            _TICKETS.clear()
-        sec["updated_at"] = time.time()
-        state.set_section("webapp_access", sec)
-        return no_store_json({"ok": True, "action": action, "running": sec["enabled"], "epoch": sec.get("epoch", epoch), "backend": "jaeger"})
+        return no_store_json(
+            {
+                "ok": False,
+                "error": "webapp_access_lifecycle_unsupported",
+                "detail": "Live gateway and Tailscale webapp access cannot be started, stopped, or restarted from the phone API.",
+            },
+            status=501,
+        )
 
     async def webapp_launch_or_window(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "url": "/", "backend": "jaeger", "session_id": f"win_{secrets.token_hex(6)}"})
+        return no_store_json(
+            {
+                "ok": False,
+                "error": "webapp_window_unsupported",
+                "detail": "Jaeger does not manage browser/desktop webapp window sessions from the phone API.",
+            },
+            status=501,
+        )
 
     async def sse_events(request: web.Request) -> web.StreamResponse:
         await require_auth(request)

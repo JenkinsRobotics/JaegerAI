@@ -203,18 +203,12 @@ def register_phone_local_models_and_audio_routes(
 
     async def local_runtime_install(request: web.Request) -> web.Response:
         await require_auth(request)
-        body = await read_json_object(request)
-        rt = str(body.get("runtime") or body.get("name") or "mlx").strip().lower()
-        if rt in ("mlx", "omlx"):
-            found = importlib.util.find_spec("mlx") is not None
-            if found:
-                return no_store_json({"ok": True, "runtime": rt, "already_installed": True, "backend": "jaeger"})
-        if rt == "ollama":
-            which = await asyncio.to_thread(shutil.which, "ollama")
-            if which:
-                return no_store_json({"ok": True, "runtime": "ollama", "already_installed": True, "path": which, "backend": "jaeger"})
         return no_store_json(
-            {"detail": f"Runtime '{rt}' is not installed locally; remote binary installation is disabled on the phone bridge.", "reason": "not_supported", "backend": "jaeger"},
+            {
+                "ok": False,
+                "error": "runtime_install_unsupported",
+                "detail": "Automated local-model runtime installation is not supported from the phone API; install mlx or ollama locally on the host.",
+            },
             status=501,
         )
 

@@ -266,18 +266,15 @@ def _register_mem_delegation_routes(
 
     async def run_curator(request: web.Request) -> web.Response:
         await require_auth(request)
-        sessions = await asyncio.to_thread(store.list_sessions) if (store is not None and hasattr(store, "list_sessions")) else []
-        mem_count = 0
-        if memory_store is not None and hasattr(memory_store, "list_entries"):
-            entries = await asyncio.to_thread(memory_store.list_entries)
-            mem_count = len(entries or [])
-        return no_store_json({
-            "ok": True,
-            "sessions_scanned": len(sessions or []),
-            "memory_entries_scanned": mem_count,
-            "ran_at": time.time(),
-            "backend": "jaeger",
-        })
+        return no_store_json(
+            {
+                "ok": False,
+                "error": "curator_unsupported",
+                "detail": "Jaeger does not have a background memory curator engine to run from the phone API.",
+            },
+            status=501,
+        )
+
     async def get_learning_graph(request: web.Request) -> web.Response:
         await require_auth(request)
         nodes = list(state.get_section("learning_nodes").values())
@@ -328,15 +325,15 @@ def _register_mem_delegation_routes(
 
     async def health_retirement(request: web.Request) -> web.Response:
         await require_auth(request)
-        sessions = await asyncio.to_thread(store.list_sessions) if (store is not None and hasattr(store, "list_sessions")) else []
-        archived = [s for s in (sessions or []) if isinstance(s, dict) and s.get("status") == "archived"]
-        return no_store_json({
-            "ok": True,
-            "total_sessions": len(sessions or []),
-            "archived_candidates": len(archived),
-            "deleted": 0,
-            "backend": "jaeger",
-        })
+        return no_store_json(
+            {
+                "ok": False,
+                "error": "health_retirement_unsupported",
+                "detail": "Session retirement/deletion is not enabled from the phone API; no sessions were deleted.",
+            },
+            status=501,
+        )
+
     async def ops_doctor(request: web.Request) -> web.Response:
         await require_auth(request)
         store_ok = True
