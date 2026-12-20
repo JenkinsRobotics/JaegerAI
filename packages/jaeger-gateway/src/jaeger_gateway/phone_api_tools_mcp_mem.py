@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import time
+import logging
+import shutil
+import socket
+import urllib.parse
 import uuid
 from typing import Any, Callable
 
 from aiohttp import web
+
+_log = logging.getLogger(__name__)
 
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
 
@@ -18,6 +23,7 @@ def register_phone_tools_mcp_mem_routes(
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
     mcp_provider: Callable[[], Any] | None = None,
+    store: Any = None,
 ) -> None:
     """Register Jaeger-backed toolset, MCP, memory, delegation, curator, learning, and misc system routes."""
 
@@ -61,7 +67,10 @@ def register_phone_tools_mcp_mem_routes(
 
     async def toolset_post_setup(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "name": request.match_info["name"], "status": "ready"})
+        return no_store_json(
+            {"detail": "Toolset post-setup hooks are not configured on Jaeger.", "reason": "not_supported", "backend": "jaeger"},
+            status=501,
+        )
 
     async def get_terminal_backends(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -127,10 +136,38 @@ def register_phone_tools_mcp_mem_routes(
         name = request.match_info["name"]
         raw = await asyncio.to_thread(mcp_provider) if mcp_provider else {}
         servers = raw.get("servers", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
-        found = any(isinstance(s, dict) and s.get("name") == name for s in servers) or (name in state.get_section("mcp_servers"))
-        if not found:
+        entry = next((s for s in servers if isinstance(s, dict) and s.get("name") == name), None)
+        if entry is None:
+            entry = state.get_section("mcp_servers").get(name)
+        if not isinstance(entry, dict):
             return json_error(404, f"MCP server '{name}' not found.")
-        return no_store_json({"ok": True, "name": name, "reachable": True})
+        cmd = str(entry.get("command") or "").strip()
+        url = str(entry.get("url") or "").strip()
+        reachable = False
+        detail = "No probeable command or loopback URL configured."
+        if cmd:
+            exe = cmd.split()[0]
+            reachable = shutil.which(exe) is not None
+            detail = f"Command '{exe}' found." if reachable else f"Command '{exe}' not found on PATH."
+        elif url:
+            parsed = urllib.parse.urlparse(url)
+            host = (parsed.hostname or "").lower()
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+            if host in {"127.0.0.1", "localhost", "::1"}:
+                def _probe() -> bool:
+                    try:
+                        with socket.create_connection((host, port), timeout=1.5):
+                            return True
+                    except OSError as exc:
+                        _log.debug("MCP probe to %s:%s failed: %s", host, port, exc)
+                        return False
+                reachable = await asyncio.to_thread(_probe)
+                detail = "Loopback TCP connection succeeded." if reachable else f"Could not connect to {host}:{port}."
+            else:
+                detail = "Non-loopback MCP URL probes are not permitted from the phone bridge."
+        if not reachable:
+            return no_store_json({"ok": False, "name": name, "reachable": False, "detail": detail}, status=503)
+        return no_store_json({"ok": True, "name": name, "reachable": True, "detail": detail})
 
     async def mcp_catalog(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -159,11 +196,11 @@ def register_phone_tools_mcp_mem_routes(
     app.router.add_post("/api/mcp/servers/{name}/test", test_mcp_server)
     app.router.add_get("/api/mcp/catalog", mcp_catalog)
     app.router.add_post("/api/mcp/catalog/install", mcp_oauth_unavailable)
-    app.router.add_post("/api/mcp/servers/{name:path}/auth", mcp_oauth_unavailable)
+    app.router.add_post("/api/mcp/servers/{name:.+}/auth", mcp_oauth_unavailable)
     app.router.add_get("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_unavailable)
     app.router.add_delete("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_unavailable)
-    app.router.add_get("/api/mcp/oauth/callback/{server_name:path}", mcp_oauth_unavailable)
-    _register_mem_delegation_routes(app, require_auth=require_auth, state=state)
+    app.router.add_get("/api/mcp/oauth/callback/{server_name:.+}", mcp_oauth_unavailable)
+    _register_mem_delegation_routes(app, require_auth=require_auth, state=state, store=store)
 
 
 def _register_mem_delegation_routes(
@@ -171,6 +208,7 @@ def _register_mem_delegation_routes(
     *,
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
+    store: Any = None,
 ) -> None:
     async def get_mem_provider_cfg(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -216,9 +254,10 @@ def _register_mem_delegation_routes(
 
     async def run_curator(request: web.Request) -> web.Response:
         await require_auth(request)
-        now = time.time()
-        state.update_section("curator", lambda sec: {**sec, "last_run_at": now})
-        return no_store_json({"ok": True, "ran_at": now})
+        return no_store_json(
+            {"detail": "Hermes memory curator runner is not configured on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
+            status=501,
+        )
 
     async def get_learning_graph(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -270,7 +309,30 @@ def _register_mem_delegation_routes(
 
     async def health_retirement(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "retiring": False, "backend": "jaeger"})
+        return no_store_json(
+            {"detail": "Daemon retirement is managed by launchd on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
+            status=501,
+        )
+
+    async def ops_doctor(request: web.Request) -> web.Response:
+        await require_auth(request)
+        store_ok = True
+        store_detail = "ok"
+        if store is not None and hasattr(store, "health_check"):
+            try:
+                hc = await asyncio.to_thread(store.health_check)
+                store_ok = bool(hc) if not isinstance(hc, dict) else bool(hc.get("ok", True))
+                store_detail = str(hc)
+            except (OSError, RuntimeError, ValueError) as exc:
+                store_ok = False
+                store_detail = str(exc)
+        return no_store_json({
+            "ok": store_ok,
+            "backend": "jaeger",
+            "checks": [
+                {"name": "gateway_store", "ok": store_ok, "detail": store_detail},
+            ],
+        })
 
 
 
@@ -304,3 +366,4 @@ def _register_mem_delegation_routes(
     app.router.add_get("/api/logs", get_logs)
     app.router.add_get("/api/actions/{name}/status", action_status)
     app.router.add_post("/api/health/retirement", health_retirement)
+    app.router.add_get("/api/ops/doctor", ops_doctor)

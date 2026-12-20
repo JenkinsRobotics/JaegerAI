@@ -175,6 +175,27 @@ def register_phone_media_dash_routes(
         state.update_section("ui_preferences", lambda sec: {**sec, "font": font})
         return no_store_json({"ok": True, "font": font})
 
+    app.router.add_post("/api/chat/file-upload", upload_chat_file)
+    app.router.add_post("/api/chat/image-upload", upload_chat_image)
+    app.router.add_post("/api/chat/media-upload", upload_chat_media)
+    app.router.add_get("/api/media", read_media_data_url)
+    app.router.add_get("/api/fs/read-data-url", read_media_data_url)
+    app.router.add_get("/api/dashboard/themes", get_themes)
+    app.router.add_get("/api/dashboard/theme", get_theme)
+    app.router.add_put("/api/dashboard/theme", put_theme)
+    app.router.add_get("/api/dashboard/font", get_font)
+    app.router.add_put("/api/dashboard/font", put_font)
+    _register_git_cron_local_routes(app, require_auth=require_auth, root=root, store=store, models_provider=models_provider)
+
+
+def _register_git_cron_local_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    root: Path,
+    store: Any,
+    models_provider: Callable[[], dict[str, Any]] | None,
+) -> None:
     async def git_status(request: web.Request) -> web.Response:
         await require_auth(request)
         rc, out, err = await asyncio.to_thread(_git_cmd, root, ["status", "--porcelain=v1", "-b"])
@@ -225,16 +246,28 @@ def register_phone_media_dash_routes(
     async def cron_trigger(request: web.Request) -> web.Response:
         await require_auth(request)
         job_id = request.match_info["job_id"]
-        found = False
-        if store is not None and hasattr(store, "get_scheduled_job"):
-            found = isinstance(await asyncio.to_thread(store.get_scheduled_job, job_id), dict)
-        if not found:
-            found = job_id in state.get_section("cron_jobs")
-        if not found:
+        if store is None or not hasattr(store, "get_scheduled_job") or not hasattr(store, "create_scheduled_job"):
+            return no_store_json(
+                {"detail": "Jaeger scheduler store is unavailable to trigger cron jobs.", "reason": "not_supported", "backend": "jaeger"},
+                status=501,
+            )
+        row = await asyncio.to_thread(store.get_scheduled_job, job_id)
+        if not isinstance(row, dict):
             return json_error(404, f"Cron job '{job_id}' not found.")
         now = time.time()
-        state.update_section("cron_meta", lambda sec: {**sec, job_id: {**sec.get(job_id, {}), "last_triggered_at": now}})
-        return no_store_json({"ok": True, "id": job_id, "triggered_at": now})
+        created = await asyncio.to_thread(
+            store.create_scheduled_job,
+            session_id=str(row.get("session_id") or "sess_jaeger_chat"),
+            prompt=str(row.get("prompt") or ""),
+            due_at=now,
+            metadata={"triggered_from": job_id, "source": "phone_cron_trigger"},
+        )
+        return no_store_json({
+            "ok": True,
+            "id": job_id,
+            "run_job_id": str(created.get("job_id") or created.get("id") or ""),
+            "due_at": created.get("due_at", now),
+        })
 
     async def local_models_status(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -258,16 +291,6 @@ def register_phone_media_dash_routes(
         await require_auth(request)
         return no_store_json({"provider": "jaeger", "available": True})
 
-    app.router.add_post("/api/chat/file-upload", upload_chat_file)
-    app.router.add_post("/api/chat/image-upload", upload_chat_image)
-    app.router.add_post("/api/chat/media-upload", upload_chat_media)
-    app.router.add_get("/api/media", read_media_data_url)
-    app.router.add_get("/api/fs/read-data-url", read_media_data_url)
-    app.router.add_get("/api/dashboard/themes", get_themes)
-    app.router.add_get("/api/dashboard/theme", get_theme)
-    app.router.add_put("/api/dashboard/theme", put_theme)
-    app.router.add_get("/api/dashboard/font", get_font)
-    app.router.add_put("/api/dashboard/font", put_font)
     app.router.add_get("/api/git/status", git_status)
     app.router.add_get("/api/git/worktrees", git_worktrees)
     app.router.add_get("/api/git/review/diff", git_review_diff)

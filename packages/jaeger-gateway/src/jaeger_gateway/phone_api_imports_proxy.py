@@ -231,7 +231,14 @@ def register_phone_import_proxy_routes(
 
     async def backfill_session_owners(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "updated": 0, "backend": "jaeger"})
+        return no_store_json(
+            {
+                "detail": "Session owner backfill is not supported by Jaeger's session store.",
+                "reason": "not_supported",
+                "backend": "jaeger",
+            },
+            status=501,
+        )
 
     async def import_profile(request: web.Request) -> web.Response:
         await require_auth(request)

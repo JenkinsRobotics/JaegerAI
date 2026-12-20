@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -20,6 +21,8 @@ def register_phone_profiles_cron_git_routes(
     *,
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
+    store: Any = None,
+    channel_hub: Any = None,
 ) -> None:
     """Register extended profile management, cron drafts/fire, webhooks, pairing, plugins, skills hub, and git guard routes."""
 
@@ -132,16 +135,63 @@ def register_phone_profiles_cron_git_routes(
         jid = str(body.get("job_id") or body.get("id") or "").strip()
         if not jid:
             return json_error(400, "job_id is required.")
-        return no_store_json({"ok": True, "job_id": jid, "queued_at": time.time()})
+        if store is None or not hasattr(store, "get_scheduled_job") or not hasattr(store, "create_scheduled_job"):
+            return no_store_json(
+                {"detail": "Jaeger scheduler store is unavailable to fire cron jobs.", "reason": "not_supported", "backend": "jaeger"},
+                status=501,
+            )
+        row = await asyncio.to_thread(store.get_scheduled_job, jid)
+        if not isinstance(row, dict):
+            return json_error(404, f"Cron job '{jid}' not found.")
+        now = time.time()
+        created = await asyncio.to_thread(
+            store.create_scheduled_job,
+            session_id=str(row.get("session_id") or "sess_jaeger_chat"),
+            prompt=str(row.get("prompt") or ""),
+            due_at=now,
+            metadata={"triggered_from": jid, "source": "phone_cron_fire"},
+        )
+        return no_store_json({
+            "ok": True,
+            "job_id": jid,
+            "run_job_id": str(created.get("job_id") or created.get("id") or ""),
+            "due_at": created.get("due_at", now),
+        })
 
     async def dashboard_plugins(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"plugins": [], "providers": [], "catalog": [], "auto_update": False, "backend": "jaeger"})
+        settings = state.get_section("plugin_settings")
+        visibility = state.get_section("plugin_visibility")
+        return no_store_json({
+            "plugins": [],
+            "providers": [],
+            "catalog": [],
+            "auto_update": bool(settings.get("auto_update", False)),
+            "visibility": visibility,
+            "backend": "jaeger",
+        })
+
+    async def dashboard_plugins_auto_update(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        enabled = bool(body.get("auto_update", body.get("enabled", False)))
+        state.update_section("plugin_settings", lambda sec: {**sec, "auto_update": enabled})
+        return no_store_json({"ok": True, "auto_update": enabled})
+
+    async def dashboard_plugins_rescan(request: web.Request) -> web.Response:
+        await require_auth(request)
+        return no_store_json(
+            {"detail": "Hermes dashboard plugin rescan is not configured on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
+            status=501,
+        )
 
     async def dashboard_plugin_visibility(request: web.Request) -> web.Response:
         await require_auth(request)
+        name = request.match_info["name"]
         body = await read_json_object(request)
-        return no_store_json({"ok": True, "name": request.match_info["name"], "visible": bool(body.get("visible", True))})
+        visible = bool(body.get("visible", True))
+        state.update_section("plugin_visibility", lambda sec: {**sec, name: visible})
+        return no_store_json({"ok": True, "name": name, "visible": visible})
 
     async def skills_hub_read(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -166,9 +216,9 @@ def register_phone_profiles_cron_git_routes(
     app.router.add_get("/api/dashboard/plugins", dashboard_plugins)
     app.router.add_get("/api/dashboard/plugins/catalog", dashboard_plugins)
     app.router.add_get("/api/dashboard/plugin-providers", dashboard_plugins)
-    app.router.add_post("/api/dashboard/plugins/rescan", dashboard_plugins)
-    app.router.add_put("/api/dashboard/plugins/auto-update", dashboard_plugins)
-    app.router.add_put("/api/dashboard/plugins/{name:path}/visibility", dashboard_plugin_visibility)
+    app.router.add_post("/api/dashboard/plugins/rescan", dashboard_plugins_rescan)
+    app.router.add_put("/api/dashboard/plugins/auto-update", dashboard_plugins_auto_update)
+    app.router.add_put("/api/dashboard/plugins/{name:.+}/visibility", dashboard_plugin_visibility)
 
     for p in (
         "/api/skills/hub/official",
@@ -183,7 +233,7 @@ def register_phone_profiles_cron_git_routes(
 
 
 
-    _register_webhooks_git_routes(app, require_auth=require_auth, state=state)
+    _register_webhooks_git_routes(app, require_auth=require_auth, state=state, channel_hub=channel_hub)
 
 
 def _register_webhooks_git_routes(
@@ -191,6 +241,7 @@ def _register_webhooks_git_routes(
     *,
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
+    channel_hub: Any = None,
 ) -> None:
     async def webhooks_collection(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -232,7 +283,10 @@ def _register_webhooks_git_routes(
 
     async def pairing_action(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "cleared": 0, "backend": "jaeger"})
+        return no_store_json(
+            {"detail": "Hermes DM pairing management is not configured on Jaeger.", "reason": "hermes_specific", "backend": "jaeger"},
+            status=501,
+        )
 
     async def messaging_platform_update(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -243,7 +297,18 @@ def _register_webhooks_git_routes(
 
     async def messaging_platform_test(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "platform_id": request.match_info["platform_id"], "reachable": False, "detail": "Platform not configured on Jaeger."})
+        pid = request.match_info["platform_id"]
+        connected = False
+        if channel_hub is not None and hasattr(channel_hub, "status"):
+            raw = await asyncio.to_thread(channel_hub.status)
+            if isinstance(raw, dict) and isinstance(raw.get(pid), dict):
+                connected = bool(raw[pid].get("connected", False))
+        if not connected:
+            return no_store_json(
+                {"ok": False, "platform_id": pid, "reachable": False, "detail": "Platform is not configured or connected on Jaeger."},
+                status=503,
+            )
+        return no_store_json({"ok": True, "platform_id": pid, "reachable": True})
 
     async def git_readonly_info(request: web.Request) -> web.Response:
         await require_auth(request)

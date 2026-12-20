@@ -615,11 +615,14 @@ def register_hermes_iphone_bridge_routes(
         require_auth=require_auth,
         state=bridge_state,
         mcp_provider=mcp_provider,
+        store=store,
     )
     register_phone_profiles_cron_git_routes(
         app,
         require_auth=require_auth,
         state=bridge_state,
+        store=store,
+        channel_hub=channel_hub,
     )
     register_phone_extra_routes(
         app,

@@ -447,3 +447,64 @@ async def test_imports_upload_stream_media_proxy_ssrf_and_ws_activate(tmp_path: 
             res = await ws.receive_json(timeout=5)
             assert res["id"] == 10 and "error" not in res
             assert res["result"]["info"]["profile"] == "default"
+
+
+@pytest.mark.asyncio
+async def test_no_fake_success_placeholders_and_real_doctor(tmp_path: Path):
+    app, store, _ws = _build_test_app(tmp_path)
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        # Honest 501s for unsupported actions (no fake ok:True)
+        for method, path, payload in (
+            ("POST", "/api/sessions/owner-backfill", {}),
+            ("POST", "/api/pairing/approve", {}),
+            ("POST", "/api/pairing/clear-pending", {}),
+            ("POST", "/api/pairing/revoke", {}),
+            ("POST", "/api/tools/toolsets/jaeger/post-setup", {}),
+            ("POST", "/api/curator/run", {}),
+            ("POST", "/api/health/retirement", {}),
+            ("POST", "/api/dashboard/plugins/rescan", {}),
+        ):
+            r = await client.request(method, path, headers=headers, json=payload)
+            assert r.status == 501, f"{method} {path} expected 501, got {r.status}"
+
+        # Messaging platform test returns 503 + ok:False when not connected
+        mt = await client.post("/api/messaging/platforms/telegram/test", headers=headers)
+        assert mt.status == 503
+        mt_body = await mt.json()
+        assert mt_body["ok"] is False and mt_body["reachable"] is False
+
+        # MCP server test actually probes: missing command/url returns 503 ok:False; real binary succeeds
+        mt_un = await client.post("/api/mcp/servers/local-mcp/test", headers=headers)
+        assert mt_un.status == 503 and (await mt_un.json())["ok"] is False
+        await client.post("/api/mcp/servers", headers=headers, json={"name": "python-mcp", "command": "python3"})
+        mt_ok = await client.post("/api/mcp/servers/python-mcp/test", headers=headers)
+        assert mt_ok.status == 200 and (await mt_ok.json())["reachable"] is True
+
+        # Dashboard plugin visibility & auto-update actually persist and read back
+        assert (await client.put("/api/dashboard/plugins/demo-plug/visibility", headers=headers, json={"visible": False})).status == 200
+        assert (await client.put("/api/dashboard/plugins/auto-update", headers=headers, json={"auto_update": True})).status == 200
+        plugs = await (await client.get("/api/dashboard/plugins", headers=headers)).json()
+        assert plugs["visibility"]["demo-plug"] is False
+        assert plugs["auto_update"] is True
+
+        # Cron trigger & fire: 404 for unknown job, real scheduled job creation in GatewayStore for existing job
+        assert (await client.post("/api/cron/fire", headers=headers, json={"job_id": "nonexistent"})).status == 404
+        assert (await client.post("/api/cron/jobs/nonexistent/trigger", headers=headers)).status == 404
+        cr = await client.post("/api/cron/jobs", headers=headers, json={"name": "Real job", "prompt": "Check status"})
+        jid = (await cr.json())["job"]["id"]
+        tr = await client.post(f"/api/cron/jobs/{jid}/trigger", headers=headers)
+        assert tr.status == 200
+        run_id = (await tr.json())["run_job_id"]
+        assert store.get_scheduled_job(run_id) is not None
+        fr = await client.post("/api/cron/fire", headers=headers, json={"job_id": jid})
+        assert fr.status == 200
+        fire_id = (await fr.json())["run_job_id"]
+        assert store.get_scheduled_job(fire_id) is not None
+
+        # /api/ops/doctor checks real GatewayStore health
+        doc = await client.get("/api/ops/doctor", headers=headers)
+        assert doc.status == 200
+        doc_body = await doc.json()
+        assert doc_body["ok"] is True and doc_body["checks"][0]["name"] == "gateway_store"
