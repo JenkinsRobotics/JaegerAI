@@ -17,6 +17,8 @@ import { Composer, currentModel } from './Composer.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
+import { ContextMeter } from './ContextMeter.tsx';
+import { RewindDialog } from './RewindDialog.tsx';
 import { Transcript } from './Transcript.tsx';
 import { Welcome } from './Welcome.tsx';
 import type { ChatState } from './state.ts';
@@ -56,6 +58,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
   const [help, setHelp] = useState(false);
+  const [rewindOpen, setRewindOpen] = useState(false);
   const [welcomeKey, setWelcomeKey] = useState(0);
   const root = useRef<HTMLElement>(null);
 
@@ -161,8 +164,9 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         {simple ? <div className="nx-chat-floating" data-slot="portal-simple-panel-toggle">
           {leftControl}{rightControl}
         </div> : <header className="nx-chat-bar" data-window-drag="">
-          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')}/>
+          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')} rewind={()=>setRewindOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
+            <ContextMeter state={state} controller={controller} disabled={offline} onOpenRewind={() => setRewindOpen(true)} />
             {leftControl}{rightControl}
             <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
           </div>
@@ -181,6 +185,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
                   onSetEffort={(effort) => controller.setEffort(effort)}
         />
       </main>
+      {rewindOpen && <RewindDialog state={state} controller={controller} onClose={() => setRewindOpen(false)} />}
       <ShortcutHelp open={help} onClose={() => setHelp(false)} />
     </div>
   );

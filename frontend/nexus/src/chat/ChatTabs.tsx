@@ -4,6 +4,7 @@ import type {ChatController} from './controller.ts';
 import type {ChatState} from './state.ts';
 import type {SessionExportFile} from '../gateway/index.ts';
 import {lineageRows,type LineageRow} from './search-helpers.ts';
+import {summarizeCompressResult} from './context-helpers.ts';
 
 function download(file:SessionExportFile){
   const url=URL.createObjectURL(new Blob([file.text],{type:file.mime+';charset=utf-8'}));
@@ -12,7 +13,7 @@ function download(file:SessionExportFile){
 }
 
 // Tabs are local views. Closing a tab must never delete its session.
-export function ChatTabs({state,controller,chats,agent}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void}){
+export function ChatTabs({state,controller,chats,agent,rewind}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void;rewind?:()=>void}){
   const id=state.sessionId||'';
   const [opened,setOpened]=useState<string[]>([]);
   const [mode,setMode]=useState<'actions'|'rename'|'delete'|'branches'>('actions');
@@ -84,6 +85,8 @@ export function ChatTabs({state,controller,chats,agent}:{state:ChatState;control
         {id&&<><button onClick={()=>setMode('rename')}>Rename chat</button>
           <button disabled={!!state.pending} onClick={()=>{close();void controller.branchSession(id);}}>Branch chat</button>
           <button onClick={openBranches}>Branches…</button>
+          <button disabled={!!state.pending} onClick={async()=>{try{const r=await controller.compressSession(id);if(!r)report('Compaction is unavailable on this gateway.');else report(summarizeCompressResult(r));}catch(e){report(e instanceof Error?e.message:'Could not compact context.');}}}>Compact context</button>
+          {rewind&&<button disabled={!!state.pending} onClick={()=>{close();rewind();}}>Rewind…</button>}
           <button onClick={async()=>{const file=await controller.exportSession(id,'md');if(file){download(file);close();}else report('Export is unavailable on this gateway.');}}>Export chat (Markdown)</button>
           <button onClick={async()=>{if(await controller.pinChat(id,!current?.pinned))close();else report('Chat pinning is unavailable on this gateway.');}}>{current?.pinned?'Unpin chat':'Pin chat'}</button>
           <button onClick={async()=>{try{await navigator.clipboard.writeText(id);close();}catch{report('Clipboard unavailable.');}}}>Copy session ID</button>

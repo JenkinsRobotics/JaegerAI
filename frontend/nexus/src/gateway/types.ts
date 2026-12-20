@@ -24,6 +24,34 @@ export type ChatSearchHit = { messageId: number; sessionId: string; sessionTitle
 export type LineageNode = { sessionId: string; title: string; createdAt: number; forkedAtMessageId?: number; missing?: boolean };
 /** Parents (nearest first) and direct branches of a chat. */
 export type SessionLineage = { session: LineageNode; parent: LineageNode | null; ancestors: LineageNode[]; children: LineageNode[] };
+export type SessionCheckpoint = { checkpointId: string; workspace: string; label: string; timestamp: number };
+export type SessionDiffInfo = {
+  sessionId: string;
+  workspace: string;
+  changedFiles: string[];
+  unifiedDiff: string;
+  shadowDiff: string;
+  checkpoints: SessionCheckpoint[];
+};
+export type SessionRewindResult = {
+  ok: boolean;
+  sessionId: string;
+  workspace: string;
+  restoredTo: string | null;
+  undoCheckpointId: string | null;
+  trimmedMessages: number;
+  error?: string;
+};
+export type SessionCompressResult = {
+  ok: boolean;
+  sessionId: string;
+  compacted: boolean;
+  beforeMessages: number;
+  beforeTokensEst: number;
+  afterTokensEst: number;
+  summary: string;
+  error?: string;
+};
 
 export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
 export type ModelInfo = {
@@ -393,6 +421,12 @@ export interface Gateway {
   searchChats?(query: string, opts?: { sessionId?: string; limit?: number }): Promise<ChatSearchHit[]>;
   /** A chat's parent chain and branches (GET /v1/sessions/{id}/lineage). */
   sessionLineage?(sessionId: string): Promise<SessionLineage>;
+  /** P2-1 fetch workspace diff and shadow checkpoints for a session (GET /v1/sessions/{id}/diff). */
+  getSessionDiff?(sessionId: string, checkpointId?: string): Promise<SessionDiffInfo>;
+  /** P2-1 rewind a session's workspace checkpoint and/or trim messages after a message id (POST /v1/sessions/{id}/rewind). */
+  rewindSession?(sessionId: string, opts?: { checkpointId?: string; messageId?: number }): Promise<SessionRewindResult>;
+  /** P2-1 run on-demand context compaction for a session (POST /v1/sessions/{id}/compress). */
+  compressSession?(sessionId: string): Promise<SessionCompressResult>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
