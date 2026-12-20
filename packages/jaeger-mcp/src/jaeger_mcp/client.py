@@ -20,7 +20,7 @@ from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from typing import Any
 
-from .policy import redact_secrets
+from .policy import MCPToolPolicy, agent_tool_name, redact_secrets
 from .protocol import MCPPromptSpec, ReconnectPolicy
 from .registry import (
     MCPServerConfig,
@@ -46,6 +46,46 @@ _MIME_EXT: dict[str, str] = {
     "image/gif": "gif",
     "image/svg+xml": "svg",
 }
+
+
+_AUTH_ERROR_MARKERS = (
+    "401",
+    "403",
+    "unauthorized",
+    "unauthenticated",
+    "needs_auth",
+    "needs auth",
+    "token expired",
+    "invalid_token",
+    "oauth",
+    "authorization required",
+    "sign in",
+)
+
+
+def compute_mcp_auth_state(
+    *,
+    enabled: bool,
+    connected: bool,
+    error: str = "",
+    oauth: Mapping[str, Any] | None = None,
+    pending_oauth: bool = False,
+) -> str:
+    """Derive a normalized connector health/auth pill state."""
+    if not enabled:
+        return "disabled"
+    if pending_oauth:
+        return "pending"
+    if connected:
+        return "connected"
+    err_low = str(error or "").strip().lower()
+    if (isinstance(oauth, Mapping) and bool(oauth.get("expired"))) or any(
+        marker in err_low for marker in _AUTH_ERROR_MARKERS
+    ):
+        return "needs_auth"
+    if err_low:
+        return "failed"
+    return "unknown"
 
 
 def extract_mcp_content(
@@ -669,12 +709,29 @@ class LiveMCPManager:
 
     def list_servers_health(self) -> list[dict[str, Any]]:
         oauth_map = self._oauth.store.list_public() if self._oauth is not None else {}
+        pending_servers: set[str] = set()
+        known_secrets: set[str] = set()
+        if self._oauth is not None:
+            list_flows = getattr(self._oauth, "list_flows", None)
+            if callable(list_flows):
+                for flow in list_flows():
+                    if isinstance(flow, Mapping) and flow.get("status") == "pending":
+                        sname = str(flow.get("server_name") or "").strip()
+                        if sname:
+                            pending_servers.add(sname)
+            secrets_fn = getattr(self._oauth.store, "known_secrets", None)
+            if callable(secrets_fn):
+                known_secrets.update(secrets_fn())
         out: list[dict[str, Any]] = []
         for h in self._health.values():
             row = h.to_dict()
             cfg = self._configs.get(h.name)
+            enabled = True
+            row_secrets = set(known_secrets)
             if cfg is not None:
+                enabled = cfg.enabled
                 row["enabled"] = cfg.enabled
+                row["tool_policy"] = cfg.tool_policy.to_dict()
                 if cfg.url:
                     row["url"] = cfg.url
                 if cfg.account_label:
@@ -683,10 +740,60 @@ class LiveMCPManager:
                     row["instructions"] = cfg.instructions
                 if cfg.preset_id:
                     row["preset_id"] = cfg.preset_id
-            if h.name in oauth_map:
-                row["oauth"] = oauth_map[h.name]
+                row_secrets.update(v for v in cfg.headers.values() if v)
+                row_secrets.update(v for v in cfg.env.values() if v)
+            if row.get("error") and row_secrets:
+                row["error"] = str(redact_secrets(row["error"], row_secrets))
+            oauth_row = oauth_map.get(h.name)
+            if oauth_row is not None:
+                row["oauth"] = oauth_row
+            row["auth_state"] = compute_mcp_auth_state(
+                enabled=enabled,
+                connected=bool(row.get("connected")),
+                error=str(row.get("error") or ""),
+                oauth=oauth_row if isinstance(oauth_row, Mapping) else None,
+                pending_oauth=h.name in pending_servers,
+            )
             out.append(row)
         return out
+
+    def list_server_tools(
+        self,
+        server_name: str,
+        *,
+        cfg_override: MCPServerConfig | None = None,
+    ) -> list[dict[str, Any]]:
+        """List known tools for one MCP server along with effective allow/ask/block permissions."""
+        cfg = cfg_override or self._configs.get(server_name)
+        policy = cfg.tool_policy if cfg is not None else MCPToolPolicy()
+        by_name: dict[str, str] = {}
+        for row in self._discovered_tools:
+            if row.get("server") == server_name:
+                orig = str(row.get("original_name") or "").strip()
+                if orig:
+                    by_name[orig] = str(row.get("description") or "")
+        for row in self.get_cached_tools(server_name):
+            orig = str(row.get("original_name") or row.get("name") or "").strip()
+            if orig and orig not in by_name:
+                by_name[orig] = str(row.get("description") or "")
+        for pat in (*policy.include, *policy.exclude, *policy.read_only):
+            clean = str(pat).strip()
+            if clean and not any(ch in clean for ch in ("*", "?", "[")):
+                by_name.setdefault(clean, "")
+        tools: list[dict[str, Any]] = []
+        for orig in sorted(by_name):
+            perm = policy.permission_for(orig)
+            tools.append(
+                {
+                    "name": orig,
+                    "agent_name": agent_tool_name(server_name, orig),
+                    "description": by_name[orig],
+                    "permission": perm,
+                    "read_only": policy.is_read_only(orig),
+                    "blocked": perm == "block",
+                }
+            )
+        return tools
 
     def connector_instructions(self) -> list[dict[str, str]]:
         """Return active per-connector custom instructions for enabled MCP servers."""

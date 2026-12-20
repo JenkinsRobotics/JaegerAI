@@ -20,6 +20,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+
+from .policy import redact_secrets
 import webbrowser
 from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -750,6 +752,56 @@ class MCPOAuthFlowManager:
             if self._on_token_ready is not None:
                 self._on_token_ready(refreshed)
             return refreshed
+
+    def complete_callback_url(
+        self,
+        *,
+        callback_url: str,
+        flow_id: str = "",
+    ) -> dict[str, Any]:
+        """Complete a pending OAuth flow from a user-pasted redirect callback URL."""
+        raw_url = str(callback_url or "").strip()
+        if not raw_url:
+            return {"ok": False, "error": "callback_url is required."}
+        parsed = urllib.parse.urlsplit(raw_url)
+        qs = urllib.parse.parse_qs(parsed.query)
+        code = (qs.get("code") or [""])[0]
+        state = (qs.get("state") or [""])[0]
+        error = (qs.get("error") or [""])[0]
+        error_desc = (qs.get("error_description") or [""])[0]
+        if error and error_desc:
+            error = f"{error}: {error_desc}"
+
+        resolved_id = str(flow_id or "").strip()
+        pending_flow: _PendingFlow | None = None
+        with self._lock:
+            if resolved_id:
+                pending_flow = self._flows.get(resolved_id)
+            elif state:
+                for fid, candidate in self._flows.items():
+                    if candidate.status == "pending" and hmac.compare_digest(state, candidate.state):
+                        resolved_id = fid
+                        pending_flow = candidate
+                        break
+        if not resolved_id or pending_flow is None:
+            return {"ok": False, "error": "Unknown or expired OAuth flow."}
+
+        ok, msg = self._complete_callback(
+            flow_id=resolved_id,
+            code=code,
+            state=state,
+            error=error,
+        )
+        self._shutdown_flow_server(pending_flow)
+        safe_msg = str(redact_secrets(msg, self._store.known_secrets()))
+        result: dict[str, Any] = {
+            "ok": ok,
+            "message": safe_msg,
+            "flow": self.get_flow_status(resolved_id),
+        }
+        if not ok:
+            result["error"] = safe_msg
+        return result
 
     def get_flow_status(self, flow_id: str) -> dict[str, Any] | None:
         with self._lock:
