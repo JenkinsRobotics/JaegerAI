@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
+import math
 from pathlib import Path
 from typing import Any
 
+import httpx
 from aiohttp import web
 
 logger = logging.getLogger(__name__)
@@ -19,7 +20,8 @@ from jaeger_models.intelligence_manager import (
     plan_context_budget,
 )
 
-from .routes_helpers import has_owner_access
+from .routes_helpers import has_owner_access, owner_local_only
+from .plan_access import PlanAccess
 
 GUIDED_LESSONS: tuple[dict[str, Any], ...] = (
     {
@@ -84,83 +86,65 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
-def register_intelligence_routes(app: web.Application, *, state_dir: Path) -> IntelligenceUsageManager:
-    manager = IntelligenceUsageManager(state_dir / "intelligence_usage.sqlite3")
+def register_intelligence_routes(app: web.Application, *, state_dir: Path, access=None, routing_updater=None) -> IntelligenceUsageManager:
+    access = access or PlanAccess(state_dir)
+    manager = access.manager
+    app.on_cleanup.append(access.stop)
+
+    def activate(model_id):
+        if routing_updater:
+            routing_updater({"primary": model_id, "primary_pinned": False, "routing_mode": "primary_fallback"})
+
+    def local_owner(request):
+        return (has_owner_access(request) and owner_local_only(request)
+                and request.host.split(":")[0] in ("localhost", "127.0.0.1")
+                and not any(h in request.headers for h in ("Forwarded", "X-Forwarded-For", "Tailscale-User-Login"))
+                and request.headers.get("Origin") in (None, "http://" + request.host, "https://" + request.host))
 
     async def connections_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         qualified_only = request.query.get("qualified_only", "").lower() in ("1", "true", "yes")
         rows = await asyncio.to_thread(manager.list_connections, qualified_only=qualified_only)
-        return web.json_response({"ok": True, "connections": rows})
+        return web.json_response({"ok": True, "connections": rows, "sign_in": access.status})
 
     async def connections_post(request: web.Request) -> web.Response:
-        if not has_owner_access(request):
-            return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
-        try:
-            body = await request.json()
-        except ValueError:
-            return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
-        if not isinstance(body, dict) or not str(body.get("provider_id") or "").strip():
-            return web.json_response({"ok": False, "error": "'provider_id' is required."}, status=400)
-        rec = await asyncio.to_thread(
-            manager.upsert_connection,
-            str(body["provider_id"]),
-            status=str(body.get("status") or "connected"),
-            qualified=bool(body.get("qualified", False)),
-            model_id=str(body.get("model_id") or ""),
-            account_label=str(body.get("account_label") or ""),
-            billing_kind=str(body["billing_kind"]) if body.get("billing_kind") else None,
-            quota_remaining_pct=float(body["quota_remaining_pct"]) if body.get("quota_remaining_pct") is not None else None,
-            quota_reset_at=float(body["quota_reset_at"]) if body.get("quota_reset_at") is not None else None,
-            estimate_source=str(body.get("estimate_source") or "local_estimate"),
-        )
-        return web.json_response({"ok": True, "connection": rec})
+        if not local_owner(request):
+            raise web.HTTPForbidden()
+        if request.content_type != "application/json" or await request.json() != {"provider_id": "chatgpt", "action": "sign_in"}:
+            return web.json_response({"ok": False, "error": "Use the supported subscription sign-in flow."}, status=400)
+        url = await access.begin(activate)
+        return web.json_response({"ok": True, "url": url}, headers={"Cache-Control": "no-store"})
 
     async def connection_qualify_post(request: web.Request) -> web.Response:
-        if not has_owner_access(request):
-            return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
-        pid = request.match_info["provider_id"].strip().lower()
-        body = await request.json() if request.can_read_body else {}
-        if not isinstance(body, dict):
-            body = {}
-        model_id = str(body.get("model_id") or "").strip()
-        if pid == "omlx":
-            base_url = os.environ.get("OMLX_BASE_URL") or "http://127.0.0.1:8000"
-            try:
-                from jaeger_models.omlx import list_resident_omlx_models
-                resident = await asyncio.to_thread(
-                    list_resident_omlx_models,
-                    base_url=base_url,
-                    api_key=os.environ.get("OMLX_API_KEY"),
-                )
-                qualified = True
-                chosen = model_id or (str(resident[0].get("id")) if resident and isinstance(resident[0], dict) else "omlx:gemma-4-e4b-it-4bit")
-            except (OSError, RuntimeError, ValueError, ImportError):
-                qualified = False
-                chosen = model_id
-        else:
-            qualified = bool(body.get("verified_inference", True))
-            chosen = model_id or f"{pid}:default"
-        rec = await asyncio.to_thread(
-            manager.upsert_connection,
-            pid,
-            status="connected" if qualified else "error",
-            qualified=qualified,
-            model_id=chosen,
-            account_label=str(body.get("account_label") or ""),
-            estimate_source="provider_reported" if body.get("provider_reported") else "local_estimate",
-        )
-        return web.json_response({"ok": qualified, "connection": rec})
+        if not local_owner(request):
+            raise web.HTTPForbidden()
+        if request.match_info["provider_id"] != "chatgpt":
+            return web.json_response({"ok": False, "error": "Unsupported plan verification."}, status=422)
+        if request.content_type != "application/json" or await request.json() != {"action": "verify"}:
+            return web.json_response({"ok": False, "error": "Only a live connection check can verify a plan."}, status=400)
+        try:
+            rec = await asyncio.to_thread(access.qualify)
+            await asyncio.to_thread(activate, rec["model_id"])
+        except (OSError, ValueError, RuntimeError, TypeError, KeyError, httpx.HTTPError):
+            return web.json_response({"ok": False, "error": "Check sign-in, allowance and tool access."}, status=422)
+        return web.json_response({"ok": True, "connection": rec})
 
     async def connection_delete(request: web.Request) -> web.Response:
-        if not has_owner_access(request):
-            return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
+        if not local_owner(request):
+            raise web.HTTPForbidden()
         pid = request.match_info["provider_id"].strip().lower()
-        removed = await asyncio.to_thread(manager.disconnect, pid)
-        if not removed:
-            return web.json_response({"ok": False, "error": "Provider not found."}, status=404)
+        if pid == "chatgpt":
+            await access.stop()
+            revoked = await asyncio.to_thread(access.disconnect)
+            return web.json_response({"ok": True, "remote_revoked": revoked, "status": "disconnected"})
+        if not await asyncio.to_thread(manager.disconnect, pid):
+            raise web.HTTPNotFound()
         return web.json_response({"ok": True, "provider_id": pid, "status": "disconnected"})
 
     async def usage_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         summary = await asyncio.to_thread(manager.usage_summary)
         return web.json_response({"ok": True, **summary})
 
@@ -173,6 +157,14 @@ def register_intelligence_routes(app: web.Application, *, state_dir: Path) -> In
             return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "JSON object required."}, status=400)
+        for key, value in body.items():
+            if key in ("metered_enabled", "allow_subscription_failover"):
+                if type(value) is not bool:
+                    raise web.HTTPBadRequest(text="A boolean is required.")
+            elif key not in ("daily_foreground_budget_usd", "daily_autonomous_budget_usd") or (
+                type(value) not in (int, float) or not math.isfinite(value) or value < 0
+            ):
+                raise web.HTTPBadRequest(text="Invalid budget.")
         policy = await asyncio.to_thread(
             manager.update_policy,
             metered_enabled=body.get("metered_enabled"),
@@ -250,9 +242,9 @@ def register_intelligence_routes(app: web.Application, *, state_dir: Path) -> In
         """Real setup readiness: entering a name alone never marks Jaeger ready."""
         ident = await asyncio.to_thread(_read_json, state_dir / "identity.json")
         conns = await asyncio.to_thread(manager.list_connections, qualified_only=True)
-        qualified_cloud = [c for c in conns if c["billing_kind"] in ("subscription", "metered_api")]
+        qualified_cloud = [c for c in conns if c["billing_kind"] == "subscription" and not c["suspended"]]
         qualified_local = [c for c in conns if c["billing_kind"] == "local"]
-        has_name = bool(str(ident.get("owner_name") or "").strip())
+        has_name = str(ident.get("owner_name") or "").strip().lower() not in ("", "owner")
         has_intelligence = len(qualified_cloud) > 0 or len(qualified_local) > 0
         missing: list[str] = []
         if not has_name:
@@ -272,8 +264,7 @@ def register_intelligence_routes(app: web.Application, *, state_dir: Path) -> In
             },
             "missing": missing,
             "recovery": (
-                "Connect and qualify at least one supported AI subscription (ChatGPT, Grok, Gemini, or Claude) "
-                "or verify local oMLX in Intelligence Settings."
+                "Open Settings → Providers and verify your plan."
                 if not has_intelligence
                 else ""
             ),

@@ -1,22 +1,6 @@
-"""Hermes iPhone & native client protocol bridge for Jaeger Gateway.
+"""Experimental Hermes compatibility. Forward only to an explicitly configured upstream.
 
-Allows the official Hermes Agent iPhone/iPad/macOS apps (connecting to e.g.
-``https://matthews-mac-studio.tail80f206.ts.net`` with the user's existing
-Hermes account) to work seamlessly through Jaeger Gateway's Tailscale HTTPS
-origin while Jaeger continues serving Nexus WebUI at ``/`` and Jaeger APIs at
-``/v1/*``.
-
-Handles ``/login``, ``/auth/*``, ``/webapp/*``, and ``/api/*`` (excluding
-already-registered Jaeger routes such as ``/api/modules`` and ``/api/audio/*``),
-including full bidirectional WebSocket upgrades (``WS /api/ws``,
-``WS /api/events``, ``WS /api/host-terminal``, etc.) with subprotocol and
-``Set-Cookie`` preservation.
-
-When the local Hermes protocol backend (``JAEGER_HERMES_BRIDGE_UPSTREAM``,
-default ``http://127.0.0.1:9120``) is running, requests proxy transparently
-with original ``Host``/``X-Forwarded-*`` headers. When offline, a built-in
-standalone fallback answers discovery, scrypt password login, profiles, and
-sessions directly from Jaeger's own store.
+Standalone discovery and session listing are not proof of a working iPhone chat.
 """
 
 from __future__ import annotations
@@ -38,7 +22,6 @@ from aiohttp import WSMsgType, web
 
 _log = logging.getLogger(__name__)
 
-DEFAULT_HERMES_UPSTREAM = "http://127.0.0.1:9120"
 
 _HOP_BY_HOP_HEADERS = frozenset({
     "connection",
@@ -60,14 +43,14 @@ def _upstream_base(override: str | None = None) -> str:
     env_val = os.environ.get("JAEGER_HERMES_BRIDGE_UPSTREAM")
     if env_val is not None:
         return env_val.strip().rstrip("/")
-    if os.environ.get("JAEGER_TEST_HEADLESS") == "1":
-        return ""
-    return DEFAULT_HERMES_UPSTREAM
+    return ""
 
 
 def _load_basic_auth_config(hermes_config_path: Path | None = None) -> dict[str, str]:
     """Read dashboard.basic_auth (username, password_hash, secret) without exposing secrets."""
-    cfg_path = hermes_config_path or (Path.home() / ".hermes" / "config.yaml")
+    if hermes_config_path is None:
+        return {}
+    cfg_path = hermes_config_path
     if not cfg_path.is_file():
         return {}
     try:
@@ -170,13 +153,13 @@ async def _handle_standalone_fallback(
 
     if path == "/api/status" and method == "GET":
         return web.json_response({
-            "version": "1.0.7",
+            "version": "0.0.9",
             "release_date": "2026.12.19",
             "gateway_running": True,
             "gateway_state": "running",
-            "auth_required": has_basic,
+            "auth_required": True,
             "auth_providers": ["basic"] if has_basic else [],
-            "auth_flows": ["cookie", "native_pkce"] if has_basic else [],
+            "auth_flows": ["cookie"] if has_basic else [],
             "bound_host": "127.0.0.1",
             "auth_provider_issuers": {"basic": None} if has_basic else {},
             "components": {
@@ -192,9 +175,9 @@ async def _handle_standalone_fallback(
     if path == "/api/health" and method == "GET":
         return web.json_response({
             "ok": True,
-            "version": "1.0.7",
+            "version": "0.0.9",
             "displayVersion": "Jaeger AI 0.0.9",
-            "auth_required": has_basic,
+            "auth_required": True,
             "backend": "jaeger-standalone-fallback",
         })
 
@@ -233,7 +216,7 @@ async def _handle_standalone_fallback(
 
     if path == "/api/auth/me" and method == "GET":
         user = _auth_user()
-        if has_basic and user is None:
+        if user is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
         return web.json_response(user or {
             "user_id": "local",
@@ -245,7 +228,7 @@ async def _handle_standalone_fallback(
         })
 
     if path == "/api/profiles" and method == "GET":
-        if has_basic and _auth_user() is None:
+        if _auth_user() is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
         return web.json_response({
             "profiles": [
@@ -255,7 +238,7 @@ async def _handle_standalone_fallback(
         })
 
     if path == "/api/sessions" and method == "GET":
-        if has_basic and _auth_user() is None:
+        if _auth_user() is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
         rows: list[dict[str, Any]] = []
         if store is not None and hasattr(store, "list_sessions"):

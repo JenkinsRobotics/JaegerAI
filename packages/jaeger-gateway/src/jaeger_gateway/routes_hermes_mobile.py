@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import hashlib
+import logging
 import secrets
 import sqlite3
 import time
@@ -19,7 +21,8 @@ from typing import Any, Callable
 
 from aiohttp import web
 
-from .routes_helpers import has_owner_access
+from .routes_helpers import has_owner_access, owner_local_only
+from .phone_transport import CHAT_WS, PhoneListener
 
 
 class MobileBridgeStore:
@@ -102,9 +105,9 @@ class MobileBridgeStore:
                     capabilities_json=excluded.capabilities_json,
                     last_seen_at=excluded.last_seen_at,
                     expires_at=excluded.expires_at,
-                    revoked=0
+                    pair_token=excluded.pair_token, paired_at=excluded.paired_at, revoked=0
                 """,
-                (did, name, platform, apns_token, push_relay_url, json.dumps(caps), token, now, now, expires_at),
+                (did, name, platform, apns_token, push_relay_url, json.dumps(caps), hashlib.sha256(token.encode()).hexdigest(), now, now, expires_at),
             )
         return {
             "device_id": did,
@@ -117,12 +120,26 @@ class MobileBridgeStore:
             "revoked": False,
         }
 
+    def authenticate_chat(self, device_id: str, token: str) -> str | None:
+        digest = hashlib.sha256(token.encode()).hexdigest()
+        return digest if self.valid_chat(device_id, digest) else None
+
+    def valid_chat(self, device_id: str, binding: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT pair_token, capabilities_json FROM mobile_devices WHERE device_id=? AND revoked=0 AND expires_at>?",
+                (device_id, time.time()),
+            ).fetchone()
+            return bool(row and "jaeger_chat" in json.loads(row["capabilities_json"])
+                        and secrets.compare_digest(row["pair_token"], binding))
+
     def revoke_device(self, device_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute(
                 "UPDATE mobile_devices SET revoked = 1, pair_token = '' WHERE device_id = ?",
                 (device_id,),
             )
+            conn.execute("UPDATE mobile_requests SET status='cancelled' WHERE device_id=? AND status IN ('pending','claimed')", (device_id,))
         return cur.rowcount > 0
 
     def list_devices(self) -> list[dict[str, Any]]:
@@ -158,7 +175,7 @@ class MobileBridgeStore:
         now = time.time()
         rid = f"mreq_{uuid.uuid4().hex[:12]}"
         with self._connect() as conn:
-            dev = conn.execute("SELECT 1 FROM mobile_devices WHERE device_id = ?", (device_id,)).fetchone()
+            dev = conn.execute("SELECT 1 FROM mobile_devices WHERE device_id = ? AND revoked=0 AND expires_at>?", (device_id, now)).fetchone()
             if dev is None:
                 raise KeyError(f"Device '{device_id}' not paired")
             conn.execute(
@@ -173,7 +190,8 @@ class MobileBridgeStore:
     def claim_pending(self, device_id: str, limit: int = 10) -> list[dict[str, Any]]:
         now = time.time()
         with self._connect() as conn:
-            conn.execute("UPDATE mobile_devices SET last_seen_at = ? WHERE device_id = ?", (now, device_id))
+            if not conn.execute("UPDATE mobile_devices SET last_seen_at = ? WHERE device_id = ? AND revoked=0 AND expires_at>?", (now, device_id, now)).rowcount:
+                return []
             rows = conn.execute(
                 """
                 SELECT request_id, device_id, tool, args_json, status, created_at
@@ -185,12 +203,13 @@ class MobileBridgeStore:
             ).fetchall()
             out = []
             for r in rows:
+                conn.execute("UPDATE mobile_requests SET status='claimed',updated_at=? WHERE request_id=?", (now, r["request_id"]))
                 out.append({
                     "request_id": r["request_id"],
                     "device_id": r["device_id"],
                     "tool": r["tool"],
                     "args": json.loads(r["args_json"] or "{}"),
-                    "status": r["status"],
+                    "status": "claimed",
                     "created_at": r["created_at"],
                 })
         return out
@@ -205,9 +224,10 @@ class MobileBridgeStore:
                 """
                 UPDATE mobile_requests
                 SET status = ?, result_json = ?, error = ?, updated_at = ?
-                WHERE request_id = ? AND device_id = ?
+                WHERE request_id = ? AND device_id = ? AND status='claimed'
+                AND EXISTS (SELECT 1 FROM mobile_devices WHERE device_id=? AND revoked=0 AND expires_at>?)
                 """,
-                (status, json.dumps(result), error, now, request_id, device_id),
+                (status, json.dumps(result), error, now, request_id, device_id, device_id, now),
             )
             if cur.rowcount == 0:
                 return None
@@ -242,28 +262,44 @@ def register_hermes_mobile_routes(
 ) -> MobileBridgeStore:
     store = MobileBridgeStore(state_dir / "mobile_bridge.sqlite3")
 
+    listener = PhoneListener(store, app[CHAT_WS]) if CHAT_WS in app else None
+    if listener:
+        async def restore(_app):
+            if any("jaeger_chat" in d["capabilities"] and not d["expired"] and not d["revoked"]
+                   for d in store.list_devices()):
+                try:
+                    await listener.start()
+                except OSError:
+                    logging.getLogger(__name__).exception("Phone listener unavailable")
+        app.on_startup.append(restore)
+        app.on_cleanup.append(listener.stop)
+
     async def mobile_setup_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         devices = await asyncio.to_thread(store.list_devices)
         return web.json_response({
             "ok": True,
-            "paired_count": len(devices),
+            "paired_count": sum(not d["revoked"] and not d["expired"] for d in devices),
+            "experimental": True,
+            "listener_active": bool(listener and listener.runner),
             "official_ios_app": "https://apps.apple.com/us/app/hermes-agent-by-nous-research/id6807440627",
             "connection_guides": {
                 "home_wifi": {
                     "summary": "Connect on the same local Wi-Fi network without exposing any port to the internet.",
                     "steps": [
                         "Install Hermes Agent on your iPhone from the App Store.",
-                        "Choose Connect Self-Hosted Server and enter your Mac's local address on port 33418.",
-                        "Sign in with your Jaeger/Hermes account.",
+                        "Use the private HTTPS phone address from Tailscale Serve on Wi-Fi and cellular.",
+                        "Use the device ID and pairing secret from Jaeger.",
                     ],
                 },
                 "tailscale_serve": {
                     "summary": "Private encrypted HTTPS access away from home over your Tailscale tailnet (zero public port forwarding).",
-                    "command": "tailscale serve --bg http://127.0.0.1:33418",
+                    "command": "tailscale serve --bg http://127.0.0.1:33419",
                     "docs_url": "https://tailscale.com/docs/features/tailscale-serve",
                     "steps": [
                         "Install Tailscale on both this Mac and your iPhone and sign into the same tailnet.",
-                        "Enable Tailscale Serve for http://127.0.0.1:33418 to obtain your private https://<mac>.ts.net URL.",
+                        "Enable Tailscale Serve for http://127.0.0.1:33419 to obtain your private https://<mac>.ts.net URL.",
                         "Enter your https://<mac>.ts.net URL in the Hermes Agent iPhone app and sign in.",
                     ],
                 },
@@ -293,6 +329,10 @@ def register_hermes_mobile_routes(
         relay = str(body.get("push_relay_url") or "").strip() if isinstance(body, dict) else ""
         caps = body.get("capabilities") if isinstance(body, dict) and isinstance(body.get("capabilities"), list) else None
         dev_id = str(body.get("device_id") or "").strip() if isinstance(body, dict) else ""
+        if caps and "jaeger_chat" in caps:
+            if not listener or not owner_local_only(request) or request.content_type != "application/json":
+                raise web.HTTPForbidden()
+            await listener.start()
         paired = await asyncio.to_thread(
             store.pair_device,
             name=name,
@@ -305,6 +345,8 @@ def register_hermes_mobile_routes(
         return web.json_response({"ok": True, "device": paired})
 
     async def mobile_devices_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         devices = await asyncio.to_thread(store.list_devices)
         return web.json_response({"ok": True, "devices": devices})
 
@@ -336,6 +378,8 @@ def register_hermes_mobile_routes(
         return web.json_response({"ok": True, "request": rec})
 
     async def mobile_pending_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         did = request.match_info["device_id"]
         pending = await asyncio.to_thread(store.claim_pending, did)
         return web.json_response({"ok": True, "device_id": did, "requests": pending})
@@ -357,6 +401,8 @@ def register_hermes_mobile_routes(
         return web.json_response({"ok": True, "request": updated})
 
     async def mobile_request_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         rid = request.match_info["request_id"]
         rec = await asyncio.to_thread(store.get_request, rid)
         if rec is None:
@@ -364,6 +410,8 @@ def register_hermes_mobile_routes(
         return web.json_response({"ok": True, "request": rec})
 
     async def mobile_live_activity_get(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
         """Privacy-safe Live Activity snapshot (counts & timestamps only, matching Hermes spec)."""
         working = 0
         ready = 0

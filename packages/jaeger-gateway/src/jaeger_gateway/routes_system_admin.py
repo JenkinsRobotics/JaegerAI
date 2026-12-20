@@ -428,7 +428,7 @@ def register_system_admin_routes(
 
     async def get_onboarding_status(_request: web.Request) -> web.Response:
         if onboarding_provider is None:
-            return web.json_response({"ok": True, "completed": True})
+            return web.json_response({"ok": True, "completed": False, "plan_verified": False})
         return web.json_response({"ok": True, **(await asyncio.to_thread(onboarding_provider))})
 
     async def post_onboarding_complete(request: web.Request) -> web.Response:

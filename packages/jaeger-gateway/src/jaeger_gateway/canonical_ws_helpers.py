@@ -40,6 +40,8 @@ class CallerContext:
 
     @property
     def approvals(self) -> ApprovalAudience:
+        if self.actor.startswith("owner:phone:") and "phone:approve" in self.scopes:
+            return ApprovalAudience(self.is_owner, False, frozenset({"*"}))
         return ApprovalAudience(self.is_owner, self.is_owner_local, self.scopes)
 
 

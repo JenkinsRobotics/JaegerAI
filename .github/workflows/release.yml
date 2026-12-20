@@ -30,8 +30,15 @@ jobs:
           node-version: "22"
       - name: Build Nexus WebUI and macOS Apple Silicon ZIP
         run: |
+          python -m pip install "setuptools>=68" wheel
           JAEGER_UI_CACHE="$RUNNER_TEMP/web" python -B scripts/build-webui.py
           python -B scripts/build-macos-release.py --output "$RUNNER_TEMP/jaeger-mac-dist" --skip-core
+      - name: Exercise the extracted Mac installer without modifying the runner profile
+        run: |
+          mkdir -p "$RUNNER_TEMP/customer" "$RUNNER_TEMP/unpacked"
+          unzip -q "$RUNNER_TEMP"/jaeger-mac-dist/JaegerAI-*.zip -d "$RUNNER_TEMP/unpacked"
+          cd "$RUNNER_TEMP"/unpacked/JaegerAI-*
+          env -i HOME="$RUNNER_TEMP/customer" PATH=/usr/bin:/bin:/usr/sbin:/sbin TMPDIR="$TMPDIR" /bin/zsh "Install Jaeger AI.command" --check-install
       - uses: actions/upload-artifact@v4
         with:
           name: jaeger-macos-bundle
@@ -100,5 +107,5 @@ jobs:
             ${{ runner.temp }}/jaeger-dist/KNOWN-LIMITATIONS.md
           fail_on_unmatched_files: true
           generate_release_notes: true
-          draft: false
+          draft: true
           prerelease: ${{ startsWith(github.ref_name, 'v0.') }}

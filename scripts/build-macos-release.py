@@ -2,19 +2,20 @@
 """Build qualified JaegerAI 0.0.9 macOS Apple Silicon + Core release artifacts with SHA256SUMS.
 
 Produces:
-  - JaegerAI-<version>-macOS-AppleSilicon.zip (native JaegerAI.app + Install Jaeger AI.command + clean source)
+  - JaegerAI-<version>-macOS-AppleSilicon.zip (native JaegerAI.app + Install Jaeger AI.command + prebuilt UI + wheels)
   - jaeger-core-<version>.zip (portable Core wheels via scripts/build-core.py)
   - RELEASE-NOTES.md
   - KNOWN-LIMITATIONS.md
   - SHA256SUMS
 
-Performs a strict hygiene scan to ensure zero personal data, credentials, `.git`, or local caches enter artifacts.
+Packages an explicit set of built artifacts. Run the independent release checks before distribution.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 import sys
@@ -29,35 +30,12 @@ if str(ROOT) not in sys.path:
 from jaeger_ai import __version__  # noqa: E402
 from jaeger_ai.macos_app import build_app  # noqa: E402
 
-FORBIDDEN_PARTS = frozenset({
-    ".git",
-    "__pycache__",
-    ".pytest_cache",
-    ".ruff_cache",
-    "node_modules",
-    ".jaeger",
-    ".hermes",
-    ".env",
-    "secrets.env",
-    ".DS_Store",
-})
-
-
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
         for chunk in iter(lambda: fh.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
-
-
-def _should_exclude(rel: Path) -> bool:
-    for part in rel.parts:
-        if part in FORBIDDEN_PARTS or part.endswith(".pyc") or part.endswith(".sqlite3"):
-            return True
-    if rel.parts and rel.parts[0] in ("dist", "build", ".tmp_live_test.py", ".tmp-install-ptz.sh"):
-        return True
-    return False
 
 
 def build_macos_bundle(output_dir: Path, *, include_core: bool = True) -> dict[str, Path]:
@@ -70,43 +48,32 @@ def build_macos_bundle(output_dir: Path, *, include_core: bool = True) -> dict[s
         stage = Path(tmp) / f"JaegerAI-{version}-macOS-AppleSilicon"
         stage.mkdir(parents=True)
 
-        # Build native JaegerAI.app on macOS
-        if sys.platform == "darwin":
-            built_app = build_app("http://127.0.0.1:33418", Path(tmp) / "app-cache")
-            shutil.copytree(built_app, stage / "JaegerAI.app", symlinks=True)
-
-        # Copy clean installer, CLI, packages, frontend/nexus/dist, and release docs
-        for item in (
-            "Install Jaeger AI.command",
-            "install.sh",
-            "jaeger",
-            "jaeger.toml",
-            "pyproject.toml",
-            "requirements.txt",
-            "README.md",
-            "LICENSE",
-            "NOTICE",
-            "THIRD_PARTY_NOTICES.md",
-            "RELEASE-NOTES.md",
-            "KNOWN-LIMITATIONS.md",
-        ):
-            src = ROOT / item
-            if src.is_file():
-                shutil.copy2(src, stage / item)
-
-        for folder in ("jaeger_ai", "packages", "apps", "scripts", "skills", "frontend/nexus/dist"):
-            src_dir = ROOT / folder
-            if not src_dir.is_dir():
-                continue
-            for file in src_dir.rglob("*"):
-                if not file.is_file() or file.is_symlink():
-                    continue
-                rel = file.relative_to(ROOT)
-                if _should_exclude(rel):
-                    continue
-                dst = stage / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(file, dst)
+        if sys.platform != "darwin" or os.uname().machine != "arm64":
+            raise RuntimeError("Build the Mac release on an Apple Silicon Mac")
+        dist = ROOT / "frontend/nexus/dist"
+        if not (dist / "index.html").is_file() or any(p.is_symlink() for p in dist.rglob("*")):
+            raise RuntimeError("Build the production Nexus UI before packaging")
+        app = build_app("http://127.0.0.1:33418", Path(tmp) / "app-cache")
+        shutil.copytree(app, stage / "JaegerAI.app", symlinks=True)
+        for item in ("Install Jaeger AI.command", "LICENSE", "NOTICE",
+                     "THIRD_PARTY_NOTICES.md", "RELEASE-NOTES.md", "KNOWN-LIMITATIONS.md",
+                     "docs/release-0.0.9/INSTALL_AND_ROLLBACK.md"):
+            shutil.copy2(ROOT / item, stage / Path(item).name)
+        payload = stage / "payload"
+        shutil.copytree(dist, payload / "web")
+        shutil.copy2(ROOT / "scripts/install_mac.py", payload / "install_mac.py")
+        names = subprocess.check_output([
+            sys.executable, "-B", "scripts/setup.py", "--profile", "full", "--list-packages",
+        ], cwd=ROOT, text=True).split()
+        subprocess.run([
+            sys.executable, "-B", "scripts/install-packages.py", "--no-install",
+            "--no-build-isolation", "--wheel-dir", str(payload / "wheels"),
+            *(str(ROOT / "packages" / name) for name in names), str(ROOT),
+        ], cwd=ROOT, check=True)
+        if len(list((payload / "wheels").glob("*.whl"))) != len(names) + 1:
+            raise RuntimeError("Incomplete Mac wheel set")
+        checks = [f"{_sha256(p)}  {p.relative_to(payload)}" for p in sorted(payload.rglob("*")) if p.is_file()]
+        (payload / "SHA256SUMS").write_text("\n".join(checks) + "\n", encoding="utf-8")
 
         with zipfile.ZipFile(mac_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for f in sorted(stage.rglob("*")):
@@ -133,7 +100,7 @@ def build_macos_bundle(output_dir: Path, *, include_core: bool = True) -> dict[s
 
     sums_path = output_dir / "SHA256SUMS"
     lines = []
-    for p in sorted(output_dir.iterdir()):
+    for p in sorted(artifacts.values()):
         if p.is_file() and p.name != "SHA256SUMS":
             lines.append(f"{_sha256(p)}  {p.name}")
     sums_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

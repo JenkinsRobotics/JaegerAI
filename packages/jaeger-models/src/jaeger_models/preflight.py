@@ -41,7 +41,7 @@ def infer_provider_key(model_id: str) -> str:
         return "unknown"
     if raw.startswith("ollama_cloud:") or raw.endswith((":cloud", "-cloud")):
         return "ollama_cloud"
-    for pref in ("anthropic:", "openai:", "openrouter:", "gemini:", "google:", "xai:", "deepseek:"):
+    for pref in ("chatgpt:", "anthropic:", "openai:", "openrouter:", "gemini:", "google:", "xai:", "deepseek:"):
         if raw.startswith(pref):
             key = pref.rstrip(":")
             return "gemini" if key == "google" else key

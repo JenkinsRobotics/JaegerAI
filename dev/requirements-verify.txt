@@ -12,3 +12,4 @@ pytest
 pytest-asyncio
 hypothesis
 ruff
+PyJWT[crypto]>=2.10,<3

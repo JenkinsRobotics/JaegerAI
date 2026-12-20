@@ -224,7 +224,25 @@ export interface DestinationsAPI {
   action(id: string, action: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
+export type PlanSummary = {
+  connections: {provider_id:string; label:string; status:string; qualified:boolean; model_id:string; suspended:boolean; quota_reset_at:number|null}[];
+  sign_in:string;
+}
+export type GuidedLesson = {id:string; title:string; summary:string; prompt:string; permissions:string[]};
 export interface Gateway {
+  mediaPolicy?(): Promise<{policy:{camera_enabled:boolean;microphone_enabled:boolean}}>;
+  setMediaPolicy?(patch:Record<string,boolean>): Promise<{policy:{camera_enabled:boolean;microphone_enabled:boolean}}>;
+  pairChatPhone?(): Promise<{device:{device_id:string;pair_token:string}}>;
+  chatPhones?(): Promise<{devices:{device_id:string;name:string;revoked:boolean;expired:boolean}[]}>;
+  revokeChatPhone?(id:string): Promise<Record<string,unknown>>;
+  planSummary?(): Promise<PlanSummary>;
+  planLogin?(): Promise<{url:string}>;
+  planLogout?(): Promise<{remote_revoked:boolean}>;
+  planVerify?(): Promise<{ok:boolean}>;
+  planUsage?(): Promise<{by_provider:{provider_id:string;requests:number;tokens_in:number;tokens_out:number}[];active_reservations:number}>;
+  guidedLessons?(): Promise<{lessons:GuidedLesson[]}>;
+  saveOwnerName?(name:string): Promise<Record<string,unknown>>;
+  setupReadiness?(): Promise<{ready:boolean;missing:string[]}>;
   destinations?: DestinationsAPI;
   settings?: {
     read(tab: string): Promise<Record<string, unknown>>;
@@ -245,6 +263,7 @@ export interface Gateway {
     selectModel?(sid:string|null,provider:string,id:string):Promise<RoutingInfo>;
     modelOptions?(provider:string,id:string,patch:ModelOptions):Promise<void>;
     followDefault?(sid:string|null):Promise<RoutingInfo>;
+    microphoneEnabled?(): Promise<boolean>;
     transcribe(clip:Blob,signal:AbortSignal):Promise<string>;
     steer(sid:string,prompt:string):Promise<void>;
   };
