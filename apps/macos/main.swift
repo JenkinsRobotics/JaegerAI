@@ -21,6 +21,11 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        if let appIcon = Bundle.main.image(forResource: NSImage.Name("AppIcon")) {
+            NSApp.applicationIconImage = appIcon
+        }
+        installMainMenu()
         if let services {
             retryUntil = Date().addingTimeInterval(30)
             startup = Task.detached { services.start() }
@@ -29,13 +34,81 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         let image = NSImage(systemSymbolName: "j.circle.fill", accessibilityDescription: "JaegerAI")
         image?.isTemplate = true
         statusItem.button?.image = image
-        statusItem.button?.toolTip = "JaegerAI"
+        statusItem.button?.toolTip = "Jaeger AI"
         statusItem.menu = makeStatusMenu(statusItem)
         self.statusItem = statusItem
         if statusItem.button != nil {
             log.notice("JaegerAI menu bar item installed")
         }
         showWindow()
+    }
+
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+
+        // App menu (Jaeger AI)
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu(title: "Jaeger AI")
+        appMenu.addItem(withTitle: "About Jaeger AI", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Hide Jaeger AI", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Quit Jaeger AI", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+
+        // File menu
+        let fileMenuItem = NSMenuItem()
+        let fileMenu = NSMenu(title: "File")
+        let openItem = fileMenu.addItem(withTitle: "Show Jaeger AI Window", action: #selector(showWindow), keyEquivalent: "0")
+        openItem.target = self
+        let browserItem = fileMenu.addItem(withTitle: "Open in Browser", action: #selector(openBrowser), keyEquivalent: "o")
+        browserItem.target = self
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        fileMenuItem.submenu = fileMenu
+        mainMenu.addItem(fileMenuItem)
+
+        // Edit menu (enables native Cmd+C/V/X/A/Z in WKWebView)
+        let editMenuItem = NSMenuItem()
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = editMenu.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+
+        // View menu
+        let viewMenuItem = NSMenuItem()
+        let viewMenu = NSMenu(title: "View")
+        let reloadItem = viewMenu.addItem(withTitle: "Reload", action: #selector(reloadWindow), keyEquivalent: "r")
+        reloadItem.target = self
+        viewMenu.addItem(.separator())
+        let fsItem = viewMenu.addItem(withTitle: "Enter Full Screen", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        fsItem.keyEquivalentModifierMask = [.command, .control]
+        viewMenuItem.submenu = viewMenu
+        mainMenu.addItem(viewMenuItem)
+
+        // Window menu (required for macOS Sequoia Move & Resize / Tile snapping + green button menu)
+        let windowMenuItem = NSMenuItem()
+        let windowMenu = NSMenu(title: "Window")
+        windowMenu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windowMenu.addItem(.separator())
+        windowMenu.addItem(withTitle: "Bring All to Front", action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        windowMenuItem.submenu = windowMenu
+        mainMenu.addItem(windowMenuItem)
+
+        NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     private func makeStatusMenu(_ statusItem: NSStatusItem) -> NSMenu {
@@ -67,11 +140,11 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
                 view.isInspectable = true
             }
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 1380, height: 900),
+                contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false
             )
-            window.title = "JaegerAI"
+            window.title = "Jaeger AI"
             window.isReleasedWhenClosed = false
             window.contentView = view
             ShellChrome.apply(to: window, webView: view)

@@ -1,11 +1,8 @@
 import AppKit
 import WebKit
 
-/// Thin-shell window chrome: resize bounds and the dark/light canvas colour.
-///
-/// Colours mirror the locked Jaeger design tokens v1.0.0 (jaeger-tokens.json):
-/// color.light.bg "#fcfcfc" and color.dark.bg "#121212". The generated
-/// JaegerTokens.swift does not exist yet, so the two canvas values live here.
+/// Thin-shell window chrome: native macOS window controls, drag/snap/tiling,
+/// resize bounds, and dark obsidian canvas colour matching Jaeger Nexus (#0b0b18).
 enum ShellChrome {
     /// Mac windows resize down to 480 px wide (spec §B desktop rule, P18/P19).
     /// 480×600 keeps the 480×800 and 720×800 checks reachable.
@@ -19,13 +16,24 @@ enum ShellChrome {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? darkCanvas : lightCanvas
     }
 
-    /// Apply to a freshly created window whose content view is the web view.
+    /// Apply full native macOS desktop window behavior (traffic-light sizing buttons,
+    /// titlebar dragging, macOS Sequoia window snapping/tiling, and full screen).
     static func apply(to window: NSWindow, webView: WKWebView) {
+        window.styleMask.formUnion([.titled, .closable, .miniaturizable])
         window.styleMask.insert(.resizable)
+        window.collectionBehavior.formUnion([.fullScreenPrimary, .managed])
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .visible
+        window.isMovable = true
+        window.isMovableByWindowBackground = true
         window.contentMinSize = minimumContentSize
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         window.backgroundColor = canvas
-        // The web view is the content view; keep it pinned to the content area
-        // at every size so narrow windows never clip or letterbox it.
+        window.standardWindowButton(.closeButton)?.isEnabled = true
+        window.standardWindowButton(.miniaturizeButton)?.isEnabled = true
+        window.standardWindowButton(.zoomButton)?.isEnabled = true
+        // Pin the web view to the content area so resizing, tiling, and snapping stay crisp.
         webView.autoresizingMask = [.width, .height]
         webView.underPageBackgroundColor = canvas
     }

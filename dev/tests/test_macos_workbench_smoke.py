@@ -49,7 +49,8 @@ def test_preflight_rejects_mislabeled_bundle(tmp_path, monkeypatch):
     app.mkdir(parents=True)
     info = {
         "JaegerGatewayURL": url,
-        "LSUIElement": True,
+        "CFBundleIconFile": "AppIcon",
+        "LSUIElement": False,
         "CFBundleShortVersionString": "9.9.9",
     }
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
