@@ -14,6 +14,8 @@ from aiohttp import web
 
 from .conversation_archive import MAX_ZIP, ConversationArchive
 from .routes_helpers import emit_global, owner_local_only, strict_json_object
+from jaeger_memory.transparency import make_fact_record_id, make_learning_record_id
+from .routes_memory_transparency import emit_memory_updated, register_memory_transparency_routes
 
 
 def register_memory_research_routes(
@@ -30,6 +32,14 @@ def register_memory_research_routes(
 ) -> None:
     """Register `/v1/memory/*`, `/v1/research/*`, and `/v1/conversation-archive*` routes."""
     archive_instance: ConversationArchive | None = None
+    transparency_service = register_memory_transparency_routes(
+        app,
+        store=store,
+        global_bus=global_bus,
+        memory_store=memory_store,
+        learning_store=learning_store,
+        wiki_store=wiki_store,
+    )
     archive_upload = asyncio.Lock()
 
     def _conversation_archive() -> ConversationArchive:
@@ -262,6 +272,23 @@ def register_memory_research_routes(
             tags=list(body.get("tags") or []),
             parent_ids=list(body.get("parent_ids") or []),
         )
+        rec_id = make_learning_record_id(entry.entry_id)
+        if body.get("session_id") or body.get("turn_id") or body.get("reason") or body.get("project_id"):
+            transparency_service.record_provenance(
+                rec_id,
+                scope="project" if body.get("project_id") else "global",
+                project_id=str(body["project_id"]) if body.get("project_id") else None,
+                source_session_id=str(body["session_id"]) if body.get("session_id") else None,
+                source_turn_id=str(body["turn_id"]) if body.get("turn_id") else None,
+                reason=str(body["reason"]) if body.get("reason") else None,
+            )
+        emit_memory_updated(
+            global_bus,
+            records=[rec_id],
+            action="saved",
+            session_id=str(body["session_id"]) if body.get("session_id") else None,
+            turn_id=str(body["turn_id"]) if body.get("turn_id") else None,
+        )
         return web.json_response({"ok": True, "entry": entry.to_dict()}, status=201)
 
     async def forget_learning(request: web.Request) -> web.Response:
@@ -270,6 +297,12 @@ def register_memory_research_routes(
         eid = request.match_info["entry_id"]
         cascade = request.query.get("cascade", "true").lower() not in ("0", "false", "no")
         removed = learning_store.forget(eid, cascade=cascade)
+        if removed:
+            emit_memory_updated(
+                global_bus,
+                records=[make_learning_record_id(rid) for rid in removed],
+                action="forgotten",
+            )
         return web.json_response({"ok": True, "removed": removed, "count": len(removed)})
 
     async def list_wiki_pages(request: web.Request) -> web.Response:
@@ -384,6 +417,24 @@ def register_memory_research_routes(
         if not key:
             return web.json_response({"ok": False, "error": "key is required"}, status=400)
         memory_store.remember(key, value, subject=str(body.get("subject") or "user"), category=body.get("category"))
+        subject = str(body.get("subject") or "user")
+        rec_id = make_fact_record_id(subject, key)
+        if body.get("session_id") or body.get("turn_id") or body.get("reason") or body.get("project_id"):
+            transparency_service.record_provenance(
+                rec_id,
+                scope="project" if body.get("project_id") else "global",
+                project_id=str(body["project_id"]) if body.get("project_id") else None,
+                source_session_id=str(body["session_id"]) if body.get("session_id") else None,
+                source_turn_id=str(body["turn_id"]) if body.get("turn_id") else None,
+                reason=str(body["reason"]) if body.get("reason") else None,
+            )
+        emit_memory_updated(
+            global_bus,
+            records=[rec_id],
+            action="saved",
+            session_id=str(body["session_id"]) if body.get("session_id") else None,
+            turn_id=str(body["turn_id"]) if body.get("turn_id") else None,
+        )
         return web.json_response({"ok": True, "key": key, "value": value}, status=201)
 
     async def delete_fact(request: web.Request) -> web.Response:
@@ -393,6 +444,7 @@ def register_memory_research_routes(
         subject = request.query.get("subject", "user")
         with memory_store._connect() as conn:  # noqa: SLF001
             conn.execute("DELETE FROM facts WHERE subject = ? AND key = ?", (subject, key))
+        emit_memory_updated(global_bus, records=[make_fact_record_id(subject, key)], action="forgotten")
         return web.json_response({"ok": True, "deleted": key})
 
     app.router.add_post(r"/v1/conversation-archive/{operation:preview|import}", conversation_upload)
