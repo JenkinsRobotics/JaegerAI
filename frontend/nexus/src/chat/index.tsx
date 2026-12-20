@@ -1,3 +1,4 @@
+import { Intelligence } from '../Intelligence.tsx';
 import { Drawer, Routines } from './AgentPanel.tsx';
 // Nexus chat as a standalone module. The host mounts <ChatModule gateway={Gateway} initialSessionId? /> or calls mountChat().
 // Everything the screen knows comes from one ChatController, which is the only code in this module that touches the gateway.
@@ -204,7 +205,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           </div>
         )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {empty && activeSubagents.length === 0 ? <Welcome onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
+        {empty && activeSubagents.length === 0 ? <Welcome setup={<Intelligence gateway={gateway} onStart={text => { if (!offline) void controller.send(text); }} />} onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
           <Transcript state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
         )}
         <Composer simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}

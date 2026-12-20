@@ -1,0 +1,22 @@
+.ja-intelligence { margin: 0 0 8px; }
+.ja-intelligence dialog { margin: auto; width: min(570px,92vw); max-height: 82dvh; overflow: auto; border: 1px solid #78859955; border-radius: 18px; color: #eef3f9; background: #16192b; color-scheme: dark; padding: 22px; font: 15px/1.55 system-ui,sans-serif; text-align: start; }
+.ja-intelligence dialog::backdrop { background: #05081399; }
+.ja-intelligence header { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+.ja-intelligence section { margin-top: 18px; border-top: 1px solid #78859955; padding-top: 16px; }
+.ja-intelligence h3 { font-size: 19px; font-weight: 600; margin:0; }
+.ja-intelligence p { margin: 10px 0; font-size:14px; opacity:.88; }
+.ja-intelligence button, .ja-intelligence a, .ja-intelligence input, .ja-intelligence textarea { font:inherit; display:inline-block; color: inherit; padding: 9px 12px; margin: 4px 6px 4px 0; background: #839ab620; border:1px solid #839ab64d; border-radius:9px; }
+.ja-intelligence button, .ja-intelligence a { cursor: pointer; font-size:14px; }
+.ja-intelligence button:hover, .ja-intelligence button[aria-pressed=true], .ja-intelligence a { background:#3166b3; color:white; }
+.ja-intelligence button:disabled { opacity:.55; cursor:default; }
+.ja-intelligence textarea { box-sizing:border-box; width:100%; resize:vertical; }
+
+.ja-intelligence > button { background: #4541cd; color: #fff; font-weight: 600; margin-left: min(32px, 3vw); }
+.ja-intelligence dialog[open] :is(header,strong,button,h3,p,section,input,summary,textarea,code,div) { color: #eef3f9; }
+.ja-intelligence dialog[open] :is(input,textarea)::placeholder { color: #b9c1d3; }
+.ja-intelligence dialog[open] :is(button,a,input,textarea) { border:1px solid #8792ac73; border-radius:9px; padding:9px 12px; background-color:#282e45; max-width:100%; }
+.ja-intelligence dialog[open] :is(a,button:hover,button[aria-pressed=true]) { background-color:#4541cd; color:white; }
+.ja-intelligence dialog[open] code { overflow-wrap:anywhere; user-select:all; }
+.ja-intelligence dialog[open] summary { cursor:pointer; }
+.ja-intelligence dialog[open] h3 { margin-bottom:6px; }
+.ja-intelligence dialog[open] { overscroll-behavior:contain; box-sizing:border-box; }

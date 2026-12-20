@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import platform
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,7 @@ def _load_policy(path: Path) -> dict[str, Any]:
             if isinstance(saved, dict):
                 for key in ("camera_enabled", "microphone_enabled", "raw_media_local_only", "allow_cloud_media_upload"):
                     if key in saved:
-                        merged[key] = bool(saved[key])
+                        merged[key] = saved[key] is True
                 if "rolling_buffer_seconds" in saved:
                     merged["rolling_buffer_seconds"] = max(5, min(int(saved["rolling_buffer_seconds"]), 30))
                 exp = saved.get("experimental_features")
@@ -76,11 +77,23 @@ def _load_policy(path: Path) -> dict[str, Any]:
 
 def _save_policy(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as fp:
+        json.dump(data, fp)
+    os.replace(fp.name, path)
 
 
-def register_perception_control_routes(app: web.Application, *, state_dir: Path) -> None:
+POLICY_PATH = web.AppKey("perception_policy_path", Path)
+
+
+def capture_enabled(request, device):
+    path = request.app.get(POLICY_PATH)
+    return path is None or _load_policy(path).get(device + "_enabled") is True
+
+
+def register_perception_control_routes(app: web.Application, *, state_dir: Path, vision=None, voice=None) -> None:
     policy_path = state_dir / "perception_policy.json"
+
+    app[POLICY_PATH] = policy_path
 
     async def perception_get(request: web.Request) -> web.Response:
         pol = await asyncio.to_thread(_load_policy, policy_path)
@@ -97,9 +110,12 @@ def register_perception_control_routes(app: web.Application, *, state_dir: Path)
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "JSON object required."}, status=400)
         cur = await asyncio.to_thread(_load_policy, policy_path)
+        before = dict(cur)
         for key in ("camera_enabled", "microphone_enabled", "raw_media_local_only", "allow_cloud_media_upload"):
             if key in body:
-                cur[key] = bool(body[key])
+                if type(body[key]) is not bool:
+                    raise web.HTTPBadRequest(text="Use a boolean permission value.")
+                cur[key] = body[key]
         if "rolling_buffer_seconds" in body:
             cur["rolling_buffer_seconds"] = max(5, min(int(body["rolling_buffer_seconds"]), 30))
         if isinstance(body.get("experimental_features"), dict):
@@ -111,7 +127,13 @@ def register_perception_control_routes(app: web.Application, *, state_dir: Path)
                     cfg["enabled"] = incoming
         # Hard security invariant: biometrics never authorize sensitive actions
         cur["voice_face_auth_allowed"] = False
+        if cur["raw_media_local_only"] or not cur["allow_cloud_media_upload"]:
+            cur.update(raw_media_local_only=True, allow_cloud_media_upload=False)
         await asyncio.to_thread(_save_policy, policy_path, cur)
+        if before["camera_enabled"] and not cur["camera_enabled"] and vision:
+            await asyncio.to_thread(vision["stop"], reason="permission_revoked")
+        if before["microphone_enabled"] and not cur["microphone_enabled"] and voice:
+            await asyncio.to_thread(voice.stop, reason="permission_revoked")
         return web.json_response({"ok": True, "policy": cur})
 
     app.router.add_get("/v1/perception/policy", perception_get)

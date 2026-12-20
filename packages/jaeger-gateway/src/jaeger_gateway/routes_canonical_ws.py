@@ -9,6 +9,7 @@ generation fidelity, and truthful attachment/model forwarding.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -66,6 +67,7 @@ from .routes_helpers import (
 )
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
+from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS
 
 logger = logging.getLogger(__name__)
 
@@ -718,7 +720,8 @@ def register_canonical_ws_routes(
     )
 
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(heartbeat=20.0)
+        phone = request.get(PHONE)
+        ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
         await ws.prepare(request)
         caller = _caller_from_request(request)
         subscriptions = SocketSubscriptions(ws, hub, caller=caller, authority_epoch=authority.authority_epoch)
@@ -747,6 +750,7 @@ def register_canonical_ws_routes(
             }
         )
 
+        guard = asyncio.create_task(phone[0].guard(ws, phone[1])) if phone else None
         try:
             async for msg in ws:
                 if msg.type == WSMsgType.ERROR:
@@ -761,6 +765,14 @@ def register_canonical_ws_routes(
                     req_id = str(frame.get("id") or "")
                     method = str(frame.get("method") or "")
                     params = frame.get("params") if frame.get("params") is not None else {}
+                    if phone:
+                        if method not in PHONE_METHODS:
+                            raise ContractValidationError(4003, "Not available on the paired phone.")
+                        try:
+                            await phone[0].authenticated(phone[1])
+                        except web.HTTPUnauthorized:
+                            await ws.close(code=1008)
+                            break
                     pending_subs: list[tuple[str, int]] = []
                     result = authority.dispatch(
                         method,
@@ -794,9 +806,13 @@ def register_canonical_ws_routes(
                         }
                     )
         finally:
+            if guard:
+                guard.cancel()
+                await asyncio.gather(guard, return_exceptions=True)
             await subscriptions.close()
         return ws
 
+    app[CHAT_WS] = canonical_ws
     app.router.add_get(CANONICAL_WS_PATH, canonical_ws)
     return authority
 

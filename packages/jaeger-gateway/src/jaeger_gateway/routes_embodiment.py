@@ -8,6 +8,8 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
+from .routes_perception_controls import capture_enabled
+
 from .droid_voice import detect_voice_intent
 from .routes_helpers import emit_global, governor_estop_active, is_owner_actor, optional_json_body, owner_local_only
 
@@ -210,6 +212,8 @@ def register_embodiment_routes(
         return web.json_response({"ok": True, "status": live_vision_controller["status"]()})
 
     async def droid_live_vision_start(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=403)
         if live_vision_controller is None:
             return web.json_response({"ok": False, "error": "live vision unavailable"}, status=501)
         body = await optional_json_body(request)
@@ -233,6 +237,8 @@ def register_embodiment_routes(
         return web.json_response({"ok": True, "people": people_controller["list"](), "last_scan": people_controller["last_scan"]()})
 
     async def droid_people_scan(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=403)
         if people_controller is None:
             return web.json_response({"ok": False, "error": "people registry unavailable"}, status=501)
         body = await optional_json_body(request)
@@ -267,6 +273,8 @@ def register_embodiment_routes(
         return web.json_response({"ok": True, **dict(await asyncio.to_thread(droid_embodiment.latest_detections))})
 
     async def droid_identify_objects(_request: web.Request) -> web.Response:
+        if not capture_enabled(_request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=403)
         if droid_object_identifier is None:
             return web.json_response({"ok": False, "error": "object identification unavailable"}, status=501)
         try:
@@ -306,6 +314,8 @@ def register_embodiment_routes(
         return web.json_response({"ok": True, "devices": devs})
 
     async def droid_capture(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=403)
         if droid_embodiment is None:
             return web.json_response({"ok": False, "error": "droid embodiment unavailable"}, status=501)
         body = await optional_json_body(request)
@@ -357,6 +367,8 @@ def register_embodiment_routes(
     camera_preview_lock = asyncio.Lock()
 
     async def droid_camera_stream(request: web.Request) -> web.StreamResponse:
+        if not capture_enabled(request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=503)
         if droid_embodiment is None:
             return web.Response(status=501)
         if camera_preview_lock.locked():
@@ -366,6 +378,8 @@ def register_embodiment_routes(
             response = web.StreamResponse(headers={"Content-Type": "multipart/x-mixed-replace; boundary=frame", "Cache-Control": "no-store"})
             try:
                 async for frame in frames:
+                    if not capture_enabled(request, "camera"):
+                        break
                     if request.transport is None or request.transport.is_closing():
                         break
                     if not response.prepared:

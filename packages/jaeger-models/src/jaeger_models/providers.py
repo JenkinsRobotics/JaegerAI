@@ -1133,7 +1133,7 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
         return False
     if low.startswith(("omlx:", "mlx:", "gguf:")):
         return False
-    if low.startswith(("anthropic:", "openai:", "openrouter:", "gemini:", "google:", "ollama_cloud:")):
+    if low.startswith(("chatgpt:", "anthropic:", "openai:", "openrouter:", "gemini:", "google:", "ollama_cloud:")):
         return True
     if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
         return True
@@ -1172,6 +1172,8 @@ def _build_default_model_inner(
     from .overlay import resolve_overlaid_model
 
     chosen_raw = (model or os.environ.get("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+    if chosen_raw.startswith("chatgpt:"):
+        raise ValueError("Use Gateway plan access for subscription models.")
     overlaid = resolve_overlaid_model(chosen_raw)
     if not isinstance(overlaid, str):
         return overlaid

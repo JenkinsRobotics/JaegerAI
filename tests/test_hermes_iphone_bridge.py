@@ -74,11 +74,11 @@ async def test_http_and_ws_bridge_proxies_headers_cookies_redirects_and_ws():
             assert (await mod.json()) == {"modules": ["jaeger"]}
 
             # 2. /api/status proxies with X-Forwarded-Host and X-Forwarded-Proto
-            st = await client.get("/api/status", headers={"Host": "mac.example-tailnet.ts.net"})
+            st = await client.get("/api/status", headers={"Host": "test-mac.example.ts.net"})
             assert st.status == 200
             body = await st.json()
             assert body["version"] == "1.0.7"
-            assert body["seen_host"] == "mac.example-tailnet.ts.net"
+            assert body["seen_host"] == "test-mac.example.ts.net"
             assert body["seen_proto"] == "https"
 
             # 3. 302 redirect and multiple Set-Cookie headers pass through intact

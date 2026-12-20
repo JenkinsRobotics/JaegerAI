@@ -158,6 +158,8 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     load_secrets_into_env(rt.state_dir)
     rt.provider_config = ProviderConfigStore(rt.state_dir)
     rt.provider_rests = SharedProviderRestRegistry()
+    from ..plan_access import PlanAccess
+    rt.plan_access = PlanAccess(rt.state_dir)
     rt.routing = HybridRoutingStore(rt.state_dir)
     rt.model_ledger = ModelUsageLedger(rt.state_dir / "model_telemetry.sqlite3")
     rt.preflight_gate = PreflightGate(

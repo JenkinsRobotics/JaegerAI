@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
+import math
 import sqlite3
 import time
 import uuid
@@ -104,6 +104,14 @@ class ReservationDecision:
         return asdict(self)
 
 
+def _suspended(row, now: float) -> bool:
+    if float(row["suspended_until"] or 0) > now:
+        return True
+    if row["quota_remaining_pct"] is None or row["quota_remaining_pct"] > 0:
+        return False
+    return not row["quota_reset_at"] or float(row["quota_reset_at"]) > now
+
+
 class IntelligenceUsageManager:
     """SQLite-backed atomic connection registry, quota/budget ledger, and failover coordinator."""
 
@@ -176,6 +184,13 @@ class IntelligenceUsageManager:
                 """,
                 (now,),
             )
+            # Pre-release databases allowed clients to claim a successful connection.
+            # Require a fresh server-side proof once, preserving history and spending caps.
+            conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("PRAGMA user_version").fetchone()[0] == 0:
+                conn.execute("UPDATE intelligence_connections SET qualified = 0, status = 'disconnected'")
+                conn.execute("PRAGMA user_version = 1")
+            conn.execute("COMMIT")
             for spec in SUPPORTED_PROVIDERS:
                 conn.execute(
                     """
@@ -306,7 +321,7 @@ class IntelligenceUsageManager:
             conn.close()
 
     def _row_to_conn(self, row: sqlite3.Row, now: float) -> dict[str, Any]:
-        suspended = float(row["suspended_until"] or 0) > now
+        suspended = _suspended(row, now)
         return {
             "provider_id": row["provider_id"],
             "label": row["label"],
@@ -320,7 +335,7 @@ class IntelligenceUsageManager:
             "quota_reset_at": row["quota_reset_at"],
             "estimate_source": row["estimate_source"],
             "suspended": suspended,
-            "suspended_until": float(row["suspended_until"] or 0) if suspended else None,
+            "suspended_until": float(row["suspended_until"] or 0) if suspended and row["suspended_until"] else None,
             "suspended_reason": row["suspended_reason"] if suspended else "",
             "updated_at": float(row["updated_at"]),
         }
@@ -348,7 +363,7 @@ class IntelligenceUsageManager:
     def mark_exhausted(self, provider_id: str, *, reset_at: float | None = None, reason: str = "allowance_exhausted") -> dict[str, Any] | None:
         pid = provider_id.strip().lower()
         now = time.time()
-        until = float(reset_at) if (reset_at and reset_at > now) else (now + 3600.0)
+        until = float(reset_at) if reset_at and reset_at > now else 0.0
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -358,7 +373,7 @@ class IntelligenceUsageManager:
                 SET quota_remaining_pct = 0.0, quota_reset_at = ?, suspended_until = ?, suspended_reason = ?, updated_at = ?
                 WHERE provider_id = ?
                 """,
-                (until, until, reason, now, pid),
+                (until or None, until, reason, now, pid),
             )
             conn.execute("COMMIT")
         finally:
@@ -386,6 +401,8 @@ class IntelligenceUsageManager:
         request_id: str = "",
         estimated_cost_usd: float = 0.0,
         is_autonomous: bool = False,
+        allow_failover: bool = True,
+        verification: bool = False,
     ) -> ReservationDecision:
         """Atomically reserve allowance before dispatch; never auto-converts subscription to metered API."""
         now = time.time()
@@ -396,26 +413,34 @@ class IntelligenceUsageManager:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            if conn.execute("SELECT 1 FROM usage_reservations WHERE request_id = ?", (req_id,)).fetchone():
+                conn.execute("ROLLBACK")
+                return ReservationDecision(False, None, None, pref, "unknown", "duplicate_request")
             pol = conn.execute("SELECT * FROM usage_policy WHERE id = 1").fetchone()
             metered_enabled = bool(pol["metered_enabled"])
             fg_budget = float(pol["daily_foreground_budget_usd"])
             auto_budget = float(pol["daily_autonomous_budget_usd"])
-            allow_failover = bool(pol["allow_subscription_failover"])
+            allow_failover = allow_failover and bool(pol["allow_subscription_failover"])
 
             rows = [dict(r) for r in conn.execute("SELECT * FROM intelligence_connections").fetchall()]
             by_id = {r["provider_id"]: r for r in rows}
             target = by_id.get(pref)
 
             def _is_eligible(row: dict[str, Any]) -> tuple[bool, str]:
+                if verification and row["provider_id"] == "chatgpt" and row["billing_kind"] == "subscription":
+                    # Only an explicit sign-in check can retry a pause without a known reset.
+                    if float(row["suspended_until"] or 0) > now:
+                        return False, "account_exhausted_suspended"
+                    return True, "verification"
                 if row["status"] != "connected" or not bool(row["qualified"]):
                     return False, "provider_not_qualified"
-                if float(row["suspended_until"] or 0) > now:
-                    return False, "account_exhausted_suspended"
-                if row["quota_remaining_pct"] is not None and float(row["quota_remaining_pct"]) <= 0.0:
+                if _suspended(row, now):
                     return False, "account_exhausted_suspended"
                 if row["billing_kind"] == "metered_api":
                     if not metered_enabled:
                         return False, "metered_spending_disabled"
+                    if est <= 0 or not math.isfinite(est):
+                        return False, "estimated_cost_required"
                     limit = auto_budget if is_autonomous else fg_budget
                     spent = self._daily_spend(conn, is_autonomous=is_autonomous, billing_kind="metered_api")
                     if limit <= 0.0 or (spent + est) > limit:
@@ -494,11 +519,10 @@ class IntelligenceUsageManager:
     ) -> dict[str, Any] | None:
         now = time.time()
         conn = self._connect()
-        provider_to_suspend: str | None = None
         try:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM usage_reservations WHERE reservation_id = ?", (reservation_id,)).fetchone()
-            if row is None:
+            if row is None or row["state"] != "reserved":
                 conn.execute("ROLLBACK")
                 return None
             new_state = "released" if (cancelled or exhausted) else "settled"
@@ -511,12 +535,16 @@ class IntelligenceUsageManager:
                 (new_state, max(0.0, float(actual_cost_usd)), int(tokens_in), int(tokens_out), now, reservation_id),
             )
             if exhausted:
-                provider_to_suspend = str(row["provider_id"])
+                # Make the rejection visible in the same transaction as settlement.
+                until = float(reset_at) if reset_at and reset_at > now else None
+                conn.execute(
+                    """UPDATE intelligence_connections SET quota_remaining_pct=0, quota_reset_at=?,
+                       suspended_until=?, suspended_reason='provider_quota_exhausted', updated_at=?
+                       WHERE provider_id=?""", (until, until or 0, now, row["provider_id"]),
+                )
             conn.execute("COMMIT")
         finally:
             conn.close()
-        if provider_to_suspend:
-            self.mark_exhausted(provider_to_suspend, reset_at=reset_at, reason="provider_quota_exhausted")
         return {"reservation_id": reservation_id, "state": new_state, "exhausted": exhausted}
 
     def usage_summary(self) -> dict[str, Any]:
@@ -557,7 +585,7 @@ def explain_model_route(
 ) -> dict[str, Any]:
     """Explain automatic model selection, restrictions, and estimated usage (Phase 3B)."""
     wl = (workload or "conversation").strip().lower()
-    conns = manager.list_connections()
+    conns = [c for c in manager.list_connections(qualified_only=True) if not c["suspended"]]
     by_id = {c["provider_id"]: c for c in conns}
     local_conn = by_id.get("omlx")
     subs = [c for c in conns if c["billing_kind"] == "subscription" and c["qualified"] and not c["suspended"]]
@@ -568,16 +596,18 @@ def explain_model_route(
             "workload": wl,
             "execution_tier": "local",
             "selected_provider": "omlx" if selected else None,
-            "selected_model": selected["model_id"] if selected else "omlx:gemma-4-e4b-it-4bit",
+            "selected_model": selected["model_id"] if selected else None,
             "reason": "Local perception/privacy workload routed on-device via oMLX.",
             "restrictions": ["raw_media_local_only", "max_one_heavy_resident_32gb"],
             "estimated_cost_usd": 0.0,
             "billing_kind": "local",
-            "available": bool(selected or os.environ.get("OMLX_BASE_URL")),
+            "available": bool(selected),
         }
 
     if override_provider:
         ov = by_id.get(override_provider.strip().lower())
+        if ov and ov["billing_kind"] == "metered_api" and not manager.get_policy()["metered_enabled"]:
+            ov = None
         if ov and ov["qualified"] and not ov["suspended"]:
             return {
                 "workload": wl,
@@ -609,13 +639,13 @@ def explain_model_route(
     return {
         "workload": wl,
         "execution_tier": "local_fallback",
-        "selected_provider": "omlx",
-        "selected_model": (local_conn["model_id"] if local_conn and local_conn["model_id"] else "omlx:gemma-4-e4b-it-4bit"),
+        "selected_provider": "omlx" if local_conn else None,
+        "selected_model": local_conn["model_id"] if local_conn else None,
         "reason": "No qualified cloud subscription available; falling back to local oMLX or pausing cloud-only work.",
         "restrictions": ["cloud_unavailable", "no_auto_conversion_to_metered_api"],
         "estimated_cost_usd": 0.0,
         "billing_kind": "local",
-        "available": True,
+        "available": bool(local_conn),
     }
 
 

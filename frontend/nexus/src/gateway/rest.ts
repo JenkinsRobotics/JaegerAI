@@ -855,6 +855,7 @@ export class RestClient {
       if(result.follow_default!==true||!route.primary)throw new Error('Unconfirmed default');
       return route;
     },
+    microphoneEnabled:async () => (await this.mediaPolicy()).policy.microphone_enabled,
     transcribe:async (clip:Blob,signal:AbortSignal)=>{
       if(!clip.size||clip.size>2097152)throw new Error('Record a shorter, audible clip.');
       const response=await this.fetchImpl(this.base+'/v1/voice/transcribe',{method:'POST',body:clip,signal});
@@ -3393,6 +3394,20 @@ export class RestClient {
   async ejectLocalModel(modelId: string): Promise<Json> {
     return this.call<Json>('POST', '/v1/local-models/eject', { model_id: modelId });
   }
+
+  mediaPolicy() { return this.call<{policy:{camera_enabled:boolean;microphone_enabled:boolean}}>('GET','/v1/perception/policy'); }
+  setMediaPolicy(patch:Record<string,boolean>) { return this.call<{policy:{camera_enabled:boolean;microphone_enabled:boolean}}>('PUT','/v1/perception/policy',patch); }
+  pairChatPhone() { return this.call<{device:{device_id:string;pair_token:string}}>('POST','/v1/mobile/pair',{name:'iPhone',capabilities:['jaeger_chat']}); }
+  chatPhones() { return this.call<{devices:{device_id:string;name:string;revoked:boolean;expired:boolean}[]}>('GET','/v1/mobile/devices'); }
+  revokeChatPhone(id:string) { return this.call<Json>('POST','/v1/mobile/devices/'+encodeURIComponent(id)+'/revoke',{}); }
+  planSummary() { return this.call<import('./types.ts').PlanSummary>('GET','/v1/intelligence/connections'); }
+  planLogin() { return this.call<{url:string}>('POST','/v1/intelligence/connections',{provider_id:'chatgpt',action:'sign_in'}); }
+  planLogout() { return this.call<{remote_revoked:boolean}>('DELETE','/v1/intelligence/connections/chatgpt'); }
+  planVerify() { return this.call<{ok:boolean}>('POST','/v1/intelligence/connections/chatgpt/qualify',{action:'verify'}); }
+  planUsage() { return this.call<{by_provider:{provider_id:string;requests:number;tokens_in:number;tokens_out:number}[];active_reservations:number}>('GET','/v1/intelligence/usage'); }
+  guidedLessons() { return this.call<{lessons:import('./types.ts').GuidedLesson[]}>('GET','/v1/onboarding/lessons'); }
+  saveOwnerName(name:string) { return this.call<Json>('POST','/v1/onboarding/complete',{owner_name:name}); }
+  setupReadiness() { return this.call<{ready:boolean;missing:string[]}>('GET','/v1/onboarding/readiness'); }
 
   async getProvidersStatus(): Promise<Json> {
     return this.call<Json>('GET', '/v1/providers/status');

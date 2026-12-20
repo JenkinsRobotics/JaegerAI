@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Intelligence } from '../Intelligence.tsx'
 import type { TabProps } from './shared'
 
 type Model = Awaited<ReturnType<NonNullable<TabProps['gateway']>['listModels']>>[number]
@@ -153,6 +154,7 @@ export default function Page({gateway,open}:TabProps) {
 
   return <section>
     <h2>Jaeger providers</h2>
+    {view === 'Accounts' && <Intelligence gateway={gateway} />}
     <div className="ns-card">
       <div className="ns-line" role="group" aria-label="Provider views">
         {views.map(tab => <button key={tab} aria-pressed={tab === view} onClick={() => show(tab)}>{tab}</button>)}

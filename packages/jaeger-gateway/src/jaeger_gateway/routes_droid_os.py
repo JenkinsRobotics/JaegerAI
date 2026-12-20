@@ -8,6 +8,7 @@ import time
 from typing import Any, Callable, Mapping
 
 from aiohttp import WSMsgType, web
+from .routes_perception_controls import capture_enabled
 from jaeger_contracts import HiveEnvelope, NodeIdentity, SpatialObject, TransformStamped
 
 
@@ -114,6 +115,8 @@ def register_droid_os_routes(
         return web.json_response({"ok": True, **dict(headless_voice.status())})
 
     async def post_voice_start(_request: web.Request) -> web.Response:
+        if not capture_enabled(_request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         if headless_voice is None:
             return web.json_response({"ok": False, "error": "headless voice unavailable"}, status=501)
         res = await asyncio.to_thread(headless_voice.start)

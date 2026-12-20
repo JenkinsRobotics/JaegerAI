@@ -582,8 +582,11 @@ def create_gateway_app(
         state_dir=_parity_state_dir,
         autonomy_subagents_handler=autonomy_subagents_handler,
     )
-    register_intelligence_routes(app, state_dir=_parity_state_dir)
-    register_perception_control_routes(app, state_dir=_parity_state_dir)
+    register_intelligence_routes(
+        app, state_dir=_parity_state_dir,
+        access=getattr(navigation_runtime, "plan_access", None), routing_updater=routing_updater,
+    )
+    register_perception_control_routes(app, state_dir=_parity_state_dir, vision=live_vision_controller, voice=(droid_os or {}).get("headless_voice"))
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,
         droid_actor=droid_actor, droid_looker=droid_looker, droid_object_identifier=droid_object_identifier,

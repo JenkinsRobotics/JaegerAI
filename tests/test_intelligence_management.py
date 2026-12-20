@@ -113,7 +113,7 @@ async def test_intelligence_and_onboarding_http_routes(tmp_path: Path):
         return await handler(request)
 
     app = web.Application(middlewares=[owner_mw])
-    register_intelligence_routes(app, state_dir=tmp_path)
+    manager = register_intelligence_routes(app, state_dir=tmp_path)
 
     async with TestClient(TestServer(app)) as client:
         # Guest mutation fails closed with 403
@@ -131,9 +131,16 @@ async def test_intelligence_and_onboarding_http_routes(tmp_path: Path):
         assert d0["ready"] is False
         assert "qualified_intelligence_connection" in d0["missing"]
 
-        # Qualify a subscription -> onboarding becomes ready
+        # A client cannot declare its own inference result.
         rq = await client.post("/v1/intelligence/connections/chatgpt/qualify", json={"model_id": "gpt-5.4", "verified_inference": True})
-        assert rq.status == 200 and (await rq.json())["ok"] is True
+        assert rq.status == 400
+        assert not (await (await client.get("/v1/onboarding/readiness")).json())["ready"]
+        denied = await client.post("/v1/intelligence/connections", json={"provider_id":"chatgpt","qualified":True})
+        assert denied.status == 400
+        check = await client.post("/v1/intelligence/connections/chatgpt/qualify", json={"action":"verify"})
+        assert check.status == 422
+        # Exercise the read endpoints with a trusted, already-qualified fixture.
+        manager.upsert_connection("chatgpt", qualified=True, model_id="chatgpt:test")
 
         r1 = await client.get("/v1/onboarding/readiness")
         assert (await r1.json())["ready"] is True

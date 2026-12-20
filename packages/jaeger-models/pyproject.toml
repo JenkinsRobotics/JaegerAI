@@ -7,7 +7,7 @@ name = "jaeger-models"
 version = "0.1.0"
 description = "Standalone ModelProfile catalog, local-first + auxiliary router, sticky fallback, and ReplayModel."
 requires-python = ">=3.11"
-dependencies = ["jaeger-contracts"]
+dependencies = ["jaeger-contracts", "httpx>=0.27"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

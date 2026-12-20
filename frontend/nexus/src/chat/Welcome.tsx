@@ -19,6 +19,7 @@ import {
 import './welcome.css';
 
 export type WelcomeProps = {
+  setup?: import('react').ReactNode;
   name: string;
   suggestions: string[];
   onSuggestion: (text: string) => void;
@@ -28,8 +29,17 @@ export type WelcomeProps = {
   resetKey?: string | number;
 };
 
-export function Welcome({ name, suggestions, onSuggestion, onTour, resetKey }: WelcomeProps): ReactNode {
+export function Welcome({ setup, name, suggestions, onSuggestion, onTour, resetKey }: WelcomeProps): ReactNode {
   const [dismissed, setDismissed] = useState(() => isWelcomeDismissed(welcomeStorage()));
+  const [firstVisit] = useState(() => {
+    try { return Boolean(setup) && !welcomeStorage()?.getItem('jaeger.welcome.seen') }
+    catch { return Boolean(setup) }
+  })
+  useEffect(() => {
+    if (firstVisit) {
+      try { welcomeStorage()?.setItem('jaeger.welcome.seen', '1') } catch { /* Private browsing */ }
+    }
+  }, [firstVisit])
   const lastResetKey = useRef(resetKey);
 
   // A changed resetKey brings the welcome back and forgets the dismissal for this browser.
@@ -50,12 +60,13 @@ export function Welcome({ name, suggestions, onSuggestion, onTour, resetKey }: W
   if (dismissed) return <div className="nx-chat-welcome nx-chat-welcome-dismissed" data-dismissed="" />;
 
   return (
-    <section className="nx-chat-welcome" aria-label={`How’s ${name} going so far?`}>
-      <p className="nx-chat-welcome-eyebrow">{WELCOME_EYEBROW}</p>
+    <section className="nx-chat-welcome" aria-label={firstVisit ? 'Welcome to JaegerAI' : `How’s ${name} going so far?`}>
+      <p className="nx-chat-welcome-eyebrow">{firstVisit ? 'Getting started' : WELCOME_EYEBROW}</p>
       <div className="nx-chat-welcome-heading">
-        <h1 className="nx-chat-welcome-title">How’s {name} going so far?</h1>
-        <p className="nx-chat-welcome-sub">{WELCOME_SUBTITLE}</p>
+        <h1 className="nx-chat-welcome-title">{firstVisit ? 'Welcome to JaegerAI' : `How’s ${name} going so far?`}</h1>
+        <p className="nx-chat-welcome-sub">{firstVisit ? 'Connect a plan, choose what to share and start your first task.' : WELCOME_SUBTITLE}</p>
       </div>
+      {setup}
       <ul aria-label={WELCOME_LIST_LABEL} className="nx-chat-welcome-card">
         {rows.map((row) => (
           <li key={row.id}>

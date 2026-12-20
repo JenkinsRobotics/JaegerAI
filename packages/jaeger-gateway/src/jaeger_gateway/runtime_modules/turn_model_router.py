@@ -249,6 +249,12 @@ class UnconfiguredModel:
         raise RuntimeError("No model selected. Choose a model in setup.")
 
 
+def build_runtime_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
+    if model.startswith("chatgpt:"):
+        return rt.plan_access.model(model)
+    return build_default_model(model=model, **kwargs)
+
+
 def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:
     cfg = rt.routing.load()
     pinned = explicit_model_id is not None or cfg.primary_pinned
@@ -264,8 +270,8 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
             or (cfg.fallback if cfg.fallback and is_cloud_model_id(cfg.fallback) else "")
         ).strip()
         if local_id and cloud_id and local_id != cloud_id:
-            local_model = build_default_model(model=local_id)
-            cloud_model = build_default_model(model=cloud_id)
+            local_model = build_runtime_model(rt, model=local_id)
+            cloud_model = build_runtime_model(rt, model=cloud_id)
             for m in (local_model, cloud_model):
                 if isinstance(m, OllamaModel):
                     m.reasoning_effort = cfg.reasoning_effort
@@ -294,10 +300,10 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
     ).strip()
     if not primary_id:
         return UnconfiguredModel()
-    primary = build_default_model(model=primary_id)
+    primary = build_runtime_model(rt, model=primary_id)
     if isinstance(primary, OllamaModel):
         primary.reasoning_effort = cfg.reasoning_effort
-    if pinned or not allow_fallback:
+    if pinned or not allow_fallback or primary_id.startswith("chatgpt:"):
         return primary
     fallback_id = (cfg.fallback or "").strip()
     if not is_cloud_model_id(primary_id) and is_cloud_model_id(fallback_id):
@@ -305,7 +311,7 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
         return primary
     primary_resolved = getattr(primary, "model_id", primary.name)
     if fallback_id and fallback_id != primary_resolved:
-        fallback = build_default_model(model=fallback_id)
+        fallback = build_runtime_model(rt, model=fallback_id)
         if isinstance(fallback, OllamaModel):
             fallback.reasoning_effort = cfg.reasoning_effort
         return StickyFallbackModel(
@@ -357,7 +363,7 @@ def resolve_model_or_tier(
                 or (cfg.jev_local_model if cfg.jev_local_model and not is_cloud_model_id(cfg.jev_local_model) else "")
             ).strip()
             if local_fb and local_fb != resolved.model_id and not isinstance(model, StickyFallbackModel):
-                fb_mod = build_default_model(model=local_fb)
+                fb_mod = build_runtime_model(rt, model=local_fb)
                 if isinstance(fb_mod, OllamaModel):
                     fb_mod.reasoning_effort = cfg.reasoning_effort
                 model = StickyFallbackModel(
@@ -366,7 +372,7 @@ def resolve_model_or_tier(
                     rests=getattr(rt, "provider_rests", None),
                 )
         return model, f"tier:{resolved.tier}"
-    primary = build_default_model(model=raw)
+    primary = build_runtime_model(rt, model=raw)
     if isinstance(primary, OllamaModel):
         primary.reasoning_effort = cfg.reasoning_effort
     if allow_fallback and is_cloud_model_id(raw):
@@ -376,7 +382,7 @@ def resolve_model_or_tier(
             or (cfg.background if cfg.background and not is_cloud_model_id(cfg.background) else "")
         ).strip()
         if local_fb and local_fb != raw:
-            fb_mod = build_default_model(model=local_fb)
+            fb_mod = build_runtime_model(rt, model=local_fb)
             if isinstance(fb_mod, OllamaModel):
                 fb_mod.reasoning_effort = cfg.reasoning_effort
             return StickyFallbackModel(
@@ -491,22 +497,22 @@ def background_model(
         if gov.get("circuit_tripped") and cloud_bg_id and is_cloud_model_id(cloud_bg_id) and not local_id:
             raise RuntimeError("Background cloud provider circuit is open and no local fallback is configured")
         if gov.get("target") == "local" and local_id:
-            m = build_default_model(model=local_id)
+            m = build_runtime_model(rt, model=local_id)
             if (cloud_bg_id and cloud_bg_id != local_id and not is_cloud_model_id(cloud_bg_id)
                     and not gov.get("circuit_tripped")):
                 return StickyFallbackModel(
                     primary=m,
-                    fallbacks=(build_default_model(model=cloud_bg_id),),
+                    fallbacks=(build_runtime_model(rt, model=cloud_bg_id),),
                     classify_failure=rt.reliability.classify_error,
                     rests=getattr(rt, "provider_rests", None),
                 )
             return m
         if cloud_bg_id:
-            m = build_default_model(model=cloud_bg_id)
+            m = build_runtime_model(rt, model=cloud_bg_id)
             if local_id and local_id != cloud_bg_id:
                 return StickyFallbackModel(
                     primary=m,
-                    fallbacks=(build_default_model(model=local_id),),
+                    fallbacks=(build_runtime_model(rt, model=local_id),),
                     classify_failure=rt.reliability.classify_error,
                     rests=getattr(rt, "provider_rests", None),
                 )
@@ -514,7 +520,7 @@ def background_model(
     bg_id = cfg.background
     if not bg_id:
         return lead
-    return build_default_model(model=bg_id)
+    return build_runtime_model(rt, model=bg_id)
 
 
 def infer_model_provider(model_id: str) -> str:

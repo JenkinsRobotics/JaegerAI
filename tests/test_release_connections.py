@@ -1,0 +1,210 @@
+import asyncio
+from urllib.parse import parse_qs, urlsplit
+
+import aiohttp
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+from jaeger_gateway import plan_access
+from jaeger_gateway.phone_transport import CHAT_WS, PhoneListener
+from jaeger_gateway.routes_hermes_mobile import MobileBridgeStore
+from jaeger_models import plan_responses
+
+
+@pytest.mark.asyncio
+async def test_local_account_callback_tool_proof_and_429(tmp_path, monkeypatch):
+    access = plan_access.PlanAccess(tmp_path)
+    activated = []
+    attempt_url = await access.begin(activated.append)
+    query = parse_qs(urlsplit(attempt_url).query)
+    callback = query["redirect_uri"][0]
+    assert query["client_id"] == ["dynamic_agent_client"]
+    with pytest.raises(ValueError):
+        access.token()
+    monkeypatch.setattr(plan_access, "_exchange", lambda params: {
+        "access_token": "fixture", "refresh_token": "renew", "scope": plan_access.GRANT,
+    })
+    monkeypatch.setattr(plan_access, "_validate", lambda data, issued, nonce: "fixture-account")
+    class Catalog:
+        def raise_for_status(self): pass
+        def json(self): return {"models": [{"slug": "demo", "visibility": "list"}]}
+    monkeypatch.setattr(plan_access.httpx, "get", lambda *a, **kw: Catalog())
+    def probe(token, body, **kwargs):
+        assert token == "fixture" and body["stream"] and not body["store"]
+        assert body["tools"][0]["type"] == "namespace"
+        if len(body["input"]) == 1:
+            return {"output": [{"type":"function_call","name":"check_connection","call_id":"one","arguments":"{}"}]}
+        return {"output": [{"type":"message", "content":[{"type":"output_text","text":body["input"][-1]["output"]}]}]}
+    monkeypatch.setattr(plan_access, "stream_plan", probe)
+    async with aiohttp.ClientSession() as client:
+        bad = await client.get(callback, params={"state":"not-ours"})
+        assert bad.status == 400 and not activated
+        good = await client.get(callback, params={"state":query["state"][0],"code":"code","client_id":"issued"})
+        assert good.status == 200
+    await access.stop()
+    assert activated == ["chatgpt:demo"]
+    assert access.manager.usage_summary()["by_provider"][0]["requests"] == 2
+    assert plan_access.PlanAccess(tmp_path).manager.get_connection("chatgpt")["qualified"]
+    model = access.model(activated[0])
+    attempts = []
+    def exhausted(*args):
+        attempts.append(1)
+        raise plan_responses.PlanLimit()
+    monkeypatch.setattr(plan_responses, "stream_plan", exhausted)
+    for _ in range(37):
+        with pytest.raises(RuntimeError):
+            model.complete([{"role":"user","content":"hello"}])
+    assert len(attempts) == 1
+    assert access.manager.usage_summary()["active_reservations"] == 0
+    assert access.manager.get_connection("chatgpt")["suspended"]
+
+
+@pytest.mark.asyncio
+async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {"content":"done","ok":True})
+    app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+    devices = MobileBridgeStore(tmp_path / "mobile_bridge.sqlite3")
+    device = devices.pair_device(name="Test phone", capabilities=["jaeger_chat"])
+    listener = PhoneListener(devices, app[CHAT_WS])
+    try:
+        async with TestClient(TestServer(app)) as desktop, aiohttp.ClientSession() as client:
+            assert (await desktop.get("/api/sessions")).status == 401
+            await listener.start(port=0)
+            base = "http://127.0.0.1:" + str(listener.runner.addresses[0][1])
+            assert (await client.get(base+"/v1/intelligence/usage")).status == 404
+            credentials = {"provider":"basic", "username":device["device_id"],"password":device["pair_token"]}
+            login = await client.post(base+"/auth/password-login", json=credentials)
+            headers = {"Authorization":"Bearer " + (await login.json())["access_token"]}
+            key = await (await client.post(base+"/api/auth/ws-ticket",headers=headers)).json()
+            url = base+"/api/ws?ticket="+key["ticket"]
+            async with client.ws_connect(url, protocols=["hermes-gateway-v1"]) as ws:
+                assert (await ws.receive_json(timeout=5))["params"]["event"] == "gateway.ready"
+                with pytest.raises(aiohttp.WSServerHandshakeError):
+                    await client.ws_connect(url)
+                await ws.send_json({"jsonrpc":"2.0","method":"session.create","params":{"title":"From phone"},"id":"1"})
+                sid = (await ws.receive_json(timeout=5))["result"]["handle"]["session_id"]
+                assert store.get_session(sid)["title"] == "From phone"
+                async with desktop.ws_connect("/v1/rpc/ws") as mac:
+                    await mac.receive_json(timeout=5)
+                    await mac.send_json({"id":"resume","jsonrpc":"2.0","method":"session.resume","params":{"session_id":sid}})
+                    resumed = await mac.receive_json(timeout=5)
+                    assert resumed["result"]["handle"]["session_id"] == sid
+                    await ws.send_json({"id":"submit","jsonrpc":"2.0","method":"prompt.submit",
+                                        "params":{"session_id":sid,"input_id":"mobile-1","prompt":"hello"}})
+                    for _ in range(20):
+                        message = await mac.receive_json(timeout=5)
+                        if message.get("params", {}).get("event") == "message.complete":
+                            assert message["params"]["payload"]["content"] == "done"
+                            break
+                    else:
+                        pytest.fail("Mac did not see the phone turn")
+                devices.revoke_device(device["device_id"])
+                assert (await client.post(base+"/api/auth/ws-ticket",headers=headers)).status == 401
+                while not ws.closed:
+                    await asyncio.wait_for(ws.receive(), timeout=4)
+    finally:
+        await listener.stop()
+
+
+@pytest.mark.asyncio
+async def test_unpaired_capture_blocked_and_claims_invalidated(tmp_path):
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {"ok":True})
+    app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+    async with TestClient(TestServer(app)) as client:
+        for route in ("capture", "live-vision/start", "voice/start", "people/scan"):
+            assert (await client.post("/v1/droid/"+route, json={})).status == 403
+        assert (await client.put("/v1/perception/policy", json={"microphone_enabled":"false"})).status == 400
+    devices = MobileBridgeStore(tmp_path / "phone.db")
+    pair = devices.pair_device(name="Device", capabilities=["jaeger_chat"])
+    did = pair["device_id"]
+    rid = devices.enqueue_request(did, "demo")["request_id"]
+    assert len(devices.claim_pending(did)) == 1
+    assert not devices.claim_pending(did)
+    devices.revoke_device(did)
+    assert devices.submit_result(did, rid) is None
+    with pytest.raises(KeyError):
+        devices.enqueue_request(did, "demo")
+    assert not devices.authenticate_chat(did, pair["pair_token"])
+
+
+def test_allowance_reset_and_duplicate_settlement(tmp_path, monkeypatch):
+    from jaeger_models.intelligence_manager import IntelligenceUsageManager, explain_model_route
+    manager = IntelligenceUsageManager(tmp_path / "budget.db")
+    assert explain_model_route(manager)["available"] is False
+    manager.upsert_connection("chatgpt", qualified=True, model_id="chatgpt:demo")
+    first = manager.reserve(preferred_provider="chatgpt",request_id="same")
+    assert not manager.reserve(preferred_provider="chatgpt",request_id="same").allowed
+    now = plan_access.time.time()
+    manager.settle(first.reservation_id, exhausted=True, reset_at=now+60)
+    assert manager.settle(first.reservation_id, tokens_in=100) is None
+    assert not manager.reserve(preferred_provider="chatgpt").allowed
+    monkeypatch.setattr(plan_access.time, "time", lambda:now+65)
+    assert manager.reserve(preferred_provider="chatgpt").allowed
+
+
+def test_pre_release_client_assertions_do_not_survive_upgrade(tmp_path):
+    import sqlite3
+
+    manager = plan_access.PlanAccess(tmp_path).manager
+    manager.upsert_connection("chatgpt", qualified=True, model_id="fake")
+    with sqlite3.connect(manager.db_path) as db:
+        db.execute("PRAGMA user_version = 0")
+    manager = plan_access.PlanAccess(tmp_path).manager
+    assert not manager.get_connection("chatgpt")["qualified"]
+    assert not manager.reserve(preferred_provider="chatgpt").allowed
+
+
+def test_phone_is_not_a_local_approval_authority():
+    from jaeger_gateway.canonical_ws_helpers import CallerContext
+    phone = CallerContext("owner:phone:abc", frozenset({"chat", "phone:approve"}), True, False)
+    assert phone.approvals.accepts({"tool_name": "read_file"})
+    assert not phone.approvals.accepts({"tool_name": "schedule-proposal"})
+    assert not CallerContext("owner:phone:abc", frozenset({"chat"}), True, False).approvals.allowed
+
+
+def test_media_and_oversize_requests_stop_before_token_access(tmp_path):
+    manager = plan_access.PlanAccess(tmp_path).manager
+    manager.upsert_connection("chatgpt", qualified=True, model_id="chatgpt:demo")
+    model = plan_responses.PlanModel("demo", manager, lambda: pytest.fail("no provider access"))
+    with pytest.raises(ValueError, match="context exceeded"):
+        model.complete([{"role": "user", "content": "a" * 60000}])
+    with pytest.raises(ValueError, match="text only"):
+        model.complete([{"role": "user", "content": "look", "images": ["frame"]}])
+    assert manager.usage_summary()["by_provider"] == []
+
+
+def test_sse_response_and_quota(monkeypatch):
+    from contextlib import contextmanager
+
+    events = ['data: {"type":"response.completed","response":{"model":"demo","output":[]}}']
+    class Stream:
+        status_code = 200
+        headers = {"retry-after": "60"}
+
+        def iter_lines(self):
+            return iter(events)
+
+        def raise_for_status(self):
+            pass
+
+    @contextmanager
+    def stream(method, url, **options):
+        assert method == "POST" and url == "https://api.openai.com/v1/responses"
+        assert options["headers"]["Authorization"] == "Bearer fixture"
+        assert options["follow_redirects"] is False
+        yield Stream()
+
+    monkeypatch.setattr(plan_responses.httpx, "stream", stream)
+    assert plan_responses.stream_plan("fixture", {})["model"] == "demo"
+    events.clear()
+    with pytest.raises(RuntimeError, match="ended"):
+        plan_responses.stream_plan("fixture", {})
+    Stream.status_code = 429
+    with pytest.raises(plan_responses.PlanLimit) as failure:
+        plan_responses.stream_plan("fixture", {})
+    assert failure.value.reset_at

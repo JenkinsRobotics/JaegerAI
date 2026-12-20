@@ -26,15 +26,12 @@ export function useBarVoice(state:ChatState,api:Gateway['composer'],notice:(s:st
     const {signal}=ctl;setMode(kind);setPhase('Connecting…');
     try{
       if(!api||!navigator.mediaDevices||!window.MediaRecorder)throw new Error('Voice recording is unavailable here.');
-      const devices=await navigator.mediaDevices.enumerateDevices();
-      const mic=devices.find(d=>d.kind==='audioinput'&&/Insta360 Link 2/i.test(d.label));
+      if(!await api.microphoneEnabled?.())throw new Error('Enable the microphone in JaegerAI setup before recording.');
       if(signal.aborted)return;
-      if(!mic&&devices.some(d=>d.kind==='audioinput'&&d.label))throw new Error('Select Insta360 Link 2 as the microphone.');
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:mic?{exact:mic.deviceId}:undefined,echoCancellation:true,noiseSuppression:true}});
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true}});
       const release=()=>stream.getTracks().forEach(t=>t.stop());
       if(signal.aborted){release();return;}
       signal.addEventListener('abort',release,{once:true});
-      if(!/Insta360 Link 2/i.test(stream.getAudioTracks()[0]?.label??''))throw new Error('Select Insta360 Link 2 as the microphone.');
       const recorder=new MediaRecorder(stream,{audioBitsPerSecond:64000});rec.current=recorder;
       const parts:Blob[]=[];
       const clip=await new Promise<Blob>((resolve,reject)=>{

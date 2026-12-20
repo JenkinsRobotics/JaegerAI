@@ -279,6 +279,12 @@ def models_info(rt: Any) -> dict[str, Any]:
     }
 
 
+def _catalog_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
+    if model.startswith("chatgpt:"):
+        return rt.plan_access.model(model)
+    return build_default_model(model=model, **kwargs)
+
+
 def select_model(rt: Any, model_id: str) -> dict[str, Any]:
     # Construct before committing the pin. A missing backend must not leave
     # a previous live model behind a new on-disk selection.
@@ -328,7 +334,7 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
         nonlocal reply
         # Allow a cold local load inside the setup dialog's 60-second request.
         cold_local = candidate is not None and model_id.startswith("omlx:")
-        selected = build_default_model(model=model_id, timeout_s=45.0 if cold_local else 10.0)
+        selected = _catalog_model(rt, model=model_id, timeout_s=45.0 if cold_local else 10.0)
         options = {"think": False} if isinstance(selected, OllamaModel) else {}
         model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")
         # Hosted GLMs can spend the entire short probe on reasoning before visible output.
@@ -502,11 +508,11 @@ def run_roundtable(
         )
         if cfg.fallback and cfg.fallback != participants[0].name:
             participants.append(
-                RoundtableParticipant(name=cfg.fallback, model=build_default_model(model=cfg.fallback))
+                RoundtableParticipant(name=cfg.fallback, model=_catalog_model(rt, model=cfg.fallback))
             )
     else:
         for mid in requested:
-            m = build_default_model(model=mid)
+            m = _catalog_model(rt, model=mid)
             if not consensus and len(requested) == 1 and isinstance(m, OllamaModel):
                 m.reasoning_effort = "low"
             participants.append(RoundtableParticipant(name=mid, model=m))
@@ -611,7 +617,7 @@ def run_model_eval(rt: Any, *, models: list[str] | None = None) -> dict[str, Any
         candidates.append(
             EvalCandidate(
                 model_id=mid,
-                model=build_default_model(model=mid),
+                model=_catalog_model(rt, model=mid),
                 provider=str(entry.get("provider") or ""),
                 size_bytes=entry.get("size") if isinstance(entry.get("size"), int) else None,
             )

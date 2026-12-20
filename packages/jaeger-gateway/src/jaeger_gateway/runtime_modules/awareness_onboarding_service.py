@@ -70,7 +70,10 @@ def onboarding_status(rt: Any) -> dict[str, Any]:
     if not adapters:
         next_steps.append("Optionally connect Telegram, Discord, Slack, or iMessage (`./jaeger channels setup`).")
     return {
-        "completed": bool(completed_meta.get("completed_at") or identity_customized),
+        "completed": bool(identity_customized and routing.get("primary") and completed_meta.get("completed_at")),
+        "plan_verified": any(row["billing_kind"] == "subscription" and not row["suspended"]
+                             for row in rt.plan_access.manager.list_connections(qualified_only=True))
+                         if hasattr(rt, "plan_access") else False,
         "completed_at": completed_meta.get("completed_at"),
         "identity": ident,
         "identity_customized": identity_customized,
