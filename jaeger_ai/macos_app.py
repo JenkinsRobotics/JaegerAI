@@ -79,10 +79,14 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     plist["CFBundleVersion"] = MACOS_APP_VERSION
     info = plistlib.dumps(plist)
     sources = sorted(source.glob("*.swift"))
+    icon = source / "AppIcon.icns"
     digest = hashlib.sha256(info)
     for file in sources:
         digest.update(file.name.encode())
         digest.update(hashlib.sha256(file.read_bytes()).digest())
+    if icon.is_file():
+        digest.update(b"AppIcon.icns")
+        digest.update(hashlib.sha256(icon.read_bytes()).digest())
     revision = digest.hexdigest()[:16]
     destination = cache / revision
     app = destination / "JaegerAI.app"
@@ -96,8 +100,12 @@ def build_app(gateway_url: str, cache: Path) -> Path:
         executable = staged / "Contents" / "MacOS" / "JaegerAI"
         executable.parent.mkdir(parents=True)
         (staged / "Contents" / "Info.plist").write_bytes(info)
+        if icon.is_file():
+            resources = staged / "Contents" / "Resources"
+            resources.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(icon, resources / "AppIcon.icns")
         subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True, timeout=180.0)
-        subprocess.run(["codesign", "--sign", "-", str(staged)], check=True, timeout=60.0)
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(staged)], check=True, timeout=60.0)
         destination.mkdir(exist_ok=True)
         try:
             staged.rename(app)
