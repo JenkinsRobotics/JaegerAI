@@ -110,7 +110,7 @@ class CanonicalRpcAuthority:
         extensions_provider: Callable[[], list[dict]] | None = None,
         agent_available: Callable[[str], bool] | None = None,
         tool_workspace: ToolWorkspace | None = None,
-        gateway_version: str = "0.0.8",
+        gateway_version: str = "0.0.9",
     ) -> None:
         self._agent_available = agent_available
         self._tool_workspace = tool_workspace
