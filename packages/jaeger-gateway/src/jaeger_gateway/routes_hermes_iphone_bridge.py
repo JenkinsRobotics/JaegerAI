@@ -40,6 +40,7 @@ OWNED_HTTP_PATHS = frozenset({
     "/api/health",
     "/api/auth/providers",
     "/api/auth/me",
+    "/api/auth/ws-ticket",
     "/auth/password-login",
     "/auth/native/authorize",
     "/auth/native/finish",
@@ -49,6 +50,7 @@ OWNED_HTTP_PATHS = frozenset({
     "/login",
 })
 OWNED_WS_PATHS = frozenset({"/api/ws"})
+_TICKET_TTL = 30.0
 
 LOGIN_PAGE = """<!DOCTYPE html>
 <html lang="en"><meta charset="utf-8">
@@ -93,12 +95,11 @@ def _load_basic_auth_config(hermes_config_path: Path | None = None) -> dict[str,
         return {}
     try:
         import yaml  # type: ignore[import-untyped]
-        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-    except (OSError, ValueError):
+    except ImportError:
         return {}
-    except Exception as exc:  # yaml.YAMLError without importing yaml at module load
-        if exc.__class__.__name__ not in {"YAMLError", "ScannerError", "ParserError"}:
-            return {}
+    try:
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
         return {}
     dash = data.get("dashboard") if isinstance(data, dict) else None
     basic = dash.get("basic_auth") if isinstance(dash, dict) else None
@@ -214,6 +215,7 @@ def register_hermes_iphone_bridge_routes(
     tokens: dict[str, dict[str, Any]] = {}
     pending: dict[str, dict[str, Any]] = {}
     codes: dict[str, dict[str, Any]] = {}
+    tickets: dict[str, dict[str, Any]] = {}
 
     async def _ensure_session() -> aiohttp.ClientSession:
         sess = session_holder["session"]
@@ -264,6 +266,45 @@ def register_hermes_iphone_bridge_routes(
         tokens[refresh] = {**user, "refresh_for": access}
         return access, refresh, exp
 
+    def _same_user(username: str, expected: str) -> bool:
+        left, right = username.encode("utf-8"), expected.encode("utf-8")
+        return len(left) == len(right) and hmac.compare_digest(left, right)
+
+    def _ws_identity(request: web.Request) -> dict[str, Any] | None:
+        raw = request.headers.get("Sec-WebSocket-Protocol", "")
+        now = time.time()
+        for proto in (p.strip() for p in raw.split(",") if p.strip()):
+            if proto.startswith("hermes-gateway-ticket."):
+                ticket = proto.split(".", 1)[1]
+                info = tickets.pop(ticket, None)
+                if info and info["expires_at"] > now:
+                    return info["user"]
+        query_ticket = str(request.query.get("ticket") or "")
+        if query_ticket:
+            info = tickets.pop(query_ticket, None)
+            if info and info["expires_at"] > now:
+                return info["user"]
+        return _auth_user(request)
+
+    async def _list_session_rows() -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        if store is None or not hasattr(store, "list_sessions"):
+            return rows
+        try:
+            listed = await asyncio.to_thread(store.list_sessions, limit=50)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            _log.debug("Could not list Jaeger sessions", exc_info=True)
+            return rows
+        for item in listed or []:
+            if isinstance(item, dict):
+                rows.append({
+                    "id": item.get("session_id") or item.get("id") or "",
+                    "title": item.get("title") or "Untitled",
+                    "last_active": item.get("updated_at") or item.get("created_at"),
+                    "source": "jaeger",
+                })
+        return rows
+
     async def _handle_owned(request: web.Request) -> web.StreamResponse:
         path = request.path
         method = request.method.upper()
@@ -271,15 +312,28 @@ def register_hermes_iphone_bridge_routes(
         has_basic = bool(basic.get("username") and basic.get("password_hash"))
 
         if path in OWNED_WS_PATHS and _is_ws_upgrade(request):
-            user = _auth_user(request)
+            user = _ws_identity(request)
             if has_basic and user is None:
                 return web.json_response({"detail": "Unauthorized"}, status=401)
             raw_protos = request.headers.get("Sec-WebSocket-Protocol", "")
-            protocols = [p.strip() for p in raw_protos.split(",") if p.strip() and not p.strip().startswith("hermes-gateway-ticket.")]
+            protocols = [
+                p.strip() for p in raw_protos.split(",")
+                if p.strip() and not p.strip().startswith("hermes-gateway-ticket.")
+            ]
             chosen = "hermes-gateway-v1" if "hermes-gateway-v1" in protocols else (protocols[0] if protocols else None)
             ws = web.WebSocketResponse(protocols=[chosen] if chosen else (), autoping=True, heartbeat=25.0)
             await ws.prepare(request)
-            await ws.send_str(json.dumps({"event": "gateway.ready", "backend": "jaeger", "protocol": chosen}))
+            await ws.send_str(json.dumps({
+                "jsonrpc": "2.0",
+                "method": "event",
+                "event": "gateway.ready",
+                "backend": "jaeger",
+                "protocol": chosen,
+                "params": {
+                    "type": "gateway.ready",
+                    "payload": {"heartbeat": True, "backend": "jaeger", "protocol": chosen},
+                },
+            }))
             async for msg in ws:
                 if msg.type != WSMsgType.TEXT:
                     if msg.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
@@ -288,29 +342,23 @@ def register_hermes_iphone_bridge_routes(
                 try:
                     data = json.loads(msg.data)
                 except json.JSONDecodeError:
-                    await ws.send_str(json.dumps({"error": {"code": -32700, "message": "Parse error"}}))
+                    await ws.send_str(json.dumps({"jsonrpc": "2.0", "error": {"code": -32700, "message": "Parse error"}}))
                     continue
                 req_id = data.get("id")
                 rpc = data.get("method") or ""
-                if rpc in {"client.hello", "client.capabilities"}:
-                    await ws.send_str(json.dumps({"id": req_id, "result": {"ok": True, "backend": "jaeger"}}))
+                if rpc in {"ping", "client.hello", "client.capabilities"}:
+                    await ws.send_str(json.dumps({
+                        "jsonrpc": "2.0", "id": req_id, "result": {"ok": True, "backend": "jaeger"},
+                    }))
                     continue
                 if rpc == "session.list":
-                    rows = []
-                    if store is not None and hasattr(store, "list_sessions"):
-                        try:
-                            listed = await asyncio.to_thread(store.list_sessions, 50)
-                            for item in listed or []:
-                                if isinstance(item, dict):
-                                    rows.append({
-                                        "id": item.get("session_id") or item.get("id") or "",
-                                        "title": item.get("title") or "Untitled",
-                                    })
-                        except (OSError, RuntimeError, TypeError, ValueError):
-                            _log.debug("Could not list sessions for WS", exc_info=True)
-                    await ws.send_str(json.dumps({"id": req_id, "result": {"sessions": rows}}))
+                    rows = await _list_session_rows()
+                    await ws.send_str(json.dumps({
+                        "jsonrpc": "2.0", "id": req_id, "result": {"sessions": rows},
+                    }))
                     continue
                 await ws.send_str(json.dumps({
+                    "jsonrpc": "2.0",
                     "id": req_id,
                     "error": {"code": -32601, "message": f"Method not implemented: {rpc}"},
                 }))
@@ -363,7 +411,7 @@ def register_hermes_iphone_bridge_routes(
                 return web.json_response({"detail": "Sign-in expired"}, status=400)
             if (
                 not has_basic
-                or not hmac.compare_digest(username.encode("utf-8"), basic["username"].encode("utf-8"))
+                or not _same_user(username, basic["username"])
                 or not verify_scrypt_password(password, basic["password_hash"])
             ):
                 return web.json_response({"detail": "Invalid credentials"}, status=401)
@@ -483,7 +531,7 @@ def register_hermes_iphone_bridge_routes(
             password = str(body.get("password") or "")
             if (
                 not has_basic
-                or not hmac.compare_digest(username.encode("utf-8"), basic["username"].encode("utf-8"))
+                or not _same_user(username, basic["username"])
                 or not verify_scrypt_password(password, basic["password_hash"])
             ):
                 return web.json_response({"detail": "Invalid credentials"}, status=401)
@@ -504,23 +552,18 @@ def register_hermes_iphone_bridge_routes(
                 return web.json_response({"detail": "Unauthorized"}, status=401)
             return web.json_response({k: v for k, v in user.items() if k != "refresh_for"})
 
+        if path == "/api/auth/ws-ticket" and method == "POST":
+            user = _auth_user(request)
+            if user is None:
+                return web.json_response({"detail": "Unauthorized"}, status=401)
+            ticket = secrets.token_urlsafe(24)
+            tickets[ticket] = {"user": dict(user), "expires_at": time.time() + _TICKET_TTL}
+            return web.json_response({"ticket": ticket, "ttl_seconds": int(_TICKET_TTL)})
+
         if path == "/api/sessions" and method == "GET":
             if _auth_user(request) is None:
                 return web.json_response({"detail": "Unauthorized"}, status=401)
-            rows: list[dict[str, Any]] = []
-            if store is not None and hasattr(store, "list_sessions"):
-                try:
-                    listed = await asyncio.to_thread(store.list_sessions, 50)
-                    for item in listed or []:
-                        if isinstance(item, dict):
-                            rows.append({
-                                "id": item.get("session_id") or item.get("id") or "",
-                                "title": item.get("title") or "Untitled",
-                                "last_active": item.get("updated_at") or item.get("created_at"),
-                                "source": "jaeger",
-                            })
-                except (OSError, RuntimeError, TypeError, ValueError):
-                    _log.debug("Could not list Jaeger sessions", exc_info=True)
+            rows = await _list_session_rows()
             return web.json_response({"sessions": rows, "total": len(rows)})
 
         return web.json_response({"error": "not_implemented", "path": path}, status=404)
@@ -537,7 +580,7 @@ def register_hermes_iphone_bridge_routes(
                 ws_target, headers=headers, protocols=protocols,
                 autoping=True, heartbeat=25.0, max_msg_size=0,
             )
-        except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, aiohttp.ClientError, OSError) as exc:
             _log.warning("Hermes iPhone WS bridge failed to connect to %s: %s", ws_target, exc)
             return web.json_response({"error": "not_implemented", "detail": "WebSocket path is not owned by Jaeger."}, status=404)
         client_protos = [upstream.protocol] if upstream.protocol else protocols
@@ -608,7 +651,7 @@ def register_hermes_iphone_bridge_routes(
                         continue
                     resp.headers.add(k, v)
                 return resp
-        except (aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, asyncio.TimeoutError, OSError):
+        except (TimeoutError, aiohttp.ClientConnectorError, aiohttp.ServerDisconnectedError, OSError):
             return web.json_response(
                 {"error": "not_implemented", "path": request.path},
                 status=404,

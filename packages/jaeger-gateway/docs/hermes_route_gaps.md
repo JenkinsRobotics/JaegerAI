@@ -7,6 +7,7 @@ Jaeger **owns** these phone routes locally (Hermes upstream may be forced off):
 
 - `/api/auth/me`
 - `/api/auth/providers`
+- `/api/auth/ws-ticket`
 - `/api/health`
 - `/api/sessions`
 - `/api/status`
@@ -39,7 +40,6 @@ If a Hermes upstream is reachable they may still be proxied; that is forwarding,
 - `/api/audio/voice-live/release`
 - `/api/audio/voice-live/session`
 - `/api/audio/voice-live/status`
-- `/api/auth/ws-ticket`
 - `/api/billing/auto-top-up`
 - `/api/billing/keep-going-on-credits`
 - `/api/billing/state`

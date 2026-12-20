@@ -101,7 +101,8 @@ async def test_standalone_phone_contract_with_hermes_upstream_off(tmp_path: Path
     cfg = _write_basic(tmp_path)
 
     class _DummyStore:
-        def list_sessions(self, limit: int = 50):
+        def list_sessions(self, *, limit: int = 50):
+            assert limit == 50
             return [{"session_id": "s1", "title": "Jaeger Chat", "updated_at": 1700000000}]
 
     jaeger = web.Application()
@@ -212,12 +213,27 @@ async def test_standalone_native_pkce_and_session_websocket(tmp_path: Path):
             ready = json.loads(await ws.receive_str())
             assert ready["event"] == "gateway.ready"
             assert ready["backend"] == "jaeger"
+            assert ready["params"]["type"] == "gateway.ready"
             await ws.send_str(json.dumps({"id": 1, "method": "client.hello"}))
             hello = json.loads(await ws.receive_str())
-            assert hello == {"id": 1, "result": {"ok": True, "backend": "jaeger"}}
+            assert hello["id"] == 1
+            assert hello["result"] == {"ok": True, "backend": "jaeger"}
             await ws.send_str(json.dumps({"id": 2, "method": "cron.list"}))
             missing = json.loads(await ws.receive_str())
             assert missing["error"]["code"] == -32601
+
+        minted = await client.post(
+            "/api/auth/ws-ticket",
+            headers={"Authorization": f"Bearer {new_access}"},
+        )
+        assert minted.status == 200
+        ticket = (await minted.json())["ticket"]
+        async with client.ws_connect(
+            "/api/ws",
+            protocols=["hermes-gateway-v1", f"hermes-gateway-ticket.{ticket}"],
+        ) as ticketed:
+            assert ticketed.protocol == "hermes-gateway-v1"
+            assert (json.loads(await ticketed.receive_str()))["params"]["payload"]["backend"] == "jaeger"
 
 
 def test_gap_manifest_lists_unimplemented_hermes_routes_only():
