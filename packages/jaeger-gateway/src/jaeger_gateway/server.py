@@ -610,8 +610,19 @@ def create_gateway_app(
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
     register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
-    register_hermes_iphone_bridge_routes(app, store=store, models_provider=models_provider,
-                                         skills_provider=skills_provider, install_id=mobile_store.phone_install_id())
+    register_hermes_iphone_bridge_routes(
+        app,
+        store=store,
+        models_provider=models_provider,
+        model_selector=model_selector,
+        skills_provider=skills_provider,
+        tools_provider=tools_provider,
+        tool_workspace=tool_workspace,
+        mcp_provider=mcp_provider,
+        memory_store=memory_store,
+        channel_hub=channel_hub,
+        install_id=mobile_store.phone_install_id(),
+    )
 
     if active_supervisor is not None:
         async def _start_subsystems(_app: web.Application) -> None:

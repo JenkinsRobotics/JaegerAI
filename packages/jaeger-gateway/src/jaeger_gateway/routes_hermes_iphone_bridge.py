@@ -220,8 +220,6 @@ def register_local_chat(app, tokens, config_path, *, models_provider=None, skill
     router.add_get("/api/sessions", listener.list_sessions)
     router.add_get("/api/profiles/projects/tree", listener.projects)
     router.add_get("/api/chat/workspaces", listener.workspaces)
-    router.add_get("/api/skills", listener.skill_inventory)
-    router.add_get("/api/cron/jobs", listener.empty_catalog)
     router.add_get("/api/dashboard/plugins/hub", listener.plugins)
     router.add_get("/api/plugins/kanban/boards", listener.boards)
     router.add_get("/api/ws", listener.upgrade)
@@ -423,6 +421,17 @@ async def _handle_standalone_fallback(
         resp.set_cookie("jaeger_hermes_session", tok, secure=True, httponly=True, samesite="Lax", path="/")
         return resp
 
+    if path == "/auth/logout" and method == "POST":
+        auth = request.headers.get("Authorization", "")
+        tok = auth[7:].strip() if auth.lower().startswith("bearer ") else request.cookies.get("jaeger_hermes_session", "")
+        if tok:
+            fallback_tokens.pop(tok, None)
+            for k in [key for key, info in fallback_tokens.items() if info.get("refresh_for") == tok]:
+                fallback_tokens.pop(k, None)
+        resp = web.json_response({"ok": True})
+        resp.del_cookie("jaeger_hermes_session", path="/")
+        return resp
+
     if path == "/api/auth/me" and method == "GET":
         user = _auth_user()
         if user is None:
@@ -475,7 +484,14 @@ def register_hermes_iphone_bridge_routes(
     *,
     store: Any = None,
     models_provider=None,
+    model_selector=None,
     skills_provider=None,
+    skills_dir: Path | None = None,
+    tools_provider=None,
+    tool_workspace=None,
+    mcp_provider=None,
+    memory_store=None,
+    channel_hub=None,
     install_id: str | None = None,
     upstream_url: str | None = None,
     hermes_config_path: Path | None = None,
@@ -484,7 +500,15 @@ def register_hermes_iphone_bridge_routes(
 
     # Kept for callers using the old signature. Even explicit URLs cannot redirect chat.
     del upstream_url
+    from .phone_api_cron import register_phone_cron_routes
+    from .phone_api_extras import register_phone_extra_routes
+    from .phone_api_files import register_phone_file_routes
+    from .phone_api_models import register_phone_model_routes
+    from .phone_api_profiles_sessions import register_phone_profile_session_routes
+    from .phone_api_skills import register_phone_skill_routes
+    from .phone_api_state import PhoneBridgeState
     from .phone_login import select_config
+
     config = select_config(store, hermes_config_path)
     tokens: dict[str, dict[str, Any]] = {}
     pending: dict[str, dict[str, Any]] = {}
@@ -493,6 +517,83 @@ def register_hermes_iphone_bridge_routes(
     install_id = install_id or secrets.token_hex(16)
     if listener is not None:
         listener.install_id = install_id
+
+    state_dir = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
+    bridge_state = PhoneBridgeState(state_dir)
+    if tool_workspace is not None and getattr(tool_workspace, "root", None) is not None:
+        workspace_root = Path(tool_workspace.root)
+    elif state_dir is not None:
+        workspace_root = state_dir
+    else:
+        workspace_root = Path.cwd()
+    effective_skills_dir = Path(skills_dir) if skills_dir is not None else (
+        (state_dir / "skills") if state_dir is not None else None
+    )
+
+    async def require_auth(request: web.Request) -> str:
+        auth = request.headers.get("Authorization") or ""
+        scheme, sep, rest = auth.partition(" ")
+        token = rest.strip() if (sep and scheme.lower() == "bearer") else ""
+        if not token:
+            token = request.cookies.get("jaeger_hermes_session") or ""
+        if not token:
+            raise web.HTTPUnauthorized()
+        info = tokens.get(token)
+        if not info or "refresh_for" in info:
+            raise web.HTTPUnauthorized()
+        expires_at = info.get("expires_at")
+        user_id = info.get("user_id")
+        if expires_at is None or not user_id or float(expires_at) < time.time():
+            tokens.pop(token, None)
+            raise web.HTTPUnauthorized()
+        if info.get("revision") != revision(config):
+            raise web.HTTPUnauthorized()
+        return _opaque_device_id(user_id)
+
+    register_phone_model_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        models_provider=models_provider,
+        model_selector=model_selector,
+    )
+    register_phone_file_routes(
+        app,
+        require_auth=require_auth,
+        workspace_root=workspace_root,
+    )
+    register_phone_cron_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        store=store,
+    )
+    register_phone_skill_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        skills_provider=skills_provider,
+        skills_dir=effective_skills_dir,
+    )
+    register_phone_profile_session_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        store=store,
+    )
+    register_phone_extra_routes(
+        app,
+        require_auth=require_auth,
+        state=bridge_state,
+        workspace_root=workspace_root,
+        store=store,
+        tools_provider=tools_provider,
+        mcp_provider=mcp_provider,
+        memory_store=memory_store,
+        channel_hub=channel_hub,
+        models_provider=models_provider,
+        install_id=install_id,
+    )
 
     attempts: list[float] = []
 

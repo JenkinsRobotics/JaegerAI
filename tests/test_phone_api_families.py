@@ -1,0 +1,292 @@
+"""End-to-end tests for Jaeger's native Hermes-compatible phone API families."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from jaeger_gateway.coordinator import RunCoordinator
+from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+from jaeger_gateway.server import create_gateway_app
+from jaeger_gateway.store import GatewayStore
+
+
+def _make_scrypt_hash(password: str) -> str:
+    salt = b"jaeger-test-salt-16b"
+    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    s_b64 = base64.b64encode(salt).decode()
+    d_b64 = base64.b64encode(dk).decode()
+    return "$".join(["scrypt", "16384", "8", "1", s_b64, d_b64])
+
+
+def _write_phone_login_yaml(state_dir: Path, username: str, password: str) -> Path:
+    cfg = state_dir / "phone-login.yaml"
+    cfg.write_text(
+        f"dashboard:\n  basic_auth:\n    username: {username}\n    password_hash: {_make_scrypt_hash(password)}\n",
+        encoding="utf-8",
+    )
+    return cfg
+
+
+async def _login(client: TestClient, username: str = "matthew", password: str = "test-pass-123") -> dict[str, str]:
+    resp = await client.post("/auth/password-login", json={"provider": "basic", "username": username, "password": password})
+    assert resp.status == 200
+    body = await resp.json()
+    assert body["ok"] is True and body["access_token"]
+    return {"Authorization": f"Bearer {body['access_token']}"}
+
+
+def _build_test_app(tmp_path: Path):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    ws_dir = tmp_path / "workspace"
+    ws_dir.mkdir()
+    _write_phone_login_yaml(state_dir, "matthew", "test-pass-123")
+
+    store = GatewayStore(state_dir / "gateway.db")
+    selected_models: list[str] = ["omlx:qwen3-coder"]
+
+    def models_provider():
+        return {
+            "selected_model": selected_models[-1],
+            "models": [
+                {
+                    "id": "omlx:qwen3-coder",
+                    "provider": "omlx",
+                    "provider_label": "oMLX Local",
+                    "chat_capable": True,
+                    "is_cloud": False,
+                    "context_length": 131072,
+                    "capabilities": {"vision": False, "tools": True},
+                },
+                {
+                    "id": "gguf:llama-3.2",
+                    "provider": "gguf",
+                    "provider_label": "GGUF Local",
+                    "chat_capable": True,
+                    "is_cloud": False,
+                    "context_length": 32768,
+                },
+            ],
+        }
+
+    def model_selector(route_id: str):
+        selected_models.append(route_id)
+        return {"ok": True, "selected": route_id}
+
+    skill_md = state_dir / "skills" / "demo-skill" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True, exist_ok=True)
+    skill_md.write_text("# Demo Skill\nInitial body.\n", encoding="utf-8")
+
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_a, **_kw: {'ok': True, 'content': 'ok'})
+    app = create_gateway_app(
+        store=store,
+        coordinator=coordinator,
+        hub=hub,
+        models_provider=models_provider,
+        model_selector=model_selector,
+        skills_provider=lambda: [{"name": "demo-skill", "security_verdict": "safe", "path": str(skill_md)}],
+        tools_provider=lambda: [{"name": "read_file"}, {"name": "search"}],
+        tool_workspace=SimpleNamespace(root=ws_dir),
+        mcp_provider=lambda: {"servers": [{"name": "local-mcp", "enabled": True}]},
+    )
+    return app, store, ws_dir
+
+
+@pytest.mark.asyncio
+async def test_unauthenticated_requests_rejected_and_logout_revokes(tmp_path: Path):
+    app, _store, _ws = _build_test_app(tmp_path)
+    async with TestClient(TestServer(app)) as client:
+        for path in (
+            "/api/model/info",
+            "/api/model/options",
+            "/api/files",
+            "/api/cron/jobs",
+            "/api/skills",
+            "/api/ui-preferences",
+            "/api/messaging/platforms",
+            "/api/system/stats",
+        ):
+            r = await client.get(path)
+            assert r.status == 401, f"{path} should require auth, got {r.status}"
+
+        headers = await _login(client)
+        assert (await client.get("/api/model/info", headers=headers)).status == 200
+        lo = await client.post("/auth/logout", headers=headers)
+        assert lo.status == 200
+        assert (await client.get("/api/model/info", headers=headers)).status == 401
+
+
+@pytest.mark.asyncio
+async def test_model_family_all_seven_doors(tmp_path: Path):
+    app, _store, _ws = _build_test_app(tmp_path)
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        info = await (await client.get("/api/model/info", headers=headers)).json()
+        assert info["provider"] == "omlx"
+        assert info["model"] == "qwen3-coder"
+        assert info["effective_context_length"] == 131072
+
+        opts = await (await client.get("/api/model/options", headers=headers)).json()
+        assert opts["provider"] == "omlx"
+        assert opts["model"] == "qwen3-coder"
+        assert any(p["slug"] == "gguf" for p in opts["providers"])
+
+        rec = await (await client.get("/api/model/recommended-default?provider=gguf", headers=headers)).json()
+        assert rec == {"provider": "gguf", "model": "llama-3.2", "free_tier": None}
+
+        set_resp = await client.post(
+            "/api/model/set",
+            headers=headers,
+            json={"scope": "main", "provider": "gguf", "model": "llama-3.2"},
+        )
+        assert set_resp.status == 200
+        info2 = await (await client.get("/api/model/info", headers=headers)).json()
+        assert info2["provider"] == "gguf" and info2["model"] == "llama-3.2"
+
+        set_aux = await client.post(
+            "/api/model/set",
+            headers=headers,
+            json={"scope": "auxiliary", "task": "title", "provider": "omlx", "model": "qwen3-coder"},
+        )
+        assert set_aux.status == 200
+        aux = await (await client.get("/api/model/auxiliary", headers=headers)).json()
+        title_slot = next(t for t in aux["tasks"] if t["task"] == "title")
+        assert title_slot["provider"] == "omlx" and title_slot["model"] == "qwen3-coder"
+
+        moa0 = await (await client.get("/api/model/moa", headers=headers)).json()
+        assert moa0["enabled"] is False
+        bad_moa = await client.put("/api/model/moa", headers=headers, json={"reference_models": "not-a-list"})
+        assert bad_moa.status == 422
+        good_moa = await client.put(
+            "/api/model/moa",
+            headers=headers,
+            json={
+                "enabled": True,
+                "reference_models": [{"provider": "omlx", "model": "qwen3-coder"}],
+                "aggregator": {"provider": "gguf", "model": "llama-3.2"},
+            },
+        )
+        assert good_moa.status == 200
+        moa1 = await (await client.get("/api/model/moa", headers=headers)).json()
+        assert moa1["enabled"] is True and moa1["aggregator"]["model"] == "llama-3.2"
+
+
+@pytest.mark.asyncio
+async def test_files_and_fs_family_with_jail_and_sensitive_guards(tmp_path: Path):
+    app, _store, ws_dir = _build_test_app(tmp_path)
+    (ws_dir / ".env").write_text("SECRET=never\n", encoding="utf-8")
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        cwd = await (await client.get("/api/fs/default-cwd", headers=headers)).json()
+        assert Path(cwd["cwd"]).resolve() == ws_dir.resolve()
+
+        assert (await client.post("/api/files/mkdir", headers=headers, json={"path": "notes"})).status == 200
+        assert (await client.post("/api/fs/write-text", headers=headers, json={"path": "notes/hello.txt", "text": "hello jaeger"})).status == 200
+
+        txt = await (await client.get("/api/fs/read-text?path=notes/hello.txt", headers=headers)).json()
+        assert txt["text"] == "hello jaeger" and txt["binary"] is False
+
+        st = await (await client.get("/api/fs/stat?path=notes/hello.txt", headers=headers)).json()
+        assert st["size"] == len("hello jaeger")
+
+        read_b64 = await (await client.get("/api/files/read?path=notes/hello.txt", headers=headers)).json()
+        assert read_b64["data_url"].startswith("data:text/plain;base64,")
+
+        tkt = await (await client.post("/api/files/ticket", headers=headers, json={"path": "notes/hello.txt"})).json()
+        dl = await client.get(f"/api/files/download?path=notes/hello.txt&ticket={tkt['ticket']}")
+        assert dl.status == 200 and await dl.text() == "hello jaeger"
+
+        assert (await client.post("/api/fs/rename", headers=headers, json={"path": "notes/hello.txt", "new_path": "notes/renamed.txt"})).status == 200
+        listing = await (await client.get("/api/files?path=notes", headers=headers)).json()
+        assert [e["name"] for e in listing["entries"]] == ["renamed.txt"]
+
+        # Security guards: traversal and .env blocked
+        assert (await client.get("/api/files/read?path=../state/phone-login.yaml", headers=headers)).status == 403
+        assert (await client.get("/api/fs/read-text?path=.env", headers=headers)).status == 403
+
+        assert (await client.delete("/api/files", headers=headers, json={"path": "notes/renamed.txt"})).status == 200
+
+
+@pytest.mark.asyncio
+async def test_cron_skills_profiles_sessions_and_extras(tmp_path: Path):
+    app, store, _ws = _build_test_app(tmp_path)
+    async with TestClient(TestServer(app)) as client:
+        headers = await _login(client)
+
+        # Cron CRUD backed by GatewayStore
+        targets = await (await client.get("/api/cron/delivery-targets", headers=headers)).json()
+        assert targets["targets"][0]["id"] == "local"
+
+        cr = await client.post("/api/cron/jobs", headers=headers, json={"name": "Morning check", "prompt": "Summarize status", "schedule": "0 8 * * *"})
+        assert cr.status == 201
+        job_id = (await cr.json())["job"]["id"]
+
+        listed = await (await client.get("/api/cron/jobs", headers=headers)).json()
+        assert any(j["id"] == job_id for j in listed["jobs"])
+
+        assert (await client.post(f"/api/cron/jobs/{job_id}/pause", headers=headers)).status == 200
+        j_paused = await (await client.get(f"/api/cron/jobs/{job_id}", headers=headers)).json()
+        assert j_paused["paused"] is True
+
+        assert (await client.post(f"/api/cron/jobs/{job_id}/resume", headers=headers)).status == 200
+        assert (await client.delete(f"/api/cron/jobs/{job_id}", headers=headers)).status == 200
+        assert (await client.get(f"/api/cron/jobs/{job_id}", headers=headers)).status == 404
+
+        # Skills CRUD + lock
+        sk = await (await client.get("/api/skills", headers=headers)).json()
+        assert [s["name"] for s in sk] == ["demo-skill"]
+        sc = await (await client.get("/api/skills/content?name=demo-skill", headers=headers)).json()
+        assert "Initial body." in sc["content"]
+        assert (await client.put("/api/skills/content", headers=headers, json={"name": "demo-skill", "content": "# Updated\n"})).status == 200
+        assert (await client.put("/api/skills/lock", headers=headers, json={"name": "demo-skill", "locked": True})).status == 200
+        assert (await client.put("/api/skills/content", headers=headers, json={"name": "demo-skill", "content": "# Blocked\n"})).status == 409
+        assert (await client.put("/api/skills/toggle", headers=headers, json={"name": "demo-skill", "enabled": False})).status == 200
+
+        # Profiles & Sessions
+        assert (await client.post("/api/profiles/active", headers=headers, json={"profile": "default"})).status == 200
+        assert (await client.put("/api/profiles/default/soul", headers=headers, json={"content": "Jaeger soul"})).status == 200
+        soul = await (await client.get("/api/profiles/default/soul", headers=headers)).json()
+        assert soul["content"] == "Jaeger soul"
+
+        s = store.create_session(title="Scratch chat")
+        sid = s["session_id"]
+        assert (await client.patch(f"/api/sessions/{sid}", headers=headers, json={"title": "Renamed chat"})).status == 200
+        detail = await (await client.get(f"/api/sessions/{sid}", headers=headers)).json()
+        assert detail["title"] == "Renamed chat"
+        assert (await client.delete("/api/sessions/sess_jaeger_chat", headers=headers)).status == 403
+        assert (await client.delete(f"/api/sessions/{sid}", headers=headers)).status == 200
+
+        # Extras + honest 404 on unsupported Hermes-only endpoints
+        assert (await client.patch("/api/ui-preferences", headers=headers, json={"values": {"theme": "dark"}})).status == 200
+        prefs = await (await client.get("/api/ui-preferences", headers=headers)).json()
+        assert prefs["values"]["theme"] == "dark"
+
+        assert (await client.get("/api/messaging/platforms", headers=headers)).status == 200
+        assert (await client.get("/api/tools/toolsets", headers=headers)).status == 200
+        assert (await client.get("/api/mcp/servers", headers=headers)).status == 200
+        assert (await client.get("/api/memory", headers=headers)).status == 200
+        assert (await client.get("/api/config", headers=headers)).status == 200
+        assert (await client.get("/api/analytics/usage", headers=headers)).status == 200
+        assert (await client.get("/api/system/stats", headers=headers)).status == 200
+        assert (await client.get("/api/host/identity", headers=headers)).status == 200
+        assert (await client.get("/api/health/idle", headers=headers)).status == 200
+
+        # Honest 404s for Hermes-only / unsupported features
+        for gap in (
+            "/api/hermes/update/check",
+            "/api/cloud/agents",
+            "/api/providers/oauth/nous/handoff",
+            "/api/linear/issue",
+        ):
+            r = await client.get(gap, headers=headers)
+            assert r.status == 404
+            assert await r.json() == {"error": "Endpoint not available."}
