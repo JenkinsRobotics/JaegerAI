@@ -45,6 +45,12 @@ export const groups = [
         "label": "Providers & Keys",
         "icon": "zap",
         "description": "Manage the accounts and API keys the active agent uses to access AI models."
+      },
+      {
+        "id": "control-plane",
+        "label": "Control Plane",
+        "icon": "chart-line",
+        "description": "Capability tiers and routing, provider health and cooldowns, budgets and spend, and active background jobs"
       }
     ]
   },

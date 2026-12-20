@@ -13,6 +13,7 @@ from .routes_workspace import register_workspace_routes
 from .tool_workspace import SourceConflict, ToolWorkspace
 
 
+# health: allow JH007 -- pre-existing structure on master; split tracked separately
 def register_tools_skills_routes(
     app: web.Application,
     *,

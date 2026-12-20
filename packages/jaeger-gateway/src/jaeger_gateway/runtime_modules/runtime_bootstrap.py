@@ -49,6 +49,7 @@ from jaeger_models import (
     HybridRoutingStore,
     ModelUsageLedger,
     ProviderConfigStore,
+    PreflightGate,
     SharedProviderRestRegistry,
     load_secrets_into_env,
 )
@@ -159,6 +160,11 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.provider_rests = SharedProviderRestRegistry()
     rt.routing = HybridRoutingStore(rt.state_dir)
     rt.model_ledger = ModelUsageLedger(rt.state_dir / "model_telemetry.sqlite3")
+    rt.preflight_gate = PreflightGate(
+        rests=rt.provider_rests,
+        ledger=rt.model_ledger,
+        config_provider=rt.routing.load,
+    )
     try:
         ensure_starter_skills(rt.state_dir / "skills")
     except Exception:  # noqa: BLE001

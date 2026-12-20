@@ -16,6 +16,7 @@ from .stack import stack_up
 from .webui import installed_webui
 
 ROOT = Path(__file__).resolve().parents[1]
+MACOS_APP_VERSION = "0.0.9-dev"
 _LSREGISTER = Path(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
     "LaunchServices.framework/Support/lsregister"
@@ -68,18 +69,24 @@ def _prune_stale_cached_apps(cache: Path, keep_revision: str) -> None:
 
 
 def build_app(gateway_url: str, cache: Path) -> Path:
-    from . import __version__
-
     source = ROOT / "apps" / "macos"
     plist = plistlib.loads((source / "Info.plist").read_bytes())
     plist["JaegerGatewayURL"] = gateway_url
-    plist["CFBundleShortVersionString"] = __version__
+    # The 0.0.9-dev branch stamps the Mac app bundle as 0.0.9-dev. The product
+    # version (jaeger_ai.__version__) stays 0.0.8 until 0.0.9 is cut, because
+    # jaeger.toml and the gateway version must stay aligned with it.
+    plist["CFBundleShortVersionString"] = MACOS_APP_VERSION
+    plist["CFBundleVersion"] = MACOS_APP_VERSION
     info = plistlib.dumps(plist)
     sources = sorted(source.glob("*.swift"))
+    icon = source / "AppIcon.icns"
     digest = hashlib.sha256(info)
     for file in sources:
         digest.update(file.name.encode())
         digest.update(hashlib.sha256(file.read_bytes()).digest())
+    if icon.is_file():
+        digest.update(b"AppIcon.icns")
+        digest.update(hashlib.sha256(icon.read_bytes()).digest())
     revision = digest.hexdigest()[:16]
     destination = cache / revision
     app = destination / "JaegerAI.app"
@@ -93,8 +100,12 @@ def build_app(gateway_url: str, cache: Path) -> Path:
         executable = staged / "Contents" / "MacOS" / "JaegerAI"
         executable.parent.mkdir(parents=True)
         (staged / "Contents" / "Info.plist").write_bytes(info)
+        if icon.is_file():
+            resources = staged / "Contents" / "Resources"
+            resources.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(icon, resources / "AppIcon.icns")
         subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True, timeout=180.0)
-        subprocess.run(["codesign", "--sign", "-", str(staged)], check=True, timeout=60.0)
+        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(staged)], check=True, timeout=60.0)
         destination.mkdir(exist_ok=True)
         try:
             staged.rename(app)

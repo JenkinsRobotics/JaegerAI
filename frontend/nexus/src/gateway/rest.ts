@@ -14,7 +14,7 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
-import type { SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { RemoteHostRecord, SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -2219,6 +2219,34 @@ export class RestClient {
     };
   }
 
+  // ---- Control Plane (settings/control-plane.tsx) ----
+
+  /** Control Plane: configured providers and reachability (GET /v1/models/providers). Raw body; see control-plane-model.ts. */
+  async getModelProviders(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/models/providers');
+  }
+
+  /** Control Plane: providers cooling down after errors/limits (GET /v1/models/rests) -> {ok, rests: [{provider_key, reason, streak, until, updated_at}], count}. */
+  async getModelRests(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/models/rests');
+  }
+
+  /** Control Plane: usage ledger and live provider telemetry (GET /v1/models/telemetry). */
+  async getModelTelemetry(windowDays?: number): Promise<Record<string, unknown>> {
+    const qs = typeof windowDays === 'number' && Number.isFinite(windowDays) && windowDays > 0 ? '?window_days=' + encodeURIComponent(String(windowDays)) : '';
+    return this.call<Json>('GET', '/v1/models/telemetry' + qs);
+  }
+
+  /** Control Plane: business team and budget summary (GET /v1/business/team) -> {ok, team, budgets, projects}. */
+  async getBusinessTeam(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/business/team');
+  }
+
+  /** Control Plane: 24h cloud spend, budget caps and governor previews (GET /v1/system/efficiency). */
+  async getSystemEfficiency(): Promise<Record<string, unknown>> {
+    return this.call<Json>('GET', '/v1/system/efficiency');
+  }
+
   /** H23: list configured LAN peer links and summary (GET /v1/peers). */
   async listPeers(): Promise<PeerLinkListResult> {
     const data = await this.call<Json>('GET', '/v1/peers');
@@ -2455,6 +2483,18 @@ export class RestClient {
       raw: isRecord(data) ? data : {},
     };
   }
+
+  /** List authorized remote hosts (GET /v1/remote/hosts). */
+  async listRemoteHosts(): Promise<RemoteHostRecord[]> {
+    const data = await this.call<Json>('GET', '/v1/remote/hosts');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to list remote hosts.', 400);
+    }
+    return Array.isArray(data.hosts)
+      ? data.hosts.map(toRemoteHostRecord).filter((h): h is RemoteHostRecord => h !== null)
+      : [];
+  }
+
   /** G9: list local credential vault entries and summary (GET /v1/vault/entries). */
   async listVaultEntries(opts?: {
     kind?: VaultEntryKind;
@@ -4331,6 +4371,25 @@ export function toBotExchangeRecord(raw: unknown): BotExchangeRecord | null {
     hops: num(raw.hops) ?? 0,
     hop_chain: toStringList(raw.hop_chain),
     status: text(raw.status) || 'sent',
+  };
+}
+
+export function toRemoteHostRecord(raw: unknown): RemoteHostRecord | null {
+  if (!isRecord(raw)) return null;
+  const alias = text(raw.alias || raw.name || raw.id).trim();
+  const hostname = text(raw.hostname || raw.host || raw.base_url).trim();
+  if (!alias && !hostname) return null;
+  return {
+    alias: alias || hostname,
+    hostname: hostname || alias,
+    user: text(raw.user),
+    port: num(raw.port) ?? 22,
+    enabled: raw.enabled !== false,
+    notes: text(raw.notes),
+    status: text(raw.status).trim() || undefined,
+    online: typeof raw.online === 'boolean' ? raw.online : undefined,
+    latencyMs: num(raw.latency_ms ?? raw.latencyMs) ?? null,
+    lastSeenAt: num(raw.last_seen_at ?? raw.lastSeenAt) ?? null,
   };
 }
 

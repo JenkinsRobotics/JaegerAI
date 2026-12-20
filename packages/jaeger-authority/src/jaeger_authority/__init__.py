@@ -13,7 +13,7 @@ from .canonical import (
     is_owner_actor,
     is_untrusted_actor,
 )
-from . import guardrails, profiles, tirith
+from . import detectors, guardrails, profiles, smart_approval, tirith, write_gate
 from .profiles import (
     list_seatbelt_profiles,
     load_codex_sbpl,
@@ -48,6 +48,38 @@ from .inspectors import (
     PermissionRules,
     PrecedenceAndAutonomyInspector,
     ToolInspector,
+)
+from .detectors import (
+    DangerousPatternDetector,
+    DetectorFinding,
+    FetchExecDetector,
+    HardlineShellDetector,
+    PipeLauncherDetector,
+    RemoteVcsDetector,
+    SelfRepoGuardDetector,
+    ShellDetector,
+    ShellDetectorSuite,
+    SudoStdinDetector,
+    VariationSelectorDetector,
+    default_evasion_suite,
+)
+from .smart_approval import (
+    SmartApprovalEvaluator,
+    SmartApprovalResult,
+    SmartApprover,
+    SmartVerdict,
+    build_guardian_prompts,
+    strip_shell_comments,
+)
+from .write_gate import (
+    GateDecision,
+    MEMORY,
+    PendingWriteRecord,
+    SKILLS,
+    WriteGate,
+    WriteGateInspector,
+    classify_write_subsystem,
+    render_pending_diff,
 )
 from .sandbox import (
     ContainerSandbox,
@@ -102,5 +134,34 @@ __all__ = [
     "redact_object",
     "redact_text",
     "shell_command_reason",
+    "DangerousPatternDetector",
+    "DetectorFinding",
+    "FetchExecDetector",
+    "GateDecision",
+    "HardlineShellDetector",
+    "MEMORY",
+    "PendingWriteRecord",
+    "PipeLauncherDetector",
+    "RemoteVcsDetector",
+    "SKILLS",
+    "SelfRepoGuardDetector",
+    "ShellDetector",
+    "ShellDetectorSuite",
+    "SmartApprovalEvaluator",
+    "SmartApprovalResult",
+    "SmartApprover",
+    "SmartVerdict",
+    "SudoStdinDetector",
+    "VariationSelectorDetector",
+    "WriteGate",
+    "WriteGateInspector",
+    "build_guardian_prompts",
+    "classify_write_subsystem",
+    "default_evasion_suite",
+    "detectors",
+    "render_pending_diff",
+    "smart_approval",
+    "strip_shell_comments",
+    "write_gate",
     "tirith",
 ]

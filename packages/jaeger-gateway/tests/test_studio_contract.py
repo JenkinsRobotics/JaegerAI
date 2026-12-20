@@ -24,7 +24,7 @@ def test_optional_controls_preserve_budget_and_can_only_reduce_it():
 
 
 def test_restricted_tools_cannot_escape_through_delegation_or_progressive_wrapper():
-    tools = SimpleNamespace(get_spec=lambda name: SimpleNamespace(read_only=name == 'read_file'))
+    tools = SimpleNamespace(get_spec=lambda name: SimpleNamespace(read_only=name == "read_file"), list_tools=lambda: [])
     next_call = Mock()
     gate = ClientToolGate(ClientControls(read_only_tools=True), tools)
     for name, args in [('write_file', {}), ('delegate_task', {}), ('tool_call', {'name': 'shell'}), ('execute_with_tools', {})]:

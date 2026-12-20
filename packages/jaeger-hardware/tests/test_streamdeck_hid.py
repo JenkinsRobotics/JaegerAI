@@ -146,3 +146,22 @@ def test_droid_cockpit_tiles_slideshow_and_custom_key_layout(tmp_path: Path) -> 
     assert st2["key_layout"][0] == "daily.brief"
     assert st2["key_layout"][14] == "none"
     assert len(st2["wallpaper_gallery"]) == 2
+
+
+def test_denied_exclusive_open_does_not_fall_back_to_shared(monkeypatch):
+    from unittest.mock import MagicMock
+    from jaeger_hardware.streamdeck_hid import MacIOKitStreamDeckV2
+
+    hid = MacIOKitStreamDeckV2()
+    hid._cf = MagicMock()
+    hid._iokit = MagicMock()
+    hid._cf.CFSetGetCount.return_value = 1
+    hid._cf.CFSetGetValues.side_effect = lambda _, arr: arr.__setitem__(0, 42)
+    hid._iokit.IOHIDManagerOpen.return_value = 0
+    hid._iokit.IOHIDDeviceOpen.side_effect = lambda dev, flags: -1 if flags else 0
+    monkeypatch.setattr(hid, "_load_frameworks", lambda: None)
+    monkeypatch.setattr(hid, "_start_reader", lambda: None)
+    assert not hid.open()
+    assert hid._iokit.IOHIDDeviceOpen.called
+    assert all(call.args[1] == 1 for call in hid._iokit.IOHIDDeviceOpen.call_args_list)
+    assert not hid.connected

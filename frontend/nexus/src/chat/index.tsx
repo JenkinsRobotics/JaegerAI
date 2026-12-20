@@ -17,6 +17,8 @@ import { Composer, currentModel } from './Composer.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
+import type { SubagentRun } from '../gateway/types.ts';
+import { selectActiveSubagents } from './handoffs.ts';
 import { Transcript } from './Transcript.tsx';
 import { Welcome } from './Welcome.tsx';
 import type { ChatState } from './state.ts';
@@ -56,6 +58,27 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
   const [help, setHelp] = useState(false);
+  const [activeSubagents, setActiveSubagents] = useState<SubagentRun[]>([]);
+  useEffect(() => {
+    const listFn = controller.gateway.listSubagents;
+    if (!listFn) return;
+    let alive = true;
+    const poll = () => {
+      void listFn().then((runs) => {
+        if (alive) setActiveSubagents(selectActiveSubagents(runs));
+      }).catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 5000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [controller]);
+  const stopSubagent = (agentId: string) => {
+    const stopFn = controller.gateway.stopSubagent;
+    if (!stopFn) return;
+    void stopFn(agentId).then(() => {
+      setActiveSubagents((prev) => prev.filter((s) => s.agentId !== agentId));
+    }).catch(() => {});
+  };
   const [welcomeKey, setWelcomeKey] = useState(0);
   const root = useRef<HTMLElement>(null);
 
@@ -93,14 +116,19 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const view = useContext(View);
   const leftOpen=!!view?.rail||drawer==='chats';
   const overlayRight=!simple&&!view?.wide&&!view?.sideOpen;
-  const rightOpen=drawer==='files'||drawer==='agent'||!!view?.sideOpen;
+  const rightOpen=drawer==='files'||drawer==='agent'||!!view?.sideOpen||!!view?.overviewOpen;
   function toggleLeft(){
     if(view?.wide){closeDrawer();view.toggleRail();}
     else setDrawer(old=>old==='chats'?null:'chats');
   }
   function toggleRight(){
-    if(simple||!view)setDrawer(old=>old==='agent'?null:'agent');
-    else if(overlayRight)setDrawer(old=>old==='files'?null:'files');
+    if(!view){setDrawer(old=>old==='agent'?null:'agent');return;}
+    if(simple){
+      if(view.wide || window.innerWidth >= 960){closeDrawer();view.toggleOverview();}
+      else setDrawer(old=>old==='agent'?null:'agent');
+      return;
+    }
+    if(overlayRight)setDrawer(old=>old==='files'?null:'files');
     else {closeDrawer();view.sidebar();}
   }
   const request=useRef(view?.chatToggle);
@@ -110,7 +138,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>{if(view?.wide&&(drawer==='chats'||drawer==='files'))closeDrawer();},[view?.wide]);
   const leftControl=<button className="nx-open-rail" aria-label={leftOpen?'Hide chat list':'Open chat list'} title={leftOpen?'Hide chat list':'Show chat list'} aria-expanded={leftOpen} onClick={toggleLeft}>
     <FooterIcon name={leftOpen?'arrow-bar-left':'arrow-bar-right'}/></button>;
-  const rightControl=<button className="nx-side-toggle" aria-label={simple?'Agent details':rightOpen?'Hide right sidebar':'Show right sidebar'} title={rightOpen?'Hide right sidebar':'Show right sidebar'} aria-pressed={rightOpen} onClick={toggleRight}><FooterIcon name="sidebar-right"/></button>;
+  const rightControl=<button className="nx-side-toggle" aria-label={rightOpen?'Hide Overview sidebar':'Show Overview sidebar'} title={rightOpen?'Hide Overview sidebar':'Show Overview sidebar'} aria-pressed={rightOpen} onClick={toggleRight}><FooterIcon name="sidebar-right"/></button>;
   useEffect(()=>onSessionChange?.(state.sessionId ?? null),[state.sessionId,onSessionChange]);
   const offline = state.connection !== 'open' || state.healthFailed;
   const empty = state.rows.length === 0 && !state.pending;
@@ -118,16 +146,18 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     ? state.pending.answer || state.pending.reasoning || state.pending.tools.length ? 'Responding' : 'Thinking'
     : offline ? 'Offline' : state.turnState && state.turnState !== 'idle' ? state.turnState : 'Ready';
 
-  const rail = (popup: boolean) => (
+  // Single persistent ConversationRail instance (Spec §D.3): placed via CSS as docked column or overlay drawer, never rendered twice.
+  const railOverlay = drawer === 'chats';
+  const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
-        onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(popup)closeDrawer();}}
+        onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(railOverlay)closeDrawer();}}
         connection={state.connection}
         agentName={name}
         sessions={state.sessions}
         selectedId={state.sessionId}
         loaded={state.sessionsLoaded}
-        onNew={async () => { if (await controller.newSession() && popup) closeDrawer(); }}
-        onSelect={(id) => { void controller.selectSession(id); if(popup) closeDrawer(); }}
+        onNew={async () => { if (await controller.newSession() && railOverlay) closeDrawer(); }}
+        onSelect={(id) => { void controller.selectSession(id); if(railOverlay) closeDrawer(); }}
         onSearchMessages={(query) => controller.searchChats(query)}
         onRename={(id, title) => void controller.renameSession(id, title)}
         onDelete={(id) => void controller.deleteSession(id)}
@@ -135,9 +165,9 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   );
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
   return (
-    <div className="nx-chat" data-simple={!!simple} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
-      {view?.sessions ? createPortal(rail(false),view.sessions) : rail(false)}
-      {drawer==='chats' && <EdgeSheet left close={closeDrawer}>{rail(true)}</EdgeSheet>}
+    <div className="nx-chat" data-simple={!!simple} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
+      {railOverlay && <button type="button" className="nx-chat-rail-shade" aria-label="Close chat list" onClick={closeDrawer} />}
+      {view?.sessions ? createPortal(railNode, view.sessions) : <div className="nx-chat-rail-host" data-open={railOverlay}>{railNode}</div>}
       {drawer==='files'&&<EdgeSheet close={closeDrawer}>{gateway.workspace?<WorkspaceTool api={gateway.workspace} sid={state.sessionId} review={false}/>:<p>Workspace not connected.</p>}</EdgeSheet>}
       {drawer==='tour' && <Drawer label="Introduction" close={closeDrawer}>
         <h2>Welcome to Jaeger</h2><p>Open the chat list to start or resume a conversation. Use the plus in the message bar to attach images.</p>
@@ -158,18 +188,24 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         </div>
       </Drawer>}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
-        {simple ? <div className="nx-chat-floating" data-slot="portal-simple-panel-toggle">
-          {leftControl}{rightControl}
-        </div> : <header className="nx-chat-bar" data-window-drag="">
-          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')}/>
+        <header className="nx-chat-bar" data-window-drag="">
+          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight}/>
           <div data-slot="portal-chat-bar-tools">
             {leftControl}{rightControl}
             <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
           </div>
-        </header>}
+        </header>
+        {!empty && (
+          <div className="nx-chat-agent-pill-wrap">
+            <button type="button" className="nx-chat-agent-pill" onClick={toggleRight} title="Toggle agent Overview">
+              <img src="jaeger-mark.svg" alt="" width={18} height={18} />
+              <span>{name}</span>
+            </button>
+          </div>
+        )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {empty ? <Welcome onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
-          <Transcript state={state} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
+        {empty && activeSubagents.length === 0 ? <Welcome onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
+          <Transcript state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
         )}
         <Composer simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}
           state={state}

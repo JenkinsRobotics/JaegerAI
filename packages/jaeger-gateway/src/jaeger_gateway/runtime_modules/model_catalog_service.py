@@ -252,6 +252,13 @@ def models_info(rt: Any) -> dict[str, Any]:
         # Preserve the display identity even if the default is absent on a fresh install.
         _append({"id": active, "provider": "active", "available": False})
 
+    if not models:
+        # Fresh CI and first-run machines can have no discovered local or Ollama models.
+        # Keep the built-in default visible so /v1/models is never an empty catalog.
+        fallback_id = (os.getenv("JAEGER_GATEWAY_OLLAMA_MODEL") or "mistral-large-4:cloud").strip()
+        if fallback_id:
+            _append({"id": fallback_id, "provider": "default", "available": False})
+
     last_jev = None
     if isinstance(rt.model, JevRoutedModel) and rt.model.last_decision is not None:
         last_jev = rt.model.last_decision.to_dict()

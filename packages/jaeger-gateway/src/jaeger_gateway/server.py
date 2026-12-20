@@ -20,9 +20,16 @@ from .modules import ModuleToggleRegistry
 from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
 from .plugin_runtime import PluginRuntime, register_plugin_routes
 from .routes_awake import register_awake_routes
+from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
+from .routes_footer_compat import register_footer_compat_routes
+from .routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+from .routes_hermes_mobile import register_hermes_mobile_routes
+from .routes_hermes_parity import register_hermes_parity_routes
+from .routes_paperclip_adapters import register_paperclip_adapter_routes
 from .routes_canonical_ws import register_canonical_ws_routes
+from .routes_chat_audio import register_chat_audio_routes
 from .routes_channels_remote import register_channels_remote_routes
 from .routes_droid_os import register_droid_os_routes
 from .routes_embodiment import register_embodiment_routes
@@ -30,6 +37,7 @@ from .routes_feed_youtube import register_feed_youtube_routes
 from .routes_grokbot import register_grokbot_routes
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, external_session_guard, is_owner_actor
 from .routes_identity import register_identity_routes
+from .routes_intake import register_intake_routes
 from .routes_jobs_routines import register_jobs_routines_routes
 from .routes_mcp_and_bots import register_mcp_and_bot_routes
 from .routes_memory_research import register_memory_research_routes
@@ -60,6 +68,7 @@ from .vault import VaultService
 from .routes_settings import register_settings_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
+from .routes_mcp_server import register_mcp_server_routes
 from .routes_sessions_ext import register_session_ext_routes
 from .routes_system_admin import register_system_admin_routes
 from .routes_terminal import TERMINAL_PATH, register_terminal_routes
@@ -102,6 +111,9 @@ def create_gateway_app(
     auth: GatewayAuthPolicy | None = None,
     runtime_info: Callable[[], dict[str, Any]] | None = None,
     tools_provider: Callable[[], list[dict[str, Any]]] | None = None,
+    tool_executor: Callable[..., Any] | None = None,
+    mcp_approval_policy: Any = None,
+    mcp_budget: Any = None,
     tool_workspace: ToolWorkspace | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
     model_selector: Callable[[str], dict[str, Any]] | None = None,
@@ -198,6 +210,7 @@ def create_gateway_app(
     vision_buffer: Any = None,
     memory_store: Any = None,
     learning_store: Any = None,
+    intake_store: Any = None,
     on_goal_status_change: Callable[[str, str], dict[str, Any]] | None = None,
     work_reminders_reader: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     wiki_store: Any = None,
@@ -356,6 +369,7 @@ def create_gateway_app(
     })
     register_market_sidebar_routes(app, store)
     register_awake_routes(app, store.awake, coordinator, routing_provider, governor, cognition_loop)
+    register_observations(app, store.db_path.with_suffix('.observations.sqlite3'))
     ext_guard = lambda req, sid: external_session_guard(store, req, sid)
     transcribe_fn = lambda *a, **kw: transcribe_clip(*a, **kw)
 
@@ -479,6 +493,13 @@ def create_gateway_app(
         permission_rule_suggestions_getter=permission_rule_suggestions_getter, authorized_tasks=authorized_tasks,
         execution_mode_getter=execution_mode_getter, execution_mode_setter=execution_mode_setter,
     )
+    register_mcp_server_routes(
+        app,
+        tools_provider=tools_provider,
+        tool_executor=tool_executor,
+        approval_policy=mcp_approval_policy,
+        budget=mcp_budget,
+    )
     register_channels_remote_routes(
         app, store=store, channel_hub=channel_hub, channel_config=channel_config, channel_ingress=channel_ingress,
         remote_hosts=remote_hosts, apple_home_status_getter=apple_home_status_getter, apple_home_setup_runner=apple_home_setup_runner,
@@ -497,6 +518,7 @@ def create_gateway_app(
         wiki_store=wiki_store, on_goal_status_change=on_goal_status_change,
         research_runner=research_runner, research_lister=research_lister,
     )
+    register_intake_routes(app, intake_store=intake_store)
     register_feed_youtube_routes(
         app, feed_store=feed_store, youtube_store=youtube_store, models_provider=models_provider,
         workflows_engine=workflows_engine, dry_run_simulator=dry_run_simulator,
@@ -541,6 +563,23 @@ def create_gateway_app(
         reminder_store=reminder_store, work_reminders_reader=work_reminders_reader, agent_bus_handler=agent_bus_handler,
         extensions=extensions,
     )
+    register_footer_compat_routes(
+        app,
+        autonomy_subagents_handler=autonomy_subagents_handler,
+        state_dir=store.db_path.parent if getattr(store, "db_path", None) is not None else None,
+    )
+    register_paperclip_adapter_routes(app)
+    _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
+    register_hermes_mobile_routes(
+        app,
+        state_dir=_parity_state_dir,
+        autonomy_subagents_handler=autonomy_subagents_handler,
+    )
+    register_hermes_parity_routes(
+        app,
+        state_dir=_parity_state_dir,
+        autonomy_subagents_handler=autonomy_subagents_handler,
+    )
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,
         droid_actor=droid_actor, droid_looker=droid_looker, droid_object_identifier=droid_object_identifier,
@@ -558,7 +597,13 @@ def create_gateway_app(
         avatar_packs_provider=avatar_packs_provider, avatar_store=avatar_store, session_resetter=session_resetter,
         governor=governor, droid_embodiment=droid_embodiment, global_bus=global_bus,
         transcribe_clip_fn=transcribe_fn, system_monitor_getter=system_monitor_getter, droid_actor=droid_actor,
+        live_vision_controller=live_vision_controller, watch_along_controller=watch_along_controller,
+        people_controller=people_controller, minecraft_embodiment=minecraft_embodiment,
+        headlights=(droid_os or {}).get("headlights") if isinstance(droid_os, Mapping) else None,
+        headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
+    register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
+    register_hermes_iphone_bridge_routes(app, store=store)
 
     if active_supervisor is not None:
         async def _start_subsystems(_app: web.Application) -> None:

@@ -6,8 +6,11 @@ and the lineage naming used by ``tui_gateway/methods_session_branch.py`` (``next
 Rewritten against Jaeger's session store rows; nothing here imports or launches Hermes.
 See THIRD_PARTY_NOTICES.md and licenses/Hermes-Agent-MIT.txt.
 """
-
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 import json
 import re
@@ -44,6 +47,7 @@ def _iso(value: Any) -> str | None:
     try:
         ts = float(value)
     except (TypeError, ValueError):
+        logger.debug("handled exception in session_branch_export", exc_info=True)
         return None
     if ts <= 0:
         return None

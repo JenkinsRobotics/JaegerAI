@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { createPortal } from 'react-dom';
 import { Ellipsis, PanelRight, SquareTerminal, PanelsTopLeft, Settings } from 'lucide-react';
 
-export const View = createContext<{sideOpen:boolean;terminalOpen:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
+export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
 export function PanelActions({label='More options',sidebar,sideOpen}:{label?:string;sidebar?:()=>void;sideOpen?:boolean}) {
   const view = useContext(View);
   const [open,setOpen] = useState(false);
@@ -60,7 +60,7 @@ export function PanelActions({label='More options',sidebar,sideOpen}:{label?:str
     </button>
     {open && createPortal(<div ref={menu} id={id} className="nx-chat-more-menu nx-panel-menu" role="menu" aria-label={label}>
       <span>VIEW</span>
-      <button role="menuitem" onClick={()=>choose(sidebar ?? view.sidebar)}><PanelRight/>right sidebar{(sideOpen??view.sideOpen)&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
+      <button role="menuitem" onClick={()=>choose(sidebar ?? view.toggleOverview)}><PanelRight/>Overview sidebar{(sideOpen??(view.overviewOpen||view.sideOpen))&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
       <button role="menuitem" onClick={()=>choose(view.terminal)}><SquareTerminal/>Terminal{view.terminalOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
       <hr/>
       <button role="menuitem" data-action="layouts" onClick={()=>choose(view.layouts)}><PanelsTopLeft/>Layout editor</button>

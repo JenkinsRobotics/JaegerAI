@@ -28,6 +28,15 @@ function group(models: Model[], metadata: unknown) {
   return [...providers.values()].sort((a, b) => Number(b.connected === true) - Number(a.connected === true) || a.name.localeCompare(b.name))
 }
 
+type OmlxStatus = {
+  running: boolean;
+  base_url: string;
+  resident_models: Array<{ id?: string; bare_id?: string; pinned?: boolean; loaded_memory_gb?: number | null }>;
+};
+type HardwareInfo = { machine?: string; cpu_count?: number; memory_gb?: number | null; recommended_engine?: string };
+type OmlxCatalogEntry = { id: string; pinned: boolean; idle_timeout?: number | null };
+type AuthHealthCheck = { provider: string; status: string; detail: string };
+
 export default function Page({gateway,open}:TabProps) {
   const client: TabProps['gateway'] & { settings?: {
     read(tab: string): Promise<Record<string, unknown>>
@@ -43,6 +52,49 @@ export default function Page({gateway,open}:TabProps) {
   const [expanded, expand] = useState('')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
+  const [omlxStatus, setOmlxStatus] = useState<OmlxStatus | null>(null)
+  const [hwInfo, setHwInfo] = useState<HardwareInfo | null>(null)
+  const [omlxCatalog, setOmlxCatalog] = useState<OmlxCatalogEntry[]>([])
+  const [authChecks, setAuthChecks] = useState<AuthHealthCheck[]>([])
+
+  useEffect(() => {
+    let active = true
+    Promise.allSettled([
+      fetch('/v1/local-models/status').then(r => (r.ok ? r.json() : null)),
+      fetch('/v1/local-models/hardware').then(r => (r.ok ? r.json() : null)),
+      fetch('/v1/local-models/catalog').then(r => (r.ok ? r.json() : null)),
+      fetch('/v1/providers/status').then(r => (r.ok ? r.json() : null)),
+    ]).then(([st, hw, cat, prov]) => {
+      if (!active) return
+      if (st.status === 'fulfilled' && st.value?.ok) setOmlxStatus(st.value)
+      if (hw.status === 'fulfilled' && hw.value?.ok) setHwInfo(hw.value)
+      if (cat.status === 'fulfilled' && Array.isArray(cat.value?.models)) setOmlxCatalog(cat.value.models)
+      if (prov.status === 'fulfilled' && Array.isArray(prov.value?.auth_health?.checks)) {
+        setAuthChecks(prov.value.auth_health.checks)
+      }
+    })
+    return () => { active = false }
+  }, [revision])
+
+  async function ejectOmlx(modelId: string) {
+    if (busy) return
+    setBusy(true)
+    setNotice('')
+    try {
+      const r = await fetch('/v1/local-models/eject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model_id: modelId }),
+      })
+      const d = await r.json()
+      setNotice(d.ok ? `Unloaded ${modelId} from oMLX.` : (d.error || 'Failed to unload model.'))
+      refresh(v => v + 1)
+    } catch {
+      setNotice('Failed to contact oMLX unload route.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     let current = true
@@ -124,6 +176,9 @@ export default function Page({gateway,open}:TabProps) {
           </div> : <button disabled={busy} onClick={() => action('connect', 'Connect account', {provider:p.id})}>Connect account</button>)}
         </div>)}
         <div className="ns-line"><button onClick={() => { show('API keys'); setAdding(true) }}>Use an API key</button><button onClick={() => show('Local models')}>Local models</button></div>
+        {!!authChecks.length && <div className="ns-line"><div><strong>Credential health</strong>
+          {authChecks.map(c => <p key={c.provider}>{c.provider}: <strong>{c.status}</strong> — {c.detail}</p>)}
+        </div></div>}
       </>}
       {!loading && view === 'API keys' && <>
         {!providers.some(p => p.configured) && <div className="ns-line"><p>No configured keys confirmed by Jaeger.</p></div>}
@@ -143,8 +198,24 @@ export default function Page({gateway,open}:TabProps) {
           <button disabled={busy} onClick={() => action('add_endpoint', 'Add endpoint')}>Add endpoint</button></div>
       </>}
       {!loading && view === 'Local models' && <>
-        {local.map(m => <div className="ns-line" key={`${m.provider}:${m.id}`}><div><strong>{m.label || m.id}</strong><p>{m.providerLabel || m.provider}</p></div></div>)}
-        <div className="ns-line"><div><strong>Model catalog</strong><p>{local.length ? 'Jaeger identifies these models as local.' : 'No local models confirmed by Jaeger.'}</p></div><button onClick={() => open('models')}>Open models</button></div>
+        <div className="ns-line">
+          <div>
+            <strong>oMLX Local Engine {omlxStatus?.running ? '· Online' : '· Checking'}</strong>
+            <p>{omlxStatus?.base_url || 'http://127.0.0.1:8000'}{hwInfo?.memory_gb ? ` · ${hwInfo.memory_gb} GB unified RAM (${hwInfo.machine || 'arm64'})` : ''}</p>
+          </div>
+          <button onClick={() => open('models')}>Open models</button>
+        </div>
+        {omlxCatalog.map(m => {
+          const isResident = Boolean(omlxStatus?.resident_models?.some(r => (r.bare_id || r.id || '').includes(m.id)))
+          return <div className="ns-line" key={`omlx:${m.id}`}>
+            <div>
+              <strong>{m.id}</strong>
+              <p>{m.pinned ? 'Pinned (always-on)' : `On-demand${m.idle_timeout ? ` · auto-unloads after ${m.idle_timeout}s` : ''}`} · {isResident ? 'Loaded in RAM' : 'Idle on disk'}</p>
+            </div>
+            {!m.pinned && isResident && <button disabled={busy} onClick={() => void ejectOmlx(m.id)}>Unload</button>}
+          </div>
+        })}
+        {!omlxCatalog.length && local.map(m => <div className="ns-line" key={`${m.provider}:${m.id}`}><div><strong>{m.label || m.id}</strong><p>{m.providerLabel || m.provider}</p></div></div>)}
       </>}
     </div>
   </section>

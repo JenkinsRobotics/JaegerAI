@@ -7,8 +7,11 @@ report consumed by:
 - POST /v1/settings/action ({"tab": "usage", "action": "analytics", "input": ...})
 - GET /v1/monitoring/insights
 """
-
 from __future__ import annotations
+
+import logging
+
+logger = logging.getLogger(__name__)
 
 import datetime as _dt
 import json
@@ -55,6 +58,7 @@ def _parse_json(raw: Any) -> dict[str, Any]:
         parsed = json.loads(raw)
         return parsed if isinstance(parsed, dict) else {}
     except (ValueError, TypeError):
+        logger.debug("handled exception in monitoring_insights", exc_info=True)
         return {}
 
 
@@ -113,6 +117,7 @@ def _query_model_ledger(model_ledger: Any, *, cutoff: float) -> dict[str, Any] |
                 (cutoff,),
             ).fetchall()
     except (sqlite3.Error, AttributeError, OSError):
+        logger.debug("handled exception in monitoring_insights", exc_info=True)
         return None
     if not rows:
         return None

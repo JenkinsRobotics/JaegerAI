@@ -121,7 +121,7 @@ def test_timing_validators_and_overnight_windows(tmp_path: Path) -> None:
 
     store = RoutineStore(tmp_path / "state")
     day_rtn = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Weekday daytime",
         instruction="Check queue.",
         trigger_type="interval",
@@ -140,7 +140,7 @@ def test_timing_validators_and_overnight_windows(tmp_path: Path) -> None:
     assert is_in_active_window(day_rtn, now=sat_noon) is False
 
     night_rtn = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Overnight watch",
         instruction="Monitor alerts.",
         trigger_type="interval",
@@ -161,7 +161,7 @@ def test_claim_due_enforces_pause_expiry_max_runs_and_window(tmp_path: Path) -> 
     base = datetime(2026, 12, 16, 12, 0, tzinfo=timezone.utc).timestamp()
 
     r_exp = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Expired watch",
         instruction="Stop watching.",
         trigger_type="interval",
@@ -170,7 +170,7 @@ def test_claim_due_enforces_pause_expiry_max_runs_and_window(tmp_path: Path) -> 
         enabled=True,
     )
     r_paused = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Paused watch",
         instruction="Wait.",
         trigger_type="interval",
@@ -179,7 +179,7 @@ def test_claim_due_enforces_pause_expiry_max_runs_and_window(tmp_path: Path) -> 
         enabled=True,
     )
     r_finite = store.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Finite watch",
         instruction="Run twice.",
         trigger_type="interval",
@@ -215,7 +215,7 @@ def test_grokbot_event_listeners_sources_cooldown_and_channel_bridge(tmp_path: P
     t0 = datetime(2026, 12, 16, 14, 0, tzinfo=timezone.utc).timestamp()
 
     r_gmail = rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Gmail invoice watcher",
         instruction="Triage urgent invoice emails.",
         trigger_type="event",
@@ -225,7 +225,7 @@ def test_grokbot_event_listeners_sources_cooldown_and_channel_bridge(tmp_path: P
         enabled=True,
     )
     r_multi = rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="GitHub + Linear PR/Issue watcher",
         instruction="Track merged PRs and Linear state changes.",
         trigger_type="event",
@@ -235,7 +235,7 @@ def test_grokbot_event_listeners_sources_cooldown_and_channel_bridge(tmp_path: P
         enabled=True,
     )
     r_slack = rt.routines.save_routine(
-        bot_id="chief",
+        bot_id="jaeger",
         name="Slack daytime mentions",
         instruction="Answer urgent Slack mentions.",
         trigger_type="event",
@@ -315,7 +315,7 @@ async def test_http_event_sources_pause_resume_and_timing_controls(
         create = await client.post(
             "/v1/routines",
             json={
-                "bot_id": "chief",
+                "bot_id": "jaeger",
                 "name": "Linear triage",
                 "instruction": "Triage new Linear issues.",
                 "trigger_type": "event",

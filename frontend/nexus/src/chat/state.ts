@@ -2,6 +2,7 @@
 // One transcript of rows (history messages, finished replies, failed rows), plus the single reply being streamed.
 // Answer text and reasoning text grow separately, by deltas. Nothing here touches the gateway; the controller feeds it.
 import type { RequestApprovalChoice, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+import { classifyMessage, type MessageClassification } from './routine-filter.ts';
 
 export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
 export type ToolStatus = 'running' | 'complete' | 'error';
@@ -14,7 +15,8 @@ export type ReplyDraft = { requestId: string; kind: string; prompt?: string; ans
 export type OpenRequest = { requestId: string; kind: string; prompt?: string; toolName?: string; command?: string; choices?: RequestApprovalChoice[] };
 
 /** A message as history returned it, or as the person just typed it. */
-export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[] };
+export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[]; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
+export type SystemEventItem = { id: string; source: string; content: string; createdAt: number; metadata?: Record<string, unknown> };
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
 /** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
 export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
@@ -37,6 +39,7 @@ export type ChatState = {
   sessionsLoaded: boolean;
   models: ModelInfo[];
   routing: RoutingInfo | null;
+  systemEvents: SystemEventItem[];
 };
 
 /** Gateway events may carry the session they belong to; the controller adds it when the client does not. */
@@ -60,7 +63,7 @@ export type ChatAction =
 export function emptyState(): ChatState {
   return {
     sessionId: null, connection: 'unknown', health: null, healthFailed: false, rows: [], pending: null, openRequest: null, turnState: null,
-    sessions: [], sessionsLoaded: false, models: [], routing: null,
+    sessions: [], sessionsLoaded: false, models: [], routing: null, systemEvents: [],
   };
 }
 
@@ -69,8 +72,18 @@ const SCOPED = new Set<ChatAction['type']>([
   'sent', 'send.failed', 'resend.failed', 'stopped',
 ]);
 
-function toMessageRow(m: HistoryMessage): MessageRow {
-  return { kind: 'message', id: m.id, role: m.role, content: m.content, createdAt: m.createdAt, error: m.error, thinking: m.thinking };
+function toMessageRow(m: HistoryMessage, classification: Exclude<MessageClassification, 'system'> = 'chat'): MessageRow {
+  return {
+    kind: 'message',
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    createdAt: m.createdAt,
+    error: m.error,
+    thinking: m.thinking,
+    ...(m.metadata ? { metadata: m.metadata } : {}),
+    ...(classification !== 'chat' ? { classification } : {}),
+  };
 }
 
 function finishDraft(draft: ReplyDraft, status: ReplyStatus, error?: string): ReplyRow {
@@ -159,8 +172,36 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case 'connection':
       return { ...state, connection: action.state };
 
-    case 'history':
-      return { ...state, rows: [...action.messages].sort((a, b) => a.createdAt - b.createdAt).map(toMessageRow), pending: null, openRequest: null, turnState: null };
+    case 'history': {
+      const sorted = [...action.messages].sort((a, b) => a.createdAt - b.createdAt);
+      const rows: ChatRow[] = [];
+      const systemEvents: SystemEventItem[] = [];
+      for (const m of sorted) {
+        const kind = classifyMessage({ role: m.role, content: m.content, metadata: m.metadata, sessionId: state.sessionId });
+        if (kind === 'system') {
+          const src = typeof m.metadata?.source === 'string' ? m.metadata.source : 'system';
+          systemEvents.push({ id: m.id, source: src, content: m.content, createdAt: m.createdAt, metadata: m.metadata });
+          continue;
+        }
+        if (kind === 'alert' || kind === 'handoff') {
+          const src = typeof m.metadata?.source === 'string' ? m.metadata.source : kind;
+          systemEvents.push({ id: m.id, source: src, content: m.content, createdAt: m.createdAt, metadata: m.metadata });
+        }
+        rows.push(toMessageRow(m, kind));
+      }
+      return { ...state, rows, systemEvents, pending: null, openRequest: null, turnState: null };
+    }
+
+    case 'scheduled.result': {
+      const ev: SystemEventItem = {
+        id: 'sched:' + Date.now() + ':' + state.systemEvents.length,
+        source: 'scheduled.result',
+        content: action.summary ?? 'Scheduled routine completed',
+        createdAt: Date.now(),
+        metadata: action.payload,
+      };
+      return { ...state, systemEvents: [...state.systemEvents, ev] };
+    }
 
     case 'message.delta': {
       if (!action.delta) return state;

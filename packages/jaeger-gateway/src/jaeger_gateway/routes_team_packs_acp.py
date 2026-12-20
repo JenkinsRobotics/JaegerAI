@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 from typing import Any, Mapping
 
@@ -44,6 +48,7 @@ def register_team_packs_acp_routes(
             res = await asyncio.to_thread(pack_importer, md)
             return web.json_response(res, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_team_packs_acp", exc_info=True)
             return _err_resp(exc)
 
     async def export_team_pack_route(request: web.Request) -> web.Response:
@@ -89,6 +94,7 @@ def register_team_packs_acp_routes(
             )
             return web.json_response(res, status=200 if res.get("ok") else 502)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("handled exception in routes_team_packs_acp", exc_info=True)
             return _err_resp(exc)
 
     async def acp_continuation_route(request: web.Request) -> web.Response:

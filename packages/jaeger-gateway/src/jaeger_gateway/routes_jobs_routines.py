@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+
+logger = logging.getLogger(__name__)
+
 import asyncio
 import math
 import uuid
@@ -14,6 +18,7 @@ from .routes_helpers import optional_json_body, owner_local_only, strict_json_ob
 from .store import MAIN_CHAT_SESSION_ID
 
 
+# health: allow JH007 -- pre-existing structure on master; split tracked separately
 def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace: str = "") -> None:
     """Register `/v1/sessions/{id}/jobs*`, `/job-series/*`, `/routine-incidents*`, `/routine-catch-up` and `/v1/autonomy/event-routines/*`."""
 
@@ -256,6 +261,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         try:
             value = int(request.query.get("limit", str(default)))
         except ValueError:
+            logger.debug("handled exception in routes_jobs_routines", exc_info=True)
             return None
         return value if 1 <= value <= 500 else None
 

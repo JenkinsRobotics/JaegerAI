@@ -3,7 +3,7 @@
 // the agent's conversations listed under it (title, relative time). Create, switch, rename (inline)
 // and delete (a confirm step: the first click asks, the second confirms; anything else cancels).
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Bot, Check, ChevronDown, ListFilter, MessageSquare, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Bot, Check, CheckCheck, ChevronDown, ListFilter, MessageSquare, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import { relativeTime } from './format.ts';
 import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
 import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
@@ -39,9 +39,15 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
   const [hits, setHits] = useState<{ query: string; groups: ChatSearchGroup[] | null } | null>(null);
   const [panel,pick]=useState<'choose'|'group'|'create'|'device'|'agent'|null>(null);
   const [deviceOpen,expand]=useState(true);
+  const [groupsOpen,setGroupsOpen]=useState(true);
   const [agents,setAgents]=useState<{id:string;name:string}[]>([]);
   const [notice,report]=useState('');
   const [busy,working]=useState(false);
+  useEffect(()=>{
+    let live=true;
+    api?.agents().then(rows=>{if(live && Array.isArray(rows)) setAgents(rows);}).catch(()=>{});
+    return()=>{live=false;};
+  },[api]);
   useEffect(()=>{
     let live=true;report('');
     if(panel==='choose'||panel==='group')api?.agents().then(rows=>{if(live){setAgents(rows);if(panel==='group'&&rows.length<2)report('Group chat needs at least two agents.');}}).catch(()=>{if(live)report('Agent directory not connected.');});
@@ -74,6 +80,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
   const [searchOpen, setSearchOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(true);
   const [agentOpen, setAgentOpen] = useState(true);
+  const [showAllSessions, setShowAllSessions] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const machine = connection === 'open' ? 'Connected' : 'Offline';
@@ -143,12 +150,26 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
 
   const filtering = isFiltering(filter);
   const tag = agentTag(agentName);
+  const otherAgents = agents.filter((a) => a.id.toLowerCase() !== 'jaeger' && a.name.toLowerCase() !== agentName.toLowerCase());
+  const totalAgentCount = 1 + otherAgents.length;
+  const groupSessions = visible.filter((s) => /group|\+|,/i.test(s.title || '') && s.sessionId.startsWith('group'));
+  const orbGradients = [
+    'linear-gradient(135deg, #8585ff, #2323f0)',
+    'linear-gradient(135deg, #facc15, #eab308)',
+    'linear-gradient(135deg, #a855f7, #4f46e5)',
+    'linear-gradient(135deg, #22c55e, #059669)',
+    'linear-gradient(135deg, #38bdf8, #2563eb)',
+    'linear-gradient(135deg, #f97316, #dc2626)',
+  ];
 
   return (
     <aside className="nx-chat-rail nx-rail" aria-label="Chats">
       <div className="nx-chat-rail-head nx-rail-head">
         <h1 className="nx-chat-rail-heading nx-rail-wordmark">Chats</h1>
         <div className="nx-rail-head-actions">
+          <button type="button" className="nx-rail-icon-button" aria-label="Show active chats" title="Show all chats" onClick={() => { setFilter(NO_FILTER); if (searchOpen) closeSearch(); }}>
+            <CheckCheck size={16} />
+          </button>
           <button type="button" className="nx-rail-icon-button" aria-label="Filter chats" title="Filter chats" aria-haspopup="menu" aria-expanded={filterOpen} onClick={() => { setFilterOpen((o) => !o); }}>
             <ListFilter size={16} />
           </button>
@@ -220,14 +241,51 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
             <button disabled={busy||panel==='group'&&agents.length<2}>Create</button></form>}
           {notice&&<small role="status">{notice}</small>}
         </div>}
+        <section className="nx-rail-section nx-rail-groups" aria-label="Group chats">
+          <div className="nx-rail-section-header">
+            <button type="button" className="nx-rail-section-title" aria-expanded={groupsOpen} onClick={() => setGroupsOpen((o) => !o)}>
+              <span className="nx-rail-section-label">Group chats</span>
+              <ChevronDown size={14} className="nx-rail-chevron" />
+            </button>
+            <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" title="New group chat" aria-label="New group chat" onClick={() => pick(panel === 'group' ? null : 'group')}>
+              <Plus size={15} />
+            </button>
+          </div>
+          {groupsOpen && (
+            <div className="nx-rail-group-list">
+              {groupSessions.length > 0 ? groupSessions.map((g) => (
+                <button key={g.sessionId} type="button" className={`nx-rail-group-row${g.sessionId === selectedId ? ' active' : ''}`} onClick={() => onSelect(g.sessionId)}>
+                  <span className="nx-rail-group-icon" aria-hidden="true"><Users size={15} /></span>
+                  <span className="nx-rail-group-meta">
+                    <span className="nx-rail-group-name">{g.title}</span>
+                    <span className="nx-rail-group-sub">
+                      <span className="nx-rail-group-dots" aria-hidden="true"><i /><i /><i /></span>
+                      <span>{totalAgentCount} agents</span>
+                    </span>
+                  </span>
+                  <span className="nx-chat-rail-time">{relativeTime(g.updatedAt)}</span>
+                </button>
+              )) : (
+                <button type="button" className="nx-rail-group-row nx-rail-group-empty" onClick={() => pick('group')}>
+                  <span className="nx-rail-group-icon" aria-hidden="true"><Users size={15} /></span>
+                  <span className="nx-rail-group-meta">
+                    <span className="nx-rail-group-name">Start a group chat</span>
+                    <span className="nx-rail-group-sub">
+                      <span className="nx-rail-group-dots" aria-hidden="true"><i /><i /><i /></span>
+                      <span>{totalAgentCount} {totalAgentCount === 1 ? 'agent' : 'agents'} ready</span>
+                    </span>
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
+        </section>
         <section className="nx-rail-section" aria-label="Agents">
           <div className="nx-rail-section-header">
             <button type="button" className="nx-rail-section-title" aria-expanded={agentsOpen} onClick={() => setAgentsOpen((o) => !o)}>
               <span className="nx-rail-section-label">Agents</span>
-              <ChevronDown size={16} className="nx-rail-chevron" />
             </button>
-            <span className="nx-rail-count" aria-label="1 agent">1</span>
-            <button className="nx-rail-icon-button" title="New group chat" aria-label="New group chat" onClick={()=>pick('group')}><Plus size={15}/></button>
+            <span className="nx-rail-count" aria-label={`${totalAgentCount} agents`}>{totalAgentCount}</span>
           </div>
           {agentsOpen ? (
             <div className="nx-rail-section-body">
@@ -235,12 +293,15 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                 <div className="nx-rail-machine-head" data-tone={connection === 'open' ? 'online' : 'offline'}>
                   <button className="nx-rail-machine-row" aria-expanded={deviceOpen} aria-label={deviceOpen?'Collapse agents for This device':'Expand agents for This device'} onClick={()=>expand(!deviceOpen)}><i className="nx-rail-dot" /><span className="nx-rail-machine-name">This device</span></button>
                   <button aria-label="Device details and actions: This device" onClick={()=>pick('device')} className="nx-rail-machine-status" data-machine={machine}><span className="nx-rail-status-value">{machine}</span></button>
-                  <button className="nx-rail-icon-button" aria-label="New agent: This device" onClick={()=>pick('create')}><Plus size={14}/></button>
+                  <button className="nx-rail-icon-button nx-rail-inline-plus" aria-label="New agent: This device" onClick={()=>pick('create')}><Plus size={14}/></button>
+                  <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" aria-label={deviceOpen ? 'Collapse device' : 'Expand device'} aria-expanded={deviceOpen} onClick={() => expand(!deviceOpen)}>
+                    <ChevronDown size={14} className="nx-rail-chevron" />
+                  </button>
                 </div>
                 <div className="nx-rail-agents" style={deviceOpen?undefined:{display:"none"}}>
                   <div className="nx-rail-agent" data-open={agentOpen || undefined}>
-                    <div className="nx-rail-agent-head">
-                      <span className="nx-rail-orb" aria-hidden="true"><Bot size={18} /></span>
+                    <div className="nx-rail-agent-head nx-rail-agent-head-primary">
+                      <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={18} /></span>
                       <button className="nx-rail-agent-text" aria-label={`Agent actions: ${agentName}`} onClick={()=>pick('agent')}>
                         <span className="nx-rail-agent-name">{agentName}</span>
                         <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>{chatCountLabel(sessions.length)} · {connection === 'open' ? 'Ready' : 'Offline'}</span>
@@ -254,7 +315,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                         {!loaded ? <div className="nx-chat-rail-empty">Loading conversations…</div> : null}
                         {loaded && sessions.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
                         {loaded && sessions.length > 0 && visible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
-                        {visible.map((s) => {
+                        {(showAllSessions || filtering ? visible : visible.slice(0, 6)).map((s) => {
                           const active = s.sessionId === selectedId;
                           if (renaming === s.sessionId) {
                             return (
@@ -286,9 +347,30 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                             </div>
                           );
                         })}
+                        {!filtering && visible.length > 6 && (
+                          <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions((v) => !v)}>
+                            {showAllSessions ? 'Show fewer chats' : `Show all ${visible.length} chats`}
+                          </button>
+                        )}
                       </div>
                     ) : null}
                   </div>
+                  {otherAgents.map((agent, idx) => (
+                    <div key={agent.id} className="nx-rail-agent nx-rail-agent-peer">
+                      <div className="nx-rail-agent-head">
+                        <span className="nx-rail-orb" style={{ background: orbGradients[(idx + 1) % orbGradients.length] }} aria-hidden="true">
+                          <Bot size={16} />
+                        </span>
+                        <button type="button" className="nx-rail-agent-text" onClick={() => void submit([agent.id])} title={`Chat with ${agent.name}`}>
+                          <span className="nx-rail-agent-name">{agent.name}</span>
+                          <span className="nx-rail-agent-sub">This device · Ready</span>
+                        </button>
+                        <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={`Start chat with ${agent.name}`} onClick={() => void submit([agent.id])}>
+                          <ChevronDown size={14} className="nx-rail-chevron" data-folded="" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>
