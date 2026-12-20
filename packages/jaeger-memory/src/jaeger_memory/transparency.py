@@ -12,8 +12,12 @@ in SQLite alongside the memory store.
 
 from __future__ import annotations
 
+import logging
+
 import sqlite3
 import time
+
+logger = logging.getLogger(__name__)
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -408,6 +412,7 @@ class MemoryTransparencyService:
                 content = str(self._wiki_store.read_page(rel_path).get("content") or "")
                 text = content[:2000]
             except Exception:  # noqa: BLE001
+                logger.warning("Failed to read wiki page %s during listing", rel_path, exc_info=True)
                 text = str(page.get("title") or rel_path)
             mtime = float(page.get("updated_at") or page.get("mtime") or 0.0)
             records.append(
@@ -550,6 +555,7 @@ class MemoryTransparencyService:
             try:
                 page = self._wiki_store.read_page(primary)
             except Exception:  # noqa: BLE001
+                logger.warning("Failed to read wiki page %s", primary, exc_info=True)
                 return None
             mtime = float(page.get("updated_at") or page.get("mtime") or 0.0)
             return MemoryRecord(
@@ -671,6 +677,7 @@ class MemoryTransparencyService:
             try:
                 excerpt = self._turn_excerpt_resolver(record.source_session_id, record.source_turn_id)
             except Exception:  # noqa: BLE001
+                logger.warning("Failed to resolve turn excerpt for %s", record.source_session_id, exc_info=True)
                 excerpt = None
 
         reason = (record.reason or "").strip()

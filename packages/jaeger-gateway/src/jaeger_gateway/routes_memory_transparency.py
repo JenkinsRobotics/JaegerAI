@@ -13,11 +13,15 @@ Exposes:
 
 from __future__ import annotations
 
+import logging
+
 import asyncio
 from typing import Any, Callable, Sequence
 from urllib.parse import unquote
 
 from aiohttp import web
+
+logger = logging.getLogger(__name__)
 
 from jaeger_memory.transparency import (
     MemoryTransparencyService,
@@ -84,6 +88,7 @@ def _make_turn_excerpt_resolver(store: Any) -> Callable[[str, str | None], str |
         try:
             messages = getter(session_id)
         except Exception:  # noqa: BLE001
+            logger.warning("Failed to resolve turn excerpt for session %s", session_id, exc_info=True)
             return None
         if not messages:
             return None
