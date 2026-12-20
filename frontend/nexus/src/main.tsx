@@ -889,7 +889,7 @@ function App() {
   const up = bar.connection === 'connected' ? 'connected' as const : 'offline' as const;
   return (
     <>
-    <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={navigation} afterItem={{ itemId: 'agents', content: <RemoteMachinesSection gateway={gateway} localLabel="Mac Studio" localOnline={up === 'connected'} /> }} palette={{load:()=>gateway.listSessions(),select:(id,sid)=>{
+    <AppShell id="jaeger-ai" brand={{ name: 'Jaeger', suffix: 'AI', mark: 'jaeger-mark.svg' }} sections={navigation} palette={{load:()=>gateway.listSessions(),select:(id,sid)=>{
         if(id==='layouts'){setPage('chat');setLayoutsOpen(true);}
         else if(sid||id==='new'){requestChat({sid});setPage('chat');}
         else go(id);

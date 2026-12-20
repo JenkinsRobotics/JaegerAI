@@ -38,11 +38,7 @@
 .nx-app .nx-status { min-height: 40px; padding: 6px 14px; }
 .nx-status-chips .nx-chip { height: 26px; padding: 0 11px; font-size: 12px; }
 .nx-chip-label { display: none; }
-.nx-chat .nx-chat-main { background: #0d0d23 !important; }
-[data-light="true"] .nx-chat .nx-chat-main,
-[data-theme="light"] .nx-chat .nx-chat-main { background: var(--jg-bg, #fcfcfc) !important; color: var(--jg-text, #1c1c1c); }
-[data-light="true"] .nx-chat .nx-chat-title-field,
-[data-theme="light"] .nx-chat .nx-chat-title-field { background: rgba(28, 28, 28, 0.06); color: var(--jg-text, #1c1c1c); }
+.nx-chat .nx-chat-main { background: #0d0d23 !important; color: rgba(242, 242, 242, 0.92) !important; }
 
 /* Conversation header, like Hermes: the title sits in a field at the left, controls at the right. */
 .nx-chat .nx-chat-title-field { flex: none; max-width: 50%; padding: 7px 14px; border-radius: 10px; background: rgba(242, 242, 242, 0.06); font-size: 15px; font-weight: 500; color: rgba(242, 242, 242, 0.92); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
