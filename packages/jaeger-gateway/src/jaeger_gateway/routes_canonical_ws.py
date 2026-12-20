@@ -67,7 +67,8 @@ from .routes_helpers import (
 )
 from .store import MAIN_CHAT_SESSION_ID, GatewayStore, RequestConflictError
 from .stream import SessionEventHub
-from .phone_protocol import PhoneSubscriptions, active_sessions, model_options, phone_params, phone_probe, phone_result
+from .phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
+                             phone_params, phone_probe, phone_result)
 from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 
 logger = logging.getLogger(__name__)
@@ -730,6 +731,18 @@ def register_canonical_ws_routes(
         return page["total"]
 
     async def phone_rpc(listener, device_id, method, params, caller, subscriptions, pending):
+        if method in ("client.capabilities", "client.hello"):
+            subscriptions.hermes_wire = method == "client.capabilities"
+        if method == "session.close":
+            # The phone releases only its own subscription. A Mac can still be following the turn.
+            return await subscriptions.detach(params.get("session_id"))
+        if method in CHAT_READS:
+            model = phone_model()
+            if params.get("session_id") is not None or method not in {"commands.catalog", "config.get"}:
+                snapshot = authority.dispatch("session.resume", dict(session_id=params.get("session_id"),
+                                              include_messages=False, subscribe=False), lambda *_: None, caller=caller)
+                model = snapshot["handle"].get("model") or model
+            return chat_read(method, params, model)
         result = phone_probe(method)
         if result is not None:
             return result
@@ -751,7 +764,7 @@ def register_canonical_ws_routes(
             handle["message_count"] = phone_message_count(caller, handle["session_id"])
             result["messages_omitted"] = True
         model = phone_model() if method in ("session.create", "session.resume") else ""
-        return phone_result(method, result, model=model)
+        return phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire)
 
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
         phone = request.get(PHONE)
@@ -811,13 +824,17 @@ def register_canonical_ws_routes(
                         except web.HTTPUnauthorized:
                             await ws.close(code=1008)
                             break
-                        params = phone_params(method, params)
+                        params = phone_params(method, params, device_id=device_id)
                         result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs)
                     else:
                         result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
                     await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
                     for sub_sid, sub_cursor in pending_subs:
                         subscriptions.subscribe(sub_sid, sub_cursor)
+                except ConnectionResetError:
+                    # A phone can leave Direct mode while a reply is in flight.
+                    # Sending a second RPC error on the closing socket also fails.
+                    break
                 except json.JSONDecodeError as exc:
                     await subscriptions.send(
                         {
