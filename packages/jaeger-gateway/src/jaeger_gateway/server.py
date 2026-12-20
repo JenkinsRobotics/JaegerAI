@@ -23,6 +23,8 @@ from .routes_awake import register_awake_routes
 from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
+from .routes_footer_compat import register_footer_compat_routes
+from .routes_paperclip_adapters import register_paperclip_adapter_routes
 from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_chat_audio import register_chat_audio_routes
 from .routes_channels_remote import register_channels_remote_routes
@@ -523,6 +525,12 @@ def create_gateway_app(
         reminder_store=reminder_store, work_reminders_reader=work_reminders_reader, agent_bus_handler=agent_bus_handler,
         extensions=extensions,
     )
+    register_footer_compat_routes(
+        app,
+        autonomy_subagents_handler=autonomy_subagents_handler,
+        state_dir=store.db_path.parent if getattr(store, "db_path", None) is not None else None,
+    )
+    register_paperclip_adapter_routes(app)
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,
         droid_actor=droid_actor, droid_looker=droid_looker, droid_object_identifier=droid_object_identifier,
