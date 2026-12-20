@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		AA0000010000000000000001 /* JaegerMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000010000000000000001 /* JaegerMobileApp.swift */; };
 		AA0000020000000000000001 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000020000000000000001 /* ContentView.swift */; };
+		AA0000030000000000000001 /* MobileBridgeClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB0000050000000000000001 /* MobileBridgeClient.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -16,6 +17,7 @@
 		BB0000020000000000000001 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		BB0000030000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		BB0000040000000000000001 /* JaegerMobile.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JaegerMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000050000000000000001 /* MobileBridgeClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBridgeClient.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,6 +44,7 @@
 			children = (
 				BB0000010000000000000001 /* JaegerMobileApp.swift */,
 				BB0000020000000000000001 /* ContentView.swift */,
+				BB0000050000000000000001 /* MobileBridgeClient.swift */,
 				BB0000030000000000000001 /* Info.plist */,
 			);
 			path = JaegerMobile;
@@ -109,6 +112,7 @@
 			files = (
 				AA0000010000000000000001 /* JaegerMobileApp.swift in Sources */,
 				AA0000020000000000000001 /* ContentView.swift in Sources */,
+				AA0000030000000000000001 /* MobileBridgeClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
