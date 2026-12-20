@@ -85,7 +85,7 @@ jobs:
   backend:
     name: Backend (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

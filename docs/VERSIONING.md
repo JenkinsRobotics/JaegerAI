@@ -1,12 +1,12 @@
 # JaegerAI versioning
 
-Matthew renamed JaegerAI versioning to the 0.0.x format on 2026-12-16. The current local version is **0.0.8**. Later the same day he corrected the scheme to **0.MINOR.PATCH**, so both the middle and last numbers are used. Everything before 1.0.0 is beta.
+The current release candidate is **0.0.9**. The previous local beta is 0.0.8. All versions below 1.0.0 are beta.
 
 ## Scheme: 0.MINOR.PATCH
 
 - **MINOR** goes up for each planned beta release (a phase of the roadmap).
 - **PATCH** goes up for fixes and small changes between planned releases, for example 0.1.1, 0.1.2.
-- **1.0.0** is the out-of-beta release: JaegerAI is the single stack, replacing Grok Bot and Hermes Agent, with no runtime dependency on Hermes.
+- **1.0.0** marks exit from beta. JaegerAI owns its Gateway and can work alongside separately installed agents.
 - Tags are vMAJOR.MINOR.PATCH, for example v0.0.8, v0.1.0.
 
 ## Release map
@@ -14,7 +14,7 @@ Matthew renamed JaegerAI versioning to the 0.0.x format on 2026-12-16. The curre
 | Version | Contents |
 |---|---|
 | 0.0.8 | Current beta (local). Mac workbench and Gateway. |
-| 0.0.9 | Matthew's Hermes 0.0.9 plan (~/GitHub/jaeger-0.0.9: the modular line built from a Hermes Agent v1.0.3 snapshot, tracker in blueprint/TRACKER.md) **plus** Phase 0 cleanup from the parity plan: C1 modes to Chat / Agent / Plan, C2 retire group rooms, C3 free/local web search and paid-key audit, C4 sever Hermes runtime references, C5 single menu bar icon. |
+| 0.0.9 | Reconcile the Mac workbench and Gateway with the updated chat client. Qualify guided installation, one subscription and private Hermes iPhone access before release. |
 | 0.1.0 | Phase 1: core runtime, modes, subagents, memory and tasks, plus Slice 1 (modular core, online and signal-dark). |
 | 0.2.0 | Phase 2: trust and control (vault, approvals, drafts, routines), plus Slice 4 (assistant and automator). |
 | 0.3.0 | Phase 3: surfaces and presence, plus Slice 5 (interface layer) and Slice 3 (field intel). |

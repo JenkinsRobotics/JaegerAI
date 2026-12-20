@@ -1,20 +1,10 @@
 # JaegerAI for Mac · Main branch readiness
 
-## 2026-12-19 Reassessment — JaegerAI `0.0.9` Beta Candidate (`release/0.0.9`)
+## 19 December 2026 · 0.0.9 release candidate
 
-**Recommendation for 19 December 2026 — Hold Public Merge/Publication Pending External Acceptance Trials.**
-The `release/0.0.9` candidate (`1b8b1afd7`, reconciling `origin/master` `edf7b17ad` and `dev` `740eee768`) closes all engineering, static, automated test, packaging, and documentation gates, while keeping public release held on the remaining external hardware/account/soak trials documented in [Release Decision Report](../release-0.0.9/RELEASE_DECISION_REPORT.md) and [Release Evidence Ledger](../release-0.0.9/EVIDENCE_LEDGER.md).
+**Hold the master merge, tag, public download and site.** The merged history at `6d01d1ef0` includes both source branches. The original candidate at `976794f41` lacked an installable customer payload, proof of a connected plan and an independent phone path. Changes on the release branch address parts of each. A checked-off phase or a simulated client does not qualify the product.
 
-- **Newly Closed on `release/0.0.9` (`Passed` / Automated Verified):**
-  - **A01, A02, N01 (Passed):** `scripts/check_health.py` passes with `0 regressions` across 581 tracked files; `ruff check`, `gen_gateway_contracts.py --check`, `prompt_surface.py check`, package layering, and personal-data hygiene all pass.
-  - **N02 (Passed — Automated Local):** Full 31-package + `tests` + `dev/tests` + `dev/benchmark` pytest suite passed **2,750 passed, 0 failed, 1 skipped**; `verify.sh voice` passed **8/8**; `verify.sh devtools` passed **22/22** canonical WS tests. (Python 3.11 matrix will also run on GitHub PR CI.)
-  - **N03 (Passed — Automated Local):** Nexus `npm test` (**238 passed, 0 failed**, `check-boundary.mjs` passed), `npm run build` (`tsc --noEmit && vite build`), and all 4 native macOS Swift tests (`WorkMenuTest`, `ProjectPickerTest`, `SceneViewsTest`, `SandsBudgetTest`) passed; CI triggers updated for `0.0.9-dev` and `release/**`.
-  - **N05 (Passed — Portable Core):** `scripts/build-macos-release.py` built `JaegerAI-0.0.9-macOS-AppleSilicon.zip` (codesigned `JaegerAI.app` v0.0.9 + POSIX `+x` `Install Jaeger AI.command`) and `jaeger-core-0.0.9.zip`, and `dev/tests/check_portable_core.py` verified clean install, Gateway tool turn, and restart replay across 545 installed files.
-  - **B01, B02, D01, D03, D07, P05 (Substantially Advanced → Partial/Automated):** Feature reconciliation completed (`FEATURE_RECONCILIATION.md`); real `/v1/onboarding/readiness`, `/v1/intelligence/connections`, `/v1/intelligence/usage` (atomic 8-thread budget + 36-exhaustion failover + zero metered auto-conversion), `/v1/perception/policy` (`max_heavy_resident_models: 1`), and customer-first `README.md`, `RELEASE-NOTES.md`, `KNOWN-LIMITATIONS.md`, and `INSTALL_AND_ROLLBACK.md` landed and unit-verified.
-- **Still Open / Blocking Public Release (116 of 123 checks remain open pending external/live trials):**
-  - Clean Apple Silicon Mac fresh-install & notarization trial (`B03`, `B04`, `B06`, `B08`), live clean-account cloud subscription OAuth qualification (`D01–D03`, `I05`), physical iPhone Wi-Fi + cellular Hermes app trial (Phase 6 Blocker), 27-task live model battery (`A05`, `P02`, `P03`), 60-minute local perception soak, 1-workday stability soak (`N06`, `O01–O06`), and release-owner sign-off (`P06`).
-
----
+Use the [current release decision](../release-0.0.9/RELEASE_DECISION_REPORT.md) and [acceptance steps](../../RELEASE-PLAN-0.0.9.md). The remaining sections preserve earlier assessment records.
 
 **Historical Recommendation for 12 December 2026 — Hold.** The first product is a GitHub checkout that a new Mac user can install, use all day for real projects and trust while work runs in the background. GitHub currently calls the default branch `master`. This list uses “main” for that destination.
 

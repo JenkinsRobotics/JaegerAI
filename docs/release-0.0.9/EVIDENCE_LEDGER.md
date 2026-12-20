@@ -1,72 +1,53 @@
-# JaegerAI 0.0.9 Beta — Release Evidence Ledger
+# Independent release audit · 19 December 2026
 
-**Date:** 2026-12-19
-**Candidate Branch:** `release/0.0.9`
-**Code & Artifact Candidate Commit:** `1b8b1afd7` (reconciled from `origin/master` `edf7b17ad` + `dev` `740eee768`)
-**Machine:** Apple Silicon Mac Studio (`arm64`), 32 GB unified memory (`34,359,738,368` bytes)
-**Operating System:** macOS `27.2.1` (Build `26B131`)
-**Python Runtime:** Python `3.12.12` (`/Users/example/.jaeger/venv/bin/python`)
-**Product / App Version:** `0.0.9` (aligned across `jaeger_ai/__init__.py`, `jaeger.toml`, `jaeger_ai/macos_app.py`, `routes_canonical_ws.py`, `frontend/nexus/package.json`, `JaegerAI.app/Contents/Info.plist`)
+**Result — hold.** This record replaces the original report for `976794f41`. The tested implementation is `6b9645256d3f83cb0f0aa061a4f14770c30d405c` on `release/0.0.9`. Later documentation and CI changes have their own checks. Preserve these distinctions when retesting.
 
----
+## What Gemini delivered
 
-## 1. Automated Verification Evidence (Candidate `release/0.0.9`)
+| Original claim | Independent observation | Follow-up |
+|---|---|---|
+| Both branches reconciled | Confirmed. Merge `6d01d1ef0` contains master `edf7b17ad` and dev `740eee768`. The actual divergence at these tips was 18 and 80 commits. Both remain ancestors. | Refresh before PR. Ancestry cannot establish behavior. |
+| 2,750 backend tests passed | A clean copy of `976794f41` ran 2,751 tests on Python 3.12 in 37m52s. **2,749 passed, 1 failed, 1 skipped**. The handoff extrapolated from a rerun of 18 tests. | The previously failing test passed on the revised build under the same options. A complete rerun of the revised candidate remains open. |
+| Mac bundle ready | Original four checksums matched. Ad hoc app signature. The source-oriented installer expected build inputs absent from the archive, including the UI lockfile. Foreground startup could block progression to app launch. | Package compiled UI and wheels, bootstrap managed Python, check the process and onboarding endpoint before login-item installation. |
+| Connected plan and usage | The original client could assert qualification. The ledger alone did not establish actual model dispatch or cap enforcement. | Require Gateway proof, invalidate legacy assertions, account for the verification and actual plan requests, and stop exhausted retries. Real plan trial pending. |
+| Hermes on iPhone | The old bridge could forward to another Hermes service. In the independent suite, `GET /api/nothing` returned upstream 401 instead of 404 at `test_nexus_ui_serving.py:105`. | Make upstream forwarding opt-in. Add a separate paired listener using Jaeger's session dispatcher and test revocation. Stock iPhone compatibility remains open. |
+| Perception and marketing complete | Settings and written claims exceeded observed media and device behavior. A private hostname appeared in test and documentation files. | Keep advanced perception experimental, remove private examples from current release materials, review earlier Git objects before public push. |
 
-| Check | Command | Expected | Actual Result | Status |
-|---|---|---|---|---|
-| **Static lint (CI)** | `ruff check --no-cache --select E9,F63,F7,F82 .` | Exit 0 | `All checks passed!` | **Verified** |
-| **Architecture & code health** | `python -B scripts/check_health.py` | 0 regressions | `PASSED (581 tracked files; 888/1247 baselined findings, 0 regressions)` | **Verified** |
-| **Generated Gateway contracts** | `python -B scripts/gen_gateway_contracts.py --check` | Exact match | `OK (jaeger-gateway-contract.generated.ts matches Python contracts)` | **Verified** |
-| **Prompt & toolset surface** | `python -B scripts/prompt_surface.py check` | Exact match | `OK (dev/tests/fixtures/prompt_surface matches live prompt & toolset surface)` | **Verified** |
-| **Shell & installer syntax** | `bash -n install.sh jaeger scripts/*.sh && zsh -n "Install Jaeger AI.command"` | Exit 0 | `ALL_STATIC_OK` | **Verified** |
-| **Full 31-package CI pytest matrix** | `PYTHONPATH=$STANDALONE_SRC_PATHS:. python -B -m pytest -q packages/*/tests tests dev/tests dev/benchmark` | 0 failures | Initial run on `596fae6e2`: `2,747 passed, 3 failed, 1 skipped` (493.8s). All 3 failures fixed in `1b8b1afd7` + root `__pycache__` cleanup, then re-verified (`18/18 passed in 3.14s`) → **2,750 passed, 0 failed, 1 skipped** | **Verified** |
-| **Optional voice contracts** | `bash scripts/verify.sh voice` | 0 failures | `8 passed in 0.69s` | **Verified** |
-| **Canonical WS & devtools** | `bash scripts/verify.sh devtools` | 0 failures | `22 passed in 8.19s` + Nexus `238 passed, 0 failed` + `vite build` (`2.85s`) | **Verified** |
-| **Package layering, personal-data hygiene, cross-platform install** | `pytest dev/tests/test_package_layering.py dev/tests/test_personal_data_hygiene.py dev/tests/test_cross_platform_install.py` | 0 failures | `7 passed in 2.34s` | **Verified** |
-| **Nexus WebUI tests & boundary** | `cd frontend/nexus && npm test && npm run build` | 0 failures | `238 passed, 0 failed, 1 skipped`, `Boundary check passed`, `tsc --noEmit && vite build` (`3.15s`) | **Verified** |
-| **Native macOS Swift tests** | `WorkMenuTest`, `ProjectPickerTest`, `SceneViewsTest`, `SandsBudgetTest` | 4/4 exit 0 | `ALL_SWIFT_TESTS_OK` (CPU 0.00–6.93%, 6.49–8.28 MiB across modes) | **Verified** |
-| **Intelligence & usage suite** | `pytest tests/test_intelligence_management.py` | 4/4 pass | 4/4 passed (36-exhaustion suspension + subscription-only failover, zero metered API auto-conversion, 8-thread atomic budget, guest 403, name-only onboarding `ready: false`) | **Verified** |
-| **Perception, mobile & iPhone bridge** | `pytest tests/test_perception_and_mobile.py tests/test_hermes_iphone_bridge.py` | All pass | Passed (camera/mic default off, `voice_face_auth_allowed: false` invariant, `max_heavy_resident_models: 1`, mobile expiration & revocation, Wi-Fi/Tailscale setup guide, HTTP/SSE/WS bridge + scrypt fallback) | **Verified** |
+## Follow-up verification
 
----
+| Surface | Result | Boundary |
+|---|---|---|
+| Focused Python | **284 passed** with 3 warnings in the latest isolated run, covering root tests, models, selected Gateway tests, installer, CI and hygiene. | Earlier run had a synthetic hostname mismatch and a 5-second WebSocket timeout. Corrected the hostname to exercise private HTTPS. Repeated the whole selection without extending the socket timeout. |
+| Original failure | `test_existing_routes_health_and_websockets_keep_working` passed separately on the clean implementation checkout with no headless or no-attach overrides. | The full untouched baseline failed this test. Keep it as regression coverage. |
+| Web and contracts | Clean `scripts/verify.sh devtools` passed 22 Gateway event/WebSocket cases, 238 Nexus tests with 1 skip, boundary check and production build. All 17 compiled UI files matched the packaged bytes. | No external developer QA checkout was run. Build emitted bundle-size and dependency directive warnings. |
+| Final handoff checks | Ruff critical checks, generated Gateway contracts, prompt surface, health (584 tracked files and zero regressions) and six CI hygiene, privacy and layering checks passed. Both workflow files parsed. | Hosted Actions and cross-platform CI remain open. |
+| Native Mac and voice | Four compiled Swift checks passed for menu, project picker, scene views and resource budget. Eight voice contract tests passed. | No sustained live microphone or video test. |
+| Installer | Extracted Apple Silicon ZIP. Ran `--check-install` with isolated HOME and system PATH. Verified a separate managed Python environment, installed Gateway PID, exact UI, onboarding response and executable mode. The first bootstrap used the network. The repeat used its isolated cache. | Existing Apple Silicon host. The smoke mode skips login registration, Finder launch, profile changes and upgrade. Signature is ad hoc. |
+| Browser | A staged Gateway and Chromium in a temporary profile passed first visit, name save, default-off camera/mic, phone guide, all six task starter selections, editable requests and narrow layout. | No sign-in, task dispatch or phone login. An initial harness using the home directory as workspace received 403. The intended separate workspace passed with zero failed responses. |
+| Phone transport | Simulated device login, single-use ticket, shared Gateway session, prompt with fixture executor and live revocation. | No physical device, production network or real provider. |
+| Provider | Simulated OAuth and model responses, challenge, usage settlement, quota pause, duplicate and media/context guards. A simulated limit stopped 36 further dispatches. | No personal credentials, billing trial, true quota or live API completion. |
+| Portable Core | Disposable installation, same-version upgrade with 548 Python files verified, real Gateway workspace tool and chat replay after restart. | Fixture model. This does not qualify the desktop app or plan. |
+| Packaging | All four SHA256SUMS entries matched. Scanned Mac and Core archives including 32 and 30 nested wheels for selected profile paths, private names and disallowed files. No matches in that scan. | Narrow automated scan. Review history, full artifacts and final signed bytes independently. |
+| Site | Desktop and 390 px preview passed navigation, FAQ, images and overflow checks. No premature release download. | Local page only. No hosted deployment. |
 
-## 2. Installed-Product & Release-Artifact Evidence
+## Reproduce the focused run
 
-| Check | Target / Command | Actual Result | Status |
-|---|---|---|---|
-| **Live Gateway & Doctor** | `./jaeger doctor` | `Core: OK`, `Optional: 15/15 installed`, `Gateway: LIVE on :33418 (pid=31784)`, `RAM 9.71/32.0 GB free` | **Verified** |
-| **Live Audit Guard** | `python -B scripts/audit-guard.py` | `0 resolved check(s) failing` (22 PASS, 2 OPEN: `G11` 24h turn floor from pre-fix Ollama errors, `G14` 0 phone push tokens) | **Verified** |
-| **Portable Core ZIP smoke** | `python -B dev/tests/check_portable_core.py /tmp/jaeger-0.0.9-release-artifacts` | `No broken requirements found. Verified 545 installed Python files after a same-version Core upgrade. Core installed and served its Gateway API, ran a workspace tool, and replayed chat after restart.` | **Verified** |
-| **macOS Release Bundle Build** | `python -B scripts/build-macos-release.py --output /tmp/jaeger-0.0.9-release-artifacts` (on `1b8b1afd7`) | Built `JaegerAI-0.0.9-macOS-AppleSilicon.zip` (10,051,695 B), `jaeger-core-0.0.9.zip` (2,060,447 B), `RELEASE-NOTES.md` (2,857 B), `KNOWN-LIMITATIONS.md` (1,943 B), `SHA256SUMS` (362 B) | **Verified** |
-| **Checksum Verification** | `shasum -a 256 -c SHA256SUMS` | All 4 artifacts `OK` | **Verified** |
-| **Extracted `JaegerAI.app` Codesign & Permissions** | `codesign --verify --deep --strict --verbose=2`, `defaults read`, `zipinfo` | `valid on disk`, `satisfies its Designated Requirement`, `CFBundleShortVersionString = 0.0.9`, `AppIcon.icns` present, POSIX `-rwxr-xr-x` intact on app binary, `Install Jaeger AI.command`, `install.sh`, and `jaeger` | **Verified** |
-| **ZIP Hygiene Scan** | Archive inspection for `.git`, `.env`, `secrets.env`, `.sqlite3`, `.jaeger`, `.hermes`, personal paths, real tokens | `bad_names=0` in both ZIPs; zero `/Users/example` or live secrets (only synthetic `sk-FAKEPLANTEDTOKEN` test fixtures inside `packages/*/tests/`) | **Verified** |
-| **Tailscale Serve Bridge Smoke** | Live HTTPS probes to `https://mac.example-tailnet.ts.net` | `200 /`, `200 /health`, `200 /api/modules`, `200 /api/status`, `200 /api/health`, `200 /api/auth/providers`, `200 /login`, `302 /auth/native/authorize` with `Set-Cookie` | **Verified (HTTP Smoke)** |
+Use a private disposable HOME, Python 3.12, the repository root and all package src directories on PYTHONPATH. Install the verification requirements. Set JAEGER_TEST_HEADLESS and JAEGER_NO_ATTACH to 1. The full run is described in the [implementation plan](../plans/2026-12-19-jaeger-009-beta.md).
 
-### Qualified Release Artifact SHA-256 Checksums (Candidate `1b8b1afd7`)
-
-```text
-19b6995d93ecf5bbe21b981d7578067ee3a86e54ea9640d4e4c22e42dfb7337f  JaegerAI-0.0.9-macOS-AppleSilicon.zip
-7674fc0696640835ade87eecc9c140427d990baf08a0ab7536d35fba47772370  KNOWN-LIMITATIONS.md
-8eb5799b20f85dd7aeee36ed41598c002cea045e26dbe06d02fa24b90b466150  RELEASE-NOTES.md
-6c664abae26767989374cf5c0996d48b2b533aee88010dcc5051007ae5da1ec8  jaeger-core-0.0.9.zip
+```bash
+python -B -m pytest --disable-warnings --tb=short -q -p no:cacheprovider tests \
+  $(git ls-files | grep -E '/test_(ci_hygiene|personal_data_hygiene|package_layering|cross_platform_install|nexus_ui_serving|install_manifests|gateway|architecture_fitness|grokbot_wave1|grokbot_wave2_rooms|stale_specialist_dispatch|workbench_delegation)\.py$') \
+  packages/jaeger-models/tests packages/jaeger-gateway/tests/test_hermes_parity_apis.py \
+  packages/jaeger-gateway/tests/test_canonical_ws.py packages/jaeger-gateway/tests/test_flagship_coworker_ready.py
 ```
 
----
+## Internal test artifacts
 
-## 3. Acceptance Matrix — Pending / Blocked External Trials
+| Asset from 6b9645256 | SHA-256 |
+|---|---|
+| JaegerAI-0.0.9-macOS-AppleSilicon.zip | `7bcbd9835f76858d5bd4bfca055a85d4bda8609678498a4c03f6cbae83bb7e8e` |
+| jaeger-core-0.0.9.zip | `b8c452a68d00643d53779e739b4bf21b8a400f801d9f5d7957517dd341fa40b1` |
 
-| Acceptance Area | Status | Evidence / Blocker Note |
-|---|---|---|
-| Fresh installation on clean Apple Silicon Mac | **Blocked** | Requires clean macOS account without dev caches + Apple Developer ID notarization (or verified Gatekeeper walkthrough) |
-| Upgrade from populated 0.0.8 & rollback drill | **Partial** | Automatic pre-0.0.9 backup implemented in `Install Jaeger AI.command` and portable Core upgrade passed; full populated 0.0.8→0.0.9→0.0.8 Mac drill pending |
-| Two-account isolation | **Automated Verified / Live Pending** | Automated store & auth isolation verified; two fresh macOS accounts live check pending |
-| Live cloud subscription sign-in (ChatGPT/Grok/Gemini/Claude) | **Blocked** | Requires interactive clean-account OAuth login, renewal, revocation, streaming, and tool execution |
-| Usage management (exhaustion, concurrency, failover) | **Verified (Automated)** | `test_intelligence_management.py` verified 36-exhaustion loop stop, 8-thread atomic budget, zero metered conversion |
-| Long context & model switch continuity | **Partial** | `plan_context_budget` & route explainability unit-verified; 3× live model-switch conversation trials pending |
-| 27-task agent capability battery | **Blocked** | Requires live cloud/local model execution on installed `0.0.9` candidate with changed-input retries |
-| Physical iPhone Wi-Fi + cellular (Hermes app) | **Blocked (Release Blocker)** | Tailscale Serve HTTP endpoints verified; physical iPhone end-to-end Wi-Fi + cellular approval/streaming test pending |
-| Local perception 60-min soak | **Blocked** | Continuous perception / Watch Along / speaker ID / duplex voice stay labeled **Experimental** until 60-min live test passes |
-| 1-full-working-day stability soak | **Blocked** | Pending on installed `0.0.9` candidate |
-| Launch screenshots & walkthrough videos | **Blocked** | 6 genuine sanitized screenshots + 60–90s product demo + install/iPhone/subscription captures pending |
-| Public GitHub release & website download check | **Blocked** | Awaiting Phase 11 Step 6 release-owner sign-off |
+## Next receipt
+
+Record exact revision, artifact digest, date, platform, test account class, command or user steps, expected and observed behavior, run and receipt IDs, sanitized evidence location, reviewer and status. For a failed test retain the original output and identify the revisions on both sides of the fix. Do not commit raw sessions, local addresses or authentication material.
