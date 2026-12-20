@@ -1,15 +1,21 @@
 /* Status bar (Nexus), laid out as Hermes's bar: mono 12 px chips with an icon, right-aligned, ending in the
    collapse control. Measured on Hermes: bar 20 px tall, chips padded 0 6 px with 6 px corners and a faint fill,
    9 px between chips, 13 px toggle glyph. Prefixed nx-sb so the layout/round rules on .nx-chip leave it alone. */
-.nx-status-bar { display: flex; align-items: center; justify-content: flex-end; gap: 9px; width: 100%; min-width: 0; }
-.nx-sb-chips { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 9px; min-width: 0; overflow-x:auto; scrollbar-width:none; justify-content:flex-start; }
+.nx-status-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; min-width: 0; }
+.nx-sb-chips { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; overflow-x:auto; scrollbar-width:none; }
 .nx-sb-chip {
-  display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 20px; padding: 0 6px;
-  border-radius: 6px; background: #111126;
-  color: #f2f2f2;
+  display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 22px; padding: 0 8px;
+  border-radius: 6px; background: #14142b; border: 1px solid rgba(242, 242, 242, 0.08);
+  color: rgba(242, 242, 242, 0.88);
   font: 12px/1 var(--aether-font-mono, "JetBrains Mono", ui-monospace, Menlo, monospace); font-weight: 400;
   letter-spacing: 0; white-space: nowrap;
 }
+.nx-sb-chip[data-chip="approvals"][data-tone="warn"] {
+  background: rgba(234, 179, 8, 0.14);
+  border-color: rgba(234, 179, 8, 0.24);
+  color: #eab308;
+}
+.nx-sb-chip[data-chip="approvals"][data-tone="warn"] svg { opacity: 0.95; color: #eab308; }
 .nx-sb-icon { flex: none; color: var(--aether-color-text-dim, rgba(242, 242, 242, 0.6)); }
 .nx-sb-count {
   min-width: 14px; height: 14px; margin-left: 1px; padding: 0 4px; box-sizing: border-box; border-radius: 7px;
@@ -19,9 +25,9 @@
 
 /* The collapse control: a chip-sized square at the bar's end; collapsed, it stands on its own with a border. */
 .nx-sb-toggle {
-  display: grid; place-items: center; flex: none; box-sizing: border-box; width: 20px; height: 20px; padding: 0;
-  border: 1px solid transparent; border-radius: 6px; background: #111126;
-  color: #f2f2f2; cursor: pointer;
+  display: grid; place-items: center; flex: none; box-sizing: border-box; width: 22px; height: 22px; padding: 0;
+  border: 1px solid rgba(242, 242, 242, 0.1); border-radius: 6px; background: #14142b;
+  color: rgba(242, 242, 242, 0.86); cursor: pointer;
 }
 .nx-sb-toggle:hover, .nx-sb-toggle:focus-visible { background: var(--aether-color-bg-control-hover, rgba(242, 242, 242, 0.1)); }
 .nx-sb-toggle:focus-visible { outline: 2px solid var(--aether-color-border-focus, rgba(60, 60, 255, 0.6)); outline-offset: -2px; }
@@ -51,8 +57,9 @@
 @container (max-width:490px){.nx-sb-chips [data-chip=client]{display:none}}
 @container (max-width:370px){.nx-sb-chips [data-chip=backend]{display:none}}
 @media(max-width:680px){#root .nx-app>.nx-status:has(.nx-status-bar){grid-column:1/-1;padding-inline:5px}}
-button.nx-sb-chip {border:none;cursor:pointer}
-.nx-sb-chip:is(:hover,[aria-expanded=true]) {background:#28283d}
+button.nx-sb-chip {cursor:pointer}
+.nx-sb-chip:is(:hover,[aria-expanded=true]) {background:#23233d;border-color:rgba(242,242,242,.18)}
+.nx-sb-chip[data-chip="approvals"][data-tone="warn"]:is(:hover,[aria-expanded=true]) {background:rgba(234,179,8,.22);border-color:rgba(234,179,8,.4)}
 .nx-sb-chip:focus-visible {outline:2px solid #99caff;outline-offset:-2px}
 .nx-foot-menu {
  position:fixed;z-index:220;box-sizing:border-box;width:min(288px,100vw - 12px);max-height:calc(100dvh - 12px);

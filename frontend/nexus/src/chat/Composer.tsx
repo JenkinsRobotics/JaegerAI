@@ -373,35 +373,7 @@ export function Composer({ state, simple, api, onDefault, onRefresh, disabled, f
         </div>
       )}
 
-      {/* Slim secondary strip for Model + Effort (keeps main pill clean & >=68% typing width on phones) */}
-      <div className="nx-chat-composer-meta" data-slot="composer-meta">
-        <div className="nx-chat-model">
-          <button
-            className="nx-chat-model-pill"
-            disabled={lock}
-            title={current}
-            aria-label="Switch model"
-            {...options('models')}
-            onClick={(e) => { if (menu !== 'models') void onOpenModels?.(); toggle('models', e.currentTarget); }}
-          >
-            <span className="nx-chat-model-pill-name">
-              {current}{state.models.find((m) => m.id === state.routing?.primary)?.options?.fast ? ' · Fast' : ''}
-            </span>
-            <ChevronDown size={12} aria-hidden="true" />
-          </button>
-        </div>
-        <button
-          className="nx-chat-composer-effort"
-          disabled={lock}
-          aria-label={'Effort: ' + effortLabel(shownEffort)}
-          title={effortTitle(effortSave)}
-          {...options('effort')}
-        >
-          {effortLabel(shownEffort)}<ChevronDown size={12} aria-hidden="true" />
-        </button>
-      </div>
-
-      {/* Single floating composer pill: +, expanding 16px+ textarea, single primary action */}
+      {/* Hermes-style unified composer bar: + | Ask Jaeger anything | Model | Effort v | Mic v | Voice/Send circle */}
       <div className="nx-chat-composer-row" data-slot="composer-surface">
         <button
           className="nx-chat-icon-button nx-chat-composer-add"
@@ -410,7 +382,7 @@ export function Composer({ state, simple, api, onDefault, onRefresh, disabled, f
           disabled={lock}
           {...options('attach')}
         >
-          <Plus size={20} />
+          <Plus size={19} />
         </button>
         <textarea
           ref={textarea}
@@ -420,43 +392,79 @@ export function Composer({ state, simple, api, onDefault, onRefresh, disabled, f
           value={text}
           readOnly={sending}
           disabled={offline}
-          placeholder={offline ? 'Gateway offline' : streaming ? 'Queue a message…' : 'Message Jaeger…'}
+          placeholder={offline ? 'Gateway offline' : streaming ? 'Queue a message…' : 'Ask Jaeger anything'}
           onChange={(e) => { setText(e.target.value); recordCaret(e.target); }}
           onSelect={(e) => recordCaret(e.currentTarget)}
           onKeyUp={(e) => recordCaret(e.currentTarget)}
           onKeyDown={onKeyDown}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); void add(Array.from(e.clipboardData.files)); } }}
         />
-        {streaming ? (
+        <div className="nx-chat-composer-controls">
+          <div className="nx-chat-model">
+            <button
+              className="nx-chat-model-pill"
+              disabled={lock}
+              title={current}
+              aria-label="Switch model"
+              {...options('models')}
+              onClick={(e) => { if (menu !== 'models') void onOpenModels?.(); toggle('models', e.currentTarget); }}
+            >
+              <span className="nx-chat-model-pill-name">
+                {current}{state.models.find((m) => m.id === state.routing?.primary)?.options?.fast ? ' · Fast' : ''}
+              </span>
+            </button>
+          </div>
           <button
-            className="nx-chat-send nx-chat-stop"
-            aria-label="Stop the reply"
-            title="Stop"
-            onClick={() => { if (queue.length) pause(true); voice.stop(); onStop(); }}
-          >
-            <Square size={16} />
-          </button>
-        ) : prompt || offline ? (
-          <button
-            aria-label="Send"
-            title="Send (Enter)"
-            className="nx-chat-send"
+            className="nx-chat-composer-effort"
             disabled={lock}
-            onClick={() => void submit()}
+            aria-label={'Effort: ' + effortLabel(shownEffort)}
+            title={effortTitle(effortSave)}
+            {...options('effort')}
           >
-            <ArrowUp size={19} />
+            <span>{effortLabel(shownEffort)}</span>
+            <ChevronDown size={13} aria-hidden="true" />
           </button>
-        ) : (
           <button
-            className="nx-chat-send nx-chat-send-voice"
+            className="nx-chat-composer-voice"
             disabled={lock}
-            aria-label={voice.mode ? 'End voice' : 'Talk to Jaeger'}
-            title={voice.mode ? 'End voice' : 'Voice'}
-            onClick={() => (voice.mode ? voice.stop() : void voice.start('talk'))}
+            aria-label="Voice and dictation options"
+            title="Voice and dictation options"
+            {...options('voice')}
           >
-            {voice.mode === 'dictate' ? <Mic size={17} /> : <AudioLines size={17} />}
+            <Mic size={16} aria-hidden="true" />
+            <ChevronDown size={12} aria-hidden="true" />
           </button>
-        )}
+          {streaming ? (
+            <button
+              className="nx-chat-send nx-chat-stop"
+              aria-label="Stop the reply"
+              title="Stop"
+              onClick={() => { if (queue.length) pause(true); voice.stop(); onStop(); }}
+            >
+              <Square size={15} />
+            </button>
+          ) : prompt || offline ? (
+            <button
+              aria-label="Send"
+              title="Send (Enter)"
+              className="nx-chat-send"
+              disabled={lock}
+              onClick={() => void submit()}
+            >
+              <ArrowUp size={18} />
+            </button>
+          ) : (
+            <button
+              className="nx-chat-send nx-chat-send-voice"
+              disabled={lock}
+              aria-label={voice.mode ? 'End voice' : 'Talk to Jaeger'}
+              title={voice.mode ? 'End voice' : 'Voice'}
+              onClick={() => (voice.mode ? voice.stop() : void voice.start('talk'))}
+            >
+              {voice.mode === 'dictate' ? <Mic size={17} /> : <AudioLines size={17} />}
+            </button>
+          )}
+        </div>
       </div>
       {(notice || reading) && <div role="status" className="nx-chat-notice">{reading ? 'Reading files…' : notice}</div>}
     </div>

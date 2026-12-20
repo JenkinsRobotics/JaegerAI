@@ -116,14 +116,19 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const view = useContext(View);
   const leftOpen=!!view?.rail||drawer==='chats';
   const overlayRight=!simple&&!view?.wide&&!view?.sideOpen;
-  const rightOpen=drawer==='files'||drawer==='agent'||!!view?.sideOpen;
+  const rightOpen=drawer==='files'||drawer==='agent'||!!view?.sideOpen||!!view?.overviewOpen;
   function toggleLeft(){
     if(view?.wide){closeDrawer();view.toggleRail();}
     else setDrawer(old=>old==='chats'?null:'chats');
   }
   function toggleRight(){
-    if(simple||!view)setDrawer(old=>old==='agent'?null:'agent');
-    else if(overlayRight)setDrawer(old=>old==='files'?null:'files');
+    if(!view){setDrawer(old=>old==='agent'?null:'agent');return;}
+    if(simple){
+      if(view.wide || window.innerWidth >= 960){closeDrawer();view.toggleOverview();}
+      else setDrawer(old=>old==='agent'?null:'agent');
+      return;
+    }
+    if(overlayRight)setDrawer(old=>old==='files'?null:'files');
     else {closeDrawer();view.sidebar();}
   }
   const request=useRef(view?.chatToggle);
@@ -133,7 +138,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>{if(view?.wide&&(drawer==='chats'||drawer==='files'))closeDrawer();},[view?.wide]);
   const leftControl=<button className="nx-open-rail" aria-label={leftOpen?'Hide chat list':'Open chat list'} title={leftOpen?'Hide chat list':'Show chat list'} aria-expanded={leftOpen} onClick={toggleLeft}>
     <FooterIcon name={leftOpen?'arrow-bar-left':'arrow-bar-right'}/></button>;
-  const rightControl=<button className="nx-side-toggle" aria-label={simple?'Agent details':rightOpen?'Hide right sidebar':'Show right sidebar'} title={rightOpen?'Hide right sidebar':'Show right sidebar'} aria-pressed={rightOpen} onClick={toggleRight}><FooterIcon name="sidebar-right"/></button>;
+  const rightControl=<button className="nx-side-toggle" aria-label={rightOpen?'Hide Overview sidebar':'Show Overview sidebar'} title={rightOpen?'Hide Overview sidebar':'Show Overview sidebar'} aria-pressed={rightOpen} onClick={toggleRight}><FooterIcon name="sidebar-right"/></button>;
   useEffect(()=>onSessionChange?.(state.sessionId ?? null),[state.sessionId,onSessionChange]);
   const offline = state.connection !== 'open' || state.healthFailed;
   const empty = state.rows.length === 0 && !state.pending;
@@ -183,15 +188,21 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         </div>
       </Drawer>}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
-        {simple ? <div className="nx-chat-floating" data-slot="portal-simple-panel-toggle">
-          {leftControl}{rightControl}
-        </div> : <header className="nx-chat-bar" data-window-drag="">
-          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={()=>setDrawer('agent')}/>
+        <header className="nx-chat-bar" data-window-drag="">
+          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight}/>
           <div data-slot="portal-chat-bar-tools">
             {leftControl}{rightControl}
             <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
           </div>
-        </header>}
+        </header>
+        {!empty && (
+          <div className="nx-chat-agent-pill-wrap">
+            <button type="button" className="nx-chat-agent-pill" onClick={toggleRight} title="Toggle agent Overview">
+              <img src="jaeger-mark.svg" alt="" width={18} height={18} />
+              <span>{name}</span>
+            </button>
+          </div>
+        )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
         {empty && activeSubagents.length === 0 ? <Welcome onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
           <Transcript state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />

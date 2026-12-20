@@ -53,7 +53,7 @@ import { createSentenceStreamer, startVoiceConversation, type VoiceConversationH
 import { BesideChat, BrowserPane, type BrowserTarget } from './BrowserPane.tsx';
 import { AppShell, type ShellSection } from './app-shell/AppShell.tsx';
 import './chat-focus.css';
-import { Routines } from './chat/AgentPanel.tsx';
+import { AgentOverviewPane, Routines } from './chat/AgentPanel.tsx';
 import './layout/workspace.css';
 import './layout/mobile-unified.css';
 
@@ -730,9 +730,18 @@ function App() {
   const chat = (
     <LayoutZones reveal={reveal}
       chatToggle={chatToggle} layout={layout} gateway={gateway} sid={layoutSession} change={setLayout} settings={()=>go('settings')}
-      chat={<ChatModule chatRequest={chatRequest} tourRequest={tourRequest} onSessionChange={setLayoutSession} gateway={gateway} shortcuts="root" name="Jaeger" simple={layout.mode==='simple'}
+      chat={<ChatModule chatRequest={chatRequest} tourRequest={tourRequest} onSessionChange={setLayoutSession} gateway={gateway} shortcuts="root" name={face.name || 'Jaeger'} simple={layout.mode==='simple'}
         startBlank={new URLSearchParams(location.search).has('welcome')}
         onRoutines={() => setPage('routines')} onTogglePane={() => setBrowserOpen(open=>!open)} onOpenLayouts={() => setLayoutsOpen(true)} />}
+      overview={<AgentOverviewPane
+        gateway={gateway}
+        name={face.name || 'Jaeger'}
+        online={bar.connection === 'connected'}
+        status={a.chat.busy ? 'Working' : bar.connection === 'connected' ? 'Ready' : 'Offline'}
+        avatarSrc={face.kind === 'vrm' && face.card ? face.card : 'jaeger-mark.svg'}
+        onOpenRoutines={() => setPage('routines')}
+        onAddPane={() => setLayoutsOpen(true)}
+      />}
       routines={<Routines gateway={gateway} />}
       onLayouts={() => setLayoutsOpen(true)}
 
