@@ -512,6 +512,14 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     pruneBackups: (input) => rest.pruneBackups(input),
     getOnboardingStatus: () => rest.getOnboardingStatus(),
     completeOnboarding: (input) => rest.completeOnboarding(input),
+    listMemoryRecords: (query) => rest.listMemoryRecords(query),
+    getMemoryRecord: (recordId) => rest.getMemoryRecord(recordId),
+    explainMemoryRecord: (recordId) => rest.explainMemoryRecord(recordId),
+    updateMemoryRecord: (recordId, input) => rest.updateMemoryRecord(recordId, input),
+    forgetMemoryRecord: (recordId, opts) => rest.forgetMemoryRecord(recordId, opts),
+    recordMemoryCitations: (input) => rest.recordMemoryCitations(input),
+    getProjectMemoryScope: (projectId) => rest.getProjectMemoryScope(projectId),
+    setProjectMemoryScope: (projectId, mode) => rest.setProjectMemoryScope(projectId, mode),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

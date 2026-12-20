@@ -607,6 +607,22 @@ export interface Gateway {
   getOnboardingStatus?(): Promise<OnboardingStatus>;
   /** P2-3: mark Day-1 onboarding complete and optionally apply setup updates (POST /v1/onboarding/complete). */
   completeOnboarding?(input?: OnboardingCompleteInput): Promise<OnboardingStatus>;
+  /** P2-6: list/filter unified memory records across facts, learning, user, and wiki (GET /v1/memory/records). */
+  listMemoryRecords?(query?: MemoryRecordListQuery): Promise<MemoryRecordListResult>;
+  /** P2-6: inspect a single unified memory record (GET /v1/memory/records/{record_id}). */
+  getMemoryRecord?(recordId: string): Promise<MemoryRecord | null>;
+  /** P2-6: explain provenance and source excerpt for a memory record (GET /v1/memory/records/{record_id}/why). */
+  explainMemoryRecord?(recordId: string): Promise<MemoryExplanation>;
+  /** P2-6: update a memory record's text, scope, project_id, or reason (PATCH /v1/memory/records/{record_id}). */
+  updateMemoryRecord?(recordId: string, input: MemoryRecordUpdateInput): Promise<MemoryRecord>;
+  /** P2-6: forget a memory record (DELETE /v1/memory/records/{record_id}). */
+  forgetMemoryRecord?(recordId: string, opts?: MemoryForgetOptions): Promise<MemoryForgetResult>;
+  /** P2-6: record memory citations for a turn (POST /v1/memory/citations). */
+  recordMemoryCitations?(input: MemoryCitationInput): Promise<MemoryCitationResult>;
+  /** P2-6: read per-project memory scope mode (GET /v1/projects/{project_id}/memory-scope). */
+  getProjectMemoryScope?(projectId: string): Promise<ProjectMemoryScope>;
+  /** P2-6: set per-project memory scope mode (PUT /v1/projects/{project_id}/memory-scope). */
+  setProjectMemoryScope?(projectId: string, mode: ProjectMemoryScopeMode): Promise<ProjectMemoryScope>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -2863,4 +2879,94 @@ export interface OnboardingCompleteInput {
   first_goal_domain?: string;
   first_goal_priority?: number;
   autonomy_enabled?: boolean;
+}
+
+/** P2-6: unified memory record store kind. */
+export type MemoryRecordKind = 'fact' | 'learning' | 'user' | 'wiki';
+
+/** P2-6: memory record visibility scope. */
+export type MemoryRecordScope = 'global' | 'project';
+
+/** P2-6: per-project memory isolation mode. */
+export type ProjectMemoryScopeMode = 'default' | 'project_only' | 'off';
+
+/** P2-6: unified memory record returned by /v1/memory/records*. */
+export interface MemoryRecord {
+  id: string;
+  kind: MemoryRecordKind;
+  key: string;
+  text: string;
+  scope: MemoryRecordScope;
+  project_id: string | null;
+  source_session_id: string | null;
+  source_turn_id: string | null;
+  created_at: number;
+  updated_at: number;
+  reason: string | null;
+  category: string | null;
+  tags: string[];
+}
+
+export interface MemoryRecordListQuery {
+  scope?: MemoryRecordScope | '';
+  project_id?: string;
+  kind?: MemoryRecordKind | '';
+  q?: string;
+  limit?: number;
+  respect_project_mode?: boolean;
+}
+
+export interface MemoryRecordListResult {
+  records: MemoryRecord[];
+  count: number;
+}
+
+export interface MemoryExplanation {
+  record: MemoryRecord;
+  reason: string;
+  source_session_id: string | null;
+  source_turn_id: string | null;
+  source_excerpt: string | null;
+  origin_store: string;
+  recall_count: number;
+  parent_ids: string[];
+}
+
+export interface MemoryRecordUpdateInput {
+  text?: string;
+  scope?: MemoryRecordScope;
+  project_id?: string | null;
+  reason?: string;
+  session_id?: string;
+  turn_id?: string;
+}
+
+export interface MemoryForgetOptions {
+  cascade?: boolean;
+  session_id?: string;
+  turn_id?: string;
+}
+
+export interface MemoryForgetResult {
+  removed: string[];
+  count: number;
+  cascade: boolean;
+}
+
+export interface MemoryCitationInput {
+  records: string[];
+  turn_id?: string;
+  session_id?: string;
+}
+
+export interface MemoryCitationResult {
+  records: string[];
+  turn_id: string | null;
+  session_id: string | null;
+}
+
+export interface ProjectMemoryScope {
+  project_id: string;
+  mode: ProjectMemoryScopeMode;
+  updated_at: number | null;
 }
