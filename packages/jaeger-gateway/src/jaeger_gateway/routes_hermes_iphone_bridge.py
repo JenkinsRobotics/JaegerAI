@@ -578,6 +578,7 @@ def register_hermes_iphone_bridge_routes(
     from .phone_api_profiles_sessions import register_phone_profile_session_routes
     from .phone_api_skills import register_phone_skill_routes
     from .phone_api_state import PhoneBridgeState
+    from .phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY, PHONE_TOOLS_PROVIDER_KEY, PHONE_WORKSPACE_ROOT_KEY
     from .phone_login import select_config
 
     config = select_config(store, hermes_config_path)

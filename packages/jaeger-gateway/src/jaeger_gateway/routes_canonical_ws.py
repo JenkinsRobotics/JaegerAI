@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 import logging
 import time
 import uuid
@@ -73,6 +74,14 @@ from .phone_profiles import home_id, session_profile
 from .phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
                              phone_probe, phone_result)
 from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
+from .phone_api_state import PhoneBridgeState
+from .phone_ws_rpc_dispatch import (
+    EXTENDED_PHONE_WS_METHODS,
+    PHONE_BRIDGE_STATE_KEY,
+    PHONE_TOOLS_PROVIDER_KEY,
+    PHONE_WORKSPACE_ROOT_KEY,
+    dispatch_extended_phone_ws_rpc,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -846,6 +855,22 @@ def register_canonical_ws_routes(
         if method == "profiles.list":
             include = params.get("include_sessions", True) not in (False, "false", "0")
             return await listener.profile_listing(device_id, include_sessions=include)
+        if method in EXTENDED_PHONE_WS_METHODS:
+            _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
+            _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
+            _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
+            ext = dispatch_extended_phone_ws_rpc(
+                method,
+                params,
+                store=store,
+                authority=authority,
+                caller=caller,
+                state=_pstate,
+                workspace_root=_ws_root,
+                tools_provider=_tprov if callable(_tprov) else None,
+            )
+            if ext is not None:
+                return ext
         result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
         if method == "runtime.describe":
             allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS
@@ -949,7 +974,22 @@ def register_canonical_ws_routes(
                             raise ContractValidationError(4003, "Profile unavailable on this pairing")
                         result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
                     else:
-                        result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
+                        if method in EXTENDED_PHONE_WS_METHODS:
+                            _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
+                            _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
+                            _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
+                            result = dispatch_extended_phone_ws_rpc(
+                                method,
+                                params,
+                                store=store,
+                                authority=authority,
+                                caller=caller,
+                                state=_pstate,
+                                workspace_root=_ws_root,
+                                tools_provider=_tprov if callable(_tprov) else None,
+                            )
+                        else:
+                            result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
                     await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
                     for sub_sid, sub_cursor in pending_subs:
                         subscriptions.subscribe(sub_sid, sub_cursor)

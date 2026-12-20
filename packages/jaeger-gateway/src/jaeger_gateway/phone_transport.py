@@ -13,6 +13,7 @@ from aiohttp import web
 from .routes_hermes_iphone_bridge import _load_basic_auth_config, verify_scrypt_password
 from .contracts import ContractValidationError
 from .phone_protocol import CHAT_READS, transcript
+from .phone_ws_rpc_dispatch import EXTENDED_PHONE_WS_METHODS
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
@@ -25,7 +26,7 @@ PHONE_METHODS = CHAT_READS | frozenset({
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
     "request.respond", "approval.respond", "session.activate",
     "prompt.replace_queued", "clarify.lock", "clarify.respond",
-})
+}) | EXTENDED_PHONE_WS_METHODS
 
 
 class PhoneListener:
