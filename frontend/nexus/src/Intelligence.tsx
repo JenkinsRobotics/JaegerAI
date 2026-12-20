@@ -102,7 +102,9 @@ export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(pro
       <section>
         <details><summary>Pair an iPhone · Experimental</summary>
           <p>This grants chat and approval access for 30 days. The App Store client still needs device testing.</p>
-          <p>Use Tailscale on both devices. On this Mac, serve only the phone listener at 127.0.0.1:33419 over private HTTPS. Use that address in Hermes on Wi-Fi or cellular.</p>
+          <p>Use <a href="https://apps.apple.com/us/app/hermes-agent-by-nous-research/id6807440627" target="_blank" rel="noreferrer">Hermes Agent by Nous Research</a> with Tailscale on both devices. Choose a new self-hosted connection and select Direct. Keep the old connection saved.</p>
+          <p>On your Mac, check <code>tailscale serve status</code> first. If port 8445 is unused, run <code>tailscale serve --https=8445 http://127.0.0.1:33419</code> after creating the phone login. Leave that window open during the trial.</p>
+          <p>Enter the full private HTTPS address printed by Serve, including the port. A saved address without the port may open a different agent.</p>
           <button disabled={busy} onClick={()=>run(async()=>showPairing((await gateway.pairChatPhone!()).device))}>Create phone login</button>
           {pairing && <p>Use device ID <code>{pairing.device_id}</code> and password <code>{pairing.pair_token}</code>. This password is displayed once.</p>}
           {devices.filter(d=>!d.expired&&!d.revoked).map(d=><p key={d.device_id}>{d.name} · {d.device_id}

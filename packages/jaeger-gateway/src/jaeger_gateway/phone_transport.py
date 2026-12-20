@@ -12,7 +12,7 @@ from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
 PHONE = web.AppKey("phone_session", object)
 PHONE_METHODS = frozenset({
-    "client.hello", "runtime.describe", "session.create", "session.resume", "session.list",
+    "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
     "request.respond",
 })
@@ -26,11 +26,13 @@ class PhoneListener:
         self.runner = None
         self.lock = asyncio.Lock()
         self.sockets = set()
+        self.install_id = None
 
     async def start(self, port=33419):
         async with self.lock:
             if self.runner:
                 return
+            self.install_id = await asyncio.to_thread(self.store.phone_install_id)
             app = web.Application(client_max_size=8192)
             app.router.add_get("/api/status", self.status)
             app.router.add_get("/api/health", self.status)
@@ -61,10 +63,11 @@ class PhoneListener:
     async def status(self, request):
         return web.json_response(dict(ok=True, gateway_running=True, gateway_state="running",
                                       auth_required=True, auth_providers=["basic"], auth_flows=["cookie"],
-                                      backend="jaeger", version="0.0.9", experimental=True))
+                                      backend="jaeger", version="0.0.9", experimental=True,
+                                      install_id=self.install_id))
 
     async def providers(self, request):
-        return web.json_response({"providers": [{"name": "basic", "label": "JaegerAI", "supports_password": True}]})
+        return web.json_response({"providers": [{"name": "basic", "label": "JaegerAI", "display_name": "JaegerAI", "supports_password": True}]})
 
     def prune(self):
         now = time.time()
@@ -104,10 +107,16 @@ class PhoneListener:
         did = await self.authenticated(self.bearer(request))
         return web.json_response(dict(user_id=did, display_name="Paired iPhone", provider="basic"))
 
+    def profile_listing(self):
+        """One paired Gateway profile. Never enumerate unrelated Hermes accounts or home paths."""
+        profile = dict(name="default", display_name="JaegerAI", active=True, is_default=True,
+                       path="", model="", provider="", description="JaegerAI on this Mac",
+                       skill_count=0, previous_names=[], has_avatar=False)
+        return dict(profiles=[profile], active="default", install_id=self.install_id)
+
     async def profiles(self, request):
         await self.authenticated(self.bearer(request))
-        return web.json_response(dict(profiles=[dict(name="default", display_name="Jaeger", active=True)],
-                                      active="default"))
+        return web.json_response(self.profile_listing())
 
     async def ticket(self, request):
         token = self.bearer(request)

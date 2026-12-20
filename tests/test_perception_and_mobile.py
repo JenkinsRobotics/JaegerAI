@@ -67,8 +67,11 @@ async def test_mobile_setup_guides_expiration_and_revocation(tmp_path: Path):
         assert "home_wifi" in sd["connection_guides"]
         assert "tailscale_serve" in sd["connection_guides"]
         assert "id6807440627" in sd["official_ios_app"]
+        guide = sd["connection_guides"]["tailscale_serve"]
+        assert "--https=8445" in guide["command"] and "127.0.0.1:33419" in guide["command"]
+        assert any("unused" in step for step in guide["steps"])
 
-        rp = await client.post("/v1/mobile/pair", json={"name": "Matthew iPhone", "platform": "ios"})
+        rp = await client.post("/v1/mobile/pair", json={"name": "Test iPhone", "platform": "ios"})
         pd = await rp.json()
         assert pd["ok"] is True
         did = pd["device"]["device_id"]

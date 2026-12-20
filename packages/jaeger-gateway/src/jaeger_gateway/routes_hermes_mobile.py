@@ -41,6 +41,10 @@ class MobileBridgeStore:
         with self._connect() as conn:
             conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS mobile_installation (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    install_id TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS mobile_devices (
                     device_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
@@ -74,6 +78,12 @@ class MobileBridgeStore:
                 conn.execute("ALTER TABLE mobile_devices ADD COLUMN expires_at REAL NOT NULL DEFAULT 0")
             if "revoked" not in cols:
                 conn.execute("ALTER TABLE mobile_devices ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0")
+
+    def phone_install_id(self) -> str:
+        """Stable, opaque installation label for clients with several saved servers."""
+        with self._connect() as conn:
+            conn.execute("INSERT OR IGNORE INTO mobile_installation VALUES (1, ?)", (uuid.uuid4().hex,))
+            return conn.execute("SELECT install_id FROM mobile_installation WHERE id=1").fetchone()[0]
 
     def pair_device(
         self,
@@ -288,19 +298,19 @@ def register_hermes_mobile_routes(
                 "home_wifi": {
                     "summary": "Connect on the same local Wi-Fi network without exposing any port to the internet.",
                     "steps": [
-                        "Install Hermes Agent on your iPhone from the App Store.",
+                        "Install Hermes Agent by Nous Research on your iPhone.",
                         "Use the private HTTPS phone address from Tailscale Serve on Wi-Fi and cellular.",
                         "Use the device ID and pairing secret from Jaeger.",
                     ],
                 },
                 "tailscale_serve": {
                     "summary": "Private encrypted HTTPS access away from home over your Tailscale tailnet (zero public port forwarding).",
-                    "command": "tailscale serve --bg http://127.0.0.1:33419",
+                    "command": "tailscale serve --https=8445 http://127.0.0.1:33419",
                     "docs_url": "https://tailscale.com/docs/features/tailscale-serve",
                     "steps": [
                         "Install Tailscale on both this Mac and your iPhone and sign into the same tailnet.",
-                        "Enable Tailscale Serve for http://127.0.0.1:33419 to obtain your private https://<mac>.ts.net URL.",
-                        "Enter your https://<mac>.ts.net URL in the Hermes Agent iPhone app and sign in.",
+                        "Check tailscale serve status. Use an unused HTTPS port, such as 8445. Leave existing routes in place.",
+                        "Use Direct in the self-hosted server setup. Include the port from Serve, for example https://<mac>.ts.net:8445. Keep Serve running for this test.",
                     ],
                 },
             },

@@ -762,7 +762,9 @@ def register_canonical_ws_routes(
                     frame = json.loads(msg.data)
                     if not isinstance(frame, dict):
                         raise ContractValidationError(-32600, "JSON-RPC frame must be an object")
-                    req_id = str(frame.get("id") or "")
+                    raw_id = frame.get("id")
+                    # Native clients correlate numeric request IDs, including zero, by type.
+                    req_id = raw_id if phone and type(raw_id) in (int, float) else str(raw_id or "")
                     method = str(frame.get("method") or "")
                     params = frame.get("params") if frame.get("params") is not None else {}
                     if phone:
@@ -774,12 +776,19 @@ def register_canonical_ws_routes(
                             await ws.close(code=1008)
                             break
                     pending_subs: list[tuple[str, int]] = []
-                    result = authority.dispatch(
-                        method,
-                        params,
-                        lambda s, c: pending_subs.append((s, c)),
-                        caller=caller,
-                    )
+                    if phone and method == "profiles.list":
+                        if not isinstance(params, dict):
+                            raise ContractValidationError(-32602, "Expected a parameter object.")
+                        result = phone[0].profile_listing()
+                    else:
+                        result = authority.dispatch(
+                            method,
+                            params,
+                            lambda s, c: pending_subs.append((s, c)),
+                            caller=caller,
+                        )
+                        if phone and method == "runtime.describe":
+                            result = {**result, "methods": sorted(PHONE_METHODS)}
                     await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
                     for sub_sid, sub_cursor in pending_subs:
                         subscriptions.subscribe(sub_sid, sub_cursor)

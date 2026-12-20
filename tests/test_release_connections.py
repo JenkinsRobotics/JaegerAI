@@ -67,11 +67,11 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
     coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_: {"content":"done","ok":True})
     app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
     devices = MobileBridgeStore(tmp_path / "mobile_bridge.sqlite3")
-    device = devices.pair_device(name="Test phone", capabilities=["jaeger_chat"])
     listener = PhoneListener(devices, app[CHAT_WS])
     try:
         async with TestClient(TestServer(app)) as desktop, aiohttp.ClientSession() as client:
             assert (await desktop.get("/api/sessions")).status == 401
+            device = devices.pair_device(name="Test phone", capabilities=["jaeger_chat"])
             await listener.start(port=0)
             base = "http://127.0.0.1:" + str(listener.runner.addresses[0][1])
             assert (await client.get(base+"/v1/intelligence/usage")).status == 404
@@ -84,6 +84,23 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path):
                 assert (await ws.receive_json(timeout=5))["params"]["event"] == "gateway.ready"
                 with pytest.raises(aiohttp.WSServerHandshakeError):
                     await client.ws_connect(url)
+                await ws.send_json({"jsonrpc":"2.0","method":"profiles.list","params":{},"id":31})
+                roster = await ws.receive_json(timeout=5)
+                assert roster["id"] == 31 and "result" in roster, roster
+                assert (await client.get(base+"/api/profiles")).status == 401
+                listing = await (await client.get(base+"/api/profiles", headers=headers)).json()
+                assert roster["result"]["profiles"] == listing["profiles"]
+                assert listing["profiles"][0]["display_name"] == "JaegerAI"
+                assert listing["profiles"][0]["is_default"] is True
+                assert str(tmp_path) not in str(listing)
+                status = await (await client.get(base+"/api/status")).json()
+                assert roster["result"]["install_id"] == status["install_id"]
+                assert status["install_id"] == MobileBridgeStore(devices.db_path).phone_install_id()
+                providers = await (await client.get(base+"/api/auth/providers")).json()
+                assert providers["providers"][0]["display_name"]
+                await ws.send_json({"jsonrpc":"2.0","method":"profiles.create","params":{},"id":0})
+                denied = await ws.receive_json(timeout=5)
+                assert denied["id"] == 0 and denied["error"]["code"] == 4003
                 await ws.send_json({"jsonrpc":"2.0","method":"session.create","params":{"title":"From phone"},"id":"1"})
                 sid = (await ws.receive_json(timeout=5))["result"]["handle"]["session_id"]
                 assert store.get_session(sid)["title"] == "From phone"
