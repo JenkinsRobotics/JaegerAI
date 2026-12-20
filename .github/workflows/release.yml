@@ -16,9 +16,34 @@ jobs:
   qualification:
     uses: ./.github/workflows/ci.yml
 
+  macos-installer:
+    name: Build macOS Apple Silicon Installer Artifact
+    needs: [qualification]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build Nexus WebUI and macOS Apple Silicon ZIP
+        run: |
+          JAEGER_UI_CACHE="$RUNNER_TEMP/web" python -B scripts/build-webui.py
+          python -B scripts/build-macos-release.py --output "$RUNNER_TEMP/jaeger-mac-dist" --skip-core
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jaeger-macos-bundle
+          path: |
+            ${{ runner.temp }}/jaeger-mac-dist/JaegerAI-*-macOS-AppleSilicon.zip
+            ${{ runner.temp }}/jaeger-mac-dist/RELEASE-NOTES.md
+            ${{ runner.temp }}/jaeger-mac-dist/KNOWN-LIMITATIONS.md
+          if-no-files-found: error
+
   release:
     name: Publish Qualified Release
-    needs: [qualification]
+    needs: [qualification, macos-installer]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -54,11 +79,25 @@ jobs:
           name: jaeger-core-bundle
           path: ${{ runner.temp }}/jaeger-dist
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: jaeger-macos-bundle
+          path: ${{ runner.temp }}/jaeger-dist
+
+      - name: Generate combined SHA256SUMS
+        run: |
+          cd "${{ runner.temp }}/jaeger-dist"
+          sha256sum JaegerAI-*-macOS-AppleSilicon.zip jaeger-core-*.zip RELEASE-NOTES.md KNOWN-LIMITATIONS.md > SHA256SUMS
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           files: |
+            ${{ runner.temp }}/jaeger-dist/JaegerAI-*-macOS-AppleSilicon.zip
             ${{ runner.temp }}/jaeger-dist/jaeger-core-*.zip
+            ${{ runner.temp }}/jaeger-dist/SHA256SUMS
+            ${{ runner.temp }}/jaeger-dist/RELEASE-NOTES.md
+            ${{ runner.temp }}/jaeger-dist/KNOWN-LIMITATIONS.md
           fail_on_unmatched_files: true
           generate_release_notes: true
           draft: false

@@ -47,7 +47,9 @@ class MobileBridgeStore:
                     capabilities_json TEXT NOT NULL DEFAULT '[]',
                     pair_token TEXT NOT NULL,
                     paired_at REAL NOT NULL,
-                    last_seen_at REAL NOT NULL
+                    last_seen_at REAL NOT NULL,
+                    expires_at REAL NOT NULL DEFAULT 0,
+                    revoked INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS mobile_requests (
                     request_id TEXT PRIMARY KEY,
@@ -64,6 +66,11 @@ class MobileBridgeStore:
                     ON mobile_requests(device_id, status, created_at);
                 """
             )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(mobile_devices)").fetchall()}
+            if "expires_at" not in cols:
+                conn.execute("ALTER TABLE mobile_devices ADD COLUMN expires_at REAL NOT NULL DEFAULT 0")
+            if "revoked" not in cols:
+                conn.execute("ALTER TABLE mobile_devices ADD COLUMN revoked INTEGER NOT NULL DEFAULT 0")
 
     def pair_device(
         self,
@@ -74,8 +81,10 @@ class MobileBridgeStore:
         push_relay_url: str = "",
         capabilities: list[str] | None = None,
         device_id: str | None = None,
+        ttl_days: int = 30,
     ) -> dict[str, Any]:
         now = time.time()
+        expires_at = now + max(1, int(ttl_days)) * 86400.0
         did = (device_id or "").strip() or f"dev_{uuid.uuid4().hex[:12]}"
         token = secrets.token_urlsafe(24)
         caps = [str(c) for c in (capabilities or ["push", "live_activity", "voice"])]
@@ -83,17 +92,19 @@ class MobileBridgeStore:
             conn.execute(
                 """
                 INSERT INTO mobile_devices
-                    (device_id, name, platform, apns_token, push_relay_url, capabilities_json, pair_token, paired_at, last_seen_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (device_id, name, platform, apns_token, push_relay_url, capabilities_json, pair_token, paired_at, last_seen_at, expires_at, revoked)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
                 ON CONFLICT(device_id) DO UPDATE SET
                     name=excluded.name,
                     platform=excluded.platform,
                     apns_token=excluded.apns_token,
                     push_relay_url=excluded.push_relay_url,
                     capabilities_json=excluded.capabilities_json,
-                    last_seen_at=excluded.last_seen_at
+                    last_seen_at=excluded.last_seen_at,
+                    expires_at=excluded.expires_at,
+                    revoked=0
                 """,
-                (did, name, platform, apns_token, push_relay_url, json.dumps(caps), token, now, now),
+                (did, name, platform, apns_token, push_relay_url, json.dumps(caps), token, now, now, expires_at),
             )
         return {
             "device_id": did,
@@ -102,15 +113,27 @@ class MobileBridgeStore:
             "capabilities": caps,
             "pair_token": token,
             "paired_at": now,
+            "expires_at": expires_at,
+            "revoked": False,
         }
 
+    def revoke_device(self, device_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE mobile_devices SET revoked = 1, pair_token = '' WHERE device_id = ?",
+                (device_id,),
+            )
+        return cur.rowcount > 0
+
     def list_devices(self) -> list[dict[str, Any]]:
+        now = time.time()
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT device_id, name, platform, apns_token, push_relay_url, capabilities_json, paired_at, last_seen_at FROM mobile_devices ORDER BY paired_at DESC"
+                "SELECT device_id, name, platform, apns_token, push_relay_url, capabilities_json, paired_at, last_seen_at, expires_at, revoked FROM mobile_devices ORDER BY paired_at DESC"
             ).fetchall()
         out = []
         for r in rows:
+            exp = float(r["expires_at"] or 0)
             out.append({
                 "device_id": r["device_id"],
                 "name": r["name"],
@@ -118,6 +141,9 @@ class MobileBridgeStore:
                 "has_apns_token": bool(r["apns_token"]),
                 "push_relay_url": r["push_relay_url"],
                 "capabilities": json.loads(r["capabilities_json"] or "[]"),
+                "expires_at": exp or None,
+                "expired": bool(exp and exp < now),
+                "revoked": bool(r["revoked"]),
                 "paired_at": r["paired_at"],
                 "last_seen_at": r["last_seen_at"],
             })
@@ -221,6 +247,27 @@ def register_hermes_mobile_routes(
         return web.json_response({
             "ok": True,
             "paired_count": len(devices),
+            "official_ios_app": "https://apps.apple.com/us/app/hermes-agent-by-nous-research/id6807440627",
+            "connection_guides": {
+                "home_wifi": {
+                    "summary": "Connect on the same local Wi-Fi network without exposing any port to the internet.",
+                    "steps": [
+                        "Install Hermes Agent on your iPhone from the App Store.",
+                        "Choose Connect Self-Hosted Server and enter your Mac's local address on port 33418.",
+                        "Sign in with your Jaeger/Hermes account.",
+                    ],
+                },
+                "tailscale_serve": {
+                    "summary": "Private encrypted HTTPS access away from home over your Tailscale tailnet (zero public port forwarding).",
+                    "command": "tailscale serve --bg http://127.0.0.1:33418",
+                    "docs_url": "https://tailscale.com/docs/features/tailscale-serve",
+                    "steps": [
+                        "Install Tailscale on both this Mac and your iPhone and sign into the same tailnet.",
+                        "Enable Tailscale Serve for http://127.0.0.1:33418 to obtain your private https://<mac>.ts.net URL.",
+                        "Enter your https://<mac>.ts.net URL in the Hermes Agent iPhone app and sign in.",
+                    ],
+                },
+            },
             "supported_tools": [
                 "mobile_health_summary",
                 "mobile_health_log",
@@ -344,10 +391,20 @@ def register_hermes_mobile_routes(
             },
         })
 
+    async def mobile_device_revoke_post(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
+        did = request.match_info["device_id"]
+        ok = await asyncio.to_thread(store.revoke_device, did)
+        if not ok:
+            return web.json_response({"ok": False, "error": "Device not found."}, status=404)
+        return web.json_response({"ok": True, "device_id": did, "revoked": True})
+
     app.router.add_get("/v1/mobile/setup", mobile_setup_get)
     app.router.add_post("/v1/mobile/pair", mobile_pair_post)
     app.router.add_get("/v1/mobile/devices", mobile_devices_get)
     app.router.add_delete("/v1/mobile/devices/{device_id}", mobile_device_delete)
+    app.router.add_post("/v1/mobile/devices/{device_id}/revoke", mobile_device_revoke_post)
     app.router.add_post("/v1/mobile/devices/{device_id}/requests", mobile_request_enqueue_post)
     app.router.add_get("/v1/mobile/devices/{device_id}/pending", mobile_pending_get)
     app.router.add_post("/v1/mobile/devices/{device_id}/results/{request_id}", mobile_result_post)
