@@ -1069,6 +1069,10 @@ def register_canonical_ws_routes(
             hid = home_id(profile)
             info = model_options(phone_model())
             home = dict(model=info["model"], provider=info["provider"], chat=None)
+            if profile == "default":
+                # Same as the pre-profile behavior: the default home is the stable main chat,
+                # created on first lookup so profiles report canonical_session.
+                store.main_chat_session()
             row = store.get_session(hid)
             if row and authority._check_session_visible(caller, hid) and session_profile(row) == profile:
                 directory.require_session(caller, hid, profile)

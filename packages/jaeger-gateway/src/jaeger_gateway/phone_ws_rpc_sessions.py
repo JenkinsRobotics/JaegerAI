@@ -243,6 +243,7 @@ def handle_profiles_projects_rollback_ws_rpc(
     store: Any,
     state: PhoneBridgeState,
     workspace_root: Path,
+    caller: Any = None,
 ) -> dict[str, Any] | None:
     """Handle profiles.*, projects.*, and rollback.{diff,restore} WS RPC methods."""
     if method == "profiles.describe":
@@ -256,6 +257,10 @@ def handle_profiles_projects_rollback_ws_rpc(
         return {"id": pid, **item}
 
     if method == "profiles.create":
+        actor = str(getattr(caller, "actor", "") or "")
+        scopes = getattr(caller, "scopes", frozenset()) or frozenset()
+        if actor.startswith("owner:phone:") and "phone:specialist" not in scopes:
+            raise ContractValidationError(4003, "Phone pairing cannot create profiles.")
         name = str(params.get("name") or "").strip()
         if not name:
             raise ContractValidationError(4001, "Profile name is required")

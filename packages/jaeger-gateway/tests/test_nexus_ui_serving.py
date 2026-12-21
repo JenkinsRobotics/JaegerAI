@@ -102,7 +102,13 @@ async def test_existing_routes_health_and_websockets_keep_working(tmp_path: Path
         missing_api = await client.get("/v1/does-not-exist", headers=HTML)
         assert missing_api.status == 404
         assert (await missing_api.json())["error"] == "Endpoint not available."
-        assert (await client.get("/api/nothing")).status == 404
+        # Unknown /api/* endpoints are owned by the Hermes-compatible phone bridge:
+        # unauthenticated callers get the Hermes 401 JSON, never the SPA shell.
+        missing_phone_api = await client.get("/api/nothing", headers=HTML)
+        assert missing_phone_api.status == 401
+        assert "application/json" in missing_phone_api.headers["Content-Type"]
+        assert (await missing_phone_api.json())["error"] == "unauthenticated"
+        assert "Nexus shell" not in await missing_phone_api.text()
         # Health is the health handler's JSON.
         health = await client.get("/health", headers=HTML)
         assert health.status == 200

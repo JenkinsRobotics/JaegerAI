@@ -88,7 +88,7 @@ def dispatch_extended_phone_ws_rpc(
     res = handle_session_ws_rpc(method, p, store=store, authority=authority, caller=caller, state=state, workspace_root=workspace_root)
     if res is not None:
         return res
-    res = handle_profiles_projects_rollback_ws_rpc(method, p, store=store, state=state, workspace_root=workspace_root)
+    res = handle_profiles_projects_rollback_ws_rpc(method, p, store=store, state=state, workspace_root=workspace_root, caller=caller)
     if res is not None:
         return res
     res = handle_groups_ws_rpc(method, p, state=state, workspace_root=workspace_root)
