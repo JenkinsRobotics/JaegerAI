@@ -92,6 +92,7 @@ def _loopback_redirect(raw: str) -> str | None:
         host = parsed.hostname
         port = parsed.port
     except ValueError:
+        _log.debug("Rejected loopback redirect_uri with an invalid port")
         return None
     if parsed.scheme != "http" or parsed.username or parsed.password:
         return None
@@ -157,6 +158,7 @@ def revision(config_path):
     try:
         st = path.stat()
     except OSError:
+        _log.debug("Login config revision unavailable (missing or unreadable config)")
         return None
     return st.st_ino, st.st_mtime_ns, st.st_size
 
@@ -246,48 +248,19 @@ def register_local_chat(app, tokens, config_path, *, models_provider=None, skill
     return listener
 
 
-async def _handle_standalone_fallback(
+async def _standalone_native_auth(
     request: web.Request,
     *,
-    store: Any,
-    hermes_config_path: Path | None,
-    native_pending: dict, native_codes: dict, install_id: str,
+    path: str,
+    method: str,
+    rev: Any,
+    basic: dict[str, str],
+    has_basic: bool,
+    native_pending: dict,
+    native_codes: dict,
     fallback_tokens: dict[str, dict[str, Any]],
-) -> web.StreamResponse:
-    """Local credential verification and discovery; canonical chat routes take priority."""
-    path = request.path
-    method = request.method.upper()
-    if path == "/auth/login" and method == "GET":
-        provider = (request.query.get("provider") or "").strip()
-        if not provider:
-            return web.json_response(
-                {"detail": [{"type": "missing", "loc": ["query", "provider"], "msg": "Field required", "input": None}]},
-                status=422,
-                headers={"Cache-Control": "no-store"},
-            )
-        if provider != "basic":
-            return web.json_response({"detail": f"Unknown provider: {provider!r}"}, status=404, headers={"Cache-Control": "no-store"})
-        raise web.HTTPFound("/login")
-    if path == "/login" and method == "GET":
-        return web.Response(text=LOGIN_PAGE, content_type="text/html", headers={
-            "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
-    rev = revision(hermes_config_path)
-    basic = await asyncio.to_thread(_load_basic_auth_config, hermes_config_path)
-    has_basic = bool(rev and rev == revision(hermes_config_path) and basic.get("username") and basic.get("password_hash"))
-
-    def _auth_user() -> dict[str, Any] | None:
-        auth = request.headers.get("Authorization", "")
-        token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.cookies.get("jaeger_hermes_session", "")
-        if not token:
-            return None
-        info = fallback_tokens.get(token)
-        if not info or "refresh_for" in info or info["revision"] != rev:
-            return None
-        if info["expires_at"] < time.time():
-            fallback_tokens.pop(token, None)
-            return None
-        return info
-
+) -> web.StreamResponse | None:
+    """Handle /auth/native/{authorize,finish,token,refresh}; None when the path is not native auth."""
     if path == "/auth/native/authorize" and method == "GET":
         if not has_basic:
             return web.json_response({"detail": "Password login is not configured"}, status=404)
@@ -395,42 +368,22 @@ async def _handle_standalone_fallback(
             "provider": "basic",
             "user_id": current["user_id"],
         })
+    return None
 
-    if path == "/api/status" and method == "GET":
-        return web.json_response({
-            "version": "0.0.9",
-            "ok": True, "install_id": install_id,
-            "release_date": "2026.12.19",
-            "gateway_running": True,
-            "gateway_state": "running",
-            "auth_required": True,
-            "auth_providers": ["basic"] if has_basic else [],
-            "auth_flows": ["cookie", "native_pkce"] if has_basic else [],
-            "bound_host": "127.0.0.1",
-            "auth_provider_issuers": {"basic": None} if has_basic else {},
-            "components": {
-                "gateway": {"status": "ok", "state": "running"},
-                "dashboard": {"status": "ok", "recent_unhandled_errors": 0, "last_error_at": None, "selftest": "ok"},
-                "storage": {"status": "ok"},
-                "platforms": {"status": "ok", "configured": 1, "connected": 1},
-            },
-            "overall": "ok",
-            "backend": "jaeger",
-        })
 
-    if path == "/api/health" and method == "GET":
-        return web.json_response({
-            "ok": True,
-            "version": "0.0.9",
-            "displayVersion": "Jaeger AI 0.0.9",
-            "auth_required": True,
-            "backend": "jaeger",
-        })
-
-    if path == "/api/auth/providers" and method == "GET":
-        providers = [{"name": "basic", "display_name": "Username & Password", "supports_password": True}] if has_basic else []
-        return web.json_response({"providers": providers})
-
+async def _standalone_account_routes(
+    request: web.Request,
+    *,
+    path: str,
+    method: str,
+    rev: Any,
+    basic: dict[str, str],
+    has_basic: bool,
+    store: Any,
+    fallback_tokens: dict[str, dict[str, Any]],
+    auth_user: Callable[[], dict[str, Any] | None],
+) -> web.StreamResponse | None:
+    """Handle password login/logout, auth status, /api/auth/me, profiles and sessions."""
     if path == "/auth/password-login" and method == "POST":
         try:
             body = await request.json()
@@ -475,13 +428,13 @@ async def _handle_standalone_fallback(
         return resp
 
     if path == "/auth/status" and method == "GET":
-        user = _auth_user()
+        user = auth_user()
         if user is None:
             return web.Response(status=302, headers={"Location": "/login", "Cache-Control": "no-store"})
         return web.json_response({"authenticated": True, "user": {k: v for k, v in user.items() if k != "revision"}}, headers={"Cache-Control": "no-store"})
 
     if path == "/api/auth/me" and method == "GET":
-        user = _auth_user()
+        user = auth_user()
         if user is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
         return web.json_response({k: v for k, v in user.items() if k != "revision"} or {
@@ -494,7 +447,7 @@ async def _handle_standalone_fallback(
         })
 
     if path == "/api/profiles" and method == "GET":
-        if _auth_user() is None:
+        if auth_user() is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
         return web.json_response({
             "profiles": [
@@ -504,7 +457,7 @@ async def _handle_standalone_fallback(
         })
 
     if path == "/api/sessions" and method == "GET":
-        if _auth_user() is None:
+        if auth_user() is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
         rows: list[dict[str, Any]] = []
         if store is not None and hasattr(store, "list_sessions"):
@@ -520,6 +473,99 @@ async def _handle_standalone_fallback(
             except (OSError, RuntimeError, ValueError):
                 _log.debug("Standalone fallback could not list Jaeger sessions", exc_info=True)
         return web.json_response({"sessions": rows, "total": len(rows)})
+    return None
+
+
+async def _handle_standalone_fallback(
+    request: web.Request,
+    *,
+    store: Any,
+    hermes_config_path: Path | None,
+    native_pending: dict, native_codes: dict, install_id: str,
+    fallback_tokens: dict[str, dict[str, Any]],
+) -> web.StreamResponse:
+    """Local credential verification and discovery; canonical chat routes take priority."""
+    path = request.path
+    method = request.method.upper()
+    if path == "/auth/login" and method == "GET":
+        provider = (request.query.get("provider") or "").strip()
+        if not provider:
+            return web.json_response(
+                {"detail": [{"type": "missing", "loc": ["query", "provider"], "msg": "Field required", "input": None}]},
+                status=422,
+                headers={"Cache-Control": "no-store"},
+            )
+        if provider != "basic":
+            return web.json_response({"detail": f"Unknown provider: {provider!r}"}, status=404, headers={"Cache-Control": "no-store"})
+        raise web.HTTPFound("/login")
+    if path == "/login" and method == "GET":
+        return web.Response(text=LOGIN_PAGE, content_type="text/html", headers={
+            "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"})
+    rev = revision(hermes_config_path)
+    basic = await asyncio.to_thread(_load_basic_auth_config, hermes_config_path)
+    has_basic = bool(rev and rev == revision(hermes_config_path) and basic.get("username") and basic.get("password_hash"))
+
+    def _auth_user() -> dict[str, Any] | None:
+        auth = request.headers.get("Authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else request.cookies.get("jaeger_hermes_session", "")
+        if not token:
+            return None
+        info = fallback_tokens.get(token)
+        if not info or "refresh_for" in info or info["revision"] != rev:
+            return None
+        if info["expires_at"] < time.time():
+            fallback_tokens.pop(token, None)
+            return None
+        return info
+
+    native_resp = await _standalone_native_auth(
+        request, path=path, method=method, rev=rev, basic=basic, has_basic=has_basic,
+        native_pending=native_pending, native_codes=native_codes, fallback_tokens=fallback_tokens,
+    )
+    if native_resp is not None:
+        return native_resp
+
+    if path == "/api/status" and method == "GET":
+        return web.json_response({
+            "version": "0.0.9",
+            "ok": True, "install_id": install_id,
+            "release_date": "2026.12.19",
+            "gateway_running": True,
+            "gateway_state": "running",
+            "auth_required": True,
+            "auth_providers": ["basic"] if has_basic else [],
+            "auth_flows": ["cookie", "native_pkce"] if has_basic else [],
+            "bound_host": "127.0.0.1",
+            "auth_provider_issuers": {"basic": None} if has_basic else {},
+            "components": {
+                "gateway": {"status": "ok", "state": "running"},
+                "dashboard": {"status": "ok", "recent_unhandled_errors": 0, "last_error_at": None, "selftest": "ok"},
+                "storage": {"status": "ok"},
+                "platforms": {"status": "ok", "configured": 1, "connected": 1},
+            },
+            "overall": "ok",
+            "backend": "jaeger",
+        })
+
+    if path == "/api/health" and method == "GET":
+        return web.json_response({
+            "ok": True,
+            "version": "0.0.9",
+            "displayVersion": "Jaeger AI 0.0.9",
+            "auth_required": True,
+            "backend": "jaeger",
+        })
+
+    if path == "/api/auth/providers" and method == "GET":
+        providers = [{"name": "basic", "display_name": "Username & Password", "supports_password": True}] if has_basic else []
+        return web.json_response({"providers": providers})
+
+    account_resp = await _standalone_account_routes(
+        request, path=path, method=method, rev=rev, basic=basic, has_basic=has_basic,
+        store=store, fallback_tokens=fallback_tokens, auth_user=_auth_user,
+    )
+    if account_resp is not None:
+        return account_resp
 
     if path.startswith("/api/") and _auth_user() is None:
         return web.Response(

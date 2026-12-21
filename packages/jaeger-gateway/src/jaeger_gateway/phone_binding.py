@@ -1,8 +1,11 @@
+import logging
 import sqlite3
 
 from .contracts import ContractValidationError
 from .phone_profiles import home_id, prepare_create, session_profile
 from .phone_protocol import phone_params
+
+_log = logging.getLogger(__name__)
 
 _LIST_SAFE = frozenset({"limit", "offset", "title", "search", "include_hidden", "exact_title", "q"})
 
@@ -65,7 +68,8 @@ def ensure_home(directory, caller, profile):
                 metadata=dict(kind="agent_chat", bot_id=profile),
             )
         except sqlite3.IntegrityError:
-            pass
+            # Another request created the home session concurrently; re-read it below.
+            _log.debug("Home session %s already created concurrently", hid)
         row = store.get_session(hid)
         if row is None:
             raise ContractValidationError(4004, "home session missing")

@@ -1,4 +1,7 @@
+import logging
 import re
+
+_log = logging.getLogger(__name__)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 
@@ -88,6 +91,8 @@ def picker(data, selected):
             try:
                 local_choice(data, slug, name)
             except ValueError:
+                # Not a selectable local choice; omit it from selectable_models.
+                _log.debug("Skipping non-selectable model %r for provider %r", name, slug)
                 continue
             selectable.append(name)
         item["selectable_models"] = selectable

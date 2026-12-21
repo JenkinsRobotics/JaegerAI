@@ -716,6 +716,298 @@ class CanonicalRpcAuthority:
         return validate_method_result(method, raw_result).model_dump(mode="json", exclude_none=False)
 
 
+class _PhoneWsContext:
+    """Closure state shared by the phone RPC and canonical WS helpers."""
+
+    def __init__(self, **fields):
+        self.__dict__.update(fields)
+
+
+async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile):
+    directory = ctx.directory
+    authority = ctx.authority
+    phone_model = ctx.phone_model
+    phone_message_count = ctx.phone_message_count
+    app = ctx.app
+    specialist_methods = ctx.specialist_methods
+    store = ctx.store
+    if method == "session.list":
+        listing = directory.listing(caller, profile, params)
+        return phone_result(method, listing, hermes_wire=subscriptions.hermes_wire)
+    if method in ("client.capabilities", "client.hello"):
+        subscriptions.hermes_wire = method == "client.capabilities"
+    if method == "session.activate":
+        act = authority.dispatch(
+            "session.resume",
+            dict(session_id=params.get("session_id"), include_messages=False, subscribe=True),
+            lambda s, c: pending.append((s, c)),
+            caller=caller,
+        )
+        resp = phone_result("session.resume", act, model=phone_model(), hermes_wire=subscriptions.hermes_wire)
+        resp["info"]["profile"] = profile
+        return resp
+    if method == "approval.respond":
+        return authority.dispatch("request.respond", params, lambda s, c: pending.append((s, c)), caller=caller)
+    if method == "prompt.replace_queued":
+        return authority.dispatch(
+            "prompt.queue_replace",
+            {
+                "session_id": params.get("session_id"),
+                "input_id": params.get("input_id") or params.get("queue_id") or "",
+                "text": params.get("text") if "text" in params else params.get("prompt", ""),
+            },
+            lambda s, c: pending.append((s, c)),
+            caller=caller,
+        )
+    if method == "clarify.lock":
+        sid = str(params.get("session_id") or "")
+        rid = str(params.get("request_id") or params.get("clarify_id") or "default")
+        if not sid:
+            raise ContractValidationError(4000, "session_id is required", field_path="session_id")
+        locks = app.setdefault("_phone_clarify_locks", {})
+        key = f"{sid}:{rid}"
+        owner = str(getattr(caller, "actor_id", "") or "phone")
+        existing = locks.get(key)
+        if existing and existing != owner:
+            raise ContractValidationError(4009, f"Clarify lock already held by {existing}")
+        if params.get("unlock") is True:
+            locks.pop(key, None)
+            return {"ok": True, "locked": False, "session_id": sid, "request_id": rid}
+        locks[key] = owner
+        return {"ok": True, "locked": True, "session_id": sid, "request_id": rid, "owner": owner}
+    if method == "clarify.respond":
+        sid = str(params.get("session_id") or "")
+        rid = str(params.get("request_id") or params.get("clarify_id") or "")
+        locks = app.get("_phone_clarify_locks") or {}
+        locks.pop(f"{sid}:{rid or 'default'}", None)
+        return authority.dispatch(
+            "request.respond",
+            {
+                "session_id": sid,
+                "request_id": rid,
+                "response": params.get("response") if "response" in params else params.get("answer", ""),
+            },
+            lambda s, c: pending.append((s, c)),
+            caller=caller,
+        )
+    if method == "session.close":
+        # The phone releases only its own subscription. A Mac can still be following the turn.
+        return await subscriptions.detach(params.get("session_id"))
+    if method in CHAT_READS:
+        model = phone_model()
+        if params.get("session_id") is not None or method not in {"commands.catalog", "config.get"}:
+            snapshot = authority.dispatch("session.resume", dict(session_id=params.get("session_id"),
+                                          include_messages=False, subscribe=False), lambda *_: None, caller=caller)
+            model = snapshot["handle"].get("model") or model
+        if method == "config.get" and params.get("key") == "provider" and "phone:specialist" in caller.scopes:
+            from .phone_catalog import picker, provider_config
+            return provider_config(picker(await listener.model_inventory(), model))
+        return chat_read(method, params, model)
+    result = phone_probe(method)
+    if result is not None:
+        return result
+    if method in ("session.title", "session.archive"):
+        from .phone_mutations import mutate
+        return mutate(directory, caller, method, params, profile)
+    if method == "config.set":
+        from .phone_switch import switch_local
+        return switch_local(directory, caller, profile, params, await listener.model_inventory())
+    if method == "model.options":
+        if "phone:specialist" not in caller.scopes:
+            return model_options(phone_model())
+        from .phone_catalog import picker
+        selected = phone_model()
+        if params.get("session_id"):
+            row = directory.require_session(caller, params["session_id"], profile)
+            selected = (row.get("metadata") or {}).get("model") or selected
+        return picker(await listener.model_inventory(), selected)
+    if method == "session.active_list":
+        listing = directory.listing(caller, profile, {"limit": 100})
+        return active_sessions(listing["sessions"], params.get("current_session_id"),
+                               subscriptions.attached(), phone_model())
+    if method == "profiles.list":
+        include = params.get("include_sessions", True) not in (False, "false", "0")
+        return await listener.profile_listing(device_id, include_sessions=include)
+    if method in EXTENDED_PHONE_WS_METHODS:
+        _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
+        _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
+        _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
+        ext = dispatch_extended_phone_ws_rpc(
+            method,
+            params,
+            store=store,
+            authority=authority,
+            caller=caller,
+            state=_pstate,
+            workspace_root=_ws_root,
+            tools_provider=_tprov if callable(_tprov) else None,
+        )
+        if ext is not None:
+            return ext
+    result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
+    if method == "runtime.describe":
+        allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS
+        return {**result, "methods": sorted(allowed)}
+    if method == "session.resume" and params.get("include_messages") is False:
+        # A deferred resume still needs the visible count for its transcript.
+        handle = result["handle"]
+        handle["message_count"] = phone_message_count(caller, handle["session_id"])
+        result["messages_omitted"] = True
+    model = phone_model() if method in ("session.create", "session.resume") else ""
+    response = phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire)
+    if method in ("session.create", "session.resume"):
+        response["info"]["profile"] = profile
+    return response
+
+
+async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
+    hub = ctx.hub
+    authority = ctx.authority
+    phone_rpc = ctx.phone_rpc
+    directory = ctx.directory
+    store = ctx.store
+    app = ctx.app
+    specialist_methods = ctx.specialist_methods
+    phone = request.get(PHONE)
+    ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
+    await ws.prepare(request)
+    caller = _caller_from_request(request)
+    if phone and getattr(phone[0], "specialist_access", False):
+        caller = CallerContext(caller.actor, caller.scopes | {"phone:specialist"}, caller.is_owner, False)
+    subscriber = PhoneSubscriptions if phone else SocketSubscriptions
+    subscriptions = subscriber(ws, hub, caller=caller, authority_epoch=authority.authority_epoch)
+
+    ready_payload = validate_event_payload(
+        "gateway.ready",
+        {
+            "protocol": PROTOCOL_VERSION,
+            "instance_id": authority.instance_id,
+            "authority_epoch": authority.authority_epoch,
+            "gateway_version": authority._gateway_version,
+            "capabilities": ["resumed_handshake", "server_requests", "generation_fencing"],
+        },
+    ).model_dump(mode="json", exclude_none=False)
+    await subscriptions.send(
+        {
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "event": "gateway.ready",
+                "seq": 0,
+                "authority_epoch": authority.authority_epoch,
+                "timestamp_ms": _now_ms(),
+                "payload": ready_payload,
+            },
+        }
+    )
+
+    guard = asyncio.create_task(phone[0].guard(ws, phone[1])) if phone else None
+    try:
+        async for msg in ws:
+            if msg.type == WSMsgType.ERROR:
+                break
+            if msg.type != WSMsgType.TEXT:
+                continue
+            req_id = ""
+            try:
+                frame = json.loads(msg.data)
+                if not isinstance(frame, dict):
+                    raise ContractValidationError(-32600, "JSON-RPC frame must be an object")
+                raw_id = frame.get("id")
+                # Native clients correlate numeric request IDs, including zero, by type.
+                req_id = raw_id if phone and type(raw_id) in (int, float) else str(raw_id or "")
+                method = str(frame.get("method") or "")
+                params = frame.get("params") if frame.get("params") is not None else {}
+                pending_subs: list[tuple[str, int]] = []
+                if phone:
+                    extended = method in specialist_methods and "phone:specialist" in caller.scopes
+                    if method not in PHONE_METHODS and not extended:
+                        raise ContractValidationError(4003, "Not available on the paired phone.")
+                    try:
+                        device_id = await phone[0].authenticated(phone[1])
+                    except web.HTTPUnauthorized:
+                        await ws.close(code=1008)
+                        break
+                    bound = request.query.get("profile")
+                    if "phone:specialist" not in caller.scopes:
+                        if bound not in (None, "", "default"):
+                            raise ContractValidationError(4004, "Profile unavailable")
+                        bound = "default"
+                    if bound and isinstance(params, dict):
+                        if params.get("profile") not in (None, "", bound):
+                            raise ContractValidationError(4004, "Profile mismatch")
+                        params = {**params, "profile": bound}
+                    initial_model = None
+                    if (method == "session.create" and isinstance(params, dict)
+                            and params.get("model") is not None and caller.is_owner
+                            and "phone:specialist" in caller.scopes):
+                        from .phone_catalog import parse_choice
+                        try:
+                            initial_model = parse_choice(await phone[0].model_inventory(), {
+                                "value": params["model"], "provider": params.get("provider")})
+                        except ValueError as exc:
+                            raise ContractValidationError(4003, "Choose an available local model and provider.") from exc
+                        params = {k: v for k, v in params.items() if k not in ("model", "provider")}
+                    profile, params = prepare(directory, caller, method, params, device_id)
+                    if initial_model:
+                        params["model"] = initial_model
+                    if profile != "default" and "phone:specialist" not in caller.scopes:
+                        raise ContractValidationError(4003, "Profile unavailable on this pairing")
+                    result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
+                else:
+                    if method in EXTENDED_PHONE_WS_METHODS:
+                        _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
+                        _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
+                        _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
+                        result = dispatch_extended_phone_ws_rpc(
+                            method,
+                            params,
+                            store=store,
+                            authority=authority,
+                            caller=caller,
+                            state=_pstate,
+                            workspace_root=_ws_root,
+                            tools_provider=_tprov if callable(_tprov) else None,
+                        )
+                    else:
+                        result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
+                await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
+                for sub_sid, sub_cursor in pending_subs:
+                    subscriptions.subscribe(sub_sid, sub_cursor)
+            except ConnectionResetError:
+                # A phone can leave Direct mode while a reply is in flight.
+                # Sending a second RPC error on the closing socket also fails.
+                break
+            except json.JSONDecodeError as exc:
+                await subscriptions.send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32700, "message": f"Invalid JSON: {exc.msg}"},
+                    }
+                )
+            except ContractValidationError as exc:
+                err_obj: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+                if exc.field_path:
+                    err_obj["field_path"] = exc.field_path
+                await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "error": err_obj})
+            except Exception as exc:
+                logger.exception("Unhandled canonical WS RPC error for id=%s", req_id)
+                await subscriptions.send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": req_id,
+                        "error": {"code": -32603, "message": f"Internal error: {type(exc).__name__}"},
+                    }
+                )
+    finally:
+        if guard:
+            guard.cancel()
+            await asyncio.gather(guard, return_exceptions=True)
+        await subscriptions.close()
+    return ws
+
+
 def register_canonical_ws_routes(
     app: web.Application,
     *,
@@ -757,274 +1049,18 @@ def register_canonical_ws_routes(
 
     specialist_methods = frozenset({"session.title", "session.archive", "config.set"})
 
+    ctx = _PhoneWsContext(
+        app=app, authority=authority, directory=directory, store=store, hub=hub,
+        phone_model=phone_model, phone_message_count=phone_message_count,
+        specialist_methods=specialist_methods,
+    )
     async def phone_rpc(listener, device_id, method, params, caller, subscriptions, pending, profile):
-        if method == "session.list":
-            listing = directory.listing(caller, profile, params)
-            return phone_result(method, listing, hermes_wire=subscriptions.hermes_wire)
-        if method in ("client.capabilities", "client.hello"):
-            subscriptions.hermes_wire = method == "client.capabilities"
-        if method == "session.activate":
-            act = authority.dispatch(
-                "session.resume",
-                dict(session_id=params.get("session_id"), include_messages=False, subscribe=True),
-                lambda s, c: pending.append((s, c)),
-                caller=caller,
-            )
-            resp = phone_result("session.resume", act, model=phone_model(), hermes_wire=subscriptions.hermes_wire)
-            resp["info"]["profile"] = profile
-            return resp
-        if method == "approval.respond":
-            return authority.dispatch("request.respond", params, lambda s, c: pending.append((s, c)), caller=caller)
-        if method == "prompt.replace_queued":
-            return authority.dispatch(
-                "prompt.queue_replace",
-                {
-                    "session_id": params.get("session_id"),
-                    "input_id": params.get("input_id") or params.get("queue_id") or "",
-                    "text": params.get("text") if "text" in params else params.get("prompt", ""),
-                },
-                lambda s, c: pending.append((s, c)),
-                caller=caller,
-            )
-        if method == "clarify.lock":
-            sid = str(params.get("session_id") or "")
-            rid = str(params.get("request_id") or params.get("clarify_id") or "default")
-            if not sid:
-                raise ContractValidationError(4000, "session_id is required", field_path="session_id")
-            locks = app.setdefault("_phone_clarify_locks", {})
-            key = f"{sid}:{rid}"
-            owner = str(getattr(caller, "actor_id", "") or "phone")
-            existing = locks.get(key)
-            if existing and existing != owner:
-                raise ContractValidationError(4009, f"Clarify lock already held by {existing}")
-            if params.get("unlock") is True:
-                locks.pop(key, None)
-                return {"ok": True, "locked": False, "session_id": sid, "request_id": rid}
-            locks[key] = owner
-            return {"ok": True, "locked": True, "session_id": sid, "request_id": rid, "owner": owner}
-        if method == "clarify.respond":
-            sid = str(params.get("session_id") or "")
-            rid = str(params.get("request_id") or params.get("clarify_id") or "")
-            locks = app.get("_phone_clarify_locks") or {}
-            locks.pop(f"{sid}:{rid or 'default'}", None)
-            return authority.dispatch(
-                "request.respond",
-                {
-                    "session_id": sid,
-                    "request_id": rid,
-                    "response": params.get("response") if "response" in params else params.get("answer", ""),
-                },
-                lambda s, c: pending.append((s, c)),
-                caller=caller,
-            )
-        if method == "session.close":
-            # The phone releases only its own subscription. A Mac can still be following the turn.
-            return await subscriptions.detach(params.get("session_id"))
-        if method in CHAT_READS:
-            model = phone_model()
-            if params.get("session_id") is not None or method not in {"commands.catalog", "config.get"}:
-                snapshot = authority.dispatch("session.resume", dict(session_id=params.get("session_id"),
-                                              include_messages=False, subscribe=False), lambda *_: None, caller=caller)
-                model = snapshot["handle"].get("model") or model
-            if method == "config.get" and params.get("key") == "provider" and "phone:specialist" in caller.scopes:
-                from .phone_catalog import picker, provider_config
-                return provider_config(picker(await listener.model_inventory(), model))
-            return chat_read(method, params, model)
-        result = phone_probe(method)
-        if result is not None:
-            return result
-        if method in ("session.title", "session.archive"):
-            from .phone_mutations import mutate
-            return mutate(directory, caller, method, params, profile)
-        if method == "config.set":
-            from .phone_switch import switch_local
-            return switch_local(directory, caller, profile, params, await listener.model_inventory())
-        if method == "model.options":
-            if "phone:specialist" not in caller.scopes:
-                return model_options(phone_model())
-            from .phone_catalog import picker
-            selected = phone_model()
-            if params.get("session_id"):
-                row = directory.require_session(caller, params["session_id"], profile)
-                selected = (row.get("metadata") or {}).get("model") or selected
-            return picker(await listener.model_inventory(), selected)
-        if method == "session.active_list":
-            listing = directory.listing(caller, profile, {"limit": 100})
-            return active_sessions(listing["sessions"], params.get("current_session_id"),
-                                   subscriptions.attached(), phone_model())
-        if method == "profiles.list":
-            include = params.get("include_sessions", True) not in (False, "false", "0")
-            return await listener.profile_listing(device_id, include_sessions=include)
-        if method in EXTENDED_PHONE_WS_METHODS:
-            _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
-            _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
-            _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
-            ext = dispatch_extended_phone_ws_rpc(
-                method,
-                params,
-                store=store,
-                authority=authority,
-                caller=caller,
-                state=_pstate,
-                workspace_root=_ws_root,
-                tools_provider=_tprov if callable(_tprov) else None,
-            )
-            if ext is not None:
-                return ext
-        result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
-        if method == "runtime.describe":
-            allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS
-            return {**result, "methods": sorted(allowed)}
-        if method == "session.resume" and params.get("include_messages") is False:
-            # A deferred resume still needs the visible count for its transcript.
-            handle = result["handle"]
-            handle["message_count"] = phone_message_count(caller, handle["session_id"])
-            result["messages_omitted"] = True
-        model = phone_model() if method in ("session.create", "session.resume") else ""
-        response = phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire)
-        if method in ("session.create", "session.resume"):
-            response["info"]["profile"] = profile
-        return response
+        return await _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile)
+
+    ctx.phone_rpc = phone_rpc
 
     async def canonical_ws(request: web.Request) -> web.WebSocketResponse:
-        phone = request.get(PHONE)
-        ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
-        await ws.prepare(request)
-        caller = _caller_from_request(request)
-        if phone and getattr(phone[0], "specialist_access", False):
-            caller = CallerContext(caller.actor, caller.scopes | {"phone:specialist"}, caller.is_owner, False)
-        subscriber = PhoneSubscriptions if phone else SocketSubscriptions
-        subscriptions = subscriber(ws, hub, caller=caller, authority_epoch=authority.authority_epoch)
-
-        ready_payload = validate_event_payload(
-            "gateway.ready",
-            {
-                "protocol": PROTOCOL_VERSION,
-                "instance_id": authority.instance_id,
-                "authority_epoch": authority.authority_epoch,
-                "gateway_version": authority._gateway_version,
-                "capabilities": ["resumed_handshake", "server_requests", "generation_fencing"],
-            },
-        ).model_dump(mode="json", exclude_none=False)
-        await subscriptions.send(
-            {
-                "jsonrpc": "2.0",
-                "method": "event",
-                "params": {
-                    "event": "gateway.ready",
-                    "seq": 0,
-                    "authority_epoch": authority.authority_epoch,
-                    "timestamp_ms": _now_ms(),
-                    "payload": ready_payload,
-                },
-            }
-        )
-
-        guard = asyncio.create_task(phone[0].guard(ws, phone[1])) if phone else None
-        try:
-            async for msg in ws:
-                if msg.type == WSMsgType.ERROR:
-                    break
-                if msg.type != WSMsgType.TEXT:
-                    continue
-                req_id = ""
-                try:
-                    frame = json.loads(msg.data)
-                    if not isinstance(frame, dict):
-                        raise ContractValidationError(-32600, "JSON-RPC frame must be an object")
-                    raw_id = frame.get("id")
-                    # Native clients correlate numeric request IDs, including zero, by type.
-                    req_id = raw_id if phone and type(raw_id) in (int, float) else str(raw_id or "")
-                    method = str(frame.get("method") or "")
-                    params = frame.get("params") if frame.get("params") is not None else {}
-                    pending_subs: list[tuple[str, int]] = []
-                    if phone:
-                        extended = method in specialist_methods and "phone:specialist" in caller.scopes
-                        if method not in PHONE_METHODS and not extended:
-                            raise ContractValidationError(4003, "Not available on the paired phone.")
-                        try:
-                            device_id = await phone[0].authenticated(phone[1])
-                        except web.HTTPUnauthorized:
-                            await ws.close(code=1008)
-                            break
-                        bound = request.query.get("profile")
-                        if "phone:specialist" not in caller.scopes:
-                            if bound not in (None, "", "default"):
-                                raise ContractValidationError(4004, "Profile unavailable")
-                            bound = "default"
-                        if bound and isinstance(params, dict):
-                            if params.get("profile") not in (None, "", bound):
-                                raise ContractValidationError(4004, "Profile mismatch")
-                            params = {**params, "profile": bound}
-                        initial_model = None
-                        if (method == "session.create" and isinstance(params, dict)
-                                and params.get("model") is not None and caller.is_owner
-                                and "phone:specialist" in caller.scopes):
-                            from .phone_catalog import parse_choice
-                            try:
-                                initial_model = parse_choice(await phone[0].model_inventory(), {
-                                    "value": params["model"], "provider": params.get("provider")})
-                            except ValueError as exc:
-                                raise ContractValidationError(4003, "Choose an available local model and provider.") from exc
-                            params = {k: v for k, v in params.items() if k not in ("model", "provider")}
-                        profile, params = prepare(directory, caller, method, params, device_id)
-                        if initial_model:
-                            params["model"] = initial_model
-                        if profile != "default" and "phone:specialist" not in caller.scopes:
-                            raise ContractValidationError(4003, "Profile unavailable on this pairing")
-                        result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
-                    else:
-                        if method in EXTENDED_PHONE_WS_METHODS:
-                            _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
-                            _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
-                            _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
-                            result = dispatch_extended_phone_ws_rpc(
-                                method,
-                                params,
-                                store=store,
-                                authority=authority,
-                                caller=caller,
-                                state=_pstate,
-                                workspace_root=_ws_root,
-                                tools_provider=_tprov if callable(_tprov) else None,
-                            )
-                        else:
-                            result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
-                    await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
-                    for sub_sid, sub_cursor in pending_subs:
-                        subscriptions.subscribe(sub_sid, sub_cursor)
-                except ConnectionResetError:
-                    # A phone can leave Direct mode while a reply is in flight.
-                    # Sending a second RPC error on the closing socket also fails.
-                    break
-                except json.JSONDecodeError as exc:
-                    await subscriptions.send(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "error": {"code": -32700, "message": f"Invalid JSON: {exc.msg}"},
-                        }
-                    )
-                except ContractValidationError as exc:
-                    err_obj: dict[str, Any] = {"code": exc.code, "message": str(exc)}
-                    if exc.field_path:
-                        err_obj["field_path"] = exc.field_path
-                    await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "error": err_obj})
-                except Exception as exc:
-                    logger.exception("Unhandled canonical WS RPC error for id=%s", req_id)
-                    await subscriptions.send(
-                        {
-                            "jsonrpc": "2.0",
-                            "id": req_id,
-                            "error": {"code": -32603, "message": f"Internal error: {type(exc).__name__}"},
-                        }
-                    )
-        finally:
-            if guard:
-                guard.cancel()
-                await asyncio.gather(guard, return_exceptions=True)
-            await subscriptions.close()
-        return ws
+        return await _canonical_ws(ctx, request)
 
     def phone_sessions(device_id: str, method: str, params: dict):
         caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
