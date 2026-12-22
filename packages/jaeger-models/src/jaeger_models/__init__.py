@@ -14,6 +14,13 @@ from .capability_tiers import (
     normalize_capability_tier,
     resolve_capability_tier,
 )
+from .antigravity_acp import (
+    AGY_ACP_PREFIX,
+    AntigravityAcpClient,
+    AntigravityAcpModel,
+    close_shared_agy_acp_client,
+    get_shared_agy_acp_client,
+)
 from .catalog import BUILTIN_PROFILES, ModelCatalog
 from .cli_subscription import (
     CLI_SUBSCRIPTION_PREFIXES,
@@ -190,6 +197,11 @@ from .xai_oauth import (
 )
 
 __all__ = [
+    "AGY_ACP_PREFIX",
+    "AntigravityAcpClient",
+    "AntigravityAcpModel",
+    "close_shared_agy_acp_client",
+    "get_shared_agy_acp_client",
     "AnthropicModel",
     "BUILTIN_CLOUD_MODELS",
     "BUILTIN_COOKBOOK",

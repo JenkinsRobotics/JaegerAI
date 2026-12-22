@@ -324,5 +324,5 @@ def test_agy_subscription_complete_subprocess() -> None:
     assert res["served_model"] == "gemini-4-neon-high"
     assert res["usage"]["completion_tokens"] == 3
     cmd = popen_mock.call_args.args[0]
-    assert cmd[:6] == ["/Users/test/.local/bin/agy", "-p", "Say Neon OK", "--output-format", "json", "--disable-slash-commands"]
+    assert cmd[:6] == ["/Users/test/.local/bin/agy", "-p", "Say Neon OK", "--output-format", "stream-json", "--disable-slash-commands"]
     assert cmd[6:8] == ["--model", "gemini-4-neon-high"]

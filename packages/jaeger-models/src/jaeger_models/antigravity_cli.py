@@ -32,10 +32,11 @@ __all__ = [
     "find_agy_binary",
     "parse_agy_json_output",
     "parse_agy_models_output",
+    "parse_agy_stream_line",
     "parse_agy_usage_output",
 ]
 
-AGY_PREFIXES: tuple[str, ...] = ("agy:", "agy-gemini:", "agy-claude:")
+AGY_PREFIXES: tuple[str, ...] = ("agy:", "agy-gemini:", "agy-claude:", "agy-acp:")
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _SPINNER_PREFIX_RE = re.compile(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*Fetching[^\n.]*\.{3}\s*")
@@ -256,10 +257,83 @@ def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh
             row["provider_usage"] = dict(pool_usage)
         entries.append(row)
 
+    # Also expose warm ACP fast-path entries for the primary Antigravity models so both
+    # `agy` stream-json CLI and warm `agy acp` JSON-RPC routing are selectable directly.
+    acp_featured = (
+        "gemini-4-neon-high",
+        "gemini-4-carbon-high",
+        "gemini-4-hydrogen-medium",
+        "claude-opus-5-5-high",
+        "claude-sonnet-5-5-high",
+    )
+    by_slug = dict(parsed_models)
+    for slug in acp_featured:
+        if slug not in by_slug:
+            continue
+        is_claude = slug.startswith("claude-")
+        pool_usage = usage_by_pool.get("claude" if is_claude else "gemini")
+        acp_row: dict[str, Any] = {
+            "id": f"agy-acp:{slug}",
+            "provider": "agy-acp",
+            "label": f"{by_slug[slug]} (Antigravity ACP)",
+            "available": True,
+            "billing_mode": "included",
+            "auth_method": "acp_oauth",
+        }
+        if pool_usage:
+            acp_row["provider_usage"] = dict(pool_usage)
+        entries.append(acp_row)
+
     with _CACHE_LOCK:
         _CACHE_TS = time.monotonic()
         _CACHE_ENTRIES = [dict(item) for item in entries]
     return entries
+
+
+def parse_agy_stream_line(raw_line: str) -> dict[str, Any] | None:
+    """Parse one NDJSON event emitted by `agy -p ... --output-format stream-json`."""
+    line = (raw_line or "").strip()
+    if not line.startswith("{"):
+        return None
+    try:
+        ev = json.loads(line)
+    except ValueError:
+        logger.debug("Skipping non-JSON Antigravity stream line", exc_info=True)
+        return None
+    if not isinstance(ev, dict):
+        return None
+    kind = str(ev.get("event") or "")
+    if kind == "step_update":
+        upd = ev.get("step_update")
+        if not isinstance(upd, dict):
+            return None
+        stype = str(upd.get("step_type") or "")
+        text_delta = str(upd.get("text_delta") or "")
+        thought_delta = str(upd.get("thinking_delta") or upd.get("thought_delta") or "")
+        if stype == "agent_response" and text_delta:
+            return {"kind": "text", "text": text_delta}
+        if thought_delta:
+            return {"kind": "thinking", "text": thought_delta}
+        return None
+    if kind == "result":
+        res = ev.get("result")
+        if not isinstance(res, dict):
+            return None
+        status = str(res.get("status") or "").upper()
+        if status and status not in ("SUCCESS", "OK"):
+            err = res.get("error") or res.get("message") or res.get("response") or status
+            raise RuntimeError(f"Antigravity subscription error: {err}")
+        raw_usage = res.get("usage") if isinstance(res.get("usage"), dict) else {}
+        return {
+            "kind": "result",
+            "text": str(res.get("response") or res.get("result") or "").strip(),
+            "usage": {
+                "prompt_tokens": int(raw_usage.get("input_tokens") or 0),
+                "completion_tokens": int(raw_usage.get("output_tokens") or 0),
+                "cached_tokens": int(raw_usage.get("cache_read_tokens") or 0),
+            },
+        }
+    return None
 
 
 def parse_agy_json_output(stdout: str) -> tuple[str, dict[str, int]]:

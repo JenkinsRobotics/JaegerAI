@@ -48,6 +48,7 @@ def infer_provider_key(model_id: str) -> str:
         "agy:",
         "agy-gemini:",
         "agy-claude:",
+        "agy-acp:",
         "grok:",
         "claude:",
         "gemini-cli:",

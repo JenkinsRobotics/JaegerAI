@@ -28,6 +28,7 @@ from .antigravity_cli import (
     discover_agy_subscription_models,
     find_agy_binary,
     parse_agy_json_output,
+    parse_agy_stream_line,
 )
 from .grok_cli import (
     discover_grok_subscription_models,
@@ -49,6 +50,7 @@ CLI_SUBSCRIPTION_PREFIXES: tuple[str, ...] = (
     "agy:",
     "agy-gemini:",
     "agy-claude:",
+    "agy-acp:",
     "grok:",
     "claude:",
     "gemini-cli:",
@@ -442,7 +444,7 @@ class CliSubscriptionModel:
             binary = find_agy_binary()
             if not binary:
                 raise RuntimeError("Antigravity CLI (`agy`) is not installed.")
-            cmd = [binary, "-p", prompt, "--output-format", "json", "--disable-slash-commands"]
+            cmd = [binary, "-p", prompt, "--output-format", "stream-json", "--disable-slash-commands"]
             if self._slug and self._slug != "default":
                 cmd.extend(["--model", self._slug])
             return cmd
@@ -455,7 +457,8 @@ class CliSubscriptionModel:
                 "-p",
                 prompt,
                 "--output-format",
-                "json",
+                "stream-json",
+                "--include-partial-messages",
                 "--permission-mode",
                 "plan",
                 "--no-memory",
@@ -482,6 +485,104 @@ class CliSubscriptionModel:
             return cmd
         raise ValueError(f"Unsupported CLI subscription provider: {self._provider!r}")
 
+    def _consume_stream_line(
+        self,
+        raw_line: str,
+        chunks: list[str],
+        usage: dict[str, int],
+    ) -> tuple[bool, str]:
+        """Parse one NDJSON line from codex/agy/grok and emit live deltas. Returns (emitted_text, error_msg)."""
+        line = raw_line.strip()
+        if not line.startswith("{"):
+            return False, ""
+        if self._provider in ("agy", "agy-gemini", "agy-claude"):
+            parsed = parse_agy_stream_line(line)
+            if not parsed:
+                return False, ""
+            if parsed["kind"] == "text":
+                chunks.append(parsed["text"])
+                _emit_delta("text", parsed["text"])
+                return True, ""
+            if parsed["kind"] == "thinking":
+                _emit_delta("thinking", parsed["text"])
+                return False, ""
+            if parsed["kind"] == "result":
+                if parsed.get("usage"):
+                    usage.update(parsed["usage"])
+                if not chunks and parsed.get("text"):
+                    chunks.append(parsed["text"])
+                    _emit_delta("text", parsed["text"])
+                    return True, ""
+            return False, ""
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            logger.debug("Skipping non-JSON streaming line for %s", self._provider, exc_info=True)
+            return False, ""
+        if not isinstance(ev, Mapping):
+            return False, ""
+        if self._provider == "codex":
+            etype = ev.get("type")
+            if etype == "item.completed":
+                item = ev.get("item")
+                if isinstance(item, Mapping) and item.get("type") == "agent_message":
+                    txt = str(item.get("text") or "").strip()
+                    if txt:
+                        chunks.append(txt)
+                        _emit_delta("text", txt)
+                        return True, ""
+            elif etype == "turn.completed" and isinstance(ev.get("usage"), Mapping):
+                u = ev["usage"]
+                usage.update({
+                    "prompt_tokens": int(u.get("input_tokens") or 0),
+                    "completion_tokens": int(u.get("output_tokens") or 0),
+                    "cached_tokens": int(u.get("cached_input_tokens") or 0),
+                })
+            elif etype == "turn.failed":
+                err = ev.get("error")
+                return False, str(err.get("message") or "") if isinstance(err, Mapping) else str(err or "")
+            elif etype == "error":
+                return False, str(ev.get("message") or "")
+            return False, ""
+        if self._provider == "grok":
+            etype = ev.get("type")
+            if etype == "thinking" and ev.get("subtype") == "delta":
+                txt = str(ev.get("text") or "")
+                if txt:
+                    _emit_delta("thinking", txt)
+                return False, ""
+            if etype == "assistant":
+                msg = ev.get("message")
+                parts = msg.get("content") if isinstance(msg, Mapping) else None
+                emitted = False
+                if isinstance(parts, list):
+                    for part in parts:
+                        if isinstance(part, Mapping) and part.get("type") == "text":
+                            txt = str(part.get("text") or "")
+                            if txt:
+                                chunks.append(txt)
+                                _emit_delta("text", txt)
+                                emitted = True
+                return emitted, ""
+            if etype == "result":
+                if ev.get("is_error"):
+                    return False, str(ev.get("result") or ev.get("error") or "grok stream error")
+                raw_u = ev.get("usage")
+                if isinstance(raw_u, Mapping):
+                    usage.update({
+                        "prompt_tokens": int(raw_u.get("input_tokens") or raw_u.get("inputTokens") or 0),
+                        "completion_tokens": int(raw_u.get("output_tokens") or raw_u.get("outputTokens") or 0),
+                        "cached_tokens": int(raw_u.get("cache_read_input_tokens") or raw_u.get("cacheReadTokens") or 0),
+                    })
+                if not chunks and isinstance(ev.get("result"), str) and ev["result"].strip():
+                    chunks.append(ev["result"].strip())
+                    _emit_delta("text", ev["result"].strip())
+                    return True, ""
+                return False, ""
+            if etype == "error":
+                return False, str(ev.get("message") or ev.get("error") or "grok error")
+        return False, ""
+
     def complete(
         self,
         messages: Sequence[Mapping[str, Any]],
@@ -494,6 +595,15 @@ class CliSubscriptionModel:
     ) -> dict[str, Any]:
         _ = (tools, temperature, max_tokens)
         check_cancelled(cancel_event)
+        if self._provider in ("agy", "agy-gemini", "agy-claude") and os.environ.get("JAEGER_AGY_TRANSPORT", "").strip().lower() == "acp":
+            from .antigravity_acp import AntigravityAcpModel
+
+            try:
+                return AntigravityAcpModel(self.model_id, timeout_s=self.timeout_s).complete(
+                    messages, cancel_event=cancel_event,
+                )
+            except RuntimeError:
+                logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)
         prompt = _render_transcript_prompt(messages)
         cmd = self._build_command(prompt)
         env = dict(os.environ)
@@ -505,25 +615,95 @@ class CliSubscriptionModel:
             text=True,
             env=env,
         )
-        try:
-            stdout, stderr = proc.communicate(timeout=self.timeout_s)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s") from None
-        check_cancelled(cancel_event)
-        if self._provider == "codex":
-            content, usage = _parse_codex_ndjson(stdout)
-        elif self._provider in ("agy", "agy-gemini", "agy-claude"):
-            content, usage = parse_agy_json_output(stdout)
+        can_stream = (
+            self._provider in ("codex", "agy", "agy-gemini", "agy-claude", "grok")
+            and proc.stdout is not None
+            and hasattr(proc.stdout, "readline")
+            and callable(getattr(proc.stdout, "readline", None))
+            and not isinstance(proc.stdout, type(None))
+            and type(proc.stdout).__name__ != "MagicMock"
+        )
+        if can_stream:
+            chunks: list[str] = []
+            usage: dict[str, int] = {}
+            stderr_chunks: list[str] = []
+            raw_lines: list[str] = []
+            err_msg = ""
+            done_evt = threading.Event()
+            timed_out = threading.Event()
+
+            def _drain_stderr() -> None:
+                if proc.stderr is None:
+                    return
+                try:
+                    stderr_chunks.append(proc.stderr.read())
+                except OSError:
+                    logger.debug("CLI stderr drain ended for %s", self.model_id, exc_info=True)
+
+            def _watchdog() -> None:
+                deadline = time.monotonic() + self.timeout_s
+                while not done_evt.wait(0.1):
+                    if cancel_event is not None and cancel_event.is_set():
+                        proc.kill()
+                        return
+                    if time.monotonic() >= deadline:
+                        timed_out.set()
+                        proc.kill()
+                        return
+
+            stderr_t = threading.Thread(target=_drain_stderr, daemon=True)
+            watch_t = threading.Thread(target=_watchdog, daemon=True)
+            stderr_t.start()
+            watch_t.start()
+            try:
+                assert proc.stdout is not None
+                for raw_line in proc.stdout:
+                    raw_lines.append(raw_line)
+                    _, maybe_err = self._consume_stream_line(raw_line, chunks, usage)
+                    if maybe_err:
+                        err_msg = maybe_err
+                proc.wait(timeout=5.0)
+            finally:
+                done_evt.set()
+                stderr_t.join(timeout=1.0)
+                watch_t.join(timeout=1.0)
+            if timed_out.is_set():
+                raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s")
+            check_cancelled(cancel_event)
+            content = "".join(chunks).strip() if self._provider in ("agy", "agy-gemini", "agy-claude", "grok") else "\n\n".join(chunks).strip()
+            stderr = "".join(stderr_chunks)
+            stdout = "".join(raw_lines)
+            if not content and err_msg:
+                raise RuntimeError(f"{self._provider} subscription error: {err_msg}")
+            if not content and stdout.strip():
+                if self._provider == "codex":
+                    content, usage = _parse_codex_ndjson(stdout)
+                elif self._provider in ("agy", "agy-gemini", "agy-claude"):
+                    content, usage = parse_agy_json_output(stdout)
+                else:
+                    content, usage = _parse_json_cli_output(stdout, self._provider)
+                if content:
+                    _emit_delta("text", content)
         else:
-            content, usage = _parse_json_cli_output(stdout, self._provider)
+            try:
+                stdout, stderr = proc.communicate(timeout=self.timeout_s)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+                raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s") from None
+            check_cancelled(cancel_event)
+            if self._provider == "codex":
+                content, usage = _parse_codex_ndjson(stdout)
+            elif self._provider in ("agy", "agy-gemini", "agy-claude"):
+                content, usage = parse_agy_json_output(stdout)
+            else:
+                content, usage = _parse_json_cli_output(stdout, self._provider)
+            if content:
+                _emit_delta("text", content)
         if proc.returncode != 0 and not content:
             detail = (stderr or stdout or "").strip().splitlines()
             tail = detail[-1] if detail else f"exit code {proc.returncode}"
             raise RuntimeError(f"{self.model_id} failed: {tail}")
-        if content:
-            _emit_delta("text", content)
         return {
             "content": content,
             "tool_calls": [],

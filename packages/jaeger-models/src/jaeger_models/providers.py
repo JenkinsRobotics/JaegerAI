@@ -1140,6 +1140,7 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
         "agy:",
         "agy-gemini:",
         "agy-claude:",
+        "agy-acp:",
         "grok:",
         "claude:",
         "gemini-cli:",
@@ -1207,6 +1208,10 @@ def _build_default_model_inner(
         from .local_engine import LlamaCppChatModel
 
         return LlamaCppChatModel(chosen)
+    if chosen.startswith("agy-acp:"):
+        from .antigravity_acp import AntigravityAcpModel
+
+        return AntigravityAcpModel(chosen, **http_timeout)
     if chosen.startswith(("codex:", "agy:", "agy-gemini:", "agy-claude:", "grok:", "claude:", "gemini-cli:")):
         from .cli_subscription import CliSubscriptionModel
 

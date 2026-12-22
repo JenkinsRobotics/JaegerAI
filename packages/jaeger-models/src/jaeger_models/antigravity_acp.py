@@ -1,0 +1,364 @@
+"""Warm Google Antigravity ACP (`agy acp`) JSON-RPC 2.0 over stdio client & ModelPort.
+
+Uses Google's documented Agent Client Protocol (`agy acp`) so JaegerAI can run
+warm, token-streaming Antigravity turns (Gemini 4 Neon/Carbon/Hydrogen/Helium,
+Orchestrator, Claude Opus/Sonnet 5.5) over the user's existing personal
+Antigravity sign-in without cold-starting a subprocess per message.
+
+Layering invariant: lives in `jaeger-models` and imports only stdlib + sibling
+`jaeger_models` / `jaeger_contracts` modules.
+"""
+
+from __future__ import annotations
+
+import atexit
+import json
+import logging
+import os
+import queue
+import signal
+import subprocess
+import threading
+import time
+from dataclasses import dataclass
+from typing import Any, Mapping, Sequence
+
+from jaeger_contracts import ModelProfile
+
+from .antigravity_cli import find_agy_binary
+from .providers import _emit_delta, check_cancelled
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "AGY_ACP_PREFIX",
+    "AntigravityAcpClient",
+    "AntigravityAcpModel",
+    "close_shared_agy_acp_client",
+    "get_shared_agy_acp_client",
+]
+
+AGY_ACP_PREFIX = "agy-acp:"
+
+
+def _kill_process_group(proc: subprocess.Popen[str]) -> None:
+    try:
+        if os.name == "posix" and proc.pid:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        logger.debug("Process group terminate skipped for agy acp pid=%s", proc.pid, exc_info=True)
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        try:
+            if os.name == "posix" and proc.pid:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            logger.debug("Process group kill skipped for agy acp pid=%s", proc.pid, exc_info=True)
+
+
+class AntigravityAcpClient:
+    """Thread-safe warm `agy acp` JSON-RPC 2.0 stdio client with cancellation support."""
+
+    def __init__(self, *, binary: str | None = None, cwd: str | None = None) -> None:
+        self._binary = binary
+        self._cwd = cwd or os.getcwd()
+        self._lock = threading.RLock()
+        self._proc: subprocess.Popen[str] | None = None
+        self._inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
+        self._req_id = 0
+        self._stderr_lines: list[str] = []
+
+    def _alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def close(self) -> None:
+        with self._lock:
+            proc, self._proc = self._proc, None
+            if proc is not None:
+                _kill_process_group(proc)
+
+    def _pump_stdout(self, stream: Any, inbox: queue.Queue[dict[str, Any] | None]) -> None:
+        try:
+            for raw in stream:
+                line = raw.strip()
+                if not line or not line.startswith("{"):
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    logger.debug("Skipping non-JSON `agy acp` stdout line", exc_info=True)
+                    continue
+                if isinstance(msg, dict):
+                    inbox.put(msg)
+        except OSError:
+            logger.debug("`agy acp` stdout pump closed", exc_info=True)
+        finally:
+            inbox.put(None)
+
+    def _pump_stderr(self, stream: Any) -> None:
+        try:
+            for raw in stream:
+                s = raw.strip()
+                if s:
+                    self._stderr_lines.append(s[:240])
+                    if len(self._stderr_lines) > 40:
+                        self._stderr_lines.pop(0)
+        except OSError:
+            logger.debug("`agy acp` stderr pump closed", exc_info=True)
+
+    def _send(self, payload: Mapping[str, Any]) -> None:
+        if not self._alive() or self._proc is None or self._proc.stdin is None:
+            raise RuntimeError("`agy acp` process is not running.")
+        self._proc.stdin.write(json.dumps(payload) + "\n")
+        self._proc.stdin.flush()
+
+    def _next_id(self) -> int:
+        self._req_id += 1
+        return self._req_id
+
+    def _ensure_started(self, timeout_s: float = 20.0) -> None:
+        if self._alive():
+            return
+        self.close()
+        binary = self._binary or find_agy_binary()
+        if not binary:
+            raise RuntimeError("Antigravity CLI (`agy`) is not installed.")
+        env = dict(os.environ)
+        env.setdefault("NO_COLOR", "1")
+        self._inbox = queue.Queue()
+        self._stderr_lines = []
+        self._proc = subprocess.Popen(
+            [binary, "acp"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=self._cwd,
+            env=env,
+            start_new_session=(os.name == "posix"),
+        )
+        threading.Thread(target=self._pump_stdout, args=(self._proc.stdout, self._inbox), daemon=True).start()
+        threading.Thread(target=self._pump_stderr, args=(self._proc.stderr,), daemon=True).start()
+        req_id = self._next_id()
+        self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "method": "initialize",
+                "params": {"protocolVersion": 1, "clientInfo": {"name": "jaeger-ai", "version": "0.0.9"}},
+            }
+        )
+        self._wait_response(req_id, timeout_s=timeout_s)
+
+    def _wait_response(
+        self,
+        req_id: int,
+        *,
+        timeout_s: float,
+        cancel_event: threading.Event | None = None,
+        session_id: str = "",
+        on_update: Any = None,
+    ) -> dict[str, Any]:
+        deadline = time.monotonic() + max(1.0, float(timeout_s))
+        cancelled_sent = False
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                if session_id and not cancelled_sent:
+                    cancelled_sent = True
+                    try:
+                        self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}})
+                    except OSError:
+                        logger.debug("Could not send ACP session/cancel", exc_info=True)
+                self.close()
+                check_cancelled(cancel_event)
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                self.close()
+                raise RuntimeError(f"`agy acp` request {req_id} timed out after {timeout_s:.0f}s")
+            try:
+                msg = self._inbox.get(timeout=min(0.2, rem))
+            except queue.Empty:
+                msg = {"_idle": True}
+            if isinstance(msg, dict) and msg.get("_idle"):
+                continue
+            if msg is None:
+                tail = self._stderr_lines[-1] if self._stderr_lines else "unexpected EOF"
+                self.close()
+                raise RuntimeError(f"`agy acp` exited unexpectedly: {tail}")
+            if msg.get("id") == req_id:
+                if "error" in msg and msg["error"]:
+                    err = msg["error"]
+                    detail = err.get("message") if isinstance(err, Mapping) else str(err)
+                    raise RuntimeError(f"Antigravity ACP error: {detail}")
+                res = msg.get("result")
+                return res if isinstance(res, dict) else {}
+            if msg.get("method") == "session/update" and on_update is not None:
+                params = msg.get("params")
+                if isinstance(params, Mapping):
+                    on_update(params)
+
+    def prompt(
+        self,
+        prompt_text: str,
+        *,
+        model_slug: str = "",
+        timeout_s: float = 180.0,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[str, dict[str, int]]:
+        """Run one prompt turn over the warm `agy acp` process with live delta streaming."""
+        with self._lock:
+            check_cancelled(cancel_event)
+            self._ensure_started(timeout_s=min(25.0, timeout_s))
+            new_id = self._next_id()
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": new_id,
+                    "method": "session/new",
+                    "params": {"cwd": self._cwd, "mcpServers": []},
+                }
+            )
+            created = self._wait_response(new_id, timeout_s=min(25.0, timeout_s), cancel_event=cancel_event)
+            sid = str(created.get("sessionId") or "").strip()
+            if not sid:
+                raise RuntimeError("`agy acp` session/new did not return a sessionId.")
+
+            if model_slug and model_slug != "default":
+                set_id = self._next_id()
+                self._send(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": set_id,
+                        "method": "session/set_model",
+                        "params": {"sessionId": sid, "modelId": model_slug},
+                    }
+                )
+                try:
+                    self._wait_response(set_id, timeout_s=10.0, cancel_event=cancel_event, session_id=sid)
+                except RuntimeError:
+                    logger.debug("`agy acp` session/set_model(%s) rejected; continuing with active session model", model_slug, exc_info=True)
+
+            chunks: list[str] = []
+
+            def _handle_update(params: Mapping[str, Any]) -> None:
+                upd = params.get("update")
+                if not isinstance(upd, Mapping):
+                    return
+                kind = str(upd.get("sessionUpdate") or "")
+                content = upd.get("content")
+                text = str(content.get("text") or "") if isinstance(content, Mapping) else ""
+                if not text:
+                    return
+                if kind == "agent_message_chunk":
+                    chunks.append(text)
+                    _emit_delta("text", text)
+                elif kind == "agent_thought_chunk":
+                    _emit_delta("thinking", text)
+
+            prompt_id = self._next_id()
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": prompt_id,
+                    "method": "session/prompt",
+                    "params": {"sessionId": sid, "prompt": [{"type": "text", "text": prompt_text}]},
+                }
+            )
+            result = self._wait_response(
+                prompt_id,
+                timeout_s=timeout_s,
+                cancel_event=cancel_event,
+                session_id=sid,
+                on_update=_handle_update,
+            )
+            raw_usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
+            usage = {
+                "prompt_tokens": int(raw_usage.get("inputTokens") or raw_usage.get("input_tokens") or 0),
+                "completion_tokens": int(raw_usage.get("outputTokens") or raw_usage.get("output_tokens") or 0),
+                "cached_tokens": int(raw_usage.get("cachedReadTokens") or raw_usage.get("cache_read_tokens") or 0),
+            }
+            return "".join(chunks).strip(), usage
+
+
+_SHARED_LOCK = threading.Lock()
+_SHARED_CLIENT: AntigravityAcpClient | None = None
+
+
+def get_shared_agy_acp_client() -> AntigravityAcpClient:
+    global _SHARED_CLIENT
+    with _SHARED_LOCK:
+        if _SHARED_CLIENT is None:
+            _SHARED_CLIENT = AntigravityAcpClient()
+        return _SHARED_CLIENT
+
+
+def close_shared_agy_acp_client() -> None:
+    global _SHARED_CLIENT
+    with _SHARED_LOCK:
+        client, _SHARED_CLIENT = _SHARED_CLIENT, None
+    if client is not None:
+        client.close()
+
+
+atexit.register(close_shared_agy_acp_client)
+
+
+@dataclass
+class AntigravityAcpModel:
+    """`ModelPort` backed by a warm `agy acp` session with real-time token streaming."""
+
+    model_id: str
+    timeout_s: float = 180.0
+    client: AntigravityAcpClient | None = None
+
+    def __post_init__(self) -> None:
+        if ":" in self.model_id:
+            self._provider, self._slug = self.model_id.split(":", 1)
+        else:
+            self._provider, self._slug = "agy-acp", self.model_id
+        self._provider = self._provider.strip().lower()
+        self._slug = self._slug.strip()
+
+    @property
+    def name(self) -> str:
+        return self.model_id
+
+    def profile(self, model_id: str) -> ModelProfile:
+        return ModelProfile(model_id=model_id, provider=self._provider, context_window=1_000_000)
+
+    def complete(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        *,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+        cancel_event: threading.Event | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        from .cli_subscription import _render_transcript_prompt
+
+        _ = (tools, temperature, max_tokens)
+        check_cancelled(cancel_event)
+        prompt_text = _render_transcript_prompt(messages)
+        acp = self.client or get_shared_agy_acp_client()
+        content, usage = acp.prompt(
+            prompt_text,
+            model_slug=self._slug,
+            timeout_s=self.timeout_s,
+            cancel_event=cancel_event,
+        )
+        return {
+            "content": content,
+            "tool_calls": [],
+            "usage": usage,
+            "model": self.model_id,
+            "served_model": self._slug or self.model_id,
+            "provider": self._provider,
+            "finish_reason": "stop",
+        }
