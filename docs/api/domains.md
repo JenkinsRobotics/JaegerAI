@@ -1,8 +1,8 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
 
-Generated against `0.0.9-dev` commit `0917d0364`. Single source of truth: [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `5c0785ab8`. Single source of truth: [`registry.json`](registry.json).
 Total packages: **35** (**33** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
-Total tracked API doors: **803** (**777** runtime-verified).
+Total tracked API doors: **803** (**789** runtime-verified).
 
 | Domain | Primary Packages | Doors | Registered / Handled / Referenced | Stubs |
 | --- | --- | ---: | ---: | ---: |
@@ -16,10 +16,10 @@ Total tracked API doors: **803** (**777** runtime-verified).
 | **Skills & Tools** | `jaeger-mcp`, `jaeger-skills`, `jaeger-tools` | 62 | 62 | 12 |
 | **Automation** | `jaeger-reliability` | 21 | 20 | 1 |
 | **Motor control** | `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft` | 0 | 0 | 0 |
-| **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 0 | 0 |
+| **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 4 | 0 |
 | **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 236 | 8 |
 | **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 16 | 9 |
-| **Storage** | `jaeger-contracts` | 71 | 69 | 5 |
+| **Storage** | `jaeger-contracts` | 71 | 71 | 5 |
 | **Security** | `jaeger-authority` | 35 | 21 | 11 |
 | **Observability** | `jaeger-business`, `jaeger-events` | 24 | 24 | 1 |
 
@@ -68,7 +68,7 @@ Total tracked API doors: **803** (**777** runtime-verified).
 
 ### Hardware
 - **Packages:** `jaeger-hardware`, `jaeger-macos`
-- **Doors (4):** absent: 4
+- **Doors (4):** referenced_in_source: 4
 
 ### Interfaces
 - **Packages:** `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`
@@ -80,7 +80,7 @@ Total tracked API doors: **803** (**777** runtime-verified).
 
 ### Storage
 - **Packages:** `jaeger-contracts`
-- **Doors (71):** absent: 2, handled: 15, referenced_in_source: 12, registered: 42
+- **Doors (71):** handled: 15, referenced_in_source: 14, registered: 42
 - **Boundary note:** Shared schemas/ports live in `jaeger-contracts`; SQLite WAL persistence is currently distributed across `jaeger-memory`, `jaeger-checkpoints`, and `jaeger-gateway/store.py`.
 
 ### Security

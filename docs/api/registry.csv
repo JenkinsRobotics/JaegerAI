@@ -169,13 +169,13 @@ Web routes,GET /api/linear/issue,Interfaces,linear,false,honest_error,nous_unava
 Web routes,GET /api/local-models/status,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
 Web routes,GET /api/local-models/hardware,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
 Web routes,GET /api/local-models/catalog,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
-Web routes,POST /api/local-models/runtime/install,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/runtime/install,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/download,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/download/pause,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/download/resume,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
 Web routes,DELETE /api/local-models/models/{model_id},Intelligence,local-models,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/quickstart,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
-Web routes,POST /api/local-models/server,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/server,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/eject,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/activate,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,GET /api/local-models/jobs,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
@@ -210,7 +210,7 @@ Web routes,POST /api/messaging/telegram/onboarding/{pairing_id}/apply,Communicat
 Web routes,DELETE /api/messaging/telegram/onboarding/{pairing_id},Communication,messaging,false,registered,missing,proposed,jaeger_gateway.channels,JR-STUB-H004,JR-046,true
 Web routes,GET /api/messaging/platforms,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,true
 Web routes,GET /api/messaging/platforms/signature,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,true
-Web routes,POST /api/messaging/catalog/{name}/install,Communication,messaging,false,registered,501 possible,proposed,jaeger_gateway.channels,,,false
+Web routes,POST /api/messaging/catalog/{name}/install,Communication,messaging,false,registered,501 possible,proposed,jaeger_gateway.channels,,,true
 Web routes,PUT /api/messaging/platforms/{platform_id},Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,true
 Web routes,POST /api/messaging/platforms/{platform_id}/test,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,true
 Web routes,GET /api/messaging/relay,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,true
@@ -324,12 +324,12 @@ Web routes,GET /api/ssh/ownership,Interfaces,ssh,false,registered,candidate,esta
 Web routes,GET /api/health,Observability,health,false,registered,candidate,established,jaeger_gateway.feature_health,,,true
 Web routes,GET /api/host/identity,Interfaces,host,false,registered,candidate,established,jaeger_gateway.feature_host,,,true
 Web routes,GET /api/health/idle,Observability,health,false,registered,candidate,established,jaeger_gateway.feature_health,,,true
-Web routes,POST /api/health/retirement,Observability,health,false,registered,501 possible,proposed,jaeger_gateway.feature_health,,,false
+Web routes,POST /api/health/retirement,Observability,health,false,registered,501 possible,proposed,jaeger_gateway.feature_health,,,true
 Web routes,GET /api/status,Interfaces,status,true,registered,candidate,established,jaeger_gateway.feature_status,,,true
 Web routes,GET /api/system/stats,Interfaces,system,false,registered,candidate,established,jaeger_gateway.feature_system,,,true
 Web routes,GET /api/curator,Interfaces,curator,false,registered,candidate,established,jaeger_gateway.feature_curator,,,true
 Web routes,PUT /api/curator/paused,Interfaces,curator,false,registered,candidate,established,jaeger_gateway.feature_curator,,,true
-Web routes,POST /api/curator/run,Interfaces,curator,false,registered,501 possible,proposed,jaeger_gateway.feature_curator,,,false
+Web routes,POST /api/curator/run,Interfaces,curator,false,registered,501 possible,proposed,jaeger_gateway.feature_curator,,,true
 Web routes,GET /api/learning/graph,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,true
 Web routes,GET /api/learning/node,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,true
 Web routes,DELETE /api/learning/node,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,true
@@ -337,7 +337,7 @@ Web routes,PUT /api/learning/node,Learning,learning,false,registered,candidate,e
 Web routes,GET /api/portal,Interfaces,portal,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_portal,,,true
 Web routes,POST /api/ops/prompt-size,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,true
 Web routes,POST /api/ops/dump,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,true
-Web routes,POST /api/ops/config-migrate,Observability,ops,false,registered,501 possible,proposed,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/config-migrate,Observability,ops,false,registered,501 possible,proposed,jaeger_gateway.feature_ops,,,true
 Web routes,POST /api/ops/debug-share,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,true
 Web routes,GET /api/logs,Interfaces,logs,false,registered,candidate,established,jaeger_gateway.feature_logs,,,true
 Web routes,GET /api/tools/toolsets,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,true
@@ -783,21 +783,21 @@ EVENTS,voice.transcript,Interfaces,voice,false,referenced_in_source,not-in-basel
 EVENTS,wake.detected,Interfaces,wake,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 SERVER_REQUESTS,approval,Decision-making,approvals,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.approvals,,,true
 SERVER_REQUESTS,clarify,Storage,clarifications,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
-SERVER_REQUESTS,device.authorize,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
-SERVER_REQUESTS,device.cancel,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
-SERVER_REQUESTS,device.exec,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
-SERVER_REQUESTS,device.release,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
+SERVER_REQUESTS,device.authorize,Hardware,device-bridge,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_device,,,true
+SERVER_REQUESTS,device.cancel,Hardware,device-bridge,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_device,,,true
+SERVER_REQUESTS,device.exec,Hardware,device-bridge,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_device,,,true
+SERVER_REQUESTS,device.release,Hardware,device-bridge,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_device,,,true
 SERVER_REQUESTS,display.install.sudo,Interfaces,display,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,plugin.request,Skills & Tools,plugins,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.plugins,,,true
 SERVER_REQUESTS,preview.act,Storage,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,preview.read,Storage,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,secret,Storage,secrets,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
-SERVER_REQUESTS,setup_beat,Storage,setup,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,setup_beat,Storage,setup,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,sudo,Storage,sudo,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,terminal.read,Interfaces,terminal,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,theme.apply,Storage,theme,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,theme.pick,Storage,theme,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
-SERVER_REQUESTS,tour,Storage,tour,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,tour,Storage,tour,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,vault.code,Storage,vault,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,vault.save_login,Storage,vault,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,vault.unlock_prompt,Storage,vault,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true

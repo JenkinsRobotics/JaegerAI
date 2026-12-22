@@ -449,6 +449,27 @@ def handle_ops_and_interaction_ws_rpc(
         kind = str(params.get("kind") or params.get("request_kind") or params.get("type") or "").strip().lower()
         if kind in POLICY_BLOCKED_SERVER_REQUESTS:
             raise ContractValidationError(4003, f"Server request '{kind}' is blocked on the Jaeger phone bridge by fail-closed security policy.")
+        if kind in ("device.authorize", "device.cancel", "device.exec", "device.release"):
+            dev_id = str(params.get("device_id") or params.get("id") or "default").strip()
+            devs = dict(state.get_section("device_bridge") or {})
+            if kind == "device.authorize":
+                approved = bool(params.get("approved", False))
+                devs[dev_id] = {"device_id": dev_id, "authorized": approved, "updated_at": time.time()}
+                state.set_section("device_bridge", devs)
+                return {"ok": True, "kind": kind, "device": devs[dev_id]}
+            if kind == "device.release":
+                devs.pop(dev_id, None)
+                state.set_section("device_bridge", devs)
+                return {"ok": True, "kind": kind, "device_id": dev_id, "released": True}
+            if kind == "device.cancel":
+                return {"ok": True, "kind": kind, "device_id": dev_id, "cancelled": True}
+            if not (devs.get(dev_id) or {}).get("authorized"):
+                raise ContractValidationError(4003, f"Device '{dev_id}' is not authorized; explicit device.authorize approval is required before device.exec.")
+            return {"ok": True, "kind": kind, "device_id": dev_id, "status": "accepted"}
+        if kind in ("setup_beat", "tour"):
+            step = str(params.get("step") or params.get("beat") or "ack").strip()
+            updated = state.update_section("onboarding", lambda s: {**s, f"last_{kind}": step, "updated_at": time.time()})
+            return {"ok": True, "kind": kind, "step": step, "onboarding": updated}
         return authority.dispatch("request.respond", dict(params), lambda _s, _c: None, caller=caller)
 
     return None

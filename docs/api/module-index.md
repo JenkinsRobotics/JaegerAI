@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `0917d0364` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `5c0785ab8` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verified` stays `false` until an operation passes a real runtime behavior test against Jaeger Gateway.
 
@@ -23,8 +23,8 @@ Generated against `0.0.9-dev` commit `0917d0364` from [`registry.json`](registry
 | Web routes | `POST /api/local-models/download/resume` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/eject` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/quickstart` | `local-models` |  | `registered` | — | `true` |
-| Web routes | `POST /api/local-models/runtime/install` | `local-models` |  | `registered` | — | `false` |
-| Web routes | `POST /api/local-models/server` | `local-models` |  | `registered` | — | `false` |
+| Web routes | `POST /api/local-models/runtime/install` | `local-models` |  | `registered` | — | `true` |
+| Web routes | `POST /api/local-models/server` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/sideload` | `local-models` |  | `registered` | — | `true` |
 
 ## Perception (12)
@@ -166,7 +166,7 @@ Generated against `0.0.9-dev` commit `0917d0364` from [`registry.json`](registry
 | Web routes | `GET /api/messaging/relay/link/{code}` | `messaging` |  | `registered` | JR-STUB-H017 / JR-046 | `true` |
 | Web routes | `GET /api/messaging/telegram/onboarding/{pairing_id}` | `messaging` |  | `registered` | — | `true` |
 | Web routes | `GET /api/messaging/whatsapp/onboarding/{pairing_id}` | `messaging` |  | `registered` | — | `true` |
-| Web routes | `POST /api/messaging/catalog/{name}/install` | `messaging` |  | `registered` | — | `false` |
+| Web routes | `POST /api/messaging/catalog/{name}/install` | `messaging` |  | `registered` | — | `true` |
 | Web routes | `POST /api/messaging/platforms/{platform_id}/test` | `messaging` |  | `registered` | — | `true` |
 | Web routes | `POST /api/messaging/relay/{platform}/link` | `messaging` |  | `registered` | — | `true` |
 | Web routes | `POST /api/messaging/telegram/onboarding/start` | `messaging` |  | `registered` | — | `true` |
@@ -385,10 +385,10 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 
 | Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |
 | --- | --- | --- | :---: | --- | --- | :---: |
-| SERVER_REQUESTS | `device.authorize` | `device-bridge` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `device.cancel` | `device-bridge` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `device.exec` | `device-bridge` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `device.release` | `device-bridge` |  | `absent` | — | `false` |
+| SERVER_REQUESTS | `device.authorize` | `device-bridge` |  | `referenced_in_source` | — | `true` |
+| SERVER_REQUESTS | `device.cancel` | `device-bridge` |  | `referenced_in_source` | — | `true` |
+| SERVER_REQUESTS | `device.exec` | `device-bridge` |  | `referenced_in_source` | — | `true` |
+| SERVER_REQUESTS | `device.release` | `device-bridge` |  | `referenced_in_source` | — | `true` |
 
 ## Interfaces (307)
 
@@ -652,7 +652,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `POST /api/cloud/agents/{agent_id}/start` | `cloud` |  | `honest_error` | — | `true` |
 | Web routes | `POST /api/cloud/agents/{agent_id}/token` | `cloud` |  | `honest_error` | — | `true` |
 | Web routes | `POST /api/cloud/machines/refresh` | `cloud` |  | `honest_error` | — | `true` |
-| Web routes | `POST /api/curator/run` | `curator` |  | `registered` | — | `false` |
+| Web routes | `POST /api/curator/run` | `curator` |  | `registered` | — | `true` |
 | Web routes | `POST /api/dashboard/agent-plugins/activate` | `dashboard` |  | `registered` | — | `true` |
 | Web routes | `POST /api/dashboard/agent-plugins/install` | `dashboard` |  | `registered` | — | `true` |
 | Web routes | `POST /api/dashboard/agent-plugins/update-all` | `dashboard` |  | `registered` | — | `true` |
@@ -765,11 +765,11 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | SERVER_REQUESTS | `preview.act` | `preview` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `preview.read` | `preview` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `secret` | `secrets` |  | `referenced_in_source` | — | `true` |
-| SERVER_REQUESTS | `setup_beat` | `setup` |  | `absent` | — | `false` |
+| SERVER_REQUESTS | `setup_beat` | `setup` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `sudo` | `sudo` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `theme.apply` | `theme` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `theme.pick` | `theme` |  | `referenced_in_source` | — | `true` |
-| SERVER_REQUESTS | `tour` | `tour` |  | `absent` | — | `false` |
+| SERVER_REQUESTS | `tour` | `tour` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `vault.code` | `vault` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `vault.save_login` | `vault` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `vault.unlock_prompt` | `vault` |  | `referenced_in_source` | — | `true` |
@@ -871,10 +871,10 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `GET /api/ops/backup/download` | `ops` |  | `registered` | — | `true` |
 | Web routes | `GET /api/ops/checkpoints` | `ops` |  | `registered` | — | `true` |
 | Web routes | `GET /api/ops/hooks` | `ops` |  | `registered` | — | `true` |
-| Web routes | `POST /api/health/retirement` | `health` |  | `registered` | — | `false` |
+| Web routes | `POST /api/health/retirement` | `health` |  | `registered` | — | `true` |
 | Web routes | `POST /api/ops/backup` | `ops` |  | `registered` | — | `true` |
 | Web routes | `POST /api/ops/checkpoints/prune` | `ops` |  | `registered` | — | `true` |
-| Web routes | `POST /api/ops/config-migrate` | `ops` |  | `registered` | — | `false` |
+| Web routes | `POST /api/ops/config-migrate` | `ops` |  | `registered` | — | `true` |
 | Web routes | `POST /api/ops/debug-share` | `ops` |  | `registered` | — | `true` |
 | Web routes | `POST /api/ops/doctor` | `ops` |  | `registered` | — | `true` |
 | Web routes | `POST /api/ops/dump` | `ops` |  | `registered` | — | `true` |

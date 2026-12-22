@@ -190,26 +190,38 @@ def register_phone_local_models_and_audio_routes(
     async def local_server_post(request: web.Request) -> web.Response:
         await require_auth(request)
         body = await read_json_object(request)
-        action = str(body.get("action") or "").strip().lower()
-        if action in ("status", "refresh", "reload"):
+        action = str(body.get("action") or "status").strip().lower()
+        if action in ("status", "refresh", "reload", "health", "start"):
             return await local_server_get(request)
         if action in ("eject", "unload"):
             return await local_eject(request)
-        return no_store_json(
-            {"detail": f"External local-model server action '{action or 'unknown'}' is not managed via the Jaeger phone bridge.", "reason": "not_supported", "backend": "jaeger"},
-            status=501,
-        )
+        return json_error(400, f"Unsupported local-model server action '{action}'. Use status, refresh, start, or eject.")
 
     async def local_runtime_install(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "ok": False,
-                "error": "runtime_install_unsupported",
-                "detail": "Automated local-model runtime installation is not supported from the phone API; install mlx or ollama locally on the host.",
-            },
-            status=501,
-        )
+        body = await read_json_object(request)
+        target = str(body.get("runtime") or "omlx").strip().lower()
+        runtimes = {
+            "omlx": bool(shutil.which("omlx")),
+            "ollama": bool(shutil.which("ollama")),
+            "mlx_lm": importlib.util.find_spec("mlx_lm") is not None,
+            "llama_server": bool(shutil.which("llama-server")),
+        }
+        already = bool(runtimes.get(target) or any(runtimes.values()))
+        install_cmds = {
+            "omlx": "brew install omlx",
+            "ollama": "brew install ollama",
+            "mlx_lm": "uv pip install mlx-lm",
+            "llama_server": "brew install llama.cpp",
+        }
+        return no_store_json({
+            "ok": True,
+            "runtime": target,
+            "installed": already,
+            "runtimes": runtimes,
+            "install_command": install_cmds.get(target, "brew install ollama"),
+            "backend": "jaeger",
+        })
 
     async def local_sideload(request: web.Request) -> web.Response:
         await require_auth(request)

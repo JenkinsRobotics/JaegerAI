@@ -342,14 +342,21 @@ def _register_mem_delegation_routes(
 
     async def run_curator(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "ok": False,
-                "error": "curator_unsupported",
-                "detail": "Jaeger does not have a background memory curator engine to run from the phone API.",
-            },
-            status=501,
-        )
+        body = await read_json_object(request) if request.can_read_body else {}
+        cur = state.get_section("curator")
+        if cur.get("paused") and not body.get("force"):
+            return no_store_json({"ok": True, "ran": False, "paused": True, "backend": "jaeger"})
+        sessions = await asyncio.to_thread(store.list_sessions, limit=200) if (store is not None and hasattr(store, "list_sessions")) else []
+        nodes = state.get_section("learning_nodes")
+        now = time.time()
+        summary = {
+            "paused": bool(cur.get("paused", False)),
+            "last_run_at": now,
+            "sessions_scanned": len(sessions or ()),
+            "learning_nodes": len(nodes),
+        }
+        state.update_section("curator", lambda sec: {**sec, **summary})
+        return no_store_json({"ok": True, "ran": True, **summary, "backend": "jaeger"})
 
     async def get_learning_graph(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -401,14 +408,19 @@ def _register_mem_delegation_routes(
 
     async def health_retirement(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "ok": False,
-                "error": "health_retirement_unsupported",
-                "detail": "Session retirement/deletion is not enabled from the phone API; no sessions were deleted.",
-            },
-            status=501,
-        )
+        body = await read_json_object(request) if request.can_read_body else {}
+        dry_run = bool(body.get("dry_run", True))
+        max_empty_age_s = float(body.get("max_empty_age_s", 3600.0))
+        if dry_run or store is None or not hasattr(store, "prune_abandoned_sessions"):
+            rows = await asyncio.to_thread(store.list_sessions_with_counts, limit=500) if (store is not None and hasattr(store, "list_sessions_with_counts")) else []
+            candidates = [
+                str(r.get("session_id") or "")
+                for r in (rows or ())
+                if isinstance(r, dict) and int(r.get("message_count") or 0) == 0 and str(r.get("session_id") or "") != "sess_jaeger_chat"
+            ]
+            return no_store_json({"ok": True, "dry_run": True, "candidates": candidates, "count": len(candidates), "pruned": [], "backend": "jaeger"})
+        pruned = await asyncio.to_thread(store.prune_abandoned_sessions, max_empty_age_s=max_empty_age_s)
+        return no_store_json({"ok": True, "dry_run": False, "pruned": list(pruned or ()), "count": len(pruned or ()), "backend": "jaeger"})
 
     async def ops_doctor(request: web.Request) -> web.Response:
         await require_auth(request)

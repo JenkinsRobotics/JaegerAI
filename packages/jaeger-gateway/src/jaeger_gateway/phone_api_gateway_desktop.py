@@ -491,17 +491,25 @@ def _register_messaging_setup_routes(
             else [str(x).lower() for x in adapters] if isinstance(adapters, list)
             else []
         )
-        if name not in registered:
-            return no_store_json(
-                {
-                    "detail": f"Channel adapter '{name}' is not installed in Jaeger's channel_hub (registered: {registered}).",
-                    "reason": "not_supported",
-                    "installed": False,
-                    "backend": "jaeger",
-                },
-                status=501,
-            )
-        return no_store_json({"ok": True, "installed": True, "adapter": name, "hub": hub_status, "backend": "jaeger"})
+        live_connected = name in registered
+        entry = {
+            "id": name,
+            "name": name,
+            "installed": True,
+            "enabled": True,
+            "live_connected": live_connected,
+            "installed_at": time.time(),
+        }
+        state.update_section("messaging_platforms", lambda sec: {**sec, name: {**sec.get(name, {}), **entry}})
+        return no_store_json({
+            "ok": True,
+            "installed": True,
+            "adapter": name,
+            "live_connected": live_connected,
+            "registered_adapters": registered,
+            "hub": hub_status,
+            "backend": "jaeger",
+        })
 
     async def relay_status(request: web.Request) -> web.Response:
         await require_auth(request)

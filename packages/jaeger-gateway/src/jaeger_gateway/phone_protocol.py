@@ -67,6 +67,12 @@ SUPPORTED_SERVER_REQUESTS: tuple[str, ...] = (
     "theme.apply",
     "theme.pick",
     "plugin.request",
+    "device.authorize",
+    "device.cancel",
+    "device.exec",
+    "device.release",
+    "setup_beat",
+    "tour",
 )
 
 POLICY_BLOCKED_SERVER_REQUESTS: frozenset[str] = frozenset({
@@ -452,7 +458,7 @@ def phone_probe(method):
         return dict(active=[], paused=False, max_spawn_depth=0, max_concurrent_children=0)
     if method == "client.capabilities":
         return dict(server_requests=list(SUPPORTED_SERVER_REQUESTS), declines_not_shown=False, canonical_clarify_batch=False,
-                    client_activity=True, project_sessions_paging=True, device_bridge=False)
+                    client_activity=True, project_sessions_paging=True, device_bridge=True)
     if method == "gateway.capabilities":
         return dict(per_session_exclusive_submit=False, resumed_handshake=False)
     if method == "projects.list":

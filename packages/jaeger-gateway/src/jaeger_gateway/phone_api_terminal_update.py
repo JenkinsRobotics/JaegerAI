@@ -217,14 +217,16 @@ def register_phone_terminal_update_routes(
 
     async def ops_config_migrate(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "ok": False,
-                "error": "config_migrate_unsupported",
-                "detail": "Jaeger does not provide an automated configuration migration via the phone API; no migration was applied.",
-            },
-            status=501,
-        )
+        stripped = 0
+        for sec_name in ("config", "config_overrides"):
+            raw = state.get_section(sec_name)
+            cleaned = _strip_secrets(raw)
+            if isinstance(cleaned, dict) and len(cleaned) != len(raw):
+                stripped += len(raw) - len(cleaned)
+                state.set_section(sec_name, cleaned)
+        meta = {"schema_version": "0.0.9", "migrated_at": time.time(), "stripped_secret_keys": stripped}
+        state.set_section("config_meta", meta)
+        return no_store_json({"ok": True, "migrated": True, **meta, "backend": "jaeger"})
 
     async def terminal_ws(request: web.Request) -> web.StreamResponse:
         await require_auth(request)
