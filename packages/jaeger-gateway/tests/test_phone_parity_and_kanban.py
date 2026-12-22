@@ -205,3 +205,23 @@ def test_hermes_openrpc_contract_bugfixes(tmp_path: Path) -> None:
     assert PhoneListener._as_epoch("2026-12-22T00:00:00Z") > 1_700_000_000.0
     assert PhoneListener._as_epoch("not-a-date") == 0.0
 
+    # 8. groups.peer.register returns registered=True and target_install_id for Hermes Desktop/iOS receipt check
+    preg = dispatch_extended_phone_ws_rpc(
+        "groups.peer.register",
+        {
+            "room_id": "room_1",
+            "member_id": "hermes",
+            "target_url": "http://127.0.0.1:9120",
+            "target_profile": "default",
+            "grant": "tok.sig",
+            "catalog": {"installation_id": "install:hermes-1"},
+        },
+        store=store,
+        authority=None,
+        caller=None,
+        state=state,
+        workspace_root=tmp_path,
+    )
+    assert preg is not None and preg["registered"] is True and preg["target_install_id"] == "install:hermes-1"
+
+

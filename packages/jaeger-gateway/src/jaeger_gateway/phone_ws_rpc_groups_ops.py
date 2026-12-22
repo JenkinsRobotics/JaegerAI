@@ -106,17 +106,29 @@ def _handle_group_peer_ws_rpc(
             return {"ok": True, "peer": updated[invite_id]}
         # Hermes cross-gateway registration with grant + catalog + target_url
         if params.get("grant") and params.get("target_url"):
+            catalog = params.get("catalog") if isinstance(params.get("catalog"), Mapping) else {}
+            target_install_id = str(catalog.get("installation_id") or params.get("target_install_id") or "")
             rec = {
                 "room_id": gid,
                 "member_id": str(params.get("member_id") or peer_name),
                 "target_profile": str(params.get("target_profile") or "default"),
                 "target_url": str(params.get("target_url")),
+                "target_install_id": target_install_id,
                 "status": "ready",
                 "registered_at": time.time(),
             }
             key = f"{gid}:{rec['member_id']}"
             state.update_section("group_peers", lambda s: {**s, key: rec})
-            return {"ok": True, "peer": rec, "status": "ready"}
+            return {
+                "ok": True,
+                "registered": True,
+                "room_id": gid,
+                "member_id": rec["member_id"],
+                "target_install_id": target_install_id,
+                "target_profile": rec["target_profile"],
+                "peer": rec,
+                "status": "ready",
+            }
         raise ContractValidationError(4004, "Invite not found or revoked")
 
     if method == "groups.peer.revoke":
