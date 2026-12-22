@@ -180,6 +180,33 @@ def test_parse_grok_models_and_usage_json() -> None:
     assert usage["plan"] == "Super"
 
 
+def test_read_codex_rate_limits_from_rollout(tmp_path) -> None:
+    from jaeger_models.cli_subscription import read_codex_rate_limits
+
+    day_dir = tmp_path / "2026" / "12" / "21"
+    day_dir.mkdir(parents=True)
+    rollout = day_dir / "rollout-1.jsonl"
+    rollout.write_text(
+        json.dumps({"type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 23.0, "window_minutes": 10080, "resets_at": 1_798_331_319},
+            "secondary": None,
+            "plan_type": "prolite",
+        }}}) + "\n",
+        encoding="utf-8",
+    )
+    parsed = read_codex_rate_limits(sessions_dir=tmp_path, now=1_798_000_000.0)
+    assert parsed is not None
+    assert parsed["remaining_percent"] == 77.0
+    assert parsed["used_percent"] == 23.0
+    assert parsed["plan"] == "prolite"
+    assert parsed["resets_at"].startswith("2026-12-27T")
+
+    # Once reset timestamp passes, remaining quota recovers to 100%.
+    after_reset = read_codex_rate_limits(sessions_dir=tmp_path, now=1_798_400_000.0)
+    assert after_reset is not None
+    assert after_reset["remaining_percent"] == 100.0
+
+
 def test_claude_authenticated_rejects_expired_token(tmp_path, monkeypatch) -> None:
     from jaeger_models.cli_subscription import _claude_authenticated
 

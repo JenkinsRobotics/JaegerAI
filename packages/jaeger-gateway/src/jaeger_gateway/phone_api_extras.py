@@ -33,6 +33,18 @@ def _git_cmd(cwd: Path, args: list[str], timeout: float = 4.0) -> tuple[int, str
         return 1, "", str(exc)
 
 
+def _provider_usage_summary(data: Any) -> dict[str, dict[str, Any]]:
+    providers_usage: dict[str, dict[str, Any]] = {}
+    for m in (data.get("models") if isinstance(data, dict) else []) or ():
+        if not isinstance(m, dict):
+            continue
+        prov = str(m.get("provider") or "")
+        u = m.get("provider_usage")
+        if prov and prov not in providers_usage and isinstance(u, dict):
+            providers_usage[prov] = {"label": str(m.get("provider_label") or prov), **u}
+    return providers_usage
+
+
 def register_phone_extra_routes(
     app: web.Application,
     *,
@@ -176,7 +188,13 @@ def register_phone_extra_routes(
             rows = await asyncio.to_thread(store.list_sessions_with_counts, limit=500)
             sessions = len(rows)
             messages = sum(int(r.get("message_count") or 0) for r in rows if isinstance(r, dict))
-        return no_store_json({"sessions": sessions, "messages": messages, "backend": "jaeger"})
+        data = await asyncio.to_thread(models_provider) if models_provider is not None else {}
+        return no_store_json({
+            "sessions": sessions,
+            "messages": messages,
+            "providers": _provider_usage_summary(data),
+            "backend": "jaeger",
+        })
 
     async def get_analytics_models(request: web.Request) -> web.Response:
         await require_auth(request)

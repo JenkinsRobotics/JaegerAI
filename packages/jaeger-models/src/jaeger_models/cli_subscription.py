@@ -17,6 +17,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -95,6 +96,80 @@ def _codex_authenticated() -> bool:
     return _has_file("~/.codex/auth.json")
 
 
+def _parse_codex_rate_limits_payload(rate_limits: Mapping[str, Any], *, now: float | None = None) -> dict[str, Any] | None:
+    """Convert Codex rollout `rate_limits` payload into Jaeger's `provider_usage` schema."""
+    ts = time.time() if now is None else float(now)
+    windows: list[tuple[float, float | None, int | None]] = []
+    for key in ("primary", "secondary"):
+        win = rate_limits.get(key)
+        if not isinstance(win, Mapping):
+            continue
+        used = win.get("used_percent")
+        if not isinstance(used, (int, float)):
+            continue
+        reset_raw = win.get("resets_at")
+        reset_ep = float(reset_raw) if isinstance(reset_raw, (int, float)) and reset_raw > 0 else None
+        # If a recorded window already reset in the past, its remaining quota is back to 100%.
+        if reset_ep is not None and reset_ep <= ts:
+            rem = 100.0
+            reset_ep = None
+        else:
+            rem = round(max(0.0, min(100.0, 100.0 - float(used))), 1)
+        win_min = int(win["window_minutes"]) if isinstance(win.get("window_minutes"), (int, float)) else None
+        windows.append((rem, reset_ep, win_min))
+    if not windows:
+        return None
+    # Surface the tightest (lowest remaining %) window.
+    rem, reset_ep, win_min = min(windows, key=lambda item: item[0])
+    out: dict[str, Any] = {
+        "remaining_percent": rem,
+        "used_percent": round(max(0.0, min(100.0, 100.0 - rem)), 1),
+        "plan": str(rate_limits.get("plan_type") or ""),
+        "source": "codex_rollout_live",
+    }
+    if win_min is not None:
+        out["window_minutes"] = win_min
+    if reset_ep is not None:
+        out["resets_at"] = datetime.fromtimestamp(reset_ep, tz=timezone.utc).isoformat()
+        out["resets_at_epoch"] = reset_ep
+    return out
+
+
+def read_codex_rate_limits(*, sessions_dir: Path | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """Read the latest ChatGPT/Codex rate-limit snapshot from local Codex session rollouts."""
+    root = sessions_dir or Path("~/.codex/sessions").expanduser()
+    try:
+        if not root.is_dir():
+            return None
+        files = sorted(root.rglob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        logger.debug("Could not scan Codex sessions directory %s", root, exc_info=True)
+        return None
+    for path in files[:5]:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            logger.debug("Could not read Codex rollout file %s", path, exc_info=True)
+            continue
+        for raw in reversed(lines):
+            if "rate_limits" not in raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except ValueError:
+                logger.debug("Skipping malformed Codex rollout line in %s", path, exc_info=True)
+                continue
+            if not isinstance(obj, Mapping):
+                continue
+            payload = obj.get("payload") if isinstance(obj.get("payload"), Mapping) else obj
+            rl = payload.get("rate_limits")
+            if isinstance(rl, Mapping):
+                parsed = _parse_codex_rate_limits_payload(rl, now=now)
+                if parsed is not None:
+                    return parsed
+    return None
+
+
 def _claude_authenticated() -> bool:
     p = Path("~/.claude/.credentials.json").expanduser()
     try:
@@ -125,17 +200,19 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
     """Return catalog entries for installed subscription CLIs on this machine."""
     out: list[dict[str, Any]] = []
     if _find_binary("codex") and _codex_authenticated():
+        codex_usage = read_codex_rate_limits()
         for slug, label in _DEFAULT_CODEX_MODELS:
-            out.append(
-                {
-                    "id": f"codex:{slug}",
-                    "provider": "codex",
-                    "label": label,
-                    "available": True,
-                    "billing_mode": "included",
-                    "auth_method": "subscription_cli",
-                }
-            )
+            row: dict[str, Any] = {
+                "id": f"codex:{slug}",
+                "provider": "codex",
+                "label": label,
+                "available": True,
+                "billing_mode": "included",
+                "auth_method": "subscription_cli",
+            }
+            if codex_usage:
+                row["provider_usage"] = dict(codex_usage)
+            out.append(row)
     out.extend(discover_agy_subscription_models())
     out.extend(discover_grok_subscription_models())
     if _find_binary("claude") and _claude_authenticated():

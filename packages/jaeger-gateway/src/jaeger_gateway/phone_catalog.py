@@ -123,6 +123,18 @@ def selectable_choice(data, provider, model):
 
 def picker(data, selected):
     result = dict(options(data, selected))
+    usage_by_slug = {}
+    for m in (data or {}).get("models") or ():
+        if not isinstance(m, dict):
+            continue
+        p = _parts(m.get("id"))
+        slug = "ollama_cloud" if m.get("provider") == "ollama_cloud" else (p[0] if p else "")
+        u = m.get("provider_usage")
+        if slug and slug not in usage_by_slug and isinstance(u, dict) and isinstance(u.get("remaining_percent"), (int, float)):
+            usage_by_slug[slug] = {
+                "remaining_percent": float(u["remaining_percent"]),
+                **({"resets_at": str(u["resets_at"])} if u.get("resets_at") else {}),
+            }
     rows = []
     for row in result.get("providers") or []:
         item = dict(row)
@@ -138,6 +150,8 @@ def picker(data, selected):
             selectable.append(name)
         item["selectable_models"] = selectable
         item["authenticated"] = bool(selectable)
+        if slug in usage_by_slug:
+            item["usage"] = usage_by_slug[slug]
         item["capabilities"] = {
             name: {"fast": False, "reasoning": False} for name in models
         }
