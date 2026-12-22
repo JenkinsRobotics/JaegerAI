@@ -39,6 +39,26 @@ def _sid(params: Mapping[str, Any]) -> str:
     return sid
 
 
+def _norm_project(rec: Mapping[str, Any]) -> dict[str, Any]:
+    pid = str(rec.get("id") or "default")
+    name = str(rec.get("name") or pid)
+    slug = str(rec.get("slug") or "".join(c if c.isalnum() or c in "-_" else "-" for c in name.lower()).strip("-") or pid)
+    raw_folders = rec.get("folders") or ([rec["path"]] if rec.get("path") else [])
+    folders = [
+        f if isinstance(f, dict) else {"path": str(f), "label": Path(str(f)).name or str(f)}
+        for f in raw_folders
+    ]
+    return {
+        **dict(rec),
+        "id": pid,
+        "slug": slug,
+        "name": name,
+        "label": str(rec.get("label") or name),
+        "created_at": int(rec.get("created_at") or time.time()),
+        "folders": folders,
+    }
+
+
 def _messages_for(store: Any, session_id: str, limit: int = 500) -> list[dict[str, Any]]:
     if store is None or not hasattr(store, "history_page"):
         return []
@@ -47,6 +67,45 @@ def _messages_for(store: Any, session_id: str, limit: int = 500) -> list[dict[st
         items = page.get("messages") or page.get("items") or []
         return [m for m in items if isinstance(m, dict)]
     return []
+
+
+def _handle_foreign_session_ws_rpc(
+    method: str,
+    params: Mapping[str, Any],
+    *,
+    store: Any,
+    state: PhoneBridgeState,
+) -> dict[str, Any] | None:
+    if method == "session.foreign.list":
+        imported = state.get_section("imported_sessions") or {}
+        items = [{"id": k, "title": (v or {}).get("title") or k, "message_count": len((v or {}).get("messages") or [])} for k, v in imported.items() if isinstance(v, dict)]
+        import socket
+        return {"host": socket.gethostname(), "sessions": items, "count": len(items)}
+
+    if method == "session.foreign.preview":
+        fid = str(params.get("id") or params.get("session_id") or "").strip()
+        imported = state.get_section("imported_sessions") or {}
+        item = imported.get(fid)
+        if not isinstance(item, dict):
+            raise ContractValidationError(4004, f"Foreign session '{fid}' not found")
+        return {"id": fid, "title": item.get("title") or fid, "messages": (item.get("messages") or [])[:50]}
+
+    if method == "session.foreign.import":
+        fid = str(params.get("id") or params.get("session_id") or "").strip()
+        imported = state.get_section("imported_sessions") or {}
+        item = imported.get(fid)
+        if not isinstance(item, dict):
+            raise ContractValidationError(4004, f"Foreign session '{fid}' not found")
+        created = store.create_session(title=str(item.get("title") or f"Imported {fid}")[:200])
+        new_sid = str(created.get("session_id"))
+        count = 0
+        for m in item.get("messages") or []:
+            if isinstance(m, dict) and str(m.get("content") or ""):
+                store.append_message(new_sid, role=str(m.get("role") or "user"), content=str(m.get("content")))
+                count += 1
+        return {"ok": True, "session_id": new_sid, "imported_messages": count, "source_id": fid}
+
+    return None
 
 
 def handle_session_ws_rpc(
@@ -68,10 +127,13 @@ def handle_session_ws_rpc(
         flags = (state.get_section("session_flags") or {}).get(sid, {})
         cwds = state.get_section("session_cwds") or {}
         msgs = _messages_for(store, sid, limit=500)
+        status_str = row.get("status") or "idle"
+        title_str = row.get("title") or ""
         return {
             "session_id": sid,
-            "title": row.get("title") or "",
-            "status": row.get("status") or "idle",
+            "title": title_str,
+            "status": status_str,
+            "output": f"Session {sid} ({title_str or 'Untitled'}): {status_str}, {len(msgs)} messages",
             "archived": bool((row.get("metadata") or {}).get("archived", False)),
             "hidden": bool(flags.get("hidden", False)),
             "cwd": cwds.get(sid) or str(workspace_root),
@@ -101,7 +163,7 @@ def handle_session_ws_rpc(
             raise ContractValidationError(4004, f"Session '{sid}' not found")
         hidden = bool(params.get("hidden", True))
         state.update_section("session_flags", lambda sec: {**sec, sid: {**(sec.get(sid) or {}), "hidden": hidden}})
-        return {"ok": True, "session_id": sid, "hidden": hidden}
+        return {"ok": True, "session_id": sid, "session_key": sid, "hidden": hidden}
 
     if method in ("session.cwd.set", "session.workspace.move"):
         sid = _sid(params)
@@ -121,7 +183,18 @@ def handle_session_ws_rpc(
         for m in msgs:
             role = str(m.get("role") or "user").lower()
             counts[role] = counts.get(role, 0) + 1
-        return {"session_id": sid, "total_events": len(msgs), "by_role": counts}
+        total_bytes = sum(len(str(m.get("content") or "").encode("utf-8")) for m in msgs)
+        return {
+            "session_id": sid,
+            "total_events": len(msgs),
+            "by_role": counts,
+            "sessions": 1,
+            "events": len(msgs),
+            "bytes": total_bytes,
+            "max_per_session": 50000,
+            "max_bytes_per_session": 16 * 1024 * 1024,
+            "max_bytes_process": 64 * 1024 * 1024,
+        }
 
     if method == "session.context_breakdown":
         sid = _sid(params)
@@ -133,13 +206,27 @@ def handle_session_ws_rpc(
             chars = len(str(m.get("content") or ""))
             by_role[role] = by_role.get(role, 0) + chars
             total_chars += chars
+        est_tokens = max(0, total_chars // 4)
+        ctx_max = 128000
+        categories = [
+            {"id": role, "label": role.title(), "tokens": chars // 4, "color": "#4f8ef7"}
+            for role, chars in sorted(by_role.items())
+        ]
         return {
             "session_id": sid,
             "message_count": len(msgs),
             "total_chars": total_chars,
-            "estimated_tokens": max(0, total_chars // 4),
+            "estimated_tokens": est_tokens,
             "chars_by_role": by_role,
             "tokens_by_role": {k: v // 4 for k, v in by_role.items()},
+            "categories": categories,
+            "context_max": ctx_max,
+            "context_used": est_tokens,
+            "context_percent": min(100, int((est_tokens * 100) / ctx_max)),
+            "estimated_total": est_tokens,
+            "context_estimated": True,
+            "context_source": "char_estimate",
+            "model": "jaeger",
         }
 
     if method in ("session.branch", "session.branch_stored", "session.branch_whole"):
@@ -154,15 +241,28 @@ def handle_session_ws_rpc(
         new_title = str(params.get("title") or f"{src_row.get('title') or 'Chat'} (branch)").strip()[:200]
         created = store.create_session(title=new_title)
         new_sid = str(created.get("session_id"))
-        copied = 0
+        copied_rows: list[dict[str, Any]] = []
         for m in msgs:
             role = str(m.get("role") or "user")
             content = str(m.get("content") or "")
             if content:
                 store.append_message(new_sid, role=role, content=content)
-                copied += 1
+                copied_rows.append({"role": role, "content": content})
+        copied = len(copied_rows)
         state.update_section("session_branches", lambda sec: {**sec, new_sid: {"parent_session_id": sid, "copied": copied, "created_at": time.time()}})
-        return {"ok": True, "session_id": new_sid, "parent_session_id": sid, "copied_messages": copied, "title": new_title}
+        return {
+            "ok": True,
+            "session_id": new_sid,
+            "stored_session_id": new_sid,
+            "parent": sid,
+            "parent_session_id": sid,
+            "copied_messages": copied,
+            "message_count": copied,
+            "messages": copied_rows,
+            "messages_omitted": method == "session.branch_stored",
+            "title": new_title,
+            "info": {"title": new_title, "profile": "default", "stored_session_id": new_sid},
+        }
 
     if method == "session.interrupt":
         sid = _sid(params)
@@ -171,7 +271,20 @@ def handle_session_ws_rpc(
                 authority.dispatch("prompt.stop", {"session_id": sid}, lambda _s, _c: None, caller=caller)
             except Exception:
                 _LOG.debug('session.interrupt prompt.stop fallback', exc_info=True)
-        return {"ok": True, "session_id": sid, "interrupted": True}
+        epoch = int(getattr(authority, "authority_epoch", 1) or 1)
+        inst_id = str(getattr(authority, "instance_id", "jaeger-local") or "jaeger-local")
+        return {
+            "ok": True,
+            "status": "interrupted",
+            "session_id": sid,
+            "interrupted": True,
+            "ref": {"profile_id": "default", "session_id": sid},
+            "instance_id": inst_id,
+            "authority_epoch": epoch,
+            "revision": 1,
+            "execution_generation": 0,
+            "execution_state": "idle",
+        }
 
     if method == "session.control":
         sid = _sid(params)
@@ -183,7 +296,19 @@ def handle_session_ws_rpc(
         elif action in ("release", "unlock"):
             sec = {"locked": False, "controller": "", "updated_at": time.time()}
             state.update_section("session_control", lambda s: {**s, sid: sec})
-        return {"session_id": sid, **sec}
+        ctrl_obj = {
+            "goal": sec.get("goal"),
+            "loop": sec.get("loop"),
+            "heartbeat": sec.get("heartbeat"),
+            "revision": str(sec.get("revision") or "1"),
+            "updated_at": float(sec.get("updated_at") or 0.0),
+        }
+        return {
+            "session_id": sid,
+            **sec,
+            "control": ctrl_obj,
+            "dispatch": {"type": action, "output": "", "notice": "", "message": "", "display": ""},
+        }
 
     if method == "session.compress":
         sid = _sid(params)
@@ -203,35 +328,10 @@ def handle_session_ws_rpc(
         last = msgs[-1]
         entry = {"message_id": last.get("id") or last.get("message_id") or f"idx_{len(msgs)-1}", "role": last.get("role"), "at": time.time()}
         state.update_section("session_undo_stack", lambda s: {**s, sid: [*(s.get(sid) or []), entry]})
-        return {"ok": True, "session_id": sid, "undone": entry, "non_destructive": True}
+        return {"ok": True, "session_id": sid, "undone": entry, "removed": 1, "non_destructive": True}
 
-    if method == "session.foreign.list":
-        imported = state.get_section("imported_sessions") or {}
-        items = [{"id": k, "title": (v or {}).get("title") or k, "message_count": len((v or {}).get("messages") or [])} for k, v in imported.items() if isinstance(v, dict)]
-        return {"sessions": items, "count": len(items)}
-
-    if method == "session.foreign.preview":
-        fid = str(params.get("id") or params.get("session_id") or "").strip()
-        imported = state.get_section("imported_sessions") or {}
-        item = imported.get(fid)
-        if not isinstance(item, dict):
-            raise ContractValidationError(4004, f"Foreign session '{fid}' not found")
-        return {"id": fid, "title": item.get("title") or fid, "messages": (item.get("messages") or [])[:50]}
-
-    if method == "session.foreign.import":
-        fid = str(params.get("id") or params.get("session_id") or "").strip()
-        imported = state.get_section("imported_sessions") or {}
-        item = imported.get(fid)
-        if not isinstance(item, dict):
-            raise ContractValidationError(4004, f"Foreign session '{fid}' not found")
-        created = store.create_session(title=str(item.get("title") or f"Imported {fid}")[:200])
-        new_sid = str(created.get("session_id"))
-        count = 0
-        for m in item.get("messages") or []:
-            if isinstance(m, dict) and str(m.get("content") or ""):
-                store.append_message(new_sid, role=str(m.get("role") or "user"), content=str(m.get("content")))
-                count += 1
-        return {"ok": True, "session_id": new_sid, "imported_messages": count, "source_id": fid}
+    if method.startswith("session.foreign."):
+        return _handle_foreign_session_ws_rpc(method, params, store=store, state=state)
 
     return None
 
@@ -250,11 +350,19 @@ def handle_profiles_projects_rollback_ws_rpc(
         pid = str(params.get("profile") or params.get("id") or "default").strip()
         profs = state.get_section("profiles") or {}
         if pid == "default" and pid not in profs:
-            return {"id": "default", "name": "Default", "description": "Jaeger default profile", "backend": "jaeger"}
+            return {"id": "default", "name": "default", "model": {"provider": "", "default": ""}, "description": "Jaeger default profile", "backend": "jaeger"}
         item = profs.get(pid)
         if not isinstance(item, dict):
             raise ContractValidationError(4004, f"Profile '{pid}' not found")
-        return {"id": pid, **item}
+        raw_mdl = item.get("model")
+        if isinstance(raw_mdl, dict):
+            mdl = {"provider": str(raw_mdl.get("provider") or ""), "default": str(raw_mdl.get("default") or "")}
+        elif isinstance(raw_mdl, str) and raw_mdl.strip():
+            prov, sep, mname = raw_mdl.partition(":")
+            mdl = {"provider": prov if sep else "", "default": mname if sep else raw_mdl}
+        else:
+            mdl = {"provider": "", "default": ""}
+        return {**item, "id": pid, "name": str(item.get("name") or pid), "model": mdl}
 
     if method == "profiles.create":
         actor = str(getattr(caller, "actor", "") or "")
@@ -268,15 +376,16 @@ def handle_profiles_projects_rollback_ws_rpc(
         pid = str(params.get("id") or f"prof_{uuid.uuid4().hex[:8]}").strip()
         rec = {"id": pid, "name": name[:120], "description": str(params.get("description") or "")[:500], "created_at": time.time()}
         state.update_section("profiles", lambda s: {**s, pid: rec})
-        return {"ok": True, "profile": rec}
+        return {"ok": True, "name": rec["name"], "path": str(workspace_root), "mirrored": {}, "profile": rec}
 
     if method == "profiles.configure":
         pid = str(params.get("profile") or params.get("id") or "default").strip()
         patch = params.get("config") if isinstance(params.get("config"), Mapping) else {k: v for k, v in params.items() if k not in ("profile", "id")}
         _check_no_secret_keys(patch)
-        allowed = {k: v for k, v in patch.items() if k in ("name", "description", "model", "system_prompt", "skills", "theme")}
+        allowed = {k: v for k, v in patch.items() if k in ("name", "description", "model", "system_prompt", "skills", "theme", "soul", "toolsets", "mcp_servers")}
         updated = state.update_section("profiles", lambda s: {**s, pid: {**(s.get(pid) or {"id": pid}), **allowed, "updated_at": time.time()}})
-        return {"ok": True, "profile": updated[pid]}
+        applied_flags = {k: True for k in allowed if k in ("ui_meta", "soul", "description", "model", "skills", "toolsets", "mcp_servers")}
+        return {"ok": True, "applied": applied_flags, "profile": updated[pid]}
 
     if method == "profiles.get_asset":
         pid = str(params.get("profile") or params.get("id") or "default").strip()
@@ -286,7 +395,7 @@ def handle_profiles_projects_rollback_ws_rpc(
         assets = (state.get_section("profile_assets") or {}).get(pid) or {}
         if asset not in assets:
             raise ContractValidationError(4004, f"Asset '{asset}' not found for profile '{pid}'")
-        return {"profile": pid, "asset": asset, "content": assets[asset]}
+        return {"found": True, "profile": pid, "asset": asset, "content": assets[asset]}
 
     if method == "profiles.set_asset":
         pid = str(params.get("profile") or params.get("id") or "default").strip()
@@ -306,7 +415,7 @@ def handle_profiles_projects_rollback_ws_rpc(
         raw_path = str(params.get("path") or params.get("cwd") or ".").strip()
         resolved = _safe_workspace_path(workspace_root, raw_path)
         pid = str(params.get("id") or f"proj_{uuid.uuid4().hex[:8]}").strip()
-        rec = {"id": pid, "name": name[:120], "path": str(resolved), "archived": False, "created_at": time.time()}
+        rec = _norm_project({"id": pid, "name": name[:120], "path": str(resolved), "archived": False, "created_at": int(time.time())})
         state.update_section("projects", lambda s: {**s, pid: rec})
         return {"ok": True, "project": rec}
 
@@ -315,7 +424,7 @@ def handle_profiles_projects_rollback_ws_rpc(
         item = (state.get_section("projects") or {}).get(pid)
         if not isinstance(item, dict):
             raise ContractValidationError(4004, f"Project '{pid}' not found")
-        return {"project": item}
+        return {"project": _norm_project(item)}
 
     if method == "projects.archive":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
@@ -323,16 +432,16 @@ def handle_profiles_projects_rollback_ws_rpc(
         projs = state.get_section("projects") or {}
         if pid not in projs:
             raise ContractValidationError(4004, f"Project '{pid}' not found")
-        updated = state.update_section("projects", lambda s: {**s, pid: {**s[pid], "archived": archived}})
-        return {"ok": True, "project": updated[pid]}
+        updated = state.update_section("projects", lambda s: {**s, pid: _norm_project({**s[pid], "archived": archived})})
+        return {"ok": True, "project": updated[pid], "projects": [_norm_project(v) for v in updated.values() if isinstance(v, dict)]}
 
     if method == "projects.delete":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
         projs = state.get_section("projects") or {}
         if pid not in projs:
             raise ContractValidationError(4004, f"Project '{pid}' not found")
-        state.update_section("projects", lambda s: {k: v for k, v in s.items() if k != pid})
-        return {"ok": True, "deleted": pid, "files_deleted": False}
+        updated = state.update_section("projects", lambda s: {k: v for k, v in s.items() if k != pid})
+        return {"ok": True, "deleted": pid, "files_deleted": False, "projects": [_norm_project(v) for v in updated.values() if isinstance(v, dict)]}
 
     if method == "projects.set_active":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
@@ -347,8 +456,8 @@ def handle_profiles_projects_rollback_ws_rpc(
         target = str(_safe_workspace_path(workspace_root, raw_cwd))
         for p in (state.get_section("projects") or {}).values():
             if isinstance(p, dict) and p.get("path") and target.startswith(str(p["path"])):
-                return {"project": p}
-        return {"project": None}
+                return {"cwd": target, "project": _norm_project(p)}
+        return {"cwd": target, "project": None}
 
     if method == "projects.project_sessions":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
@@ -364,11 +473,11 @@ def handle_profiles_projects_rollback_ws_rpc(
         root = workspace_root.resolve()
         repos: list[dict[str, str]] = []
         if (root / ".git").exists():
-            repos.append({"name": root.name, "path": str(root)})
+            repos.append({"name": root.name, "path": str(root), "root": str(root)})
         if root.exists():
             for child in sorted(root.iterdir()):
                 if child.is_dir() and not child.name.startswith(".") and (child / ".git").exists():
-                    repos.append({"name": child.name, "path": str(child)})
+                    repos.append({"name": child.name, "path": str(child), "root": str(child)})
                 if len(repos) >= 64:
                     break
         return {"repos": repos, "count": len(repos)}
@@ -379,12 +488,12 @@ def handle_profiles_projects_rollback_ws_rpc(
             raise ContractValidationError(4001, "repos must be a list")
         saved = []
         for r in raw_repos[:64]:
-            rpath = str(r.get("path") if isinstance(r, dict) else r).strip()
+            rpath = str(r.get("path") or r.get("root") if isinstance(r, dict) else r).strip()
             if rpath:
                 resolved = _safe_workspace_path(workspace_root, rpath)
-                saved.append({"name": resolved.name, "path": str(resolved)})
+                saved.append({"name": resolved.name, "path": str(resolved), "root": str(resolved)})
         state.update_section("project_meta", lambda s: {**s, "recorded_repos": saved})
-        return {"ok": True, "repos": saved, "count": len(saved)}
+        return {"ok": True, "accepted": True, "repos": saved, "count": len(saved)}
 
     if method == "rollback.diff":
         cid = str(params.get("checkpoint_id") or params.get("id") or "").strip()
@@ -404,6 +513,6 @@ def handle_profiles_projects_rollback_ws_rpc(
         if not isinstance(cp, dict):
             raise ContractValidationError(4004, f"Checkpoint '{cid}' not found")
         state.update_section("rollback_history", lambda s: {**s, "last_restored": {"checkpoint_id": cid, "at": time.time()}})
-        return {"ok": True, "checkpoint_id": cid, "restored_at": time.time()}
+        return {"ok": True, "success": True, "checkpoint_id": cid, "restored_at": time.time()}
 
     return None

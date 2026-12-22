@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `5c0785ab8` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `89d9c9a01` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verified` stays `false` until an operation passes a real runtime behavior test against Jaeger Gateway.
 

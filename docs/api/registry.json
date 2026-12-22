@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "5c0785ab8",
+  "revision": "89d9c9a01",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -12075,7 +12075,7 @@
       "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_ok"
+      "verification_status": "rpc_domain_4004"
     },
     {
       "surface": "METHODS",
@@ -12213,7 +12213,7 @@
       "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_ok"
+      "verification_status": "rpc_domain_4004"
     },
     {
       "surface": "METHODS",
@@ -12236,7 +12236,7 @@
       "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_ok"
+      "verification_status": "rpc_domain_4004"
     },
     {
       "surface": "METHODS",
@@ -12259,7 +12259,7 @@
       "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_ok"
+      "verification_status": "rpc_domain_4004"
     },
     {
       "surface": "METHODS",

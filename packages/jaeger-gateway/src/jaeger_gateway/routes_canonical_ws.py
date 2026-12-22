@@ -887,7 +887,17 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
     result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
     if method == "runtime.describe":
         allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS
-        return {**result, "methods": sorted(allowed)}
+        sorted_allowed = sorted(allowed)
+        return {
+            **result,
+            "profile_id": profile,
+            "capabilities": sorted_allowed,
+            "session_create": {
+                "sources": ["web", "phone", "cli"],
+                "parameters": ["title", "cwd", "model", "profile"],
+            },
+            "methods": sorted_allowed,
+        }
     if method == "session.resume" and params.get("include_messages") is False:
         # A deferred resume still needs the visible count for its transcript.
         handle = result["handle"]

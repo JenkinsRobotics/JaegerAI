@@ -1,6 +1,6 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
 
-Generated against `0.0.9-dev` commit `5c0785ab8`. Single source of truth: [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `89d9c9a01`. Single source of truth: [`registry.json`](registry.json).
 Total packages: **35** (**33** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
 Total tracked API doors: **803** (**789** runtime-verified).
 

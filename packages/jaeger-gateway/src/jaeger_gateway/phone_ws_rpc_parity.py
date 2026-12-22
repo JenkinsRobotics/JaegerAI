@@ -16,7 +16,8 @@ from typing import Any, Callable, Mapping
 from jaeger_models import discover_cli_subscription_models
 
 from .phone_api_state import PhoneBridgeState
-from .phone_ws_rpc_groups_relay import format_hermes_room
+from .phone_ws_rpc_groups_relay import format_hermes_room, normalize_authority_gateway_id
+from .phone_ws_rpc_sessions import _norm_project
 
 logger = logging.getLogger(__name__)
 
@@ -113,62 +114,86 @@ def _live_usage_bars(models_provider: Callable[[], dict[str, Any]] | None = None
     return bars
 
 
+def _norm_mcp_server(raw: Mapping[str, Any]) -> dict[str, Any]:
+    clean = {k: v for k, v in dict(raw).items() if k != "api_key"}
+    raw_env = clean.get("env")
+    env_list = list(raw_env.keys()) if isinstance(raw_env, Mapping) else (list(raw_env) if isinstance(raw_env, list) else [])
+    raw_tools = clean.get("tools")
+    tool_count = len(raw_tools) if isinstance(raw_tools, list) else int(raw_tools or 0)
+    raw_src = str(clean.get("source") or "config").strip().lower()
+    src = raw_src if raw_src in ("config", "plugin") else "config"
+    return {
+        **clean,
+        "name": str(clean.get("name") or "mcp"),
+        "transport": str(clean.get("transport") or ("http" if clean.get("url") else "stdio")),
+        "args": list(clean.get("args") or []),
+        "env": env_list,
+        "enabled": bool(clean.get("enabled", True)),
+        "source": src,
+        "tools": tool_count,
+        "connected": bool(clean.get("connected", False)),
+        "disabled": not bool(clean.get("enabled", True)),
+        "status": str(clean.get("status") or "configured"),
+    }
+
+
 def _handle_mcp_ws(method: str, p: Mapping[str, Any], state: PhoneBridgeState) -> dict[str, Any] | None:
     servers = state.data.setdefault("mcp_servers", {})
     oauth_flows = state.data.setdefault("mcp_oauth_flows", {})
     if method == "mcp.servers.status":
-        rows = [
-            {k: v for k, v in dict(s).items() if k != "api_key"}
-            for s in servers.values()
-            if isinstance(s, Mapping)
-        ]
-        return {"servers": rows, "count": len(rows)}
+        rows = [_norm_mcp_server(s) for s in servers.values() if isinstance(s, Mapping)]
+        return {"servers": rows, "count": len(rows), "checked_at": int(time.time())}
     if method == "mcp.servers.add":
         name = str(p.get("name") or p.get("id") or "").strip()
         if not name:
-            return {"ok": False, "error": "server name is required"}
-        rec = {
+            return {"ok": False, "name": "", "error": "server name is required", "server": _norm_mcp_server({"name": ""})}
+        rec = _norm_mcp_server({
             "name": name,
             "command": str(p.get("command") or ""),
             "url": str(p.get("url") or ""),
             "enabled": bool(p.get("enabled", True)),
             "status": "configured",
             "updated_at": time.time(),
-        }
+        })
         servers[name] = rec
         state.save()
-        return {"ok": True, "server": rec}
+        return {"ok": True, "name": name, "server": rec}
     if method == "mcp.servers.remove":
         name = str(p.get("name") or p.get("id") or "").strip()
         removed = servers.pop(name, None) is not None
         if removed:
             state.save()
-        return {"ok": removed, "name": name}
+        return {"ok": removed, "removed": removed, "name": name}
     if method == "mcp.servers.test":
         name = str(p.get("name") or p.get("id") or "").strip()
         rec = servers.get(name)
         if not isinstance(rec, Mapping):
-            return {"ok": False, "name": name, "error": "MCP server not found"}
+            return {"ok": False, "name": name, "tools": [], "oauth_needed": False, "error": "MCP server not found"}
         configured = bool(rec.get("command") or rec.get("url"))
-        return {"ok": configured, "name": name, "status": "reachable_config" if configured else "incomplete_config"}
+        return {"ok": configured, "name": name, "tools": [], "oauth_needed": False, "status": "reachable_config" if configured else "incomplete_config"}
     if method == "mcp.servers.set_api_key":
         name = str(p.get("name") or p.get("id") or "").strip()
+        env_var = str(p.get("env_var") or f"{name.upper().replace('-', '_')}_API_KEY")
         if name not in servers:
-            return {"ok": False, "error": "MCP server not found"}
+            return {"ok": False, "name": name, "env_var": env_var, "server": _norm_mcp_server({"name": name}), "error": "MCP server not found"}
         # Never echo secret values back over RPC.
         servers[name]["has_api_key"] = bool(str(p.get("api_key") or "").strip())
         state.save()
-        return {"ok": True, "name": name, "has_api_key": servers[name]["has_api_key"]}
+        return {"ok": True, "name": name, "env_var": env_var, "server": _norm_mcp_server(servers[name]), "has_api_key": servers[name]["has_api_key"]}
     if method == "mcp.servers.oauth.start":
         name = str(p.get("name") or p.get("server") or "").strip()
         flow_id = f"mcp_oauth_{uuid.uuid4().hex[:10]}"
         oauth_flows[flow_id] = {"flow_id": flow_id, "server": name, "status": "pending", "created_at": time.time()}
         state.save()
-        return {"ok": True, "flow_id": flow_id, "server": name, "status": "pending"}
+        return {"ok": True, "flow_id": flow_id, "session_id": flow_id, "auth_url": f"/api/mcp/oauth/callback/{name}?flow_id={flow_id}", "flow": flow_id, "server": name, "status": "pending"}
     if method == "mcp.servers.oauth.poll":
         flow_id = str(p.get("flow_id") or "").strip()
         flow = oauth_flows.get(flow_id)
-        return {"ok": flow is not None, "flow": dict(flow) if isinstance(flow, Mapping) else None}
+        if isinstance(flow, Mapping):
+            raw_st = str(flow.get("status") or "pending").strip().lower()
+            status = raw_st if raw_st in ("pending", "approved", "error") else "pending"
+            return {"ok": True, "status": status, "flow": dict(flow)}
+        return {"ok": False, "status": "error", "error": "OAuth flow not found", "flow": None}
     if method == "mcp.servers.oauth.callback":
         flow_id = str(p.get("flow_id") or "").strip()
         if flow_id in oauth_flows:
@@ -195,62 +220,120 @@ def _handle_projects_groups_learning_ws(
     if method.startswith("projects."):
         projects = state.data.setdefault("projects", {})
         pid = str(p.get("project_id") or p.get("id") or "default").strip()
-        proj = projects.setdefault(pid, {"id": pid, "name": pid, "folders": [str(workspace_root)], "primary": False})
+        proj = projects.setdefault(pid, _norm_project({"id": pid, "name": pid, "folders": [str(workspace_root)], "primary": False}))
         folders = list(proj.get("folders") or [])
         if method == "projects.add_folder":
             folder = str(p.get("folder") or p.get("path") or "").strip()
-            if folder and folder not in folders:
-                folders.append(folder)
-            proj["folders"] = folders
+            existing_paths = {f["path"] if isinstance(f, dict) else str(f) for f in folders}
+            if folder and folder not in existing_paths:
+                folders.append({"path": folder, "label": Path(folder).name or folder})
+            proj = _norm_project({**proj, "folders": folders})
+            projects[pid] = proj
             state.save()
             return {"ok": True, "project": proj}
         if method == "projects.remove_folder":
             folder = str(p.get("folder") or p.get("path") or "").strip()
-            proj["folders"] = [f for f in folders if f != folder]
+            kept = [f for f in folders if (f.get("path") if isinstance(f, dict) else str(f)) != folder]
+            proj = _norm_project({**proj, "folders": kept})
+            projects[pid] = proj
             state.save()
             return {"ok": True, "project": proj}
         if method == "projects.set_primary":
             for k, row in projects.items():
                 if isinstance(row, dict):
                     row["primary"] = (k == pid)
+            proj = _norm_project(projects[pid])
+            projects[pid] = proj
             state.save()
-            return {"ok": True, "primary_project_id": pid}
+            return {"ok": True, "primary_project_id": pid, "project": proj}
         if method == "projects.update":
             for field in ("name", "description", "cwd"):
                 if field in p:
                     proj[field] = str(p[field])
+            proj = _norm_project(proj)
+            projects[pid] = proj
             state.save()
             return {"ok": True, "project": proj}
     if method.startswith("groups."):
         groups = state.get_section("groups") or {}
         gid = str(p.get("room_id") or p.get("group_id") or p.get("id") or "").strip()
         grp = groups.get(gid)
+        auth_gw = normalize_authority_gateway_id(authority_gateway_id)
         if not isinstance(grp, dict):
-            return {"ok": False, "error": "Group not found", "group_id": gid, "room_id": gid}
+            from .contracts import ContractValidationError
+            raise ContractValidationError(4004, f"Group '{gid}' not found")
+        auth_obj = {"gateway_id": auth_gw, "epoch": int(grp.get("authority_epoch") or 1)}
         if method == "groups.context":
-            return {"ok": True, "room_id": gid, "group_id": gid, "context": grp.get("context") or "", "members": list(grp.get("members") or [])}
+            ctx_val = grp.get("context") if isinstance(grp.get("context"), dict) else {"purpose": str(grp.get("context") or ""), "notes": ""}
+            ev = {"room_id": gid, "seq": int(grp.get("latest_seq") or 0), "event_id": f"ev_{uuid.uuid4().hex[:8]}", "kind": "room.context_set", "actor": {"kind": "system", "id": "jaeger"}, "payload": ctx_val, "created_at": time.time()}
+            return {"ok": True, "room_id": gid, "group_id": gid, "context": ctx_val, "event": ev, "members": list(grp.get("members") or [])}
         if method == "groups.rename":
             new_name = str(p.get("name") or p.get("title") or grp.get("name") or gid).strip()[:120]
             updated = state.update_section(
                 "groups",
                 lambda s: {**s, gid: {**s[gid], "name": new_name, "revision": int(s[gid].get("revision") or 1) + 1, "updated_at": time.time()}},
             )
-            return {"ok": True, "room_id": gid, "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id), "group": updated[gid]}
+            return {"ok": True, "room_id": gid, "room": format_hermes_room(updated[gid], authority_gateway_id=auth_gw), "group": updated[gid]}
         if method == "groups.demote":
             member = str(p.get("member") or p.get("member_id") or "").strip()
             updated = state.update_section(
                 "groups",
                 lambda s: {**s, gid: {**s[gid], "lead": "" if s[gid].get("lead") == member else s[gid].get("lead", ""), "updated_at": time.time()}},
             )
-            return {"ok": True, "room_id": gid, "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id), "group": updated[gid]}
+            return {
+                "ok": True,
+                "room_id": gid,
+                "authority_gateway_id": auth_gw,
+                "authority_epoch": int(updated[gid].get("authority_epoch") or 1),
+                "idempotent": False,
+                "room": format_hermes_room(updated[gid], authority_gateway_id=auth_gw),
+                "group": updated[gid],
+            }
         if method == "groups.log":
-            entries = list(grp.get("log") or grp.get("messages") or [])[-50:]
-            return {"ok": True, "room_id": gid, "group_id": gid, "entries": entries}
+            raw_events = list(grp.get("log") or [])[-50:]
+            latest = int(grp.get("latest_seq") or len(raw_events))
+            return {
+                "ok": True,
+                "room_id": gid,
+                "group_id": gid,
+                "events": raw_events,
+                "entries": raw_events,
+                "cursor": latest,
+                "latest_seq": latest,
+                "has_more": False,
+                "authority": auth_obj,
+            }
         if method == "groups.replica_state":
-            return {"ok": True, "room_id": gid, "group_id": gid, "replicated": bool(grp.get("replicated", False)), "replicas": list(grp.get("replicas") or [])}
+            latest = int(grp.get("latest_seq") or 0)
+            return {
+                "ok": True,
+                "room_id": gid,
+                "group_id": gid,
+                "name": str(grp.get("name") or gid),
+                "members": list(grp.get("members") or []),
+                "authority": auth_obj,
+                "last_seq": latest,
+                "latest_seq": latest,
+                "event_bytes": 0,
+                "created_at": float(grp.get("created_at") or time.time()),
+                "updated_at": float(grp.get("updated_at") or time.time()),
+                "replicated": bool(grp.get("replicated", False)),
+                "replicas": list(grp.get("replicas") or []),
+            }
         if method == "groups.replicate":
             updated = state.update_section("groups", lambda s: {**s, gid: {**s[gid], "replicated": True, "updated_at": time.time()}})
-            return {"ok": True, "room_id": gid, "group_id": gid, "replicated": True, "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id)}
+            latest = int(updated[gid].get("latest_seq") or 0)
+            return {
+                "ok": True,
+                "room_id": gid,
+                "group_id": gid,
+                "stored_seq": latest,
+                "ingested": 0,
+                "authority": auth_obj,
+                "caught_up": True,
+                "replicated": True,
+                "room": format_hermes_room(updated[gid], authority_gateway_id=auth_gw),
+            }
     if method.startswith("learning."):
         nodes = dict(state.get_section("learning_nodes") or {})
         lid = str(p.get("id") or p.get("frame_id") or "").strip()
@@ -306,38 +389,48 @@ def handle_parity_ws_rpc(
                 agents.append(dict(row))
         return {"agents": agents, "total": len(agents)}
     if method in ("tools.list", "toolsets.list"):
-        raw = tools_provider() if tools_provider is not None else {}
-        tools = list(raw.get("tools") or []) if isinstance(raw, Mapping) else []
-        if method == "tools.list":
-            return {"tools": tools, "count": len(tools)}
+        raw = tools_provider() if tools_provider is not None else []
+        tools = list(raw.get("tools") or []) if isinstance(raw, Mapping) else (list(raw) if isinstance(raw, list) else [])
         grouped: dict[str, list[str]] = {}
         for t in tools:
             if isinstance(t, Mapping) and t.get("name"):
                 cat = str(t.get("category") or t.get("toolset") or "core")
                 grouped.setdefault(cat, []).append(str(t["name"]))
-        return {"toolsets": [{"name": k, "tools": sorted(v), "count": len(v)} for k, v in sorted(grouped.items())]}
+        toolsets = [
+            {"name": k, "description": f"{k.title()} tools", "tools": sorted(v), "tool_count": len(v), "count": len(v), "enabled": True}
+            for k, v in sorted(grouped.items())
+        ]
+        if method == "tools.list":
+            return {"tools": tools, "count": len(tools), "toolsets": toolsets}
+        return {"toolsets": toolsets}
     if method == "plugins.list":
         reg = dict(state.get_section("agent_plugins") or {})
         pdir = workspace_root / "plugins"
         if pdir.is_dir():
             for entry in sorted(pdir.iterdir()):
                 if not entry.name.startswith("."):
-                    reg.setdefault(entry.name, {"name": entry.name, "enabled": True, "installed": True, "source": "jaeger_local"})
-        plugins = list(reg.values())
+                    reg.setdefault(entry.name, {"name": entry.name, "version": "0.0.9", "enabled": True, "installed": True, "source": "jaeger_local"})
+        plugins = [
+            {**dict(v), "name": str(v.get("name") or k), "version": str(v.get("version") or "0.0.9"), "enabled": bool(v.get("enabled", True))}
+            for k, v in reg.items()
+            if isinstance(v, Mapping)
+        ]
         return {"plugins": plugins, "count": len(plugins)}
     if method == "usage.bars":
         bars = _live_usage_bars(models_provider=models_provider)
-        return {"bars": bars, "count": len(bars)}
+        return {"available": bool(bars), "bars": bars, "count": len(bars)}
     if method == "subscription.state":
         bars = _live_usage_bars(models_provider=models_provider)
         return {
+            "ok": True,
+            "logged_in": bool(bars),
             "provider": "jaeger_multi_subscription",
             "billing_mode": "included",
             "active": bool(bars),
             "buckets": bars,
         }
     if method == "reload.env":
-        return {"ok": True, "reloaded": True, "backend": "jaeger"}
+        return {"ok": True, "reloaded": True, "updated": 0, "backend": "jaeger"}
     if method in ("session.steer", "session.redirect"):
         sid = str(p.get("session_id") or p.get("sessionId") or "").strip()
         msg = str(p.get("message") or p.get("prompt") or p.get("text") or p.get("target") or "").strip()
@@ -351,7 +444,8 @@ def handle_parity_ws_rpc(
         queue_map = state.data.setdefault("session_steers", {})
         queue_map.setdefault(sid or "default", []).append({"method": method, "message": msg, "dispatched": dispatched, "ts": time.time()})
         state.save()
-        return {"ok": True, "session_id": sid, "steered": True, "dispatched": dispatched}
+        epoch = int(getattr(authority, "authority_epoch", 1) or 1)
+        return {"ok": True, "status": "steered" if dispatched else "queued", "text": msg, "execution_generation": 0, "authority_epoch": epoch, "session_id": sid, "steered": True, "dispatched": dispatched}
     if method == "process.stop":
         pid = str(p.get("process_id") or p.get("session_id") or p.get("id") or "").strip()
         dispatched = False
@@ -365,7 +459,7 @@ def handle_parity_ws_rpc(
         if pid:
             stopped.append({"id": pid, "dispatched": dispatched, "ts": time.time()})
             state.save()
-        return {"ok": True, "process_id": pid, "stopped": True, "dispatched": dispatched}
+        return {"ok": True, "killed": 1 if dispatched else 0, "process_id": pid, "stopped": True, "dispatched": dispatched}
     mcp_res = _handle_mcp_ws(method, p, state)
     if mcp_res is not None:
         return mcp_res

@@ -92,7 +92,11 @@ def handle_media_and_attachments_ws_rpc(
             "created_at": time.time(),
         }
         state.update_section("ws_attachments", lambda s: {**s, att_id: rec})
-        return {"ok": True, "attachment": rec}
+        if method == "file.attach":
+            return {"ok": True, "attached": True, "name": target.name, "path": str(target), "ref_path": str(target), "ref_text": f"@{target.name}", "uploaded": False, "attachment": rec}
+        if method == "pdf.attach":
+            return {"ok": True, "attached": True, "filename": target.name, "pages_attached": 1, "pages": [{"path": str(target), "page": 1}], "count": 1, "text": "", "attachment": rec}
+        return {"ok": True, "attached": True, "attachment": rec}
 
     if method in ("media.attach_bytes", "image.attach_bytes"):
         b64 = str(params.get("data_base64") or params.get("bytes_b64") or params.get("data") or "").strip()
@@ -108,26 +112,27 @@ def handle_media_and_attachments_ws_rpc(
         att_id = f"att_{uuid.uuid4().hex[:10]}"
         dest = _upload_dir(workspace_root) / f"{att_id}_{fname}"
         dest.write_bytes(raw)
+        mime_val = str(params.get("mime_type") or params.get("mime") or "application/octet-stream")
         rec = {
             "id": att_id,
             "kind": method.split(".", 1)[0],
             "name": fname,
             "path": str(dest),
             "size": len(raw),
-            "mime_type": str(params.get("mime_type") or "application/octet-stream"),
+            "mime_type": mime_val,
             "session_id": str(params.get("session_id") or ""),
             "created_at": time.time(),
         }
         state.update_section("ws_attachments", lambda s: {**s, att_id: rec})
-        return {"ok": True, "attachment": rec}
+        return {"ok": True, "attached": True, "mime": mime_val, "attachment": rec}
 
     if method == "image.detach":
         att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
         atts = state.get_section("ws_attachments") or {}
         if att_id not in atts:
             raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
-        state.update_section("ws_attachments", lambda s: {k: v for k, v in s.items() if k != att_id})
-        return {"ok": True, "detached": att_id}
+        rem = state.update_section("ws_attachments", lambda s: {k: v for k, v in s.items() if k != att_id})
+        return {"ok": True, "detached": True, "detached_id": att_id, "count": len(rem)}
 
     if method == "image.render":
         att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
@@ -140,6 +145,7 @@ def handle_media_and_attachments_ws_rpc(
         raw = p.read_bytes()[:524288]
         return {
             "ok": True,
+            "mode": "base64",
             "id": att_id,
             "mime_type": rec.get("mime_type") or "image/png",
             "size": len(raw),
@@ -150,8 +156,19 @@ def handle_media_and_attachments_ws_rpc(
         text = str(params.get("text") or "")
         pid = f"paste_{uuid.uuid4().hex[:8]}"
         lines = text.splitlines()
-        state.update_section("pastes", lambda s: {**s, pid: {"chars": len(text), "lines": len(lines), "at": time.time()}})
-        return {"ok": True, "paste_id": pid, "chars": len(text), "lines": len(lines), "preview": text[:200]}
+        dest = _upload_dir(workspace_root) / f"{pid}.txt"
+        dest.write_text(text, encoding="utf-8")
+        state.update_section("pastes", lambda s: {**s, pid: {"chars": len(text), "lines": len(lines), "path": str(dest), "at": time.time()}})
+        return {
+            "ok": True,
+            "attached": True,
+            "paste_id": pid,
+            "placeholder": f"[Pasted text #{pid}: {len(lines)} lines]",
+            "path": str(dest),
+            "chars": len(text),
+            "lines": len(lines),
+            "preview": text[:200],
+        }
 
     if method == "input.detect_drop":
         text = str(params.get("text") or "").strip()
@@ -166,7 +183,7 @@ def handle_media_and_attachments_ws_rpc(
                     detected.append({"path": str(p), "name": p.name, "size": p.stat().st_size})
             except ContractValidationError as exc:
                 _LOG.debug('input.detect_drop skipped out-of-workspace path: %s', exc)
-        return {"paths": detected, "count": len(detected)}
+        return {"matched": bool(detected), "paths": detected, "count": len(detected)}
 
     return None
 
@@ -189,14 +206,22 @@ def handle_system_and_misc_ws_rpc(
         raise ContractValidationError(4005, f"Method '{method}' is not supported on Jaeger.")
 
     if method == "machine.facts":
-        return {
+        plat = platform.system()
+        arch = platform.machine()
+        info = {
             "hostname": socket.gethostname(),
-            "platform": platform.system(),
+            "platform": plat,
             "release": platform.release(),
-            "arch": platform.machine(),
+            "arch": arch,
             "cpu_count": os.cpu_count() or 1,
             "python_version": sys.version.split()[0],
             "jaeger_version": "0.0.9",
+        }
+        return {
+            **info,
+            "machine": info,
+            "machine_kind": "apple_silicon" if plat == "Darwin" and arch == "arm64" else plat.lower(),
+            "has_nvidia_gpu": shutil.which("nvidia-smi") is not None,
         }
 
     if method == "project.facts":
@@ -214,15 +239,18 @@ def handle_system_and_misc_ws_rpc(
             proc = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=3, check=False)
             out = proc.stdout
             has_batt = "InternalBattery" in out
-            return {"present": has_batt, "source": "battery" if "Battery Power" in out else "ac", "raw": out.strip()[:200]}
-        return {"present": False, "source": "ac"}
+            return {"available": has_batt, "present": has_batt, "source": "battery" if "Battery Power" in out else "ac", "raw": out.strip()[:200]}
+        return {"available": False, "present": False, "source": "ac"}
 
     if method == "i18n.languages":
-        return {"languages": [{"code": "en", "name": "English"}], "default": "en"}
+        return {"languages": [{"id": "en", "code": "en", "name": "English", "endonym": "English", "rtl": False, "source": "builtin", "surfaces": ["core", "desktop"]}], "default": "en"}
 
     if method == "i18n.catalog":
-        locale = str(params.get("locale") or "en").strip().lower()
-        return {"locale": locale, "strings": {"app.name": "Jaeger", "status.ready": "Ready"}}
+        locale = str(params.get("locale") or params.get("lang") or "en").strip().lower()
+        raw_surface = str(params.get("surface") or "desktop").strip().lower()
+        surface = raw_surface if raw_surface in ("core", "tui", "desktop") else "desktop"
+        msgs = {"app.name": "Jaeger", "status.ready": "Ready"}
+        return {"lang": locale, "locale": locale, "surface": surface, "messages": msgs, "strings": msgs}
 
     if method in ("setup.status", "setup.runtime_check"):
         store_ok = bool(store is not None and (store.health_check().get("ok", True) if hasattr(store, "health_check") else True))
@@ -238,7 +266,7 @@ def handle_system_and_misc_ws_rpc(
 
     if method == "verification.status":
         store_ok = bool(store is not None and (store.health_check().get("ok", True) if hasattr(store, "health_check") else True))
-        return {"ok": store_ok, "verified": store_ok, "version": "0.0.9", "backend": "jaeger"}
+        return {"ok": store_ok, "verified": store_ok, "verification": {"status": "verified" if store_ok else "degraded"}, "version": "0.0.9", "backend": "jaeger"}
 
     if method == "client.activity":
         state.update_section("client_activity", lambda s: {**s, "last_seen": time.time(), "state": str(params.get("state") or "active")})
@@ -250,12 +278,24 @@ def handle_system_and_misc_ws_rpc(
         return {"ok": True, "paused": paused}
 
     if method == "insights.get":
-        rows = store.list_sessions(limit=200) if store is not None else []
-        return {"session_count": len(rows or []), "backend": "jaeger", "generated_at": time.time()}
+        rows = store.list_sessions_with_counts(limit=200) if (store is not None and hasattr(store, "list_sessions_with_counts")) else (store.list_sessions(limit=200) if store is not None else [])
+        msg_total = sum(int(r.get("message_count") or 0) for r in (rows or []) if isinstance(r, dict))
+        return {"days": int(params.get("days") or 30), "sessions": len(rows or []), "messages": msg_total, "session_count": len(rows or []), "backend": "jaeger", "generated_at": time.time()}
 
     if method == "learning.frames":
         nodes = state.get_section("learning_nodes") or {}
-        return {"frames": list(nodes.values()), "count": len(nodes)}
+        frames = [{"reveal": 1.0, "date": "", "visible": 1, "grid": [], **(v if isinstance(v, dict) else {})} for v in nodes.values()]
+        return {
+            "frames": frames,
+            "legend": [{"glyph": "M", "label": "Memory"}],
+            "categories": [{"glyph": "M", "label": "Memory"}],
+            "buckets": [],
+            "summary": [f"{len(frames)} learning entries"],
+            "axis": {"start": "", "end": ""},
+            "count": len(frames),
+            "cols": 0,
+            "rows": 0,
+        }
 
     if method in ("subagent.list", "subagent.roster"):
         rows = store.list_sessions(limit=100) if store is not None else []
@@ -267,7 +307,7 @@ def handle_system_and_misc_ws_rpc(
         if not sid:
             raise ContractValidationError(4001, "session_id is required")
         page = store.history_page(sid, limit=int(params.get("limit") or 20)) if (store is not None and hasattr(store, "history_page")) else {}
-        return {"session_id": sid, "messages": (page.get("messages") or []) if isinstance(page, dict) else []}
+        return {"subagent_id": sid, "session_id": sid, "messages": (page.get("messages") or []) if isinstance(page, dict) else []}
 
     if method == "subagent.steer":
         sid = str(params.get("session_id") or params.get("subagent_id") or "").strip()
@@ -275,21 +315,23 @@ def handle_system_and_misc_ws_rpc(
         if not sid or not text:
             raise ContractValidationError(4001, "session_id and text are required")
         res = authority.dispatch("prompt.steer", {"session_id": sid, "text": text}, lambda _s, _c: None, caller=caller)
-        return {"ok": True, "session_id": sid, "result": res}
+        return {"ok": True, "status": "steered", "subagent_id": sid, "text": text, "session_id": sid, "result": res}
 
     if method == "subagent.interrupt":
         sid = str(params.get("session_id") or params.get("subagent_id") or "").strip()
         if not sid:
             raise ContractValidationError(4001, "session_id is required")
+        found = bool(store is not None and store.get_session(sid) is not None)
         try:
             authority.dispatch("prompt.stop", {"session_id": sid}, lambda _s, _c: None, caller=caller)
         except Exception:
             _LOG.debug('subagent.interrupt prompt.stop fallback', exc_info=True)
-        return {"ok": True, "session_id": sid, "interrupted": True}
+        return {"ok": True, "found": found, "subagent_id": sid, "session_id": sid, "interrupted": True}
 
     if method == "spawn_tree.list":
         trees = state.get_section("spawn_trees") or {}
-        return {"trees": [{"id": k, **(v if isinstance(v, dict) else {})} for k, v in trees.items()], "count": len(trees)}
+        entries = [{"id": k, "path": f"spawn_trees/{k}.json", **(v if isinstance(v, dict) else {})} for k, v in trees.items()]
+        return {"entries": entries, "trees": entries, "count": len(entries)}
 
     if method == "spawn_tree.load":
         tid = str(params.get("id") or params.get("tree_id") or "").strip()
@@ -300,10 +342,11 @@ def handle_system_and_misc_ws_rpc(
 
     if method == "spawn_tree.save":
         tid = str(params.get("id") or params.get("tree_id") or f"tree_{uuid.uuid4().hex[:8]}").strip()
+        sid = str(params.get("session_id") or tid)
         nodes = params.get("nodes") if isinstance(params.get("nodes"), list) else []
         rec = {"id": tid, "nodes": nodes, "updated_at": time.time()}
         state.update_section("spawn_trees", lambda s: {**s, tid: rec})
-        return {"ok": True, "tree": rec}
+        return {"ok": True, "path": f"spawn_trees/{tid}.json", "session_id": sid, "tree": rec}
 
     if method == "terminal.resize":
         cols = max(20, min(500, int(params.get("cols") or 80)))
@@ -313,7 +356,7 @@ def handle_system_and_misc_ws_rpc(
 
     if method == "bot_delivery.list":
         items = state.get_section("bot_deliveries") or {}
-        return {"deliveries": list(items.values()), "count": len(items)}
+        return {"sender": "jaeger", "deliveries": list(items.values()), "count": len(items)}
 
     if method in ("onboarding.state", "onboarding.skip", "onboarding.set_run", "onboarding.start"):
         sec = dict(state.get_section("onboarding") or {"completed": False, "skipped": False, "running": False})
@@ -321,19 +364,25 @@ def handle_system_and_misc_ws_rpc(
             sec.update({"skipped": True, "completed": True, "running": False})
             state.set_section("onboarding", sec)
         elif method == "onboarding.set_run":
-            sec["running"] = bool(params.get("running", True))
+            sec["running"] = bool(params.get("running", params.get("run", True)))
             state.set_section("onboarding", sec)
         elif method == "onboarding.start":
             sec.update({"running": True, "skipped": False})
             state.set_section("onboarding", sec)
-        return {"ok": True, **sec}
+            sid = str(store.main_chat_session().get("session_id") or "sess_jaeger_chat") if (store is not None and hasattr(store, "main_chat_session")) else "sess_jaeger_chat"
+            return {"ok": True, "session_id": sid, "stored_session_id": sid, "resumed": False, "run_id": f"onb_{uuid.uuid4().hex[:8]}", **sec}
+        return {"ok": True, "run": bool(sec.get("running", False)), "eligible": not bool(sec.get("completed", False)), **sec}
 
     if method in ("display.lease.acquire", "display.lease.release"):
-        holder = str(params.get("holder") or "phone").strip()
+        raw_holder = str(params.get("holder") or "human").strip().lower()
+        holder = raw_holder if raw_holder in ("agent", "human") else "human"
+        now = time.time()
+        prev = state.get_section("display_lease") or {}
+        epoch = int(prev.get("epoch") or 0) + 1
         if method == "display.lease.acquire":
-            lease = {"active": True, "holder": holder, "acquired_at": time.time()}
+            lease = {"active": True, "holder": holder, "since": now, "epoch": epoch, "acquired_at": now}
         else:
-            lease = {"active": False, "holder": "", "released_at": time.time()}
+            lease = {"active": False, "holder": "human", "since": now, "epoch": epoch, "released_at": now}
         state.set_section("display_lease", lease)
         return {"ok": True, "lease": lease}
 
@@ -341,15 +390,21 @@ def handle_system_and_misc_ws_rpc(
         conns = state.get_section("connectors") or {}
         if method in ("connectors.list", "connectors.catalog"):
             safe = [{k: v for k, v in c.items() if not any(f in k.lower() for f in _SECRET_FRAGMENTS)} for c in conns.values() if isinstance(c, dict)]
-            return {"connectors": safe, "count": len(safe)}
+            return {"available": True, "connectors": safe, "count": len(safe)}
         if method == "connectors.tools":
-            return {"tools": [], "connectors": list(conns.keys())}
+            return {"connector": str(params.get("connector") or "jaeger"), "toolkit_version": "0.0.9", "etag": "jaeger", "fetched_at": time.time(), "source": "cache", "stale": False, "tools": [], "connectors": list(conns.keys())}
         if method == "connectors.policy.get":
-            return {"policy": state.get_section("connector_policy") or {"default": "ask"}}
+            pol = state.get_section("connector_policy") or {"default": "ask"}
+            rev = str(pol.get("revision") or "1")
+            eff = {"version": 1, "revision": rev, "issued_at_ms": int(time.time() * 1000), "mode": "unrestricted"}
+            return {"layers": [{"kind": "member", "revision": rev, "body": {"mode": "unrestricted"}}], "effective": eff, "policy": pol}
         if method == "connectors.policy.set":
             pol = {k: v for k, v in params.items() if not any(f in str(k).lower() for f in _SECRET_FRAGMENTS)}
-            updated = state.update_section("connector_policy", lambda s: {**s, **pol, "updated_at": time.time()})
-            return {"ok": True, "policy": updated}
+            now_s = time.time()
+            rev = str(int(now_s))
+            updated = state.update_section("connector_policy", lambda s: {**s, **pol, "revision": rev, "updated_at": now_s})
+            eff = {"version": 1, "revision": rev, "issued_at_ms": int(now_s * 1000), "mode": "unrestricted"}
+            return {"ok": True, "revision": rev, "effective": eff, "policy": updated}
         if method == "connectors.accounts.rename":
             aid = str(params.get("account_id") or params.get("id") or "").strip()
             name = str(params.get("name") or "").strip()

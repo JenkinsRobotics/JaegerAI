@@ -89,7 +89,14 @@ def register_phone_profile_session_routes(
                 if prof_filter and prof_filter != "all" and formatted["profile"] != prof_filter:
                     continue
                 rows.append(formatted)
-        return no_store_json({"sessions": rows, "total": len(rows)})
+        return no_store_json({
+            "sessions": rows,
+            "total": len(rows),
+            "recents": {"sessions": rows, "total": len(rows), "has_more": False},
+            "cron": {"sessions": [], "total": 0, "has_more": False},
+            "messaging": {"sessions": [], "total": 0, "has_more": False},
+            "errors": [],
+        })
 
     async def get_profile_soul(request: web.Request) -> web.Response:
         await require_auth(request)

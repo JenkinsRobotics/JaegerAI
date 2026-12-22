@@ -8,6 +8,8 @@ from typing import Any, Callable, Mapping
 
 from .contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
+from .phone_ws_rpc_parity import _norm_mcp_server
+from .phone_ws_rpc_sessions import _norm_project
 
 logger = logging.getLogger(__name__)
 
@@ -40,21 +42,17 @@ def _handle_live_probes(
 ) -> dict[str, Any] | None:
     if method == "projects.list":
         raw = state.get_section("projects") or {}
-        items = [dict(v) for v in raw.values() if isinstance(v, Mapping) and not v.get("archived")]
+        items = [_norm_project(v) for v in raw.values() if isinstance(v, Mapping) and not v.get("archived")]
         active_id = next((str(p.get("id") or "") for p in items if p.get("primary") or p.get("active")), None) or None
         return {"projects": items, "active_id": active_id}
     if method == "projects.tree":
         raw = state.get_section("projects") or {}
-        items = [dict(v) for v in raw.values() if isinstance(v, Mapping) and not v.get("archived")]
+        items = [_norm_project(v) for v in raw.values() if isinstance(v, Mapping) and not v.get("archived")]
         active_id = next((str(p.get("id") or "") for p in items if p.get("primary") or p.get("active")), None) or None
         return {"projects": items, "active_id": active_id, "scoped_session_ids": []}
     if method == "mcp.servers.list":
         raw = state.get_section("mcp_servers") or {}
-        servers = [
-            {k: v for k, v in dict(s).items() if k != "api_key"}
-            for s in raw.values()
-            if isinstance(s, Mapping)
-        ]
+        servers = [_norm_mcp_server(s) for s in raw.values() if isinstance(s, Mapping)]
         return {"servers": servers}
     if method == "connectors.accounts":
         raw = state.get_section("connector_accounts") or {}
@@ -149,12 +147,12 @@ def _handle_voice_and_wake(
         if method == "voice.toggle":
             enabled = bool(params["enabled"]) if "enabled" in params else not bool(cur.get("enabled", False))
             updated = state.update_section("voice", lambda s: {**cur, **s, "enabled": enabled, "updated_at": time.time()})
-            return {"ok": True, "enabled": bool(updated["enabled"]), "voice": updated}
+            return {"ok": True, "enabled": bool(updated["enabled"]), "record_key": "space", "tts": bool(updated["enabled"]), "voice": updated}
         if method == "voice.record":
             action = str(params.get("action") or ("stop" if params.get("stop") else "start")).strip().lower()
             recording = action != "stop"
             updated = state.update_section("voice", lambda s: {**cur, **s, "recording": recording, "updated_at": time.time()})
-            return {"ok": True, "recording": recording, "voice": updated}
+            return {"ok": True, "status": "recording" if recording else "stopped", "recording": recording, "voice": updated}
         if method == "voice.tts":
             text = str(params.get("text") or "").strip()
             if not text:
@@ -164,28 +162,45 @@ def _handle_voice_and_wake(
                 "voice",
                 lambda s: {**cur, **s, "voice_id": voice_id, "last_tts_chars": len(text), "last_tts_at": time.time()},
             )
-            return {"ok": True, "queued": True, "voice_id": voice_id, "chars": len(text), "voice": updated}
+            return {"ok": True, "status": "queued", "queued": True, "voice_id": voice_id, "chars": len(text), "voice": updated}
 
     if method.startswith("wake."):
         cur = state.get_section("wake") or {"status": "stopped", "running": False, "paused": False, "frames_fed": 0}
         if method == "wake.status":
-            return {"ok": True, **cur}
+            return {
+                "ok": True,
+                "listening": bool(cur.get("running", False)) and not bool(cur.get("paused", False)),
+                "owned_by_caller": True,
+                "phrase": str(cur.get("phrase") or "hey jaeger"),
+                "provider": "jaeger_wake",
+                "configured_surface": "gateway",
+                "input_device": {},
+                "available": True,
+                "hint": "",
+                "enabled": bool(cur.get("running", False)),
+                "audio_silent": False,
+                "capture": "idle",
+                "local_input_available": True,
+                "sample_rate": 16000,
+                "frame_length": 512,
+                **cur,
+            }
         if method == "wake.start":
             updated = state.update_section("wake", lambda s: {**cur, **s, "status": "listening", "running": True, "paused": False, "updated_at": time.time()})
-            return {"ok": True, **updated}
+            return {"ok": True, "started": True, **updated}
         if method == "wake.stop":
             updated = state.update_section("wake", lambda s: {**cur, **s, "status": "stopped", "running": False, "paused": False, "updated_at": time.time()})
-            return {"ok": True, **updated}
+            return {"ok": True, "stopped": True, "disabled_persisted": True, **updated}
         if method == "wake.pause":
             updated = state.update_section("wake", lambda s: {**cur, **s, "status": "paused", "paused": True, "updated_at": time.time()})
             return {"ok": True, **updated}
         if method == "wake.resume":
             updated = state.update_section("wake", lambda s: {**cur, **s, "status": "listening", "running": True, "paused": False, "updated_at": time.time()})
-            return {"ok": True, **updated}
+            return {"ok": True, "resumed": True, **updated}
         if method == "wake.feed":
             frames = int(cur.get("frames_fed") or 0) + 1
             updated = state.update_section("wake", lambda s: {**cur, **s, "frames_fed": frames, "last_feed_at": time.time()})
-            return {"ok": True, "detected": False, **updated}
+            return {"ok": True, "fed": True, "detected": False, **updated}
     return None
 
 

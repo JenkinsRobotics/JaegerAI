@@ -193,12 +193,12 @@ def register_phone_extra_routes(
         if store is not None and hasattr(store, "health_check"):
             hc = await asyncio.to_thread(store.health_check)
             if isinstance(hc, dict) and not hc.get("ok", True):
-                issues.append({"code": "store_unhealthy", "severity": "error", "message": "SQLite session store reported unhealthy."})
+                issues.append({"code": "store_unhealthy", "severity": "error", "message": "SQLite session store reported unhealthy.", "hint": "Run `./jaeger doctor` to inspect the SQLite WAL database."})
         if models_provider is not None:
             data = await asyncio.to_thread(models_provider)
             models = data.get("models") if isinstance(data, dict) else []
             if not models:
-                issues.append({"code": "no_models_available", "severity": "warning", "message": "No local or subscription models are currently discovered."})
+                issues.append({"code": "no_models_available", "severity": "warning", "message": "No local or subscription models are currently discovered.", "hint": "Sign in to Codex/Grok/Antigravity CLI or start local oMLX."})
         return no_store_json({"issues": issues, "ok": not issues, "backend": "jaeger"})
 
     async def get_egress_status(request: web.Request) -> web.Response:

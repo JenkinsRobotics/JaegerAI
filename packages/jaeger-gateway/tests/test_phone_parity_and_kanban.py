@@ -135,3 +135,73 @@ def test_chat_read_live_state_and_history_page_defaults(tmp_path: Path) -> None:
         },
     )
     assert res_sub is not None and res_sub["active"] is True and res_sub["buckets"][0]["remaining_percent"] == 82.0
+
+
+def test_hermes_openrpc_contract_bugfixes(tmp_path: Path) -> None:
+    """Guard real contract and crash bugs uncovered by auditing against Hermes OpenRPC schemas."""
+    from jaeger_gateway.contracts import ContractValidationError
+    from jaeger_gateway.phone_protocol import phone_result
+    from jaeger_gateway.phone_transport import PhoneListener
+    from jaeger_gateway.store import GatewayStore
+
+    state = PhoneBridgeState(tmp_path)
+    store = GatewayStore(tmp_path / "gw.sqlite3")
+    sess = store.create_session(title="OpenRPC Parity")
+    sid = str(sess["session_id"])
+
+    # 1. tools.show works when tools_provider returns a list[dict] (previously returned 0 tools)
+    list_tools_fn = lambda: [{"name": "read_file", "description": "Read a file"}, {"name": "shell", "description": "Run cmd"}]
+    tshow = dispatch_extended_phone_ws_rpc(
+        "tools.show", {}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path, tools_provider=list_tools_fn
+    )
+    assert tshow is not None and tshow["count"] == 2 and tshow["total"] == 2
+    assert tshow["sections"][0]["tools"][0]["description"] == "Read a file"
+
+    # 2. command.resolve with empty command raises 4001 instead of IndexError crash
+    with pytest.raises(ContractValidationError) as exc_info:
+        dispatch_extended_phone_ws_rpc("command.resolve", {}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert exc_info.value.code == 4001
+
+    cdisp = dispatch_extended_phone_ws_rpc(
+        "command.dispatch", {"command": "/help"}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path
+    )
+    assert cdisp is not None and cdisp["type"] == "exec"
+
+    # 3. mcp.servers.* normalizes env to list[str], tools to int, source to config|plugin
+    state.set_section("mcp_servers", {"ctx7": {"name": "ctx7", "command": "npx", "env": {"API_TOKEN": "hidden"}, "tools": ["a", "b"]}})
+    mstat = dispatch_extended_phone_ws_rpc("mcp.servers.status", {}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert mstat is not None
+    srv = mstat["servers"][0]
+    assert srv["env"] == ["API_TOKEN"] and srv["tools"] == 2 and srv["source"] == "config"
+
+    mpoll = dispatch_extended_phone_ws_rpc("mcp.servers.oauth.poll", {"flow_id": "missing"}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert mpoll is not None and mpoll["status"] == "error"
+
+    # 4. profiles.configure returns boolean section map & profiles.describe returns ProfileModelPin dict
+    pconf = dispatch_extended_phone_ws_rpc(
+        "profiles.configure", {"profile": "default", "model": "codex:gpt-6-sol"}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path
+    )
+    assert pconf is not None and pconf["applied"] == {"model": True}
+    pdesc = dispatch_extended_phone_ws_rpc(
+        "profiles.describe", {"profile": "default"}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path
+    )
+    assert pdesc is not None and pdesc["model"] == {"provider": "codex", "default": "gpt-6-sol"}
+
+    # 5. connectors.policy.*, display.lease.acquire, i18n.* match OpenRPC enums
+    cpol = dispatch_extended_phone_ws_rpc("connectors.policy.get", {}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert cpol is not None and cpol["effective"]["mode"] == "unrestricted" and cpol["layers"][0]["kind"] == "member"
+    dlease = dispatch_extended_phone_ws_rpc("display.lease.acquire", {"holder": "phone"}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert dlease is not None and dlease["lease"]["holder"] == "human"
+    ilang = dispatch_extended_phone_ws_rpc("i18n.languages", {}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert ilang is not None and set(ilang["languages"][0]["surfaces"]) <= {"core", "tui", "desktop"}
+
+    # 6. session.interrupt returns status="interrupted", phone_result session.resume sets queued=None (not [])
+    s_int = dispatch_extended_phone_ws_rpc("session.interrupt", {"session_id": sid}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
+    assert s_int is not None and s_int["status"] == "interrupted"
+    resumed = phone_result("session.resume", {"handle": {"session_id": sid, "title": "T", "execution_state": "idle", "created_at": "2026-01-01T00:00:00Z"}, "messages": [], "queued": []})
+    assert resumed["queued"] is None and resumed["info"]["desktop_protocol"] == "2"
+
+    # 7. PhoneListener._as_epoch converts ISO timestamps to float epoch seconds
+    assert PhoneListener._as_epoch("2026-12-22T00:00:00Z") > 1_700_000_000.0
+    assert PhoneListener._as_epoch("not-a-date") == 0.0
+

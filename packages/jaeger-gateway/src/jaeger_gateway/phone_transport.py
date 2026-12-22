@@ -17,6 +17,8 @@ from .phone_session_usage import with_session_usage
 from .phone_ws_rpc_dispatch import EXTENDED_PHONE_WS_METHODS
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 
+_LOG = logging.getLogger(__name__)
+
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
 PHONE_SESSIONS = web.AppKey("phone_session_list", object)
 PHONE = web.AppKey("phone_session", object)
@@ -285,6 +287,19 @@ class PhoneListener:
         await self.authenticated(self.bearer(request))
         return web.json_response(dict(workspaces=[], projects=[], repos=[], default_cwd="", home="", scan_enabled=False))
 
+    @staticmethod
+    def _as_epoch(val):
+        if isinstance(val, (int, float)):
+            return float(val)
+        if isinstance(val, str) and val.strip():
+            from datetime import datetime
+            try:
+                return datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                _LOG.debug("Ignoring non-ISO timestamp value in profile listing: %r", val)
+                return 0.0
+        return 0.0
+
     async def profile_listing(self, device_id, *, include_sessions=True):
         """One paired Gateway profile. Never enumerate unrelated Hermes accounts or home paths."""
         profile = dict(name="default", display_name="JaegerAI", is_default=True,
@@ -298,7 +313,8 @@ class PhoneListener:
                 chat = home["chat"]
                 profile["canonical_session"] = dict(
                     id=chat["session_id"], resolved_id=chat["session_id"], root_title=chat["title"],
-                    title=chat["title"], started_at=chat["created_at"], last_active=chat["updated_at"],
+                    title=chat["title"], started_at=self._as_epoch(chat["created_at"]),
+                    last_active=self._as_epoch(chat["updated_at"]),
                     message_count=chat.get("message_count") or 0, preview="")
                 profile["canonical_session"] = with_session_usage(profile["canonical_session"])
             listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=1))
@@ -306,7 +322,8 @@ class PhoneListener:
                 latest = listing["sessions"][0]
                 profile["last_session"] = dict(id=latest["session_id"], title=latest["title"], preview="",
                                                message_count=latest["message_count"] or 0,
-                                               started_at=latest["created_at"], last_active=latest["updated_at"])
+                                               started_at=self._as_epoch(latest["created_at"]),
+                                               last_active=self._as_epoch(latest["updated_at"]))
                 profile["last_session"] = with_session_usage(profile["last_session"])
         return dict(profiles=[profile], bot_mode_protocol=True, install_id=self.install_id)
 

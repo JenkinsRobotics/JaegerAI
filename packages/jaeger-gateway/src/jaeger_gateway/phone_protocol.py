@@ -265,40 +265,67 @@ def phone_result(method, result, *, model="", hermes_wire=False):
         messages = transcript(result["messages"])
         busy = handle["execution_state"] != "idle"
         options = model_options(handle.get("model") or model)
+        epoch = int(result.get("authority_epoch") or 1)
+        last_seq = int(result.get("last_sequence") or result.get("latest_seq") or 0)
+        rev = int(handle.get("revision") or 1)
+        exec_gen = int(handle.get("execution_generation") or 0)
         info = dict(model=options["model"], provider=options["provider"], profile="default",
-                    stored_session_id=sid, title=handle["title"], running=busy)
-        snapshot = dict(session_id=sid, stored_session_id=sid, messages=messages, info=info,
-                        message_count=handle.get("message_count") or len(messages))
+                    desktop_protocol="2", stored_session_id=sid, title=handle["title"], running=busy)
+        snapshot = dict(
+            session_id=sid, stored_session_id=sid, messages=messages, info=info,
+            message_count=handle.get("message_count") or len(messages),
+            running=busy, authority_epoch=epoch, replay_epoch=str(epoch),
+            last_sequence=last_seq, subscription_id=f"sub_{sid}",
+            revision=rev, execution_generation=exec_gen,
+            pending=[], prompts=[],
+        )
         if hermes_wire and method == "session.create":
             return snapshot
-        snapshot.update(running=busy, status="working" if busy else "idle", started_at=handle["created_at"])
+        snapshot.update(status="working" if busy else "idle", started_at=handle["created_at"])
+        queued = result.get("queued") or []
+        queued_prompt = {"user": queued[0]["text"]} if queued else None
         if not hermes_wire:
-            return {**result, **snapshot}
+            merged = {**result, **snapshot}
+            merged["queued"] = queued_prompt
+            return merged
         # Hermes LiveSessionSnapshot.queued is a single optional QueuedPrompt.
         # The Gateway's FIFO stays internal, including its request IDs.
         snapshot.update(session_key=sid, resumed=sid, messages_omitted=bool(result.get("messages_omitted")))
-        queued = result.get("queued") or []
-        if queued:
-            snapshot["queued"] = {"user": queued[0]["text"]}
+        if queued_prompt is not None:
+            snapshot["queued"] = queued_prompt
         # This handshake negotiates no Hermes server requests. Gateway approvals
         # remain pending on their original authority, never resolved by projection.
         return snapshot
     if method == "session.list":
         if hermes_wire:
-            return dict(sessions=[with_session_usage(dict(
-                                       id=row["session_id"], title=row["title"], source="jaeger",
-                                       started_at=row["created_at"], message_count=row["message_count"] or 0))
-                                  for row in result["sessions"]])
-        return dict(result, sessions=[with_session_usage(dict(
-                                           row, id=row["session_id"], started_at=row["created_at"],
-                                           message_count=row["message_count"] or 0)) for row in result["sessions"]])
+            return dict(
+                scope="default",
+                sessions=[with_session_usage(dict(
+                    id=row["session_id"], session_id=row["session_id"], title=row["title"], source="jaeger",
+                    running=row.get("execution_state", "idle") != "idle",
+                    started_at=row["created_at"], message_count=row["message_count"] or 0))
+                    for row in result["sessions"]],
+            )
+        return dict(
+            result,
+            scope="default",
+            sessions=[with_session_usage(dict(
+                row, id=row["session_id"], session_id=row["session_id"],
+                running=row.get("execution_state", "idle") != "idle",
+                started_at=row["created_at"], message_count=row["message_count"] or 0))
+                for row in result["sessions"]],
+        )
     if method == "session.history":
         return dict({} if hermes_wire else result, count=len(result["messages"]), messages=transcript(result["messages"]))
     if method == "session.events.since":
         events = [event_params(e, hermes_wire=hermes_wire) for e in result["events"]]
         window = dict(latest_seq=result["latest_seq"], truncated=result["truncated"]) if hermes_wire else dict(result)
-        window.update(events=events, count=len(events), epoch=str(result["authority_epoch"]),
-                      open_requests=[] if hermes_wire else result.get("open_requests", []))
+        epoch_s = str(result["authority_epoch"])
+        window.update(
+            events=events, count=len(events), epoch=epoch_s, replay_epoch=epoch_s,
+            last_sequence=int(result["latest_seq"]), snapshot_required=bool(result["truncated"]),
+            open_requests=[] if hermes_wire else result.get("open_requests", []),
+        )
         return window
     if method == "prompt.submit":
         if not result["admitted"]:
@@ -379,7 +406,8 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
         skills = _discover_skills_map(workspace_root)
         pairs = [[cmd, meta["description"]] for cmd, meta in _SLASH_CATALOG.items()]
         canon = {cmd: cmd for cmd in _SLASH_CATALOG}
-        categories = sorted({meta["category"] for meta in _SLASH_CATALOG.values()})
+        cat_names = sorted({meta["category"] for meta in _SLASH_CATALOG.values()})
+        categories = [{"id": c, "name": c, "label": c.title()} for c in cat_names]
         return dict(
             pairs=pairs,
             sub={},

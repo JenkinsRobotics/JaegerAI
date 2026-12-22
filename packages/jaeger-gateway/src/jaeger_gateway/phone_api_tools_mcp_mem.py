@@ -186,8 +186,8 @@ def register_phone_tools_mcp_mem_routes(
             else:
                 detail = "Non-loopback MCP URL probes are not permitted from the phone bridge."
         if not reachable:
-            return no_store_json({"ok": False, "name": name, "reachable": False, "detail": detail}, status=503)
-        return no_store_json({"ok": True, "name": name, "reachable": True, "detail": detail})
+            return no_store_json({"ok": False, "name": name, "reachable": False, "tools": [], "detail": detail}, status=503)
+        return no_store_json({"ok": True, "name": name, "reachable": True, "tools": [], "detail": detail})
 
     async def mcp_catalog(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -248,7 +248,15 @@ def _register_mcp_oauth_catalog_routes(
         await require_auth(request)
         name = request.match_info["name"]
         flow_id = f"mcp_oauth_{uuid.uuid4().hex[:10]}"
-        flow = {"flow_id": flow_id, "server": name, "status": "pending", "created_at": time.time()}
+        flow = {
+            "flow_id": flow_id,
+            "server": name,
+            "server_name": name,
+            "status": "authorization_required",
+            "authorization_url": f"/api/mcp/oauth/callback/{name}?flow_id={flow_id}",
+            "error": None,
+            "created_at": time.time(),
+        }
         state.update_section("mcp_oauth_flows", lambda sec: {**sec, flow_id: flow})
         return no_store_json({"ok": True, "flow_id": flow_id, "server": name, "status": "pending", "backend": "jaeger"})
 
@@ -368,7 +376,15 @@ def _register_mem_delegation_routes(
         if request.method == "GET":
             nid = str(request.query.get("id") or "").strip()
             node = state.get_section("learning_nodes").get(nid)
-            return no_store_json(node) if node else json_error(404, "Learning node not found.")
+            if not node:
+                return json_error(404, "Learning node not found.")
+            return no_store_json({
+                "ok": True,
+                "kind": str(node.get("kind") or "memory"),
+                "label": str(node.get("label") or node.get("title") or nid),
+                "content": str(node.get("content") or ""),
+                **node,
+            })
         if request.method == "PUT":
             body = await read_json_object(request)
             nid = str(body.get("id") or uuid.uuid4().hex[:12]).strip()
