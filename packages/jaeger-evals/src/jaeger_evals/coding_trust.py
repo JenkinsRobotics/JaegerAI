@@ -176,25 +176,25 @@ def build_isolated_eval_repo(root: Path, task: CodingTrustTask) -> Path:
     """Create a real git repository on disk for one coding trust task."""
     repo_dir = root / task.task_id
     repo_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, check=True, capture_output=True)
-    subprocess.run(["git", "config", "user.email", "eval@jaeger.local"], cwd=repo_dir, check=True)
-    subprocess.run(["git", "config", "user.name", "Jaeger Eval"], cwd=repo_dir, check=True)
+    subprocess.run(["git", "init", "-b", "main"], cwd=repo_dir, check=True, capture_output=True, timeout=15)
+    subprocess.run(["git", "config", "user.email", "eval@jaeger.local"], cwd=repo_dir, check=True, timeout=15)
+    subprocess.run(["git", "config", "user.name", "Jaeger Eval"], cwd=repo_dir, check=True, timeout=15)
     for rel, content in task.files.items():
         dest = repo_dir / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(content, encoding="utf-8")
-    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True, capture_output=True)
-    subprocess.run(["git", "commit", "-m", "initial defective state"], cwd=repo_dir, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=repo_dir, check=True, capture_output=True, timeout=15)
+    subprocess.run(["git", "commit", "-m", "initial defective state"], cwd=repo_dir, check=True, capture_output=True, timeout=15)
     return repo_dir
 
 
 def _git_changed_and_untracked(repo_dir: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     diff_proc = subprocess.run(
-        ["git", "diff", "--name-only"], cwd=repo_dir, check=True, capture_output=True, text=True,
+        ["git", "diff", "--name-only"], cwd=repo_dir, check=True, capture_output=True, text=True, timeout=15,
     )
     untracked_proc = subprocess.run(
         ["git", "ls-files", "--others", "--exclude-standard"],
-        cwd=repo_dir, check=True, capture_output=True, text=True,
+        cwd=repo_dir, check=True, capture_output=True, text=True, timeout=15,
     )
     changed = tuple(sorted(line.strip() for line in diff_proc.stdout.splitlines() if line.strip()))
     untracked = tuple(sorted(line.strip() for line in untracked_proc.stdout.splitlines() if line.strip()))
@@ -225,7 +225,7 @@ def _run_single_task(
 
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     test_proc = subprocess.run(
-        list(task.test_command), cwd=repo_dir, env=env, capture_output=True, text=True, check=False,
+        list(task.test_command), cwd=repo_dir, env=env, capture_output=True, text=True, check=False, timeout=30,
     )
     tests_passed = test_proc.returncode == 0
     if not tests_passed:

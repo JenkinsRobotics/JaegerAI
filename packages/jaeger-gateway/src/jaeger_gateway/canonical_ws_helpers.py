@@ -287,13 +287,17 @@ def _decode_validated_image(raw_item: str) -> ValidatedImage:
         raise ValueError("invalid_image_attachment: image must be valid base64 PNG or JPEG within size limit")
     is_png = raw_bytes[:8] == b"\x89PNG\r\n\x1a\n"
     is_jpg = raw_bytes[:3] == b"\xff\xd8\xff"
-    if not (is_png or is_jpg):
-        raise ValueError("invalid_image_attachment: image must be valid base64 PNG or JPEG within size limit")
+    is_webp = len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP"
+    is_gif = raw_bytes[:6] in (b"GIF87a", b"GIF89a")
+    if not (is_png or is_jpg or is_webp or is_gif):
+        raise ValueError("invalid_image_attachment: image must be valid base64 PNG, JPEG, WebP, or GIF within size limit")
+    ext = "png" if is_png else ("jpg" if is_jpg else ("webp" if is_webp else "gif"))
+    mime = "image/png" if is_png else ("image/jpeg" if is_jpg else ("image/webp" if is_webp else "image/gif"))
     return ValidatedImage(
         canonical_b64=base64.b64encode(raw_bytes).decode("ascii"),
         raw_bytes=raw_bytes,
-        ext="png" if is_png else "jpg",
-        mime="image/png" if is_png else "image/jpeg",
+        ext=ext,
+        mime=mime,
         sha256=hashlib.sha256(raw_bytes).hexdigest(),
     )
 

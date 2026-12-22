@@ -218,6 +218,50 @@ def transcript(messages):
     return rows
 
 
+def _normalize_phone_media(params: dict) -> tuple[list[str], list[dict]]:
+    """Normalize iOS/Hermes `images`, `hosted_images`, and `attachments` into canonical fields."""
+    images: list[str] = []
+    attachments: list[dict] = []
+
+    def _add_image_item(item) -> None:
+        if isinstance(item, str) and item.strip():
+            images.append(item.strip())
+        elif isinstance(item, dict):
+            raw_b64 = item.get("data_base64") or item.get("base64") or item.get("data") or item.get("url")
+            if isinstance(raw_b64, str) and raw_b64.strip():
+                images.append(raw_b64.strip())
+            elif isinstance(item.get("attachment_id") or item.get("id"), str):
+                att_id = str(item.get("attachment_id") or item.get("id")).strip()
+                if att_id:
+                    attachments.append({"name": att_id, "mime_type": str(item.get("mime_type") or item.get("mime") or "image/png"), "path": f"attachment_id:{att_id}"})
+
+    for key in ("images", "hosted_images"):
+        raw = params.get(key)
+        if isinstance(raw, list):
+            for entry in raw[:8]:
+                _add_image_item(entry)
+
+    raw_atts = params.get("attachments")
+    if isinstance(raw_atts, list):
+        for idx, att in enumerate(raw_atts[:8]):
+            if not isinstance(att, dict):
+                continue
+            name = str(att.get("name") or att.get("filename") or f"attachment_{idx + 1}").strip()
+            mime = str(att.get("mime_type") or att.get("mime") or "application/octet-stream").strip()
+            b64 = att.get("data_base64") or att.get("base64") or att.get("data")
+            path = att.get("path")
+            att_id = att.get("attachment_id") or att.get("id")
+            if isinstance(b64, str) and b64.strip() and mime.lower().startswith("image/"):
+                images.append(b64.strip())
+            elif isinstance(b64, str) and b64.strip():
+                attachments.append({"name": name, "mime_type": mime, "data_base64": b64.strip()})
+            elif isinstance(path, str) and path.strip():
+                attachments.append({"name": name, "mime_type": mime, "path": path.strip()})
+            elif isinstance(att_id, str) and att_id.strip():
+                attachments.append({"name": name, "mime_type": mime, "path": f"attachment_id:{att_id.strip()}"})
+    return images, attachments
+
+
 def phone_params(method, params, *, device_id=""):
     """Translate only chat parameters. A declared client or project never changes authorization."""
     if not isinstance(params, dict):
@@ -238,13 +282,26 @@ def phone_params(method, params, *, device_id=""):
         params = {**params, "include_messages": False}
     if method == "session.events.since" and "last_seen" in params:
         params = {**params, "after_seq": params.get("last_seen") or 0}
-    if method == "prompt.submit" and "text" in params:
-        if not isinstance(params["text"], str) or any(params.get(k) for k in
-                ("images", "attachments", "truncate_before_row_id", "truncate_before_user_ordinal",
-                 "truncate_before_message_id", "prompt", "hosted_images", "hosted_task", "voice_turn")):
-            raise ContractValidationError(4000, "Send a plain text message.")
-        params = dict(session_id=params.get("session_id"), prompt=params["text"],
-                      input_id=params.get("input_id") or params.get("submission_id") or secrets.token_hex(16))
+    if method == "prompt.submit" and ("text" in params or "images" in params or "hosted_images" in params or "attachments" in params):
+        raw_text = params.get("text", "")
+        if not isinstance(raw_text, str) or any(params.get(k) for k in
+                ("truncate_before_row_id", "truncate_before_user_ordinal",
+                 "truncate_before_message_id", "prompt", "hosted_task", "voice_turn")):
+            raise ContractValidationError(4000, "Unsupported prompt option on phone pairing.")
+        images, attachments = _normalize_phone_media(params)
+        prompt_text = raw_text.strip()
+        if not prompt_text and (images or attachments):
+            prompt_text = "Inspect and respond to the attached image(s)/file(s)."
+        out_params: dict = dict(
+            session_id=params.get("session_id"),
+            prompt=prompt_text,
+            input_id=params.get("input_id") or params.get("submission_id") or secrets.token_hex(16),
+        )
+        if images:
+            out_params["images"] = images
+        if attachments:
+            out_params["attachments"] = attachments
+        params = out_params
     ignore = {
         "session.create": {"profile", "cols", "cwd", "cwd_explicit", "close_on_disconnect",
                            "follow_profile_config", "hidden", "provider", "messages", "parent_session_id",

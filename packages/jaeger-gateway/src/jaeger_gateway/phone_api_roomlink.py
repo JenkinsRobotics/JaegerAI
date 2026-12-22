@@ -43,6 +43,7 @@ def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
     """Execute one bounded Jaeger reply using the configured primary model and Jaeger identity."""
     from jaeger_cognition.identity import IdentityStore
     from jaeger_models import build_default_model
+    from .link_context import enrich_prompt_with_links
 
     sdir = state_dir or (Path.home() / ".jaeger")
     sys_prompt = IdentityStore(sdir).compile_system_prompt()
@@ -57,10 +58,11 @@ def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
                 model_id = str(raw["primary"]).strip()
         except (OSError, ValueError):
             logger.debug("Could not read routing.json for RoomLink turn", exc_info=True)
+    enriched_prompt = enrich_prompt_with_links(prompt)
     mdl = build_default_model(model=model_id)
     res = mdl.complete([
         {"role": "system", "content": sys_prompt},
-        {"role": "user", "content": prompt},
+        {"role": "user", "content": enriched_prompt},
     ])
     return str(res.get("content") or "").strip()
 

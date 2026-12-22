@@ -725,6 +725,48 @@ class _PhoneWsContext:
         self.__dict__.update(fields)
 
 
+async def _resolve_phone_prompt_media_and_links(app: web.Application, params: dict[str, Any]) -> dict[str, Any]:
+    """Resolve uploaded `attachment_id:` references and enrich public URLs in phone prompt.submit."""
+    import base64
+    from .link_context import enrich_prompt_with_links, extract_http_urls
+
+    out = dict(params)
+    images = list(out.get("images") or [])
+    raw_atts = list(out.get("attachments") or [])
+    pstate = app.get(PHONE_BRIDGE_STATE_KEY)
+    ws_atts = (pstate.get_section("ws_attachments") or {}) if pstate is not None else {}
+    kept_atts: list[dict[str, Any]] = []
+    for att in raw_atts:
+        if not isinstance(att, dict):
+            continue
+        raw_path = str(att.get("path") or "")
+        if raw_path.startswith("attachment_id:"):
+            att_id = raw_path.split(":", 1)[1].strip()
+            rec = ws_atts.get(att_id)
+            if isinstance(rec, dict) and rec.get("path"):
+                fpath = Path(str(rec["path"]))
+                if fpath.is_file():
+                    raw_b = await asyncio.to_thread(fpath.read_bytes)
+                    b64 = base64.b64encode(raw_b).decode("ascii")
+                    mime = str(rec.get("mime_type") or att.get("mime_type") or "application/octet-stream")
+                    if mime.lower().startswith("image/"):
+                        images.append(f"data:{mime};base64,{b64}")
+                    else:
+                        kept_atts.append({"name": str(rec.get("name") or fpath.name), "mime_type": mime, "data_base64": b64})
+            continue
+        kept_atts.append(att)
+    if images:
+        out["images"] = images
+    if kept_atts:
+        out["attachments"] = kept_atts
+    elif "attachments" in out:
+        out.pop("attachments", None)
+    prompt_str = str(out.get("prompt") or "")
+    if prompt_str and extract_http_urls(prompt_str):
+        out["prompt"] = await asyncio.to_thread(enrich_prompt_with_links, prompt_str)
+    return out
+
+
 async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile):
     directory = ctx.directory
     authority = ctx.authority
@@ -884,6 +926,8 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
     result = phone_probe(method)
     if result is not None:
         return result
+    if method == "prompt.submit" and isinstance(params, dict):
+        params = await _resolve_phone_prompt_media_and_links(app, params)
     result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
     if method == "runtime.describe":
         allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS
