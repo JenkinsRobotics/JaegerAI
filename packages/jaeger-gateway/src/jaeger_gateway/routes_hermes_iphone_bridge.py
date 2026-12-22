@@ -420,9 +420,12 @@ async def _standalone_account_routes(
         auth = request.headers.get("Authorization", "")
         tok = auth[7:].strip() if auth.lower().startswith("bearer ") else request.cookies.get("jaeger_hermes_session", "")
         if tok:
-            fallback_tokens.pop(tok, None)
-            for k in [key for key, info in fallback_tokens.items() if info.get("refresh_for") == tok]:
-                fallback_tokens.pop(k, None)
+            if hasattr(fallback_tokens, "revoke_pair"):
+                fallback_tokens.revoke_pair(tok)
+            else:
+                fallback_tokens.pop(tok, None)
+                for k in [key for key, info in fallback_tokens.items() if info.get("refresh_for") == tok]:
+                    fallback_tokens.pop(k, None)
         resp = web.Response(status=302, headers={"Location": "/login", "Cache-Control": "no-store"})
         resp.del_cookie("jaeger_hermes_session", path="/")
         return resp
@@ -630,9 +633,11 @@ def register_hermes_iphone_bridge_routes(
     from .phone_api_state import PhoneBridgeState
     from .phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY, PHONE_TOOLS_PROVIDER_KEY, PHONE_WORKSPACE_ROOT_KEY
     from .phone_login import select_config
+    from .phone_token_store import PhoneTokenStore
 
     config = select_config(store, hermes_config_path)
-    tokens: dict[str, dict[str, Any]] = {}
+    state_dir = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
+    tokens: Any = PhoneTokenStore(state_dir)
     pending: dict[str, dict[str, Any]] = {}
     codes: dict[str, dict[str, Any]] = {}
     listener = register_local_chat(app, tokens, config, models_provider=models_provider, skills_provider=skills_provider)
@@ -640,7 +645,6 @@ def register_hermes_iphone_bridge_routes(
     if listener is not None:
         listener.install_id = install_id
 
-    state_dir = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
     bridge_state = PhoneBridgeState(state_dir)
     if isinstance(tool_workspace, Path):
         workspace_root = tool_workspace
@@ -674,31 +678,10 @@ def register_hermes_iphone_bridge_routes(
             raise _hermes_unauthorized()
         return _opaque_device_id(user_id)
 
-    register_phone_model_routes(
-        app,
-        require_auth=require_auth,
-        state=bridge_state,
-        models_provider=models_provider,
-        model_selector=model_selector,
-    )
-    register_phone_file_routes(
-        app,
-        require_auth=require_auth,
-        workspace_root=workspace_root,
-    )
-    register_phone_cron_routes(
-        app,
-        require_auth=require_auth,
-        state=bridge_state,
-        store=store,
-    )
-    register_phone_skill_routes(
-        app,
-        require_auth=require_auth,
-        state=bridge_state,
-        skills_provider=skills_provider,
-        skills_dir=effective_skills_dir,
-    )
+    register_phone_model_routes(app, require_auth=require_auth, state=bridge_state, models_provider=models_provider, model_selector=model_selector)
+    register_phone_file_routes(app, require_auth=require_auth, workspace_root=workspace_root)
+    register_phone_cron_routes(app, require_auth=require_auth, state=bridge_state, store=store)
+    register_phone_skill_routes(app, require_auth=require_auth, state=bridge_state, skills_provider=skills_provider, skills_dir=effective_skills_dir)
     register_phone_profile_session_routes(
         app,
         require_auth=require_auth,

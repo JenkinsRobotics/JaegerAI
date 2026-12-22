@@ -136,3 +136,23 @@ def test_phone_bridge_wires_shared_ws_state_keys(tmp_path):
     assert PHONE_BRIDGE_STATE_KEY in app
     assert app[PHONE_WORKSPACE_ROOT_KEY] == tmp_path
     assert app[PHONE_TOOLS_PROVIDER_KEY] is tools_fn
+
+
+def test_phone_token_store_persists_hashed_across_restarts(tmp_path):
+    import time
+    from jaeger_gateway.phone_token_store import PhoneTokenStore
+
+    store1 = PhoneTokenStore(tmp_path)
+    store1["raw-access-token"] = {"user_id": "basic:owner", "expires_at": time.time() + 3600, "revision": (1, 2, 3)}
+    store1["raw-refresh-token"] = {"user_id": "basic:owner", "expires_at": time.time() + 3600, "refresh_for": "raw-access-token", "revision": (1, 2, 3)}
+
+    disk = (tmp_path / "phone_bridge_tokens.json").read_text(encoding="utf-8")
+    assert "raw-access-token" not in disk
+    assert "raw-refresh-token" not in disk
+
+    store2 = PhoneTokenStore(tmp_path)
+    assert store2["raw-access-token"]["revision"] == (1, 2, 3)
+    assert "raw-refresh-token" in store2
+    store2.revoke_pair("raw-access-token")
+    assert "raw-access-token" not in store2
+    assert "raw-refresh-token" not in store2
