@@ -69,12 +69,19 @@ def register_system_admin_routes(
             if subsystem_supervisor is not None and hasattr(subsystem_supervisor, "snapshot")
             else []
         )
+        from .hermes_adapter import HERMES_ADAPTER_KEY
         from .routes_nexus_v1 import APPROVAL_MODE_KEY
         approval_mode_state = request.app.get(APPROVAL_MODE_KEY)
         approval_mode = (
             str(approval_mode_state.get("mode") or "ask")
             if isinstance(approval_mode_state, dict)
             else str(extra.get("approval_mode") or "ask")
+        )
+        hermes_adapter = request.app.get(HERMES_ADAPTER_KEY)
+        hermes_adapter_info = (
+            hermes_adapter.to_dict()
+            if hermes_adapter is not None and hasattr(hermes_adapter, "to_dict")
+            else {"adapter": "hermes_compat", "enabled": False, "mounted": False}
         )
         return web.json_response({
             "ok": True,
@@ -86,6 +93,7 @@ def register_system_admin_routes(
             "uptime_s": round(time.time() - started_at, 1),
             "pid": os.getpid(),
             "approval_mode": approval_mode,
+            "hermes_adapter": hermes_adapter_info,
             "subsystems": subsystems_info,
             **extra,
         })
