@@ -1,5 +1,15 @@
 """jaeger-evals: SpanTree agentic trajectory evaluators and compaction verifier."""
 
+from .coding_trust import (
+    SELF_MODIFICATION_PASS_RATE,
+    CodingTrustCaseResult,
+    CodingTrustReport,
+    CodingTrustTask,
+    build_isolated_eval_repo,
+    default_coding_trust_tasks,
+    evaluate_coding_trust_suite,
+    evaluate_coding_trust_task,
+)
 from .consistency import (
     ConsistencyCase,
     ConsistencyCaseResult,

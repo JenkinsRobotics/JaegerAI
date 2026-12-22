@@ -37,8 +37,13 @@ def export_memory_markdown(
     target_dir: Path,
     *,
     identity_profile: Mapping[str, Any] | None = None,
-) -> dict[str, str]:
-    """Render SQLite facts to `MEMORY.md` and optional identity summary to `USER.md`."""
+    max_chars: int | None = None,
+) -> dict[str, Any]:
+    """Render SQLite facts to `MEMORY.md` and optional identity summary to `USER.md`.
+
+    When `max_chars` is set, deterministically compacts entries to stay within budget
+    without blocking future memory writes or silently dropping stored SQLite facts.
+    """
     out_dir = Path(target_dir).expanduser().resolve()
     with memory._connect() as conn:  # noqa: SLF001
         rows = conn.execute(
@@ -66,10 +71,32 @@ def export_memory_markdown(
                 mem_lines.append(f"- **{key}**: {clean_val}{suffix}")
             mem_lines.append("")
 
-    memory_path = out_dir / "MEMORY.md"
-    _atomic_write(memory_path, "\n".join(mem_lines).rstrip() + "\n")
+    rendered = "\n".join(mem_lines).rstrip() + "\n"
+    compacted = False
+    omitted_lines = 0
+    if isinstance(max_chars, int) and max_chars > 120 and len(rendered) > max_chars:
+        compacted = True
+        kept: list[str] = []
+        used = 0
+        budget = max_chars - 96
+        for line in rendered.splitlines():
+            if used + len(line) + 1 <= budget:
+                kept.append(line)
+                used += len(line) + 1
+            else:
+                omitted_lines += 1
+        kept.append(f"<!-- Compacted {omitted_lines} older line(s); full facts remain in SQLite. -->")
+        rendered = "\n".join(kept).rstrip() + "\n"
 
-    written = {"memory_md": str(memory_path)}
+    memory_path = out_dir / "MEMORY.md"
+    _atomic_write(memory_path, rendered)
+
+    written: dict[str, Any] = {
+        "memory_md": str(memory_path),
+        "memory_chars": len(rendered),
+        "compacted": compacted,
+        "omitted_lines": omitted_lines,
+    }
     if identity_profile is not None:
         owner = str(identity_profile.get("owner_name") or "").strip() or "Owner"
         agent = str(identity_profile.get("ai_name") or identity_profile.get("agent_name") or "").strip() or "Jaeger"

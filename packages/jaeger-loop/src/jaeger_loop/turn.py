@@ -18,6 +18,7 @@ from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceControl
 from .liveness import TurnLivenessWatchdog
 from .task_evidence import unchanged_write
 from .tool_calls import normalize_tool_calls, unwrap_bridge_calls
+from .verification_receipt import TurnVerificationReceipt
 
 if TYPE_CHECKING:
     from .loop import AgentLoop
@@ -92,6 +93,7 @@ class _TurnState:
     has_verify_tool: bool
     mailbox: Any = None
     cancel_scope: Any = None
+    receipt: TurnVerificationReceipt = field(default_factory=TurnVerificationReceipt)
     usage: dict[str, int] = field(default_factory=lambda: {
         "prompt_tokens": 0, "completion_tokens": 0, "cache_read_tokens": 0, "model_calls": 0,
     })
@@ -140,7 +142,9 @@ class _TurnState:
         return {
             "verdict": verdict, "content": content, "steps": step,
             "messages": ctx.messages, "tool_calls": list(ctx.tool_history),
-            "usage": dict(self.usage), **outcome,
+            "usage": dict(self.usage),
+            "verification_receipt": self.receipt.to_dict(),
+            **outcome,
         }
 
     def record_usage(self, resp_obj: Any) -> None:
@@ -239,6 +243,14 @@ class _TurnState:
             tc_id = str(tc.get("id") or f"call_{step}")
             t_name = loop._resolve_tool_name(str(tc.get("name") or ""))
             t_args = tc.get("arguments", {})
+            self.receipt.record_tool(
+                t_name,
+                t_args,
+                ok=bool(res.ok),
+                returncode=(res.metadata or {}).get("returncode") if isinstance(res.metadata, Mapping) else None,
+                output=str(res.output or ""),
+                unchanged=unchanged_write(t_name, res),
+            )
             hint = self.convergence.record_tool_result(
                 t_name,
                 t_args if isinstance(t_args, Mapping) else None,
@@ -392,6 +404,21 @@ def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext
     return ctx, used_call_ids
 
 
+def _attach_proof_hints(loop: AgentLoop, ctx: TurnContext, proof: Any, available_tool_names: set[str]) -> None:
+    if not (proof.root and (proof.names or proof.command or proof.reads)):
+        return
+    ctx.metadata["_pending_verification"] = True
+    loop._middlewares.append(proof)
+    if hint := proof.read_hint(available="read_file" in available_tool_names):
+        loop._promote_tools(["read_file"], max_total=24)
+        ctx.messages[-1]["content"] += "\n\n" + hint
+    if proof.names:
+        ctx.messages[-1]["content"] += "\n\n" + proof.path_hint()
+    if proof.awaiting_run and "shell" in available_tool_names:
+        loop._promote_tools(["shell"], max_total=24)
+        ctx.messages[-1]["content"] += "\n\n" + proof.repair_hint(loop._workspace, False, True)
+
+
 def execute_turn(
     loop: AgentLoop,
     prompt: str,
@@ -432,20 +459,13 @@ def execute_turn(
         has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
         has_verify_tool = bool(available_tool_names & _VERIFY_TOOLS)
         has_shell = "shell" in available_tool_names
-        if proof.root and (proof.names or proof.command or proof.reads):
-            ctx.metadata["_pending_verification"] = True
-            loop._middlewares.append(proof)
-            if hint := proof.read_hint(available="read_file" in available_tool_names):
-                loop._promote_tools(["read_file"], max_total=24)
-                ctx.messages[-1]["content"] += "\n\n" + hint
-            if proof.names:
-                ctx.messages[-1]["content"] += "\n\n" + proof.path_hint()
-            if proof.awaiting_run and has_shell:
-                loop._promote_tools(["shell"], max_total=24)
-                ctx.messages[-1]["content"] += "\n\n" + proof.repair_hint(loop._workspace, False, True)
+        _attach_proof_hints(loop, ctx, proof, available_tool_names)
         tool_calls_made = 0
         tool_budget_warned = False
-        state = _TurnState(loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope)
+        state = _TurnState(
+            loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
+            receipt=TurnVerificationReceipt(workspace=loop._workspace),
+        )
         mutation_limit = max(1, min(int(max_mutating_calls_per_step), 16))
 
         loop._emit("turn.start", {
@@ -574,6 +594,11 @@ def execute_turn(
                 ctx.messages.append({"role": "assistant", "content": ""})
                 return state.finish("", step)
             state.update_verification()
+
+            # Hard-stop guarantee: check cancellation immediately after tool batch
+            # so no synthetic convergence/budget summarize call ever fires after Stop.
+            if stopped := state.halted():
+                return stopped
 
             if mutation_batch_truncated:
                 loop._emit("turn.mutation_batch_limited", {"step": step, "limit": mutation_limit})

@@ -129,17 +129,21 @@ def _test_runner(argv: list[str]) -> bool:
         return False
     executable = Path(argv[0]).name
     args = argv[1:]
-    if executable == "pytest":
+    if executable in {"pytest", "vitest", "tsc", "mypy", "ruff"}:
+        return True
+    if executable == "jaeger" and args[:1] == ["verify"]:
         return True
     if _PYTHON.fullmatch(executable):
         while args and args[0] in {"-B", "-u", "-I"}:
             args = args[1:]
         if args[:1] == ["-m"]:
-            return len(args) > 1 and args[1] in {"pytest", "unittest"}
+            return len(args) > 1 and args[1] in {"pytest", "unittest", "mypy", "ruff"}
+        if args and Path(args[0]).name in {"check_health.py", "verify_api_contracts.py"}:
+            return True
     elif executable == "node" and args[:1] == ["--test"]:
         return True
     elif executable in {"npm", "pnpm", "yarn", "bun"}:
-        return args[:1] == ["test"] or args[:2] == ["run", "test"]
+        return args[:1] == ["test"] or args[:2] in (["run", "test"], ["run", "typecheck"], ["run", "build"], ["run", "lint"])
     elif executable in {"cargo", "go", "swift", "dotnet", "mvn", "gradle", "gradlew"}:
         return args[:1] == ["test"]
     elif executable not in {"node", "sh", "bash"}:

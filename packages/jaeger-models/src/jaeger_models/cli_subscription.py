@@ -37,6 +37,12 @@ from .grok_cli import (
     grok_cli_authenticated as _grok_authenticated,
 )
 from .providers import _emit_delta, check_cancelled
+from .structured_tools import (
+    extract_structured_tool_calls,
+    format_assistant_tool_calls,
+    render_tools_protocol_block,
+    tool_schema_names,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -289,24 +295,37 @@ def subscription_bucket_fallbacks(primary_id: str) -> list[str]:
     return ordered
 
 
-def _render_transcript_prompt(messages: Sequence[Mapping[str, Any]]) -> str:
-    """Serialize Jaeger's canonical multi-turn transcript for single-shot CLI turns."""
+def _render_transcript_prompt(
+    messages: Sequence[Mapping[str, Any]],
+    *,
+    tools: Sequence[Mapping[str, Any]] | None = None,
+) -> str:
+    """Serialize Jaeger's canonical multi-turn transcript (including tool calls & results) for CLI turns."""
     system_parts: list[str] = []
     convo_parts: list[str] = []
     for msg in messages:
         role = str(msg.get("role") or "user").strip().lower()
         content = str(msg.get("content") or "").strip()
-        if not content:
+        raw_tcs = msg.get("tool_calls") if isinstance(msg.get("tool_calls"), Sequence) and not isinstance(msg.get("tool_calls"), (str, bytes)) else ()
+        if not content and not raw_tcs:
             continue
         if role in ("system", "developer"):
             system_parts.append(content)
         elif role == "assistant":
-            convo_parts.append(f"Assistant:\n{content}")
+            tc_block = format_assistant_tool_calls(raw_tcs) if raw_tcs else ""
+            body = "\n".join(p for p in (content, tc_block) if p)
+            convo_parts.append(f"Assistant:\n{body}")
         elif role == "tool":
             tname = str(msg.get("name") or msg.get("tool_name") or "tool")
-            convo_parts.append(f"Tool ({tname}) result:\n{content}")
+            cid = str(msg.get("tool_call_id") or "").strip()
+            tag = f"{tname} [{cid}]" if cid else tname
+            convo_parts.append(f"Tool ({tag}) result:\n{content}")
         else:
             convo_parts.append(f"User:\n{content}")
+
+    tool_block = render_tools_protocol_block(tools)
+    if tool_block:
+        system_parts.append(tool_block)
 
     sections: list[str] = []
     if system_parts:
@@ -315,7 +334,7 @@ def _render_transcript_prompt(messages: Sequence[Mapping[str, Any]]) -> str:
         return convo_parts[0].split("\n", 1)[1]
     if convo_parts:
         sections.append(
-            "Conversation transcript (respond directly to the latest User message as Assistant):\n\n"
+            "Conversation transcript (respond directly to the latest User or Tool message as Assistant):\n\n"
             + "\n\n".join(convo_parts)
         )
     return "\n\n---\n\n".join(sections) if sections else "Hello"
@@ -601,7 +620,7 @@ class CliSubscriptionModel:
         cancel_event: threading.Event | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
-        _ = (tools, temperature, max_tokens)
+        _ = (temperature, max_tokens)
         check_cancelled(cancel_event)
         if self._provider == "codex" and os.environ.get("JAEGER_CODEX_TRANSPORT", "").strip().lower() != "cli":
             try:
@@ -623,7 +642,7 @@ class CliSubscriptionModel:
 
             try:
                 return AntigravityAcpModel(self.model_id, timeout_s=self.timeout_s).complete(
-                    messages, cancel_event=cancel_event,
+                    messages, tools=tools, cancel_event=cancel_event,
                 )
             except RuntimeError:
                 logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)
@@ -632,12 +651,14 @@ class CliSubscriptionModel:
             for m in messages
             if str(m.get("role") or "").strip().lower() in ("system", "developer") and str(m.get("content") or "").strip()
         ]
-        if self._provider == "codex" and sys_parts:
+        tool_block = render_tools_protocol_block(tools)
+        if self._provider == "codex" and (sys_parts or tool_block):
             non_sys = [m for m in messages if str(m.get("role") or "").strip().lower() not in ("system", "developer")]
             prompt = _render_transcript_prompt(non_sys)
-            cmd = self._build_command(prompt, system_prompt="\n\n".join(sys_parts))
+            dev_sys = "\n\n".join(p for p in (*sys_parts, tool_block) if p)
+            cmd = self._build_command(prompt, system_prompt=dev_sys)
         else:
-            prompt = _render_transcript_prompt(messages)
+            prompt = _render_transcript_prompt(messages, tools=tools)
             cmd = self._build_command(prompt)
         env = dict(os.environ)
         env.setdefault("NO_COLOR", "1")
@@ -737,12 +758,18 @@ class CliSubscriptionModel:
             detail = (stderr or stdout or "").strip().splitlines()
             tail = detail[-1] if detail else f"exit code {proc.returncode}"
             raise RuntimeError(f"{self.model_id} failed: {tail}")
+        allowed_tools = tool_schema_names(tools) if tools else None
+        cleaned_content, parsed_tool_calls = (
+            extract_structured_tool_calls(content, allowed_names=allowed_tools)
+            if tools
+            else (content, [])
+        )
         return {
-            "content": content,
-            "tool_calls": [],
+            "content": cleaned_content,
+            "tool_calls": parsed_tool_calls,
             "usage": usage,
             "model": self.model_id,
             "served_model": self._slug or self.model_id,
             "provider": self._provider,
-            "finish_reason": "stop",
+            "finish_reason": "tool_calls" if parsed_tool_calls else "stop",
         }

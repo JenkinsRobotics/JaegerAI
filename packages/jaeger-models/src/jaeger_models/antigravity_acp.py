@@ -342,10 +342,11 @@ class AntigravityAcpModel:
         **_kwargs: Any,
     ) -> dict[str, Any]:
         from .cli_subscription import _render_transcript_prompt
+        from .structured_tools import extract_structured_tool_calls, tool_schema_names
 
-        _ = (tools, temperature, max_tokens)
+        _ = (temperature, max_tokens)
         check_cancelled(cancel_event)
-        prompt_text = _render_transcript_prompt(messages)
+        prompt_text = _render_transcript_prompt(messages, tools=tools)
         acp = self.client or get_shared_agy_acp_client()
         content, usage = acp.prompt(
             prompt_text,
@@ -353,12 +354,18 @@ class AntigravityAcpModel:
             timeout_s=self.timeout_s,
             cancel_event=cancel_event,
         )
+        allowed_tools = tool_schema_names(tools) if tools else None
+        cleaned_content, parsed_tool_calls = (
+            extract_structured_tool_calls(content, allowed_names=allowed_tools)
+            if tools
+            else (content, [])
+        )
         return {
-            "content": content,
-            "tool_calls": [],
+            "content": cleaned_content,
+            "tool_calls": parsed_tool_calls,
             "usage": usage,
             "model": self.model_id,
             "served_model": self._slug or self.model_id,
             "provider": self._provider,
-            "finish_reason": "stop",
+            "finish_reason": "tool_calls" if parsed_tool_calls else "stop",
         }
