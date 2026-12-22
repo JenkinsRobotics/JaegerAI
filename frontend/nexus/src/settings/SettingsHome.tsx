@@ -29,8 +29,9 @@ import Reliability from './reliability';
 import Worktrees from './worktrees';
 import SubagentResume from './subagent-resume';
 import MailSteward from './mail-steward';
+import Memory from './memory';
 
-const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward};
+const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
 type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; legacy:{id:string;label:string;path?:string}[]; mac:ReactNode};
 export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
@@ -44,7 +45,7 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
   const [plugins,setPlugins]=useState(false);
   useEffect(()=>{let live=true;gateway.settings?.read('plugins').then(d=>{const entries=d.plugins??d.entries;if(live)setPlugins(Array.isArray(entries)&&(entries.length>0||(typeof d.catalog_count==='number'&&d.catalog_count>0)))}).catch(()=>{});return()=>{live=false}},[gateway]);
   const rows=groups.flatMap(g=>g.rows).filter(r=>plugins||r.id!=='plugins');
-  const options=[...rows,...legacy.filter(l=>!rows.some(r=>r.id===l.id)),{id:'layouts',label:'Layouts'},{id:'agents',label:'Agent settings'},{id:'approvals',label:'Approvals & Auto-review'},{id:'permissions',label:'Permission rules'},{id:'pairing',label:'Channel pairing'},{id:'connectors',label:'MCP connectors'},{id:'control-plane',label:'Control plane'},{id:'vault',label:'Credential vault'},{id:'browser',label:'Supervised browser'},{id:'reliability',label:'Gateway reliability'},{id:'worktrees',label:'Worktree pool'},{id:'subagent-resume',label:'Resumable subagents'},{id:'mail-steward',label:'Automated Email Management',description:'Apple Mail accounts, organization rules, cadence, caps, and run state'}];
+  const options=[...rows,...legacy.filter(l=>!rows.some(r=>r.id===l.id)),{id:'layouts',label:'Layouts'},{id:'agents',label:'Agent settings'},{id:'approvals',label:'Approvals & Auto-review'},{id:'permissions',label:'Permission rules'},{id:'pairing',label:'Channel pairing'},{id:'connectors',label:'MCP connectors'},{id:'control-plane',label:'Control plane'},{id:'vault',label:'Credential vault'},{id:'browser',label:'Supervised browser'},{id:'reliability',label:'Gateway reliability'},{id:'worktrees',label:'Worktree pool'},{id:'subagent-resume',label:'Resumable subagents'},{id:'mail-steward',label:'Automated Email Management',description:'Apple Mail accounts, organization rules, cadence, caps, and run state'},{id:'memory',label:'Memory & transparency',description:'Inspect, explain, edit, or forget what Jaeger remembers, and set project memory scope'}];
   const results=options.filter(r=>(r.label+' '+('description' in r?r.description:'')).toLowerCase().includes(query.trim().toLowerCase()));
   const current=trail.at(-1)||'',Page=pages[current],old=legacy.find(r=>r.id===current);
   function open(id:string){

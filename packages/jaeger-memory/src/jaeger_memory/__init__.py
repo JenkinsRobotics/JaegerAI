@@ -1,6 +1,6 @@
 """jaeger-memory: SQLite WAL checkpoints+writes, history invariants, context guard, compaction, offloading."""
 
-from . import backup, compactor, context_guard, history, history_processors, learning, markdown_sync, statusbar
+from . import backup, compactor, context_guard, history, history_processors, learning, markdown_sync, statusbar, transparency
 from .backup import (
     BackupError,
     BackupManifest,
@@ -70,6 +70,18 @@ from .store import (
     estimate_tokens,
 )
 from .wiki import LocalWikiStore, WIKI_SECTIONS, WikiStoreError
+from .transparency import (
+    VALID_PROJECT_MEMORY_MODES,
+    VALID_RECORD_KINDS,
+    VALID_RECORD_SCOPES,
+    MemoryExplanation,
+    MemoryRecord,
+    MemoryTransparencyService,
+    TransparencyError,
+    make_fact_record_id,
+    make_learning_record_id,
+    make_wiki_record_id,
+)
 
 __all__ = [
     "BackupError",
@@ -118,4 +130,15 @@ __all__ = [
     "should_compact",
     "snap",
     "sync_memory_markdown",
+    "MemoryExplanation",
+    "MemoryRecord",
+    "MemoryTransparencyService",
+    "TransparencyError",
+    "VALID_PROJECT_MEMORY_MODES",
+    "VALID_RECORD_KINDS",
+    "VALID_RECORD_SCOPES",
+    "make_fact_record_id",
+    "make_learning_record_id",
+    "make_wiki_record_id",
+    "transparency",
 ]

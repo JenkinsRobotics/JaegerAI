@@ -38,6 +38,34 @@ export type ChatSearchHit = { messageId: number; sessionId: string; sessionTitle
 export type LineageNode = { sessionId: string; title: string; createdAt: number; forkedAtMessageId?: number; missing?: boolean };
 /** Parents (nearest first) and direct branches of a chat. */
 export type SessionLineage = { session: LineageNode; parent: LineageNode | null; ancestors: LineageNode[]; children: LineageNode[] };
+export type SessionCheckpoint = { checkpointId: string; workspace: string; label: string; timestamp: number };
+export type SessionDiffInfo = {
+  sessionId: string;
+  workspace: string;
+  changedFiles: string[];
+  unifiedDiff: string;
+  shadowDiff: string;
+  checkpoints: SessionCheckpoint[];
+};
+export type SessionRewindResult = {
+  ok: boolean;
+  sessionId: string;
+  workspace: string;
+  restoredTo: string | null;
+  undoCheckpointId: string | null;
+  trimmedMessages: number;
+  error?: string;
+};
+export type SessionCompressResult = {
+  ok: boolean;
+  sessionId: string;
+  compacted: boolean;
+  beforeMessages: number;
+  beforeTokensEst: number;
+  afterTokensEst: number;
+  summary: string;
+  error?: string;
+};
 
 export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
 export type ModelInfo = {
@@ -408,6 +436,13 @@ export interface Gateway {
   patchMcpServer?(name: string, patch: McpServerPatchInput): Promise<McpServer[]>;
   deleteMcpServer?(name: string): Promise<McpServer[]>;
   reloadMcpServers?(): Promise<McpServer[]>;
+  startMcpOAuth?(input: McpOAuthStartInput): Promise<McpOAuthStartResult>;
+  getMcpOAuthStatus?(flowId?: string): Promise<McpOAuthStatusResult>;
+  completeMcpOAuth?(input: McpOAuthCompleteInput): Promise<McpOAuthCompleteResult>;
+  refreshMcpOAuth?(name: string): Promise<McpOAuthRefreshResult>;
+  clearMcpOAuth?(name: string): Promise<McpOAuthClearResult>;
+  listMcpServerTools?(name: string): Promise<McpServerToolsResult>;
+  patchMcpServerPolicy?(name: string, patch: McpToolPolicyPatchInput): Promise<McpToolPolicyPatchResult>;
 
   connect(): Promise<void>;
   close(): void;
@@ -427,6 +462,12 @@ export interface Gateway {
   searchChats?(query: string, opts?: { sessionId?: string; limit?: number }): Promise<ChatSearchHit[]>;
   /** A chat's parent chain and branches (GET /v1/sessions/{id}/lineage). */
   sessionLineage?(sessionId: string): Promise<SessionLineage>;
+  /** P2-1 fetch workspace diff and shadow checkpoints for a session (GET /v1/sessions/{id}/diff). */
+  getSessionDiff?(sessionId: string, checkpointId?: string): Promise<SessionDiffInfo>;
+  /** P2-1 rewind a session's workspace checkpoint and/or trim messages after a message id (POST /v1/sessions/{id}/rewind). */
+  rewindSession?(sessionId: string, opts?: { checkpointId?: string; messageId?: number }): Promise<SessionRewindResult>;
+  /** P2-1 run on-demand context compaction for a session (POST /v1/sessions/{id}/compress). */
+  compressSession?(sessionId: string): Promise<SessionCompressResult>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
@@ -612,6 +653,26 @@ export interface Gateway {
   ejectLocalModel?(modelId: string): Promise<Record<string, unknown>>;
   /** Connected providers & credential health (GET /v1/providers/status). */
   getProvidersStatus?(): Promise<Record<string, unknown>>;
+  /** P2-3: inspect Day-1 onboarding completion & setup signals (GET /v1/onboarding/status). */
+  getOnboardingStatus?(): Promise<OnboardingStatus>;
+  /** P2-3: mark Day-1 onboarding complete and optionally apply setup updates (POST /v1/onboarding/complete). */
+  completeOnboarding?(input?: OnboardingCompleteInput): Promise<OnboardingStatus>;
+  /** P2-6: list/filter unified memory records across facts, learning, user, and wiki (GET /v1/memory/records). */
+  listMemoryRecords?(query?: MemoryRecordListQuery): Promise<MemoryRecordListResult>;
+  /** P2-6: inspect a single unified memory record (GET /v1/memory/records/{record_id}). */
+  getMemoryRecord?(recordId: string): Promise<MemoryRecord | null>;
+  /** P2-6: explain provenance and source excerpt for a memory record (GET /v1/memory/records/{record_id}/why). */
+  explainMemoryRecord?(recordId: string): Promise<MemoryExplanation>;
+  /** P2-6: update a memory record's text, scope, project_id, or reason (PATCH /v1/memory/records/{record_id}). */
+  updateMemoryRecord?(recordId: string, input: MemoryRecordUpdateInput): Promise<MemoryRecord>;
+  /** P2-6: forget a memory record (DELETE /v1/memory/records/{record_id}). */
+  forgetMemoryRecord?(recordId: string, opts?: MemoryForgetOptions): Promise<MemoryForgetResult>;
+  /** P2-6: record memory citations for a turn (POST /v1/memory/citations). */
+  recordMemoryCitations?(input: MemoryCitationInput): Promise<MemoryCitationResult>;
+  /** P2-6: read per-project memory scope mode (GET /v1/projects/{project_id}/memory-scope). */
+  getProjectMemoryScope?(projectId: string): Promise<ProjectMemoryScope>;
+  /** P2-6: set per-project memory scope mode (PUT /v1/projects/{project_id}/memory-scope). */
+  setProjectMemoryScope?(projectId: string, mode: ProjectMemoryScopeMode): Promise<ProjectMemoryScope>;
   /** Current execution mode and local JEV Auto-review policy (`GET /v1/execution-mode`). */
   getExecutionMode?(): Promise<ExecutionModeState>;
   /** Update execution mode and/or local JEV Auto-review policy (`PUT /v1/execution-mode`). */
@@ -1050,11 +1111,56 @@ export type ChannelPairingPolicyUpdate = {
   updatedAt: number;
 };
 
+export type McpAuthState =
+  | 'disabled'
+  | 'pending'
+  | 'connected'
+  | 'needs_auth'
+  | 'failed'
+  | 'unknown';
+
+export type McpToolPermission = 'allow' | 'ask' | 'block';
+
+export type McpToolPolicy = {
+  include: string[];
+  exclude: string[];
+  readOnly: string[];
+  maxTools: number;
+  gated: boolean;
+};
+
+export type McpOAuthPublicToken = {
+  serverName: string;
+  mcpUrl: string;
+  issuer: string;
+  clientId: string;
+  hasAccessToken: boolean;
+  hasRefreshToken: boolean;
+  scope: string;
+  expiresAt: number;
+  expiresInS: number | null;
+  expired: boolean;
+  updatedAt: number;
+};
+
+export type McpOAuthFlow = {
+  flowId: string;
+  serverName: string;
+  mcpUrl: string;
+  authorizationUrl: string;
+  redirectUri: string;
+  scope: string;
+  status: string;
+  error: string;
+  createdAt: number;
+};
+
 export type McpServer = {
   name: string;
   transport: string;
   connected: boolean;
   enabled: boolean;
+  authState: McpAuthState;
   toolsCount: number;
   error: string;
   lastCheckedAt: number;
@@ -1062,6 +1168,90 @@ export type McpServer = {
   accountLabel: string;
   instructions: string;
   presetId: string;
+  oauth?: McpOAuthPublicToken;
+  toolPolicy?: McpToolPolicy;
+};
+
+export type McpServerTool = {
+  name: string;
+  agentName: string;
+  description: string;
+  permission: McpToolPermission;
+  readOnly: boolean;
+  blocked: boolean;
+};
+
+export type McpServerToolsResult = {
+  server: string;
+  policy: McpToolPolicy;
+  tools: McpServerTool[];
+};
+
+export type McpOAuthStartInput = {
+  name: string;
+  url?: string;
+  scope?: string;
+  openBrowser?: boolean;
+};
+
+export type McpOAuthStartResult = {
+  ok: boolean;
+  browserOpened: boolean;
+  flow: McpOAuthFlow;
+};
+
+export type McpOAuthStatusResult = {
+  ok: boolean;
+  flow: McpOAuthFlow | null;
+  flows: McpOAuthFlow[];
+  tokens: Record<string, McpOAuthPublicToken>;
+  servers: McpServer[];
+};
+
+export type McpOAuthCompleteInput = {
+  flowId?: string;
+  callbackUrl: string;
+};
+
+export type McpOAuthCompleteResult = {
+  ok: boolean;
+  message: string;
+  error: string;
+  flow: McpOAuthFlow | null;
+  tokens: Record<string, McpOAuthPublicToken>;
+  servers: McpServer[];
+};
+
+export type McpOAuthRefreshResult = {
+  ok: boolean;
+  oauth: McpOAuthPublicToken | null;
+  servers: McpServer[];
+};
+
+export type McpOAuthClearResult = {
+  ok: boolean;
+  name: string;
+  cleared: boolean;
+  tokens: Record<string, McpOAuthPublicToken>;
+  servers: McpServer[];
+};
+
+export type McpToolPolicyPatchInput = {
+  permissions?: Record<string, McpToolPermission>;
+  include?: string[];
+  exclude?: string[];
+  readOnly?: string[];
+  maxTools?: number;
+  gated?: boolean;
+  connect?: boolean;
+};
+
+export type McpToolPolicyPatchResult = {
+  ok: boolean;
+  server: string;
+  policy: McpToolPolicy;
+  tools: McpServerTool[];
+  servers: McpServer[];
 };
 
 export type McpCatalogPreset = {
@@ -2745,4 +2935,131 @@ export interface SystemBackupPruneReport {
 
 export interface SystemBackupPruneResult {
   prune: SystemBackupPruneReport;
+}
+
+export interface OnboardingStatus {
+  completed: boolean;
+  completed_at: number | null;
+  identity: Record<string, unknown>;
+  identity_customized: boolean;
+  model_routing: {
+    primary?: string;
+    background?: string;
+    vision?: string;
+    fallback?: string;
+    [key: string]: unknown;
+  };
+  starter_skills_count: number;
+  channels_configured: string[];
+  active_goals_count: number;
+  droid_available: boolean;
+  living_avatar_configured: boolean;
+  autonomy_enabled: boolean;
+  next_steps: string[];
+}
+
+export interface OnboardingCompleteInput {
+  owner_name?: string;
+  ai_name?: string;
+  personality?: string;
+  mission?: string;
+  voice_id?: string;
+  primary_model?: string;
+  background_model?: string;
+  vision_model?: string;
+  fallback_model?: string;
+  first_goal?: string;
+  first_goal_domain?: string;
+  first_goal_priority?: number;
+  autonomy_enabled?: boolean;
+}
+
+/** P2-6: unified memory record store kind. */
+export type MemoryRecordKind = 'fact' | 'learning' | 'user' | 'wiki';
+
+/** P2-6: memory record visibility scope. */
+export type MemoryRecordScope = 'global' | 'project';
+
+/** P2-6: per-project memory isolation mode. */
+export type ProjectMemoryScopeMode = 'default' | 'project_only' | 'off';
+
+/** P2-6: unified memory record returned by /v1/memory/records*. */
+export interface MemoryRecord {
+  id: string;
+  kind: MemoryRecordKind;
+  key: string;
+  text: string;
+  scope: MemoryRecordScope;
+  project_id: string | null;
+  source_session_id: string | null;
+  source_turn_id: string | null;
+  created_at: number;
+  updated_at: number;
+  reason: string | null;
+  category: string | null;
+  tags: string[];
+}
+
+export interface MemoryRecordListQuery {
+  scope?: MemoryRecordScope | '';
+  project_id?: string;
+  kind?: MemoryRecordKind | '';
+  q?: string;
+  limit?: number;
+  respect_project_mode?: boolean;
+}
+
+export interface MemoryRecordListResult {
+  records: MemoryRecord[];
+  count: number;
+}
+
+export interface MemoryExplanation {
+  record: MemoryRecord;
+  reason: string;
+  source_session_id: string | null;
+  source_turn_id: string | null;
+  source_excerpt: string | null;
+  origin_store: string;
+  recall_count: number;
+  parent_ids: string[];
+}
+
+export interface MemoryRecordUpdateInput {
+  text?: string;
+  scope?: MemoryRecordScope;
+  project_id?: string | null;
+  reason?: string;
+  session_id?: string;
+  turn_id?: string;
+}
+
+export interface MemoryForgetOptions {
+  cascade?: boolean;
+  session_id?: string;
+  turn_id?: string;
+}
+
+export interface MemoryForgetResult {
+  removed: string[];
+  count: number;
+  cascade: boolean;
+}
+
+export interface MemoryCitationInput {
+  records: string[];
+  turn_id?: string;
+  session_id?: string;
+}
+
+export interface MemoryCitationResult {
+  records: string[];
+  turn_id: string | null;
+  session_id: string | null;
+}
+
+export interface ProjectMemoryScope {
+  project_id: string;
+  mode: ProjectMemoryScopeMode;
+  updated_at: number | null;
 }

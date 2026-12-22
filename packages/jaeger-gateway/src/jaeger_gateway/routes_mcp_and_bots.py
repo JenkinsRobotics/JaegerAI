@@ -7,6 +7,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 import asyncio
+import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -14,6 +15,147 @@ from aiohttp import web
 from jaeger_mcp import list_mcp_presets, search_mcp_presets
 
 from .routes_helpers import has_owner_access
+
+logger = logging.getLogger(__name__)
+
+
+def _register_mcp_oauth_and_policy_routes(
+    app: web.Application,
+    *,
+    can_manage_private_settings: Callable[[web.Request], bool],
+    mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    mcp_oauth_status: Callable[..., dict[str, Any]] | None = None,
+    mcp_oauth_refresh: Callable[[str], dict[str, Any]] | None = None,
+    mcp_oauth_complete: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    mcp_oauth_clear: Callable[[str], dict[str, Any]] | None = None,
+    mcp_server_tools: Callable[[str], dict[str, Any]] | None = None,
+    mcp_tool_policy_patch: Callable[..., dict[str, Any]] | None = None,
+) -> None:
+    async def start_mcp_oauth(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP OAuth requires owner access."}, status=403)
+        if mcp_oauth_start is None:
+            return web.json_response({"ok": False, "error": "mcp oauth unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        try:
+            res = await asyncio.to_thread(mcp_oauth_start, body if isinstance(body, Mapping) else {})
+            return web.json_response(res, status=200 if res.get("ok") else 400)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP OAuth start failed")
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_mcp_oauth_status(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
+        if mcp_oauth_status is None:
+            return web.json_response({"ok": True, "flows": [], "tokens": {}})
+        flow_id = str(request.query.get("flow_id") or "").strip()
+        try:
+            res = await asyncio.to_thread(mcp_oauth_status, flow_id=flow_id)
+            return web.json_response(res)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP OAuth status lookup failed")
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def refresh_mcp_oauth(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP OAuth refresh requires owner access."}, status=403)
+        if mcp_oauth_refresh is None:
+            return web.json_response({"ok": False, "error": "mcp oauth refresh unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        name = str((body if isinstance(body, Mapping) else {}).get("name") or "").strip()
+        if not name:
+            return web.json_response({"ok": False, "error": "name is required"}, status=400)
+        try:
+            res = await asyncio.to_thread(mcp_oauth_refresh, name)
+            return web.json_response(res, status=200 if res.get("ok") else 400)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP OAuth refresh failed for %s", name)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def complete_mcp_oauth(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP OAuth requires owner access."}, status=403)
+        if mcp_oauth_complete is None:
+            return web.json_response({"ok": False, "error": "mcp oauth complete unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        try:
+            res = await asyncio.to_thread(mcp_oauth_complete, body if isinstance(body, Mapping) else {})
+            return web.json_response(res, status=200 if res.get("ok") else 400)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP OAuth complete failed")
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def clear_mcp_oauth(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP OAuth requires owner access."}, status=403)
+        if mcp_oauth_clear is None:
+            return web.json_response({"ok": False, "error": "mcp oauth clear unavailable"}, status=501)
+        name = request.match_info["name"]
+        try:
+            res = await asyncio.to_thread(mcp_oauth_clear, name)
+            return web.json_response(res, status=200 if res.get("ok") else 400)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP OAuth clear failed for %s", name)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def get_mcp_server_tools(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
+        if mcp_server_tools is None:
+            return web.json_response({"ok": False, "error": "mcp server tools unavailable"}, status=501)
+        name = request.match_info["name"]
+        try:
+            res = await asyncio.to_thread(mcp_server_tools, name)
+            return web.json_response(res)
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP server tools lookup failed for %s", name)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    async def patch_mcp_server_policy(request: web.Request) -> web.Response:
+        if not can_manage_private_settings(request):
+            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
+        if mcp_tool_policy_patch is None:
+            return web.json_response({"ok": False, "error": "mcp tool policy unavailable"}, status=501)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body"}, status=400)
+        if not isinstance(body, Mapping):
+            return web.json_response({"ok": False, "error": "JSON object required"}, status=400)
+        name = request.match_info["name"]
+        try:
+            res = await asyncio.to_thread(
+                mcp_tool_policy_patch,
+                name,
+                body,
+                connect=bool(body.get("connect", False)),
+            )
+            return web.json_response(res)
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("MCP server policy patch failed for %s", name)
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    app.router.add_post("/v1/mcp/oauth/start", start_mcp_oauth)
+    app.router.add_get("/v1/mcp/oauth/status", get_mcp_oauth_status)
+    app.router.add_post("/v1/mcp/oauth/refresh", refresh_mcp_oauth)
+    app.router.add_post("/v1/mcp/oauth/complete", complete_mcp_oauth)
+    app.router.add_delete("/v1/mcp/oauth/{name}", clear_mcp_oauth)
+    app.router.add_get("/v1/mcp/servers/{name}/tools", get_mcp_server_tools)
+    app.router.add_patch("/v1/mcp/servers/{name}/policy", patch_mcp_server_policy)
 
 
 def register_mcp_and_bot_routes(
@@ -33,6 +175,10 @@ def register_mcp_and_bot_routes(
     mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     mcp_oauth_status: Callable[..., dict[str, Any]] | None = None,
     mcp_oauth_refresh: Callable[[str], dict[str, Any]] | None = None,
+    mcp_oauth_complete: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    mcp_oauth_clear: Callable[[str], dict[str, Any]] | None = None,
+    mcp_server_tools: Callable[[str], dict[str, Any]] | None = None,
+    mcp_tool_policy_patch: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     """Register `/v1/bots*` and `/v1/mcp*` routes cleanly on the Gateway aiohttp app."""
 
@@ -202,53 +348,6 @@ def register_mcp_and_bot_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
-    async def start_mcp_oauth(request: web.Request) -> web.Response:
-        if not can_manage_private_settings(request):
-            return web.json_response({"ok": False, "error": "MCP OAuth requires owner access."}, status=403)
-        if mcp_oauth_start is None:
-            return web.json_response({"ok": False, "error": "mcp oauth unavailable"}, status=501)
-        try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            body = {}
-        try:
-            res = await asyncio.to_thread(mcp_oauth_start, body if isinstance(body, Mapping) else {})
-            return web.json_response(res, status=200 if res.get("ok") else 400)
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-
-    async def get_mcp_oauth_status(request: web.Request) -> web.Response:
-        if not can_manage_private_settings(request):
-            return web.json_response({"ok": False, "error": "MCP settings require owner access."}, status=403)
-        if mcp_oauth_status is None:
-            return web.json_response({"ok": True, "flows": [], "tokens": {}})
-        flow_id = str(request.query.get("flow_id") or "").strip()
-        try:
-            res = await asyncio.to_thread(mcp_oauth_status, flow_id=flow_id)
-            return web.json_response(res)
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-
-    async def refresh_mcp_oauth(request: web.Request) -> web.Response:
-        if not can_manage_private_settings(request):
-            return web.json_response({"ok": False, "error": "MCP OAuth refresh requires owner access."}, status=403)
-        if mcp_oauth_refresh is None:
-            return web.json_response({"ok": False, "error": "mcp oauth refresh unavailable"}, status=501)
-        try:
-            body = await request.json()
-        except Exception:  # noqa: BLE001
-            logger.debug("handled exception in routes_mcp_and_bots", exc_info=True)
-            body = {}
-        name = str((body if isinstance(body, Mapping) else {}).get("name") or "").strip()
-        if not name:
-            return web.json_response({"ok": False, "error": "name is required"}, status=400)
-        try:
-            res = await asyncio.to_thread(mcp_oauth_refresh, name)
-            return web.json_response(res, status=200 if res.get("ok") else 400)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("handled exception in routes_mcp_and_bots", exc_info=True)
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-
     app.router.add_get("/v1/bots", list_bots_route)
     app.router.add_post("/v1/bots", upsert_bot_route)
     app.router.add_delete("/v1/bots/{bot_id}", delete_bot_route)
@@ -262,9 +361,17 @@ def register_mcp_and_bot_routes(
     app.router.add_patch("/v1/mcp/servers/{name}", patch_mcp_server_route)
     app.router.add_delete("/v1/mcp/servers/{name}", delete_mcp_server)
     app.router.add_post("/v1/mcp/reload", reload_mcp_servers)
-    app.router.add_post("/v1/mcp/oauth/start", start_mcp_oauth)
-    app.router.add_get("/v1/mcp/oauth/status", get_mcp_oauth_status)
-    app.router.add_post("/v1/mcp/oauth/refresh", refresh_mcp_oauth)
+    _register_mcp_oauth_and_policy_routes(
+        app,
+        can_manage_private_settings=can_manage_private_settings,
+        mcp_oauth_start=mcp_oauth_start,
+        mcp_oauth_status=mcp_oauth_status,
+        mcp_oauth_refresh=mcp_oauth_refresh,
+        mcp_oauth_complete=mcp_oauth_complete,
+        mcp_oauth_clear=mcp_oauth_clear,
+        mcp_server_tools=mcp_server_tools,
+        mcp_tool_policy_patch=mcp_tool_policy_patch,
+    )
 
 
 __all__ = ["register_mcp_and_bot_routes"]

@@ -67,11 +67,15 @@ from .grokbot_team_service import (
 )
 from .mcp_registry_service import (
     delete_mcp_server,
+    list_mcp_server_tools,
+    mcp_oauth_clear,
+    mcp_oauth_complete,
     mcp_oauth_refresh,
     mcp_oauth_start,
     mcp_oauth_status,
-    reload_mcp_servers,
     patch_mcp_server,
+    patch_mcp_tool_policy,
+    reload_mcp_servers,
     upsert_mcp_server,
 )
 from .memory_wiki_service import discover_skills
@@ -260,6 +264,10 @@ def build_runtime_app(
         mcp_oauth_start=lambda body: mcp_oauth_start(rt, body),
         mcp_oauth_status=lambda **kw: mcp_oauth_status(rt, **kw),
         mcp_oauth_refresh=lambda name: mcp_oauth_refresh(rt, name),
+        mcp_oauth_complete=lambda body: mcp_oauth_complete(rt, body),
+        mcp_oauth_clear=lambda name: mcp_oauth_clear(rt, name),
+        mcp_server_tools=lambda name: list_mcp_server_tools(rt, name),
+        mcp_tool_policy_patch=lambda name, body, **kw: patch_mcp_tool_policy(rt, name, body, **kw),
         apple_home_status_getter=None if rt.portable_core else (lambda: apple_home_status(rt)),
         apple_home_setup_runner=None if rt.portable_core else (lambda pl: apple_home_setup(rt, pl)),
         agent_bus_handler=lambda op, pl: agent_bus_http(rt, op, pl),

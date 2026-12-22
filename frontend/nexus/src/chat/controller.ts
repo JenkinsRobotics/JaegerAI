@@ -1,7 +1,7 @@
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
-import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionSummary , RequestDecision } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionCompressResult, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
@@ -265,6 +265,41 @@ export class ChatController {
     } catch {
       return null;
     }
+  }
+
+  /** Fetch workspace diff and shadow checkpoints for a session; null when unsupported or failed. */
+  async getSessionDiff(sessionId: string, checkpointId?: string): Promise<SessionDiffInfo | null> {
+    if (!this.gateway.getSessionDiff) return null;
+    try {
+      return await this.gateway.getSessionDiff(sessionId, checkpointId);
+    } catch {
+      return null;
+    }
+  }
+
+  /** Rewind a session to a workspace checkpoint and/or trim messages after a message ID, then reload history. */
+  async rewindSession(
+    sessionId: string,
+    opts: { checkpointId?: string; messageId?: number },
+  ): Promise<SessionRewindResult | null> {
+    if (!this.gateway.rewindSession) return null;
+    const res = await this.gateway.rewindSession(sessionId, opts);
+    if (res.ok) {
+      if (this.state.sessionId === sessionId) await this.selectSession(sessionId);
+      await this.refreshSessions();
+    }
+    return res;
+  }
+
+  /** Manually compact a session's conversation context on the gateway, then reload history. */
+  async compressSession(sessionId: string): Promise<SessionCompressResult | null> {
+    if (!this.gateway.compressSession) return null;
+    const res = await this.gateway.compressSession(sessionId);
+    if (res.ok && res.compacted) {
+      if (this.state.sessionId === sessionId) await this.selectSession(sessionId);
+      await this.refreshSessions();
+    }
+    return res;
   }
 
   /** Delete a conversation. If it was the open one, the most recent remaining conversation opens, or a new one starts. */

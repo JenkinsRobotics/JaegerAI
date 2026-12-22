@@ -30,7 +30,7 @@ import {
   type MailStewardSettingsPatch,
   type MailStewardStatusSnapshot,
 } from './mail-steward.ts';
-import type { RemoteHostRecord, SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
+import type { RemoteHostRecord, MemoryRecordKind, MemoryRecordScope, ProjectMemoryScopeMode, MemoryRecord, MemoryRecordListQuery, MemoryRecordListResult, MemoryExplanation, MemoryRecordUpdateInput, MemoryForgetOptions, MemoryForgetResult, MemoryCitationInput, MemoryCitationResult, ProjectMemoryScope, OnboardingStatus, OnboardingCompleteInput, SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpAuthState, McpCatalogInstallInput, McpCatalogPreset, McpOAuthClearResult, McpOAuthCompleteInput, McpOAuthCompleteResult, McpOAuthFlow, McpOAuthPublicToken, McpOAuthRefreshResult, McpOAuthStartInput, McpOAuthStartResult, McpOAuthStatusResult, McpServer, McpServerPatchInput, McpServersOverview, McpServerTool, McpServerToolsResult, McpToolPermission, McpToolPolicy, McpToolPolicyPatchInput, McpToolPolicyPatchResult, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionCheckpoint, SessionCompressResult, SessionDiffInfo, SessionRewindResult, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
@@ -289,6 +289,61 @@ export class RestClient {
     const lineage = toSessionLineage(data);
     if (!lineage) throw new GatewayHttpError('Gateway sent a lineage without a chat', 500);
     return lineage;
+  }
+
+  async getSessionDiff(sessionId: string, checkpointId?: string): Promise<SessionDiffInfo> {
+    const query = checkpointId ? '?checkpoint_id=' + encodeURIComponent(checkpointId) : '';
+    const data = await this.call<Json>('GET', '/v1/sessions/' + encodeURIComponent(sessionId) + '/diff' + query);
+    const checkpoints: SessionCheckpoint[] = Array.isArray(data.checkpoints)
+      ? data.checkpoints
+          .filter((item): item is Json => isRecord(item) && typeof item.checkpoint_id === 'string' && item.checkpoint_id.trim().length > 0)
+          .map((item) => ({
+            checkpointId: text(item.checkpoint_id),
+            workspace: text(item.workspace),
+            label: text(item.label) || text(item.checkpoint_id),
+            timestamp: typeof item.timestamp === 'number' && Number.isFinite(item.timestamp) ? item.timestamp : 0,
+          }))
+      : [];
+    return {
+      sessionId: text(data.session_id) || sessionId,
+      workspace: text(data.workspace),
+      changedFiles: Array.isArray(data.changed_files) ? data.changed_files.filter((x): x is string => typeof x === 'string') : [],
+      unifiedDiff: text(data.unified_diff),
+      shadowDiff: text(data.shadow_diff),
+      checkpoints,
+    };
+  }
+
+  async rewindSession(sessionId: string, opts: { checkpointId?: string; messageId?: number } = {}): Promise<SessionRewindResult> {
+    const body: Record<string, unknown> = {};
+    if (opts.checkpointId && opts.checkpointId.trim()) body.checkpoint_id = opts.checkpointId.trim();
+    if (typeof opts.messageId === 'number' && Number.isInteger(opts.messageId) && opts.messageId >= 0) {
+      body.message_id = opts.messageId;
+    }
+    const data = await this.call<Json>('POST', '/v1/sessions/' + encodeURIComponent(sessionId) + '/rewind', body);
+    return {
+      ok: data.ok === true,
+      sessionId: text(data.session_id) || sessionId,
+      workspace: text(data.workspace),
+      restoredTo: typeof data.restored_to === 'string' && data.restored_to ? data.restored_to : null,
+      undoCheckpointId: typeof data.undo_checkpoint_id === 'string' && data.undo_checkpoint_id ? data.undo_checkpoint_id : null,
+      trimmedMessages: typeof data.trimmed_messages === 'number' && Number.isFinite(data.trimmed_messages) ? data.trimmed_messages : 0,
+      ...(typeof data.error === 'string' && data.error ? { error: data.error } : {}),
+    };
+  }
+
+  async compressSession(sessionId: string): Promise<SessionCompressResult> {
+    const data = await this.call<Json>('POST', '/v1/sessions/' + encodeURIComponent(sessionId) + '/compress', {});
+    return {
+      ok: data.ok === true,
+      sessionId: text(data.session_id) || sessionId,
+      compacted: data.compacted === true,
+      beforeMessages: typeof data.before_messages === 'number' && Number.isFinite(data.before_messages) ? data.before_messages : 0,
+      beforeTokensEst: typeof data.before_tokens_est === 'number' && Number.isFinite(data.before_tokens_est) ? data.before_tokens_est : 0,
+      afterTokensEst: typeof data.after_tokens_est === 'number' && Number.isFinite(data.after_tokens_est) ? data.after_tokens_est : 0,
+      summary: text(data.summary),
+      ...(typeof data.error === 'string' && data.error ? { error: data.error } : {}),
+    };
   }
 
   private parseRoutine(r: Json): Routine | null {
@@ -1250,6 +1305,140 @@ export class RestClient {
     return (Array.isArray(data.servers) ? data.servers : [])
       .map(toMcpServer)
       .filter((s): s is McpServer => s !== null);
+  }
+
+  async startMcpOAuth(input: McpOAuthStartInput): Promise<McpOAuthStartResult> {
+    const cleanName = input.name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const body: Record<string, unknown> = {
+      name: cleanName,
+      ...(input.url ? { url: input.url.trim() } : {}),
+      ...(input.scope ? { scope: input.scope.trim() } : {}),
+      ...(typeof input.openBrowser === 'boolean' ? { open_browser: input.openBrowser } : {}),
+    };
+    const data = await this.call<Json>('POST', '/v1/mcp/oauth/start', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to start MCP OAuth.', 400);
+    }
+    const flow = toMcpOAuthFlow(data);
+    if (!flow) {
+      throw new GatewayHttpError('Invalid OAuth start response from gateway.', 502);
+    }
+    return {
+      ok: true,
+      browserOpened: data.browser_opened === true,
+      flow,
+    };
+  }
+
+  async getMcpOAuthStatus(flowId?: string): Promise<McpOAuthStatusResult> {
+    const qs = flowId && flowId.trim() ? '?flow_id=' + encodeURIComponent(flowId.trim()) : '';
+    const data = await this.call<Json>('GET', '/v1/mcp/oauth/status' + qs);
+    const flowsRaw = Array.isArray(data.flows) ? data.flows : [];
+    const serversRaw = Array.isArray(data.servers) ? data.servers : [];
+    return {
+      ok: data.ok !== false,
+      flow: toMcpOAuthFlow(data.flow),
+      flows: flowsRaw.map(toMcpOAuthFlow).filter((f): f is McpOAuthFlow => f !== null),
+      tokens: toMcpOAuthTokenMap(data.tokens),
+      servers: serversRaw.map(toMcpServer).filter((s): s is McpServer => s !== null),
+    };
+  }
+
+  async completeMcpOAuth(input: McpOAuthCompleteInput): Promise<McpOAuthCompleteResult> {
+    const callbackUrl = input.callbackUrl.trim();
+    if (!callbackUrl) throw new GatewayHttpError('Callback URL is required.', 400);
+    const body: Record<string, unknown> = {
+      callback_url: callbackUrl,
+      ...(input.flowId && input.flowId.trim() ? { flow_id: input.flowId.trim() } : {}),
+    };
+    const data = await this.call<Json>('POST', '/v1/mcp/oauth/complete', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to complete MCP OAuth callback.', 400);
+    }
+    const serversRaw = Array.isArray(data.servers) ? data.servers : [];
+    return {
+      ok: true,
+      message: text(data.message),
+      error: text(data.error),
+      flow: toMcpOAuthFlow(data.flow),
+      tokens: toMcpOAuthTokenMap(data.tokens),
+      servers: serversRaw.map(toMcpServer).filter((s): s is McpServer => s !== null),
+    };
+  }
+
+  async refreshMcpOAuth(name: string): Promise<McpOAuthRefreshResult> {
+    const cleanName = name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const data = await this.call<Json>('POST', '/v1/mcp/oauth/refresh', { name: cleanName });
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to refresh MCP OAuth token.', 400);
+    }
+    const serversRaw = Array.isArray(data.servers) ? data.servers : [];
+    return {
+      ok: true,
+      oauth: toMcpOAuthPublicToken(data.oauth),
+      servers: serversRaw.map(toMcpServer).filter((s): s is McpServer => s !== null),
+    };
+  }
+
+  async clearMcpOAuth(name: string): Promise<McpOAuthClearResult> {
+    const cleanName = name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const data = await this.call<Json>('DELETE', '/v1/mcp/oauth/' + encodeURIComponent(cleanName));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to clear MCP OAuth credentials.', 400);
+    }
+    const serversRaw = Array.isArray(data.servers) ? data.servers : [];
+    return {
+      ok: true,
+      name: text(data.name) || cleanName,
+      cleared: data.cleared === true,
+      tokens: toMcpOAuthTokenMap(data.tokens),
+      servers: serversRaw.map(toMcpServer).filter((s): s is McpServer => s !== null),
+    };
+  }
+
+  async listMcpServerTools(name: string): Promise<McpServerToolsResult> {
+    const cleanName = name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/mcp/servers/' + encodeURIComponent(cleanName) + '/tools');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load MCP server tools.', 400);
+    }
+    const toolsRaw = Array.isArray(data.tools) ? data.tools : [];
+    return {
+      server: text(data.server) || cleanName,
+      policy: toMcpToolPolicy(data.policy) ?? { include: [], exclude: [], readOnly: [], maxTools: 0, gated: true },
+      tools: toolsRaw.map(toMcpServerTool).filter((t): t is McpServerTool => t !== null),
+    };
+  }
+
+  async patchMcpServerPolicy(name: string, patch: McpToolPolicyPatchInput): Promise<McpToolPolicyPatchResult> {
+    const cleanName = name.trim();
+    if (!cleanName) throw new GatewayHttpError('MCP server name is required.', 400);
+    const body: Record<string, unknown> = {
+      ...(patch.permissions ? { permissions: patch.permissions } : {}),
+      ...(patch.include !== undefined ? { include: patch.include } : {}),
+      ...(patch.exclude !== undefined ? { exclude: patch.exclude } : {}),
+      ...(patch.readOnly !== undefined ? { read_only: patch.readOnly } : {}),
+      ...(typeof patch.maxTools === 'number' ? { max_tools: patch.maxTools } : {}),
+      ...(typeof patch.gated === 'boolean' ? { gated: patch.gated } : {}),
+      ...(typeof patch.connect === 'boolean' ? { connect: patch.connect } : {}),
+    };
+    const data = await this.call<Json>('PATCH', '/v1/mcp/servers/' + encodeURIComponent(cleanName) + '/policy', body);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update MCP tool policy.', 400);
+    }
+    const toolsRaw = Array.isArray(data.tools) ? data.tools : [];
+    const serversRaw = Array.isArray(data.servers) ? data.servers : [];
+    return {
+      ok: true,
+      server: text(data.server) || cleanName,
+      policy: toMcpToolPolicy(data.policy) ?? { include: [], exclude: [], readOnly: [], maxTools: 0, gated: true },
+      tools: toolsRaw.map(toMcpServerTool).filter((t): t is McpServerTool => t !== null),
+      servers: serversRaw.map(toMcpServer).filter((s): s is McpServer => s !== null),
+    };
   }
 
   async listPermissionRules(): Promise<PermissionRule[]> {
@@ -3543,6 +3732,168 @@ export class RestClient {
     return toMailStewardDiscoveryResult(data);
   }
 
+  /** P2-3: inspect Day-1 onboarding status (GET /v1/onboarding/status). */
+  async getOnboardingStatus(): Promise<OnboardingStatus> {
+    const data = await this.call<Json>('GET', '/v1/onboarding/status');
+    return toOnboardingStatus(data);
+  }
+
+  /** P2-3: complete Day-1 onboarding (POST /v1/onboarding/complete). */
+  async completeOnboarding(input: OnboardingCompleteInput = {}): Promise<OnboardingStatus> {
+    const data = await this.call<Json>('POST', '/v1/onboarding/complete', input);
+    return toOnboardingStatus(data);
+  }
+
+  /** P2-6: list/filter unified memory records (GET /v1/memory/records). */
+  async listMemoryRecords(query: MemoryRecordListQuery = {}): Promise<MemoryRecordListResult> {
+    const params = new URLSearchParams();
+    if (query.scope && query.scope.trim()) params.set('scope', query.scope.trim());
+    if (query.project_id && query.project_id.trim()) params.set('project_id', query.project_id.trim());
+    if (query.kind && query.kind.trim()) params.set('kind', query.kind.trim());
+    if (query.q && query.q.trim()) params.set('q', query.q.trim());
+    if (typeof query.limit === 'number' && Number.isFinite(query.limit) && query.limit > 0) {
+      params.set('limit', String(Math.floor(query.limit)));
+    }
+    if (query.respect_project_mode) params.set('respect_project_mode', 'true');
+    const qs = params.toString();
+    const data = await this.call<Json>('GET', '/v1/memory/records' + (qs ? '?' + qs : ''));
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to list memory records.', 400);
+    }
+    const rawList = Array.isArray(data.records) ? data.records : [];
+    const records = rawList.map(toMemoryRecord).filter((r): r is MemoryRecord => r !== null);
+    return {
+      records,
+      count: num(data.count) ?? records.length,
+    };
+  }
+
+  /** P2-6: inspect a single unified memory record (GET /v1/memory/records/{record_id}). */
+  async getMemoryRecord(recordId: string): Promise<MemoryRecord | null> {
+    const cleanId = recordId.trim();
+    if (!cleanId) throw new GatewayHttpError('Memory record id is required.', 400);
+    try {
+      const data = await this.call<Json>('GET', '/v1/memory/records/' + encodeURIComponent(cleanId));
+      if (data.ok === false) {
+        throw new GatewayHttpError(text(data.error) || 'Failed to load memory record.', 400);
+      }
+      return toMemoryRecord(data.record);
+    } catch (err) {
+      if (err instanceof GatewayHttpError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** P2-6: explain provenance and source excerpt for a memory record (GET /v1/memory/records/{record_id}/why). */
+  async explainMemoryRecord(recordId: string): Promise<MemoryExplanation> {
+    const cleanId = recordId.trim();
+    if (!cleanId) throw new GatewayHttpError('Memory record id is required.', 400);
+    const data = await this.call<Json>('GET', '/v1/memory/records/' + encodeURIComponent(cleanId) + '/why');
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to explain memory record.', 400);
+    }
+    const explanation = toMemoryExplanation(data.explanation);
+    if (!explanation) {
+      throw new GatewayHttpError('Gateway returned an invalid memory explanation.', 500);
+    }
+    return explanation;
+  }
+
+  /** P2-6: update a memory record (PATCH /v1/memory/records/{record_id}). */
+  async updateMemoryRecord(recordId: string, input: MemoryRecordUpdateInput): Promise<MemoryRecord> {
+    const cleanId = recordId.trim();
+    if (!cleanId) throw new GatewayHttpError('Memory record id is required.', 400);
+    const payload: Json = {};
+    if (input.text !== undefined) payload.text = input.text;
+    if (input.scope !== undefined) payload.scope = input.scope;
+    if (input.project_id !== undefined) payload.project_id = input.project_id === null ? '' : input.project_id;
+    if (input.reason !== undefined) payload.reason = input.reason;
+    if (input.session_id) payload.session_id = input.session_id;
+    if (input.turn_id) payload.turn_id = input.turn_id;
+    const data = await this.call<Json>('PATCH', '/v1/memory/records/' + encodeURIComponent(cleanId), payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update memory record.', 400);
+    }
+    const record = toMemoryRecord(data.record);
+    if (!record) {
+      throw new GatewayHttpError('Gateway returned an invalid memory record.', 500);
+    }
+    return record;
+  }
+
+  /** P2-6: forget a memory record (DELETE /v1/memory/records/{record_id}). */
+  async forgetMemoryRecord(recordId: string, opts: MemoryForgetOptions = {}): Promise<MemoryForgetResult> {
+    const cleanId = recordId.trim();
+    if (!cleanId) throw new GatewayHttpError('Memory record id is required.', 400);
+    const params = new URLSearchParams();
+    if (typeof opts.cascade === 'boolean') params.set('cascade', opts.cascade ? 'true' : 'false');
+    if (opts.session_id && opts.session_id.trim()) params.set('session_id', opts.session_id.trim());
+    if (opts.turn_id && opts.turn_id.trim()) params.set('turn_id', opts.turn_id.trim());
+    const qs = params.toString();
+    const data = await this.call<Json>(
+      'DELETE',
+      '/v1/memory/records/' + encodeURIComponent(cleanId) + (qs ? '?' + qs : ''),
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to forget memory record.', 400);
+    }
+    const removed = Array.isArray(data.removed)
+      ? data.removed.map((id) => String(id)).filter(Boolean)
+      : [cleanId];
+    return {
+      removed,
+      count: num(data.count) ?? removed.length,
+      cascade: typeof data.cascade === 'boolean' ? data.cascade : opts.cascade !== false,
+    };
+  }
+
+  /** P2-6: emit memory citations for a turn (POST /v1/memory/citations). */
+  async recordMemoryCitations(input: MemoryCitationInput): Promise<MemoryCitationResult> {
+    const records = (input.records ?? []).map((id) => String(id).trim()).filter(Boolean);
+    if (!records.length) throw new GatewayHttpError('At least one memory record id is required.', 400);
+    const payload: Json = { records };
+    if (input.turn_id) payload.turn_id = input.turn_id;
+    if (input.session_id) payload.session_id = input.session_id;
+    const data = await this.call<Json>('POST', '/v1/memory/citations', payload);
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to record memory citations.', 400);
+    }
+    return {
+      records: Array.isArray(data.records) ? data.records.map((id) => String(id)).filter(Boolean) : records,
+      turn_id: typeof data.turn_id === 'string' && data.turn_id ? data.turn_id : null,
+      session_id: typeof data.session_id === 'string' && data.session_id ? data.session_id : null,
+    };
+  }
+
+  /** P2-6: inspect per-project memory scope mode (GET /v1/projects/{project_id}/memory-scope). */
+  async getProjectMemoryScope(projectId: string): Promise<ProjectMemoryScope> {
+    const cleanProject = projectId.trim();
+    if (!cleanProject) throw new GatewayHttpError('project_id is required.', 400);
+    const data = await this.call<Json>(
+      'GET',
+      '/v1/projects/' + encodeURIComponent(cleanProject) + '/memory-scope',
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to load project memory scope.', 400);
+    }
+    return toProjectMemoryScope(data, cleanProject);
+  }
+
+  /** P2-6: update per-project memory scope mode (PUT /v1/projects/{project_id}/memory-scope). */
+  async setProjectMemoryScope(projectId: string, mode: ProjectMemoryScopeMode): Promise<ProjectMemoryScope> {
+    const cleanProject = projectId.trim();
+    if (!cleanProject) throw new GatewayHttpError('project_id is required.', 400);
+    const data = await this.call<Json>(
+      'PUT',
+      '/v1/projects/' + encodeURIComponent(cleanProject) + '/memory-scope',
+      { mode },
+    );
+    if (data.ok === false) {
+      throw new GatewayHttpError(text(data.error) || 'Failed to update project memory scope.', 400);
+    }
+    return toProjectMemoryScope(data, cleanProject);
+  }
+
 }
 
 export function toEstopStatus(value: unknown): EstopStatus {
@@ -3835,25 +4186,125 @@ export function toChannelApprovedSender(raw: unknown): ChannelApprovedSender | n
   };
 }
 
+function normalizeMcpAuthState(raw: unknown, enabled: boolean, connected: boolean, error: string): McpAuthState {
+  const s = text(raw).toLowerCase();
+  if (s === 'disabled' || s === 'pending' || s === 'connected' || s === 'needs_auth' || s === 'failed' || s === 'unknown') {
+    return s;
+  }
+  if (!enabled) return 'disabled';
+  if (connected) return 'connected';
+  if (error) return 'failed';
+  return 'unknown';
+}
+
+export function toMcpToolPolicy(raw: unknown): McpToolPolicy | null {
+  if (!isRecord(raw)) return null;
+  const strArr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  return {
+    include: strArr(raw.include),
+    exclude: strArr(raw.exclude),
+    readOnly: strArr(raw.read_only ?? raw.readOnly),
+    maxTools: typeof raw.max_tools === 'number' && Number.isFinite(raw.max_tools)
+      ? Math.max(0, Math.trunc(raw.max_tools))
+      : 0,
+    gated: raw.gated === undefined ? true : raw.gated === true,
+  };
+}
+
+export function toMcpOAuthPublicToken(raw: unknown): McpOAuthPublicToken | null {
+  if (!isRecord(raw)) return null;
+  const serverName = text(raw.server_name ?? raw.serverName);
+  if (!serverName) return null;
+  const expiresInS = typeof raw.expires_in_s === 'number' && Number.isFinite(raw.expires_in_s)
+    ? Math.max(0, Math.trunc(raw.expires_in_s))
+    : null;
+  return {
+    serverName,
+    mcpUrl: text(raw.mcp_url ?? raw.mcpUrl),
+    issuer: text(raw.issuer),
+    clientId: text(raw.client_id ?? raw.clientId),
+    hasAccessToken: raw.has_access_token === true,
+    hasRefreshToken: raw.has_refresh_token === true,
+    scope: text(raw.scope),
+    expiresAt: num(raw.expires_at ?? raw.expiresAt) ?? 0,
+    expiresInS,
+    expired: raw.expired === true,
+    updatedAt: num(raw.updated_at ?? raw.updatedAt) ?? 0,
+  };
+}
+
+function toMcpOAuthTokenMap(raw: unknown): Record<string, McpOAuthPublicToken> {
+  const out: Record<string, McpOAuthPublicToken> = {};
+  if (!isRecord(raw)) return out;
+  for (const [k, v] of Object.entries(raw)) {
+    const parsed = toMcpOAuthPublicToken(v);
+    if (parsed) out[k] = parsed;
+  }
+  return out;
+}
+
+export function toMcpOAuthFlow(raw: unknown): McpOAuthFlow | null {
+  if (!isRecord(raw)) return null;
+  const flowId = text(raw.flow_id ?? raw.flowId);
+  const serverName = text(raw.server_name ?? raw.serverName);
+  if (!flowId || !serverName) return null;
+  return {
+    flowId,
+    serverName,
+    mcpUrl: text(raw.mcp_url ?? raw.mcpUrl),
+    authorizationUrl: text(raw.authorization_url ?? raw.authorizationUrl),
+    redirectUri: text(raw.redirect_uri ?? raw.redirectUri),
+    scope: text(raw.scope),
+    status: text(raw.status) || 'pending',
+    error: text(raw.error),
+    createdAt: num(raw.created_at ?? raw.createdAt) ?? 0,
+  };
+}
+
+export function toMcpServerTool(raw: unknown): McpServerTool | null {
+  if (!isRecord(raw)) return null;
+  const name = text(raw.name);
+  if (!name) return null;
+  const permRaw = text(raw.permission).toLowerCase();
+  const permission: McpToolPermission =
+    permRaw === 'allow' || permRaw === 'ask' || permRaw === 'block' ? permRaw : 'ask';
+  return {
+    name,
+    agentName: text(raw.agent_name ?? raw.agentName) || name,
+    description: text(raw.description),
+    permission,
+    readOnly: raw.read_only === true || permission === 'allow',
+    blocked: raw.blocked === true || permission === 'block',
+  };
+}
+
 export function toMcpServer(raw: unknown): McpServer | null {
   if (!isRecord(raw)) return null;
   const name = text(raw.name);
   if (!name) return null;
   const url = text(raw.url);
+  const enabled = raw.enabled === undefined ? true : raw.enabled === true;
+  const connected = raw.connected === true;
+  const error = text(raw.error);
+  const oauth = toMcpOAuthPublicToken(raw.oauth);
+  const toolPolicy = toMcpToolPolicy(raw.tool_policy ?? raw.toolPolicy);
   return {
     name,
     transport: text(raw.transport) || 'stdio',
-    connected: raw.connected === true,
-    enabled: raw.enabled === undefined ? true : raw.enabled === true,
+    connected,
+    enabled,
+    authState: normalizeMcpAuthState(raw.auth_state ?? raw.authState, enabled, connected, error),
     toolsCount: typeof raw.tools_count === 'number' && Number.isFinite(raw.tools_count)
       ? Math.max(0, Math.trunc(raw.tools_count))
       : 0,
-    error: text(raw.error),
+    error,
     lastCheckedAt: num(raw.last_checked_at) ?? 0,
     ...(url ? { url } : {}),
     accountLabel: text(raw.account_label),
     instructions: text(raw.instructions),
     presetId: text(raw.preset_id),
+    ...(oauth ? { oauth } : {}),
+    ...(toolPolicy ? { toolPolicy } : {}),
   };
 }
 
@@ -5272,5 +5723,85 @@ function toSystemBackupPruneReport(raw: unknown): SystemBackupPruneReport | null
     kept_ids: Array.isArray(r.kept_ids) ? r.kept_ids.map((id) => String(id)).filter(Boolean) : [],
     removed_ids: Array.isArray(r.removed_ids) ? r.removed_ids.map((id) => String(id)).filter(Boolean) : [],
     freed_bytes: num(r.freed_bytes) ?? 0,
+  };
+}
+
+function toOnboardingStatus(raw: unknown): OnboardingStatus {
+  const r = raw && typeof raw === 'object' ? (raw as Json) : {};
+  const routingRaw = r.model_routing && typeof r.model_routing === 'object' ? (r.model_routing as Record<string, unknown>) : {};
+  const identityRaw = r.identity && typeof r.identity === 'object' ? (r.identity as Record<string, unknown>) : {};
+  return {
+    completed: Boolean(r.completed),
+    completed_at: num(r.completed_at) ?? null,
+    identity: identityRaw,
+    identity_customized: Boolean(r.identity_customized),
+    model_routing: routingRaw,
+    starter_skills_count: num(r.starter_skills_count) ?? 0,
+    channels_configured: Array.isArray(r.channels_configured)
+      ? r.channels_configured.map((c) => String(c)).filter(Boolean)
+      : [],
+    active_goals_count: num(r.active_goals_count) ?? 0,
+    droid_available: Boolean(r.droid_available),
+    living_avatar_configured: Boolean(r.living_avatar_configured),
+    autonomy_enabled: r.autonomy_enabled === undefined ? true : Boolean(r.autonomy_enabled),
+    next_steps: Array.isArray(r.next_steps) ? r.next_steps.map((s) => String(s)).filter(Boolean) : [],
+  };
+}
+
+const MEMORY_RECORD_KINDS = new Set<MemoryRecordKind>(['fact', 'learning', 'user', 'wiki']);
+const MEMORY_RECORD_SCOPES = new Set<MemoryRecordScope>(['global', 'project']);
+const PROJECT_MEMORY_MODES = new Set<ProjectMemoryScopeMode>(['default', 'project_only', 'off']);
+
+export function toMemoryRecord(raw: unknown): MemoryRecord | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const id = text(r.id);
+  if (!id) return null;
+  const rawKind = text(r.kind) as MemoryRecordKind;
+  const kind: MemoryRecordKind = MEMORY_RECORD_KINDS.has(rawKind) ? rawKind : 'fact';
+  const rawScope = text(r.scope) as MemoryRecordScope;
+  const scope: MemoryRecordScope = MEMORY_RECORD_SCOPES.has(rawScope) ? rawScope : 'global';
+  return {
+    id,
+    kind,
+    key: text(r.key),
+    text: typeof r.text === 'string' ? r.text : '',
+    scope,
+    project_id: typeof r.project_id === 'string' && r.project_id.trim() ? r.project_id.trim() : null,
+    source_session_id: typeof r.source_session_id === 'string' && r.source_session_id.trim() ? r.source_session_id.trim() : null,
+    source_turn_id: typeof r.source_turn_id === 'string' && r.source_turn_id.trim() ? r.source_turn_id.trim() : null,
+    created_at: num(r.created_at) ?? 0,
+    updated_at: num(r.updated_at) ?? 0,
+    reason: typeof r.reason === 'string' && r.reason.trim() ? r.reason.trim() : null,
+    category: typeof r.category === 'string' && r.category.trim() ? r.category.trim() : null,
+    tags: Array.isArray(r.tags) ? r.tags.map((t) => String(t).trim()).filter(Boolean) : [],
+  };
+}
+
+export function toMemoryExplanation(raw: unknown): MemoryExplanation | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Json;
+  const record = toMemoryRecord(r.record);
+  if (!record) return null;
+  return {
+    record,
+    reason: text(r.reason),
+    source_session_id: typeof r.source_session_id === 'string' && r.source_session_id.trim() ? r.source_session_id.trim() : null,
+    source_turn_id: typeof r.source_turn_id === 'string' && r.source_turn_id.trim() ? r.source_turn_id.trim() : null,
+    source_excerpt: typeof r.source_excerpt === 'string' && r.source_excerpt.trim() ? r.source_excerpt : null,
+    origin_store: text(r.origin_store) || record.kind,
+    recall_count: num(r.recall_count) ?? 0,
+    parent_ids: Array.isArray(r.parent_ids) ? r.parent_ids.map((p) => String(p).trim()).filter(Boolean) : [],
+  };
+}
+
+export function toProjectMemoryScope(raw: unknown, fallbackProjectId = ''): ProjectMemoryScope {
+  const r = raw && typeof raw === 'object' ? (raw as Json) : {};
+  const rawMode = text(r.mode) as ProjectMemoryScopeMode;
+  const mode: ProjectMemoryScopeMode = PROJECT_MEMORY_MODES.has(rawMode) ? rawMode : 'default';
+  return {
+    project_id: text(r.project_id) || fallbackProjectId,
+    mode,
+    updated_at: num(r.updated_at) ?? null,
   };
 }

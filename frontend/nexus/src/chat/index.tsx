@@ -20,8 +20,28 @@ import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
 import type { SubagentRun } from '../gateway/types.ts';
 import { selectActiveSubagents } from './handoffs.ts';
+import { ContextMeter } from './ContextMeter.tsx';
+import { FileDiff, Layers } from 'lucide-react';
+import { RewindDialog } from './RewindDialog.tsx';
+import { ReviewPane } from './ReviewPane.tsx';
+import { TaskRoster } from './TaskRoster.tsx';
 import { Transcript } from './Transcript.tsx';
 import { Welcome } from './Welcome.tsx';
+import { SetupChecklist } from './SetupChecklist.tsx';
+import {
+  SETUP_CHECKLIST_DISMISSED_KEY,
+  SETUP_CHECKLIST_RESET_EVENT,
+  areRequiredStepsDone,
+  buildSetupSteps,
+  dismissSetupChecklist,
+  isSetupChecklistDismissed,
+  observeChatStateSignals,
+  readObservedSetupSignals,
+  recordObservedSetupSignals,
+  shouldShowSetupChecklist,
+  type ObservedSetupSignals,
+} from './setup-checklist-model.ts';
+import type { OnboardingStatus } from '../gateway/index.ts';
 import type { ChatState } from './state.ts';
 import './chat.css';
 
@@ -48,9 +68,11 @@ export type ChatModuleProps = {
   tourRequest?:number;
   onSessionChange?: (sid:string|null)=>void;
   onOpenLayouts?: () => void;
+  /** Opens Nexus Settings, optionally focused on a specific tab (e.g. 'models' or 'connectors'). */
+  onOpenSettings?: (tab?: string) => void;
 };
 
-export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts }: ChatModuleProps) {
+export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings }: ChatModuleProps) {
   const initialRequest=useRef(chatRequest);
   const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
   const controller = created;
@@ -80,7 +102,14 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
       setActiveSubagents((prev) => prev.filter((s) => s.agentId !== agentId));
     }).catch(() => {});
   };
+  const [rewindOpen, setRewindOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [tasksOpen, setTasksOpen] = useState(false);
   const [welcomeKey, setWelcomeKey] = useState(0);
+  const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
+  const [setupDismissed, setSetupDismissed] = useState<boolean>(() => isSetupChecklistDismissed());
+  const [observedSetup, setObservedSetup] = useState<ObservedSetupSignals>(() => readObservedSetupSignals());
+  const autoCompletedRef = useRef(false);
   const root = useRef<HTMLElement>(null);
 
   // Start once; stop listening when unmounted.
@@ -98,6 +127,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     else void controller.newSession();
   },[chatRequest,controller]);
   const helpOpen = useRefValue(help);
+  const reviewOpenRef = useRefValue(reviewOpen);
+  const tasksOpenRef = useRefValue(tasksOpen);
 
   // Keyboard shortcuts: new chat, focus the composer, stop a streaming reply, show help.
   useEffect(() => {
@@ -106,7 +137,9 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
       'new-chat': () => void controller.newSession(),
       'focus-composer': () => root.current?.querySelector<HTMLTextAreaElement>('textarea.nx-chat-input')?.focus(),
       'toggle-help': () => setHelp((h) => !h),
-      stop: () => (helpOpen.current ? setHelp(false) : void controller.stop()),
+      'toggle-review': () => setReviewOpen((r) => !r),
+      'toggle-tasks': () => setTasksOpen((t) => !t),
+      stop: () => (tasksOpenRef.current ? setTasksOpen(false) : reviewOpenRef.current ? setReviewOpen(false) : helpOpen.current ? setHelp(false) : void controller.stop()),
     };
     const target = shortcuts === 'document' ? document : root.current;
     if (!target) return;
@@ -164,6 +197,87 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         onDelete={(id) => void controller.deleteSession(id)}
       />
   );
+  // P2-3: load onboarding status and re-check when connection opens or routing/sessions update.
+  useEffect(() => {
+    if (!gateway.getOnboardingStatus) return;
+    if (onboarding?.completed) return;
+    let alive = true;
+    void gateway.getOnboardingStatus().then((status) => {
+      if (alive) setOnboarding(status);
+    }).catch(() => { /* gateway unavailable; fall back to Welcome */ });
+    return () => { alive = false; };
+  }, [gateway, state.connection, state.routing?.primary, state.rows.length, onboarding?.completed]);
+
+  // P2-3: observe real chat actions (first message, first tool call) and persist per browser.
+  useEffect(() => {
+    const live = observeChatStateSignals(state);
+    if (
+      (live.hasSentMessage && !observedSetup.hasSentMessage) ||
+      (live.hasReviewedTool && !observedSetup.hasReviewedTool)
+    ) {
+      setObservedSetup(recordObservedSetupSignals(live));
+    }
+  }, [state.rows, state.pending, state.sessions, observedSetup.hasSentMessage, observedSetup.hasReviewedTool]);
+
+  // P2-3: listen for Settings -> Advanced "Run setup again" reset events or storage changes.
+  useEffect(() => {
+    const onReset = () => {
+      setSetupDismissed(false);
+      autoCompletedRef.current = false;
+      if (gateway.getOnboardingStatus) {
+        void gateway.getOnboardingStatus().then((status) => setOnboarding(status)).catch(() => {});
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SETUP_CHECKLIST_DISMISSED_KEY) {
+        setSetupDismissed(isSetupChecklistDismissed());
+      }
+    };
+    window.addEventListener(SETUP_CHECKLIST_RESET_EVENT, onReset);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SETUP_CHECKLIST_RESET_EVENT, onReset);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [gateway]);
+
+  const setupSteps = useMemo(
+    () =>
+      buildSetupSteps({
+        onboarding,
+        routingPrimary: state.routing?.primary ?? null,
+        hasSentMessage: observedSetup.hasSentMessage,
+        hasReviewedTool: observedSetup.hasReviewedTool,
+      }),
+    [onboarding, state.routing?.primary, observedSetup.hasSentMessage, observedSetup.hasReviewedTool],
+  );
+  const showSetup = shouldShowSetupChecklist(onboarding, setupDismissed);
+
+  // P2-3: auto-complete onboarding once every required step is observed complete.
+  useEffect(() => {
+    if (!onboarding || onboarding.completed || autoCompletedRef.current) return;
+    if (!gateway.completeOnboarding || !areRequiredStepsDone(setupSteps)) return;
+    autoCompletedRef.current = true;
+    void gateway.completeOnboarding({}).then((next) => setOnboarding(next)).catch(() => {
+      autoCompletedRef.current = false;
+    });
+  }, [gateway, onboarding, setupSteps]);
+
+  const handleCompleteSetup = async () => {
+    if (!gateway.completeOnboarding) {
+      dismissSetupChecklist();
+      setSetupDismissed(true);
+      return;
+    }
+    const next = await gateway.completeOnboarding({});
+    setOnboarding(next);
+  };
+
+  const handleDismissSetup = () => {
+    dismissSetupChecklist();
+    setSetupDismissed(true);
+  };
+
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
   return (
     <div className="nx-chat" data-simple={!!simple} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
@@ -191,8 +305,36 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
       </Drawer>}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
         <header className="nx-chat-bar" data-window-drag="">
-          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight}/>
+          <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
+            <ContextMeter state={state} controller={controller} disabled={offline} onOpenRewind={() => setRewindOpen(true)} />
+            {state.sessionId && (
+              <button
+                type="button"
+                className="nx-review-btn"
+                aria-label="Review changes"
+                title="Review session diff (⌘⇧R)"
+                aria-pressed={reviewOpen}
+                onClick={() => setReviewOpen((r) => !r)}
+              >
+                <FileDiff size={14} aria-hidden="true" />
+              </button>
+            )}
+            <button
+              type="button"
+              className="nx-review-btn"
+              aria-label="Background tasks"
+              title="Background task roster (⌘⇧T)"
+              aria-pressed={tasksOpen}
+              onClick={() => setTasksOpen((t) => !t)}
+            >
+              <Layers size={14} aria-hidden="true" />
+              {(state.openRequest || state.pending) && (
+                <span className="nx-roster-trigger-badge" data-needs-you={Boolean(state.openRequest) || undefined}>
+                  {state.openRequest ? '!' : '1'}
+                </span>
+              )}
+            </button>
             {leftControl}{rightControl}
             <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
           </div>
@@ -206,7 +348,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           </div>
         )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {empty && activeSubagents.length === 0 ? <Welcome setup={<Intelligence gateway={gateway} onStart={text => { if (!offline) void controller.send(text); }} />} onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} /> : (
+        {empty && activeSubagents.length === 0 ? (showSetup ? <SetupChecklist name={name} steps={setupSteps} disabled={offline} onSendPrompt={(text) => { if (!offline) void controller.send(text); }} onOpenSettings={onOpenSettings} onComplete={handleCompleteSetup} onDismiss={handleDismissSetup} /> : <Welcome setup={<Intelligence gateway={gateway} onStart={text => { if (!offline) void controller.send(text); }} />} onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} />) : (
           <Transcript state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
         )}
         <Composer simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}
@@ -219,6 +361,27 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
                   onSetEffort={(effort) => controller.setEffort(effort)}
         />
       </main>
+      {rewindOpen && <RewindDialog state={state} controller={controller} onClose={() => setRewindOpen(false)} />}
+      {reviewOpen && (
+        <ReviewPane
+          state={state}
+          controller={controller}
+          onClose={() => setReviewOpen(false)}
+          onOpenRewind={() => setRewindOpen(true)}
+          onSendComments={async (prompt) => {
+            if (!offline) await controller.send(prompt);
+          }}
+        />
+      )}
+      {tasksOpen && (
+        <TaskRoster
+          state={state}
+          controller={controller}
+          gateway={gateway}
+          offline={offline}
+          onClose={() => setTasksOpen(false)}
+        />
+      )}
       <ShortcutHelp open={help} onClose={() => setHelp(false)} />
     </div>
   );

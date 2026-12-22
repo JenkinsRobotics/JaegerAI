@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,6 +63,56 @@ class MCPToolPolicy:
 
     def is_strictly_read_only_catalog(self, tool_names: list[str]) -> bool:
         return bool(tool_names) and all(self.is_read_only(n) for n in tool_names)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "include": list(self.include),
+            "exclude": list(self.exclude),
+            "read_only": list(self.read_only),
+            "max_tools": self.max_tools,
+            "gated": self.gated,
+        }
+
+    def permission_for(self, tool_name: str) -> str:
+        """Return effective permission mode ('allow' | 'ask' | 'block') for one tool."""
+        if self.matches_any(tool_name, self.exclude):
+            return "block"
+        if self.include and not self.matches_any(tool_name, self.include):
+            return "block"
+        if self.is_read_only(tool_name):
+            return "allow"
+        return "ask"
+
+    def with_tool_permissions(self, permissions: Mapping[str, str]) -> MCPToolPolicy:
+        """Return a copy with per-tool allow/ask/block overrides applied."""
+        include = list(self.include)
+        exclude = list(self.exclude)
+        read_only = list(self.read_only)
+        for raw_name, raw_mode in permissions.items():
+            name = str(raw_name).strip()
+            if not name:
+                continue
+            mode = str(raw_mode).strip().lower()
+            if mode not in ("allow", "ask", "block"):
+                raise ValueError(f"Unsupported tool permission mode {raw_mode!r}; expected allow, ask, or block.")
+            exclude = [p for p in exclude if p != name]
+            read_only = [p for p in read_only if p != name]
+            if mode == "block":
+                exclude.append(name)
+            elif mode == "allow":
+                read_only.append(name)
+                if include and not self.matches_any(name, tuple(include)):
+                    include.append(name)
+            else:
+                if include and not self.matches_any(name, tuple(include)):
+                    include.append(name)
+        return MCPToolPolicy(
+            include=tuple(include),
+            exclude=tuple(exclude),
+            read_only=tuple(read_only),
+            max_tools=self.max_tools,
+            gated=self.gated,
+        )
 
 
 def agent_tool_name(server: str, tool: str) -> str:

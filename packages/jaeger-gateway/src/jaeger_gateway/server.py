@@ -227,6 +227,10 @@ def create_gateway_app(
     mcp_oauth_start: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
     mcp_oauth_status: Callable[..., dict[str, Any]] | None = None,
     mcp_oauth_refresh: Callable[[str], dict[str, Any]] | None = None,
+    mcp_oauth_complete: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    mcp_oauth_clear: Callable[[str], dict[str, Any]] | None = None,
+    mcp_server_tools: Callable[[str], dict[str, Any]] | None = None,
+    mcp_tool_policy_patch: Callable[..., dict[str, Any]] | None = None,
     apple_home_status_getter: Callable[[], dict[str, Any]] | None = None,
     apple_home_setup_runner: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     agent_bus_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
@@ -492,7 +496,7 @@ def create_gateway_app(
         app, is_owner_actor=is_owner_actor, bots_status_getter=bots_status_getter,
         bot_upserter=bot_upserter, bot_deleter=bot_deleter, bot_messages_getter=bot_messages_getter,
         bot_dm_sender=bot_dm_sender, mcp_provider=mcp_provider, mcp_upsert=mcp_upsert, mcp_patch=mcp_patch, mcp_delete=mcp_delete,
-        mcp_reload=mcp_reload, mcp_oauth_start=mcp_oauth_start, mcp_oauth_status=mcp_oauth_status, mcp_oauth_refresh=mcp_oauth_refresh,
+        mcp_reload=mcp_reload, mcp_oauth_start=mcp_oauth_start, mcp_oauth_status=mcp_oauth_status, mcp_oauth_refresh=mcp_oauth_refresh, mcp_oauth_complete=mcp_oauth_complete, mcp_oauth_clear=mcp_oauth_clear, mcp_server_tools=mcp_server_tools, mcp_tool_policy_patch=mcp_tool_policy_patch,
     )
     register_session_ext_routes(
         app, store=store, is_owner_actor=is_owner_actor, external_session_guard=ext_guard,

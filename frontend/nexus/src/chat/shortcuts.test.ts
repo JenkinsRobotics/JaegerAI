@@ -10,6 +10,10 @@ test('new chat, focus composer, help and stop are matched on their keys, on eith
   assert.equal(matchShortcut(key({ key: 'l', metaKey: true })), 'focus-composer');
   assert.equal(matchShortcut(key({ key: 'l', ctrlKey: true })), 'focus-composer');
   assert.equal(matchShortcut(key({ key: '/', ctrlKey: true })), 'toggle-help');
+  assert.equal(matchShortcut(key({ key: 'r', metaKey: true, shiftKey: true })), 'toggle-review');
+  assert.equal(matchShortcut(key({ key: 'R', ctrlKey: true, shiftKey: true })), 'toggle-review');
+  assert.equal(matchShortcut(key({ key: 't', metaKey: true, shiftKey: true })), 'toggle-tasks');
+  assert.equal(matchShortcut(key({ key: 'T', ctrlKey: true, shiftKey: true })), 'toggle-tasks');
   assert.equal(matchShortcut(key({ key: 'Escape' })), 'stop');
 });
 
@@ -28,8 +32,8 @@ test('labels follow the platform', () => {
   assert.equal(platformFor('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)'), 'mac');
   assert.equal(platformFor('Mozilla/5.0 (Windows NT 10.0; Win64; x64)'), 'other');
   assert.equal(platformFor(undefined, 'MacIntel'), 'mac');
-  assert.deepEqual(shortcutList('mac').map((s) => s.keys), ['⌘K', '⌘L', 'Esc', '⌘/']);
-  assert.deepEqual(shortcutList('other').map((s) => s.keys), ['Ctrl+K', 'Ctrl+L', 'Esc', 'Ctrl+/']);
+  assert.deepEqual(shortcutList('mac').map((s) => s.keys), ['⌘K', '⌘L', 'Esc', '⌘⇧R', '⌘⇧T', '⌘/']);
+  assert.deepEqual(shortcutList('other').map((s) => s.keys), ['Ctrl+K', 'Ctrl+L', 'Esc', 'Ctrl+Shift+R', 'Ctrl+Shift+T', 'Ctrl+/']);
   assert.equal(shortcutLabel('stop', 'mac'), shortcutLabel('stop', 'other'));
 });
 

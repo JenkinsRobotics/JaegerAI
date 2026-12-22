@@ -8,6 +8,7 @@ from typing import Any
 
 from jaeger_mcp import (
     MCPServerConfig,
+    MCPToolPolicy,
     build_preset_config,
     list_mcp_presets,
     load_mcp_server_configs,
@@ -181,6 +182,97 @@ def mcp_oauth_refresh(rt: Any, name: str) -> dict[str, Any]:
         "ok": True,
         "oauth": rec.to_public_dict(),
         "servers": rt.mcp.list_servers_health(),
+    }
+
+
+def mcp_oauth_complete(rt: Any, body: Mapping[str, Any]) -> dict[str, Any]:
+    flow_id = str(body.get("flow_id") or "").strip()
+    callback_url = str(body.get("callback_url") or "").strip()
+    res = rt.mcp_oauth.complete_callback_url(flow_id=flow_id, callback_url=callback_url)
+    return {
+        **res,
+        "tokens": rt.mcp_oauth.store.list_public(),
+        "servers": rt.mcp.list_servers_health(),
+    }
+
+
+def mcp_oauth_clear(rt: Any, name: str) -> dict[str, Any]:
+    clean = str(name or "").strip()
+    if not clean:
+        return {"ok": False, "error": "Server name is required for oauth_clear."}
+    cleared = bool(rt.mcp_oauth.store.delete(clean))
+    configs = load_mcp_server_configs(rt._mcp_config_path, include_disabled=True)
+    existing = next((c for c in configs if c.name == clean), None)
+    if existing is not None:
+        new_headers = {k: v for k, v in existing.headers.items() if k.lower() != "authorization"}
+        if len(new_headers) != len(existing.headers):
+            cfg = replace(existing, headers=new_headers)
+            configs = save_mcp_server_config(rt._mcp_config_path, cfg)
+            rt.mcp.configure(configs)
+            invalidate_session_tool_registries(rt)
+    return {
+        "ok": True,
+        "name": clean,
+        "cleared": cleared,
+        "tokens": rt.mcp_oauth.store.list_public(),
+        "servers": rt.mcp.list_servers_health(),
+    }
+
+
+def list_mcp_server_tools(rt: Any, name: str) -> dict[str, Any]:
+    clean = str(name or "").strip()
+    configs = load_mcp_server_configs(rt._mcp_config_path, include_disabled=True)
+    existing = next((c for c in configs if c.name == clean), None)
+    if existing is None:
+        raise KeyError(f"MCP server '{clean}' not found")
+    return {
+        "ok": True,
+        "server": existing.name,
+        "policy": existing.tool_policy.to_dict(),
+        "tools": rt.mcp.list_server_tools(existing.name, cfg_override=existing),
+    }
+
+
+def patch_mcp_tool_policy(
+    rt: Any,
+    name: str,
+    body: Mapping[str, Any],
+    *,
+    connect: bool = False,
+) -> dict[str, Any]:
+    clean = str(name or "").strip()
+    configs = load_mcp_server_configs(rt._mcp_config_path, include_disabled=True)
+    existing = next((c for c in configs if c.name == clean), None)
+    if existing is None:
+        raise KeyError(f"MCP server '{clean}' not found")
+    policy = existing.tool_policy
+    policy_keys = ("include", "exclude", "read_only", "max_tools", "max", "gated")
+    if any(k in body for k in policy_keys):
+        merged = dict(policy.to_dict())
+        for k in policy_keys:
+            if k in body:
+                merged[k] = body[k]
+        if "max_tools" in merged and "max" not in body:
+            merged["max"] = merged.pop("max_tools")
+        policy = MCPToolPolicy.from_dict(merged)
+    if "permissions" in body:
+        perms = body["permissions"]
+        if not isinstance(perms, Mapping):
+            raise ValueError("permissions must be an object mapping tool names to allow, ask, or block.")
+        policy = policy.with_tool_permissions(perms)
+    cfg = replace(existing, tool_policy=policy)
+    configs = save_mcp_server_config(rt._mcp_config_path, cfg)
+    if connect and cfg.enabled:
+        servers = rt.mcp.reload(configs, registry=rt.tools)
+    else:
+        servers = rt.mcp.configure(configs)
+    invalidate_session_tool_registries(rt)
+    return {
+        "ok": True,
+        "server": cfg.name,
+        "policy": cfg.tool_policy.to_dict(),
+        "tools": rt.mcp.list_server_tools(cfg.name, cfg_override=cfg),
+        "servers": servers,
     }
 
 

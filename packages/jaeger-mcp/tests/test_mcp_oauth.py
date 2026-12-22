@@ -145,3 +145,81 @@ def test_loopback_callback_rejects_mismatched_state(tmp_path: Path) -> None:
         assert store.get("monarch") is None
     finally:
         mgr.close()
+
+
+def test_oauth_complete_callback_url_fallback_and_no_secret_leak(tmp_path: Path):
+    from jaeger_mcp import MCPOAuthFlowManager, MCPOAuthTokenStore, compute_mcp_auth_state
+
+    def fake_http(url: str, *, method: str = "GET", **_kw):
+        if url.endswith("/.well-known/oauth-protected-resource"):
+            return 200, {"authorization_servers": ["https://auth.example.com"], "resource": "https://mcp.example.com/mcp"}
+        if url.endswith("/.well-known/oauth-authorization-server"):
+            return 200, {
+                "issuer": "https://auth.example.com",
+                "authorization_endpoint": "https://auth.example.com/authorize",
+                "token_endpoint": "https://auth.example.com/token",
+                "registration_endpoint": "https://auth.example.com/register",
+            }
+        if url.endswith("/register"):
+            return 201, {"client_id": "cid-p22", "client_secret": "csec-secret-999"}
+        if url.endswith("/token"):
+            return 200, {
+                "access_token": "tok-super-secret-value-1234",
+                "refresh_token": "ref-super-secret-value-5678",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "scope": "read",
+            }
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    store = MCPOAuthTokenStore(tmp_path / "oauth.json")
+    mgr = MCPOAuthFlowManager(store, http_fn=fake_http)
+    try:
+        started = mgr.start_flow(server_name="github", mcp_url="https://mcp.example.com/mcp", open_browser=False)
+        assert started["ok"] is True
+        flow_id = started["flow_id"]
+        from urllib.parse import parse_qs, urlsplit
+
+        # Wrong state fails cleanly
+        bad = mgr.complete_callback_url(flow_id=flow_id, callback_url="http://127.0.0.1:9999/cb?code=abc&state=wrong")
+        assert bad["ok"] is False
+
+        # Start a fresh flow and complete via pasted callback URL (matching by state with empty flow_id)
+        started2 = mgr.start_flow(server_name="github", mcp_url="https://mcp.example.com/mcp", open_browser=False)
+        state2 = parse_qs(urlsplit(started2["authorization_url"]).query)["state"][0]
+        done = mgr.complete_callback_url(
+            flow_id="",
+            callback_url=f"http://127.0.0.1:9999/oauth/callback?code=authcode-ok&state={state2}",
+        )
+        assert done["ok"] is True
+        assert done["flow"]["status"] == "completed"
+        # Ensure tokens never appear in returned dict
+        blob = str(done)
+        assert "tok-super-secret-value-1234" not in blob
+        assert "ref-super-secret-value-5678" not in blob
+        assert store.get("github") is not None
+    finally:
+        mgr.close()
+
+    # Verify all 6 compute_mcp_auth_state branches
+    assert compute_mcp_auth_state(enabled=False, connected=False) == "disabled"
+    assert compute_mcp_auth_state(enabled=True, connected=False, pending_oauth=True) == "pending"
+    assert compute_mcp_auth_state(enabled=True, connected=True) == "connected"
+    assert compute_mcp_auth_state(enabled=True, connected=False, error="HTTP 401 Unauthorized") == "needs_auth"
+    assert compute_mcp_auth_state(enabled=True, connected=False, oauth={"expired": True}) == "needs_auth"
+    assert compute_mcp_auth_state(enabled=True, connected=False, error="connection refused") == "failed"
+    assert compute_mcp_auth_state(enabled=True, connected=False) == "unknown"
+
+
+def test_mcp_tool_policy_allow_ask_block_transitions():
+    from jaeger_mcp import MCPToolPolicy
+
+    p = MCPToolPolicy()
+    assert p.permission_for("search") == "ask"
+    p = p.with_tool_permissions({"search": "allow", "delete_all": "block", "update": "ask"})
+    assert p.permission_for("search") == "allow"
+    assert p.permission_for("delete_all") == "block"
+    assert p.permission_for("update") == "ask"
+    assert p.filter_tools(["search", "delete_all", "update"]) == ["search", "update"]
+    assert p.is_read_only("search") is True
+    assert p.is_read_only("update") is False

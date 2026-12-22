@@ -732,7 +732,7 @@ function App() {
       chatToggle={chatToggle} layout={layout} gateway={gateway} sid={layoutSession} change={setLayout} settings={()=>go('settings')}
       chat={<ChatModule chatRequest={chatRequest} tourRequest={tourRequest} onSessionChange={setLayoutSession} gateway={gateway} shortcuts="root" name={face.name || 'Jaeger'} simple={layout.mode==='simple'}
         startBlank={new URLSearchParams(location.search).has('welcome')}
-        onRoutines={() => setPage('routines')} onTogglePane={() => setBrowserOpen(open=>!open)} onOpenLayouts={() => setLayoutsOpen(true)} />}
+        onRoutines={() => setPage('routines')} onTogglePane={() => setBrowserOpen(open=>!open)} onOpenLayouts={() => setLayoutsOpen(true)} onOpenSettings={(tab) => { showSettings({ tab: tab || '' }); setPage('settings'); }} />}
       overview={<AgentOverviewPane
         gateway={gateway}
         name={face.name || 'Jaeger'}
