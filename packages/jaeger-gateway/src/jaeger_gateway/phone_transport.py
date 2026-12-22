@@ -308,7 +308,7 @@ class PhoneListener:
                                                message_count=latest["message_count"] or 0,
                                                started_at=latest["created_at"], last_active=latest["updated_at"])
                 profile["last_session"] = with_session_usage(profile["last_session"])
-        return dict(profiles=[profile], bot_mode_protocol=False, install_id=self.install_id)
+        return dict(profiles=[profile], bot_mode_protocol=True, install_id=self.install_id)
 
     async def profiles(self, request):
         device_id = await self.authenticated(self.bearer(request))

@@ -73,6 +73,36 @@ def _handle_live_probes(
     return None
 
 
+def _handle_slash_exec(
+    params: Mapping[str, Any],
+    *,
+    store: Any,
+    tools_provider: Callable[[], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    raw_cmd = str(params.get("command") or params.get("text") or "").strip()
+    if not raw_cmd:
+        raise ContractValidationError(4001, "command is required")
+    verb = raw_cmd.split()[0].lower()
+    if verb == "/help":
+        out = "Available commands: /status, /models, /sessions, /tools, /skills, /clear, /help"
+    elif verb == "/status":
+        out = "JaegerAI Gateway is online (modular-standalone, 0.0.9)."
+    elif verb == "/tools":
+        raw_tools = tools_provider() if callable(tools_provider) else {}
+        names = [str(t.get("name")) for t in (raw_tools.get("tools") or []) if isinstance(t, Mapping) and t.get("name")]
+        out = f"{len(names)} tools available: " + ", ".join(names[:20]) + ("..." if len(names) > 20 else "")
+    elif verb == "/sessions":
+        count = len(store.list_sessions(limit=50)) if store is not None and hasattr(store, "list_sessions") else 0
+        out = f"{count} recent sessions stored."
+    elif verb == "/models":
+        out = "Use model.options or /v1/models to switch between ChatGPT OAuth, Grok, Antigravity Gemini/Claude, and local oMLX."
+    elif verb == "/clear":
+        out = "Cleared local view marker."
+    else:
+        out = f"Executed slash command: {verb}"
+    return {"ok": True, "command": raw_cmd, "output": out}
+
+
 def _handle_slash_and_oneshot(
     method: str,
     params: Mapping[str, Any],
@@ -81,53 +111,31 @@ def _handle_slash_and_oneshot(
     tools_provider: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     if method == "slash.exec":
-        raw_cmd = str(params.get("command") or params.get("text") or "").strip()
-        if not raw_cmd:
-            raise ContractValidationError(4001, "command is required")
-        verb = raw_cmd.split()[0].lower()
-        if verb == "/help":
-            out = "Available commands: /status, /models, /sessions, /tools, /skills, /clear, /help"
-        elif verb == "/status":
-            out = "JaegerAI Gateway is online (modular-standalone, 0.0.9)."
-        elif verb == "/tools":
-            raw_tools = tools_provider() if callable(tools_provider) else {}
-            names = [str(t.get("name")) for t in (raw_tools.get("tools") or []) if isinstance(t, Mapping) and t.get("name")]
-            out = f"{len(names)} tools available: " + ", ".join(names[:20]) + ("..." if len(names) > 20 else "")
-        elif verb == "/sessions":
-            count = len(store.list_sessions(limit=50)) if store is not None and hasattr(store, "list_sessions") else 0
-            out = f"{count} recent sessions stored."
-        elif verb == "/models":
-            out = "Use model.options or /v1/models to switch between ChatGPT OAuth, Grok, Antigravity Gemini/Claude, and local oMLX."
-        elif verb == "/clear":
-            out = "Cleared local view marker."
-        else:
-            out = f"Executed slash command: {verb}"
-        return {"ok": True, "command": raw_cmd, "output": out}
+        return _handle_slash_exec(params, store=store, tools_provider=tools_provider)
+    if method != "llm.oneshot":
+        return None
+    prompt = str(params.get("prompt") or params.get("text") or "").strip()
+    if not prompt:
+        raise ContractValidationError(4001, "prompt is required")
+    model_id = str(params.get("model") or "codex:gpt-6-sol").strip()
+    system_msg = str(params.get("system") or "You are Jaeger, a concise personal AI assistant on the JaegerAI gateway.").strip()
+    try:
+        from jaeger_models import build_default_model
 
-    if method == "llm.oneshot":
-        prompt = str(params.get("prompt") or params.get("text") or "").strip()
-        if not prompt:
-            raise ContractValidationError(4001, "prompt is required")
-        model_id = str(params.get("model") or "codex:gpt-6-sol").strip()
-        system_msg = str(params.get("system") or "You are Jaeger, a concise personal AI assistant on the JaegerAI gateway.").strip()
-        try:
-            from jaeger_models import build_default_model
-
-            mdl = build_default_model(model=model_id)
-            res = mdl.complete([
-                {"role": "system", "content": system_msg},
-                {"role": "user", "content": prompt},
-            ])
-            return {
-                "ok": True,
-                "model": str(res.get("model") or model_id),
-                "text": str(res.get("content") or "").strip(),
-                "usage": dict(res.get("usage") or {}),
-            }
-        except Exception as exc:
-            logger.warning("llm.oneshot failed for %s: %s", model_id, exc)
-            return {"ok": False, "model": model_id, "error": str(exc)}
-    return None
+        mdl = build_default_model(model=model_id)
+        res = mdl.complete([
+            {"role": "system", "content": system_msg},
+            {"role": "user", "content": prompt},
+        ])
+        return {
+            "ok": True,
+            "model": str(res.get("model") or model_id),
+            "text": str(res.get("content") or "").strip(),
+            "usage": dict(res.get("usage") or {}),
+        }
+    except Exception as exc:
+        logger.warning("llm.oneshot failed for %s: %s", model_id, exc, exc_info=True)
+        return {"ok": False, "model": model_id, "error": str(exc)}
 
 
 def _handle_voice_and_wake(

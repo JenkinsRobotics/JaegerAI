@@ -78,6 +78,7 @@ from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_dispatch import (
     EXTENDED_PHONE_WS_METHODS,
     PHONE_BRIDGE_STATE_KEY,
+    PHONE_INSTALL_ID_KEY,
     PHONE_TOOLS_PROVIDER_KEY,
     PHONE_WORKSPACE_ROOT_KEY,
     dispatch_extended_phone_ws_rpc,
@@ -838,6 +839,7 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             state=_pstate,
             workspace_root=_ws_root,
             tools_provider=_tprov if callable(_tprov) else None,
+            install_id=str(app.get(PHONE_INSTALL_ID_KEY) or getattr(listener, "install_id", "") or ""),
         )
         if ext is not None:
             if method in ("groups.create", "groups.send", "groups.members.update", "groups.disband", "groups.rename"):
@@ -994,6 +996,7 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                             state=_pstate,
                             workspace_root=_ws_root,
                             tools_provider=_tprov if callable(_tprov) else None,
+                            install_id=str(app.get(PHONE_INSTALL_ID_KEY) or ""),
                         )
                     else:
                         result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)

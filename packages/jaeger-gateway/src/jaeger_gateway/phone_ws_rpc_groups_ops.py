@@ -13,6 +13,7 @@ from .phone_ws_rpc_groups_relay import (
     format_hermes_room,
     mint_room_invite_grant,
     normalize_room_member,
+    revoke_room_invite_grant,
 )
 
 _SECRET_FRAGMENTS = ("key", "secret", "token", "password", "passwd", "oauth", "credential", "cookie")
@@ -196,7 +197,12 @@ def handle_groups_ws_rpc(
         grant_info = mint_room_invite_grant(
             state,
             room_id=gid or str(params.get("room_id") or ""),
-            authority_gateway_id=authority_gateway_id,
+            authority_gateway_id=str(params.get("authority_gateway_id") or authority_gateway_id),
+            target_install_id=authority_gateway_id,
+            home_install_id=str(params.get("home_install_id") or ""),
+            authority_epoch=int(params.get("authority_epoch") or 1),
+            member_id=str(params.get("member_id") or profile),
+            grant_id=str(params.get("grant_id") or ""),
             profile=profile,
             ttl_seconds=ttl,
         )
@@ -209,25 +215,54 @@ def handle_groups_ws_rpc(
             "revoked": False,
         }
         state.update_section("group_peers", lambda s: {**s, invite_id: rec})
-        return {"ok": True, "invite": rec, **grant_info}
+        return {
+            "ok": True,
+            "invite": rec,
+            "grant": grant_info["grant"],
+            "target_profile": grant_info["target_profile"],
+            "catalog": grant_info["catalog"],
+            "endpoint": grant_info["endpoint"],
+        }
 
     if method == "groups.peer.register":
         invite_id = str(params.get("invite_id") or "").strip()
-        peer_name = str(params.get("peer_name") or params.get("name") or "peer").strip()
+        peer_name = str(params.get("peer_name") or params.get("name") or params.get("member_id") or "peer").strip()
         peers = state.get_section("group_peers") or {}
-        inv = peers.get(invite_id)
-        if not isinstance(inv, dict) or inv.get("revoked"):
-            raise ContractValidationError(4004, "Invite not found or revoked")
-        updated = state.update_section("group_peers", lambda s: {**s, invite_id: {**s[invite_id], "peer_name": peer_name, "registered_at": time.time()}})
-        return {"ok": True, "peer": updated[invite_id]}
+        if invite_id and invite_id in peers:
+            inv = peers[invite_id]
+            if not isinstance(inv, dict) or inv.get("revoked"):
+                raise ContractValidationError(4004, "Invite not found or revoked")
+            updated = state.update_section("group_peers", lambda s: {**s, invite_id: {**s[invite_id], "peer_name": peer_name, "registered_at": time.time()}})
+            return {"ok": True, "peer": updated[invite_id]}
+        # Hermes cross-gateway registration with grant + catalog + target_url
+        if params.get("grant") and params.get("target_url"):
+            rec = {
+                "room_id": gid,
+                "member_id": str(params.get("member_id") or peer_name),
+                "target_profile": str(params.get("target_profile") or "default"),
+                "target_url": str(params.get("target_url")),
+                "status": "ready",
+                "registered_at": time.time(),
+            }
+            key = f"{gid}:{rec['member_id']}"
+            state.update_section("group_peers", lambda s: {**s, key: rec})
+            return {"ok": True, "peer": rec, "status": "ready"}
+        raise ContractValidationError(4004, "Invite not found or revoked")
 
     if method == "groups.peer.revoke":
+        raw_grant = str(params.get("grant") or "").strip()
+        if raw_grant:
+            try:
+                revoke_room_invite_grant(state, raw_grant)
+                return {"ok": True, "revoked": True}
+            except ValueError as exc:
+                raise ContractValidationError(4122, str(exc)) from exc
         invite_id = str(params.get("invite_id") or params.get("peer_id") or "").strip()
         peers = state.get_section("group_peers") or {}
         if invite_id not in peers:
             raise ContractValidationError(4004, f"Peer/invite '{invite_id}' not found")
         updated = state.update_section("group_peers", lambda s: {**s, invite_id: {**s[invite_id], "revoked": True, "revoked_at": time.time()}})
-        return {"ok": True, "peer": updated[invite_id]}
+        return {"ok": True, "revoked": True, "peer": updated[invite_id]}
 
     return None
 

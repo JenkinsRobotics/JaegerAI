@@ -323,6 +323,8 @@ def create_gateway_app(
             return await handler(request)
         if request.path == "/v1/peers/inbound" and request.method == "POST":
             return await handler(request)
+        if (request.path.startswith("/v1/room-members/") or request.path == "/v1/runs" or request.path.startswith("/v1/runs/")) and (request.headers.get("Authorization") or "").startswith("HermesRoom "):
+            return await handler(request)
         if request.path in ("/v1/ws", CANONICAL_WS_PATH, TERMINAL_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
             q_tok = (request.query.get("token") or "").strip()

@@ -1,11 +1,16 @@
-"""Hermes-compatible Group Chat capability/room builders and `bot_relay.*` WS RPC handlers."""
+"""Hermes-compatible Group Chat RoomLink catalog, HMAC grants, and `bot_relay.*` WS RPC handlers."""
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import ipaddress
 import json
+import logging
+import os
 import secrets
 import time
+import urllib.parse
 import uuid
 from pathlib import Path
 from typing import Any, Mapping
@@ -61,44 +66,80 @@ BOT_RELAY_WS_METHODS: frozenset[str] = frozenset({
     "bot_relay.roster.sync",
 })
 
+_GRANT_PERMISSIONS: tuple[str, ...] = ("approve", "dispatch", "status", "stop")
 
-def _sha256_short(payload: Mapping[str, Any]) -> str:
-    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
+
+def _compact_json(payload: Mapping[str, Any]) -> bytes:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def _sha256_canonical(payload: Mapping[str, Any]) -> str:
+    return hashlib.sha256(_compact_json(payload)).hexdigest()
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(raw: str) -> bytes:
+    pad = "=" * ((4 - len(raw) % 4) % 4)
+    return base64.urlsafe_b64decode(raw + pad)
+
+
+def resolve_room_link_endpoint(endpoint_url: str | None = None) -> dict[str, Any]:
+    """Return a Hermes-exact 3-key RoomLink endpoint dict (`available`, `url`, `transport_security`)."""
+    raw = str(
+        endpoint_url
+        or os.environ.get("JAEGER_ROOM_LINK_URL")
+        or f"http://127.0.0.1:{os.environ.get('JAEGER_GATEWAY_PORT', '33418')}"
+    ).strip().rstrip("/")
+    parsed = urllib.parse.urlsplit(raw)
+    scheme = parsed.scheme.lower()
+    host = (parsed.hostname or "").rstrip(".").lower()
+    if scheme == "https" and host:
+        return {"available": True, "url": raw, "transport_security": "tls"}
+    if scheme == "http" and host:
+        try:
+            is_lb = host == "localhost" or host.endswith(".localhost") or ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_lb = False
+        if is_lb:
+            return {"available": True, "url": raw, "transport_security": "loopback"}
+    return {"available": False, "reason": "invalid_configuration"}
+
+
+def build_execution_policy(profile: str = "default") -> dict[str, Any]:
+    """Build a Hermes `RoomExecutionPolicy` dict with exact `policy_digest`."""
+    unsigned = {
+        "version": 1,
+        "target_profile": profile,
+        "enabled_toolsets": sorted(["bot_room", "core"]),
+        "approval_mode": "smart",
+        "max_iterations": 25,
+    }
+    return {**unsigned, "policy_digest": _sha256_canonical(unsigned)}
 
 
 def build_room_link_catalog(
     authority_gateway_id: str,
     profile: str = "default",
     *,
-    endpoint_url: str = "http://127.0.0.1:33418",
+    endpoint_url: str | None = None,
 ) -> dict[str, Any]:
-    """Build a Hermes-contract-compliant `RoomLinkCatalog` dict."""
-    policy_core = {
-        "version": 1,
-        "target_profile": profile,
-        "enabled_toolsets": ["core"],
-        "approval_mode": "supervised",
-        "max_iterations": 25,
-    }
-    execution_policy = {**policy_core, "policy_digest": _sha256_short(policy_core)}
-    endpoint = {
-        "available": True,
-        "url": endpoint_url,
-        "transport_security": "local",
-        "reason": None,
-    }
-    catalog_core = {
+    """Build a Hermes `GatewayRoomCatalog` dict passing `GatewayRoomCatalog.from_mapping` bit-for-bit."""
+    execution_policy = build_execution_policy(profile)
+    endpoint = resolve_room_link_endpoint(endpoint_url)
+    catalog_core: dict[str, Any] = {
         "installation_id": authority_gateway_id,
         "protocol_versions": [1],
-        "link_modes": ["local", "peer_http"],
+        "link_modes": ["direct"],
         "persistent_process": True,
         "text": True,
-        "attachments": True,
+        "attachments": False,
         "execution_policy": execution_policy,
         "endpoint": endpoint,
     }
-    return {**catalog_core, "catalog_digest": _sha256_short(catalog_core)}
+    return {**catalog_core, "catalog_digest": _sha256_canonical(catalog_core)}
 
 
 def build_groups_capabilities(
@@ -106,9 +147,9 @@ def build_groups_capabilities(
     authority_gateway_id: str = "jaeger-local",
     profile: str = "default",
     seatable_profiles: list[str] | None = None,
-    endpoint_url: str = "http://127.0.0.1:33418",
+    endpoint_url: str | None = None,
 ) -> dict[str, Any]:
-    """Build a Hermes `GroupsCapabilitiesResult` enabling Jaeger in iOS Group Chats."""
+    """Build a Hermes `GroupsCapabilitiesResult` enabling Jaeger in iOS cross-gateway Group Chats."""
     catalog = build_room_link_catalog(authority_gateway_id, profile, endpoint_url=endpoint_url)
     profiles = list(seatable_profiles) if seatable_profiles else ["default"]
     return {
@@ -121,13 +162,125 @@ def build_groups_capabilities(
             "profile": profile,
             "catalog": catalog,
             "endpoint": catalog["endpoint"],
-            "reason": None,
         },
         "features": list(GROUP_CAPABILITY_FEATURES),
         "methods": list(GROUP_CAPABILITY_METHODS),
         "max_log_limit": 200,
         "seatable_profiles": profiles,
     }
+
+
+def _room_grant_secret_bytes(state: PhoneBridgeState) -> bytes:
+    sec_box = state.get_section("group_grant_secret") or {}
+    secret_hex = str(sec_box.get("secret") or "")
+    if len(secret_hex) < 64:
+        secret_hex = secrets.token_hex(32)
+        state.update_section("group_grant_secret", lambda _: {"secret": secret_hex})
+    return bytes.fromhex(secret_hex)
+
+
+def mint_room_invite_grant(
+    state: PhoneBridgeState,
+    *,
+    room_id: str,
+    authority_gateway_id: str,
+    target_install_id: str | None = None,
+    home_install_id: str = "",
+    authority_epoch: int = 1,
+    member_id: str = "jaeger",
+    grant_id: str = "",
+    profile: str = "default",
+    ttl_seconds: float = 3600.0,
+    status_ttl_seconds: float | None = None,
+    endpoint_url: str | None = None,
+) -> dict[str, Any]:
+    """Mint a Hermes-compatible base64url HMAC-SHA256 room-member grant token."""
+    target_id = str(target_install_id or authority_gateway_id or "jaeger-local").strip() or "jaeger-local"
+    auth_id = str(authority_gateway_id or target_id).strip() or target_id
+    home_id = str(home_install_id or auth_id).strip() or auth_id
+    gid = str(grant_id or f"grant-{uuid.uuid4().hex[:16]}").strip()
+    rid = str(room_id or f"room_{uuid.uuid4().hex[:8]}").strip()
+    mid = str(member_id or profile or "jaeger").strip()
+    epoch = max(1, int(authority_epoch or 1))
+    ttl = max(60.0, min(86400.0, float(ttl_seconds or 3600.0)))
+    st_ttl = max(ttl, min(30 * 86400.0, float(status_ttl_seconds if status_ttl_seconds is not None else ttl)))
+    catalog = build_room_link_catalog(target_id, profile, endpoint_url=endpoint_url)
+    now = time.time()
+    payload = {
+        "version": 1,
+        "grant_id": gid,
+        "room_id": rid,
+        "home_install_id": home_id,
+        "authority_gateway_id": auth_id,
+        "authority_epoch": epoch,
+        "member_id": mid,
+        "target_install_id": target_id,
+        "target_profile": profile,
+        "execution_policy_digest": catalog["execution_policy"]["policy_digest"],
+        "permissions": list(_GRANT_PERMISSIONS),
+        "issued_at": now,
+        "expires_at": now + ttl,
+        "status_expires_at": now + st_ttl,
+    }
+    encoded = _compact_json(payload)
+    secret = _room_grant_secret_bytes(state)
+    sig = hmac.new(secret, encoded, hashlib.sha256).digest()
+    token = f"{_b64url_encode(encoded)}.{_b64url_encode(sig)}"
+    return {
+        "grant": token,
+        "grant_id": gid,
+        "target_profile": profile,
+        "catalog": catalog,
+        "endpoint": catalog["endpoint"],
+        "claims": payload,
+    }
+
+
+def verify_room_invite_grant(
+    state: PhoneBridgeState,
+    token: str,
+    *,
+    permission: str = "status",
+) -> dict[str, Any]:
+    """Verify a HermesRoom base64url HMAC grant against secret, revocation list, and expiry."""
+    raw = str(token or "").strip()
+    if "." not in raw:
+        raise ValueError("room grant is malformed")
+    part_b64, sig_b64 = raw.split(".", 1)
+    try:
+        encoded = _b64url_decode(part_b64)
+        supplied_sig = _b64url_decode(sig_b64)
+    except Exception as exc:
+        raise ValueError("room grant encoding is invalid") from exc
+    secret = _room_grant_secret_bytes(state)
+    expected_sig = hmac.new(secret, encoded, hashlib.sha256).digest()
+    if not hmac.compare_digest(expected_sig, supplied_sig):
+        raise ValueError("room grant signature is invalid")
+    try:
+        claims = json.loads(encoded.decode("ascii"))
+    except Exception as exc:
+        raise ValueError("room grant payload is invalid") from exc
+    if not isinstance(claims, dict):
+        raise ValueError("room grant payload is invalid")
+    revoked = state.get_section("revoked_room_grants") or {}
+    if str(claims.get("grant_id") or "") in revoked:
+        raise ValueError("room grant has been revoked")
+    now = time.time()
+    exp_key = "status_expires_at" if permission in ("status", "stop", "approve") else "expires_at"
+    exp = float(claims.get(exp_key) or claims.get("expires_at") or 0.0)
+    if now >= exp:
+        raise ValueError("room grant is expired")
+    if permission not in (claims.get("permissions") or ()):
+        raise ValueError("room grant does not allow this operation")
+    return claims
+
+
+def revoke_room_invite_grant(state: PhoneBridgeState, token: str) -> dict[str, Any]:
+    claims = verify_room_invite_grant(state, token, permission="status")
+    gid = str(claims.get("grant_id") or "")
+    if gid:
+        state.update_section("revoked_room_grants", lambda s: {**s, gid: time.time()})
+    return claims
 
 
 def normalize_room_member(raw: Any) -> dict[str, Any]:
@@ -172,43 +325,6 @@ def format_hermes_room(rec: Mapping[str, Any], *, authority_gateway_id: str = "j
     }
 
 
-def mint_room_invite_grant(
-    state: PhoneBridgeState,
-    *,
-    room_id: str,
-    authority_gateway_id: str,
-    profile: str = "default",
-    ttl_seconds: float = 3600.0,
-) -> dict[str, Any]:
-    """Mint a signed room-link grant token so a peer gateway (e.g. Hermes) can seat Jaeger."""
-    sec_box = state.get_section("group_grant_secret") or {}
-    secret = str(sec_box.get("secret") or "")
-    if not secret:
-        secret = secrets.token_hex(32)
-        state.update_section("group_grant_secret", lambda _: {"secret": secret})
-    grant_id = f"grant-{uuid.uuid4().hex[:16]}"
-    now = time.time()
-    claims = {
-        "grant_id": grant_id,
-        "room_id": room_id,
-        "target_install_id": authority_gateway_id,
-        "target_profile": profile,
-        "issued_at": now,
-        "expires_at": now + max(60.0, min(86400.0, float(ttl_seconds))),
-    }
-    payload_bytes = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    sig = hmac.new(secret.encode("utf-8"), payload_bytes, hashlib.sha256).hexdigest()
-    token = f"jg1.{grant_id}.{sig}"
-    catalog = build_room_link_catalog(authority_gateway_id, profile)
-    return {
-        "grant": token,
-        "grant_id": grant_id,
-        "target_profile": profile,
-        "catalog": catalog,
-        "endpoint": catalog["endpoint"],
-    }
-
-
 def handle_bot_relay_ws_rpc(
     method: str,
     params: Mapping[str, Any],
@@ -227,14 +343,12 @@ def handle_bot_relay_ws_rpc(
         rows = [dict(r) for r in (raw_agents or []) if isinstance(r, Mapping)]
         state.update_section("bot_relay_roster", lambda _: {"agents": rows, "updated_at": time.time()})
         return {"count": len(rows)}
-
     if method == "bot_relay.outbox.drain":
         box = state.get_section("bot_relay_outbox") or {}
         pending = list(box.get("envelopes") or [])
         if pending:
             state.update_section("bot_relay_outbox", lambda _: {"envelopes": [], "drained_at": time.time()})
         return {"envelopes": pending}
-
     if method == "bot_relay.reply":
         env_id = str(params.get("id") or "").strip()
         if not env_id:
@@ -248,7 +362,6 @@ def handle_bot_relay_ws_rpc(
         }
         state.update_section("bot_relay_replies", lambda s: {**s, env_id: rec})
         return {"ok": True}
-
     if method == "bot_relay.deliver":
         did = str(params.get("id") or f"dlv_{uuid.uuid4().hex[:10]}").strip()
         profile = str(params.get("profile") or "default").strip()
@@ -256,12 +369,12 @@ def handle_bot_relay_ws_rpc(
         if not message:
             raise ContractValidationError(4001, "message is required")
         from_handle = str(params.get("from_handle") or params.get("from_profile") or "peer").strip()
-        session_id = ""
+        session_id = (
+            str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
+            if store is not None and hasattr(store, "main_chat_session")
+            else f"sess_relay_{profile}"
+        )
         admission_id = f"adm_{uuid.uuid4().hex[:10]}"
-        if store is not None and hasattr(store, "main_chat_session"):
-            session_id = str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
-        else:
-            session_id = f"sess_relay_{profile}"
         if authority is not None and hasattr(authority, "dispatch") and caller is not None:
             try:
                 sub = authority.dispatch(
@@ -273,7 +386,7 @@ def handle_bot_relay_ws_rpc(
                 if isinstance(sub, Mapping) and sub.get("input_id"):
                     admission_id = str(sub["input_id"])
             except Exception:
-                # Still record delivery receipt honestly even if dispatcher queue is busy.
+                logging.getLogger(__name__).debug("bot_relay.deliver prompt.submit dispatch failed", exc_info=True)
                 admission_id = f"adm_{uuid.uuid4().hex[:10]}"
         rec = {
             "delivery_id": did,

@@ -626,12 +626,13 @@ def register_hermes_iphone_bridge_routes(
     from .phone_api_tools_mcp_mem import register_phone_tools_mcp_mem_routes
     from .phone_api_unsupported_honest import register_phone_honest_unsupported_routes
     from .phone_api_extras import register_phone_extra_routes
+    from .phone_api_roomlink import register_phone_roomlink_routes
     from .phone_api_files import register_phone_file_routes
     from .phone_api_models import register_phone_model_routes
     from .phone_api_profiles_sessions import register_phone_profile_session_routes
     from .phone_api_skills import register_phone_skill_routes
     from .phone_api_state import PhoneBridgeState
-    from .phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY, PHONE_TOOLS_PROVIDER_KEY, PHONE_WORKSPACE_ROOT_KEY
+    from .phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY, PHONE_INSTALL_ID_KEY, PHONE_TOOLS_PROVIDER_KEY, PHONE_WORKSPACE_ROOT_KEY
     from .phone_login import select_config
     from .phone_token_store import PhoneTokenStore
 
@@ -642,6 +643,7 @@ def register_hermes_iphone_bridge_routes(
     codes: dict[str, dict[str, Any]] = {}
     listener = register_local_chat(app, tokens, config, models_provider=models_provider, skills_provider=skills_provider)
     install_id = install_id or secrets.token_hex(16)
+    app[PHONE_INSTALL_ID_KEY] = install_id
     if listener is not None:
         listener.install_id = install_id
 
@@ -737,6 +739,7 @@ def register_hermes_iphone_bridge_routes(
         models_provider=models_provider,
         install_id=install_id,
     )
+    register_phone_roomlink_routes(app, state=bridge_state, install_id=install_id, require_auth=require_auth)
 
     attempts: list[float] = []
 
