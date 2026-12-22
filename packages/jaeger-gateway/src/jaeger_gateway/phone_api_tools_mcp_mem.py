@@ -416,11 +416,31 @@ def _register_mem_delegation_routes(
 
     async def get_logs(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"lines": [], "backend": "jaeger"})
+        raw_limit = request.query.get("limit") or request.query.get("lines") or "120"
+        try:
+            limit = max(1, min(500, int(raw_limit)))
+        except ValueError:
+            limit = 120
+        log_path = (state.state_dir or (Path.home() / ".jaeger")) / "logs" / "gateway.log"
+
+        def _tail() -> list[str]:
+            if not log_path.is_file():
+                return []
+            try:
+                return log_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-limit:]
+            except OSError as exc:
+                return [f"[log read error: {exc}]"]
+
+        lines = await asyncio.to_thread(_tail)
+        return no_store_json({"lines": lines, "count": len(lines), "path": str(log_path), "backend": "jaeger"})
 
     async def action_status(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"name": request.match_info["name"], "status": "idle", "running": False})
+        name = request.match_info["name"]
+        rec = (state.get_section("actions") or {}).get(name)
+        if isinstance(rec, dict):
+            return no_store_json({"name": name, "status": str(rec.get("status") or "idle"), "running": bool(rec.get("running", False)), **rec})
+        return no_store_json({"name": name, "status": "idle", "running": False})
 
     async def health_retirement(request: web.Request) -> web.Response:
         await require_auth(request)

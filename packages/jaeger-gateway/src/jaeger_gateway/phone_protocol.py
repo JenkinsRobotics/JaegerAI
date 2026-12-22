@@ -16,18 +16,27 @@ from .phone_session_usage import with_session_usage
 
 _EVENT_PASSTHROUGH_MAP = {
     "turn.started": "message.start",
+    "thinking.delta": "reasoning.delta",
+    "usage.updated": "session.usage",
     "message.interim": "message.interim",
     "reasoning.available": "reasoning.available",
     "tool.progress": "tool.progress",
     "tool.generating": "tool.generating",
     "tool.output_risk": "tool.output_risk",
     "subagent.start": "subagent.start",
+    "subagent.started": "subagent.start",
     "subagent.progress": "subagent.progress",
+    "subagent.step": "subagent.progress",
     "subagent.tool": "subagent.tool",
+    "subagent.tool_call": "subagent.tool",
     "subagent.thinking": "subagent.thinking",
+    "subagent.thought": "subagent.thinking",
     "subagent.complete": "subagent.complete",
+    "subagent.completed": "subagent.complete",
+    "subagent.failed": "subagent.complete",
     "subagent.spawn_requested": "subagent.spawn_requested",
     "todo.updated": "todo.updated",
+    "todo.changed": "todo.updated",
     "review.summary": "review.summary",
     "notification.show": "notification.show",
     "notification.clear": "notification.clear",
@@ -120,6 +129,14 @@ def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, d
         return ("onboarding.ended", {"action": method, "onboarding": result})
     if method in ("setup.status", "setup.runtime_check") and result.get("ok"):
         return ("setup.ready", {"ready": True, "backend": "jaeger"})
+    if method in ("handoff.request", "handoff.fail"):
+        return ("subagent.progress", {"action": method, "handoff": result.get("handoff") or result})
+    if method in ("subagent.steer", "subagent.interrupt"):
+        return ("subagent.progress", {"action": method, "subagent_id": result.get("subagent_id") or "", "status": result.get("status") or "updated"})
+    if method == "connection.respond":
+        return ("connection.update", {"connection_id": result.get("connection_id") or "", "decision": result.get("decision") or ""})
+    if method == "process.kill":
+        return ("status.update", {"kind": "process_stopped", "text": f"Stopped {result.get('target') or 'task'}"})
     return None
 
 

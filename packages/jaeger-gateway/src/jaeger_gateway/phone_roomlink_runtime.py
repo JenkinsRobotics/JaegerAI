@@ -196,6 +196,7 @@ def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
             res = latest_playlist_video(state_dir, pid)
             return {"ok": True, **res} if isinstance(res, dict) else {"ok": True, "result": res}
         except Exception as exc:  # noqa: BLE001
+            logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)
             return {"ok": False, "error": str(exc)}
 
     def _yt_search(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -207,6 +208,7 @@ def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
             items = search_videos_hybrid(query, limit=limit, state_dir=state_dir)
             return {"ok": True, "results": items}
         except Exception as exc:  # noqa: BLE001
+            logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)
             return {"ok": False, "error": str(exc)}
 
     registry.register(

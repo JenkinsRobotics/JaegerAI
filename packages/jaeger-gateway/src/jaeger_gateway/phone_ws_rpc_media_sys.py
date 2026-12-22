@@ -41,12 +41,105 @@ UNSUPPORTED_WS_METHODS: frozenset[str] = frozenset({
     "free_tier.provision", "free_tier.status",
     "billing.state", "billing.step_up", "subscription.preview", "diagnostics.share_nous",
     # External host shell/GUI/daemon actions not supported over phone WS
-    "cli.exec", "shell.exec", "process.kill", "browser.manage",
+    "cli.exec", "shell.exec", "browser.manage",
     "display.install", "display.observe", "display.start", "display.stop",
     "display.switchSandboxImage", "display.thumbnail",
-    "image.generate", "preview.restart",
-    "handoff.fail", "handoff.request", "handoff.state", "connection.respond",
+    "preview.restart",
 })
+
+
+def _handle_handoff_and_control_rpc(
+    method: str,
+    params: Mapping[str, Any],
+    *,
+    store: Any,
+    authority: Any,
+    caller: Any,
+    state: PhoneBridgeState,
+) -> dict[str, Any] | None:
+    if method == "handoff.request":
+        hid = str(params.get("handoff_id") or f"hoff_{uuid.uuid4().hex[:10]}").strip()
+        target = str(params.get("target_agent") or params.get("target") or params.get("profile") or "jaeger").strip() or "jaeger"
+        from_sid = str(params.get("session_id") or params.get("from_session_id") or "").strip()
+        summary = str(params.get("summary") or params.get("reason") or params.get("prompt") or "").strip()[:1000]
+        target_sid = ""
+        if store is not None and hasattr(store, "create_session"):
+            sess = store.create_session(
+                title=f"Handoff → {target}",
+                metadata={"handoff_id": hid, "parent_session_id": from_sid, "agent_id": target},
+            )
+            target_sid = str(sess.get("session_id") or "")
+        rec = {
+            "handoff_id": hid,
+            "from_session_id": from_sid,
+            "target_agent": target,
+            "target_session_id": target_sid,
+            "summary": summary,
+            "status": "requested",
+            "created_at": time.time(),
+            "updated_at": time.time(),
+        }
+        state.update_section("handoffs", lambda s: {**s, hid: rec})
+        return {"ok": True, "handoff_id": hid, "handoff": rec}
+
+    if method == "handoff.state":
+        hid = str(params.get("handoff_id") or "").strip()
+        handoffs = state.get_section("handoffs") or {}
+        if hid:
+            rec = handoffs.get(hid)
+            if not isinstance(rec, dict):
+                raise ContractValidationError(4004, f"Handoff '{hid}' not found")
+            return {"ok": True, "handoff_id": hid, "state": rec.get("status", "requested"), "handoff": rec}
+        items = [v for v in handoffs.values() if isinstance(v, dict)]
+        items.sort(key=lambda r: float(r.get("updated_at") or 0.0), reverse=True)
+        return {"ok": True, "handoffs": items[:25], "count": len(items)}
+
+    if method == "handoff.fail":
+        hid = str(params.get("handoff_id") or "").strip()
+        reason = str(params.get("reason") or params.get("error") or "handoff failed").strip()[:500]
+        if not hid:
+            raise ContractValidationError(4001, "handoff_id is required")
+        handoffs = state.get_section("handoffs") or {}
+        prev = handoffs.get(hid) if isinstance(handoffs.get(hid), dict) else {"handoff_id": hid, "created_at": time.time()}
+        updated = {**prev, "status": "failed", "error": reason, "updated_at": time.time()}
+        state.update_section("handoffs", lambda s: {**s, hid: updated})
+        return {"ok": True, "handoff_id": hid, "handoff": updated}
+
+    if method == "connection.respond":
+        cid = str(params.get("connection_id") or params.get("request_id") or params.get("id") or "").strip()
+        decision = str(params.get("decision") or ("approve" if params.get("approved") else "deny")).strip().lower()
+        if not cid:
+            raise ContractValidationError(4001, "connection_id is required")
+        if decision not in ("approve", "approved", "deny", "denied", "reject", "rejected"):
+            raise ContractValidationError(4001, "decision must be approve or deny")
+        normalized = "approved" if decision.startswith("approve") else "denied"
+        rec = {"connection_id": cid, "decision": normalized, "responded_at": time.time()}
+        state.update_section("connection_responses", lambda s: {**s, cid: rec})
+        return {"ok": True, **rec}
+
+    if method == "process.kill":
+        target = str(params.get("session_id") or params.get("run_id") or params.get("process_id") or "").strip()
+        if not target:
+            raise ContractValidationError(4001, "session_id or run_id is required")
+        stopped = False
+        try:
+            authority.dispatch("prompt.stop", {"session_id": target}, lambda _s, _c: None, caller=caller)
+            stopped = True
+        except Exception:
+            _LOG.debug("process.kill prompt.stop returned no active session for %s", target, exc_info=True)
+        return {"ok": True, "target": target, "stopped": stopped}
+
+    if method == "image.generate":
+        prompt = str(params.get("prompt") or "").strip()
+        if not prompt:
+            raise ContractValidationError(4001, "prompt is required")
+        return {
+            "ok": False,
+            "supported": False,
+            "error": "No image generation backend is configured on this Jaeger gateway.",
+        }
+
+    return None
 
 
 def _safe_workspace_path(workspace_root: Path, raw_path: str) -> Path:
@@ -426,4 +519,11 @@ def handle_system_and_misc_ws_rpc(
                 raise ContractValidationError(4004, f"Connector operation '{oid}' not found")
             return {"ok": True, "operation": op}
 
-    return None
+    return _handle_handoff_and_control_rpc(
+        method,
+        params,
+        store=store,
+        authority=authority,
+        caller=caller,
+        state=state,
+    )

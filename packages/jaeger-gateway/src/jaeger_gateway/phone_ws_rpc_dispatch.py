@@ -70,6 +70,8 @@ JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     "setup.status", "setup.runtime_check", "verification.status", "client.activity",
     "delegation.pause", "insights.get", "learning.frames",
     "subagent.list", "subagent.roster", "subagent.tail", "subagent.steer", "subagent.interrupt",
+    "handoff.request", "handoff.state", "handoff.fail",
+    "connection.respond", "process.kill", "image.generate",
     "spawn_tree.list", "spawn_tree.load", "spawn_tree.save",
     "terminal.resize", "bot_delivery.list",
     "onboarding.state", "onboarding.skip", "onboarding.set_run", "onboarding.start",
