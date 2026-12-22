@@ -135,6 +135,21 @@ def test_discover_cli_subscription_models_filters_by_auth() -> None:
     assert "gemini-cli:default" not in ids
 
 
+def test_claude_authenticated_rejects_expired_token(tmp_path, monkeypatch) -> None:
+    from jaeger_models.cli_subscription import _claude_authenticated
+
+    fake_home = tmp_path / "home"
+    creds = fake_home / ".claude" / ".credentials.json"
+    creds.parent.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(fake_home))
+
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "tok", "expiresAt": 1_000}}), encoding="utf-8")
+    assert _claude_authenticated() is False
+
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": "tok", "expiresAt": 4_102_444_800_000}}), encoding="utf-8")
+    assert _claude_authenticated() is True
+
+
 def test_route_readiness_supports_cli_subscription() -> None:
     with patch("jaeger_models.cli_subscription._find_binary", return_value="/opt/homebrew/bin/codex"):
         static = check_model_route("codex:gpt-6-sol")

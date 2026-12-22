@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -83,7 +84,25 @@ def _grok_authenticated() -> bool:
 
 
 def _claude_authenticated() -> bool:
-    return _has_file("~/.claude/.credentials.json")
+    p = Path("~/.claude/.credentials.json").expanduser()
+    try:
+        if not p.is_file():
+            return False
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.debug("Could not read Claude CLI credentials file %s", p, exc_info=True)
+        return False
+    if not isinstance(data, Mapping):
+        return False
+    oauth = data.get("claudeAiOauth")
+    if not isinstance(oauth, Mapping) or not oauth.get("accessToken"):
+        return False
+    expires_at = oauth.get("expiresAt")
+    if isinstance(expires_at, (int, float)) and expires_at > 0:
+        exp_s = expires_at / 1000.0 if expires_at > 1e11 else float(expires_at)
+        if exp_s <= time.time():
+            return False
+    return True
 
 
 def _gemini_cli_authenticated() -> bool:
@@ -188,6 +207,7 @@ def _parse_codex_ndjson(stdout: str) -> tuple[str, dict[str, int]]:
         try:
             ev = json.loads(line)
         except ValueError:
+            logger.debug("Skipping non-JSON Codex stdout line", exc_info=True)
             continue
         if not isinstance(ev, dict):
             continue
@@ -227,6 +247,7 @@ def _parse_json_cli_output(stdout: str, provider: str) -> tuple[str, dict[str, i
         try:
             data = json.loads(line)
         except ValueError:
+            logger.debug("Skipping non-JSON %s stdout line", provider, exc_info=True)
             continue
         if not isinstance(data, dict):
             continue
