@@ -55,6 +55,7 @@ def _is_public_url(url: str) -> bool:
         try:
             ip_obj = ipaddress.ip_address(ip_str)
         except ValueError:
+            logger.debug("Non-IP address returned by getaddrinfo: %r", ip_str)
             return False
         if (
             ip_obj.is_private

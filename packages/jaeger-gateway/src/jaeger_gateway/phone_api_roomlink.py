@@ -40,9 +40,13 @@ def _err(status: int, code: str, message: str) -> web.Response:
 
 
 def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
-    """Execute one bounded Jaeger reply using the configured primary model and Jaeger identity."""
+    """Execute one bounded Jaeger group-chat turn with real AgentLoop tools and Jaeger identity."""
+    import os
     from jaeger_cognition.identity import IdentityStore
+    from jaeger_loop import AgentLoop
+    from jaeger_memory import SqliteStateMemory
     from jaeger_models import build_default_model
+    from jaeger_tools import ToolRegistry, register_builtin_tools
     from .link_context import enrich_prompt_with_links
 
     sdir = state_dir or (Path.home() / ".jaeger")
@@ -60,6 +64,33 @@ def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
             logger.debug("Could not read routing.json for RoomLink turn", exc_info=True)
     enriched_prompt = enrich_prompt_with_links(prompt)
     mdl = build_default_model(model=model_id)
+    ws_env = os.environ.get("JAEGER_WORKSPACE") or str(Path.home() / "Jaeger Workspace")
+    workspace = Path(ws_env).expanduser().resolve()
+    if not workspace.is_dir():
+        workspace = sdir.resolve()
+    try:
+        mem = SqliteStateMemory(sdir / "jaeger_memory.sqlite3")
+        registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
+        register_builtin_tools(
+            registry,
+            workspace=workspace,
+            memory=mem,
+            allow_network=True,
+        )
+        loop = AgentLoop(
+            model=mdl,
+            tools=registry,
+            memory=mem,
+            system_prompt=sys_prompt,
+            workspace=workspace,
+            verify_after_edit=False,
+        )
+        outcome = loop.run_turn(enriched_prompt, max_steps=6, max_tool_calls=12)
+        content = str(outcome.get("content") or "").strip()
+        if content:
+            return content
+    except Exception:
+        logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
     res = mdl.complete([
         {"role": "system", "content": sys_prompt},
         {"role": "user", "content": enriched_prompt},

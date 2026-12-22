@@ -86,3 +86,29 @@ def test_link_context_ssrf_blocks_loopback_and_enriches_youtube() -> None:
     assert "<untrusted_link_context>" in enriched
     assert "Title: Ares" in enriched
     assert "Playlist video count: 4983" in enriched
+
+
+def test_roomlink_peer_turn_uses_agent_loop_with_tools(tmp_path: Path) -> None:
+    from jaeger_gateway.phone_api_roomlink import _run_jaeger_peer_turn
+
+    captured: dict[str, object] = {}
+
+    class _FakeLoop:
+        def __init__(self, *, model, tools, memory, system_prompt, workspace, verify_after_edit):
+            captured["tool_names"] = [t["name"] for t in tools.list_tools()]
+            captured["workspace"] = workspace
+
+        def run_turn(self, prompt: str, *, max_steps: int, max_tool_calls: int) -> dict[str, str]:
+            captured["prompt"] = prompt
+            return {"content": "Verified with Jaeger tools."}
+
+    with (
+        patch("jaeger_models.build_default_model", return_value=MagicMock()),
+        patch("jaeger_loop.AgentLoop", _FakeLoop),
+    ):
+        reply = _run_jaeger_peer_turn("Check workspace files", tmp_path)
+
+    assert reply == "Verified with Jaeger tools."
+    names = captured["tool_names"]
+    assert isinstance(names, list) and "read_file" in names and "web_fetch" in names and "shell" in names
+
