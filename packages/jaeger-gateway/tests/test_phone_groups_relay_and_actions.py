@@ -25,6 +25,10 @@ def _rpc(method: str, params: dict, *, state: PhoneBridgeState, ws: Path, tools_
 def test_ios_group_chats_capabilities_create_list_send_and_peer_invite(tmp_path: Path) -> None:
     state = PhoneBridgeState(tmp_path)
     caps = _rpc("groups.capabilities", {"profile": "default"}, state=state, ws=tmp_path)
+    assert caps["protocol_version"] == 2
+    assert caps["authority_gateway_id"].startswith("install:")
+    assert caps["room_link"]["catalog"]["protocol_versions"] == [2]
+    assert "peer_renewal_horizon" in caps["features"]
     assert caps["driver"] is True
     assert caps["persistent_process"] is True
     assert caps["room_link"]["enabled"] is True
@@ -100,7 +104,8 @@ def test_roomlink_catalog_and_peer_http_flow(tmp_path: Path) -> None:
         from gateway.hosted_room_peer import GatewayRoomCatalog, room_grant_matches_scope
 
         parsed_cat = GatewayRoomCatalog.from_mapping(caps["room_link"]["catalog"])
-        assert parsed_cat.installation_id == "jaeger-studio-1"
+        assert parsed_cat.installation_id == "install:jaeger-studio-1"
+        assert parsed_cat.protocol_versions == (2,)
         assert parsed_cat.link_modes == ("direct",)
         assert room_grant_matches_scope(
             inv["grant"],

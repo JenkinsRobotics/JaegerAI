@@ -29,6 +29,7 @@ GROUP_CAPABILITY_FEATURES: list[str] = [
     "actor_identity",
     "log_replication",
     "authority_takeover",
+    "peer_renewal_horizon",
 ]
 
 GROUP_CAPABILITY_METHODS: list[str] = [
@@ -120,18 +121,25 @@ def build_execution_policy(profile: str = "default") -> dict[str, Any]:
     return {**unsigned, "policy_digest": _sha256_canonical(unsigned)}
 
 
+def normalize_authority_gateway_id(raw_id: str) -> str:
+    """Return Hermes RoomLink v2 authority id (`install:<install_id>`)."""
+    clean = str(raw_id or "jaeger-local").strip() or "jaeger-local"
+    return clean if clean.startswith("install:") else f"install:{clean}"
+
+
 def build_room_link_catalog(
     authority_gateway_id: str,
     profile: str = "default",
     *,
     endpoint_url: str | None = None,
 ) -> dict[str, Any]:
-    """Build a Hermes `GatewayRoomCatalog` dict passing `GatewayRoomCatalog.from_mapping` bit-for-bit."""
+    """Build a Hermes v2 `GatewayRoomCatalog` dict passing `GatewayRoomCatalog.from_mapping` bit-for-bit."""
+    auth_id = normalize_authority_gateway_id(authority_gateway_id)
     execution_policy = build_execution_policy(profile)
     endpoint = resolve_room_link_endpoint(endpoint_url)
     catalog_core: dict[str, Any] = {
-        "installation_id": authority_gateway_id,
-        "protocol_versions": [1],
+        "installation_id": auth_id,
+        "protocol_versions": [2],
         "link_modes": ["direct"],
         "persistent_process": True,
         "text": True,
@@ -149,14 +157,15 @@ def build_groups_capabilities(
     seatable_profiles: list[str] | None = None,
     endpoint_url: str | None = None,
 ) -> dict[str, Any]:
-    """Build a Hermes `GroupsCapabilitiesResult` enabling Jaeger in iOS cross-gateway Group Chats."""
-    catalog = build_room_link_catalog(authority_gateway_id, profile, endpoint_url=endpoint_url)
+    """Build a Hermes v2 `GroupsCapabilitiesResult` enabling Jaeger in cross-gateway Group Chats."""
+    auth_id = normalize_authority_gateway_id(authority_gateway_id)
+    catalog = build_room_link_catalog(auth_id, profile, endpoint_url=endpoint_url)
     profiles = list(seatable_profiles) if seatable_profiles else ["default"]
     return {
-        "protocol_version": 1,
+        "protocol_version": 2,
         "driver": True,
         "persistent_process": True,
-        "authority_gateway_id": authority_gateway_id,
+        "authority_gateway_id": auth_id,
         "room_link": {
             "enabled": True,
             "profile": profile,
@@ -165,7 +174,7 @@ def build_groups_capabilities(
         },
         "features": list(GROUP_CAPABILITY_FEATURES),
         "methods": list(GROUP_CAPABILITY_METHODS),
-        "max_log_limit": 200,
+        "max_log_limit": 500,
         "seatable_profiles": profiles,
     }
 
@@ -195,7 +204,7 @@ def mint_room_invite_grant(
     endpoint_url: str | None = None,
 ) -> dict[str, Any]:
     """Mint a Hermes-compatible base64url HMAC-SHA256 room-member grant token."""
-    target_id = str(target_install_id or authority_gateway_id or "jaeger-local").strip() or "jaeger-local"
+    target_id = normalize_authority_gateway_id(str(target_install_id or authority_gateway_id or "jaeger-local"))
     auth_id = str(authority_gateway_id or target_id).strip() or target_id
     home_id = str(home_install_id or auth_id).strip() or auth_id
     gid = str(grant_id or f"grant-{uuid.uuid4().hex[:16]}").strip()
@@ -207,7 +216,7 @@ def mint_room_invite_grant(
     catalog = build_room_link_catalog(target_id, profile, endpoint_url=endpoint_url)
     now = time.time()
     payload = {
-        "version": 1,
+        "version": 2,
         "grant_id": gid,
         "room_id": rid,
         "home_install_id": home_id,
