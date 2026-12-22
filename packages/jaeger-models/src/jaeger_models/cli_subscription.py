@@ -22,6 +22,12 @@ from typing import Any, Mapping, Sequence
 
 from jaeger_contracts import ModelProfile
 
+from .antigravity_cli import (
+    AGY_PREFIXES,
+    discover_agy_subscription_models,
+    find_agy_binary,
+    parse_agy_json_output,
+)
 from .providers import _emit_delta, check_cancelled
 
 logger = logging.getLogger(__name__)
@@ -30,9 +36,18 @@ __all__ = [
     "CLI_SUBSCRIPTION_PREFIXES",
     "CliSubscriptionModel",
     "discover_cli_subscription_models",
+    "subscription_bucket_fallbacks",
 ]
 
-CLI_SUBSCRIPTION_PREFIXES: tuple[str, ...] = ("codex:", "grok:", "claude:", "gemini-cli:")
+CLI_SUBSCRIPTION_PREFIXES: tuple[str, ...] = (
+    "codex:",
+    "agy:",
+    "agy-gemini:",
+    "agy-claude:",
+    "grok:",
+    "claude:",
+    "gemini-cli:",
+)
 
 _EXTRA_BIN_DIRS: tuple[str, ...] = (
     "/opt/homebrew/bin",
@@ -78,7 +93,15 @@ def _codex_authenticated() -> bool:
 
 def _grok_authenticated() -> bool:
     for rel in ("~/.grok/auth.json", "~/.grok/credentials.json", "~/.config/grok/auth.json"):
-        if _has_file(rel):
+        p = Path(rel).expanduser()
+        try:
+            if not p.is_file() or p.stat().st_size <= 2:
+                continue
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.debug("Could not read Grok CLI auth file %s", p, exc_info=True)
+            continue
+        if isinstance(data, Mapping) and any(bool(v) for v in data.values()):
             return True
     return False
 
@@ -124,6 +147,7 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
                     "auth_method": "subscription_cli",
                 }
             )
+    out.extend(discover_agy_subscription_models())
     if _find_binary("grok") and _grok_authenticated():
         out.append(
             {
@@ -162,6 +186,47 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+_BUCKET_PREFERRED_SLUGS: dict[str, tuple[str, ...]] = {
+    "codex": ("codex:gpt-6-sol", "codex:gpt-5.6-sol"),
+    "agy-gemini": ("agy-gemini:gemini-4-neon-high", "agy-gemini:gemini-4-carbon-high", "agy-gemini:gemini-4-hydrogen-medium"),
+    "agy-claude": ("agy-claude:claude-opus-5-5-high", "agy-claude:claude-sonnet-5-5-high"),
+    "grok": ("grok:default",),
+    "claude": ("claude:default",),
+}
+
+
+def subscription_bucket_fallbacks(primary_id: str) -> list[str]:
+    """Return ordered healthy fallback models from OTHER active subscription buckets.
+
+    Never includes paid metered API keys, skips buckets whose live quota is 0%,
+    and never repeats the primary provider's own bucket.
+    """
+    primary_prov = primary_id.split(":", 1)[0].strip().lower() if ":" in primary_id else ""
+    discovered = discover_cli_subscription_models()
+    by_provider: dict[str, list[dict[str, Any]]] = {}
+    for entry in discovered:
+        prov = str(entry.get("provider") or "").strip().lower()
+        if not prov or prov == primary_prov:
+            continue
+        if primary_prov == "agy" and prov in ("agy-gemini", "agy-claude"):
+            continue
+        usage = entry.get("provider_usage")
+        if isinstance(usage, Mapping) and usage.get("remaining_percent") == 0:
+            continue
+        by_provider.setdefault(prov, []).append(entry)
+
+    ordered: list[str] = []
+    for prov in ("codex", "agy-gemini", "agy-claude", "grok", "claude"):
+        rows = by_provider.get(prov)
+        if not rows:
+            continue
+        row_ids = [str(r["id"]) for r in rows if r.get("id")]
+        chosen = next((pref for pref in _BUCKET_PREFERRED_SLUGS.get(prov, ()) if pref in row_ids), row_ids[0])
+        if chosen and chosen != primary_id and chosen not in ordered:
+            ordered.append(chosen)
+    return ordered
 
 
 def _render_transcript_prompt(messages: Sequence[Mapping[str, Any]]) -> str:
@@ -292,6 +357,14 @@ class CliSubscriptionModel:
                 cmd.extend(["-m", self._slug])
             cmd.append(prompt)
             return cmd
+        if self._provider in ("agy", "agy-gemini", "agy-claude"):
+            binary = find_agy_binary()
+            if not binary:
+                raise RuntimeError("Antigravity CLI (`agy`) is not installed.")
+            cmd = [binary, "-p", prompt, "--output-format", "json", "--disable-slash-commands"]
+            if self._slug and self._slug != "default":
+                cmd.extend(["--model", self._slug])
+            return cmd
         if self._provider == "grok":
             binary = _find_binary("grok")
             if not binary:
@@ -360,6 +433,8 @@ class CliSubscriptionModel:
         check_cancelled(cancel_event)
         if self._provider == "codex":
             content, usage = _parse_codex_ndjson(stdout)
+        elif self._provider in ("agy", "agy-gemini", "agy-claude"):
+            content, usage = parse_agy_json_output(stdout)
         else:
             content, usage = _parse_json_cli_output(stdout, self._provider)
         if proc.returncode != 0 and not content:

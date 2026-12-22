@@ -74,6 +74,9 @@ _PROVIDER_LABELS: dict[str, str] = {
     "ollama_cloud": "Ollama Cloud",
     "codex": "ChatGPT (Subscription)",
     "chatgpt": "ChatGPT (Subscription)",
+    "agy": "Antigravity (Subscription)",
+    "agy-gemini": "Gemini (Antigravity)",
+    "agy-claude": "Claude (Antigravity)",
     "grok": "Grok (Subscription)",
     "claude": "Claude (Subscription)",
     "gemini-cli": "Gemini (Subscription)",
@@ -324,8 +327,10 @@ def models_info(rt: Any) -> dict[str, Any]:
             }
         )
 
-    for sub_entry in discover_cli_subscription_models():
+    sub_entries = discover_cli_subscription_models()
+    for sub_entry in sub_entries:
         _append(sub_entry)
+    _sync_subscription_connections(rt, sub_entries)
     for nm in discover_local_models(rt.state_dir):
         _append(nm)
     for om_entry in list_omlx_models():
@@ -390,6 +395,46 @@ def models_info(rt: Any) -> dict[str, Any]:
     }
 
 
+def _sync_subscription_connections(rt: Any, sub_entries: list[dict[str, Any]]) -> None:
+    """Mirror live CLI subscription buckets + real quota into IntelligenceUsageManager."""
+    plan_access = getattr(rt, "plan_access", None)
+    manager = getattr(plan_access, "manager", None)
+    if manager is None or not sub_entries:
+        return
+    bucket_map = {
+        "codex": "chatgpt",
+        "agy-gemini": "gemini",
+        "gemini-cli": "gemini",
+        "agy-claude": "claude",
+        "claude": "claude",
+        "grok": "grok",
+    }
+    first_by_target: dict[str, dict[str, Any]] = {}
+    for entry in sub_entries:
+        prov = str(entry.get("provider") or "").strip().lower()
+        target = bucket_map.get(prov)
+        if target and target not in first_by_target:
+            first_by_target[target] = entry
+    for target, entry in first_by_target.items():
+        usage = entry.get("provider_usage") if isinstance(entry.get("provider_usage"), Mapping) else {}
+        pct = usage.get("remaining_percent")
+        reset_ep = usage.get("resets_at_epoch")
+        try:
+            manager.upsert_connection(
+                target,
+                status="connected",
+                qualified=True,
+                model_id=str(entry.get("id") or ""),
+                account_label=str(entry.get("auth_method") or "subscription_cli"),
+                billing_kind="subscription",
+                quota_remaining_pct=float(pct) if isinstance(pct, (int, float)) else None,
+                quota_reset_at=float(reset_ep) if isinstance(reset_ep, (int, float)) else None,
+                estimate_source="provider_live" if isinstance(pct, (int, float)) else "local_estimate",
+            )
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).debug("Could not sync subscription bucket %s into ledger", target, exc_info=True)
+
+
 def _catalog_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
     if model.startswith("chatgpt:"):
         return rt.plan_access.model(model)
@@ -444,7 +489,16 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
     def probe(model_id: str) -> Mapping[str, Any]:
         nonlocal reply
         # Allow a cold local load or CLI subscription turn inside the setup dialog's 60-second request.
-        slow_start = candidate is not None and model_id.startswith(("omlx:", "codex:", "grok:", "claude:", "gemini-cli:"))
+        slow_start = candidate is not None and model_id.startswith((
+            "omlx:",
+            "codex:",
+            "agy:",
+            "agy-gemini:",
+            "agy-claude:",
+            "grok:",
+            "claude:",
+            "gemini-cli:",
+        ))
         selected = _catalog_model(rt, model=model_id, timeout_s=45.0 if slow_start else 10.0)
         options = {"think": False} if isinstance(selected, OllamaModel) else {}
         model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")

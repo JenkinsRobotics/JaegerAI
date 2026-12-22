@@ -19,6 +19,7 @@ from .cli_subscription import (
     CLI_SUBSCRIPTION_PREFIXES,
     CliSubscriptionModel,
     discover_cli_subscription_models,
+    subscription_bucket_fallbacks,
 )
 from .decide import (
     BUILTIN_JEV_DECIDER_ID,
@@ -259,6 +260,7 @@ __all__ = [
     "RoundtableReport",
     "SUPPORTED_MODALITIES",
     "StickyFallbackModel",
+    "subscription_bucket_fallbacks",
     "VALID_ROUTING_MODES",
     "YesNoScorer",
     "bare_local_model_id",

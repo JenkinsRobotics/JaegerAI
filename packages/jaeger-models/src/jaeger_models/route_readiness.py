@@ -19,7 +19,7 @@ def check_model_route(
 ) -> dict[str, Any]:
     prefix, separator, suffix = model_id.partition(":")
     specs = {spec.id: spec for spec in PROVIDER_SPECS}
-    cli_providers = ("codex", "grok", "claude", "gemini-cli")
+    cli_providers = ("codex", "agy", "agy-gemini", "agy-claude", "grok", "claude", "gemini-cli")
     provider = prefix if separator and prefix in {*specs, "mlx", "gguf", *cli_providers} else "ollama"
     requested = suffix if provider == prefix and separator else model_id
     if provider == "ollama" and requested.casefold().endswith((":cloud", "-cloud")):
@@ -34,7 +34,7 @@ def check_model_route(
     if provider in cli_providers:
         from .cli_subscription import _find_binary
 
-        bin_name = "gemini" if provider == "gemini-cli" else provider
+        bin_name = "gemini" if provider == "gemini-cli" else ("agy" if provider.startswith("agy") else provider)
         if _find_binary(bin_name) is None:
             return {**result, "status": "transport_unavailable"}
     elif provider in ("mlx", "gguf"):

@@ -161,3 +161,79 @@ def test_route_readiness_supports_cli_subscription() -> None:
         )
         assert verified["verified"] is True
         assert verified["status"] == "verified"
+
+
+def test_parse_agy_models_usage_and_json_output() -> None:
+    from jaeger_models.antigravity_cli import (
+        parse_agy_json_output,
+        parse_agy_models_output,
+        parse_agy_usage_output,
+    )
+
+    models_raw = (
+        "\r\u280b Fetching available models..."
+        "gemini-4-neon-high            Gemini Neon (High)\n"
+        "claude-opus-5-5-high          Claude Opus 5.5 (High)\n"
+    )
+    parsed = parse_agy_models_output(models_raw)
+    assert parsed == [
+        ("gemini-4-neon-high", "Gemini Neon (High)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ]
+
+    usage_raw = (
+        "Quota:\n"
+        "Gemini Models          Weekly Limit Remaining     47%   2026-12-23 09:05 PST\n"
+        "Gemini Models          Five Hour Limit Remaining  81%   2026-12-22 00:17 PST\n"
+        "Claude and GPT models  Weekly Limit Remaining     100%  \n"
+        "Claude and GPT models  Five Hour Limit Remaining  100%  \n"
+    )
+    usage = parse_agy_usage_output(usage_raw)
+    assert usage["gemini"]["remaining_percent"] == 47.0
+    assert usage["gemini"]["five_hour_remaining_percent"] == 81
+    assert usage["gemini"]["weekly_remaining_percent"] == 47
+    assert usage["gemini"]["resets_at"].startswith("2026-12-23T09:05:00")
+    assert usage["claude"]["remaining_percent"] == 100.0
+
+    resp, tokens = parse_agy_json_output(
+        json.dumps({
+            "status": "SUCCESS",
+            "response": "OK\n",
+            "usage": {"input_tokens": 100, "output_tokens": 5, "cache_read_tokens": 12},
+        })
+    )
+    assert resp == "OK"
+    assert tokens == {"prompt_tokens": 100, "completion_tokens": 5, "cached_tokens": 12}
+
+
+def test_subscription_bucket_fallbacks_rotates_healthy_buckets_only() -> None:
+    from jaeger_models import subscription_bucket_fallbacks
+
+    discovered = [
+        {"id": "codex:gpt-6-sol", "provider": "codex"},
+        {"id": "agy-gemini:gemini-4-neon-high", "provider": "agy-gemini", "provider_usage": {"remaining_percent": 0.0}},
+        {"id": "agy-claude:claude-opus-5-5-high", "provider": "agy-claude", "provider_usage": {"remaining_percent": 100.0}},
+        {"id": "grok:default", "provider": "grok"},
+    ]
+    with patch("jaeger_models.cli_subscription.discover_cli_subscription_models", return_value=discovered):
+        chain = subscription_bucket_fallbacks("codex:gpt-6-sol")
+    assert chain == ["agy-claude:claude-opus-5-5-high", "grok:default"]
+
+
+def test_agy_subscription_complete_subprocess() -> None:
+    fake_proc = MagicMock()
+    fake_proc.returncode = 0
+    fake_proc.communicate.return_value = (
+        json.dumps({"status": "SUCCESS", "response": "Neon OK", "usage": {"input_tokens": 40, "output_tokens": 3}}),
+        "",
+    )
+    with patch("jaeger_models.cli_subscription.find_agy_binary", return_value="/Users/test/.local/bin/agy"), \
+         patch("jaeger_models.cli_subscription.subprocess.Popen", return_value=fake_proc) as popen_mock:
+        model = CliSubscriptionModel("agy-gemini:gemini-4-neon-high", timeout_s=30.0)
+        res = model.complete([{"role": "user", "content": "Say Neon OK"}])
+    assert res["content"] == "Neon OK"
+    assert res["served_model"] == "gemini-4-neon-high"
+    assert res["usage"]["completion_tokens"] == 3
+    cmd = popen_mock.call_args.args[0]
+    assert cmd[:6] == ["/Users/test/.local/bin/agy", "-p", "Say Neon OK", "--output-format", "json", "--disable-slash-commands"]
+    assert cmd[6:8] == ["--model", "gemini-4-neon-high"]

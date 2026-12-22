@@ -1136,6 +1136,9 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
     if low.startswith((
         "chatgpt:",
         "codex:",
+        "agy:",
+        "agy-gemini:",
+        "agy-claude:",
         "grok:",
         "claude:",
         "gemini-cli:",
@@ -1203,7 +1206,7 @@ def _build_default_model_inner(
         from .local_engine import LlamaCppChatModel
 
         return LlamaCppChatModel(chosen)
-    if chosen.startswith(("codex:", "grok:", "claude:", "gemini-cli:")):
+    if chosen.startswith(("codex:", "agy:", "agy-gemini:", "agy-claude:", "grok:", "claude:", "gemini-cli:")):
         from .cli_subscription import CliSubscriptionModel
 
         return CliSubscriptionModel(chosen, **http_timeout)

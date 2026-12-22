@@ -44,6 +44,9 @@ def infer_provider_key(model_id: str) -> str:
     for pref in (
         "chatgpt:",
         "codex:",
+        "agy:",
+        "agy-gemini:",
+        "agy-claude:",
         "grok:",
         "claude:",
         "gemini-cli:",

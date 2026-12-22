@@ -1,0 +1,283 @@
+"""Google Antigravity CLI (`agy`) discovery, live quota parsing, and JSON output adapter.
+
+Uses the documented official `agy` CLI (`agy models`, `agy usage`,
+`agy -p ... --output-format json --disable-slash-commands`) so JaegerAI can use
+the user's existing Antigravity subscription buckets (Gemini 4 Neon / Carbon /
+Hydrogen / Helium / Orchestrator and Claude Opus / Sonnet 5.5) with zero API keys
+and live quota telemetry.
+
+Layering invariant: lives in `jaeger-models` and imports only stdlib.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "AGY_PREFIXES",
+    "discover_agy_subscription_models",
+    "find_agy_binary",
+    "parse_agy_json_output",
+    "parse_agy_models_output",
+    "parse_agy_usage_output",
+]
+
+AGY_PREFIXES: tuple[str, ...] = ("agy:", "agy-gemini:", "agy-claude:")
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+_SPINNER_PREFIX_RE = re.compile(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*Fetching[^\n.]*\.{3}\s*")
+_MODEL_LINE_RE = re.compile(r"^([a-z0-9][a-z0-9._-]{2,62})\s{2,}(.+?)\s*$")
+_USAGE_LINE_RE = re.compile(
+    r"^(?P<pool>.+?)\s{2,}(?P<window>(?:Weekly|Five Hour) Limit Remaining)\s+(?P<pct>\d{1,3})%(?:\s+(?P<reset>.+?))?\s*$"
+)
+
+# Common North American & UTC abbreviations emitted by `agy usage`.
+_TZ_MAP: dict[str, str] = {
+    "PST": "America/Los_Angeles",
+    "PDT": "America/Los_Angeles",
+    "MST": "America/Denver",
+    "MDT": "America/Denver",
+    "CST": "America/Chicago",
+    "CDT": "America/Chicago",
+    "EST": "America/New_York",
+    "EDT": "America/New_York",
+    "UTC": "UTC",
+    "GMT": "UTC",
+}
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_TS: float = 0.0
+_CACHE_ENTRIES: list[dict[str, Any]] = []
+
+
+def find_agy_binary() -> str | None:
+    found = shutil.which("agy")
+    if found:
+        return found
+    for raw_dir in ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"):
+        candidate = Path(raw_dir).expanduser() / "agy"
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _strip_ansi(text: str) -> str:
+    cleaned = _ANSI_RE.sub("", text or "")
+    lines: list[str] = []
+    for raw in cleaned.splitlines():
+        # Terminal spinners overwrite the same line via carriage return (`\r`).
+        s = raw.rsplit("\r", 1)[-1].strip()
+        s = _SPINNER_PREFIX_RE.sub("", s).strip()
+        if s and not s.startswith(("Fetching ", "Quota:")):
+            lines.append(s)
+    return "\n".join(lines)
+
+
+def _parse_reset_timestamp(raw: str) -> tuple[str, float | None]:
+    text = (raw or "").strip()
+    if not text:
+        return "", None
+    parts = text.split()
+    tz_info: Any = timezone.utc
+    dt_str = text
+    if len(parts) == 3 and parts[2].upper() in _TZ_MAP:
+        dt_str = f"{parts[0]} {parts[1]}"
+        try:
+            tz_info = ZoneInfo(_TZ_MAP[parts[2].upper()])
+        except Exception:
+            logger.debug("Falling back to local timezone for %s", parts[2], exc_info=True)
+            tz_info = datetime.now().astimezone().tzinfo
+    elif len(parts) == 2:
+        tz_info = datetime.now().astimezone().tzinfo
+    try:
+        dt = datetime.strptime(dt_str, "%Y-%m-%d %H:%M").replace(tzinfo=tz_info)
+        return dt.isoformat(), dt.timestamp()
+    except ValueError:
+        logger.debug("Could not parse Antigravity reset time %r", text, exc_info=True)
+        return "", None
+
+
+def parse_agy_models_output(stdout: str) -> list[tuple[str, str]]:
+    """Parse `agy models` output into `(slug, label)` pairs."""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for line in _strip_ansi(stdout).splitlines():
+        m = _MODEL_LINE_RE.match(line.strip())
+        if not m:
+            continue
+        slug, label = m.group(1).strip(), m.group(2).strip()
+        if slug not in seen:
+            seen.add(slug)
+            out.append((slug, label))
+    return out
+
+
+def parse_agy_usage_output(stdout: str) -> dict[str, dict[str, Any]]:
+    """Parse `agy usage` into normalized `provider_usage` dicts keyed by `gemini` / `claude`."""
+    pools: dict[str, dict[str, Any]] = {}
+    for line in _strip_ansi(stdout).splitlines():
+        m = _USAGE_LINE_RE.match(line.strip())
+        if not m:
+            continue
+        pool_raw = m.group("pool").strip().lower()
+        key = "claude" if "claude" in pool_raw else ("gemini" if "gemini" in pool_raw else pool_raw)
+        pct = max(0, min(100, int(m.group("pct"))))
+        iso, epoch = _parse_reset_timestamp(m.group("reset") or "")
+        bucket = pools.setdefault(key, {})
+        if "five hour" in m.group("window").lower():
+            bucket["five_hour_remaining_percent"] = pct
+            if iso:
+                bucket["five_hour_resets_at"] = iso
+                bucket["five_hour_resets_at_epoch"] = epoch
+        else:
+            bucket["weekly_remaining_percent"] = pct
+            if iso:
+                bucket["weekly_resets_at"] = iso
+                bucket["weekly_resets_at_epoch"] = epoch
+
+    normalized: dict[str, dict[str, Any]] = {}
+    for key, info in pools.items():
+        fh = info.get("five_hour_remaining_percent")
+        wk = info.get("weekly_remaining_percent")
+        if fh is None and wk is None:
+            continue
+        # Surface the binding (tightest) remaining window so quota strips stay honest.
+        if fh == 0:
+            rem, iso, ep = 0, info.get("five_hour_resets_at", ""), info.get("five_hour_resets_at_epoch")
+        elif wk == 0:
+            rem, iso, ep = 0, info.get("weekly_resets_at", ""), info.get("weekly_resets_at_epoch")
+        elif fh is not None and wk is not None:
+            if wk <= fh:
+                rem, iso, ep = wk, info.get("weekly_resets_at", ""), info.get("weekly_resets_at_epoch")
+            else:
+                rem, iso, ep = fh, info.get("five_hour_resets_at", ""), info.get("five_hour_resets_at_epoch")
+        elif fh is not None:
+            rem, iso, ep = fh, info.get("five_hour_resets_at", ""), info.get("five_hour_resets_at_epoch")
+        else:
+            rem, iso, ep = wk, info.get("weekly_resets_at", ""), info.get("weekly_resets_at_epoch")
+        entry: dict[str, Any] = {
+            "remaining_percent": float(rem),
+            "source": "agy_usage_live",
+        }
+        if iso:
+            entry["resets_at"] = iso
+        if ep is not None:
+            entry["resets_at_epoch"] = ep
+        for extra in (
+            "five_hour_remaining_percent",
+            "five_hour_resets_at",
+            "weekly_remaining_percent",
+            "weekly_resets_at",
+        ):
+            if extra in info:
+                entry[extra] = info[extra]
+        normalized[key] = entry
+    return normalized
+
+
+def _run_agy_subcommand(binary: str, subcommand: str, timeout_s: float = 12.0) -> str:
+    env = dict(os.environ)
+    env.setdefault("NO_COLOR", "1")
+    try:
+        proc = subprocess.run(
+            [binary, subcommand],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            env=env,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        logger.debug("`agy %s` timed out or failed to execute", subcommand, exc_info=True)
+        return ""
+    if proc.returncode != 0:
+        logger.debug("`agy %s` exited with code %s", subcommand, proc.returncode)
+        return ""
+    return (proc.stdout or "") + "\n" + (proc.stderr or "")
+
+
+def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh: bool = False) -> list[dict[str, Any]]:
+    """Discover live Antigravity CLI models and quota buckets with a 60s cache."""
+    global _CACHE_TS, _CACHE_ENTRIES
+    binary = find_agy_binary()
+    if not binary:
+        return []
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        if not force_refresh and _CACHE_ENTRIES and (now - _CACHE_TS) < cache_ttl_s:
+            return [dict(item) for item in _CACHE_ENTRIES]
+
+    models_out = _run_agy_subcommand(binary, "models")
+    parsed_models = parse_agy_models_output(models_out)
+    if not parsed_models:
+        with _CACHE_LOCK:
+            return [dict(item) for item in _CACHE_ENTRIES]
+
+    usage_out = _run_agy_subcommand(binary, "usage")
+    usage_by_pool = parse_agy_usage_output(usage_out)
+
+    entries: list[dict[str, Any]] = []
+    for slug, label in parsed_models:
+        is_claude = slug.startswith("claude-")
+        provider = "agy-claude" if is_claude else "agy-gemini"
+        pool_usage = usage_by_pool.get("claude" if is_claude else "gemini")
+        row: dict[str, Any] = {
+            "id": f"{provider}:{slug}",
+            "provider": provider,
+            "label": f"{label} (Antigravity)",
+            "available": True,
+            "billing_mode": "included",
+            "auth_method": "subscription_cli",
+        }
+        if pool_usage:
+            row["provider_usage"] = dict(pool_usage)
+        entries.append(row)
+
+    with _CACHE_LOCK:
+        _CACHE_TS = time.monotonic()
+        _CACHE_ENTRIES = [dict(item) for item in entries]
+    return entries
+
+
+def parse_agy_json_output(stdout: str) -> tuple[str, dict[str, int]]:
+    """Parse JSON returned by `agy -p ... --output-format json`."""
+    text = (stdout or "").strip()
+    if not text:
+        return "", {}
+    for candidate in reversed(text.splitlines()):
+        line = candidate.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            data = json.loads(line)
+        except ValueError:
+            logger.debug("Skipping non-JSON Antigravity stdout line", exc_info=True)
+            continue
+        if not isinstance(data, dict):
+            continue
+        status = str(data.get("status") or "").upper()
+        if status and status not in ("SUCCESS", "OK"):
+            err = data.get("error") or data.get("message") or data.get("response") or status
+            raise RuntimeError(f"Antigravity subscription error: {err}")
+        resp = str(data.get("response") or data.get("result") or "").strip()
+        raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+        usage = {
+            "prompt_tokens": int(raw_usage.get("input_tokens") or 0),
+            "completion_tokens": int(raw_usage.get("output_tokens") or 0),
+            "cached_tokens": int(raw_usage.get("cache_read_tokens") or 0),
+        }
+        return resp, usage
+    return text, {}

@@ -271,6 +271,9 @@ def estimate_model_pricing(
         ("mlx:", "local_mlx"),
         ("gguf:", "local_gguf"),
         ("codex:", "codex"),
+        ("agy:", "agy"),
+        ("agy-gemini:", "agy-gemini"),
+        ("agy-claude:", "agy-claude"),
         ("grok:", "grok"),
         ("claude:", "claude"),
         ("gemini-cli:", "gemini-cli"),
@@ -284,7 +287,7 @@ def estimate_model_pricing(
             inferred_provider = inferred_provider or pname
             break
 
-    if inferred_provider.lower() in ("codex", "grok", "claude", "gemini-cli", "chatgpt"):
+    if inferred_provider.lower() in ("codex", "agy", "agy-gemini", "agy-claude", "grok", "claude", "gemini-cli", "chatgpt"):
         return ModelPricing(
             model_id=mid,
             provider=inferred_provider.lower(),

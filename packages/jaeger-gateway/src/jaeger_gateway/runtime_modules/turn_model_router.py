@@ -16,6 +16,7 @@ from urllib.request import Request, urlopen
 
 from jaeger_models import (
     BUILTIN_JEV_DECIDER_ID,
+    CLI_SUBSCRIPTION_PREFIXES,
     JEVOS_RELEASE_VERSION,
     JEVOS_VARIANTS,
     DecisionRouter,
@@ -39,6 +40,7 @@ from jaeger_models import (
     is_quiet_hour,
     llamacpp_available,
     peek_cached_llamacpp_scorer,
+    subscription_bucket_fallbacks,
 )
 
 
@@ -355,6 +357,27 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
     primary = build_runtime_model(rt, model=primary_id)
     if isinstance(primary, OllamaModel):
         primary.reasoning_effort = cfg.reasoning_effort
+    if primary_id.startswith(CLI_SUBSCRIPTION_PREFIXES) and allow_fallback:
+        allow_sub_failover = True
+        plan_access = getattr(rt, "plan_access", None)
+        manager = getattr(plan_access, "manager", None)
+        if manager is not None:
+            try:
+                allow_sub_failover = bool(manager.get_policy().get("allow_subscription_failover", True))
+            except Exception:  # noqa: BLE001
+                logging.getLogger(__name__).debug("Could not read subscription failover policy; defaulting on", exc_info=True)
+        if allow_sub_failover:
+            fb_ids = subscription_bucket_fallbacks(primary_id)
+            local_fb = (cfg.fallback or "").strip()
+            if local_fb and not is_cloud_model_id(local_fb) and local_fb not in fb_ids:
+                fb_ids.append(local_fb)
+            if fb_ids:
+                fallbacks = tuple(build_runtime_model(rt, model=fid) for fid in fb_ids)
+                return StickyFallbackModel(
+                    primary=primary,
+                    fallbacks=fallbacks,
+                    rests=getattr(rt, "provider_rests", None),
+                )
     if pinned or not allow_fallback or primary_id.startswith("chatgpt:"):
         return primary
     fallback_id = (cfg.fallback or "").strip()

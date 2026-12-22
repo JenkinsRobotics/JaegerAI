@@ -68,7 +68,20 @@ def options(data, selected):
     return {"model": cur_m, "provider": cur_p, "providers": providers}
 
 _CLOUD_PROVIDERS = frozenset({
-    "ollama_cloud", "openai", "anthropic", "gemini", "openrouter", "chatgpt", "codex", "xai", "grok", "claude", "gemini-cli",
+    "ollama_cloud",
+    "openai",
+    "anthropic",
+    "gemini",
+    "openrouter",
+    "chatgpt",
+    "codex",
+    "agy",
+    "agy-gemini",
+    "agy-claude",
+    "xai",
+    "grok",
+    "claude",
+    "gemini-cli",
 })
 
 
