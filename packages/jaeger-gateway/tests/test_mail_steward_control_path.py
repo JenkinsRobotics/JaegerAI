@@ -23,6 +23,8 @@ def _out(result) -> dict:
 
 def test_mail_steward_tool_registration_readiness_command_stop_and_negative_auth(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    # Unit test runs headless with no UI approval client; approve tool dispatch to verify Mail Steward's own gates.
+    rt.tools._approval_handler = lambda _proposal, _verdict: True
     try:
         spec = rt.tools.get_spec("mail_steward")
         assert spec is not None
@@ -146,6 +148,8 @@ def test_mail_steward_tool_registration_readiness_command_stop_and_negative_auth
 
 def test_typed_mail_tools_registry_dispatch_fake_mail_and_classifier_cannot_write(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    # Unit test runs headless with no UI approval client; approve tool dispatch to verify Mail Steward's own gates.
+    rt.tools._approval_handler = lambda _proposal, _verdict: True
     try:
         for name in (
             "mail_discover", "mail_list", "mail_read", "mail_plan",
@@ -431,6 +435,7 @@ def test_tool_registry_to_real_transport_scanner_list_read_plan_and_vip_protecti
         assert ready["live_gates"]["live_filing_allowed"] is False
 
         # 2. Missing VIP plist: nonempty rows, privacy-safe default, is_vip=None, all held in plan
+        rt.mail_steward.update_settings({"vip_plist_path": str(tmp_path / "missing_vips.plist")})
         listed_agg = _out(rt.tools.execute("mail_list", {"account": "iCloud"}, actor="owner:local"))
         assert listed_agg["ok"] is True
         assert listed_agg["count"] == 2

@@ -26,7 +26,7 @@ def watch_video(rt: Any, video_id: str, start: float, seconds: float, *, playlis
     source = retrieve_video_to_intake(rt.state_dir, vid)
     pacing = measure_scene_pacing(source, sample_seconds=120.0)
     captions = fetch_video_captions(vid, timeout=18)
-    model = "gemma-4-e4b-video"
+    model = "local-audiovisual-video"
     with rt._video_model_lock:
         if rt.governor.snapshot()["active_heavy_model"]:
             raise RuntimeError("A local model is already leased; retry with a cloud chat model.")

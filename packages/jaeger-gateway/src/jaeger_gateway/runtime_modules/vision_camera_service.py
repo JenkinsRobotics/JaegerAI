@@ -129,10 +129,10 @@ def parse_structured_objects(raw_text: str) -> tuple[str, list[dict[str, str]]]:
                             objs.append({
                                 "label": str(item["label"]).strip()[:48],
                                 "position": str(item.get("position") or "center").strip()[:24],
-                                "source": "gemma_vision",
+                                "source": "local_vision",
                             })
                         elif isinstance(item, str) and item.strip():
-                            objs.append({"label": item.strip()[:48], "position": "center", "source": "gemma_vision"})
+                            objs.append({"label": item.strip()[:48], "position": "center", "source": "local_vision"})
                 return scene, objs
         except ValueError:
             pass

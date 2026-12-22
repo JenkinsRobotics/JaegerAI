@@ -326,10 +326,10 @@ def _register_local_and_provider_parity_routes(app: web.Application, state_dir: 
         except (AttributeError, OSError, ValueError):
             total_bytes = 0
         mem_gb = round(total_bytes / (1024 ** 3), 1) if total_bytes else None
-        recommended = (
-            ["gemma-4-e4b-it-4bit", "LFM3-Omni-2B-MLX-4bit", "Qwen4-35B-A3B-oQ3e-mtp"]
-            if (mem_gb or 0) >= 32
-            else ["gemma-4-e4b-it-4bit", "LFM3-Omni-2B-MLX-4bit"]
+        omlx_cfg = await asyncio.to_thread(_read_json_file, Path.home() / ".omlx" / "model_settings.json", {})
+        installed = list((omlx_cfg.get("models") or {}).keys()) if isinstance(omlx_cfg, dict) and isinstance(omlx_cfg.get("models"), dict) else []
+        recommended = installed[:3] if installed else (
+            ["LFM3-Omni-2B-MLX-4bit", "Qwen4-35B-A3B-oQ3e-mtp"] if (mem_gb or 0) >= 32 else ["LFM3-Omni-2B-MLX-4bit"]
         )
         return web.json_response({
             "ok": True,

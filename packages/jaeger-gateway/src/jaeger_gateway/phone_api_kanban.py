@@ -155,6 +155,7 @@ async def _json_body(request: web.Request) -> dict[str, Any]:
         raw = await request.json()
         return raw if isinstance(raw, dict) else {}
     except ValueError:
+        logger.debug("Invalid JSON body on Kanban route", exc_info=True)
         return {}
 
 

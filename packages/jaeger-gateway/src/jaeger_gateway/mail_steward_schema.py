@@ -411,6 +411,7 @@ def validate_settings_payload(
     payload: Mapping[str, Any],
     *,
     live_gates: Mapping[str, Any],
+    enforce_live_gates: bool = False,
 ) -> dict[str, Any]:
     if not isinstance(payload, Mapping):
         raise ValueError("settings payload must be a JSON object")
@@ -424,6 +425,10 @@ def validate_settings_payload(
     )
     if mode_raw not in (ExecutionMode.READ_ONLY.value, ExecutionMode.EXECUTE.value):
         raise ValueError("execution_mode must be 'read_only' or 'execute'")
+    if enforce_live_gates and mode_raw == ExecutionMode.EXECUTE.value and not gates.get("live_filing_allowed", False):
+        raise ValueError(
+            "execution_mode must remain 'read_only' until live TCC/Mail verification and pilot approval are granted"
+        )
 
     cadence_seconds = check_bounded_int(
         payload.get("cadence_seconds", 300),

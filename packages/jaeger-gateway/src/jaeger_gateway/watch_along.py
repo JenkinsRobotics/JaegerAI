@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import re
 import resource
 import subprocess
@@ -41,7 +42,7 @@ class WatchAlong:
         async with self.lane:
             if self.governor.snapshot()["estop_active"]:
                 raise RuntimeError("estop_active")
-            model = "gemma-4-e4b-watch-along"
+            model = "local-audiovisual-watch-along"
             ok, reason = self.governor.acquire_heavy_model(model, tier=tier, estimated_gb=9)
             if not ok:
                 raise RuntimeError(reason)
@@ -130,7 +131,10 @@ def _complete_local(assets: Path, prompt: str) -> str:
     # The pinned llama-cli may shorten its printed copy of a long prompt.
     prompt = prompt.replace("\n", " ")
     binary = assets / "bin/video-inference/llama-cli"
-    model = assets / "models/gemma-4-e4b-it-q4_k_m/gemma-4-E4B-it-Q4_K_M.gguf"
+    model_env = Path(os.environ["JAEGER_WATCH_ALONG_GGUF"]) if os.environ.get("JAEGER_WATCH_ALONG_GGUF") else None
+    models_root = assets / "models"
+    discovered = sorted(models_root.rglob("*.gguf")) if models_root.is_dir() else []
+    model = model_env if (model_env and model_env.is_file()) else (discovered[0] if discovered else models_root / "local-vision.gguf")
     out = subprocess.run([str(binary), "-m", str(model), "--jinja", "-c", "8192", "-n", "160",
                           "--no-warmup", "--temp", "0", "--reasoning", "off", "--single-turn",
                           "--simple-io", "--no-display-prompt", "--no-escape", "-p", prompt],

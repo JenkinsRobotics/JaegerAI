@@ -65,7 +65,7 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
     reg(
         "youtube_watch_video",
         "Watch moving video and synchronized audio from ANY YouTube URL or 11-char video ID using the local "
-        "joint audiovisual Gemma 4 E4B model (4 FPS + raw waveform in one turn), measure scene-cut pacing, "
+        "configured local audiovisual model (4 FPS + raw waveform in one turn), measure scene-cut pacing, "
         "extract captions, and save into Jaeger's YouTube Reference Library for future content production. "
         "Auto-retrieves bounded <=480p media via yt-dlp when not already captured. Up to 12 seconds per call.",
         {
@@ -90,7 +90,7 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
     reg(
         "youtube_research",
         "End-to-end YouTube multimodal research & Style-DNA production tool (supports BOTH built-in YouTube "
-        "Data API v3 AND 3rd-party yt-dlp/ffmpeg/Gemma 4 E4B). Actions: "
+        "Data API v3 AND 3rd-party yt-dlp/ffmpeg/local audiovisual inference). Actions: "
         "'search' (hybrid API + yt-dlp), 'playlist' (list items in any playlist URL/ID/saved name), "
         "'ingest_playlist' (save playlist videos + transcripts + optional moving-video watch into Reference Library), "
         "'watch' (watch moving video + audio + scene-cut pacing and save reference), "
@@ -108,7 +108,7 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "video_id": {"type": "string", "description": "YouTube URL or 11-char video ID"},
                 "topic": {"type": "string", "description": "Target production topic for style_brief"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
-                "watch_count": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Videos to watch with Gemma 4 E4B during ingest_playlist"},
+                "watch_count": {"type": "integer", "minimum": 0, "maximum": 3, "description": "Videos to watch with the configured local audiovisual model during ingest_playlist"},
                 "start_seconds": {"type": "number", "minimum": 0},
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 12},
             },

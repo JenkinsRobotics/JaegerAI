@@ -65,7 +65,7 @@ def register_feed_youtube_routes(
         plan = plan_phased_research(
             str(body.get("source") or ""),
             video_ids=list(body.get("video_ids") or []),
-            llm_model=str(body.get("llm_model") or "gemma4:12b"),
+            llm_model=str(body.get("llm_model") or "auto"),
             vlm_model=str(body.get("vlm_model") or "qwen3-vl:8b"),
         )
         return web.json_response({"ok": True, "plan": plan})

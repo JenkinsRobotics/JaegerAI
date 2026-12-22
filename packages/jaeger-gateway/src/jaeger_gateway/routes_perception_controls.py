@@ -46,7 +46,7 @@ def _detect_hardware() -> dict[str, Any]:
         "machine": platform.machine(),
         "memory_gb": mem_gb,
         "recommended_local_models": [
-            {"id": "gemma-4-e4b-it-4bit", "role": "perception_lightweight", "size_gb": 4.8},
+            {"id": "omlx:auto", "role": "perception_lightweight", "size_gb": 4.8},
             {"id": "LFM3-Omni-2B-MLX-4bit", "role": "audio_video_lightweight", "size_gb": 2.0},
         ],
         "max_heavy_resident_models": 1,

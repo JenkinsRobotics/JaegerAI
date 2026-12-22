@@ -230,7 +230,7 @@ class MailStewardAddonService:
                 reasons.append(str(probe["error"]))
             else:
                 reasons.append("scan_unavailable")
-        execute_ready = scan_ready
+        execute_ready = scan_ready and bool(gates.get("live_filing_allowed", False))
         return {
             "ok": True,
             "live_operation": False,
@@ -379,7 +379,11 @@ class MailStewardAddonService:
                 if key == "live_gates":
                     continue
                 merged[key] = val
-            validated = validate_settings_payload(merged, live_gates=self._live_gates)
+            validated = validate_settings_payload(
+                merged,
+                live_gates=self._live_gates,
+                enforce_live_gates=True,
+            )
             self._settings = validated
             self._generation += 1
             if not validated["enabled"]:
@@ -1286,6 +1290,32 @@ class MailStewardAddonService:
                         write_guard=_write_guard,
                     ),
                     backend="synthetic",
+                )
+
+            # Fail closed before invoking live Apple Mail transport when disabled or unverified.
+            if not settings.get("enabled", False):
+                return self._with_provenance(
+                    {
+                        "ok": False,
+                        "provider": clip.provider,
+                        "account": clip.account_name,
+                        "command": command,
+                        "status": "held",
+                        "reason": "disabled",
+                    },
+                    backend="none",
+                )
+            if not self._live_gates.get("live_filing_allowed", False):
+                return self._with_provenance(
+                    {
+                        "ok": False,
+                        "provider": clip.provider,
+                        "account": clip.account_name,
+                        "command": command,
+                        "status": "held",
+                        "reason": "live_mail_transport_unverified",
+                    },
+                    backend="none",
                 )
 
             # Explicit owner-enabled command path uses the live Jaeger transport.
