@@ -95,6 +95,52 @@ description: Audit Jaeger's live Gateway health, 32 GB memory budget, active mod
 2. Verify any pending scheduled jobs (`list_scheduled_jobs`) or workspace skills (`search_workspace_skills`).
 3. Report concrete health status and flag any real blockers clearly.
 """,
+    "design-engineering-craft": """---
+name: design-engineering-craft
+description: Award-grade product UI/UX and anti-AI-slop design engineering standard for building intentional, tactile, accessible web and desktop interfaces.
+---
+
+# Design Engineering Craft & Anti-AI-Slop Standard
+
+1. **Intent & token contract first:** Before writing CSS or components, define the surface mode (operate vs read vs showcase), one primary focal point, one primary action, and semantic tokens (~60% calm neutral canvas, ~30% secondary surface, ~10% one purposeful accent, 4-step text contrast ramp, distinctive typography with `tabular-nums`, 4/8px spacing grid, concentric radii).
+2. **Banned AI slop:** Never ship generic purple-gradient dark-SaaS cards, glowing neon borders, fake analytics stat grids, emoji-cluttered headers, dead buttons, `<div onClick>` instead of semantic `<button>`/`<a>`/`<dialog>`, `transition: all`, `scale(0)` pops, or `ease-in` entrances.
+3. **Restrained fluid motion:** Zero animation on high-frequency actions (tabs, command palette, keyboard nav). Use `<250ms` custom ease-out (`cubic-bezier(0.23, 1, 0.32, 1)`), instant `:active` press feedback, and full `prefers-reduced-motion` support.
+4. **Live visual verification:** Render the built UI in a real browser (`chrome-devtools` or Playwright MCP) at desktop (`1440px`) and mobile (`390px`) widths in light and dark mode, check zero console/network errors and keyboard focus states, and fix visual flaws before reporting done.
+""",
+    "deep-research-context7": """---
+name: deep-research-context7
+description: Gather version-exact documentation via Context7, check local memory, triangulate primary web sources, and turn deep research into verified action plans.
+---
+
+# Deep Research & Context7 Synthesis
+
+1. **Context first:** Check existing local memory (`memory_list`, `session_search`, `shared-brain`) and repository docs before searching broadly.
+2. **Version-exact library docs:** Whenever working with any framework, SDK, API, or CLI, query Context7 (`resolve-library-id` -> single-topic `query-docs` with the pinned version) instead of guessing from training memory.
+3. **Multi-angle primary verification:** Decompose complex questions into clean angles, prefer primary docs/releases/benchmarks over summaries, cite URLs and dates, and explicitly separate verified facts from estimates or unknowns.
+4. **Actionable output:** Save durable reports to the configured knowledge directory, index key takeaways in memory, and end with a concise decision matrix plus the smallest live prototype test.
+""",
+    "multi-provider-app-builder": """---
+name: multi-provider-app-builder
+description: Build real full-stack functional apps with zero mock theater while balancing usage across configured cloud subscriptions and local models.
+---
+
+# Multi-Provider App Builder
+
+1. **Balance provider usage intentionally:** Route read-only scouting, triage, and lightweight background tasks to fast/cheap or local models; reserve frontier cloud reasoning for architecture, full-stack coding, UI/UX design systems, and independent review. Never silently fall back to paid metered APIs without owner opt-in.
+2. **Vertical slices with real persistence:** Every button, form, filter, and modal must hit real backend handlers and persistent storage. Never report stubbed arrays or offline unit tests as a finished live feature.
+3. **Verify empirically:** Run real typechecks, linters, tests, and live browser/API checks after edits. Distinguish `unit_tests_passed` from `live_verified` honestly, and stop immediately when the owner cancels or redirects.
+""",
+    "youtube-kb-video-studio": """---
+name: youtube-kb-video-studio
+description: Quota-smart YouTube video and playlist ingestion into a searchable knowledge base with fail-closed cleanup and modular video-production workflow discipline.
+---
+
+# YouTube Knowledge Ingestion & Video Studio
+
+1. **Quota-smart ingestion:** Use 1-unit `playlistItems.list?maxResults=1` head checks to detect changes before paginating. Fetch transcripts via `yt-dlp` with request spacing (`--sleep-requests 5 --sleep-interval 3`) and local Whisper fallback; extract key frames via `ffmpeg` and inspect visually when demos or UI matter. Verify real stream coverage with `ffprobe`.
+2. **Durable knowledge before cleanup:** Save structured Markdown knowledge cards (thesis, concrete tools/repos, visual takeaways, action ideas) and index them in memory first. Only remove a playlist item after confirming storage exists on disk, capping 50-unit `playlistItems.delete` API calls cleanly within daily quota and verifying removal via follow-up list check.
+3. **Video studio discipline:** Benchmark current local (Apple Silicon MLX/CoreML, HyperFrames/Remotion HTML-to-video, FFmpeg) and cloud video tools on a short 10-15s clip first while respecting local RAM ceilings. Never upload, publish, or spend beyond approved budgets without explicit owner confirmation.
+""",
 }
 
 
