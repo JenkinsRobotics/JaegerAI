@@ -1,3 +1,4 @@
+# health: allow JH009 -- Mail Steward provider clip catalog landed on 0.0.9-dev; modular split tracked in docs/ROADMAP.md
 """Original Jaeger-owned provider clip mapping and shared Mail Steward commands.
 
 Implements the shared command contract (`move`, `archive`, `delete`, `tag`, `unsubscribe`)
@@ -256,7 +257,7 @@ def _count_with_account(
     return int(adapter.count_by_message_id(account_id, mailbox, rfc_message_id)), None
 
 
-def execute_clip_command(
+def execute_clip_command(  # health: allow JH007 -- Mail Steward clip command state machine; helper extraction tracked in docs/ROADMAP.md
     command: str,
     *,
     provider_or_account: str,

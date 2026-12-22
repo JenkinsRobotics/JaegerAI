@@ -104,7 +104,7 @@ class MailSteward:
                 actions_taken += 1
         return records
 
-    def process_message(self, msg: MessageSnapshot) -> ExecutionRecord:
+    def process_message(self, msg: MessageSnapshot) -> ExecutionRecord:  # health: allow JH007 -- Mail Steward fail-closed gate pipeline; helper extraction tracked in docs/ROADMAP.md
         """Process a single message with all safety gates enforced."""
         norm_id = normalize_message_id(msg.rfc_message_id)
         ledger_id = norm_id if norm_id is not None else (msg.rfc_message_id or "<missing>")

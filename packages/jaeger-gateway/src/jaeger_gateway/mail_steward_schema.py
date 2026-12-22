@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -82,7 +83,7 @@ def atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
         try:
             tmp_path.unlink(missing_ok=True)
         except OSError:
-            pass
+            logging.getLogger(__name__).debug("Failed to unlink temporary Mail Steward file", exc_info=True)
         raise
 
 

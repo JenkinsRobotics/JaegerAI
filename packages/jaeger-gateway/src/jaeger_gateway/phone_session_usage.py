@@ -8,7 +8,10 @@ failed with "DecodingError.keyNotFound: Key 'actual_cost_usd'".
 """
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _INT_FIELDS = (
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
@@ -21,6 +24,7 @@ def _as_int(value: Any) -> int:
     try:
         return int(value or 0)
     except (TypeError, ValueError):
+        logger.debug("Coercing non-integer phone usage field %r to 0", value)
         return 0
 
 
@@ -28,6 +32,7 @@ def _as_float(value: Any) -> float:
     try:
         return float(value or 0.0)
     except (TypeError, ValueError):
+        logger.debug("Coercing non-float phone usage field %r to 0.0", value)
         return 0.0
 
 

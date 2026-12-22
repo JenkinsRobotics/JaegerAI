@@ -1,3 +1,4 @@
+# health: allow JH009 -- Mail Steward add-on service landed on 0.0.9-dev; modular split tracked in docs/ROADMAP.md
 """Jaeger-owned Mail Steward add-on service: bounded settings, discovery, and opt-in execution.
 
 Safety invariants:
@@ -17,6 +18,7 @@ Safety invariants:
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import threading
 import time
@@ -269,6 +271,7 @@ class MailStewardAddonService:
             try:
                 clip = get_provider_clip(account)
             except KeyError:
+                logging.getLogger(__name__).debug("No Mail Steward provider clip registered for %s", account)
                 continue
             providers.append({
                 "account": clip.account_name,
@@ -335,7 +338,7 @@ class MailStewardAddonService:
                 candidate = dict(raw)
                 return validate_settings_payload(candidate, live_gates=self._live_gates)
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("Failed to load Mail Steward settings; using defaults", exc_info=True)
         return default_settings(self._live_gates)
 
     def _load_state(self) -> dict[str, Any]:
@@ -349,7 +352,7 @@ class MailStewardAddonService:
                 merged["running"] = False
                 return merged
         except Exception:
-            pass
+            logging.getLogger(__name__).debug("Failed to load Mail Steward state; using defaults", exc_info=True)
         return default_state()
 
     def get_settings(self) -> dict[str, Any]:
@@ -1010,7 +1013,7 @@ class MailStewardAddonService:
                     },
                 )
             except Exception:
-                pass
+                logging.getLogger(__name__).debug("Failed to publish mail_steward.run.completed event", exc_info=True)
 
     def run_once(
         self,
@@ -1061,6 +1064,7 @@ class MailStewardAddonService:
                 try:
                     vip_available = LocalVIPSource(Path(vip_path)).is_available()
                 except Exception:
+                    logging.getLogger(__name__).debug("VIP availability probe failed", exc_info=True)
                     vip_available = False
 
             # Path 1: Legacy synthetic fetcher hook (unit tests)
@@ -1204,6 +1208,7 @@ class MailStewardAddonService:
                 backend="synthetic" if (fetcher is not None or adapter is not None or runner is not None) else "apple_mail_transport",
             )
         except Exception as exc:
+            logging.getLogger(__name__).warning("Mail Steward cycle failed: %s", type(exc).__name__, exc_info=True)
             with self._lock:
                 self._state["running"] = False
                 self._state["last_run_at"] = utc_now_iso()

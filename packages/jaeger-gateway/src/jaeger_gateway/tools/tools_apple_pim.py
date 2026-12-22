@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from typing import Any
 
 from . import ToolRegFn
+
+logger = logging.getLogger(__name__)
 
 
 def register_apple_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
@@ -80,7 +83,10 @@ def register_apple_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
         read_only=False,
         source="jaeger-macos",
     )
+    _register_apple_mail_tools(runtime, reg)
 
+
+def _register_apple_mail_tools(runtime: Any, reg: ToolRegFn) -> None:
     def _read_mail_tool(args: dict[str, Any]) -> dict[str, Any]:
         from jaeger_macos.mail_reader import list_recent_mail, read_mail_body
 
@@ -131,6 +137,7 @@ def register_apple_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
                 include_body=bool(args.get("include_body", True)),
             )
         except Exception as exc:
+            logger.debug("Mail Steward inbox fetch failed: %s", type(exc).__name__, exc_info=True)
             reasons = list((ready or {}).get("blocking_reasons") or [])
             return {
                 "ok": False,

@@ -115,3 +115,24 @@ def test_unreachable_omlx_keeps_requested_model(monkeypatch):
 
     monkeypatch.setattr(router, "_served_omlx_ids", lambda: ())
     assert router.resolve_served_omlx_model("omlx:gemma-4-e4b-it-4bit") == "omlx:gemma-4-e4b-it-4bit"
+
+
+def test_phone_bridge_wires_shared_ws_state_keys(tmp_path):
+    from aiohttp import web
+    from jaeger_gateway.phone_ws_rpc_dispatch import (
+        PHONE_BRIDGE_STATE_KEY,
+        PHONE_TOOLS_PROVIDER_KEY,
+        PHONE_WORKSPACE_ROOT_KEY,
+    )
+    from jaeger_gateway.routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+
+    tools_fn = lambda: {"tools": []}
+    app = web.Application()
+    register_hermes_iphone_bridge_routes(
+        app,
+        tool_workspace=tmp_path,
+        tools_provider=tools_fn,
+    )
+    assert PHONE_BRIDGE_STATE_KEY in app
+    assert app[PHONE_WORKSPACE_ROOT_KEY] == tmp_path
+    assert app[PHONE_TOOLS_PROVIDER_KEY] is tools_fn

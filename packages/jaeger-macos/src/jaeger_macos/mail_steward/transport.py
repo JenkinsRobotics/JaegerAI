@@ -1,3 +1,4 @@
+# health: allow JH009 -- Apple Mail subprocess transport with static AppleScript payload; split tracked in docs/ROADMAP.md
 """Bounded, data-passed Apple Mail subprocess transport owned by Jaeger.
 
 Security & safety invariants:

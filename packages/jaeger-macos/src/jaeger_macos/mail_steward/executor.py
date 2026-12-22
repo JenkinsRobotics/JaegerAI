@@ -14,7 +14,10 @@ Safety invariants:
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
+
+logger = logging.getLogger(__name__)
 from dataclasses import dataclass, field
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
@@ -282,6 +285,7 @@ def verify_execute_readiness(
                     reasons.append(f"account {acc_id!r} source mailbox {src_mb!r} not verified")
                     sources_ok = False
             except Exception as exc:
+                logger.debug("Source mailbox verification failed for %r: %s", acc_id, type(exc).__name__, exc_info=True)
                 reasons.append(
                     f"account {acc_id!r} source mailbox {src_mb!r} check failed: {type(exc).__name__}: {exc}"
                 )
@@ -310,6 +314,7 @@ def verify_execute_readiness(
                     dests_ok = False
                     continue
             except Exception as exc:
+                logger.debug("Filing destination verification failed for %r: %s", acc_id, type(exc).__name__, exc_info=True)
                 reasons.append(
                     f"account {acc_id!r} filing destination {dst!r} check failed: {type(exc).__name__}: {exc}"
                 )

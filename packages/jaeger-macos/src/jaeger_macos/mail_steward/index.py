@@ -5,6 +5,7 @@ in the Mail Steward add-on process. Live indexing is never auto-started.
 """
 from __future__ import annotations
 
+import logging
 import os
 import sqlite3
 import time
@@ -43,7 +44,7 @@ class MailLocalIndex:
         try:
             os.chmod(self.path, 0o600)
         except OSError:
-            pass
+            logging.getLogger(__name__).debug("Unable to chmod Mail Steward index to 0600", exc_info=True)
 
     def upsert(self, rows: Sequence[Mapping[str, Any]]) -> dict[str, int]:
         inserted = 0

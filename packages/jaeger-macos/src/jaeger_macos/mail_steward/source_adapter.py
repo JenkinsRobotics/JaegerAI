@@ -9,8 +9,11 @@ Fail-closed invariants:
 
 from __future__ import annotations
 
+import logging
 import re
 import subprocess
+
+logger = logging.getLogger(__name__)
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Protocol, Tuple
 
@@ -378,6 +381,7 @@ def verify_account_trash_name(
     try:
         exists = bool(transport.verify_mailbox(account_id, route_trash))
     except Exception as exc:
+        logger.debug("Trash mailbox verification failed for %r: %s", account_id, type(exc).__name__, exc_info=True)
         return TrashVerificationResult(
             account_id=account_id,
             trash_mailbox=route_trash,

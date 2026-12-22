@@ -333,7 +333,7 @@ def _verify_macos_audit_token_codesign(
             try:
                 cf.CFRelease(ref)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("CFRelease cleanup failed for native Mail auth ref", exc_info=True)
 
 
 class MailStewardNativeAuth:
@@ -443,14 +443,14 @@ class MailStewardNativeAuth:
             if stat.S_ISSOCK(st.st_mode):
                 os.unlink(sock_path)
         except OSError:
-            pass
+            logger.debug("Ignoring stale Mail Steward socket unlink failure", exc_info=True)
 
     def close(self) -> None:
         if self._server is not None:
             try:
                 self._server.close()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Mail Steward AF_UNIX server close failed", exc_info=True)
             self._server = None
         self._unlink_socket()
 
@@ -476,14 +476,14 @@ class MailStewardNativeAuth:
         except asyncio.TimeoutError:
             await self._write_json_response(writer, 400, {"ok": False, "error": "Request timeout"})
         except Exception as exc:  # noqa: BLE001
-            logger.debug("Mail Steward AF_UNIX proxy error: %s", exc)
+            logger.debug("Mail Steward AF_UNIX proxy error: %s", exc, exc_info=True)
             await self._write_json_response(writer, 500, {"ok": False, "error": "Internal proxy error"})
         finally:
             try:
                 writer.close()
                 await writer.wait_closed()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Mail Steward AF_UNIX writer close failed", exc_info=True)
 
     async def _read_and_dispatch(self, reader: asyncio.StreamReader) -> tuple[int, dict[str, Any]]:
         try:

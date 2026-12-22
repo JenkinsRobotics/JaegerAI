@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import email.utils
 import hashlib
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import plistlib
 import re
 import stat
@@ -374,7 +377,8 @@ class LocalVIPSource:
     def is_available(self) -> bool:
         try:
             self.load_fresh()
-        except VIPSourceError:
+        except VIPSourceError as exc:
+            logger.debug("Local VIP source unavailable: %s", type(exc).__name__)
             return False
         return True
 
@@ -400,9 +404,14 @@ def diagnose_vip_source(plist_path: Optional[Path] = None) -> dict:
     uid = os.getuid()
     euid = os.geteuid()
     mail_dir = Path.home() / "Library" / "Mail"
+    try:
+        path_exists = path.exists()
+    except OSError as exc:
+        logger.debug("VIP path exists check denied: %s", type(exc).__name__)
+        path_exists = False
     info: dict = {
         "path": str(path),
-        "exists": path.exists(),
+        "exists": path_exists,
         "mode": None,
         "uid": None,
         "euid": euid,
@@ -449,6 +458,7 @@ def diagnose_vip_source(plist_path: Optional[Path] = None) -> dict:
         info["error_class"] = "VIPSourceError"
         info["error"] = str(exc)
     except Exception as exc:
+        logger.debug("Unexpected VIP probe failure: %s", type(exc).__name__, exc_info=True)
         info["error_class"] = type(exc).__name__
         info["error"] = type(exc).__name__
     return info

@@ -644,15 +644,15 @@ def register_hermes_iphone_bridge_routes(
     bridge_state = PhoneBridgeState(state_dir)
     if isinstance(tool_workspace, Path):
         workspace_root = tool_workspace
-    elif tool_workspace is not None and getattr(tool_workspace, "root", None) is not None:
+    elif getattr(tool_workspace, "root", None) is not None:
         workspace_root = Path(tool_workspace.root)
-    elif state_dir is not None:
-        workspace_root = state_dir
     else:
-        workspace_root = Path.cwd()
-    effective_skills_dir = Path(skills_dir) if skills_dir is not None else (
-        (state_dir / "skills") if state_dir is not None else None
-    )
+        workspace_root = state_dir if state_dir is not None else Path.cwd()
+    app[PHONE_BRIDGE_STATE_KEY] = bridge_state
+    app[PHONE_WORKSPACE_ROOT_KEY] = workspace_root
+    if tools_provider is not None:
+        app[PHONE_TOOLS_PROVIDER_KEY] = tools_provider
+    effective_skills_dir = Path(skills_dir) if skills_dir is not None else (state_dir / "skills" if state_dir is not None else None)
 
     async def require_auth(request: web.Request) -> str:
         auth = request.headers.get("Authorization") or ""
