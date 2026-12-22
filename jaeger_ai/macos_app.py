@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +19,9 @@ from .webui import installed_webui
 
 ROOT = Path(__file__).resolve().parents[1]
 MACOS_APP_VERSION = "0.0.9"
+_BUNDLE_ID = "com.jenkinsrobotics.jaeger.app"
+_SIGN_IDENTITY_ENV = "JAEGER_MACOS_SIGN_IDENTITY"
+_SIGN_IDENTITY_RE = re.compile(r"[0-9a-fA-F]{40}")
 _LSREGISTER = Path(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
     "LaunchServices.framework/Support/lsregister"
@@ -68,9 +73,40 @@ def _prune_stale_cached_apps(cache: Path, keep_revision: str) -> None:
         shutil.rmtree(sibling, ignore_errors=True)
 
 
+def _resolve_sign_identity() -> str | None:
+    raw = os.environ.get(_SIGN_IDENTITY_ENV)
+    source = _SIGN_IDENTITY_ENV
+    if raw is None:
+        config_path = Path.home() / ".config" / "jaeger" / "macos-sign-identity"
+        if not config_path.exists() and not config_path.is_symlink():
+            return None
+        raw = config_path.read_text(encoding="utf-8")
+        source = str(config_path)
+    identity = raw.strip()
+    if not _SIGN_IDENTITY_RE.fullmatch(identity):
+        raise ValueError(
+            f"Malformed macOS signing identity in {source}: expected 40-hex certificate fingerprint"
+        )
+    return identity
+
+
+def _verify_signed_app(app: Path, identity: str) -> None:
+    requirement = f'=identifier "{_BUNDLE_ID}" and certificate leaf = H"{identity}"'
+    subprocess.run(
+        ["/usr/bin/codesign", "--verify", "--strict", "-R", requirement, str(app)],
+        check=True,
+        timeout=60.0,
+    )
+
+
 def build_app(gateway_url: str, cache: Path) -> Path:
     source = ROOT / "apps" / "macos"
     plist = plistlib.loads((source / "Info.plist").read_bytes())
+    if plist.get("CFBundleIdentifier") != _BUNDLE_ID:
+        raise ValueError(
+            f"Expected macOS bundle identifier {_BUNDLE_ID!r}, got {plist.get('CFBundleIdentifier')!r}"
+        )
+    identity = _resolve_sign_identity()
     plist["JaegerGatewayURL"] = gateway_url
     # The 0.0.9-dev branch stamps the Mac app bundle as 0.0.9-dev. The product
     # version (jaeger_ai.__version__) stays 0.0.8 until 0.0.9 is cut, because
@@ -87,10 +123,28 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     if icon.is_file():
         digest.update(b"AppIcon.icns")
         digest.update(hashlib.sha256(icon.read_bytes()).digest())
+    entitlements = (
+        plistlib.dumps(
+            {
+                "com.apple.security.automation.apple-events": True,
+                "com.apple.security.device.audio-input": True,
+            },
+            sort_keys=True,
+        )
+        if identity is not None
+        else None
+    )
+    digest.update(b"sign-identity:")
+    digest.update((identity.lower() if identity is not None else "-").encode())
+    if entitlements is not None:
+        digest.update(b"sign-options:runtime:v1:")
+        digest.update(hashlib.sha256(entitlements).digest())
     revision = digest.hexdigest()[:16]
     destination = cache / revision
     app = destination / "JaegerAI.app"
     if (app / "Contents" / "MacOS" / "JaegerAI").is_file():
+        if identity is not None:
+            _verify_signed_app(app, identity)
         _prune_stale_cached_apps(cache, revision)
         return app
 
@@ -105,13 +159,41 @@ def build_app(gateway_url: str, cache: Path) -> Path:
             resources.mkdir(parents=True, exist_ok=True)
             shutil.copy2(icon, resources / "AppIcon.icns")
         subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True, timeout=180.0)
-        subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(staged)], check=True, timeout=60.0)
+        if identity is not None and entitlements is not None:
+            entitlements_path = Path(temp) / "entitlements.plist"
+            entitlements_path.write_bytes(entitlements)
+            codesign_cmd = [
+                "/usr/bin/codesign",
+                "--force",
+                "--deep",
+                "--options",
+                "runtime",
+                "--entitlements",
+                str(entitlements_path),
+                "--sign",
+                identity,
+                str(staged),
+            ]
+        else:
+            codesign_cmd = [
+                "codesign",
+                "--force",
+                "--deep",
+                "--sign",
+                "-",
+                str(staged),
+            ]
+        subprocess.run(codesign_cmd, check=True, timeout=60.0)
+        if identity is not None:
+            _verify_signed_app(staged, identity)
         destination.mkdir(exist_ok=True)
         try:
             staged.rename(app)
         except OSError:
             if not (app / "Contents" / "MacOS" / "JaegerAI").is_file():
                 raise
+            if identity is not None:
+                _verify_signed_app(app, identity)
     _prune_stale_cached_apps(cache, revision)
     return app
 

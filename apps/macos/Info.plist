@@ -15,6 +15,8 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Jaeger requests access to Apple Mail to review and organize messages when you enable Mail Automation.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Jaeger uses the microphone when you start a voice conversation or dictate a message.</string>
   <key>NSAppTransportSecurity</key>

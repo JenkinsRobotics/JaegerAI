@@ -134,10 +134,15 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         if window == nil {
             let view = WKWebView(frame: .zero)
             ProjectPicker(gateway: gateway).install(in: view)
+            MailAuthBridge(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)
             view.navigationDelegate = self
             view.uiDelegate = self
             if #available(macOS 13.3, *) {
+                #if DEBUG
                 view.isInspectable = true
+                #else
+                view.isInspectable = false
+                #endif
             }
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
@@ -285,6 +290,24 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             }
             """, arguments: ["mode": mode], in: nil, in: .page, completionHandler: nil)
     }
+}
+
+if CommandLine.arguments.contains("--check-mail-automation") {
+    let script = NSAppleScript(source: """
+        tell application id "com.apple.mail"
+            return {count of accounts, count of messages of inbox, unread count of inbox}
+        end tell
+        """)!
+    var error: NSDictionary?
+    let result = script.executeAndReturnError(&error)
+    let values = result.numberOfItems > 0 ? (1...3).compactMap { result.atIndex($0)?.int32Value } : []
+    if values.count != 3 {
+        let code = (error?[NSAppleScript.errorNumber] as? NSNumber)?.intValue ?? -1
+        FileHandle.standardOutput.write(Data("{\"ok\":false,\"error_code\":\(code)}\n".utf8))
+        exit(1)
+    }
+    FileHandle.standardOutput.write(Data("{\"ok\":true,\"accounts\":\(values[0]),\"inbox\":\(values[1]),\"unread\":\(values[2])}\n".utf8))
+    exit(0)
 }
 
 guard let rawURL = Bundle.main.object(forInfoDictionaryKey: "JaegerGatewayURL") as? String,

@@ -1,9 +1,11 @@
+import Darwin
 import Foundation
 
 /// Manage only the installed user's local launchd jobs. Remote and test clients
 /// have no authority to start or stop this Mac's Gateway.
 struct LocalServices {
     static let primary = "com.jenkinsrobotics.jaeger-gateway"
+    let stateDirectory: URL
     private let domain = "gui/\(getuid())"
     private let jobs: [(label: String, path: String)]
     private let resumeKey: String
@@ -22,9 +24,8 @@ struct LocalServices {
         guard let primary = job(Self.primary),
               let env = primary["EnvironmentVariables"] as? [String: String],
               env["JAEGER_GATEWAY_PORT"] == String(port),
-              env["JAEGER_STATE_DIR"] == home.appendingPathComponent(".jaeger").path,
               let command = primary["ProgramArguments"] as? [String],
-              command.count == 2, command[0].hasSuffix("/jaeger"), command[1] == "start" else { return nil }
+              let resolvedState = Self.resolveStateDirectory(env: env, command: command, home: home) else { return nil }
 
         let workspace = home.appendingPathComponent("Jaeger Workspace").path
         var labels = [Self.primary]
@@ -45,6 +46,70 @@ struct LocalServices {
         }
         jobs = labels.map { ($0, plist($0).path) }
         resumeKey = "JaegerLocalServices.\(port)"
+        stateDirectory = resolvedState
+    }
+
+    /// Resolve a path to its kernel-canonical form (matching Python `Path.resolve()`),
+    /// resolving symlinks on the longest existing prefix without Foundation's `/private` quirk.
+    private static func canonicalPath(_ url: URL) -> String {
+        let standardized = url.standardizedFileURL
+        var current = standardized
+        var tail: [String] = []
+        while true {
+            if let resolved = Darwin.realpath(current.path, nil) {
+                defer { free(resolved) }
+                let base = String(cString: resolved)
+                if tail.isEmpty {
+                    return base
+                }
+                let suffix = tail.reversed().joined(separator: "/")
+                return base == "/" ? "/" + suffix : base + "/" + suffix
+            }
+            let parent = current.deletingLastPathComponent()
+            if parent.path == current.path {
+                return standardized.path
+            }
+            tail.append(current.lastPathComponent)
+            current = parent
+        }
+    }
+
+    /// Resolve the canonical Gateway state directory matching Python's
+    /// `resolve_effective_state_dir(..., portable_core=(command[1] == "core"))`,
+    /// constrained strictly to `<home>/.jaeger` or `<home>/.jaeger/core`.
+    static func resolveStateDirectory(
+        env: [String: String],
+        command: [String],
+        home: URL
+    ) -> URL? {
+        guard command.count == 2,
+              command[0].hasSuffix("/jaeger"),
+              command[1] == "start" || command[1] == "core" else { return nil }
+        let isPortableCore = (command[1] == "core")
+        let canonicalHomePath = canonicalPath(home)
+        let standardRootPath = canonicalHomePath == "/" ? "/.jaeger" : canonicalHomePath + "/.jaeger"
+        let coreRootPath = standardRootPath + "/core"
+        let allowedRoots: Set<String> = [standardRootPath, coreRootPath]
+
+        let rawState = (env["JAEGER_STATE_DIR"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if rawState.isEmpty {
+            return URL(fileURLWithPath: isPortableCore ? coreRootPath : standardRootPath, isDirectory: true)
+        }
+        if rawState.split(separator: "/").contains("..") {
+            return nil
+        }
+        let expanded: String
+        if rawState == "~" {
+            expanded = canonicalHomePath
+        } else if rawState.hasPrefix("~/") {
+            let rel = String(rawState.dropFirst(2))
+            expanded = canonicalHomePath == "/" ? "/" + rel : canonicalHomePath + "/" + rel
+        } else {
+            expanded = rawState
+        }
+        let candidatePath = canonicalPath(URL(fileURLWithPath: expanded, isDirectory: true))
+        guard allowedRoots.contains(candidatePath) else { return nil }
+        return URL(fileURLWithPath: candidatePath, isDirectory: true)
     }
 
     static func launchctl(_ args: [String]) -> Bool {
