@@ -69,7 +69,7 @@ def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
     if not workspace.is_dir():
         workspace = sdir.resolve()
     try:
-        mem = SqliteStateMemory(sdir / "jaeger_memory.sqlite3")
+        mem = SqliteStateMemory(sdir)
         registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
         register_builtin_tools(
             registry,
