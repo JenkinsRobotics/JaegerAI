@@ -137,15 +137,47 @@ def test_cli_subscription_timeout_kills_process() -> None:
 def test_discover_cli_subscription_models_filters_by_auth() -> None:
     with patch("jaeger_models.cli_subscription._find_binary", side_effect=lambda n: f"/bin/{n}"), \
          patch("jaeger_models.cli_subscription._codex_authenticated", return_value=True), \
-         patch("jaeger_models.cli_subscription._grok_authenticated", return_value=True), \
+         patch("jaeger_models.cli_subscription.discover_agy_subscription_models", return_value=[]), \
+         patch("jaeger_models.cli_subscription.discover_grok_subscription_models", return_value=[{"id": "grok:grok-4.7", "provider": "grok"}]), \
          patch("jaeger_models.cli_subscription._claude_authenticated", return_value=False), \
          patch("jaeger_models.cli_subscription._gemini_cli_authenticated", return_value=False):
         entries = discover_cli_subscription_models()
     ids = [e["id"] for e in entries]
     assert "codex:gpt-6-sol" in ids
-    assert "grok:default" in ids
+    assert "grok:grok-4.7" in ids
     assert "claude:default" not in ids
     assert "gemini-cli:default" not in ids
+
+
+def test_parse_grok_models_and_usage_json() -> None:
+    from jaeger_models.grok_cli import parse_grok_models_output, parse_grok_usage_json
+
+    models_raw = (
+        "You are logged in with cursor.com.\n\n"
+        "Default model: grok-4.7\n\n"
+        "Available models:\n"
+        "  - default\n"
+        "  * grok-4.7 (default)\n"
+        "  - grok-4.6\n"
+        "  - gpt-6.3-astra\n"
+        "  - claude-opus-5-6\n"
+    )
+    parsed = parse_grok_models_output(models_raw)
+    assert [slug for slug, _ in parsed] == ["default", "grok-4.7", "grok-4.6", "gpt-6.3-astra", "claude-opus-5-6"]
+
+    usage_raw = json.dumps({
+        "status": "ok",
+        "plan": "Super",
+        "period": "weekly",
+        "usedPercent": 81.23,
+        "resetsAt": "2026-12-26T19:56:00Z",
+    })
+    usage = parse_grok_usage_json(usage_raw)
+    assert usage is not None
+    assert usage["remaining_percent"] == 18.8
+    assert usage["used_percent"] == 81.2
+    assert usage["resets_at"] == "2026-12-26T19:56:00Z"
+    assert usage["plan"] == "Super"
 
 
 def test_claude_authenticated_rejects_expired_token(tmp_path, monkeypatch) -> None:

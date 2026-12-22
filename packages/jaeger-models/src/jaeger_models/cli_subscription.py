@@ -28,6 +28,10 @@ from .antigravity_cli import (
     find_agy_binary,
     parse_agy_json_output,
 )
+from .grok_cli import (
+    discover_grok_subscription_models,
+    grok_cli_authenticated as _grok_authenticated,
+)
 from .providers import _emit_delta, check_cancelled
 
 logger = logging.getLogger(__name__)
@@ -91,21 +95,6 @@ def _codex_authenticated() -> bool:
     return _has_file("~/.codex/auth.json")
 
 
-def _grok_authenticated() -> bool:
-    for rel in ("~/.grok/auth.json", "~/.grok/credentials.json", "~/.config/grok/auth.json"):
-        p = Path(rel).expanduser()
-        try:
-            if not p.is_file() or p.stat().st_size <= 2:
-                continue
-            data = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            logger.debug("Could not read Grok CLI auth file %s", p, exc_info=True)
-            continue
-        if isinstance(data, Mapping) and any(bool(v) for v in data.values()):
-            return True
-    return False
-
-
 def _claude_authenticated() -> bool:
     p = Path("~/.claude/.credentials.json").expanduser()
     try:
@@ -148,21 +137,7 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
                 }
             )
     out.extend(discover_agy_subscription_models())
-    if _find_binary("grok") and _grok_authenticated():
-        for slug, label in (
-            ("default", "Grok 4.7 · Default (Subscription CLI)"),
-            ("grok-4.7", "Grok 4.7 (Subscription CLI)"),
-        ):
-            out.append(
-                {
-                    "id": f"grok:{slug}",
-                    "provider": "grok",
-                    "label": label,
-                    "available": True,
-                    "billing_mode": "included",
-                    "auth_method": "subscription_cli",
-                }
-            )
+    out.extend(discover_grok_subscription_models())
     if _find_binary("claude") and _claude_authenticated():
         out.append(
             {
@@ -196,7 +171,7 @@ _BUCKET_PREFERRED_SLUGS: dict[str, tuple[str, ...]] = {
     "codex": ("codex:gpt-6-sol", "codex:gpt-5.6-sol"),
     "agy-gemini": ("agy-gemini:gemini-4-neon-high", "agy-gemini:gemini-4-carbon-high", "agy-gemini:gemini-4-hydrogen-medium"),
     "agy-claude": ("agy-claude:claude-opus-5-5-high", "agy-claude:claude-sonnet-5-5-high"),
-    "grok": ("grok:default",),
+    "grok": ("grok:grok-4.7", "grok:default"),
     "claude": ("claude:default",),
 }
 
