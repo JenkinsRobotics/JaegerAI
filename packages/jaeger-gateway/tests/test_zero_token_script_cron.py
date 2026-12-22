@@ -81,5 +81,31 @@ def test_zero_token_script_cron_silent_and_changed_wake(tmp_path: Path) -> None:
         msgs = rt.store.list_messages(main_sid)
         assert len(msgs) == before_msgs + 1
         assert "NAS_WRITE_OK" in msgs[-1]["content"]
+
+        # 3) wake_on="nonzero" on a failing command (exit 2) -> settles as status="failed", ok=False, verdict="failed"
+        prop_fail = rt.store.propose_scheduled_job(
+            main_sid,
+            prompt="Broken watchdog probe",
+            due_at=time.time() - 1,
+            script={"argv": [sys.executable, "-c", "import sys; print('missing file'); sys.exit(2)"], "wake_on": "nonzero"},
+        )
+        res_fail = rt.store.resolve_approval(prop_fail["approval_id"], decision="approve", allow_schedule_approval=True)
+        job_fail = res_fail["job_id"]
+        rt._dispatch_due_scheduled_job()
+        deadline = time.monotonic() + 5.0
+        settled_fail = None
+        while time.monotonic() < deadline:
+            row = rt.store.get_scheduled_job(job_fail)
+            if row and row["status"] in ("done", "failed"):
+                settled_fail = row
+                break
+            time.sleep(0.05)
+        assert settled_fail is not None
+        assert settled_fail["status"] == "failed"
+        fail_payload = json.loads(settled_fail["result_json"])
+        assert fail_payload["ok"] is False
+        assert fail_payload["verdict"] == "failed"
+        assert fail_payload["script_exit"] == 2
+        assert "exited with code 2" in fail_payload["error"]
     finally:
         rt.close()

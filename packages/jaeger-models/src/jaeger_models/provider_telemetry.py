@@ -246,18 +246,20 @@ def estimate_model_pricing(
     if live_openrouter_map and low in live_openrouter_map:
         return live_openrouter_map[low]
 
-    inferred_provider = provider
+    inferred_provider = (provider or "").strip()
+    if ":" in inferred_provider:
+        inferred_provider = inferred_provider.split(":", 1)[0].strip()
     facts = _client_endpoint_facts(client)
     endpoint_provider = _provider_from_endpoint_facts(facts, low) if facts else None
     # A local daemon can relay Ollama Cloud; the socket alone is not residency.
     declared_cloud = getattr(client, "declared_cloud", None)
     if endpoint_provider and endpoint_provider not in ("ollama_local", "cloud"):
         inferred_provider = endpoint_provider
-    elif isinstance(declared_cloud, bool) or provider.lower() in (
+    elif isinstance(declared_cloud, bool) or inferred_provider.lower() in (
         "", "ollama_local", "ollama_cloud", "cloud", "unknown"
     ):
         if (
-            provider.lower() == "ollama_cloud"
+            inferred_provider.lower() == "ollama_cloud"
             or low.startswith("ollama_cloud:")
             or ":cloud" in low or "-cloud" in low
             or declared_cloud is True
@@ -286,7 +288,8 @@ def estimate_model_pricing(
         ("gemini:", "gemini"),
     ):
         if low.startswith(pref):
-            inferred_provider = inferred_provider or pname
+            if not inferred_provider or inferred_provider.lower() not in (pname, "ollama_cloud"):
+                inferred_provider = pname
             break
 
     if inferred_provider.lower() in ("xai-oauth", "codex", "agy", "agy-gemini", "agy-claude", "agy-acp", "grok", "claude", "gemini-cli", "chatgpt"):

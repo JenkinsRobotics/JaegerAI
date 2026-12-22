@@ -94,6 +94,10 @@ def test_cloud_classification_pricing_and_builder() -> None:
         assert pricing.pricing_source == "subscription"
         assert pricing.input_per_mtok_usd == 0.0
         assert pricing.output_per_mtok_usd == 0.0
+        # Even if caller passes full model_id as provider (e.g. stale cache), residency stays cloud_standard.
+        pricing_dirty = estimate_model_pricing(mid, provider=mid)
+        assert pricing_dirty.provider == prov
+        assert pricing_dirty.data_residency == "cloud_standard"
         built = build_default_model(model=mid)
         assert isinstance(built, CliSubscriptionModel)
         assert built.model_id == mid

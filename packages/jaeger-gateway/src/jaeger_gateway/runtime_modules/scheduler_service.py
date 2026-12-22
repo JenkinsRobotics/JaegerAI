@@ -298,15 +298,17 @@ def run_script_scheduled_job(
                 future.add_done_callback(_settle_escalated)
                 return
             body = clipped or f"(no output; exit code {proc.returncode})"
+            nonzero = int(proc.returncode) != 0
             settle(
                 rt, job_id,
-                status="done",
+                status="failed" if nonzero else "done",
                 result={
-                    "ok": True,
-                    "verdict": "complete",
+                    "ok": not nonzero,
+                    "verdict": "failed" if nonzero else "complete",
                     "tokens_used": 0,
                     "script_exit": int(proc.returncode),
                     "script_hash": digest,
+                    **({"error": f"Zero-token script exited with code {proc.returncode}"} if nonzero else {}),
                     "content": f"**Zero-token check `{job['prompt'][:120]}`** (exit `{proc.returncode}`):\n```\n{body[:1400]}\n```",
                 },
                 on_delivery=publish_delivery,

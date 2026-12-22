@@ -616,6 +616,16 @@ def model_telemetry_info(
     }
 
 
+def _is_stale_risk_card(model_id: str, card: Mapping[str, Any]) -> bool:
+    prov = str(card.get("provider") or "")
+    if ":" in prov:
+        return True
+    residency = str((card.get("pricing") or {}).get("data_residency") or "")
+    if is_cloud_model_id(model_id) and residency == "local_on_device":
+        return True
+    return False
+
+
 def model_risk_cards(rt: Any, *, model_id: str | None = None) -> dict[str, Any]:
     stored = {c["model_id"]: c for c in rt.model_ledger.list_risk_cards() if c.get("model_id")}
     entries = installed_model_entries(rt)
@@ -626,18 +636,27 @@ def model_risk_cards(rt: Any, *, model_id: str | None = None) -> dict[str, Any]:
         if not mid or (model_id and mid != model_id):
             continue
         seen.add(mid)
-        if mid in stored:
-            cards.append(stored[mid])
+        cached = stored.get(mid)
+        if cached and not _is_stale_risk_card(mid, cached):
+            cards.append(cached)
         else:
-            cards.append(
-                build_static_risk_card(
-                    mid,
-                    provider=str(entry.get("provider") or ""),
-                    size_bytes=entry.get("size") if isinstance(entry.get("size"), int) else None,
-                ).to_dict()
-            )
+            rebuilt = build_static_risk_card(
+                mid,
+                provider=str(entry.get("provider") or ""),
+                size_bytes=entry.get("size") if isinstance(entry.get("size"), int) else None,
+            ).to_dict()
+            if cached:
+                rt.model_ledger.save_risk_card(mid, str(rebuilt.get("provider") or ""), rebuilt)
+            cards.append(rebuilt)
     if model_id and model_id not in seen:
-        cards.append(stored.get(model_id) or build_static_risk_card(model_id).to_dict())
+        cached = stored.get(model_id)
+        if cached and not _is_stale_risk_card(model_id, cached):
+            cards.append(cached)
+        else:
+            rebuilt = build_static_risk_card(model_id).to_dict()
+            if cached:
+                rt.model_ledger.save_risk_card(model_id, str(rebuilt.get("provider") or ""), rebuilt)
+            cards.append(rebuilt)
     return {
         "ok": True,
         "count": len(cards),
