@@ -1,0 +1,804 @@
+surface,name,domain,feature,ios,repo_status,source_status,ownership_kind,module,stub_id,packet,verified
+Web routes,POST /api/gateway/restart,Interfaces,gateway,false,registered,501 possible,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,GET /api/gateway/migrate/plan,Interfaces,gateway,false,registered,candidate,established,jaeger_gateway.feature_gateway,,,false
+Web routes,POST /api/gateway/migrate,Interfaces,gateway,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,POST /api/gateway/drain,Interfaces,gateway,false,registered,candidate,established,jaeger_gateway.feature_gateway,,,false
+Web routes,GET /api/hermes/update/active-work,Interfaces,hermes,false,registered,candidate,established,jaeger_gateway.feature_hermes,,,false
+Web routes,POST /api/hermes/update,Interfaces,hermes,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_hermes,,,false
+Web routes,POST /api/hermes/update/cancel,Interfaces,hermes,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_hermes,,,false
+Web routes,GET /api/hermes/update/check,Interfaces,hermes,false,registered,candidate,established,jaeger_gateway.feature_hermes,,,false
+Web routes,POST /api/hermes/update/channel,Interfaces,hermes,false,registered,candidate,established,jaeger_gateway.feature_hermes,,,false
+Web routes,GET /api/actions/{name}/status,Interfaces,actions,false,registered,candidate,established,jaeger_gateway.feature_actions,,,false
+Web routes,GET /api/hermes/update/receipt,Interfaces,hermes,false,registered,candidate,established,jaeger_gateway.feature_hermes,,,false
+Web routes,GET /api/config/raw,Security,config,false,registered,candidate,established,jaeger_gateway.feature_config,,,false
+Web routes,PUT /api/config/raw,Security,config,false,honest_error,secret_blocked,proposed,jaeger_gateway.feature_config,,,false
+Web routes,GET /api/analytics/usage,Observability,analytics,false,registered,candidate,established,jaeger_gateway.feature_analytics,,,false
+Web routes,GET /api/analytics/models,Observability,analytics,false,registered,candidate,established,jaeger_gateway.feature_analytics,,,false
+Web routes,POST /api/audio/transcribe,Perception,audio,false,registered,501 possible,proposed,jaeger_gateway.feature_audio,,,false
+Web routes,GET /api/audio/voice-config,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,GET /api/audio/voice-live/status,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,POST /api/audio/voice-live/session,Perception,audio,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_audio,,,false
+Web routes,POST /api/audio/voice-live/release,Perception,audio,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_audio,,,false
+Web routes,GET /api/audio/voice-live/gemini/models,Perception,audio,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_audio,,,false
+Web routes,GET /api/audio/elevenlabs/voices,Perception,audio,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_audio,,,false
+Web routes,POST /api/audio/speak,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,POST /api/audio/tts-lease,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,POST /api/audio/stt-lease,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,WS /api/audio/transcribe-stream,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,WS /api/audio/speak-stream,Perception,audio,false,registered,candidate,established,jaeger_gateway.feature_audio,,,false
+Web routes,GET /api/gateway/migrate/backends/plan,Interfaces,gateway,false,registered,candidate,established,jaeger_gateway.feature_gateway,,,false
+Web routes,POST /api/gateway/migrate/backends/apply,Interfaces,gateway,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,POST /api/gateway/migrate/backends/restore,Interfaces,gateway,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,GET /api/gateway/migrate/backends/status,Interfaces,gateway,false,registered,candidate,established,jaeger_gateway.feature_gateway,,,false
+Web routes,GET /api/chat/workspaces,Interfaces,chat,true,registered,candidate,established,jaeger_gateway.feature_chat,,,false
+Web routes,WS /api/console,Interfaces,console,false,registered,candidate,established,jaeger_gateway.feature_console,,,false
+Web routes,WS /api/pty,Interfaces,pty,false,registered,candidate,established,jaeger_gateway.feature_pty,,,false
+Web routes,WS /api/ws,Interfaces,ws,true,registered,candidate,established,jaeger_gateway.feature_ws,,,false
+Web routes,WS /api/pub,Interfaces,pub,false,registered,candidate,established,jaeger_gateway.feature_pub,,,false
+Web routes,WS /api/events,Interfaces,events,false,registered,candidate,established,jaeger_gateway.feature_events,,,false
+Web routes,GET /api/cloud/machines,Interfaces,cloud,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_cloud,,,false
+Web routes,POST /api/cloud/machines/refresh,Interfaces,cloud,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_cloud,,,false
+Web routes,GET /api/cloud/agents,Interfaces,cloud,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_cloud,,,false
+Web routes,POST /api/cloud/agents/{agent_id}/start,Interfaces,cloud,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_cloud,,,false
+Web routes,POST /api/cloud/agents/{agent_id}/connect,Interfaces,cloud,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_cloud,,,false
+Web routes,POST /api/cloud/agents/{agent_id}/token,Interfaces,cloud,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_cloud,,,false
+Web routes,GET /api/config,Security,config,false,registered,candidate,established,jaeger_gateway.feature_config,,,false
+Web routes,GET /api/config/issues,Security,config,false,registered,candidate,established,jaeger_gateway.feature_config,,,false
+Web routes,GET /api/config/defaults,Security,config,false,registered,candidate,established,jaeger_gateway.feature_config,,,false
+Web routes,GET /api/config/schema,Security,config,false,registered,candidate,established,jaeger_gateway.feature_config,,,false
+Web routes,GET /api/egress/status,Interfaces,egress,false,registered,candidate,established,jaeger_gateway.feature_egress,,,false
+Web routes,PUT /api/config,Security,config,false,method_mismatch,missing,proposed,jaeger_gateway.feature_config,JR-STUB-H062,JR-009,false
+Web routes,GET /api/env,Interfaces,env,false,registered,candidate,established,jaeger_gateway.feature_env,,,false
+Web routes,PUT /api/env,Interfaces,env,false,honest_error,secret_blocked,proposed,jaeger_gateway.feature_env,,,false
+Web routes,GET /api/providers/custom-endpoints,Connectivity,providers,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,POST /api/providers/custom-endpoints,Connectivity,providers,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,POST /api/providers/custom-endpoints/{endpoint_id}/activate,Connectivity,providers,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/providers/custom-endpoints/{endpoint_id},Connectivity,providers,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,POST /api/providers/custom-endpoints/validate,Connectivity,providers,false,honest_error,secret_blocked,proposed,jaeger_gateway.connections,,,false
+Web routes,POST /api/providers/validate,Connectivity,providers,false,honest_error,secret_blocked,proposed,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/env,Interfaces,env,false,honest_error,secret_blocked,proposed,jaeger_gateway.feature_env,,,false
+Web routes,POST /api/env/reveal,Interfaces,env,false,honest_error,secret_blocked,proposed,jaeger_gateway.feature_env,,,false
+Web routes,GET /api/cron/jobs,Automation,cron,true,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,GET /api/cron/jobs/{job_id},Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,GET /api/cron/jobs/{job_id}/runs,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/jobs,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,GET /api/cron/jobs/paused/{draft_id},Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/jobs/paused/{draft_id},Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,GET /api/cron/delivery-targets,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,PUT /api/cron/jobs/{job_id},Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/jobs/{job_id}/pause,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/jobs/{job_id}/resume,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/jobs/{job_id}/trigger,Automation,cron,false,registered,501 possible,proposed,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/jobs/{job_id}/cancel,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,DELETE /api/cron/jobs/{job_id},Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/fire,Automation,cron,false,registered,501 possible,proposed,jaeger_gateway.cron,,,false
+Web routes,GET /api/cron/blueprints,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,POST /api/cron/blueprints/instantiate,Automation,cron,false,registered,candidate,established,jaeger_gateway.cron,,,false
+Web routes,GET /api/dashboard/themes,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,PUT /api/dashboard/theme,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/dashboard/font,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,PUT /api/dashboard/font,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/dashboard/plugins,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/dashboard/plugins/rescan,Interfaces,dashboard,false,method_mismatch,missing,proposed,jaeger_gateway.plugins,JR-STUB-H014,JR-011,false
+Web routes,GET /api/dashboard/plugins/hub,Interfaces,dashboard,true,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/dashboard/plugins/catalog,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/dashboard/agent-plugins/install,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/dashboard/agent-plugins/update-all,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/dashboard/plugins/auto-update,Interfaces,dashboard,false,method_mismatch,missing,proposed,jaeger_gateway.plugins,JR-STUB-H013,JR-011,false
+Web routes,PUT /api/dashboard/plugins/auto-update,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/dashboard/agent-plugins/{name:path}/enable,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/dashboard/agent-plugins/{name:path}/disable,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/dashboard/agent-plugins/{name:path}/update,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,DELETE /api/dashboard/agent-plugins/{name:path},Interfaces,dashboard,false,method_mismatch,missing,proposed,jaeger_gateway.plugins,JR-STUB-H001,JR-011,false
+Web routes,POST /api/dashboard/agent-plugins/activate,Interfaces,dashboard,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,PUT /api/dashboard/plugin-providers,Interfaces,dashboard,false,method_mismatch,missing,proposed,jaeger_gateway.plugins,JR-STUB-H063,JR-012,false
+Web routes,POST /api/dashboard/plugins/{name:path}/visibility,Interfaces,dashboard,false,method_mismatch,missing,proposed,jaeger_gateway.plugins,JR-STUB-H041,JR-012,false
+Web routes,GET /dashboard-plugins/@{profile}/{plugin_name}/{file_path:path},Interfaces,dashboard-plugins,false,unregistered,missing,proposed,jaeger_gateway.feature_dashboard_plugins,JR-STUB-H036,JR-006,false
+Web routes,GET /dashboard-plugins/{plugin_name}/{file_path:path},Interfaces,dashboard-plugins,false,unregistered,missing,proposed,jaeger_gateway.feature_dashboard_plugins,JR-STUB-H037,JR-006,false
+Web routes,GET /api/delegation/routing,Interfaces,delegation,false,registered,candidate,established,jaeger_gateway.feature_delegation,,,false
+Web routes,PUT /api/delegation/backend,Interfaces,delegation,false,registered,candidate,established,jaeger_gateway.feature_delegation,,,false
+Web routes,PUT /api/delegation/backends/model_map,Interfaces,delegation,false,registered,candidate,established,jaeger_gateway.feature_delegation,,,false
+Web routes,PUT /api/delegation/backends/profile_routes,Interfaces,delegation,false,registered,candidate,established,jaeger_gateway.feature_delegation,,,false
+Web routes,GET /api/desktop-plugins/root,Interfaces,desktop-plugins,false,registered,candidate,established,jaeger_gateway.feature_desktop_plugins,,,false
+Web routes,POST /api/desktop-plugins/reconcile,Interfaces,desktop-plugins,false,registered,candidate,established,jaeger_gateway.feature_desktop_plugins,,,false
+Web routes,POST /api/desktop-plugins/adopt,Interfaces,desktop-plugins,false,registered,candidate,established,jaeger_gateway.feature_desktop_plugins,,,false
+Web routes,GET /api/desktop-plugins/list,Interfaces,desktop-plugins,false,registered,candidate,established,jaeger_gateway.feature_desktop_plugins,,,false
+Web routes,GET /api/desktop-plugins/read,Interfaces,desktop-plugins,false,registered,candidate,established,jaeger_gateway.feature_desktop_plugins,,,false
+Web routes,WS /api/display/ws,Interfaces,display,false,registered,candidate,established,jaeger_gateway.feature_display,,,false
+Web routes,GET /api/media,Interfaces,media,false,registered,candidate,established,jaeger_gateway.feature_media,,,false
+Web routes,GET /api/media/proxy,Interfaces,media,false,registered,candidate,established,jaeger_gateway.feature_media,,,false
+Web routes,POST /api/chat/image-upload,Interfaces,chat,false,registered,candidate,established,jaeger_gateway.feature_chat,,,false
+Web routes,POST /api/chat/media-upload,Interfaces,chat,false,registered,candidate,established,jaeger_gateway.feature_chat,,,false
+Web routes,GET /api/files,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,GET /api/files/read,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,POST /api/files/ticket,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,GET /api/files/download,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,GET /api/files/stream,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,HEAD /api/files/stream,Interfaces,HEAD /api/files/stream,false,method_mismatch,candidate,established,jaeger_gateway.feature_HEAD /api/files/stream,,,false
+Web routes,POST /api/files/upload,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,POST /api/files/upload-stream,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,POST /api/files/mkdir,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,DELETE /api/files,Storage,files,false,registered,candidate,established,jaeger_gateway.feature_files,,,false
+Web routes,GET /api/fs/list,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/fs/read-text,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,POST /api/fs/write-text,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,POST /api/fs/rename,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/fs/read-data-url,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/fs/stat,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/fs/download,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,HEAD /api/fs/download,Interfaces,HEAD /api/fs/download,false,method_mismatch,candidate,established,jaeger_gateway.feature_HEAD /api/fs/download,,,false
+Web routes,GET /api/fs/git-root,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/fs/default-cwd,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/gateway-connections,Connectivity,gateway-connections,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,POST /api/gateway-connections,Connectivity,gateway-connections,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/gateway-connections/{connection_id},Connectivity,gateway-connections,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,POST /api/gateway-connections/launch-mode,Connectivity,gateway-connections,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H043,JR-015,false
+Web routes,POST /api/gateway-connections/last-used,Connectivity,gateway-connections,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H042,JR-015,false
+Web routes,POST /api/gateway-connections/{connection_id}/primary,Connectivity,gateway-connections,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,POST /api/gateway-connections/{connection_id}/test,Connectivity,gateway-connections,false,registered,candidate,established,jaeger_gateway.connections,,,false
+Web routes,GET /api/gateway-connections/{connection_id}/oauth,Connectivity,gateway-connections,false,honest_error,hermes_only,proposed,jaeger_gateway.connections,,,false
+Web routes,POST /api/gateway-connections/{connection_id}/oauth/start,Connectivity,gateway-connections,false,honest_error,hermes_only,proposed,jaeger_gateway.connections,,,false
+Web routes,POST /api/gateway-connections/{connection_id}/oauth/complete,Connectivity,gateway-connections,false,honest_error,hermes_only,proposed,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/gateway-connections/{connection_id}/oauth,Connectivity,gateway-connections,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H002,JR-014,false
+Web routes,GET /api/gateway-connections/{connection_id}/ssh,Connectivity,gateway-connections,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H016,JR-014,false
+Web routes,POST /api/gateway-connections/{connection_id}/ssh,Connectivity,gateway-connections,false,honest_error,hermes_only,proposed,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/gateway-connections/{connection_id}/ssh,Connectivity,gateway-connections,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H003,JR-014,false
+Web routes,GET /api/git/status,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/gh-auth,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/github-pr,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/worktrees,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/branches,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/base-branches,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/review/list,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/review/diff,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/file-diff,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/review/commit-context,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/review/rev-parse,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/git/review/ship-info,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/pr-list,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/stage,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/unstage,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/revert,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/commit,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/push,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/review/create-pr,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/worktree/add,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/worktree/remove,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,POST /api/git/branch/switch,Storage,git,false,registered,candidate,established,jaeger_gateway.feature_git,,,false
+Web routes,GET /api/linear/issue,Interfaces,linear,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_linear,,,false
+Web routes,GET /api/local-models/status,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/local-models/hardware,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/local-models/catalog,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/runtime/install,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/download,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/download/pause,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/download/resume,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,DELETE /api/local-models/models/{model_id},Intelligence,local-models,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/quickstart,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/server,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/eject,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/activate,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/local-models/jobs,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/local-models/jobs/{job_id},Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/local-models/search,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/local-models/search/files,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/download-browsed,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/sideload,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,false
+Web routes,GET /api/mcp/servers,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,POST /api/mcp/servers,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,PUT /api/mcp/servers,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,DELETE /api/mcp/servers/{name},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,POST /api/mcp/servers/{name}/test,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,POST /api/mcp/servers/{name:path}/auth,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,GET /api/mcp/oauth/flows/{flow_id},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,DELETE /api/mcp/oauth/flows/{flow_id},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,GET /api/mcp/oauth/callback/{server_name:path},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,PUT /api/mcp/servers/{name}/enabled,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,PUT /api/mcp/servers/{name}/tools,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,GET /api/mcp/catalog,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,POST /api/mcp/catalog/install,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,GET /api/memory/providers/{name}/config,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,false
+Web routes,POST /api/memory/providers/{name}/setup,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,false
+Web routes,PUT /api/memory/providers/{name}/config,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,false
+Web routes,POST /api/messaging/whatsapp/onboarding/start,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,GET /api/messaging/whatsapp/onboarding/{pairing_id},Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,POST /api/messaging/whatsapp/onboarding/{pairing_id}/apply,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,DELETE /api/messaging/whatsapp/onboarding/{pairing_id},Communication,messaging,false,method_mismatch,missing,proposed,jaeger_gateway.channels,JR-STUB-H005,JR-046,false
+Web routes,POST /api/messaging/telegram/onboarding/start,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,GET /api/messaging/telegram/onboarding/{pairing_id},Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,POST /api/messaging/telegram/onboarding/{pairing_id}/apply,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,DELETE /api/messaging/telegram/onboarding/{pairing_id},Communication,messaging,false,method_mismatch,missing,proposed,jaeger_gateway.channels,JR-STUB-H004,JR-046,false
+Web routes,GET /api/messaging/platforms,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,GET /api/messaging/platforms/signature,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,POST /api/messaging/catalog/{name}/install,Communication,messaging,false,registered,501 possible,proposed,jaeger_gateway.channels,,,false
+Web routes,PUT /api/messaging/platforms/{platform_id},Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,POST /api/messaging/platforms/{platform_id}/test,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,GET /api/messaging/relay,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,POST /api/messaging/relay/{platform}/link,Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,GET /api/messaging/relay/link/{code},Communication,messaging,false,method_mismatch,missing,proposed,jaeger_gateway.channels,JR-STUB-H017,JR-046,false
+Web routes,DELETE /api/messaging/relay/{platform}/accounts/{platform_user_id},Communication,messaging,false,registered,candidate,established,jaeger_gateway.channels,,,false
+Web routes,GET /api/model/info,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,GET /api/model/options,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,GET /api/model/recommended-default,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,GET /api/model/auxiliary,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,GET /api/model/moa,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,PUT /api/model/moa,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,POST /api/model/set,Interfaces,model,false,registered,candidate,established,jaeger_gateway.feature_model,,,false
+Web routes,GET /api/providers/oauth,Connectivity,providers,false,honest_error,nous_unavailable,proposed,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/providers/oauth/{provider_id},Connectivity,providers,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H012,JR-049,false
+Web routes,POST /api/providers/oauth/{provider_id}/start,Connectivity,providers,false,honest_error,nous_unavailable,proposed,jaeger_gateway.connections,,,false
+Web routes,POST /api/providers/oauth/{provider_id}/submit,Connectivity,providers,false,honest_error,nous_unavailable,proposed,jaeger_gateway.connections,,,false
+Web routes,GET /api/providers/oauth/{provider_id}/poll/{session_id},Connectivity,providers,false,honest_error,nous_unavailable,proposed,jaeger_gateway.connections,,,false
+Web routes,GET /api/providers/oauth/nous/handoff,Connectivity,providers,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H034,JR-049,false
+Web routes,DELETE /api/providers/oauth/sessions/{session_id},Connectivity,providers,false,method_mismatch,missing,proposed,jaeger_gateway.connections,JR-STUB-H011,JR-049,false
+Web routes,GET /api/providers/oauth/{provider_id}/accounts,Connectivity,providers,false,honest_error,nous_unavailable,proposed,jaeger_gateway.connections,,,false
+Web routes,DELETE /api/providers/oauth/{provider_id}/accounts/{entry_id},Connectivity,providers,false,honest_error,nous_unavailable,proposed,jaeger_gateway.connections,,,false
+Web routes,GET /api/pairing,Interfaces,pairing,false,registered,candidate,established,jaeger_gateway.feature_pairing,,,false
+Web routes,POST /api/pairing/approve,Interfaces,pairing,false,registered,candidate,established,jaeger_gateway.feature_pairing,,,false
+Web routes,POST /api/pairing/revoke,Interfaces,pairing,false,registered,candidate,established,jaeger_gateway.feature_pairing,,,false
+Web routes,POST /api/pairing/clear-pending,Interfaces,pairing,false,registered,candidate,established,jaeger_gateway.feature_pairing,,,false
+Web routes,GET /api/webhooks,Connectivity,webhooks,false,registered,candidate,established,jaeger_gateway.feature_webhooks,,,false
+Web routes,POST /api/webhooks/enable,Connectivity,webhooks,false,method_mismatch,missing,proposed,jaeger_gateway.feature_webhooks,JR-STUB-H061,JR-055,false
+Web routes,POST /api/webhooks,Connectivity,webhooks,false,registered,candidate,established,jaeger_gateway.feature_webhooks,,,false
+Web routes,DELETE /api/webhooks/{name},Connectivity,webhooks,false,registered,candidate,established,jaeger_gateway.feature_webhooks,,,false
+Web routes,PUT /api/webhooks/{name}/enabled,Connectivity,webhooks,false,registered,candidate,established,jaeger_gateway.feature_webhooks,,,false
+Web routes,POST /api/gateway/start,Interfaces,gateway,false,registered,501 possible,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,POST /api/gateway/stop,Interfaces,gateway,false,registered,501 possible,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,GET /api/credentials/pool,Security,credentials,false,registered,candidate,established,jaeger_gateway.feature_credentials,,,false
+Web routes,POST /api/credentials/pool,Security,credentials,false,method_mismatch,missing,proposed,jaeger_gateway.feature_credentials,JR-STUB-H040,JR-010,false
+Web routes,DELETE /api/credentials/pool/{provider}/{index},Security,credentials,false,honest_error,secret_blocked,proposed,jaeger_gateway.feature_credentials,,,false
+Web routes,GET /api/memory,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,false
+Web routes,PUT /api/memory/provider,Memory,memory,false,method_mismatch,missing,proposed,jaeger_gateway.feature_memory,JR-STUB-H064,JR-045,false
+Web routes,POST /api/memory/reset,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,false
+Web routes,POST /api/ops/doctor,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/security-audit,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/backup,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,GET /api/ops/backup/download,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/import,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/import-upload,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,GET /api/ops/hooks,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/hooks,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,DELETE /api/ops/hooks,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,GET /api/ops/checkpoints,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/checkpoints/prune,Observability,ops,false,registered,501 possible,proposed,jaeger_gateway.feature_ops,,,false
+Web routes,GET /api/profiles/sessions,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles/sessions/sidebar,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles/projects/tree,Personality,profiles,true,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/sessions/pull-requests,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles,Personality,profiles,true,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles/active,Personality,profiles,true,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/active,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles/{name}/setup-command,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/{name}/open-terminal,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,PATCH /api/profiles/{name},Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,DELETE /api/profiles/{name},Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles/{name}/soul,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,PUT /api/profiles/{name}/soul,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,PUT /api/profiles/{name}/description,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,PUT /api/profiles/{name}/model,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/{name}/describe-auto,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/{name}/export,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/{name}/export/download,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/import,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/profiles/{name}/desktop-overlay,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,GET /api/fs/export-report/preflight,Storage,fs,false,method_mismatch,missing,proposed,jaeger_gateway.feature_fs,JR-STUB-H015,JR-013,false
+Web routes,POST /api/fs/export-report,Storage,fs,false,registered,candidate,established,jaeger_gateway.feature_fs,,,false
+Web routes,GET /api/sessions,Memory,sessions,true,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/search,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,POST /api/sessions/bulk-delete,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,POST /api/sessions/import,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/empty/count,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,DELETE /api/sessions/empty,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/stats,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id},Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/mutation-snapshot,Memory,sessions,true,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/latest-descendant,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/messages,Memory,sessions,true,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/timeline,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/messages/around,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/messages/{message_id},Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,DELETE /api/sessions/{session_id},Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,POST /api/sessions/owner-backfill,Memory,sessions,false,registered,501 possible,proposed,jaeger_gateway.sessions,,,false
+Web routes,PATCH /api/sessions/{session_id},Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/sessions/{session_id}/export,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,POST /api/sessions/prune,Memory,sessions,false,registered,candidate,established,jaeger_gateway.sessions,,,false
+Web routes,GET /api/shared-metrics/consent,Interfaces,shared-metrics,false,registered,candidate,established,jaeger_gateway.feature_shared_metrics,,,false
+Web routes,PUT /api/shared-metrics/consent,Interfaces,shared-metrics,false,registered,candidate,established,jaeger_gateway.feature_shared_metrics,,,false
+Web routes,POST /api/skills/hub/install,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/skills/hub/uninstall,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/skills/hub/update,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/hub/updates,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/hub/official,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/hub/sources,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/hub/search,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/hub/preview,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/hub/scan,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills,Skills & Tools,skills,true,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,PUT /api/skills/lock,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,PUT /api/skills/toggle,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/skills/content,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,POST /api/skills,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,PUT /api/skills/content,Skills & Tools,skills,false,registered,candidate,established,jaeger_gateway.plugins,,,false
+Web routes,GET /api/ssh/ownership,Interfaces,ssh,false,registered,candidate,established,jaeger_gateway.feature_ssh,,,false
+Web routes,GET /api/health,Observability,health,false,registered,candidate,established,jaeger_gateway.feature_health,,,false
+Web routes,GET /api/host/identity,Interfaces,host,false,registered,candidate,established,jaeger_gateway.feature_host,,,false
+Web routes,GET /api/health/idle,Observability,health,false,registered,candidate,established,jaeger_gateway.feature_health,,,false
+Web routes,POST /api/health/retirement,Observability,health,false,registered,501 possible,proposed,jaeger_gateway.feature_health,,,false
+Web routes,GET /api/status,Interfaces,status,true,registered,candidate,established,jaeger_gateway.feature_status,,,false
+Web routes,GET /api/system/stats,Interfaces,system,false,registered,candidate,established,jaeger_gateway.feature_system,,,false
+Web routes,GET /api/curator,Interfaces,curator,false,registered,candidate,established,jaeger_gateway.feature_curator,,,false
+Web routes,PUT /api/curator/paused,Interfaces,curator,false,registered,candidate,established,jaeger_gateway.feature_curator,,,false
+Web routes,POST /api/curator/run,Interfaces,curator,false,registered,501 possible,proposed,jaeger_gateway.feature_curator,,,false
+Web routes,GET /api/learning/graph,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,false
+Web routes,GET /api/learning/node,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,false
+Web routes,DELETE /api/learning/node,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,false
+Web routes,PUT /api/learning/node,Learning,learning,false,registered,candidate,established,jaeger_gateway.feature_learning,,,false
+Web routes,GET /api/portal,Interfaces,portal,false,honest_error,nous_unavailable,proposed,jaeger_gateway.feature_portal,,,false
+Web routes,POST /api/ops/prompt-size,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/dump,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/config-migrate,Observability,ops,false,registered,501 possible,proposed,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/debug-share,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,GET /api/logs,Interfaces,logs,false,registered,candidate,established,jaeger_gateway.feature_logs,,,false
+Web routes,GET /api/tools/toolsets,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,PUT /api/tools/toolsets/{name},Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,GET /api/tools/toolsets/{name}/config,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,GET /api/tools/toolsets/{name}/models,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,PUT /api/tools/toolsets/{name}/model,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,PUT /api/tools/toolsets/{name}/provider,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,PUT /api/tools/toolsets/{name}/env,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,POST /api/tools/toolsets/{name}/post-setup,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,GET /api/tools/terminal/backends,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,PUT /api/tools/terminal/backend,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,GET /api/tools/computer-use/status,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,POST /api/tools/computer-use/permissions/grant,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,GET /api/ops/backup/chunk,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/transfer/chunk,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,POST /api/ops/transfer/restore,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,false
+Web routes,GET /api/ui-preferences,Interfaces,ui-preferences,false,registered,candidate,established,jaeger_gateway.feature_ui_preferences,,,false
+Web routes,PATCH /api/ui-preferences,Interfaces,ui-preferences,false,registered,candidate,established,jaeger_gateway.feature_ui_preferences,,,false
+Web routes,POST /api/chat/file-upload,Interfaces,chat,false,registered,candidate,established,jaeger_gateway.feature_chat,,,false
+Web routes,WS /api/host-terminal,Interfaces,host-terminal,false,registered,candidate,established,jaeger_gateway.feature_host_terminal,,,false
+Web routes,POST /api/webapp/window-ticket,Interfaces,webapp,false,registered,candidate,established,jaeger_gateway.feature_webapp,,,false
+Web routes,POST /api/webapp/socket-ticket,Interfaces,webapp,false,registered,candidate,established,jaeger_gateway.feature_webapp,,,false
+Web routes,POST /webapp/window-session,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,false
+Web routes,GET /webapp/launch,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,false
+Web routes,GET /webapp/window,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,false
+Web routes,GET /api/webapp-access/status,Interfaces,webapp-access,false,registered,candidate,established,jaeger_gateway.feature_webapp_access,,,false
+Web routes,POST /api/webapp-access/start,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,false
+Web routes,POST /api/webapp-access/stop,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,false
+Web routes,POST /api/webapp-access/restart,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,false
+Web routes,GET /login,Interfaces,login,false,registered,candidate,established,jaeger_gateway.feature_login,,,false
+Web routes,GET /api/auth/providers,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,GET /auth/login,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,GET /auth/native/authorize,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,GET /auth/callback,Security,auth,false,registered,missing,proposed,jaeger_gateway.auth,JR-STUB-H035,JR-006,false
+Web routes,POST /auth/password-login,Security,auth,true,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,POST /auth/logout,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,GET /api/auth/me,Security,auth,true,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,POST /api/auth/ws-ticket,Security,auth,true,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,POST /auth/native/token,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,POST /auth/native/refresh,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,false
+Web routes,GET /api/plugins/kanban/board,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,,,false
+Web routes,GET /api/plugins/kanban/tasks/{task_id},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,,,false
+Web routes,POST /api/plugins/kanban/tasks,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,,,false
+Web routes,GET /api/plugins/kanban/tasks/{task_id}/attachments,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H030,JR-035,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/attachments,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H054,JR-036,false
+Web routes,GET /api/plugins/kanban/attachments/{attachment_id},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H019,JR-019,false
+Web routes,DELETE /api/plugins/kanban/attachments/{attachment_id},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H006,JR-019,false
+Web routes,PATCH /api/plugins/kanban/tasks/{task_id},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,,,false
+Web routes,DELETE /api/plugins/kanban/tasks/{task_id},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H009,JR-035,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/comments,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,,,false
+Web routes,POST /api/plugins/kanban/links,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H050,JR-028,false
+Web routes,DELETE /api/plugins/kanban/links,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H008,JR-028,false
+Web routes,POST /api/plugins/kanban/tasks/bulk,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H053,JR-036,false
+Web routes,GET /api/plugins/kanban/diagnostics,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H021,JR-023,false
+Web routes,GET /api/plugins/kanban/workers/active,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H032,JR-039,false
+Web routes,GET /api/plugins/kanban/runs/{run_id},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H027,JR-033,false
+Web routes,GET /api/plugins/kanban/runs/{run_id}/inspect,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H028,JR-033,false
+Web routes,POST /api/plugins/kanban/runs/{run_id}/terminate,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H052,JR-033,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/reclaim,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H059,JR-038,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/specify,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H060,JR-038,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/reassign,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H058,JR-038,false
+Web routes,POST /api/plugins/kanban/estimate,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H049,JR-025,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/estimate,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H056,JR-037,false
+Web routes,GET /api/plugins/kanban/config,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H020,JR-022,false
+Web routes,GET /api/plugins/kanban/home-channels,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H022,JR-027,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H057,JR-037,false
+Web routes,DELETE /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H010,JR-035,false
+Web routes,GET /api/plugins/kanban/stats,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H029,JR-034,false
+Web routes,GET /api/plugins/kanban/assignees,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H018,JR-018,false
+Web routes,GET /api/plugins/kanban/tasks/{task_id}/log,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H031,JR-036,false
+Web routes,POST /api/plugins/kanban/dispatch,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H048,JR-024,false
+Web routes,GET /api/plugins/kanban/model-options,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H023,JR-029,false
+Web routes,GET /api/plugins/kanban/projects,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H026,JR-032,false
+Web routes,GET /api/plugins/kanban/boards,Decision-making,kanban,true,registered,candidate,established,jaeger_orchestration.board,,,false
+Web routes,POST /api/plugins/kanban/boards,Decision-making,kanban,false,method_mismatch,missing,proposed,jaeger_orchestration.board,JR-STUB-H044,JR-020,false
+Web routes,PATCH /api/plugins/kanban/boards/{slug},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H038,JR-020,false
+Web routes,DELETE /api/plugins/kanban/boards/{slug},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H007,JR-020,false
+Web routes,POST /api/plugins/kanban/boards/{slug}/export,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H046,JR-021,false
+Web routes,POST /api/plugins/kanban/boards/import,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H045,JR-021,false
+Web routes,POST /api/plugins/kanban/boards/{slug}/switch,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H047,JR-021,false
+Web routes,GET /api/plugins/kanban/profiles,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H025,JR-031,false
+Web routes,PATCH /api/plugins/kanban/profiles/{profile_name},Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H039,JR-031,false
+Web routes,POST /api/plugins/kanban/profiles/{profile_name}/describe-auto,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H051,JR-031,false
+Web routes,POST /api/plugins/kanban/tasks/{task_id}/decompose,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H055,JR-037,false
+Web routes,GET /api/plugins/kanban/workflow,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H033,JR-040,false
+Web routes,GET /api/plugins/kanban/orchestration,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H024,JR-030,false
+Web routes,PUT /api/plugins/kanban/orchestration,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H065,JR-030,false
+Web routes,WS /api/plugins/kanban/events,Decision-making,kanban,false,unregistered,missing,proposed,jaeger_orchestration.board,JR-STUB-H066,JR-026,false
+Web routes,GET /,Interfaces,root,false,registered,candidate,established,jaeger_gateway.feature_root,,,false
+METHODS,agents.list,Personality,agents,false,absent,missing,proposed,jaeger_gateway.feature_agents,JR-STUB-M001,JR-001,false
+METHODS,approval.pending,Decision-making,approval,true,handled,extended,proposed,jaeger_gateway.approvals,,,false
+METHODS,approval.received,Decision-making,approval,true,handled,extended,proposed,jaeger_gateway.approvals,,,false
+METHODS,approval.respond,Decision-making,approval,true,handled,base,proposed,jaeger_gateway.approvals,,,false
+METHODS,billing.auto_reload,Security,billing,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M002,JR-007,false
+METHODS,billing.charge,Security,billing,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M003,JR-007,false
+METHODS,billing.charge_status,Security,billing,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M004,JR-007,false
+METHODS,billing.keep_going_on_credits,Security,billing,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M005,JR-008,false
+METHODS,billing.state,Security,billing,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,false
+METHODS,billing.step_up,Security,billing,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,false
+METHODS,bot_delivery.list,Interfaces,bot_delivery,true,handled,extended,proposed,jaeger_gateway.feature_bot_delivery,,,false
+METHODS,bot_relay.deliver,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.outbox.drain,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.reply,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.roster.sync,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,browser.manage,Interfaces,browser,true,unsupported,unsupported,proposed,jaeger_gateway.feature_browser,,,false
+METHODS,clarify.lock,Interfaces,clarify,true,handled,base,proposed,jaeger_gateway.feature_clarify,,,false
+METHODS,cli.exec,Interfaces,cli,true,unsupported,unsupported,proposed,jaeger_gateway.feature_cli,,,false
+METHODS,client.activity,Interfaces,client,true,handled,extended,proposed,jaeger_gateway.feature_client,,,false
+METHODS,client.capabilities,Interfaces,client,true,handled,base,proposed,jaeger_gateway.feature_client,,,false
+METHODS,clipboard.paste,Interfaces,clipboard,true,handled,extended,proposed,jaeger_gateway.feature_clipboard,,,false
+METHODS,command.dispatch,Interfaces,command,true,handled,extended,proposed,jaeger_gateway.feature_command,,,false
+METHODS,command.resolve,Interfaces,command,true,handled,extended,proposed,jaeger_gateway.feature_command,,,false
+METHODS,commands.catalog,Interfaces,commands,true,handled,base,proposed,jaeger_gateway.feature_commands,,,false
+METHODS,complete.path,Interfaces,complete,true,handled,extended,proposed,jaeger_gateway.feature_complete,,,false
+METHODS,complete.slash,Interfaces,complete,true,handled,extended,proposed,jaeger_gateway.feature_complete,,,false
+METHODS,config.get,Security,config,true,handled,base,proposed,jaeger_gateway.feature_config,,,false
+METHODS,config.set,Security,config,true,handled,extended,proposed,jaeger_gateway.feature_config,,,false
+METHODS,config.show,Security,config,true,handled,extended,proposed,jaeger_gateway.feature_config,,,false
+METHODS,connection.respond,Interfaces,connection,true,unsupported,unsupported,proposed,jaeger_gateway.feature_connection,,,false
+METHODS,connectors.accounts,Interfaces,connectors,true,handled,base,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.accounts.remove,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.accounts.rename,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.catalog,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.connect,Interfaces,connectors,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.list,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.operation.status,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.operation.wake,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.policy.get,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.policy.set,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,connectors.tools,Interfaces,connectors,true,handled,extended,proposed,jaeger_gateway.feature_connectors,,,false
+METHODS,cron.manage,Automation,cron,true,handled,extended,proposed,jaeger_gateway.cron,,,false
+METHODS,delegation.pause,Interfaces,delegation,true,handled,extended,proposed,jaeger_gateway.feature_delegation,,,false
+METHODS,delegation.status,Interfaces,delegation,true,handled,base,proposed,jaeger_gateway.feature_delegation,,,false
+METHODS,diagnostics.share_nous,Interfaces,diagnostics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_diagnostics,,,false
+METHODS,display.install,Interfaces,display,true,unsupported,unsupported,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.lease.acquire,Interfaces,display,true,handled,extended,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.lease.release,Interfaces,display,true,handled,extended,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.observe,Interfaces,display,true,unsupported,unsupported,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.start,Interfaces,display,true,unsupported,unsupported,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.status,Interfaces,display,true,handled,base,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.stop,Interfaces,display,true,unsupported,unsupported,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.switchSandboxImage,Interfaces,display,true,unsupported,unsupported,proposed,jaeger_gateway.feature_display,,,false
+METHODS,display.thumbnail,Interfaces,display,true,unsupported,unsupported,proposed,jaeger_gateway.feature_display,,,false
+METHODS,file.attach,Interfaces,file,true,handled,extended,proposed,jaeger_gateway.feature_file,,,false
+METHODS,free_tier.ack_notice,Interfaces,free_tier,true,unsupported,unsupported,proposed,jaeger_gateway.feature_free_tier,,,false
+METHODS,free_tier.challenge_result,Interfaces,free_tier,true,unsupported,unsupported,proposed,jaeger_gateway.feature_free_tier,,,false
+METHODS,free_tier.claim_nudge,Interfaces,free_tier,true,unsupported,unsupported,proposed,jaeger_gateway.feature_free_tier,,,false
+METHODS,free_tier.provision,Interfaces,free_tier,true,unsupported,unsupported,proposed,jaeger_gateway.feature_free_tier,,,false
+METHODS,free_tier.status,Interfaces,free_tier,true,unsupported,unsupported,proposed,jaeger_gateway.feature_free_tier,,,false
+METHODS,gateway.capabilities,Interfaces,gateway,true,handled,base,proposed,jaeger_gateway.feature_gateway,,,false
+METHODS,groups.approve,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.attachment.download,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.attachment.upload,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.capabilities,Communication,groups,true,handled,base,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.context,Communication,groups,false,absent,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M006,JR-016,false
+METHODS,groups.continue,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.create,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.demote,Communication,groups,false,absent,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M007,JR-016,false
+METHODS,groups.disband,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.discard,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.list,Communication,groups,true,handled,base,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.list_all,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.log,Communication,groups,false,absent,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M008,JR-016,false
+METHODS,groups.members.update,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.peer.invite,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.peer.register,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.peer.revoke,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.promote,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.rename,Communication,groups,false,absent,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M009,JR-017,false
+METHODS,groups.replica_state,Communication,groups,false,absent,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M010,JR-017,false
+METHODS,groups.replicate,Communication,groups,false,absent,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M011,JR-017,false
+METHODS,groups.retry,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.send,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.state,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,groups.stop,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,false
+METHODS,handoff.fail,Interfaces,handoff,true,unsupported,unsupported,proposed,jaeger_gateway.feature_handoff,,,false
+METHODS,handoff.request,Interfaces,handoff,true,unsupported,unsupported,proposed,jaeger_gateway.feature_handoff,,,false
+METHODS,handoff.state,Interfaces,handoff,true,unsupported,unsupported,proposed,jaeger_gateway.feature_handoff,,,false
+METHODS,i18n.catalog,Interfaces,i18n,true,handled,extended,proposed,jaeger_gateway.feature_i18n,,,false
+METHODS,i18n.languages,Interfaces,i18n,true,handled,extended,proposed,jaeger_gateway.feature_i18n,,,false
+METHODS,image.attach,Interfaces,image,true,handled,extended,proposed,jaeger_gateway.feature_image,,,false
+METHODS,image.attach_bytes,Interfaces,image,true,handled,extended,proposed,jaeger_gateway.feature_image,,,false
+METHODS,image.detach,Interfaces,image,true,handled,extended,proposed,jaeger_gateway.feature_image,,,false
+METHODS,image.generate,Interfaces,image,true,unsupported,unsupported,proposed,jaeger_gateway.feature_image,,,false
+METHODS,image.render,Interfaces,image,true,handled,extended,proposed,jaeger_gateway.feature_image,,,false
+METHODS,input.detect_drop,Interfaces,input,true,handled,extended,proposed,jaeger_gateway.feature_input,,,false
+METHODS,insights.get,Interfaces,insights,true,handled,extended,proposed,jaeger_gateway.feature_insights,,,false
+METHODS,learning.delete,Learning,learning,false,absent,missing,proposed,jaeger_gateway.feature_learning,JR-STUB-M012,JR-041,false
+METHODS,learning.detail,Learning,learning,false,absent,missing,proposed,jaeger_gateway.feature_learning,JR-STUB-M013,JR-041,false
+METHODS,learning.edit,Learning,learning,false,absent,missing,proposed,jaeger_gateway.feature_learning,JR-STUB-M014,JR-041,false
+METHODS,learning.frames,Learning,learning,true,handled,extended,proposed,jaeger_gateway.feature_learning,,,false
+METHODS,llm.oneshot,Interfaces,llm,true,unsupported,unsupported,proposed,jaeger_gateway.feature_llm,,,false
+METHODS,machine.facts,Interfaces,machine,true,handled,extended,proposed,jaeger_gateway.feature_machine,,,false
+METHODS,mcp.catalog,Skills & Tools,mcp,true,handled,extended,proposed,jaeger_gateway.mcp,,,false
+METHODS,mcp.servers.add,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M015,JR-042,false
+METHODS,mcp.servers.list,Skills & Tools,mcp,true,handled,base,proposed,jaeger_gateway.mcp,,,false
+METHODS,mcp.servers.oauth.callback,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M016,JR-042,false
+METHODS,mcp.servers.oauth.cancel,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M017,JR-042,false
+METHODS,mcp.servers.oauth.poll,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M018,JR-043,false
+METHODS,mcp.servers.oauth.start,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M019,JR-043,false
+METHODS,mcp.servers.remove,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M020,JR-043,false
+METHODS,mcp.servers.set_api_key,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M021,JR-044,false
+METHODS,mcp.servers.status,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M022,JR-044,false
+METHODS,mcp.servers.test,Skills & Tools,mcp,false,absent,missing,proposed,jaeger_gateway.mcp,JR-STUB-M023,JR-044,false
+METHODS,media.attach,Interfaces,media,true,handled,extended,proposed,jaeger_gateway.feature_media,,,false
+METHODS,media.attach_bytes,Interfaces,media,true,handled,extended,proposed,jaeger_gateway.feature_media,,,false
+METHODS,message.react,Interfaces,message,true,handled,extended,proposed,jaeger_gateway.feature_message,,,false
+METHODS,model.disconnect,Interfaces,model,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_model,,,false
+METHODS,model.options,Interfaces,model,true,handled,base,proposed,jaeger_gateway.feature_model,,,false
+METHODS,model.save_key,Interfaces,model,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_model,,,false
+METHODS,onboarding.set_run,Interfaces,onboarding,true,handled,extended,proposed,jaeger_gateway.feature_onboarding,,,false
+METHODS,onboarding.skip,Interfaces,onboarding,true,handled,extended,proposed,jaeger_gateway.feature_onboarding,,,false
+METHODS,onboarding.start,Interfaces,onboarding,true,handled,extended,proposed,jaeger_gateway.feature_onboarding,,,false
+METHODS,onboarding.state,Interfaces,onboarding,true,handled,extended,proposed,jaeger_gateway.feature_onboarding,,,false
+METHODS,paste.collapse,Interfaces,paste,true,handled,extended,proposed,jaeger_gateway.feature_paste,,,false
+METHODS,pdf.attach,Interfaces,pdf,true,handled,extended,proposed,jaeger_gateway.feature_pdf,,,false
+METHODS,pet.cancel,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.cells,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.disable,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.export,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.gallery,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.generate,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.generate.status,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.hatch,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.info,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.info.meta,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.remove,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.rename,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.scale,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.select,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,pet.thumb,Personality,pet,true,unsupported,unsupported,proposed,jaeger_gateway.feature_pet,,,false
+METHODS,ping,Interfaces,ping,true,handled,base,proposed,jaeger_gateway.feature_ping,,,false
+METHODS,plugins.catalog.lookup,Skills & Tools,plugins,true,handled,extended,proposed,jaeger_gateway.plugins,,,false
+METHODS,plugins.list,Skills & Tools,plugins,false,absent,missing,proposed,jaeger_gateway.plugins,JR-STUB-M024,JR-047,false
+METHODS,plugins.manage,Skills & Tools,plugins,true,handled,extended,proposed,jaeger_gateway.plugins,,,false
+METHODS,preview.restart,Interfaces,preview,true,unsupported,unsupported,proposed,jaeger_gateway.feature_preview,,,false
+METHODS,process.kill,Automation,process,true,unsupported,unsupported,proposed,jaeger_gateway.feature_process,,,false
+METHODS,process.list,Automation,process,true,handled,base,proposed,jaeger_gateway.feature_process,,,false
+METHODS,process.stop,Automation,process,false,absent,missing,proposed,jaeger_gateway.feature_process,JR-STUB-M025,JR-048,false
+METHODS,profiles.configure,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,false
+METHODS,profiles.create,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,false
+METHODS,profiles.describe,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,false
+METHODS,profiles.get_asset,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,false
+METHODS,profiles.list,Personality,profiles,true,handled,base,proposed,jaeger_gateway.feature_profiles,,,false
+METHODS,profiles.set_asset,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,false
+METHODS,project.facts,Interfaces,project,true,handled,extended,proposed,jaeger_gateway.feature_project,,,false
+METHODS,projects.add_folder,Storage,projects,false,absent,missing,proposed,jaeger_gateway.feature_projects,JR-STUB-M026,JR-002,false
+METHODS,projects.archive,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.create,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.delete,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.discover_repos,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.for_cwd,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.get,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.list,Storage,projects,true,handled,base,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.project_sessions,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.record_repos,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.remove_folder,Storage,projects,false,absent,missing,proposed,jaeger_gateway.feature_projects,JR-STUB-M027,JR-002,false
+METHODS,projects.set_active,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.set_primary,Storage,projects,false,absent,missing,proposed,jaeger_gateway.feature_projects,JR-STUB-M028,JR-002,false
+METHODS,projects.tree,Storage,projects,true,handled,base,proposed,jaeger_gateway.feature_projects,,,false
+METHODS,projects.update,Storage,projects,false,absent,missing,proposed,jaeger_gateway.feature_projects,JR-STUB-M029,JR-003,false
+METHODS,prompt.background,Interfaces,prompt,true,handled,extended,proposed,jaeger_gateway.feature_prompt,,,false
+METHODS,prompt.btw,Interfaces,prompt,true,handled,extended,proposed,jaeger_gateway.feature_prompt,,,false
+METHODS,prompt.submit,Interfaces,prompt,true,handled,base,proposed,jaeger_gateway.feature_prompt,,,false
+METHODS,reload.env,Interfaces,reload,false,absent,missing,proposed,jaeger_gateway.feature_reload,JR-STUB-M030,JR-050,false
+METHODS,reload.mcp,Interfaces,reload,true,handled,extended,proposed,jaeger_gateway.feature_reload,,,false
+METHODS,request.answer,Interfaces,request,true,handled,extended,proposed,jaeger_gateway.feature_request,,,false
+METHODS,rollback.diff,Interfaces,rollback,true,handled,extended,proposed,jaeger_gateway.feature_rollback,,,false
+METHODS,rollback.list,Interfaces,rollback,true,handled,base,proposed,jaeger_gateway.feature_rollback,,,false
+METHODS,rollback.restore,Interfaces,rollback,true,handled,extended,proposed,jaeger_gateway.feature_rollback,,,false
+METHODS,session.activate,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.active_list,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.archive,Memory,session,false,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.branch,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.branch_stored,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.branch_whole,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.close,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.compress,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.context_breakdown,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.control,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.control.read,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.create,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.cwd.set,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.delete,Memory,session,false,handled,missing,proposed,jaeger_gateway.sessions,JR-STUB-M031,JR-051,false
+METHODS,session.events.since,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.events.stats,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.foreign.import,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.foreign.list,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.foreign.preview,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.history,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.interrupt,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.list,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.most_recent,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.redirect,Memory,session,false,absent,missing,proposed,jaeger_gateway.sessions,JR-STUB-M032,JR-051,false
+METHODS,session.resume,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.save,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.set_hidden,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.status,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.steer,Memory,session,false,absent,missing,proposed,jaeger_gateway.sessions,JR-STUB-M033,JR-051,false
+METHODS,session.title,Memory,session,false,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.undo,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.usage,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,false
+METHODS,session.workspace.move,Memory,session,true,handled,extended,proposed,jaeger_gateway.sessions,,,false
+METHODS,setup.runtime_check,Interfaces,setup,true,handled,extended,proposed,jaeger_gateway.feature_setup,,,false
+METHODS,setup.status,Interfaces,setup,true,handled,extended,proposed,jaeger_gateway.feature_setup,,,false
+METHODS,shared_metrics.desktop_connections,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.desktop_daily,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.desktop_dislike,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.desktop_feature_use,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.desktop_friction,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.desktop_long_frames,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.desktop_onboarding,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.set,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.slash_command,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.startup_latency,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.status,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shared_metrics.update_run,Interfaces,shared_metrics,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shared_metrics,,,false
+METHODS,shell.exec,Interfaces,shell,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shell,,,false
+METHODS,skills.manage,Skills & Tools,skills,true,handled,extended,proposed,jaeger_gateway.plugins,,,false
+METHODS,skills.reload,Skills & Tools,skills,true,handled,extended,proposed,jaeger_gateway.plugins,,,false
+METHODS,slash.exec,Interfaces,slash,true,unsupported,unsupported,proposed,jaeger_gateway.feature_slash,,,false
+METHODS,spawn_tree.list,Interfaces,spawn_tree,true,handled,extended,proposed,jaeger_gateway.feature_spawn_tree,,,false
+METHODS,spawn_tree.load,Interfaces,spawn_tree,true,handled,extended,proposed,jaeger_gateway.feature_spawn_tree,,,false
+METHODS,spawn_tree.save,Interfaces,spawn_tree,true,handled,extended,proposed,jaeger_gateway.feature_spawn_tree,,,false
+METHODS,subagent.interrupt,Interfaces,subagent,true,handled,extended,proposed,jaeger_gateway.feature_subagent,,,false
+METHODS,subagent.list,Interfaces,subagent,true,handled,extended,proposed,jaeger_gateway.feature_subagent,,,false
+METHODS,subagent.roster,Interfaces,subagent,true,handled,extended,proposed,jaeger_gateway.feature_subagent,,,false
+METHODS,subagent.steer,Interfaces,subagent,true,handled,extended,proposed,jaeger_gateway.feature_subagent,,,false
+METHODS,subagent.tail,Interfaces,subagent,true,handled,extended,proposed,jaeger_gateway.feature_subagent,,,false
+METHODS,subscription.change,Security,subscription,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M034,JR-052,false
+METHODS,subscription.preview,Security,subscription,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,false
+METHODS,subscription.resume,Security,subscription,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M035,JR-052,false
+METHODS,subscription.state,Security,subscription,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M036,JR-052,false
+METHODS,subscription.upgrade,Security,subscription,false,absent,missing,proposed,jaeger_gateway.billing_disabled,JR-STUB-M037,JR-053,false
+METHODS,system.battery,Interfaces,system,true,handled,extended,proposed,jaeger_gateway.feature_system,,,false
+METHODS,terminal.resize,Interfaces,terminal,true,handled,extended,proposed,jaeger_gateway.feature_terminal,,,false
+METHODS,tools.configure,Skills & Tools,tools,true,handled,extended,proposed,jaeger_gateway.feature_tools,,,false
+METHODS,tools.list,Skills & Tools,tools,false,absent,missing,proposed,jaeger_gateway.feature_tools,JR-STUB-M038,JR-004,false
+METHODS,tools.show,Skills & Tools,tools,true,handled,extended,proposed,jaeger_gateway.feature_tools,,,false
+METHODS,toolsets.list,Skills & Tools,toolsets,false,absent,missing,proposed,jaeger_gateway.feature_toolsets,JR-STUB-M039,JR-005,false
+METHODS,usage.bars,Observability,usage,false,absent,missing,proposed,jaeger_gateway.feature_usage,JR-STUB-M040,JR-054,false
+METHODS,vault.add,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.list,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.lock,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.preview.fill,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.remove,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.source.set,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.sources,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.unlock,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,vault.update,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
+METHODS,verification.status,Interfaces,verification,true,handled,extended,proposed,jaeger_gateway.feature_verification,,,false
+METHODS,voice.record,Interfaces,voice,true,unsupported,unsupported,proposed,jaeger_gateway.feature_voice,,,false
+METHODS,voice.toggle,Interfaces,voice,true,unsupported,unsupported,proposed,jaeger_gateway.feature_voice,,,false
+METHODS,voice.tts,Interfaces,voice,true,unsupported,unsupported,proposed,jaeger_gateway.feature_voice,,,false
+METHODS,wake.feed,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.pause,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.resume,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.start,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.status,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.stop,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+EVENTS,agent.print,Interfaces,agent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,agent.terminal.output,Interfaces,agent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,approval.cancelled,Decision-making,approval,false,absent,not-in-baseline,proposed,jaeger_gateway.approvals,,,false
+EVENTS,background.complete,Interfaces,background,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,billing.step_up.verification,Security,billing,false,absent,not-in-baseline,proposed,jaeger_gateway.billing_disabled,,,false
+EVENTS,bot_relay.outbox.pending,Interfaces,bot_relay,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,browser.progress,Interfaces,browser,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,btw.complete,Interfaces,btw,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,connection.request,Interfaces,connection,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,connection.update,Interfaces,connection,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,cron.changed,Automation,cron,false,absent,not-in-baseline,proposed,jaeger_gateway.cron,,,false
+EVENTS,display.install.done,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,display.install.log,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,display.lease,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,display.status,Interfaces,display,true,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,error,Interfaces,error,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,free_tier.challenge,Interfaces,free_tier,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,gateway.ready,Interfaces,gateway,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,groups.changed,Communication,groups,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_groups,,,false
+EVENTS,message.complete,Interfaces,message,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,message.delta,Interfaces,message,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,message.interim,Interfaces,message,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,message.reaction,Interfaces,message,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,message.start,Interfaces,message,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,moa.aggregating,Interfaces,moa,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,moa.phase,Interfaces,moa,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,moa.progress,Interfaces,moa,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,moa.reference,Interfaces,moa,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,model_catalog.changed,Interfaces,model_catalog,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,notice,Interfaces,notice,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,notification.clear,Interfaces,notification,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,notification.show,Interfaces,notification,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,onboarding.ended,Interfaces,onboarding,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,pairing.changed,Interfaces,pairing,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,pane.reveal,Interfaces,pane,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,pet.changed,Personality,pet,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,pet.generate.progress,Personality,pet,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,pet.hatch.progress,Personality,pet,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,platforms.changed,Interfaces,platforms,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,plugin.card,Interfaces,plugin,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,preview.close,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,preview.open,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,preview.restart.complete,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,preview.restart.progress,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,projects.changed,Storage,projects,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,prompt.suggestion,Interfaces,prompt,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,reaction,Interfaces,reaction,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,reasoning.available,Interfaces,reasoning,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,reasoning.delta,Interfaces,reasoning,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,request.cancel,Interfaces,request,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,review.summary,Interfaces,review,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,session.control.update,Memory,session,false,absent,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,session.info,Memory,session,false,absent,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,session.reclaimed,Memory,session,false,absent,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,session.resume_progress,Memory,session,false,absent,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,session.title,Memory,session,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,session.usage,Memory,session,true,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,sessions.changed,Memory,sessions,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,setup.ready,Interfaces,setup,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,skills.changed,Skills & Tools,skills,false,absent,not-in-baseline,proposed,jaeger_gateway.plugins,,,false
+EVENTS,skin.changed,Interfaces,skin,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,status.update,Interfaces,status,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,subagent.complete,Interfaces,subagent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,subagent.progress,Interfaces,subagent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,subagent.spawn_requested,Interfaces,subagent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,subagent.start,Interfaces,subagent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,subagent.thinking,Interfaces,subagent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,subagent.tool,Interfaces,subagent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,terminal.close,Interfaces,terminal,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,thinking.delta,Interfaces,thinking,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,tip.show,Interfaces,tip,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,todo.updated,Interfaces,todo,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,tool.complete,Interfaces,tool,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,tool.generating,Interfaces,tool,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,tool.output_risk,Interfaces,tool,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,tool.progress,Interfaces,tool,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,tool.start,Interfaces,tool,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,voice.interrupted,Interfaces,voice,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,voice.partial,Interfaces,voice,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,voice.status,Interfaces,voice,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,voice.transcript,Interfaces,voice,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,wake.detected,Interfaces,wake,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+SERVER_REQUESTS,approval,Decision-making,approvals,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.approvals,,,false
+SERVER_REQUESTS,clarify,Storage,clarifications,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,device.authorize,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
+SERVER_REQUESTS,device.cancel,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
+SERVER_REQUESTS,device.exec,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
+SERVER_REQUESTS,device.release,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
+SERVER_REQUESTS,display.install.sudo,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,plugin.request,Skills & Tools,plugins,false,absent,not-in-baseline,proposed,jaeger_gateway.plugins,,,false
+SERVER_REQUESTS,preview.act,Storage,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,preview.read,Storage,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,secret,Storage,secrets,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,setup_beat,Storage,setup,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,sudo,Storage,sudo,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,terminal.read,Interfaces,terminal,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,theme.apply,Storage,theme,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,theme.pick,Storage,theme,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,tour,Storage,tour,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,vault.code,Storage,vault,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,vault.save_login,Storage,vault,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,vault.unlock_prompt,Storage,vault,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,window.read,Storage,server-requests,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false

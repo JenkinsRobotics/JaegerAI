@@ -1,6 +1,6 @@
 # JaegerAI — Developer & Agent Operating Guide
 
-This repository is a **100% modular, local-first cognitive AI platform** built on **30 standalone Python packages** and **6 standalone React 19 UI packages** under `packages/`.
+Follow the [0.0.9 product scope and identity contract](docs/release-0.0.9/PRODUCT_SCOPE.md). Jaeger AI is the platform; Jaeger is the default primary Agent and dispatcher. Bot is a legacy alias, not another worker type. Subagents are temporary. Characters are optional presentation, never authority. Preserve compatibility identifiers and session ownership.
 
 ## Golden Rules
 

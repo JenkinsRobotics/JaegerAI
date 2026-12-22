@@ -1,0 +1,1846 @@
+{
+  "schema": "jr-stub-registry/v1",
+  "k1_candidates": [
+    {
+      "id": "JR-K1-0f8e224a",
+      "baseline_id": "GET /api/plugins/kanban/board",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/board",
+      "status": "candidate",
+      "backend": "jaeger_orchestration.board",
+      "batch": "k1-kanban",
+      "permissions": [
+        "owner-only",
+        "implemented"
+      ]
+    },
+    {
+      "id": "JR-K1-aa299cd8",
+      "baseline_id": "GET /api/plugins/kanban/boards",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/boards",
+      "status": "candidate",
+      "backend": "jaeger_orchestration.board",
+      "batch": "k1-kanban",
+      "permissions": [
+        "owner-only",
+        "implemented"
+      ]
+    },
+    {
+      "id": "JR-K1-c05ab167",
+      "baseline_id": "GET /api/plugins/kanban/tasks/{task_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/tasks/{task_id}",
+      "status": "candidate",
+      "backend": "jaeger_orchestration.board",
+      "batch": "k1-kanban",
+      "permissions": [
+        "owner-only",
+        "implemented"
+      ]
+    },
+    {
+      "id": "JR-K1-5ab7c800",
+      "baseline_id": "PATCH /api/plugins/kanban/tasks/{task_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PATCH /api/plugins/kanban/tasks/{task_id}",
+      "status": "candidate",
+      "backend": "jaeger_orchestration.board",
+      "batch": "k1-kanban",
+      "permissions": [
+        "owner-only",
+        "implemented"
+      ]
+    },
+    {
+      "id": "JR-K1-32ef14f0",
+      "baseline_id": "POST /api/plugins/kanban/tasks",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks",
+      "status": "candidate",
+      "backend": "jaeger_orchestration.board",
+      "batch": "k1-kanban",
+      "permissions": [
+        "owner-only",
+        "implemented"
+      ]
+    },
+    {
+      "id": "JR-K1-a5ceb42b",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/comments",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/comments",
+      "status": "candidate",
+      "backend": "jaeger_orchestration.board",
+      "batch": "k1-kanban",
+      "permissions": [
+        "owner-only",
+        "implemented"
+      ]
+    }
+  ],
+  "stubs": [
+    {
+      "id": "JR-STUB-H001",
+      "baseline_id": "DELETE /api/dashboard/agent-plugins/{name:path}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/dashboard/agent-plugins/{name:path}",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H002",
+      "baseline_id": "DELETE /api/gateway-connections/{connection_id}/oauth",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/gateway-connections/{connection_id}/oauth",
+      "status": "stub",
+      "backend": "jaeger_gateway.connections",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H003",
+      "baseline_id": "DELETE /api/gateway-connections/{connection_id}/ssh",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/gateway-connections/{connection_id}/ssh",
+      "status": "stub",
+      "backend": "jaeger_gateway.connections",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H004",
+      "baseline_id": "DELETE /api/messaging/telegram/onboarding/{pairing_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/messaging/telegram/onboarding/{pairing_id}",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "messaging",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H005",
+      "baseline_id": "DELETE /api/messaging/whatsapp/onboarding/{pairing_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/messaging/whatsapp/onboarding/{pairing_id}",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "messaging",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H006",
+      "baseline_id": "DELETE /api/plugins/kanban/attachments/{attachment_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/plugins/kanban/attachments/{attachment_id}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H007",
+      "baseline_id": "DELETE /api/plugins/kanban/boards/{slug}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/plugins/kanban/boards/{slug}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H008",
+      "baseline_id": "DELETE /api/plugins/kanban/links",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/plugins/kanban/links",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H009",
+      "baseline_id": "DELETE /api/plugins/kanban/tasks/{task_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/plugins/kanban/tasks/{task_id}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H010",
+      "baseline_id": "DELETE /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H011",
+      "baseline_id": "DELETE /api/providers/oauth/sessions/{session_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/providers/oauth/sessions/{session_id}",
+      "status": "stub",
+      "backend": "jaeger_gateway.connections",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H012",
+      "baseline_id": "DELETE /api/providers/oauth/{provider_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "DELETE /api/providers/oauth/{provider_id}",
+      "status": "stub",
+      "backend": "jaeger_gateway.connections",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H013",
+      "baseline_id": "GET /api/dashboard/plugins/auto-update",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/dashboard/plugins/auto-update",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H014",
+      "baseline_id": "GET /api/dashboard/plugins/rescan",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/dashboard/plugins/rescan",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H015",
+      "baseline_id": "GET /api/fs/export-report/preflight",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/fs/export-report/preflight",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "misc-doors",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H016",
+      "baseline_id": "GET /api/gateway-connections/{connection_id}/ssh",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/gateway-connections/{connection_id}/ssh",
+      "status": "stub",
+      "backend": "jaeger_gateway.connections",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H017",
+      "baseline_id": "GET /api/messaging/relay/link/{code}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/messaging/relay/link/{code}",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "messaging",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H018",
+      "baseline_id": "GET /api/plugins/kanban/assignees",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/assignees",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H019",
+      "baseline_id": "GET /api/plugins/kanban/attachments/{attachment_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/attachments/{attachment_id}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H020",
+      "baseline_id": "GET /api/plugins/kanban/config",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/config",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H021",
+      "baseline_id": "GET /api/plugins/kanban/diagnostics",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/diagnostics",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H022",
+      "baseline_id": "GET /api/plugins/kanban/home-channels",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/home-channels",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H023",
+      "baseline_id": "GET /api/plugins/kanban/model-options",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/model-options",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H024",
+      "baseline_id": "GET /api/plugins/kanban/orchestration",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/orchestration",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H025",
+      "baseline_id": "GET /api/plugins/kanban/profiles",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/profiles",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H026",
+      "baseline_id": "GET /api/plugins/kanban/projects",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/projects",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H027",
+      "baseline_id": "GET /api/plugins/kanban/runs/{run_id}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/runs/{run_id}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H028",
+      "baseline_id": "GET /api/plugins/kanban/runs/{run_id}/inspect",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/runs/{run_id}/inspect",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H029",
+      "baseline_id": "GET /api/plugins/kanban/stats",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/stats",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H030",
+      "baseline_id": "GET /api/plugins/kanban/tasks/{task_id}/attachments",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/tasks/{task_id}/attachments",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H031",
+      "baseline_id": "GET /api/plugins/kanban/tasks/{task_id}/log",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/tasks/{task_id}/log",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H032",
+      "baseline_id": "GET /api/plugins/kanban/workers/active",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/workers/active",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H033",
+      "baseline_id": "GET /api/plugins/kanban/workflow",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/plugins/kanban/workflow",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H034",
+      "baseline_id": "GET /api/providers/oauth/nous/handoff",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /api/providers/oauth/nous/handoff",
+      "status": "stub",
+      "backend": "jaeger_gateway.connections",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H035",
+      "baseline_id": "GET /auth/callback",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /auth/callback",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "misc-doors",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H036",
+      "baseline_id": "GET /dashboard-plugins/@{profile}/{plugin_name}/{file_path:path}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /dashboard-plugins/@{profile}/{plugin_name}/{file_path:path}",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H037",
+      "baseline_id": "GET /dashboard-plugins/{plugin_name}/{file_path:path}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "GET /dashboard-plugins/{plugin_name}/{file_path:path}",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H038",
+      "baseline_id": "PATCH /api/plugins/kanban/boards/{slug}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PATCH /api/plugins/kanban/boards/{slug}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H039",
+      "baseline_id": "PATCH /api/plugins/kanban/profiles/{profile_name}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PATCH /api/plugins/kanban/profiles/{profile_name}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H040",
+      "baseline_id": "POST /api/credentials/pool",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/credentials/pool",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "misc-doors",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H041",
+      "baseline_id": "POST /api/dashboard/plugins/{name:path}/visibility",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/dashboard/plugins/{name:path}/visibility",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H042",
+      "baseline_id": "POST /api/gateway-connections/last-used",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/gateway-connections/last-used",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H043",
+      "baseline_id": "POST /api/gateway-connections/launch-mode",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/gateway-connections/launch-mode",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "connections-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H044",
+      "baseline_id": "POST /api/plugins/kanban/boards",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/boards",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H045",
+      "baseline_id": "POST /api/plugins/kanban/boards/import",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/boards/import",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H046",
+      "baseline_id": "POST /api/plugins/kanban/boards/{slug}/export",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/boards/{slug}/export",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H047",
+      "baseline_id": "POST /api/plugins/kanban/boards/{slug}/switch",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/boards/{slug}/switch",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H048",
+      "baseline_id": "POST /api/plugins/kanban/dispatch",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/dispatch",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H049",
+      "baseline_id": "POST /api/plugins/kanban/estimate",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/estimate",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H050",
+      "baseline_id": "POST /api/plugins/kanban/links",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/links",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H051",
+      "baseline_id": "POST /api/plugins/kanban/profiles/{profile_name}/describe-auto",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/profiles/{profile_name}/describe-auto",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H052",
+      "baseline_id": "POST /api/plugins/kanban/runs/{run_id}/terminate",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/runs/{run_id}/terminate",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H053",
+      "baseline_id": "POST /api/plugins/kanban/tasks/bulk",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/bulk",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H054",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/attachments",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/attachments",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H055",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/decompose",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/decompose",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H056",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/estimate",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/estimate",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H057",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H058",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/reassign",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/reassign",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H059",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/reclaim",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/reclaim",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H060",
+      "baseline_id": "POST /api/plugins/kanban/tasks/{task_id}/specify",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/plugins/kanban/tasks/{task_id}/specify",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-dispatch",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H061",
+      "baseline_id": "POST /api/webhooks/enable",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "POST /api/webhooks/enable",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "messaging",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H062",
+      "baseline_id": "PUT /api/config",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PUT /api/config",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "config-write",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H063",
+      "baseline_id": "PUT /api/dashboard/plugin-providers",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PUT /api/dashboard/plugin-providers",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H064",
+      "baseline_id": "PUT /api/memory/provider",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PUT /api/memory/provider",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "config-write",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H065",
+      "baseline_id": "PUT /api/plugins/kanban/orchestration",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "PUT /api/plugins/kanban/orchestration",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-board-ops",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-H066",
+      "baseline_id": "WS /api/plugins/kanban/events",
+      "kind": "http",
+      "surface": "Web routes",
+      "name": "WS /api/plugins/kanban/events",
+      "status": "stub",
+      "backend": "jaeger_orchestration.board",
+      "batch": "kanban-attachments",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "pairing-cannot-see-owner-board"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M001",
+      "baseline_id": "agents.list",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "agents.list",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "catalog-list",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M002",
+      "baseline_id": "billing.auto_reload",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "billing.auto_reload",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M003",
+      "baseline_id": "billing.charge",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "billing.charge",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M004",
+      "baseline_id": "billing.charge_status",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "billing.charge_status",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M005",
+      "baseline_id": "billing.keep_going_on_credits",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "billing.keep_going_on_credits",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M006",
+      "baseline_id": "groups.context",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "groups.context",
+      "status": "stub",
+      "backend": "jaeger_gateway.phone_groups",
+      "batch": "groups-admin",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M007",
+      "baseline_id": "groups.demote",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "groups.demote",
+      "status": "stub",
+      "backend": "jaeger_gateway.phone_groups",
+      "batch": "groups-admin",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M008",
+      "baseline_id": "groups.log",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "groups.log",
+      "status": "stub",
+      "backend": "jaeger_gateway.phone_groups",
+      "batch": "groups-admin",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M009",
+      "baseline_id": "groups.rename",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "groups.rename",
+      "status": "stub",
+      "backend": "jaeger_gateway.phone_groups",
+      "batch": "groups-admin",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M010",
+      "baseline_id": "groups.replica_state",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "groups.replica_state",
+      "status": "stub",
+      "backend": "jaeger_gateway.phone_groups",
+      "batch": "groups-admin",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M011",
+      "baseline_id": "groups.replicate",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "groups.replicate",
+      "status": "stub",
+      "backend": "jaeger_gateway.phone_groups",
+      "batch": "groups-admin",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M012",
+      "baseline_id": "learning.delete",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "learning.delete",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "learning",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M013",
+      "baseline_id": "learning.detail",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "learning.detail",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "learning",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M014",
+      "baseline_id": "learning.edit",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "learning.edit",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "learning",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M015",
+      "baseline_id": "mcp.servers.add",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.add",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M016",
+      "baseline_id": "mcp.servers.oauth.callback",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.oauth.callback",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M017",
+      "baseline_id": "mcp.servers.oauth.cancel",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.oauth.cancel",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M018",
+      "baseline_id": "mcp.servers.oauth.poll",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.oauth.poll",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M019",
+      "baseline_id": "mcp.servers.oauth.start",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.oauth.start",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M020",
+      "baseline_id": "mcp.servers.remove",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.remove",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M021",
+      "baseline_id": "mcp.servers.set_api_key",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.set_api_key",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M022",
+      "baseline_id": "mcp.servers.status",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.status",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M023",
+      "baseline_id": "mcp.servers.test",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "mcp.servers.test",
+      "status": "stub",
+      "backend": "jaeger_gateway.mcp",
+      "batch": "mcp-oauth",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M024",
+      "baseline_id": "plugins.list",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "plugins.list",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "dashboard-plugins",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M025",
+      "baseline_id": "process.stop",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "process.stop",
+      "status": "stub",
+      "backend": "jaeger_gateway.sessions",
+      "batch": "session-control",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M026",
+      "baseline_id": "projects.add_folder",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "projects.add_folder",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "projects-folders",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M027",
+      "baseline_id": "projects.remove_folder",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "projects.remove_folder",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "projects-folders",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M028",
+      "baseline_id": "projects.set_primary",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "projects.set_primary",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "projects-folders",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M029",
+      "baseline_id": "projects.update",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "projects.update",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "projects-folders",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M030",
+      "baseline_id": "reload.env",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "reload.env",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "config-write",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound",
+        "no-secret-echo"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M031",
+      "baseline_id": "session.delete",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "session.delete",
+      "status": "stub",
+      "backend": "jaeger_gateway.sessions",
+      "batch": "session-control",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M032",
+      "baseline_id": "session.redirect",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "session.redirect",
+      "status": "stub",
+      "backend": "jaeger_gateway.sessions",
+      "batch": "session-control",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M033",
+      "baseline_id": "session.steer",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "session.steer",
+      "status": "stub",
+      "backend": "jaeger_gateway.sessions",
+      "batch": "session-control",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M034",
+      "baseline_id": "subscription.change",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "subscription.change",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M035",
+      "baseline_id": "subscription.resume",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "subscription.resume",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M036",
+      "baseline_id": "subscription.state",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "subscription.state",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M037",
+      "baseline_id": "subscription.upgrade",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "subscription.upgrade",
+      "status": "stub",
+      "backend": "jaeger_gateway.billing_disabled",
+      "batch": "billing-disabled",
+      "permissions": [
+        "billing-disabled",
+        "never-charge",
+        "owner-only",
+        "no-side-effects"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M038",
+      "baseline_id": "tools.list",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "tools.list",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "catalog-list",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M039",
+      "baseline_id": "toolsets.list",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "toolsets.list",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "catalog-list",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    },
+    {
+      "id": "JR-STUB-M040",
+      "baseline_id": "usage.bars",
+      "kind": "rpc",
+      "surface": "METHODS",
+      "name": "usage.bars",
+      "status": "stub",
+      "backend": "jaeger_gateway.doors",
+      "batch": "catalog-list",
+      "permissions": [
+        "owner-only",
+        "no-side-effects",
+        "not-bound"
+      ],
+      "ios": false
+    }
+  ]
+}

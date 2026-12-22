@@ -1,12 +1,12 @@
 # Core module refactor map
 
-Package names below use the `jaeger-` prefix. This is the intended deployment boundary. Several add-on packages are currently hard dependencies of the Gateway. An installed wheel does not mean its capabilities are enabled.
+Package names below use the `jaeger-` prefix. This is the intended deployment boundary; see [the master 0.0.9 → 0.1.0 Roadmap](../ROADMAP.md) and the [16-domain JMA package index](../api/domains.md) for the authoritative breakdown of all 35 `jaeger-*` packages. Several add-on packages are currently hard dependencies of the Gateway. An installed wheel does not mean its capabilities are enabled.
 
 | Classification | Packages |
 |---|---|
-| Core runtime | acp, authority, channels, checkpoints, cognition, contracts, events, gateway, loop, lsp, mcp, memory, models, orchestration, protocols, reliability, rooms, skills, tools |
+| Core runtime | acp, authority, channels, checkpoints, cognition, contracts, events, gateway, loop, lsp, mcp, memory, models, orchestration, protocols, reliability, skills, tools |
 | Core host adapters | browser, macos, realtime, kokoro-tts, whisper-stt |
-| Core development | evals |
+| Core UI & development | design-tokens, evals |
 | Optional add-ons | avatar, business, choreography, droid, embodiment-minecraft, hardware, satellite, vision, wake, youtube |
 
 Move optional startup and public routes out of the shared embodiment bootstrap as each feature gets a real lifecycle. The OS-level E-Stop authority remains available independently of optional Droid controls. Keep the existing ResourceGovernor as the authority for model admission. Native and Nexus/Studio compatibility paths can be removed when no supported consumers remain. The working tree’s separate guest-profile work and scratch directories are outside this migration.

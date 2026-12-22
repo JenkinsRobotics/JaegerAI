@@ -13,16 +13,15 @@ The current release candidate is **0.0.9**. The previous local beta is 0.0.8. Al
 
 | Version | Contents |
 |---|---|
-| 0.0.8 | Current beta (local). Mac workbench and Gateway. |
-| 0.0.9 | Reconcile the Mac workbench and Gateway with the updated chat client. Qualify guided installation, one subscription and private Hermes iPhone access before release. |
-| 0.1.0 | Phase 1: core runtime, modes, subagents, memory and tasks, plus Slice 1 (modular core, online and signal-dark). |
-| 0.2.0 | Phase 2: trust and control (vault, approvals, drafts, routines), plus Slice 4 (assistant and automator). |
-| 0.3.0 | Phase 3: surfaces and presence, plus Slice 5 (interface layer) and Slice 3 (field intel). |
-| 0.4.0 | Phase 4: ecosystem and net-new, plus Slice 2 (health and vitals). |
-| 0.5.0 and later | Further betas as needed until the 1.0.0 bar is met. |
-| 1.0.0 | Out of beta. Replaces Grok Bot and Hermes. |
+| 0.0.8 | Previous beta (local). Mac workbench and Gateway. |
+| 0.0.9 | Full engineering parity & hardening release on `0.0.9-dev`: reconcile all 803 API doors in `docs/api/`, resolve all 106 `JR-STUB`s, migrate Nexus WebUI to `jaeger-design-tokens`, qualify cloud-first hybrid intelligence on 32 GB RAM, prove unmodified Hermes iOS app + signed Mac installer, and decouple Gateway add-ons. See [docs/ROADMAP.md](ROADMAP.md). |
+| 0.1.0 | Independent multi-user daily-driver beta ("a better Hermes Agent that works as marketed"): zero Hermes runtime dependence, all 803 APIs reconciled and verified, working iOS + WebUI + Mac shells, clean onboarding for multiple users. |
+| 0.2.0 | Expanded trust/control, multi-provider subscription failover, and hardened autonomous assistant workflows. |
+| 0.3.0 | Full multi-surface presence, voice/vision promotion past experimental soak, and robotics/field add-on packs. |
+| 0.4.0 and later | Ecosystem expansion and further betas until the 1.0.0 bar is met. |
+| 1.0.0 | Out of beta. General availability standalone platform. |
 
-The phase and slice contents are defined in ~/Documents/Jaeger-Handoffs/workforce/parity/parity-map.md (sections 2, 4 and 5).
+The authoritative `0.0.9` → `0.1.0` roadmap lives in [docs/ROADMAP.md](ROADMAP.md) and the 803-API registry lives in [docs/api/README.md](api/README.md).
 
 ## Where the version lives
 

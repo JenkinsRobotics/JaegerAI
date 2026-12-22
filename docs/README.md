@@ -12,12 +12,16 @@ Operator instructions live in the root [README](../README.md); contributor workf
 
 | Document | Classification | Purpose |
 | --- | --- | --- |
+| [ROADMAP.md](ROADMAP.md) | CURRENT AUTHORITATIVE | Master `0.0.9` → `0.1.0` roadmap, JMA 16-domain architecture, and graduation bar |
+| [api/README.md](api/README.md) | CURRENT AUTHORITATIVE | Complete 803-API structure, domain/package ownership (`api/domains.md`), and 55 work packets |
+| [release-0.0.9/PRODUCT_SCOPE.md](release-0.0.9/PRODUCT_SCOPE.md) | CURRENT AUTHORITATIVE | `0.0.9` identity contract and beta blockers (`B1`–`B5`) |
 | [PRODUCT.md](PRODUCT.md) | CURRENT AUTHORITATIVE | Product definition: standalone intelligence, companion + operator |
 | [STACK.md](STACK.md) | CURRENT REFERENCE | Stack layers and dependencies |
 | [TRUST.md](TRUST.md) | CURRENT REFERENCE | On-device trust boundaries |
 | [EXTENSION_GUIDE.md](EXTENSION_GUIDE.md) | CURRENT AUTHORITATIVE | Public capability / provider contracts |
 | [getting-started.md](getting-started.md) | CURRENT REFERENCE | First-run path |
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | CURRENT AUTHORITATIVE | Topology and ownership |
+| [architecture/CORE_MODULE_MAP.md](architecture/CORE_MODULE_MAP.md) | CURRENT REFERENCE | Core vs. optional add-on deployment boundary |
 | [architecture/MAIN_LOOP.md](architecture/MAIN_LOOP.md) | CURRENT AUTHORITATIVE | One Gateway turn path |
 | [architecture/STRUCTURE.md](architecture/STRUCTURE.md) | CURRENT REFERENCE | Directory map |
 | [architecture/TEST_ARCHITECTURE.md](architecture/TEST_ARCHITECTURE.md) | CURRENT AUTHORITATIVE | Test tiers |

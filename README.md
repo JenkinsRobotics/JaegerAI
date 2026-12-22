@@ -5,6 +5,8 @@
 **0.0.9 beta candidate · Private testing**
 There is no qualified public installer or subscription for this build yet. The team is testing the Mac setup, cloud connection and Hermes iPhone experience together. [See the release checklist](RELEASE-PLAN-0.0.9.md).
 
+Building from source? [Set up optional Mac signing](docs/macos-signing.md) with your own Keychain identity. Local builds do not require an Apple Developer account.
+
 ## What a first session looks like
 
 1. On an Apple Silicon Mac, open the supplied test bundle and double-click **Install Jaeger AI.command**. A Terminal window shows progress. Setup downloads Python and required packages. Allow the background item only on a designated test Mac. Stop if macOS blocks the download.

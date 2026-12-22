@@ -1,8 +1,8 @@
 # JaegerAI 0.0.9 beta release plan
 
-**Decision on 19 December 2026 — Hold.** Keep `release/0.0.9` isolated. The beta succeeds when a new Mac user can install by double-click, connect one verified subscription, start work in the stock Hermes iPhone app on Wi-Fi and cellular and complete an approved guided task that survives restart.
+**Hold.** [Consolidated product scope, agent terminology and fixes](docs/release-0.0.9/PRODUCT_SCOPE.md). Develop on `0.0.9-dev`; the 19 December `release/0.0.9` audit is historical evidence. The beta succeeds when a new Mac user can install by double-click, connect one verified subscription, start work in the stock Hermes iPhone app on Wi-Fi and cellular and complete an approved guided task that survives restart.
 
-[Start with the agent implementation plan](docs/plans/2026-12-19-jaeger-009-beta.md) · [Independent audit](docs/release-0.0.9/EVIDENCE_LEDGER.md) · [Release decision](docs/release-0.0.9/RELEASE_DECISION_REPORT.md)
+[Master 0.0.9 → 0.1.0 Roadmap](docs/ROADMAP.md) · [803-API Registry](docs/api/README.md) · [Agent implementation plan](docs/plans/2026-12-19-jaeger-009-beta.md) · [Independent audit](docs/release-0.0.9/EVIDENCE_LEDGER.md) · [Release decision](docs/release-0.0.9/RELEASE_DECISION_REPORT.md)
 
 | Phase | What exists | Evidence still required |
 |---|---|---|
