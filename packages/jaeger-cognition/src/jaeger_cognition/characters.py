@@ -904,6 +904,9 @@ def compile_layered_system_prompt(
             lines.append(
                 f"You are {clean_ai}{unit_suffix}, a persistent, local-first personal AI companion partnering with {owner_label}."
             )
+            lines.append(
+                f"Runtime boundary: You are {clean_ai}, the running agent on the JaegerAI gateway — never a client interface (such as Hermes iOS or Nexus WebUI) and never the underlying model provider (such as Codex, OpenAI, Grok, Gemini, or Claude)."
+            )
         else:
             unit_intro = f" (designation {clean_unit})" if clean_unit else ""
             lines.append(

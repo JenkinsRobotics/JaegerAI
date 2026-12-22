@@ -14,6 +14,7 @@ import logging
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from .antigravity_cli import (
     parse_agy_json_output,
     parse_agy_stream_line,
 )
+from .codex_oauth import CodexOAuthFallbackError, complete_codex_oauth
 from .grok_cli import (
     discover_grok_subscription_models,
     grok_cli_authenticated as _grok_authenticated,
@@ -430,14 +432,16 @@ class CliSubscriptionModel:
     def profile(self, model_id: str) -> ModelProfile:
         return ModelProfile(model_id=model_id, provider=self._provider, context_window=200_000)
 
-    def _build_command(self, prompt: str) -> list[str]:
+    def _build_command(self, prompt: str, *, system_prompt: str = "") -> list[str]:
         if self._provider == "codex":
             binary = _find_binary("codex")
             if not binary:
                 raise RuntimeError("Codex CLI (`codex`) is not installed.")
-            cmd = [binary, "exec", "--skip-git-repo-check", "-s", "read-only", "--json"]
+            cmd = [binary, "exec", "--skip-git-repo-check", "-s", "read-only", "--json", "-C", tempfile.gettempdir()]
             if self._slug and self._slug != "default":
                 cmd.extend(["-m", self._slug])
+            if system_prompt:
+                cmd.extend(["-c", f"developer_instructions={json.dumps(system_prompt)}"])
             cmd.append(prompt)
             return cmd
         if self._provider in ("agy", "agy-gemini", "agy-claude"):
@@ -599,6 +603,21 @@ class CliSubscriptionModel:
     ) -> dict[str, Any]:
         _ = (tools, temperature, max_tokens)
         check_cancelled(cancel_event)
+        if self._provider == "codex" and os.environ.get("JAEGER_CODEX_TRANSPORT", "").strip().lower() != "cli":
+            try:
+                res = complete_codex_oauth(
+                    self.model_id,
+                    self._slug or "gpt-6-sol",
+                    messages,
+                    tools=tools,
+                    cancel_event=cancel_event,
+                    timeout_s=self.timeout_s,
+                )
+                res.setdefault("provider", "codex")
+                res.setdefault("finish_reason", "tool_calls" if res.get("tool_calls") else "stop")
+                return res
+            except CodexOAuthFallbackError as exc:
+                logger.warning("Direct ChatGPT/Codex OAuth failed for %s (%s); falling back to `codex exec` CLI", self.model_id, exc)
         if self._provider in ("agy", "agy-gemini", "agy-claude") and os.environ.get("JAEGER_AGY_TRANSPORT", "").strip().lower() == "acp":
             from .antigravity_acp import AntigravityAcpModel
 
@@ -608,8 +627,18 @@ class CliSubscriptionModel:
                 )
             except RuntimeError:
                 logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)
-        prompt = _render_transcript_prompt(messages)
-        cmd = self._build_command(prompt)
+        sys_parts = [
+            str(m.get("content") or "").strip()
+            for m in messages
+            if str(m.get("role") or "").strip().lower() in ("system", "developer") and str(m.get("content") or "").strip()
+        ]
+        if self._provider == "codex" and sys_parts:
+            non_sys = [m for m in messages if str(m.get("role") or "").strip().lower() not in ("system", "developer")]
+            prompt = _render_transcript_prompt(non_sys)
+            cmd = self._build_command(prompt, system_prompt="\n\n".join(sys_parts))
+        else:
+            prompt = _render_transcript_prompt(messages)
+            cmd = self._build_command(prompt)
         env = dict(os.environ)
         env.setdefault("NO_COLOR", "1")
         proc = subprocess.Popen(

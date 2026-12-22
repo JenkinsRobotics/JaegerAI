@@ -99,7 +99,8 @@ def test_cloud_classification_pricing_and_builder() -> None:
         assert built.model_id == mid
 
 
-def test_cli_subscription_complete_codex_subprocess() -> None:
+def test_cli_subscription_complete_codex_subprocess(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JAEGER_CODEX_TRANSPORT", "cli")
     fake_proc = MagicMock()
     fake_proc.returncode = 0
     fake_proc.communicate.return_value = (
@@ -112,7 +113,10 @@ def test_cli_subscription_complete_codex_subprocess() -> None:
     with patch("jaeger_models.cli_subscription._find_binary", return_value="/opt/homebrew/bin/codex"), \
          patch("jaeger_models.cli_subscription.subprocess.Popen", return_value=fake_proc) as popen_mock:
         model = CliSubscriptionModel("codex:gpt-6-sol", timeout_s=30.0)
-        res = model.complete([{"role": "user", "content": "Reply OK"}])
+        res = model.complete([
+            {"role": "system", "content": "You are Jaeger."},
+            {"role": "user", "content": "Reply OK"},
+        ])
     assert res["content"] == "OK"
     assert res["model"] == "codex:gpt-6-sol"
     assert res["served_model"] == "gpt-6-sol"
@@ -120,10 +124,48 @@ def test_cli_subscription_complete_codex_subprocess() -> None:
     assert res["usage"]["completion_tokens"] == 2
     cmd = popen_mock.call_args.args[0]
     assert cmd[:6] == ["/opt/homebrew/bin/codex", "exec", "--skip-git-repo-check", "-s", "read-only", "--json"]
+    assert "-C" in cmd
+    assert any("developer_instructions=" in arg and "You are Jaeger." in arg for arg in cmd)
     assert "-m" in cmd and "gpt-6-sol" in cmd
 
 
-def test_cli_subscription_timeout_kills_process() -> None:
+def test_cli_subscription_codex_prefers_direct_oauth_and_falls_back_to_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JAEGER_CODEX_TRANSPORT", raising=False)
+    oauth_reply = {
+        "content": "I am Jaeger.",
+        "tool_calls": [],
+        "thinking": "",
+        "model": "codex:gpt-6-sol",
+        "served_model": "gpt-6-sol",
+        "streamed": True,
+        "transport": "codex_oauth",
+        "usage": {"prompt_tokens": 20, "completion_tokens": 4, "cached_tokens": 0},
+    }
+    with patch("jaeger_models.cli_subscription.complete_codex_oauth", return_value=oauth_reply) as oauth_mock:
+        model = CliSubscriptionModel("codex:gpt-6-sol")
+        res = model.complete([{"role": "system", "content": "You are Jaeger."}, {"role": "user", "content": "Who are you?"}])
+    oauth_mock.assert_called_once()
+    assert res["content"] == "I am Jaeger."
+    assert res["transport"] == "codex_oauth"
+
+    # When OAuth raises CodexOAuthFallbackError, CLI fallback kicks in cleanly.
+    from jaeger_models.codex_oauth import CodexOAuthFallbackError
+
+    fake_proc = MagicMock()
+    fake_proc.returncode = 0
+    fake_proc.communicate.return_value = (
+        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "CLI_FALLBACK_OK"}}),
+        "",
+    )
+    with patch("jaeger_models.cli_subscription.complete_codex_oauth", side_effect=CodexOAuthFallbackError("401")), \
+         patch("jaeger_models.cli_subscription._find_binary", return_value="/opt/homebrew/bin/codex"), \
+         patch("jaeger_models.cli_subscription.subprocess.Popen", return_value=fake_proc):
+        res2 = model.complete([{"role": "user", "content": "Ping"}])
+    assert res2["content"] == "CLI_FALLBACK_OK"
+
+
+def test_cli_subscription_timeout_kills_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JAEGER_CODEX_TRANSPORT", "cli")
     fake_proc = MagicMock()
     fake_proc.communicate.side_effect = [subprocess.TimeoutExpired(cmd=["codex"], timeout=1.0), ("", "")]
     with patch("jaeger_models.cli_subscription._find_binary", return_value="/opt/homebrew/bin/codex"), \
