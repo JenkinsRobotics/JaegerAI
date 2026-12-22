@@ -439,10 +439,10 @@ METHODS,billing.keep_going_on_credits,Security,billing,false,unsupported,missing
 METHODS,billing.state,Security,billing,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,false
 METHODS,billing.step_up,Security,billing,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,false
 METHODS,bot_delivery.list,Interfaces,bot_delivery,true,handled,extended,proposed,jaeger_gateway.feature_bot_delivery,,,false
-METHODS,bot_relay.deliver,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
-METHODS,bot_relay.outbox.drain,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
-METHODS,bot_relay.reply,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
-METHODS,bot_relay.roster.sync,Interfaces,bot_relay,true,unsupported,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.deliver,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.outbox.drain,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.reply,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
+METHODS,bot_relay.roster.sync,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,false
 METHODS,browser.manage,Interfaces,browser,true,unsupported,unsupported,proposed,jaeger_gateway.feature_browser,,,false
 METHODS,clarify.lock,Interfaces,clarify,true,handled,base,proposed,jaeger_gateway.feature_clarify,,,false
 METHODS,cli.exec,Interfaces,cli,true,unsupported,unsupported,proposed,jaeger_gateway.feature_cli,,,false
@@ -530,7 +530,7 @@ METHODS,learning.delete,Learning,learning,false,handled,missing,proposed,jaeger_
 METHODS,learning.detail,Learning,learning,false,handled,missing,proposed,jaeger_gateway.feature_learning,JR-STUB-M013,JR-041,false
 METHODS,learning.edit,Learning,learning,false,handled,missing,proposed,jaeger_gateway.feature_learning,JR-STUB-M014,JR-041,false
 METHODS,learning.frames,Learning,learning,true,handled,extended,proposed,jaeger_gateway.feature_learning,,,false
-METHODS,llm.oneshot,Interfaces,llm,true,unsupported,unsupported,proposed,jaeger_gateway.feature_llm,,,false
+METHODS,llm.oneshot,Interfaces,llm,true,handled,unsupported,proposed,jaeger_gateway.feature_llm,,,false
 METHODS,machine.facts,Interfaces,machine,true,handled,extended,proposed,jaeger_gateway.feature_machine,,,false
 METHODS,mcp.catalog,Skills & Tools,mcp,true,handled,extended,proposed,jaeger_gateway.mcp,,,false
 METHODS,mcp.servers.add,Skills & Tools,mcp,false,handled,missing,proposed,jaeger_gateway.mcp,JR-STUB-M015,JR-042,false
@@ -659,7 +659,7 @@ METHODS,shared_metrics.update_run,Interfaces,shared_metrics,true,unsupported,uns
 METHODS,shell.exec,Interfaces,shell,true,unsupported,unsupported,proposed,jaeger_gateway.feature_shell,,,false
 METHODS,skills.manage,Skills & Tools,skills,true,handled,extended,proposed,jaeger_gateway.plugins,,,false
 METHODS,skills.reload,Skills & Tools,skills,true,handled,extended,proposed,jaeger_gateway.plugins,,,false
-METHODS,slash.exec,Interfaces,slash,true,unsupported,unsupported,proposed,jaeger_gateway.feature_slash,,,false
+METHODS,slash.exec,Interfaces,slash,true,handled,unsupported,proposed,jaeger_gateway.feature_slash,,,false
 METHODS,spawn_tree.list,Interfaces,spawn_tree,true,handled,extended,proposed,jaeger_gateway.feature_spawn_tree,,,false
 METHODS,spawn_tree.load,Interfaces,spawn_tree,true,handled,extended,proposed,jaeger_gateway.feature_spawn_tree,,,false
 METHODS,spawn_tree.save,Interfaces,spawn_tree,true,handled,extended,proposed,jaeger_gateway.feature_spawn_tree,,,false
@@ -690,15 +690,15 @@ METHODS,vault.sources,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeg
 METHODS,vault.unlock,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
 METHODS,vault.update,Interfaces,vault,true,policy_blocked,blocked,proposed,jaeger_gateway.feature_vault,,,false
 METHODS,verification.status,Interfaces,verification,true,handled,extended,proposed,jaeger_gateway.feature_verification,,,false
-METHODS,voice.record,Interfaces,voice,true,unsupported,unsupported,proposed,jaeger_gateway.feature_voice,,,false
-METHODS,voice.toggle,Interfaces,voice,true,unsupported,unsupported,proposed,jaeger_gateway.feature_voice,,,false
-METHODS,voice.tts,Interfaces,voice,true,unsupported,unsupported,proposed,jaeger_gateway.feature_voice,,,false
-METHODS,wake.feed,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
-METHODS,wake.pause,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
-METHODS,wake.resume,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
-METHODS,wake.start,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
-METHODS,wake.status,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
-METHODS,wake.stop,Interfaces,wake,true,unsupported,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,voice.record,Interfaces,voice,true,handled,unsupported,proposed,jaeger_gateway.feature_voice,,,false
+METHODS,voice.toggle,Interfaces,voice,true,handled,unsupported,proposed,jaeger_gateway.feature_voice,,,false
+METHODS,voice.tts,Interfaces,voice,true,handled,unsupported,proposed,jaeger_gateway.feature_voice,,,false
+METHODS,wake.feed,Interfaces,wake,true,handled,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.pause,Interfaces,wake,true,handled,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.resume,Interfaces,wake,true,handled,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.start,Interfaces,wake,true,handled,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.status,Interfaces,wake,true,handled,unsupported,proposed,jaeger_gateway.feature_wake,,,false
+METHODS,wake.stop,Interfaces,wake,true,handled,unsupported,proposed,jaeger_gateway.feature_wake,,,false
 EVENTS,agent.print,Interfaces,agent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,agent.terminal.output,Interfaces,agent,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,approval.cancelled,Decision-making,approval,false,absent,not-in-baseline,proposed,jaeger_gateway.approvals,,,false
@@ -717,7 +717,7 @@ EVENTS,display.status,Interfaces,display,true,referenced_in_source,not-in-baseli
 EVENTS,error,Interfaces,error,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,free_tier.challenge,Interfaces,free_tier,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,gateway.ready,Interfaces,gateway,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,groups.changed,Communication,groups,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_groups,,,false
+EVENTS,groups.changed,Communication,groups,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_groups,,,false
 EVENTS,message.complete,Interfaces,message,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,message.delta,Interfaces,message,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,message.interim,Interfaces,message,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false

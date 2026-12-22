@@ -257,13 +257,15 @@ def test_ops_media_system_and_honest_blocks(tmp_path: Path) -> None:
         assert exc.value.code == 4003, f"{blocked} expected 4003, got {exc.value.code}"
 
     # Hermes-only / unsupported methods MUST raise 4005 (never fake ok: true)
-    for unsup in ("pet.info", "shared_metrics.status", "free_tier.status", "billing.state", "cli.exec", "shell.exec", "voice.record"):
+    for unsup in ("pet.info", "shared_metrics.status", "free_tier.status", "billing.state", "cli.exec", "shell.exec", "display.start"):
         with pytest.raises(ContractValidationError) as exc:
             _call(unsup, {}, store=store, auth=auth, state=state, ws=ws)
         assert exc.value.code == 4005, f"{unsup} expected 4005, got {exc.value.code}"
 
     # Verify method sets are disjoint and match EXTENDED_PHONE_WS_METHODS
+    from jaeger_gateway.phone_ws_rpc_parity import PARITY_UNSUPPORTED_BILLING_METHODS
+    all_unsupported = UNSUPPORTED_WS_METHODS | PARITY_UNSUPPORTED_BILLING_METHODS
     assert not (JAEGER_BACKED_WS_METHODS & POLICY_BLOCKED_WS_METHODS)
-    assert not (JAEGER_BACKED_WS_METHODS & UNSUPPORTED_WS_METHODS)
-    assert not (POLICY_BLOCKED_WS_METHODS & UNSUPPORTED_WS_METHODS)
-    assert EXTENDED_PHONE_WS_METHODS == (JAEGER_BACKED_WS_METHODS | POLICY_BLOCKED_WS_METHODS | UNSUPPORTED_WS_METHODS)
+    assert not (JAEGER_BACKED_WS_METHODS & all_unsupported)
+    assert not (POLICY_BLOCKED_WS_METHODS & all_unsupported)
+    assert EXTENDED_PHONE_WS_METHODS == (JAEGER_BACKED_WS_METHODS | POLICY_BLOCKED_WS_METHODS | all_unsupported)

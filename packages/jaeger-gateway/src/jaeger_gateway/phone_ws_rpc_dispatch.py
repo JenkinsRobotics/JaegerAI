@@ -8,6 +8,7 @@ from aiohttp import web
 
 from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_groups_ops import handle_groups_ws_rpc, handle_ops_and_interaction_ws_rpc
+from .phone_ws_rpc_groups_relay import BOT_RELAY_WS_METHODS, handle_bot_relay_ws_rpc
 from .phone_ws_rpc_media_sys import (
     POLICY_BLOCKED_WS_METHODS,
     UNSUPPORTED_WS_METHODS,
@@ -18,6 +19,10 @@ from .phone_ws_rpc_parity import (
     PARITY_JAEGER_WS_METHODS,
     PARITY_UNSUPPORTED_BILLING_METHODS,
     handle_parity_ws_rpc,
+)
+from .phone_ws_rpc_phone_actions import (
+    LIVE_PROBE_AND_ACTION_WS_METHODS,
+    handle_phone_actions_and_probes_ws_rpc,
 )
 from .phone_ws_rpc_sessions import handle_profiles_projects_rollback_ws_rpc, handle_session_ws_rpc
 
@@ -39,11 +44,13 @@ JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     "projects.for_cwd", "projects.project_sessions", "projects.discover_repos", "projects.record_repos",
     # Rollback (2)
     "rollback.diff", "rollback.restore",
-    # Groups (17)
+    # Groups (19) & Bot Relay (4)
+    "groups.capabilities", "groups.list",
     "groups.list_all", "groups.create", "groups.state", "groups.disband", "groups.members.update",
     "groups.send", "groups.stop", "groups.continue", "groups.retry", "groups.discard",
     "groups.approve", "groups.promote", "groups.attachment.upload", "groups.attachment.download",
     "groups.peer.invite", "groups.peer.register", "groups.peer.revoke",
+    "bot_relay.deliver", "bot_relay.outbox.drain", "bot_relay.reply", "bot_relay.roster.sync",
     # Config / Skills / Tools / Cron / Plugins / MCP (11)
     "config.show", "config.set", "skills.manage", "skills.reload", "tools.show", "tools.configure",
     "cron.manage", "reload.mcp", "mcp.catalog", "plugins.catalog.lookup", "plugins.manage",
@@ -68,11 +75,10 @@ JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     "connectors.policy.get", "connectors.policy.set",
     "connectors.accounts.rename", "connectors.accounts.remove",
     "connectors.operation.status", "connectors.operation.wake",
-})
+}) | PARITY_JAEGER_WS_METHODS | LIVE_PROBE_AND_ACTION_WS_METHODS
 
 EXTENDED_PHONE_WS_METHODS: frozenset[str] = (
     JAEGER_BACKED_WS_METHODS
-    | PARITY_JAEGER_WS_METHODS
     | PARITY_UNSUPPORTED_BILLING_METHODS
     | POLICY_BLOCKED_WS_METHODS
     | UNSUPPORTED_WS_METHODS
@@ -100,15 +106,31 @@ def dispatch_extended_phone_ws_rpc(
     res = handle_profiles_projects_rollback_ws_rpc(method, p, store=store, state=state, workspace_root=workspace_root, caller=caller)
     if res is not None:
         return res
-    res = handle_groups_ws_rpc(method, p, state=state, workspace_root=workspace_root)
+    auth_id = (
+        str(store.phone_install_id())
+        if store is not None and hasattr(store, "phone_install_id")
+        else str(getattr(authority, "instance_id", "") or "jaeger-local")
+    )
+    res = handle_groups_ws_rpc(method, p, state=state, workspace_root=workspace_root, authority_gateway_id=auth_id)
     if res is not None:
         return res
+    if method in BOT_RELAY_WS_METHODS:
+        res = handle_bot_relay_ws_rpc(
+            method, p, store=store, authority=authority, caller=caller, state=state, workspace_root=workspace_root,
+        )
+        if res is not None:
+            return res
     res = handle_ops_and_interaction_ws_rpc(
         method, p, store=store, authority=authority, caller=caller, state=state, workspace_root=workspace_root, tools_provider=tools_provider
     )
     if res is not None:
         return res
     res = handle_media_and_attachments_ws_rpc(method, p, state=state, workspace_root=workspace_root)
+    if res is not None:
+        return res
+    res = handle_phone_actions_and_probes_ws_rpc(
+        method, p, store=store, state=state, tools_provider=tools_provider,
+    )
     if res is not None:
         return res
     res = handle_parity_ws_rpc(

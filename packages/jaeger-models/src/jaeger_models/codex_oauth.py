@@ -181,6 +181,43 @@ def _parse_completed_response(
     }
 
 
+def _consume_codex_sse_line(
+    line: str,
+    streamed_text: list[str],
+    streamed_thinking: list[str],
+) -> Mapping[str, Any] | None:
+    if not line or not line.startswith("data:"):
+        return None
+    payload_str = line[5:].strip()
+    if not payload_str or payload_str == "[DONE]":
+        return None
+    try:
+        ev = json.loads(payload_str)
+    except ValueError:
+        logger.debug("Skipping non-JSON SSE event from Codex OAuth", exc_info=True)
+        return None
+    if not isinstance(ev, Mapping):
+        return None
+    etype = str(ev.get("type") or "")
+    if etype == "response.output_text.delta":
+        delta = str(ev.get("delta") or "")
+        if delta:
+            streamed_text.append(delta)
+            _emit_delta("text", delta)
+    elif etype in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
+        delta = str(ev.get("delta") or "")
+        if delta:
+            streamed_thinking.append(delta)
+            _emit_delta("thinking", delta)
+    elif etype in ("error", "response.failed", "response.incomplete"):
+        err_obj = (ev.get("response") or {}).get("error") or ev.get("error") or ev
+        raise CodexOAuthFallbackError(f"Codex OAuth stream error: {err_obj}")
+    elif etype == "response.completed":
+        raw_resp = ev.get("response")
+        return raw_resp if isinstance(raw_resp, Mapping) else None
+    return None
+
+
 def complete_codex_oauth(
     model_id: str,
     model_slug: str,
@@ -224,36 +261,9 @@ def complete_codex_oauth(
                 raise CodexOAuthFallbackError(f"Codex OAuth HTTP {resp.status_code}: {detail}")
             for line in resp.iter_lines():
                 check_cancelled(cancel_event)
-                if not line or not line.startswith("data:"):
-                    continue
-                payload_str = line[5:].strip()
-                if not payload_str or payload_str == "[DONE]":
-                    continue
-                try:
-                    ev = json.loads(payload_str)
-                except ValueError:
-                    logger.debug("Skipping non-JSON SSE event from Codex OAuth", exc_info=True)
-                    continue
-                if not isinstance(ev, Mapping):
-                    continue
-                etype = str(ev.get("type") or "")
-                if etype == "response.output_text.delta":
-                    delta = str(ev.get("delta") or "")
-                    if delta:
-                        streamed_text.append(delta)
-                        _emit_delta("text", delta)
-                elif etype in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
-                    delta = str(ev.get("delta") or "")
-                    if delta:
-                        streamed_thinking.append(delta)
-                        _emit_delta("thinking", delta)
-                elif etype in ("error", "response.failed", "response.incomplete"):
-                    err_obj = (ev.get("response") or {}).get("error") or ev.get("error") or ev
-                    raise CodexOAuthFallbackError(f"Codex OAuth stream error: {err_obj}")
-                elif etype == "response.completed":
-                    raw_resp = ev.get("response")
-                    if isinstance(raw_resp, Mapping):
-                        completed = raw_resp
+                done = _consume_codex_sse_line(line, streamed_text, streamed_thinking)
+                if done is not None:
+                    completed = done
     except CodexOAuthFallbackError:
         raise
     except httpx.HTTPError as exc:

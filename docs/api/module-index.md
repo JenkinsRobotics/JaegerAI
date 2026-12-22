@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `3bd2821a1` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `df1b6599f` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verified` stays `false` until an operation passes a real runtime behavior test against Jaeger Gateway.
 
@@ -131,7 +131,7 @@ Generated against `0.0.9-dev` commit `3bd2821a1` from [`registry.json`](registry
 
 | Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |
 | --- | --- | --- | :---: | --- | --- | :---: |
-| EVENTS | `groups.changed` | `groups` |  | `absent` | — | `false` |
+| EVENTS | `groups.changed` | `groups` |  | `referenced_in_source` | — | `false` |
 | METHODS | `groups.approve` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.attachment.download` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.attachment.upload` | `groups` | yes | `handled` | — | `false` |
@@ -461,10 +461,10 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | EVENTS | `voice.transcript` | `voice` |  | `absent` | — | `false` |
 | EVENTS | `wake.detected` | `wake` |  | `absent` | — | `false` |
 | METHODS | `bot_delivery.list` | `bot_delivery` | yes | `handled` | — | `false` |
-| METHODS | `bot_relay.deliver` | `bot_relay` | yes | `unsupported` | — | `false` |
-| METHODS | `bot_relay.outbox.drain` | `bot_relay` | yes | `unsupported` | — | `false` |
-| METHODS | `bot_relay.reply` | `bot_relay` | yes | `unsupported` | — | `false` |
-| METHODS | `bot_relay.roster.sync` | `bot_relay` | yes | `unsupported` | — | `false` |
+| METHODS | `bot_relay.deliver` | `bot_relay` | yes | `handled` | — | `false` |
+| METHODS | `bot_relay.outbox.drain` | `bot_relay` | yes | `handled` | — | `false` |
+| METHODS | `bot_relay.reply` | `bot_relay` | yes | `handled` | — | `false` |
+| METHODS | `bot_relay.roster.sync` | `bot_relay` | yes | `handled` | — | `false` |
 | METHODS | `browser.manage` | `browser` | yes | `unsupported` | — | `false` |
 | METHODS | `clarify.lock` | `clarify` | yes | `handled` | — | `false` |
 | METHODS | `cli.exec` | `cli` | yes | `unsupported` | — | `false` |
@@ -519,7 +519,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `image.render` | `image` | yes | `handled` | — | `false` |
 | METHODS | `input.detect_drop` | `input` | yes | `handled` | — | `false` |
 | METHODS | `insights.get` | `insights` | yes | `handled` | — | `false` |
-| METHODS | `llm.oneshot` | `llm` | yes | `unsupported` | — | `false` |
+| METHODS | `llm.oneshot` | `llm` | yes | `handled` | — | `false` |
 | METHODS | `machine.facts` | `machine` | yes | `handled` | — | `false` |
 | METHODS | `media.attach` | `media` | yes | `handled` | — | `false` |
 | METHODS | `media.attach_bytes` | `media` | yes | `handled` | — | `false` |
@@ -560,7 +560,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `shared_metrics.status` | `shared_metrics` | yes | `unsupported` | — | `false` |
 | METHODS | `shared_metrics.update_run` | `shared_metrics` | yes | `unsupported` | — | `false` |
 | METHODS | `shell.exec` | `shell` | yes | `unsupported` | — | `false` |
-| METHODS | `slash.exec` | `slash` | yes | `unsupported` | — | `false` |
+| METHODS | `slash.exec` | `slash` | yes | `handled` | — | `false` |
 | METHODS | `spawn_tree.list` | `spawn_tree` | yes | `handled` | — | `false` |
 | METHODS | `spawn_tree.load` | `spawn_tree` | yes | `handled` | — | `false` |
 | METHODS | `spawn_tree.save` | `spawn_tree` | yes | `handled` | — | `false` |
@@ -581,15 +581,15 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `vault.unlock` | `vault` | yes | `policy_blocked` | — | `false` |
 | METHODS | `vault.update` | `vault` | yes | `policy_blocked` | — | `false` |
 | METHODS | `verification.status` | `verification` | yes | `handled` | — | `false` |
-| METHODS | `voice.record` | `voice` | yes | `unsupported` | — | `false` |
-| METHODS | `voice.toggle` | `voice` | yes | `unsupported` | — | `false` |
-| METHODS | `voice.tts` | `voice` | yes | `unsupported` | — | `false` |
-| METHODS | `wake.feed` | `wake` | yes | `unsupported` | — | `false` |
-| METHODS | `wake.pause` | `wake` | yes | `unsupported` | — | `false` |
-| METHODS | `wake.resume` | `wake` | yes | `unsupported` | — | `false` |
-| METHODS | `wake.start` | `wake` | yes | `unsupported` | — | `false` |
-| METHODS | `wake.status` | `wake` | yes | `unsupported` | — | `false` |
-| METHODS | `wake.stop` | `wake` | yes | `unsupported` | — | `false` |
+| METHODS | `voice.record` | `voice` | yes | `handled` | — | `false` |
+| METHODS | `voice.toggle` | `voice` | yes | `handled` | — | `false` |
+| METHODS | `voice.tts` | `voice` | yes | `handled` | — | `false` |
+| METHODS | `wake.feed` | `wake` | yes | `handled` | — | `false` |
+| METHODS | `wake.pause` | `wake` | yes | `handled` | — | `false` |
+| METHODS | `wake.resume` | `wake` | yes | `handled` | — | `false` |
+| METHODS | `wake.start` | `wake` | yes | `handled` | — | `false` |
+| METHODS | `wake.status` | `wake` | yes | `handled` | — | `false` |
+| METHODS | `wake.stop` | `wake` | yes | `handled` | — | `false` |
 | SERVER_REQUESTS | `display.install.sudo` | `display` |  | `absent` | — | `false` |
 | SERVER_REQUESTS | `terminal.read` | `terminal` |  | `absent` | — | `false` |
 | Web routes | `DELETE /api/dashboard/agent-plugins/{name:path}` | `dashboard` |  | `method_mismatch` | JR-STUB-H001 / JR-011 | `false` |

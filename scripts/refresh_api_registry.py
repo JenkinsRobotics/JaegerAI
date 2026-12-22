@@ -160,12 +160,17 @@ def _scan_gateway_sources() -> dict[str, Any]:
     disp_txt = sources.get("phone_ws_rpc_dispatch.py", "")
     media_txt = sources.get("phone_ws_rpc_media_sys.py", "")
     parity_txt = sources.get("phone_ws_rpc_parity.py", "")
+    actions_txt = sources.get("phone_ws_rpc_phone_actions.py", "")
     return {
         "all_text": all_text,
         "reg_routes": reg_routes,
         "reg_paths": {p for _, p in reg_routes},
         "honest_routes": honest_routes,
-        "jaeger_backed_ws": _extract_set(disp_txt, "JAEGER_BACKED_WS_METHODS") | _extract_set(parity_txt, "PARITY_JAEGER_WS_METHODS"),
+        "jaeger_backed_ws": (
+            _extract_set(disp_txt, "JAEGER_BACKED_WS_METHODS")
+            | _extract_set(parity_txt, "PARITY_JAEGER_WS_METHODS")
+            | _extract_set(actions_txt, "LIVE_PROBE_AND_ACTION_WS_METHODS")
+        ),
         "policy_blocked_ws": _extract_set(media_txt, "POLICY_BLOCKED_WS_METHODS"),
         "unsupported_ws": _extract_set(media_txt, "UNSUPPORTED_WS_METHODS") | _extract_set(parity_txt, "PARITY_UNSUPPORTED_BILLING_METHODS"),
     }

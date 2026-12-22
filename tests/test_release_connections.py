@@ -111,7 +111,10 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                     reply = await ws.receive_json(timeout=4)
                     assert reply["id"] == 55 and "result" in reply, reply
                     return reply["result"]
-                assert not (await phone_request("groups.capabilities"))["driver"]
+                caps = await phone_request("groups.capabilities")
+                assert caps["driver"] is True
+                assert caps["room_link"]["enabled"] is True
+                assert "default" in caps["seatable_profiles"]
                 assert (await phone_request("groups.list"))["rooms"] == []
                 for path in ("/api/skills", "/api/cron/jobs", "/api/dashboard/plugins/hub"):
                     assert (await client.get(base + path)).status == 401

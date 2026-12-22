@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "3bd2821a1",
+  "revision": "df1b6599f",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -10208,7 +10208,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -10230,7 +10230,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -10252,7 +10252,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -10274,7 +10274,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12210,7 +12210,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15048,7 +15048,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15730,7 +15730,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15752,7 +15752,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15774,7 +15774,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15796,7 +15796,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15818,7 +15818,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15840,7 +15840,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15862,7 +15862,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15884,7 +15884,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15906,7 +15906,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unsupported"
+      "repo_status": "handled"
     },
     {
       "surface": "EVENTS",
@@ -16324,7 +16324,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "referenced_in_source"
     },
     {
       "surface": "EVENTS",
@@ -18182,13 +18182,13 @@
       "method_mismatch": 23
     },
     "METHODS": {
-      "handled": 185,
-      "unsupported": 74,
+      "handled": 200,
+      "unsupported": 59,
       "policy_blocked": 12
     },
     "EVENTS": {
-      "absent": 67,
-      "referenced_in_source": 15
+      "absent": 66,
+      "referenced_in_source": 16
     },
     "SERVER_REQUESTS": {
       "referenced_in_source": 3,

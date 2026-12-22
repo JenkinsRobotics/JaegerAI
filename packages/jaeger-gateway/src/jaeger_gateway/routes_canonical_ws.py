@@ -803,9 +803,6 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             from .phone_catalog import picker, provider_config
             return provider_config(picker(await listener.model_inventory(), model))
         return chat_read(method, params, model)
-    result = phone_probe(method)
-    if result is not None:
-        return result
     if method in ("session.title", "session.archive"):
         from .phone_mutations import mutate
         return mutate(directory, caller, method, params, profile)
@@ -843,7 +840,36 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             tools_provider=_tprov if callable(_tprov) else None,
         )
         if ext is not None:
+            if method in ("groups.create", "groups.send", "groups.members.update", "groups.disband", "groups.rename"):
+                if method == "groups.send" and not params.get("no_reply") and store is not None:
+                    gid = str(ext.get("room_id") or ext.get("group_id") or "")
+                    user_text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
+                    if gid and user_text:
+                        try:
+                            main_sid = str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
+                            authority.dispatch(
+                                "prompt.submit",
+                                {"session_id": main_sid, "text": f"[Group {gid}] {user_text}"},
+                                lambda s, c: pending.append((s, c)),
+                                caller=caller,
+                            )
+                        except Exception:
+                            logging.getLogger(__name__).debug("Could not dispatch group turn for %s", gid, exc_info=True)
+                await subscriptions.send({
+                    "jsonrpc": "2.0",
+                    "method": "event",
+                    "params": {
+                        "event": "groups.changed",
+                        "type": "groups.changed",
+                        "authority_epoch": authority.authority_epoch,
+                        "timestamp_ms": _now_ms(),
+                        "payload": {"room_id": ext.get("room_id") or ext.get("group_id") or "", "action": method, "room": ext.get("room")},
+                    },
+                })
             return ext
+    result = phone_probe(method)
+    if result is not None:
+        return result
     result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
     if method == "runtime.describe":
         allowed = PHONE_METHODS | specialist_methods if "phone:specialist" in caller.scopes else PHONE_METHODS

@@ -227,6 +227,8 @@ def active_sessions(rows, current_id, attached, model):
 
 # A paired phone has a chat capability. These discovery calls describe what
 # that capability exposes, without reading the Mac's configuration or accounts.
+from .phone_ws_rpc_groups_relay import build_groups_capabilities
+
 CHAT_READS = frozenset({"commands.catalog", "config.get", "process.list", "rollback.list",
                         "session.control.read", "session.usage"})
 
@@ -280,9 +282,7 @@ def phone_probe(method):
     if method == "groups.list":
         return dict(rooms=[], next_offset=None)
     if method == "groups.capabilities":
-        return dict(protocol_version=1, driver=False, persistent_process=False, authority_gateway_id="",
-                    room_link=dict(enabled=False, reason="Group chats are unavailable on this pairing."),
-                    features=[], methods=[], max_log_limit=0, seatable_profiles=[])
+        return build_groups_capabilities()
     if method == "ping":
         return {"pong": True}
     return None

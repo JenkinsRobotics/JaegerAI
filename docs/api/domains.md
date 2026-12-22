@@ -1,6 +1,6 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
 
-Generated against `0.0.9-dev` commit `3bd2821a1`. Single source of truth: [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `df1b6599f`. Single source of truth: [`registry.json`](registry.json).
 Total packages: **35** (**33** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
 Total tracked API doors: **803** (**0** runtime-verified).
 
@@ -10,14 +10,14 @@ Total tracked API doors: **803** (**0** runtime-verified).
 | **Perception** | `jaeger-browser`, `jaeger-vision`, `jaeger-wake`, `jaeger-whisper-stt` | 12 | 8 | 0 |
 | **Memory** | `jaeger-checkpoints`, `jaeger-memory` | 65 | 59 | 4 |
 | **Learning** | `jaeger-evals` | 8 | 8 | 3 |
-| **Communication** | `jaeger-channels`, `jaeger-protocols` | 43 | 39 | 9 |
+| **Communication** | `jaeger-channels`, `jaeger-protocols` | 43 | 40 | 9 |
 | **Personality** | `jaeger-avatar`, `jaeger-kokoro-tts` | 46 | 28 | 1 |
 | **Decision-making** | `jaeger-orchestration` | 53 | 52 | 42 |
 | **Skills & Tools** | `jaeger-mcp`, `jaeger-skills`, `jaeger-tools` | 62 | 60 | 12 |
 | **Automation** | `jaeger-reliability` | 21 | 19 | 1 |
 | **Motor control** | `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft` | 0 | 0 | 0 |
 | **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 0 | 0 |
-| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 169 | 8 |
+| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 184 | 8 |
 | **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 13 | 9 |
 | **Storage** | `jaeger-contracts` | 71 | 58 | 5 |
 | **Security** | `jaeger-authority` | 35 | 20 | 11 |
@@ -43,7 +43,7 @@ Total tracked API doors: **803** (**0** runtime-verified).
 
 ### Communication
 - **Packages:** `jaeger-channels`, `jaeger-protocols`
-- **Doors (43):** absent: 1, handled: 25, method_mismatch: 3, registered: 14
+- **Doors (43):** handled: 25, method_mismatch: 3, referenced_in_source: 1, registered: 14
 
 ### Personality
 - **Packages:** `jaeger-avatar`, `jaeger-kokoro-tts`
@@ -72,7 +72,7 @@ Total tracked API doors: **803** (**0** runtime-verified).
 
 ### Interfaces
 - **Packages:** `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`
-- **Doors (307):** absent: 55, handled: 70, honest_error: 16, method_mismatch: 7, policy_blocked: 12, referenced_in_source: 13, registered: 86, unsupported: 48
+- **Doors (307):** absent: 55, handled: 85, honest_error: 16, method_mismatch: 7, policy_blocked: 12, referenced_in_source: 13, registered: 86, unsupported: 33
 
 ### Connectivity
 - **Packages:** `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube`

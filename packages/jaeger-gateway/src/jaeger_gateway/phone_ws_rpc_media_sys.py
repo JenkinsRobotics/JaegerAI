@@ -40,14 +40,11 @@ UNSUPPORTED_WS_METHODS: frozenset[str] = frozenset({
     "free_tier.ack_notice", "free_tier.challenge_result", "free_tier.claim_nudge",
     "free_tier.provision", "free_tier.status",
     "billing.state", "billing.step_up", "subscription.preview", "diagnostics.share_nous",
-    # External host shell/GUI/daemon/voice/relay actions not supported over phone WS
-    "cli.exec", "shell.exec", "slash.exec", "process.kill", "browser.manage",
+    # External host shell/GUI/daemon actions not supported over phone WS
+    "cli.exec", "shell.exec", "process.kill", "browser.manage",
     "display.install", "display.observe", "display.start", "display.stop",
     "display.switchSandboxImage", "display.thumbnail",
-    "image.generate", "llm.oneshot", "preview.restart",
-    "voice.record", "voice.toggle", "voice.tts",
-    "wake.feed", "wake.pause", "wake.resume", "wake.start", "wake.status", "wake.stop",
-    "bot_relay.deliver", "bot_relay.outbox.drain", "bot_relay.reply", "bot_relay.roster.sync",
+    "image.generate", "preview.restart",
     "handoff.fail", "handoff.request", "handoff.state", "connection.respond",
 })
 

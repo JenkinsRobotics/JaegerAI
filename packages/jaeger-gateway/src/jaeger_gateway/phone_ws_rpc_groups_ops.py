@@ -8,6 +8,12 @@ from typing import Any, Callable, Mapping
 
 from .contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
+from .phone_ws_rpc_groups_relay import (
+    build_groups_capabilities,
+    format_hermes_room,
+    mint_room_invite_grant,
+    normalize_room_member,
+)
 
 _SECRET_FRAGMENTS = ("key", "secret", "token", "password", "passwd", "oauth", "credential", "cookie")
 _SLASH_COMMANDS = [
@@ -39,57 +45,119 @@ def handle_groups_ws_rpc(
     *,
     state: PhoneBridgeState,
     workspace_root: Path,
+    authority_gateway_id: str = "jaeger-local",
 ) -> dict[str, Any] | None:
     """Handle groups.* WS RPC methods backed by PhoneBridgeState."""
+    if method == "groups.capabilities":
+        profile = str(params.get("profile") or "default").strip() or "default"
+        return build_groups_capabilities(
+            authority_gateway_id=authority_gateway_id,
+            profile=profile,
+            seatable_profiles=["default"],
+        )
+
+    if method == "groups.list":
+        include_disbanded = bool(params.get("include_disbanded", False))
+        groups = state.get_section("groups") or {}
+        rooms = [
+            format_hermes_room(v, authority_gateway_id=authority_gateway_id)
+            for v in groups.values()
+            if isinstance(v, dict) and (include_disbanded or not v.get("disbanded_at"))
+        ]
+        rooms.sort(key=lambda r: float(r.get("updated_at") or 0.0), reverse=True)
+        return {"rooms": rooms, "next_offset": None}
+
     if method == "groups.list_all":
         groups = state.get_section("groups") or {}
         items = [v for v in groups.values() if isinstance(v, dict)]
-        return {"groups": items, "count": len(items)}
+        rooms = [format_hermes_room(v, authority_gateway_id=authority_gateway_id) for v in items]
+        return {"groups": items, "rooms": rooms, "count": len(items)}
 
     if method == "groups.create":
         name = str(params.get("name") or params.get("title") or "").strip()
         if not name:
             raise ContractValidationError(4001, "Group name is required")
-        gid = str(params.get("group_id") or f"grp_{uuid.uuid4().hex[:8]}").strip()
-        members = [str(m) for m in (params.get("members") or []) if str(m).strip()]
-        rec = {"id": gid, "name": name[:120], "members": members, "status": "idle", "messages": [], "created_at": time.time()}
+        gid = str(params.get("room_id") or params.get("group_id") or f"grp_{uuid.uuid4().hex[:8]}").strip()
+        raw_members = params.get("members") or []
+        members = [normalize_room_member(m) for m in raw_members if m]
+        now = time.time()
+        rec = {
+            "id": gid,
+            "room_id": gid,
+            "name": name[:120],
+            "members": members,
+            "authority_gateway_id": authority_gateway_id,
+            "authority_epoch": 1,
+            "revision": 1,
+            "latest_seq": 0,
+            "status": "idle",
+            "messages": [],
+            "created_at": now,
+            "updated_at": now,
+        }
         state.update_section("groups", lambda s: {**s, gid: rec})
-        return {"ok": True, "group": rec}
+        return {"ok": True, "room": format_hermes_room(rec, authority_gateway_id=authority_gateway_id), "group": rec}
 
     if not method.startswith("groups."):
         return None
 
-    gid = str(params.get("group_id") or params.get("id") or "").strip()
+    gid = str(params.get("room_id") or params.get("group_id") or params.get("id") or "").strip()
     groups = state.get_section("groups") or {}
     grp = groups.get(gid)
 
     if method == "groups.state":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
-        return {"group": grp}
+        return {"room": format_hermes_room(grp, authority_gateway_id=authority_gateway_id), "group": grp}
 
     if method == "groups.disband":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
         state.update_section("groups", lambda s: {k: v for k, v in s.items() if k != gid})
-        return {"ok": True, "disbanded": gid}
+        return {"ok": True, "disbanded": gid, "room_id": gid}
 
     if method == "groups.members.update":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
-        members = [str(m) for m in (params.get("members") or []) if str(m).strip()]
-        updated = state.update_section("groups", lambda s: {**s, gid: {**s[gid], "members": members, "updated_at": time.time()}})
-        return {"ok": True, "group": updated[gid]}
+        members = [normalize_room_member(m) for m in (params.get("members") or []) if m]
+        updated = state.update_section(
+            "groups",
+            lambda s: {**s, gid: {**s[gid], "members": members, "revision": int(s[gid].get("revision") or 1) + 1, "updated_at": time.time()}},
+        )
+        return {"ok": True, "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id), "group": updated[gid]}
 
     if method == "groups.send":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
-        text = str(params.get("text") or params.get("content") or "").strip()
+        text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
         if not text:
             raise ContractValidationError(4001, "Message text is required")
-        msg = {"id": f"gmsg_{uuid.uuid4().hex[:8]}", "sender": str(params.get("sender") or "user"), "text": text[:16384], "ts": time.time()}
-        updated = state.update_section("groups", lambda s: {**s, gid: {**s[gid], "messages": [*(s[gid].get("messages") or [])[-199:], msg], "status": "active"}})
-        return {"ok": True, "group_id": gid, "message": msg, "message_count": len(updated[gid]["messages"])}
+        now = time.time()
+        next_seq = int(grp.get("latest_seq") or len(grp.get("messages") or [])) + 1
+        msg = {"id": f"gmsg_{uuid.uuid4().hex[:8]}", "seq": next_seq, "sender": str(params.get("sender") or "user"), "text": text[:16384], "ts": now}
+        updated = state.update_section(
+            "groups",
+            lambda s: {
+                **s,
+                gid: {
+                    **s[gid],
+                    "messages": [*(s[gid].get("messages") or [])[-199:], msg],
+                    "latest_seq": next_seq,
+                    "revision": int(s[gid].get("revision") or 1) + 1,
+                    "status": "active",
+                    "updated_at": now,
+                },
+            },
+        )
+        return {
+            "ok": True,
+            "room_id": gid,
+            "group_id": gid,
+            "seq": next_seq,
+            "message": msg,
+            "message_count": len(updated[gid]["messages"]),
+            "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id),
+        }
 
     if method in ("groups.stop", "groups.continue", "groups.retry", "groups.discard", "groups.approve", "groups.promote"):
         if not isinstance(grp, dict):
@@ -123,12 +191,25 @@ def handle_groups_ws_rpc(
         return {"ok": True, "attachment": meta, "content": p.read_text(encoding="utf-8", errors="replace")}
 
     if method == "groups.peer.invite":
-        if not isinstance(grp, dict):
-            raise ContractValidationError(4004, f"Group '{gid}' not found")
-        invite_id = f"inv_{uuid.uuid4().hex[:10]}"
-        rec = {"invite_id": invite_id, "group_id": gid, "created_at": time.time(), "revoked": False}
+        profile = str(params.get("profile") or "default").strip() or "default"
+        ttl = float(params.get("ttl_seconds") or 3600.0)
+        grant_info = mint_room_invite_grant(
+            state,
+            room_id=gid or str(params.get("room_id") or ""),
+            authority_gateway_id=authority_gateway_id,
+            profile=profile,
+            ttl_seconds=ttl,
+        )
+        invite_id = grant_info["grant_id"]
+        rec = {
+            "invite_id": invite_id,
+            "group_id": gid,
+            "room_id": gid,
+            "created_at": time.time(),
+            "revoked": False,
+        }
         state.update_section("group_peers", lambda s: {**s, invite_id: rec})
-        return {"ok": True, "invite": rec}
+        return {"ok": True, "invite": rec, **grant_info}
 
     if method == "groups.peer.register":
         invite_id = str(params.get("invite_id") or "").strip()
