@@ -399,7 +399,7 @@ export default function Page({ gateway }: TabProps) {
           <div className="ns-line">
             <div>
               <strong>Mail Client</strong>
-              <small>Gateway-owned local integration; no browser or Hermes cron owns Mail permissions.</small>
+              <small>Gateway-owned local integration; no browser or external scheduler owns Mail permissions.</small>
             </div>
             <strong>{accountView.clientName}</strong>
           </div>

@@ -2,7 +2,7 @@
 // New chat row, an "Agents" section holding one machine ("This device") and one card per agent, with
 // the agent's conversations listed under it (title, relative time). Create, switch, rename (inline)
 // and delete (a confirm step: the first click asks, the second confirms; anything else cancels).
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Bot, Check, CheckCheck, ChevronDown, ListFilter, MessageSquare, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import { relativeTime } from './format.ts';
 import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
@@ -148,11 +148,33 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
     setFilterOpen(false);
   };
 
+  const [remoteGroups, setRemoteGroups] = useState<Array<{ sessionId: string; title: string; updatedAt: number; memberCount: number }>>([]);
+  useEffect(() => {
+    let active = true;
+    api?.listGroups?.()
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setRemoteGroups(rows);
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [api, sessions.length, connection]);
   const filtering = isFiltering(filter);
   const tag = agentTag(agentName);
   const otherAgents = agents.filter((a) => a.id.toLowerCase() !== 'jaeger' && a.name.toLowerCase() !== agentName.toLowerCase());
+  const groupCandidateAgents = useMemo(() => {
+    const hasPrimary = agents.some((a) => a.id.toLowerCase() === 'jaeger' || a.name.toLowerCase() === agentName.toLowerCase());
+    return hasPrimary ? agents : [{ id: 'jaeger', name: agentName }, ...agents];
+  }, [agents, agentName]);
   const totalAgentCount = 1 + otherAgents.length;
-  const groupSessions = visible.filter((s) => /group|\+|,/i.test(s.title || '') && s.sessionId.startsWith('group'));
+  const sessionGroups = visible.filter((s) => s.isGroup || s.sessionId.startsWith('group'));
+  const groupSessions = useMemo(() => {
+    const byId = new Map<string, { sessionId: string; title: string; updatedAt: number; memberCount?: number }>();
+    for (const s of sessionGroups) byId.set(s.sessionId, s);
+    for (const rg of remoteGroups) {
+      if (!byId.has(rg.sessionId)) byId.set(rg.sessionId, rg);
+    }
+    return [...byId.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }, [sessionGroups, remoteGroups]);
   const orbGradients = [
     'linear-gradient(135deg, #8585ff, #2323f0)',
     'linear-gradient(135deg, #facc15, #eab308)',
@@ -237,8 +259,8 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
           {(panel==='create'||panel==='group')&&<form onSubmit={e=>{e.preventDefault();const data=new FormData(e.currentTarget);const title=String(data.get('name')||'').trim();const ids=data.getAll('member').map(String);if(panel==='group'&&ids.length<2){report('Select at least two agents.');return;}if(title)void submit(ids,title);}}>
             <strong>{panel==='create'?'New agent':'New group chat'}</strong>
             <input required name="name" placeholder="Name" aria-label="Name"/>
-            {panel==='group'&&agents.map(a=><label key={a.id}><input name="member" type="checkbox" value={a.id}/>{a.name}</label>)}
-            <button disabled={busy||panel==='group'&&agents.length<2}>Create</button></form>}
+            {panel==='group'&&groupCandidateAgents.map(a=><label key={a.id}><input name="member" type="checkbox" value={a.id}/>{a.name}</label>)}
+            <button disabled={busy||panel==='group'&&groupCandidateAgents.length<2}>Create</button></form>}
           {notice&&<small role="status">{notice}</small>}
         </div>}
         <section className="nx-rail-section nx-rail-groups" aria-label="Group chats">

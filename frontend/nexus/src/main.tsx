@@ -23,7 +23,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './jaeger-tokens-bridge.css';
 import './app.css';
-import './layout/hermes-layout.css';
+import './layout/jaeger-layout.css';
 import './layout/round1.css';
 import './layout/round2.css';
 import { health, hear, interrupt, listen, loadConfig, loadOlderHistory, newTopic, pending, say, sayWithImages, speakAloud, wear, type CameraStateEvent, type Config, type Health, type VisionObservation } from './agent.ts';
@@ -816,6 +816,11 @@ function App() {
     : page === 'studio' ? <section className="pane">
         <div className="nx-workspace-settings">
           <nav className="nx-settings-tabs" aria-label="Studio sections">
+            {['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname) && (
+              <a className="ghost link" href="http://127.0.0.1:34176/" target="_blank" rel="noopener noreferrer">
+                <Clapperboard size={16} aria-hidden="true" /> Creator Studio ↗
+              </a>
+            )}
             {OFFICE_TABS.map(tab => (
               <button key={tab.id} type="button" aria-pressed={activeOfficeTab.id === tab.id} onClick={() => setOfficeTab(tab.id)}>{tab.icon}<span>{tab.label}</span></button>
             ))}

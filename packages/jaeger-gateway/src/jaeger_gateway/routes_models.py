@@ -57,6 +57,26 @@ def _openai_model_entries(info: dict[str, Any]) -> list[dict[str, Any]]:
     return entries
 
 
+def _hydrate_catalog_models(
+    raw_models: list[Any],
+    saved_options: dict[str, dict[str, Any]],
+) -> list[Any]:
+    """Attach display labels and persisted per-model options to catalog rows."""
+    out: list[Any] = []
+    for m in raw_models:
+        if not isinstance(m, dict):
+            out.append(m)
+            continue
+        mid = str(m.get("id") or "")
+        prov = str(m.get("provider") or "")
+        opts = saved_options.get(mid) or (saved_options.get(f"{prov}:{mid}") if prov else None)
+        entry = {**m, "label": m.get("name") or mid} if not m.get("label") else dict(m)
+        if isinstance(opts, dict) and opts:
+            entry["options"] = {**(entry.get("options") if isinstance(entry.get("options"), dict) else {}), **opts}
+        out.append(entry)
+    return out
+
+
 def register_models_routes(
     app: web.Application,
     *,
@@ -98,11 +118,9 @@ def register_models_routes(
         raw_models = list((info.get("all_models") if include_hidden and "all_models" in info else info.get("models")) or [])
         public_info = {k: v for k, v in info.items() if k != "all_models"}
         openai_data = _openai_model_entries({**public_info, "models": raw_models})
-        # Additive: Nexus reads a display `label` for every model; entries without one fall back to name/id.
-        catalog_models = [
-            {**m, "label": m.get("name") or m.get("id")} if isinstance(m, dict) and not m.get("label") else m
-            for m in raw_models
-        ]
+        from .routes_nexus_v1 import load_model_options_map
+        saved_options = await asyncio.to_thread(load_model_options_map, state_dir)
+        catalog_models = _hydrate_catalog_models(raw_models, saved_options)
         return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **public_info, "models": catalog_models})
 
     async def retrieve_model(request: web.Request) -> web.Response:

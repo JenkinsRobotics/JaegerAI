@@ -25,7 +25,19 @@ logger = logging.getLogger(__name__)
 SQLITE_MAGIC = b"SQLite format 3\x00"
 MANIFEST_FILENAME = "manifest.json"
 DEFAULT_EXTENSIONS: tuple[str, ...] = (".db", ".sqlite", ".sqlite3")
-_SKIP_DIR_NAMES = frozenset({".git", "__pycache__", "node_modules", "worktrees"})
+_SKIP_DIR_NAMES = frozenset({
+    ".git",
+    "__pycache__",
+    "node_modules",
+    "worktrees",
+    "venv",
+    ".venv",
+    "cache",
+    "logs",
+    "tmp",
+    "media",
+    "uploads",
+})
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
 

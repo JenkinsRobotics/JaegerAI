@@ -419,6 +419,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     approveTaskBoardReview: (itemId, input) => rest.approveTaskBoardReview(itemId, input),
     requestTaskBoardChanges: (itemId, input) => rest.requestTaskBoardChanges(itemId, input),
     listPages: (botId, limit) => rest.listPages(botId, limit),
+    listLearningKnowledge: () => rest.listLearningKnowledge(),
     getPage: (slug) => rest.getPage(slug),
     savePage: (input) => rest.savePage(input),
     deletePage: (slug) => rest.deletePage(slug),

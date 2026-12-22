@@ -94,6 +94,10 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   const status = text(row.status);
   if (status) summary.status = status;
   if(typeof row.pinned==='boolean')summary.pinned=row.pinned;
+  const meta = isRecord(row.metadata) ? row.metadata : null;
+  if (sessionId.startsWith('group') || meta?.kind === 'group' || typeof meta?.group_id === 'string') {
+    summary.isGroup = true;
+  }
   return summary;
 }
 
@@ -228,6 +232,46 @@ export class RestClient {
       throw new GatewayHttpError(text(data.error, 'Gateway refused the request'), response.status);
     }
     return data as T;
+  }
+
+  async listLearningKnowledge(): Promise<Array<{ id: string; kind: 'learning' | 'wiki'; title: string; summary: string; tags: string[]; updatedAt: number }>> {
+    const [learnRes, wikiRes] = await Promise.allSettled([
+      this.call<Json>('GET', '/v1/memory/learning'),
+      this.call<Json>('GET', '/v1/memory/wiki'),
+    ]);
+    const out: Array<{ id: string; kind: 'learning' | 'wiki'; title: string; summary: string; tags: string[]; updatedAt: number }> = [];
+    if (learnRes.status === 'fulfilled' && Array.isArray(learnRes.value.entries)) {
+      for (const e of learnRes.value.entries) {
+        if (!isRecord(e)) continue;
+        const id = text(e.id) || text(e.entry_id);
+        if (!id) continue;
+        out.push({
+          id: `learn:${id}`,
+          kind: 'learning',
+          title: text(e.title) || text(e.topic) || text(e.category) || 'Learned note',
+          summary: text(e.content) || text(e.lesson) || text(e.summary),
+          tags: Array.isArray(e.tags) ? e.tags.map(String) : text(e.category) ? [text(e.category)] : [],
+          updatedAt: num(e.updated_at) ?? num(e.created_at) ?? 0,
+        });
+      }
+    }
+    if (wikiRes.status === 'fulfilled' && Array.isArray(wikiRes.value.pages)) {
+      for (const p of wikiRes.value.pages) {
+        if (!isRecord(p)) continue;
+        const slug = text(p.slug) || text(p.title);
+        if (!slug) continue;
+        out.push({
+          id: `wiki:${slug}`,
+          kind: 'wiki',
+          title: text(p.title) || slug,
+          summary: (text(p.summary) || text(p.excerpt) || text(p.content)).slice(0, 280),
+          tags: Array.isArray(p.tags) ? p.tags.map(String) : ['wiki'],
+          updatedAt: num(p.updated_at) ?? num(p.mtime) ?? 0,
+        });
+      }
+    }
+    out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    return out;
   }
 
   async listSessions(): Promise<SessionSummary[]> {
@@ -902,6 +946,16 @@ export class RestClient {
     createGroup:async(title:string,agentIds:string[])=>{
       const r=await this.call<Json>('POST','/v1/sessions/groups',{title,agent_ids:agentIds});
       const session=toSessionSummary(r.session);if(!session)throw Error('Group not confirmed');return session;
+    },
+    listGroups:async()=>{
+      const r=await this.call<Json>('GET','/v1/sessions/groups');
+      const rows=Array.isArray(r.groups)?r.groups:[];
+      return rows.filter(isRecord).map(g=>({
+        sessionId:text(g.session_id)||text(g.group_id)||text(g.id),
+        title:text(g.title)||'Group Chat',
+        updatedAt:secondsToMs(g.updated_at),
+        memberCount:Array.isArray(g.members)?g.members.length:2,
+      })).filter(g=>Boolean(g.sessionId));
     },
     chat:async(agentId:string)=>{
       const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId});

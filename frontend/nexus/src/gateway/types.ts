@@ -29,7 +29,7 @@ export type HistoryMessage = {
   metadata?: Record<string, unknown>;
 };
 
-export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string };
+export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string; isGroup?: boolean };
 export type SessionExportFormat = 'md' | 'jsonl';
 export type SessionExportFile = { filename: string; mime: string; text: string };
 /** One message match from GET /v1/chat/search. The excerpt marks matched words with [brackets]. */
@@ -317,6 +317,7 @@ export interface Gateway {
     status():Promise<{inbox?:number;routineAlert?:boolean}>;
     createAgent(name:string):Promise<{id:string;name:string}>;
     createGroup(title:string,agentIds:string[]):Promise<SessionSummary>;
+    listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number}>>;
     agents():Promise<{id:string;name:string}[]>;
     chat(agentId:string):Promise<SessionSummary>;
   };
@@ -431,6 +432,7 @@ export interface Gateway {
   requestTaskBoardChanges?(itemId: string, input: TaskBoardReviewDecisionInput): Promise<TaskBoardReviewDecisionResult>;
   /** G11 list live pages / canvases (GET /v1/pages). */
   listPages?(botId?: string, limit?: number): Promise<LivePage[]>;
+  listLearningKnowledge?(): Promise<Array<{ id: string; kind: 'learning' | 'wiki'; title: string; summary: string; tags: string[]; updatedAt: number }>>;
   /** G11 fetch one live page by slug or pageId (GET /v1/pages/{slug}). */
   getPage?(slug: string): Promise<LivePage>;
   /** G11 create or update a live page / canvas (POST /v1/pages). */

@@ -37,7 +37,28 @@ import type { PageProps } from './shared'
 // client handles a checked file/link or save dialog. Never execute a supplied path here.
 const ARTIFACT_FILTERS = ['all','image','file','link'] as const
 type ArtifactFilter = typeof ARTIFACT_FILTERS[number]
-type LibraryTab = ArtifactFilter | 'pages'
+type LibraryTab = ArtifactFilter | 'pages' | 'learning'
+type LearningEntry = {
+  id: string; kind: 'learning' | 'wiki'; title: string; summary: string; tags: string[]; updatedAt: number
+}
+function useLearningKnowledge(gateway: PageProps['gateway']) {
+  const [items, setItems] = useState<LearningEntry[]>([])
+  const [refreshing, setRefreshing] = useState(false)
+  const [error, setError] = useState('')
+  const [revision, reload] = useState(0)
+  useEffect(() => {
+    if (!gateway.listLearningKnowledge) return
+    let active = true
+    setRefreshing(true)
+    setError('')
+    gateway.listLearningKnowledge()
+      .then(rows => { if (active && Array.isArray(rows)) setItems(rows) })
+      .catch(() => { if (active) setError('Could not load learning & wiki knowledge.') })
+      .finally(() => { if (active) setRefreshing(false) })
+    return () => { active = false }
+  }, [gateway, revision])
+  return { items, refreshing, error, refresh: () => reload(r => r + 1) }
+}
 type ArtifactRecord = {
   id:string; kind:Exclude<ArtifactFilter,'all'>; label:string; value:string
   sessionId:string; sessionTitle:string; timestamp:number
@@ -1457,9 +1478,10 @@ export default function Page({gateway,go,back}:PageProps) {
   const api = gateway.destinations
   const index = useItemIndex(api)
   const livePages = useLivePages(gateway)
+  const learning = useLearningKnowledge(gateway)
   const [notice,setNotice] = useState('')
   const [tab,setTab] = useState<LibraryTab>('all')
-  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', pages: '' })
+  const [queries, setQueries] = useState<Record<LibraryTab, string>>({ all: '', image: '', file: '', link: '', pages: '', learning: '' })
   const [pages, setPages] = useState<Record<ArtifactFilter, number>>({ all: 1, image: 1, file: 1, link: 1 })
   const [preview, setPreview] = useState<null | string>(null)
   const [activePageSlug, setActivePageSlug] = useState<null | string>(null)
@@ -1477,13 +1499,14 @@ export default function Page({gateway,go,back}:PageProps) {
 
   useRefreshHotkey(() => {
     if (tab === 'pages') void livePages.refresh()
+    else if (tab === 'learning') void learning.refresh()
     else void index.refresh()
   })
 
   const deferredQuery = useDeferredValue(queries[tab])
   const query = deferredQuery.trim().toLowerCase()
 
-  const artifactTab: ArtifactFilter = tab === 'pages' ? 'all' : tab
+  const artifactTab: ArtifactFilter = tab === 'pages' || tab === 'learning' ? 'all' : tab
 
   const { images, rows } = useMemo(() => {
     const kept = items.filter(
@@ -1615,19 +1638,28 @@ export default function Page({gateway,go,back}:PageProps) {
 
   )
 
-  const searchPlaceholder = tab === 'pages' ? 'Search pages' : copy.search[tab]
+  const filteredLearning = useMemo(() => {
+    if (!query) return learning.items
+    return learning.items.filter(item =>
+      item.title.toLowerCase().includes(query) ||
+      item.summary.toLowerCase().includes(query) ||
+      item.tags.some(t => t.toLowerCase().includes(query))
+    )
+  }, [learning.items, query])
+
+  const searchPlaceholder = tab === 'pages' ? 'Search pages' : tab === 'learning' ? 'Search learning & wiki' : copy.search[tab]
   const search = <label className="library-search">
     <Search size={15}/>
     <input type="search" aria-label={searchPlaceholder} ref={searchRef} placeholder={searchPlaceholder}
       value={queries[tab]} onChange={event=>{
         const value = event.target.value
         setQueries(current=>({...current,[tab]:value}))
-        if (tab !== 'pages') setPages(current=>({...current,[tab]:1}))
+        if (tab !== 'pages' && tab !== 'learning') setPages(current=>({...current,[tab]:1}))
       }} onKeyDown={event=>{
         if(event.key==='Escape' && queries[tab]) {
           event.preventDefault();event.stopPropagation()
           setQueries(current=>({...current,[tab]:''}))
-          if (tab !== 'pages') setPages(current=>({...current,[tab]:1}))
+          if (tab !== 'pages' && tab !== 'learning') setPages(current=>({...current,[tab]:1}))
         }
       }}/>
   </label>
@@ -1663,8 +1695,13 @@ export default function Page({gateway,go,back}:PageProps) {
             meta: livePages.refreshing && !livePages.items.length ? null : livePages.items.length
           }]
         : []),
+      {
+        id: 'learning' as LibraryTab,
+        label: 'Learning',
+        meta: learning.refreshing && !learning.items.length ? null : learning.items.length
+      },
     ],
-    [copy.tabs, copy.pages, counts, loading, index.error, items.length, livePages.supported, livePages.refreshing, livePages.items.length]
+    [copy.tabs, copy.pages, counts, loading, index.error, items.length, livePages.supported, livePages.refreshing, livePages.items.length, learning.refreshing, learning.items.length]
   )
 
   return (
@@ -1788,6 +1825,48 @@ export default function Page({gateway,go,back}:PageProps) {
                           <Plus size={14} /> Create first page
                         </Button>
                       ) : undefined}
+                    />
+                  )
+                )}
+              </div>
+            ) : tab === 'learning' ? (
+              <div className="lib-pages-section">
+                {learning.error && (
+                  <div className="library-error">
+                    <EmptyState
+                      action={<Button onClick={() => void learning.refresh()} size="sm" variant="secondary">{copy.retry}</Button>}
+                      description={learning.error}
+                      title="Could not load learning"
+                    />
+                  </div>
+                )}
+                {learning.refreshing && learning.items.length === 0 ? (
+                  <LibrarySkeleton label="Loading learning and wiki" />
+                ) : filteredLearning.length > 0 ? (
+                  <div className="lib-pages-grid">
+                    {filteredLearning.map(entry => (
+                      <article key={entry.id} className="lib-page-card">
+                        <div className="lib-page-card-head">
+                          <span className="library-tag">{entry.kind === 'wiki' ? 'WIKI' : 'LEARNED'}</span>
+                          {entry.tags.slice(0, 2).map(t => <span key={t} className="lib-page-ver">{t}</span>)}
+                        </div>
+                        <strong className="lib-page-card-title">
+                          <FileText size={14} /> {entry.title}
+                        </strong>
+                        {entry.summary && <p className="lib-page-card-summary">{entry.summary}</p>}
+                        {entry.updatedAt > 0 && (
+                          <span className="lib-page-card-meta">{fmtEpoch(entry.updatedAt)}</span>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                ) : !learning.error && (
+                  query ? (
+                    <EmptyState description={copy.noMatchesDescription(queries.learning)} title={copy.noMatchesTitle} />
+                  ) : (
+                    <EmptyState
+                      title="No learning entries yet"
+                      description="Distilled lessons, preferences, and shared knowledge wiki pages from your agents appear here."
                     />
                   )
                 )}

@@ -46,6 +46,7 @@ from .routes_mcp_and_bots import register_mcp_and_bot_routes
 from .routes_memory_research import register_memory_research_routes
 from .routes_models import register_models_routes
 from .routes_nexus_compat import register_nexus_compat_routes
+from .routes_nexus_v1 import register_nexus_v1_routes
 from .routes_nexus_ui import register_nexus_ui_routes
 from .routes_office_avatar import register_office_avatar_routes
 from .routes_rooms_acp import register_rooms_acp_routes
@@ -550,6 +551,14 @@ def create_gateway_app(
         model_puller=model_puller, model_jev_tester=model_jev_tester, model_jev_status=model_jev_status,
         model_jev_installer=model_jev_installer, model_jev_upstream=model_jev_upstream,
         routing_provider=routing_provider, routing_updater=routing_updater, routing_checker=routing_checker,
+        state_dir=Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None,
+    )
+    register_nexus_v1_routes(
+        app,
+        store=store,
+        model_selector=model_selector,
+        routing_provider=routing_provider,
+        routing_updater=routing_updater,
         state_dir=Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None,
     )
     register_memory_research_routes(
