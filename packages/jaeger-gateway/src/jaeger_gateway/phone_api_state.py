@@ -76,6 +76,18 @@ class PhoneBridgeState:
             except OSError:
                 _log.debug("Could not unlink temp phone bridge state %s", tmp_name)
 
+    @property
+    def state_dir(self) -> Path | None:
+        return self._path.parent if self._path is not None else None
+
+    @property
+    def data(self) -> dict[str, Any]:
+        return self._data
+
+    def save(self) -> None:
+        with self._lock:
+            self._save_locked()
+
     def get_section(self, key: str) -> dict[str, Any]:
         with self._lock:
             val = self._data.get(key)

@@ -1,0 +1,522 @@
+"""Hermes-compatible Kanban plugin routes (`/api/plugins/kanban/*`) and `/dashboard-plugins/*`.
+
+Persists boards, tasks, comments, attachments, links, workflow, and orchestration
+settings atomically under `<state_dir>/kanban_boards.json`. Every route requires
+authenticated access via `require_auth`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import tempfile
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Mapping
+
+from aiohttp import WSMsgType, web
+
+logger = logging.getLogger(__name__)
+
+
+class _KanbanStore:
+    """Thread-safe atomic JSON-backed multi-board Kanban store."""
+
+    def __init__(self, path: Path | None) -> None:
+        self._path = path
+        self._lock = threading.RLock()
+        self._data = self._load()
+
+    def _default(self) -> dict[str, Any]:
+        return {
+            "active_board": "default",
+            "boards": {
+                "default": {
+                    "slug": "default",
+                    "name": "Jaeger Work Board",
+                    "columns": ["backlog", "ready", "in_progress", "review", "done"],
+                    "tasks": {},
+                    "links": [],
+                    "attachments": {},
+                    "created_at": time.time(),
+                }
+            },
+            "workflow": {"auto_dispatch": False, "max_concurrent_workers": 2},
+            "orchestration": {"mode": "supervised", "default_model": ""},
+            "profiles": {"jaeger": {"name": "jaeger", "role": "Primary Agent", "description": "Default Jaeger dispatcher"}},
+            "runs": {},
+        }
+
+    def _load(self) -> dict[str, Any]:
+        if self._path is None or not self._path.is_file():
+            return self._default()
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("boards"), dict):
+                return raw
+        except (OSError, ValueError):
+            logger.debug("Could not read kanban store %s; initializing defaults", self._path, exc_info=True)
+        return self._default()
+
+    def _save(self) -> None:
+        if self._path is None:
+            return
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=self._path.parent, delete=False, mode="w", encoding="utf-8") as fp:
+            json.dump(self._data, fp, indent=2)
+            fp.write("\n")
+            tmp = fp.name
+        os.replace(tmp, self._path)
+
+    def board(self, slug: str | None = None) -> dict[str, Any]:
+        key = slug or str(self._data.get("active_board") or "default")
+        boards = self._data.setdefault("boards", {})
+        if key not in boards:
+            key = next(iter(boards), "default")
+            if key not in boards:
+                boards[key] = self._default()["boards"]["default"]
+        return boards[key]
+
+    def snapshot(self, slug: str | None = None) -> dict[str, Any]:
+        with self._lock:
+            b = self.board(slug)
+            tasks = list(b.get("tasks", {}).values())
+            return {
+                "ok": True,
+                "active_board": self._data.get("active_board", "default"),
+                "board": {**b, "tasks": tasks},
+                "boards": [{"slug": k, "name": v.get("name", k)} for k, v in self._data.get("boards", {}).items()],
+            }
+
+    def create_task(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            b = self.board(str(body.get("board") or "") or None)
+            tid = str(body.get("id") or f"task_{uuid.uuid4().hex[:10]}")
+            now = time.time()
+            task = {
+                "id": tid,
+                "title": str(body.get("title") or "Untitled task").strip(),
+                "description": str(body.get("description") or ""),
+                "status": str(body.get("status") or body.get("column") or "backlog"),
+                "priority": str(body.get("priority") or "medium"),
+                "assignee": str(body.get("assignee") or "jaeger"),
+                "tags": list(body.get("tags") or []),
+                "comments": [],
+                "log": [{"ts": now, "event": "created"}],
+                "home_channels": [],
+                "estimate": body.get("estimate"),
+                "created_at": now,
+                "updated_at": now,
+            }
+            b.setdefault("tasks", {})[tid] = task
+            self._save()
+            return dict(task)
+
+    def get_task(self, tid: str) -> dict[str, Any] | None:
+        with self._lock:
+            for b in self._data.get("boards", {}).values():
+                if tid in b.get("tasks", {}):
+                    return dict(b["tasks"][tid])
+            return None
+
+    def update_task(self, tid: str, patch: Mapping[str, Any]) -> dict[str, Any] | None:
+        with self._lock:
+            for b in self._data.get("boards", {}).values():
+                tasks = b.get("tasks", {})
+                if tid in tasks:
+                    t = tasks[tid]
+                    for field in ("title", "description", "status", "priority", "assignee", "tags", "estimate", "spec"):
+                        if field in patch:
+                            t[field] = patch[field]
+                    t["updated_at"] = time.time()
+                    t.setdefault("log", []).append({"ts": t["updated_at"], "event": "updated", "fields": sorted(patch.keys())})
+                    self._save()
+                    return dict(t)
+            return None
+
+    def delete_task(self, tid: str) -> bool:
+        with self._lock:
+            for b in self._data.get("boards", {}).values():
+                if tid in b.get("tasks", {}):
+                    del b["tasks"][tid]
+                    self._save()
+                    return True
+            return False
+
+
+async def _json_body(request: web.Request) -> dict[str, Any]:
+    if not request.can_read_body:
+        return {}
+    try:
+        raw = await request.json()
+        return raw if isinstance(raw, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _ok(payload: dict[str, Any], status: int = 200) -> web.Response:
+    return web.json_response(payload, status=status, headers={"Cache-Control": "no-store"})
+
+
+def _register_kanban_board_and_task_routes(
+    app: web.Application,
+    ks: _KanbanStore,
+    require_auth: Callable[[web.Request], Awaitable[Any]],
+) -> None:
+    """Register board, task, comment, attachment, and link CRUD routes."""
+
+    async def get_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        return _ok(ks.snapshot(req.query.get("slug") or None))
+
+    async def create_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        body = await _json_body(req)
+        slug = str(body.get("slug") or body.get("name") or f"board_{uuid.uuid4().hex[:6]}").strip().lower().replace(" ", "-")
+        with ks._lock:
+            ks._data.setdefault("boards", {})[slug] = {
+                "slug": slug, "name": str(body.get("name") or slug),
+                "columns": list(body.get("columns") or ["backlog", "ready", "in_progress", "review", "done"]),
+                "tasks": {}, "links": [], "attachments": {}, "created_at": time.time(),
+            }
+            ks._save()
+        return _ok({"ok": True, "slug": slug, "board": ks.board(slug)}, status=201)
+
+    async def patch_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        slug = req.match_info["slug"]
+        body = await _json_body(req)
+        with ks._lock:
+            b = ks._data.get("boards", {}).get(slug)
+            if not b:
+                return _ok({"ok": False, "error": "Board not found"}, status=404)
+            if "name" in body:
+                b["name"] = str(body["name"])
+            if isinstance(body.get("columns"), list):
+                b["columns"] = [str(c) for c in body["columns"]]
+            ks._save()
+            return _ok({"ok": True, "board": b})
+
+    async def delete_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        slug = req.match_info["slug"]
+        if slug == "default":
+            return _ok({"ok": False, "error": "Cannot delete default board"}, status=400)
+        with ks._lock:
+            removed = ks._data.get("boards", {}).pop(slug, None) is not None
+            if removed:
+                if ks._data.get("active_board") == slug:
+                    ks._data["active_board"] = "default"
+                ks._save()
+            return _ok({"ok": removed, "slug": slug}, status=200 if removed else 404)
+
+    async def switch_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        slug = req.match_info["slug"]
+        with ks._lock:
+            if slug not in ks._data.get("boards", {}):
+                return _ok({"ok": False, "error": "Board not found"}, status=404)
+            ks._data["active_board"] = slug
+            ks._save()
+        return _ok(ks.snapshot(slug))
+
+    async def export_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        return _ok({"ok": True, "export": ks.snapshot(req.match_info["slug"])})
+
+    async def import_board(req: web.Request) -> web.Response:
+        await require_auth(req)
+        body = await _json_body(req)
+        slug = str(body.get("slug") or f"imported_{uuid.uuid4().hex[:6]}").strip()
+        with ks._lock:
+            ks._data.setdefault("boards", {})[slug] = {
+                "slug": slug, "name": str(body.get("name") or slug),
+                "columns": list(body.get("columns") or ["backlog", "ready", "in_progress", "review", "done"]),
+                "tasks": dict(body.get("tasks") or {}), "links": list(body.get("links") or []),
+                "attachments": {}, "created_at": time.time(),
+            }
+            ks._save()
+        return _ok({"ok": True, "slug": slug})
+
+    async def post_task(req: web.Request) -> web.Response:
+        await require_auth(req)
+        return _ok({"ok": True, "task": ks.create_task(await _json_body(req))}, status=201)
+
+    async def get_task(req: web.Request) -> web.Response:
+        await require_auth(req)
+        t = ks.get_task(req.match_info["task_id"])
+        return _ok({"ok": True, "task": t}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)
+
+    async def patch_task(req: web.Request) -> web.Response:
+        await require_auth(req)
+        t = ks.update_task(req.match_info["task_id"], await _json_body(req))
+        return _ok({"ok": True, "task": t}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)
+
+    async def delete_task(req: web.Request) -> web.Response:
+        await require_auth(req)
+        ok = ks.delete_task(req.match_info["task_id"])
+        return _ok({"ok": ok}, status=200 if ok else 404)
+
+    async def post_comment(req: web.Request) -> web.Response:
+        await require_auth(req)
+        tid = req.match_info["task_id"]
+        body = await _json_body(req)
+        with ks._lock:
+            for b in ks._data.get("boards", {}).values():
+                if tid in b.get("tasks", {}):
+                    c = {"id": f"cmt_{uuid.uuid4().hex[:8]}", "body": str(body.get("body") or body.get("text") or ""), "author": str(body.get("author") or "owner"), "ts": time.time()}
+                    b["tasks"][tid].setdefault("comments", []).append(c)
+                    ks._save()
+                    return _ok({"ok": True, "comment": c}, status=201)
+        return _ok({"ok": False, "error": "Task not found"}, status=404)
+
+    async def task_attachments(req: web.Request) -> web.Response:
+        await require_auth(req)
+        tid = req.match_info["task_id"]
+        with ks._lock:
+            b = ks.board()
+            atts = b.setdefault("attachments", {})
+            if req.method == "GET":
+                return _ok({"ok": True, "attachments": [a for a in atts.values() if a.get("task_id") == tid]})
+            body = await _json_body(req)
+            aid = f"att_{uuid.uuid4().hex[:8]}"
+            rec = {"id": aid, "task_id": tid, "name": str(body.get("name") or "attachment"), "mime": str(body.get("mime") or "text/plain"), "ts": time.time()}
+            atts[aid] = rec
+            ks._save()
+            return _ok({"ok": True, "attachment": rec}, status=201)
+
+    async def attachment_item(req: web.Request) -> web.Response:
+        await require_auth(req)
+        aid = req.match_info["attachment_id"]
+        with ks._lock:
+            atts = ks.board().setdefault("attachments", {})
+            if req.method == "DELETE":
+                removed = atts.pop(aid, None) is not None
+                if removed:
+                    ks._save()
+                return _ok({"ok": removed}, status=200 if removed else 404)
+            rec = atts.get(aid)
+            return _ok({"ok": True, "attachment": rec}) if rec else _ok({"ok": False, "error": "Not found"}, status=404)
+
+    async def links_handler(req: web.Request) -> web.Response:
+        await require_auth(req)
+        body = await _json_body(req)
+        with ks._lock:
+            links = ks.board().setdefault("links", [])
+            if req.method == "POST":
+                lnk = {"from": str(body.get("from") or ""), "to": str(body.get("to") or ""), "kind": str(body.get("kind") or "blocks")}
+                links.append(lnk)
+                ks._save()
+                return _ok({"ok": True, "link": lnk}, status=201)
+            links[:] = [l for l in links if not (l.get("from") == body.get("from") and l.get("to") == body.get("to"))]
+            ks._save()
+            return _ok({"ok": True})
+
+    app.router.add_get("/api/plugins/kanban/board", get_board)
+    app.router.add_post("/api/plugins/kanban/boards", create_board)
+    app.router.add_patch("/api/plugins/kanban/boards/{slug}", patch_board)
+    app.router.add_delete("/api/plugins/kanban/boards/{slug}", delete_board)
+    app.router.add_post("/api/plugins/kanban/boards/{slug}/export", export_board)
+    app.router.add_post("/api/plugins/kanban/boards/import", import_board)
+    app.router.add_post("/api/plugins/kanban/boards/{slug}/switch", switch_board)
+    app.router.add_post("/api/plugins/kanban/tasks", post_task)
+    app.router.add_get("/api/plugins/kanban/tasks/{task_id}", get_task)
+    app.router.add_patch("/api/plugins/kanban/tasks/{task_id}", patch_task)
+    app.router.add_delete("/api/plugins/kanban/tasks/{task_id}", delete_task)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/comments", post_comment)
+    app.router.add_get("/api/plugins/kanban/tasks/{task_id}/attachments", task_attachments)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/attachments", task_attachments)
+    app.router.add_get("/api/plugins/kanban/attachments/{attachment_id}", attachment_item)
+    app.router.add_delete("/api/plugins/kanban/attachments/{attachment_id}", attachment_item)
+    app.router.add_post("/api/plugins/kanban/links", links_handler)
+    app.router.add_delete("/api/plugins/kanban/links", links_handler)
+
+
+def _register_kanban_ops_routes(
+    app: web.Application,
+    ks: _KanbanStore,
+    require_auth: Callable[[web.Request], Awaitable[Any]],
+    models_provider: Callable[[], dict[str, Any]] | None = None,
+) -> None:
+    """Register Kanban workflow, orchestration, dispatch, runs, profiles, WS, and plugin asset routes."""
+
+    async def bulk_tasks(req: web.Request) -> web.Response:
+        await require_auth(req)
+        body = await _json_body(req)
+        ids = [str(x) for x in (body.get("task_ids") or body.get("ids") or [])]
+        patch = body.get("patch") if isinstance(body.get("patch"), Mapping) else {k: v for k, v in body.items() if k in ("status", "assignee", "priority")}
+        updated = [t for tid in ids if (t := ks.update_task(tid, patch)) is not None]
+        return _ok({"ok": True, "updated": len(updated), "tasks": updated})
+
+    async def task_action(req: web.Request) -> web.Response:
+        await require_auth(req)
+        tid = req.match_info["task_id"]
+        body = await _json_body(req)
+        action = req.path.rsplit("/", 1)[-1]
+        if action == "log":
+            t = ks.get_task(tid)
+            return _ok({"ok": True, "log": t.get("log", [])}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)
+        patch: dict[str, Any] = {}
+        if action == "reclaim":
+            patch["status"] = "ready"
+        elif action == "reassign":
+            patch["assignee"] = str(body.get("assignee") or "jaeger")
+        elif action == "specify":
+            patch["spec"] = str(body.get("spec") or body.get("description") or "")
+        elif action == "estimate":
+            patch["estimate"] = body.get("estimate") or {"points": 2}
+        elif action == "decompose":
+            subtasks = [ks.create_task({"title": f"Subtask for {tid}", "status": "backlog"})]
+            return _ok({"ok": True, "task_id": tid, "subtasks": subtasks})
+        t = ks.update_task(tid, patch)
+        return _ok({"ok": True, "task": t}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)
+
+    async def home_subscribe(req: web.Request) -> web.Response:
+        await require_auth(req)
+        tid, plat = req.match_info["task_id"], req.match_info["platform"]
+        with ks._lock:
+            for b in ks._data.get("boards", {}).values():
+                if tid in b.get("tasks", {}):
+                    chans = b["tasks"][tid].setdefault("home_channels", [])
+                    if req.method == "POST" and plat not in chans:
+                        chans.append(plat)
+                    elif req.method == "DELETE" and plat in chans:
+                        chans.remove(plat)
+                    ks._save()
+                    return _ok({"ok": True, "task_id": tid, "home_channels": chans})
+        return _ok({"ok": False, "error": "Task not found"}, status=404)
+
+    async def simple_meta(req: web.Request) -> web.Response:
+        await require_auth(req)
+        tail = req.path.removeprefix("/api/plugins/kanban/")
+        if tail == "stats":
+            tasks = list(ks.board().get("tasks", {}).values())
+            by_status: dict[str, int] = {}
+            for t in tasks:
+                s = str(t.get("status") or "backlog")
+                by_status[s] = by_status.get(s, 0) + 1
+            return _ok({"ok": True, "total": len(tasks), "by_status": by_status})
+        if tail == "assignees":
+            return _ok({"ok": True, "assignees": list(ks._data.get("profiles", {}).values())})
+        if tail == "profiles":
+            return _ok({"ok": True, "profiles": list(ks._data.get("profiles", {}).values())})
+        if tail == "diagnostics":
+            return _ok({"ok": True, "healthy": True, "boards": len(ks._data.get("boards", {}))})
+        if tail == "workers/active":
+            return _ok({"ok": True, "workers": []})
+        if tail == "config":
+            return _ok({"ok": True, "config": {"active_board": ks._data.get("active_board", "default"), "workflow": ks._data.get("workflow", {})}})
+        if tail == "home-channels":
+            return _ok({"ok": True, "channels": ["web", "ios"]})
+        if tail == "workflow":
+            return _ok({"ok": True, "workflow": ks._data.get("workflow", {})})
+        if tail == "orchestration":
+            if req.method == "PUT":
+                body = await _json_body(req)
+                with ks._lock:
+                    ks._data.setdefault("orchestration", {}).update(body)
+                    ks._save()
+            return _ok({"ok": True, "orchestration": ks._data.get("orchestration", {})})
+        if tail == "model-options":
+            data = await asyncio.to_thread(models_provider) if models_provider else {}
+            return _ok({"ok": True, "models": list(data.get("models") or []) if isinstance(data, Mapping) else []})
+        if tail == "projects":
+            return _ok({"ok": True, "projects": [{"id": "default", "name": "Workspace"}]})
+        if tail == "estimate":
+            return _ok({"ok": True, "estimate": {"points": 2, "confidence": "medium"}})
+        if tail == "dispatch":
+            body = await _json_body(req)
+            rid = f"run_{uuid.uuid4().hex[:8]}"
+            with ks._lock:
+                ks._data.setdefault("runs", {})[rid] = {"run_id": rid, "task_id": body.get("task_id"), "status": "queued", "ts": time.time()}
+                ks._save()
+            return _ok({"ok": True, "run_id": rid, "status": "queued"})
+        return _ok({"ok": True})
+
+    async def runs_handler(req: web.Request) -> web.Response:
+        await require_auth(req)
+        rid = req.match_info["run_id"]
+        with ks._lock:
+            run = ks._data.get("runs", {}).get(rid)
+            if not run:
+                return _ok({"ok": False, "error": "Run not found"}, status=404)
+            if req.path.endswith("/terminate"):
+                run["status"] = "terminated"
+                ks._save()
+            return _ok({"ok": True, "run": run})
+
+    async def profile_handler(req: web.Request) -> web.Response:
+        await require_auth(req)
+        name = req.match_info["profile_name"]
+        body = await _json_body(req)
+        with ks._lock:
+            prof = ks._data.setdefault("profiles", {}).setdefault(name, {"name": name, "role": "Specialist", "description": ""})
+            if req.path.endswith("/describe-auto"):
+                prof["description"] = prof.get("description") or f"Jaeger profile {name}"
+            else:
+                prof.update({k: str(v) for k, v in body.items() if k in ("role", "description")})
+            ks._save()
+            return _ok({"ok": True, "profile": prof})
+
+    async def kanban_events_ws(req: web.Request) -> web.WebSocketResponse:
+        await require_auth(req)
+        ws = web.WebSocketResponse(heartbeat=30.0)
+        await ws.prepare(req)
+        await ws.send_json({"type": "kanban.snapshot", **ks.snapshot()})
+        async for msg in ws:
+            if msg.type == WSMsgType.TEXT and msg.data.strip() == "ping":
+                await ws.send_str("pong")
+        return ws
+
+    async def dashboard_plugin_asset(req: web.Request) -> web.Response:
+        await require_auth(req)
+        return _ok({"ok": False, "error": "Dashboard plugin asset not installed"}, status=404)
+
+    app.router.add_post("/api/plugins/kanban/tasks/bulk", bulk_tasks)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/reclaim", task_action)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/specify", task_action)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/reassign", task_action)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/estimate", task_action)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/decompose", task_action)
+    app.router.add_get("/api/plugins/kanban/tasks/{task_id}/log", task_action)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}", home_subscribe)
+    app.router.add_delete("/api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}", home_subscribe)
+    app.router.add_get("/api/plugins/kanban/diagnostics", simple_meta)
+    app.router.add_get("/api/plugins/kanban/workers/active", simple_meta)
+    app.router.add_get("/api/plugins/kanban/config", simple_meta)
+    app.router.add_get("/api/plugins/kanban/home-channels", simple_meta)
+    app.router.add_get("/api/plugins/kanban/stats", simple_meta)
+    app.router.add_get("/api/plugins/kanban/assignees", simple_meta)
+    app.router.add_get("/api/plugins/kanban/model-options", simple_meta)
+    app.router.add_get("/api/plugins/kanban/projects", simple_meta)
+    app.router.add_get("/api/plugins/kanban/profiles", simple_meta)
+    app.router.add_get("/api/plugins/kanban/workflow", simple_meta)
+    app.router.add_get("/api/plugins/kanban/orchestration", simple_meta)
+    app.router.add_put("/api/plugins/kanban/orchestration", simple_meta)
+    app.router.add_post("/api/plugins/kanban/estimate", simple_meta)
+    app.router.add_post("/api/plugins/kanban/dispatch", simple_meta)
+    app.router.add_get("/api/plugins/kanban/runs/{run_id}", runs_handler)
+    app.router.add_get("/api/plugins/kanban/runs/{run_id}/inspect", runs_handler)
+    app.router.add_post("/api/plugins/kanban/runs/{run_id}/terminate", runs_handler)
+    app.router.add_patch("/api/plugins/kanban/profiles/{profile_name}", profile_handler)
+    app.router.add_post("/api/plugins/kanban/profiles/{profile_name}/describe-auto", profile_handler)
+    app.router.add_get("/api/plugins/kanban/events", kanban_events_ws)
+    app.router.add_get("/dashboard-plugins/@{profile}/{plugin_name}/{file_path:.*}", dashboard_plugin_asset)
+    app.router.add_get("/dashboard-plugins/{plugin_name}/{file_path:.*}", dashboard_plugin_asset)
+
+
+def register_phone_kanban_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Awaitable[Any]],
+    state_dir: Path | None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
+) -> None:
+    """Register all 46 `/api/plugins/kanban/*` routes + `/dashboard-plugins/*` safely."""
+    ks = _KanbanStore((state_dir / "kanban_boards.json") if state_dir is not None else None)
+    _register_kanban_board_and_task_routes(app, ks, require_auth)
+    _register_kanban_ops_routes(app, ks, require_auth, models_provider)

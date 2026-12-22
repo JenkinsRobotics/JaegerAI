@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from aiohttp import web
 
+from .phone_api_kanban import register_phone_kanban_routes
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
 
 _BAD_GIT_REF_CHARS = set(" \t\n\r;|&$<>") | {chr(96)}
@@ -288,3 +289,4 @@ def register_phone_extra_routes(
     app.router.add_get("/api/git/review/rev-parse", git_rev_parse)
     app.router.add_get("/api/git/review/list", git_review_list)
     app.router.add_get("/api/git/file-diff", git_file_diff)
+    register_phone_kanban_routes(app, require_auth=require_auth, state_dir=state.state_dir, models_provider=models_provider)

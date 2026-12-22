@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "a1a2cbc7b",
+  "revision": "3bd2821a1",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -2596,7 +2596,7 @@
       "packet": "JR-006",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -2618,7 +2618,7 @@
       "packet": "JR-006",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -8888,7 +8888,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -8910,7 +8910,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -8932,7 +8932,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -8954,7 +8954,7 @@
       "packet": "JR-035",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -8976,7 +8976,7 @@
       "packet": "JR-036",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -8998,7 +8998,7 @@
       "packet": "JR-019",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9020,7 +9020,7 @@
       "packet": "JR-019",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9042,7 +9042,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9064,7 +9064,7 @@
       "packet": "JR-035",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9086,7 +9086,7 @@
       "packet": null,
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9108,7 +9108,7 @@
       "packet": "JR-028",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9130,7 +9130,7 @@
       "packet": "JR-028",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9152,7 +9152,7 @@
       "packet": "JR-036",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9174,7 +9174,7 @@
       "packet": "JR-023",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9196,7 +9196,7 @@
       "packet": "JR-039",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9218,7 +9218,7 @@
       "packet": "JR-033",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9240,7 +9240,7 @@
       "packet": "JR-033",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9262,7 +9262,7 @@
       "packet": "JR-033",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9284,7 +9284,7 @@
       "packet": "JR-038",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9306,7 +9306,7 @@
       "packet": "JR-038",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9328,7 +9328,7 @@
       "packet": "JR-038",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9350,7 +9350,7 @@
       "packet": "JR-025",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9372,7 +9372,7 @@
       "packet": "JR-037",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9394,7 +9394,7 @@
       "packet": "JR-022",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9416,7 +9416,7 @@
       "packet": "JR-027",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9438,7 +9438,7 @@
       "packet": "JR-037",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9460,7 +9460,7 @@
       "packet": "JR-035",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9482,7 +9482,7 @@
       "packet": "JR-034",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9504,7 +9504,7 @@
       "packet": "JR-018",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9526,7 +9526,7 @@
       "packet": "JR-036",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9548,7 +9548,7 @@
       "packet": "JR-024",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9570,7 +9570,7 @@
       "packet": "JR-029",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9592,7 +9592,7 @@
       "packet": "JR-032",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9636,7 +9636,7 @@
       "packet": "JR-020",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "method_mismatch"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9658,7 +9658,7 @@
       "packet": "JR-020",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9680,7 +9680,7 @@
       "packet": "JR-020",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9702,7 +9702,7 @@
       "packet": "JR-021",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9724,7 +9724,7 @@
       "packet": "JR-021",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9746,7 +9746,7 @@
       "packet": "JR-021",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9768,7 +9768,7 @@
       "packet": "JR-031",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9790,7 +9790,7 @@
       "packet": "JR-031",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9812,7 +9812,7 @@
       "packet": "JR-031",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9834,7 +9834,7 @@
       "packet": "JR-037",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9856,7 +9856,7 @@
       "packet": "JR-040",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9878,7 +9878,7 @@
       "packet": "JR-030",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9900,7 +9900,7 @@
       "packet": "JR-030",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9922,7 +9922,7 @@
       "packet": "JR-026",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "unregistered"
+      "repo_status": "registered"
     },
     {
       "surface": "Web routes",
@@ -9966,7 +9966,7 @@
       "packet": "JR-001",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -10054,7 +10054,7 @@
       "packet": "JR-007",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -10076,7 +10076,7 @@
       "packet": "JR-007",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -10098,7 +10098,7 @@
       "packet": "JR-007",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -10120,7 +10120,7 @@
       "packet": "JR-008",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -11396,7 +11396,7 @@
       "packet": "JR-016",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -11462,7 +11462,7 @@
       "packet": "JR-016",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -11572,7 +11572,7 @@
       "packet": "JR-016",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -11704,7 +11704,7 @@
       "packet": "JR-017",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -11726,7 +11726,7 @@
       "packet": "JR-017",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -11748,7 +11748,7 @@
       "packet": "JR-017",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12122,7 +12122,7 @@
       "packet": "JR-041",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12144,7 +12144,7 @@
       "packet": "JR-041",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12166,7 +12166,7 @@
       "packet": "JR-041",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12276,7 +12276,7 @@
       "packet": "JR-042",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12320,7 +12320,7 @@
       "packet": "JR-042",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12342,7 +12342,7 @@
       "packet": "JR-042",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12364,7 +12364,7 @@
       "packet": "JR-043",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12386,7 +12386,7 @@
       "packet": "JR-043",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12408,7 +12408,7 @@
       "packet": "JR-043",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12430,7 +12430,7 @@
       "packet": "JR-044",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12452,7 +12452,7 @@
       "packet": "JR-044",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -12474,7 +12474,7 @@
       "packet": "JR-044",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13134,7 +13134,7 @@
       "packet": "JR-047",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13244,7 +13244,7 @@
       "packet": "JR-048",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13420,7 +13420,7 @@
       "packet": "JR-002",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13640,7 +13640,7 @@
       "packet": "JR-002",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13684,7 +13684,7 @@
       "packet": "JR-002",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13728,7 +13728,7 @@
       "packet": "JR-003",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -13816,7 +13816,7 @@
       "packet": "JR-050",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -14454,7 +14454,7 @@
       "packet": "JR-051",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -14564,7 +14564,7 @@
       "packet": "JR-051",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15246,7 +15246,7 @@
       "packet": "JR-052",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -15290,7 +15290,7 @@
       "packet": "JR-052",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -15312,7 +15312,7 @@
       "packet": "JR-052",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15334,7 +15334,7 @@
       "packet": "JR-053",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "unsupported"
     },
     {
       "surface": "METHODS",
@@ -15422,7 +15422,7 @@
       "packet": "JR-004",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15466,7 +15466,7 @@
       "packet": "JR-005",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -15488,7 +15488,7 @@
       "packet": "JR-054",
       "verified": false,
       "implemented_assumed": false,
-      "repo_status": "absent"
+      "repo_status": "handled"
     },
     {
       "surface": "METHODS",
@@ -18177,15 +18177,13 @@
   ],
   "repo_summary": {
     "Web routes": {
-      "registered": 322,
+      "registered": 371,
       "honest_error": 35,
-      "method_mismatch": 24,
-      "unregistered": 48
+      "method_mismatch": 23
     },
     "METHODS": {
-      "absent": 39,
-      "handled": 153,
-      "unsupported": 67,
+      "handled": 185,
+      "unsupported": 74,
       "policy_blocked": 12
     },
     "EVENTS": {

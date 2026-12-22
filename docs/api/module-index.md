@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `3bd2821a1` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verified` stays `false` until an operation passes a real runtime behavior test against Jaeger Gateway.
 
@@ -78,12 +78,12 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 | METHODS | `session.interrupt` | `session` | yes | `handled` | — | `false` |
 | METHODS | `session.list` | `session` | yes | `handled` | — | `false` |
 | METHODS | `session.most_recent` | `session` | yes | `handled` | — | `false` |
-| METHODS | `session.redirect` | `session` |  | `absent` | JR-STUB-M032 / JR-051 | `false` |
+| METHODS | `session.redirect` | `session` |  | `handled` | JR-STUB-M032 / JR-051 | `false` |
 | METHODS | `session.resume` | `session` | yes | `handled` | — | `false` |
 | METHODS | `session.save` | `session` | yes | `handled` | — | `false` |
 | METHODS | `session.set_hidden` | `session` | yes | `handled` | — | `false` |
 | METHODS | `session.status` | `session` | yes | `handled` | — | `false` |
-| METHODS | `session.steer` | `session` |  | `absent` | JR-STUB-M033 / JR-051 | `false` |
+| METHODS | `session.steer` | `session` |  | `handled` | JR-STUB-M033 / JR-051 | `false` |
 | METHODS | `session.title` | `session` |  | `handled` | — | `false` |
 | METHODS | `session.undo` | `session` | yes | `handled` | — | `false` |
 | METHODS | `session.usage` | `session` | yes | `handled` | — | `false` |
@@ -118,9 +118,9 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 
 | Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |
 | --- | --- | --- | :---: | --- | --- | :---: |
-| METHODS | `learning.delete` | `learning` |  | `absent` | JR-STUB-M012 / JR-041 | `false` |
-| METHODS | `learning.detail` | `learning` |  | `absent` | JR-STUB-M013 / JR-041 | `false` |
-| METHODS | `learning.edit` | `learning` |  | `absent` | JR-STUB-M014 / JR-041 | `false` |
+| METHODS | `learning.delete` | `learning` |  | `handled` | JR-STUB-M012 / JR-041 | `false` |
+| METHODS | `learning.detail` | `learning` |  | `handled` | JR-STUB-M013 / JR-041 | `false` |
+| METHODS | `learning.edit` | `learning` |  | `handled` | JR-STUB-M014 / JR-041 | `false` |
 | METHODS | `learning.frames` | `learning` | yes | `handled` | — | `false` |
 | Web routes | `DELETE /api/learning/node` | `learning` |  | `registered` | — | `false` |
 | Web routes | `GET /api/learning/graph` | `learning` |  | `registered` | — | `false` |
@@ -136,23 +136,23 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 | METHODS | `groups.attachment.download` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.attachment.upload` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.capabilities` | `groups` | yes | `handled` | — | `false` |
-| METHODS | `groups.context` | `groups` |  | `absent` | JR-STUB-M006 / JR-016 | `false` |
+| METHODS | `groups.context` | `groups` |  | `handled` | JR-STUB-M006 / JR-016 | `false` |
 | METHODS | `groups.continue` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.create` | `groups` | yes | `handled` | — | `false` |
-| METHODS | `groups.demote` | `groups` |  | `absent` | JR-STUB-M007 / JR-016 | `false` |
+| METHODS | `groups.demote` | `groups` |  | `handled` | JR-STUB-M007 / JR-016 | `false` |
 | METHODS | `groups.disband` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.discard` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.list` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.list_all` | `groups` | yes | `handled` | — | `false` |
-| METHODS | `groups.log` | `groups` |  | `absent` | JR-STUB-M008 / JR-016 | `false` |
+| METHODS | `groups.log` | `groups` |  | `handled` | JR-STUB-M008 / JR-016 | `false` |
 | METHODS | `groups.members.update` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.peer.invite` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.peer.register` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.peer.revoke` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.promote` | `groups` | yes | `handled` | — | `false` |
-| METHODS | `groups.rename` | `groups` |  | `absent` | JR-STUB-M009 / JR-017 | `false` |
-| METHODS | `groups.replica_state` | `groups` |  | `absent` | JR-STUB-M010 / JR-017 | `false` |
-| METHODS | `groups.replicate` | `groups` |  | `absent` | JR-STUB-M011 / JR-017 | `false` |
+| METHODS | `groups.rename` | `groups` |  | `handled` | JR-STUB-M009 / JR-017 | `false` |
+| METHODS | `groups.replica_state` | `groups` |  | `handled` | JR-STUB-M010 / JR-017 | `false` |
+| METHODS | `groups.replicate` | `groups` |  | `handled` | JR-STUB-M011 / JR-017 | `false` |
 | METHODS | `groups.retry` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.send` | `groups` | yes | `handled` | — | `false` |
 | METHODS | `groups.state` | `groups` | yes | `handled` | — | `false` |
@@ -182,7 +182,7 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 | EVENTS | `pet.changed` | `pet` |  | `absent` | — | `false` |
 | EVENTS | `pet.generate.progress` | `pet` |  | `absent` | — | `false` |
 | EVENTS | `pet.hatch.progress` | `pet` |  | `absent` | — | `false` |
-| METHODS | `agents.list` | `agents` |  | `absent` | JR-STUB-M001 / JR-001 | `false` |
+| METHODS | `agents.list` | `agents` |  | `handled` | JR-STUB-M001 / JR-001 | `false` |
 | METHODS | `pet.cancel` | `pet` | yes | `unsupported` | — | `false` |
 | METHODS | `pet.cells` | `pet` | yes | `unsupported` | — | `false` |
 | METHODS | `pet.disable` | `pet` | yes | `unsupported` | — | `false` |
@@ -235,54 +235,54 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 | METHODS | `approval.received` | `approval` | yes | `handled` | — | `false` |
 | METHODS | `approval.respond` | `approval` | yes | `handled` | — | `false` |
 | SERVER_REQUESTS | `approval` | `approvals` |  | `referenced_in_source` | — | `false` |
-| Web routes | `DELETE /api/plugins/kanban/attachments/{attachment_id}` | `kanban` |  | `unregistered` | JR-STUB-H006 / JR-019 | `false` |
-| Web routes | `DELETE /api/plugins/kanban/boards/{slug}` | `kanban` |  | `unregistered` | JR-STUB-H007 / JR-020 | `false` |
-| Web routes | `DELETE /api/plugins/kanban/links` | `kanban` |  | `unregistered` | JR-STUB-H008 / JR-028 | `false` |
-| Web routes | `DELETE /api/plugins/kanban/tasks/{task_id}` | `kanban` |  | `unregistered` | JR-STUB-H009 / JR-035 | `false` |
-| Web routes | `DELETE /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}` | `kanban` |  | `unregistered` | JR-STUB-H010 / JR-035 | `false` |
-| Web routes | `GET /api/plugins/kanban/assignees` | `kanban` |  | `unregistered` | JR-STUB-H018 / JR-018 | `false` |
-| Web routes | `GET /api/plugins/kanban/attachments/{attachment_id}` | `kanban` |  | `unregistered` | JR-STUB-H019 / JR-019 | `false` |
-| Web routes | `GET /api/plugins/kanban/board` | `kanban` |  | `unregistered` | — | `false` |
+| Web routes | `DELETE /api/plugins/kanban/attachments/{attachment_id}` | `kanban` |  | `registered` | JR-STUB-H006 / JR-019 | `false` |
+| Web routes | `DELETE /api/plugins/kanban/boards/{slug}` | `kanban` |  | `registered` | JR-STUB-H007 / JR-020 | `false` |
+| Web routes | `DELETE /api/plugins/kanban/links` | `kanban` |  | `registered` | JR-STUB-H008 / JR-028 | `false` |
+| Web routes | `DELETE /api/plugins/kanban/tasks/{task_id}` | `kanban` |  | `registered` | JR-STUB-H009 / JR-035 | `false` |
+| Web routes | `DELETE /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}` | `kanban` |  | `registered` | JR-STUB-H010 / JR-035 | `false` |
+| Web routes | `GET /api/plugins/kanban/assignees` | `kanban` |  | `registered` | JR-STUB-H018 / JR-018 | `false` |
+| Web routes | `GET /api/plugins/kanban/attachments/{attachment_id}` | `kanban` |  | `registered` | JR-STUB-H019 / JR-019 | `false` |
+| Web routes | `GET /api/plugins/kanban/board` | `kanban` |  | `registered` | — | `false` |
 | Web routes | `GET /api/plugins/kanban/boards` | `kanban` | yes | `registered` | — | `false` |
-| Web routes | `GET /api/plugins/kanban/config` | `kanban` |  | `unregistered` | JR-STUB-H020 / JR-022 | `false` |
-| Web routes | `GET /api/plugins/kanban/diagnostics` | `kanban` |  | `unregistered` | JR-STUB-H021 / JR-023 | `false` |
-| Web routes | `GET /api/plugins/kanban/home-channels` | `kanban` |  | `unregistered` | JR-STUB-H022 / JR-027 | `false` |
-| Web routes | `GET /api/plugins/kanban/model-options` | `kanban` |  | `unregistered` | JR-STUB-H023 / JR-029 | `false` |
-| Web routes | `GET /api/plugins/kanban/orchestration` | `kanban` |  | `unregistered` | JR-STUB-H024 / JR-030 | `false` |
-| Web routes | `GET /api/plugins/kanban/profiles` | `kanban` |  | `unregistered` | JR-STUB-H025 / JR-031 | `false` |
-| Web routes | `GET /api/plugins/kanban/projects` | `kanban` |  | `unregistered` | JR-STUB-H026 / JR-032 | `false` |
-| Web routes | `GET /api/plugins/kanban/runs/{run_id}` | `kanban` |  | `unregistered` | JR-STUB-H027 / JR-033 | `false` |
-| Web routes | `GET /api/plugins/kanban/runs/{run_id}/inspect` | `kanban` |  | `unregistered` | JR-STUB-H028 / JR-033 | `false` |
-| Web routes | `GET /api/plugins/kanban/stats` | `kanban` |  | `unregistered` | JR-STUB-H029 / JR-034 | `false` |
-| Web routes | `GET /api/plugins/kanban/tasks/{task_id}` | `kanban` |  | `unregistered` | — | `false` |
-| Web routes | `GET /api/plugins/kanban/tasks/{task_id}/attachments` | `kanban` |  | `unregistered` | JR-STUB-H030 / JR-035 | `false` |
-| Web routes | `GET /api/plugins/kanban/tasks/{task_id}/log` | `kanban` |  | `unregistered` | JR-STUB-H031 / JR-036 | `false` |
-| Web routes | `GET /api/plugins/kanban/workers/active` | `kanban` |  | `unregistered` | JR-STUB-H032 / JR-039 | `false` |
-| Web routes | `GET /api/plugins/kanban/workflow` | `kanban` |  | `unregistered` | JR-STUB-H033 / JR-040 | `false` |
-| Web routes | `PATCH /api/plugins/kanban/boards/{slug}` | `kanban` |  | `unregistered` | JR-STUB-H038 / JR-020 | `false` |
-| Web routes | `PATCH /api/plugins/kanban/profiles/{profile_name}` | `kanban` |  | `unregistered` | JR-STUB-H039 / JR-031 | `false` |
-| Web routes | `PATCH /api/plugins/kanban/tasks/{task_id}` | `kanban` |  | `unregistered` | — | `false` |
-| Web routes | `POST /api/plugins/kanban/boards` | `kanban` |  | `method_mismatch` | JR-STUB-H044 / JR-020 | `false` |
-| Web routes | `POST /api/plugins/kanban/boards/import` | `kanban` |  | `unregistered` | JR-STUB-H045 / JR-021 | `false` |
-| Web routes | `POST /api/plugins/kanban/boards/{slug}/export` | `kanban` |  | `unregistered` | JR-STUB-H046 / JR-021 | `false` |
-| Web routes | `POST /api/plugins/kanban/boards/{slug}/switch` | `kanban` |  | `unregistered` | JR-STUB-H047 / JR-021 | `false` |
-| Web routes | `POST /api/plugins/kanban/dispatch` | `kanban` |  | `unregistered` | JR-STUB-H048 / JR-024 | `false` |
-| Web routes | `POST /api/plugins/kanban/estimate` | `kanban` |  | `unregistered` | JR-STUB-H049 / JR-025 | `false` |
-| Web routes | `POST /api/plugins/kanban/links` | `kanban` |  | `unregistered` | JR-STUB-H050 / JR-028 | `false` |
-| Web routes | `POST /api/plugins/kanban/profiles/{profile_name}/describe-auto` | `kanban` |  | `unregistered` | JR-STUB-H051 / JR-031 | `false` |
-| Web routes | `POST /api/plugins/kanban/runs/{run_id}/terminate` | `kanban` |  | `unregistered` | JR-STUB-H052 / JR-033 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks` | `kanban` |  | `unregistered` | — | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/bulk` | `kanban` |  | `unregistered` | JR-STUB-H053 / JR-036 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/attachments` | `kanban` |  | `unregistered` | JR-STUB-H054 / JR-036 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/comments` | `kanban` |  | `unregistered` | — | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/decompose` | `kanban` |  | `unregistered` | JR-STUB-H055 / JR-037 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/estimate` | `kanban` |  | `unregistered` | JR-STUB-H056 / JR-037 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}` | `kanban` |  | `unregistered` | JR-STUB-H057 / JR-037 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/reassign` | `kanban` |  | `unregistered` | JR-STUB-H058 / JR-038 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/reclaim` | `kanban` |  | `unregistered` | JR-STUB-H059 / JR-038 | `false` |
-| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/specify` | `kanban` |  | `unregistered` | JR-STUB-H060 / JR-038 | `false` |
-| Web routes | `PUT /api/plugins/kanban/orchestration` | `kanban` |  | `unregistered` | JR-STUB-H065 / JR-030 | `false` |
-| Web routes | `WS /api/plugins/kanban/events` | `kanban` |  | `unregistered` | JR-STUB-H066 / JR-026 | `false` |
+| Web routes | `GET /api/plugins/kanban/config` | `kanban` |  | `registered` | JR-STUB-H020 / JR-022 | `false` |
+| Web routes | `GET /api/plugins/kanban/diagnostics` | `kanban` |  | `registered` | JR-STUB-H021 / JR-023 | `false` |
+| Web routes | `GET /api/plugins/kanban/home-channels` | `kanban` |  | `registered` | JR-STUB-H022 / JR-027 | `false` |
+| Web routes | `GET /api/plugins/kanban/model-options` | `kanban` |  | `registered` | JR-STUB-H023 / JR-029 | `false` |
+| Web routes | `GET /api/plugins/kanban/orchestration` | `kanban` |  | `registered` | JR-STUB-H024 / JR-030 | `false` |
+| Web routes | `GET /api/plugins/kanban/profiles` | `kanban` |  | `registered` | JR-STUB-H025 / JR-031 | `false` |
+| Web routes | `GET /api/plugins/kanban/projects` | `kanban` |  | `registered` | JR-STUB-H026 / JR-032 | `false` |
+| Web routes | `GET /api/plugins/kanban/runs/{run_id}` | `kanban` |  | `registered` | JR-STUB-H027 / JR-033 | `false` |
+| Web routes | `GET /api/plugins/kanban/runs/{run_id}/inspect` | `kanban` |  | `registered` | JR-STUB-H028 / JR-033 | `false` |
+| Web routes | `GET /api/plugins/kanban/stats` | `kanban` |  | `registered` | JR-STUB-H029 / JR-034 | `false` |
+| Web routes | `GET /api/plugins/kanban/tasks/{task_id}` | `kanban` |  | `registered` | — | `false` |
+| Web routes | `GET /api/plugins/kanban/tasks/{task_id}/attachments` | `kanban` |  | `registered` | JR-STUB-H030 / JR-035 | `false` |
+| Web routes | `GET /api/plugins/kanban/tasks/{task_id}/log` | `kanban` |  | `registered` | JR-STUB-H031 / JR-036 | `false` |
+| Web routes | `GET /api/plugins/kanban/workers/active` | `kanban` |  | `registered` | JR-STUB-H032 / JR-039 | `false` |
+| Web routes | `GET /api/plugins/kanban/workflow` | `kanban` |  | `registered` | JR-STUB-H033 / JR-040 | `false` |
+| Web routes | `PATCH /api/plugins/kanban/boards/{slug}` | `kanban` |  | `registered` | JR-STUB-H038 / JR-020 | `false` |
+| Web routes | `PATCH /api/plugins/kanban/profiles/{profile_name}` | `kanban` |  | `registered` | JR-STUB-H039 / JR-031 | `false` |
+| Web routes | `PATCH /api/plugins/kanban/tasks/{task_id}` | `kanban` |  | `registered` | — | `false` |
+| Web routes | `POST /api/plugins/kanban/boards` | `kanban` |  | `registered` | JR-STUB-H044 / JR-020 | `false` |
+| Web routes | `POST /api/plugins/kanban/boards/import` | `kanban` |  | `registered` | JR-STUB-H045 / JR-021 | `false` |
+| Web routes | `POST /api/plugins/kanban/boards/{slug}/export` | `kanban` |  | `registered` | JR-STUB-H046 / JR-021 | `false` |
+| Web routes | `POST /api/plugins/kanban/boards/{slug}/switch` | `kanban` |  | `registered` | JR-STUB-H047 / JR-021 | `false` |
+| Web routes | `POST /api/plugins/kanban/dispatch` | `kanban` |  | `registered` | JR-STUB-H048 / JR-024 | `false` |
+| Web routes | `POST /api/plugins/kanban/estimate` | `kanban` |  | `registered` | JR-STUB-H049 / JR-025 | `false` |
+| Web routes | `POST /api/plugins/kanban/links` | `kanban` |  | `registered` | JR-STUB-H050 / JR-028 | `false` |
+| Web routes | `POST /api/plugins/kanban/profiles/{profile_name}/describe-auto` | `kanban` |  | `registered` | JR-STUB-H051 / JR-031 | `false` |
+| Web routes | `POST /api/plugins/kanban/runs/{run_id}/terminate` | `kanban` |  | `registered` | JR-STUB-H052 / JR-033 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks` | `kanban` |  | `registered` | — | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/bulk` | `kanban` |  | `registered` | JR-STUB-H053 / JR-036 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/attachments` | `kanban` |  | `registered` | JR-STUB-H054 / JR-036 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/comments` | `kanban` |  | `registered` | — | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/decompose` | `kanban` |  | `registered` | JR-STUB-H055 / JR-037 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/estimate` | `kanban` |  | `registered` | JR-STUB-H056 / JR-037 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/home-subscribe/{platform}` | `kanban` |  | `registered` | JR-STUB-H057 / JR-037 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/reassign` | `kanban` |  | `registered` | JR-STUB-H058 / JR-038 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/reclaim` | `kanban` |  | `registered` | JR-STUB-H059 / JR-038 | `false` |
+| Web routes | `POST /api/plugins/kanban/tasks/{task_id}/specify` | `kanban` |  | `registered` | JR-STUB-H060 / JR-038 | `false` |
+| Web routes | `PUT /api/plugins/kanban/orchestration` | `kanban` |  | `registered` | JR-STUB-H065 / JR-030 | `false` |
+| Web routes | `WS /api/plugins/kanban/events` | `kanban` |  | `registered` | JR-STUB-H066 / JR-026 | `false` |
 
 ## Skills & Tools (62)
 
@@ -290,25 +290,25 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 | --- | --- | --- | :---: | --- | --- | :---: |
 | EVENTS | `skills.changed` | `skills` |  | `absent` | — | `false` |
 | METHODS | `mcp.catalog` | `mcp` | yes | `handled` | — | `false` |
-| METHODS | `mcp.servers.add` | `mcp` |  | `absent` | JR-STUB-M015 / JR-042 | `false` |
+| METHODS | `mcp.servers.add` | `mcp` |  | `handled` | JR-STUB-M015 / JR-042 | `false` |
 | METHODS | `mcp.servers.list` | `mcp` | yes | `handled` | — | `false` |
-| METHODS | `mcp.servers.oauth.callback` | `mcp` |  | `absent` | JR-STUB-M016 / JR-042 | `false` |
-| METHODS | `mcp.servers.oauth.cancel` | `mcp` |  | `absent` | JR-STUB-M017 / JR-042 | `false` |
-| METHODS | `mcp.servers.oauth.poll` | `mcp` |  | `absent` | JR-STUB-M018 / JR-043 | `false` |
-| METHODS | `mcp.servers.oauth.start` | `mcp` |  | `absent` | JR-STUB-M019 / JR-043 | `false` |
-| METHODS | `mcp.servers.remove` | `mcp` |  | `absent` | JR-STUB-M020 / JR-043 | `false` |
-| METHODS | `mcp.servers.set_api_key` | `mcp` |  | `absent` | JR-STUB-M021 / JR-044 | `false` |
-| METHODS | `mcp.servers.status` | `mcp` |  | `absent` | JR-STUB-M022 / JR-044 | `false` |
-| METHODS | `mcp.servers.test` | `mcp` |  | `absent` | JR-STUB-M023 / JR-044 | `false` |
+| METHODS | `mcp.servers.oauth.callback` | `mcp` |  | `handled` | JR-STUB-M016 / JR-042 | `false` |
+| METHODS | `mcp.servers.oauth.cancel` | `mcp` |  | `handled` | JR-STUB-M017 / JR-042 | `false` |
+| METHODS | `mcp.servers.oauth.poll` | `mcp` |  | `handled` | JR-STUB-M018 / JR-043 | `false` |
+| METHODS | `mcp.servers.oauth.start` | `mcp` |  | `handled` | JR-STUB-M019 / JR-043 | `false` |
+| METHODS | `mcp.servers.remove` | `mcp` |  | `handled` | JR-STUB-M020 / JR-043 | `false` |
+| METHODS | `mcp.servers.set_api_key` | `mcp` |  | `handled` | JR-STUB-M021 / JR-044 | `false` |
+| METHODS | `mcp.servers.status` | `mcp` |  | `handled` | JR-STUB-M022 / JR-044 | `false` |
+| METHODS | `mcp.servers.test` | `mcp` |  | `handled` | JR-STUB-M023 / JR-044 | `false` |
 | METHODS | `plugins.catalog.lookup` | `plugins` | yes | `handled` | — | `false` |
-| METHODS | `plugins.list` | `plugins` |  | `absent` | JR-STUB-M024 / JR-047 | `false` |
+| METHODS | `plugins.list` | `plugins` |  | `handled` | JR-STUB-M024 / JR-047 | `false` |
 | METHODS | `plugins.manage` | `plugins` | yes | `handled` | — | `false` |
 | METHODS | `skills.manage` | `skills` | yes | `handled` | — | `false` |
 | METHODS | `skills.reload` | `skills` | yes | `handled` | — | `false` |
 | METHODS | `tools.configure` | `tools` | yes | `handled` | — | `false` |
-| METHODS | `tools.list` | `tools` |  | `absent` | JR-STUB-M038 / JR-004 | `false` |
+| METHODS | `tools.list` | `tools` |  | `handled` | JR-STUB-M038 / JR-004 | `false` |
 | METHODS | `tools.show` | `tools` | yes | `handled` | — | `false` |
-| METHODS | `toolsets.list` | `toolsets` |  | `absent` | JR-STUB-M039 / JR-005 | `false` |
+| METHODS | `toolsets.list` | `toolsets` |  | `handled` | JR-STUB-M039 / JR-005 | `false` |
 | SERVER_REQUESTS | `plugin.request` | `plugins` |  | `absent` | — | `false` |
 | Web routes | `DELETE /api/mcp/oauth/flows/{flow_id}` | `mcp` |  | `registered` | — | `false` |
 | Web routes | `DELETE /api/mcp/servers/{name}` | `mcp` |  | `registered` | — | `false` |
@@ -359,7 +359,7 @@ Generated against `0.0.9-dev` commit `a1a2cbc7b` from [`registry.json`](registry
 | METHODS | `cron.manage` | `cron` | yes | `handled` | — | `false` |
 | METHODS | `process.kill` | `process` | yes | `unsupported` | — | `false` |
 | METHODS | `process.list` | `process` | yes | `handled` | — | `false` |
-| METHODS | `process.stop` | `process` |  | `absent` | JR-STUB-M025 / JR-048 | `false` |
+| METHODS | `process.stop` | `process` |  | `handled` | JR-STUB-M025 / JR-048 | `false` |
 | Web routes | `DELETE /api/cron/jobs/{job_id}` | `cron` |  | `registered` | — | `false` |
 | Web routes | `GET /api/cron/blueprints` | `cron` |  | `registered` | — | `false` |
 | Web routes | `GET /api/cron/delivery-targets` | `cron` |  | `registered` | — | `false` |
@@ -539,7 +539,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `prompt.background` | `prompt` | yes | `handled` | — | `false` |
 | METHODS | `prompt.btw` | `prompt` | yes | `handled` | — | `false` |
 | METHODS | `prompt.submit` | `prompt` | yes | `handled` | — | `false` |
-| METHODS | `reload.env` | `reload` |  | `absent` | JR-STUB-M030 / JR-050 | `false` |
+| METHODS | `reload.env` | `reload` |  | `handled` | JR-STUB-M030 / JR-050 | `false` |
 | METHODS | `reload.mcp` | `reload` | yes | `handled` | — | `false` |
 | METHODS | `request.answer` | `request` | yes | `handled` | — | `false` |
 | METHODS | `rollback.diff` | `rollback` | yes | `handled` | — | `false` |
@@ -637,8 +637,8 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `GET /api/system/stats` | `system` |  | `registered` | — | `false` |
 | Web routes | `GET /api/ui-preferences` | `ui-preferences` |  | `registered` | — | `false` |
 | Web routes | `GET /api/webapp-access/status` | `webapp-access` |  | `registered` | — | `false` |
-| Web routes | `GET /dashboard-plugins/@{profile}/{plugin_name}/{file_path:path}` | `dashboard-plugins` |  | `unregistered` | JR-STUB-H036 / JR-006 | `false` |
-| Web routes | `GET /dashboard-plugins/{plugin_name}/{file_path:path}` | `dashboard-plugins` |  | `unregistered` | JR-STUB-H037 / JR-006 | `false` |
+| Web routes | `GET /dashboard-plugins/@{profile}/{plugin_name}/{file_path:path}` | `dashboard-plugins` |  | `registered` | JR-STUB-H036 / JR-006 | `false` |
+| Web routes | `GET /dashboard-plugins/{plugin_name}/{file_path:path}` | `dashboard-plugins` |  | `registered` | JR-STUB-H037 / JR-006 | `false` |
 | Web routes | `GET /login` | `login` |  | `registered` | — | `false` |
 | Web routes | `GET /webapp/launch` | `webapp` |  | `registered` | — | `false` |
 | Web routes | `GET /webapp/window` | `webapp` |  | `registered` | — | `false` |
@@ -746,7 +746,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |
 | --- | --- | --- | :---: | --- | --- | :---: |
 | EVENTS | `projects.changed` | `projects` |  | `absent` | — | `false` |
-| METHODS | `projects.add_folder` | `projects` |  | `absent` | JR-STUB-M026 / JR-002 | `false` |
+| METHODS | `projects.add_folder` | `projects` |  | `handled` | JR-STUB-M026 / JR-002 | `false` |
 | METHODS | `projects.archive` | `projects` | yes | `handled` | — | `false` |
 | METHODS | `projects.create` | `projects` | yes | `handled` | — | `false` |
 | METHODS | `projects.delete` | `projects` | yes | `handled` | — | `false` |
@@ -756,11 +756,11 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `projects.list` | `projects` | yes | `handled` | — | `false` |
 | METHODS | `projects.project_sessions` | `projects` | yes | `handled` | — | `false` |
 | METHODS | `projects.record_repos` | `projects` | yes | `handled` | — | `false` |
-| METHODS | `projects.remove_folder` | `projects` |  | `absent` | JR-STUB-M027 / JR-002 | `false` |
+| METHODS | `projects.remove_folder` | `projects` |  | `handled` | JR-STUB-M027 / JR-002 | `false` |
 | METHODS | `projects.set_active` | `projects` | yes | `handled` | — | `false` |
-| METHODS | `projects.set_primary` | `projects` |  | `absent` | JR-STUB-M028 / JR-002 | `false` |
+| METHODS | `projects.set_primary` | `projects` |  | `handled` | JR-STUB-M028 / JR-002 | `false` |
 | METHODS | `projects.tree` | `projects` | yes | `handled` | — | `false` |
-| METHODS | `projects.update` | `projects` |  | `absent` | JR-STUB-M029 / JR-003 | `false` |
+| METHODS | `projects.update` | `projects` |  | `handled` | JR-STUB-M029 / JR-003 | `false` |
 | SERVER_REQUESTS | `clarify` | `clarifications` |  | `referenced_in_source` | — | `false` |
 | SERVER_REQUESTS | `preview.act` | `preview` |  | `absent` | — | `false` |
 | SERVER_REQUESTS | `preview.read` | `preview` |  | `absent` | — | `false` |
@@ -822,20 +822,20 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |
 | --- | --- | --- | :---: | --- | --- | :---: |
 | EVENTS | `billing.step_up.verification` | `billing` |  | `absent` | — | `false` |
-| METHODS | `billing.auto_reload` | `billing` |  | `absent` | JR-STUB-M002 / JR-007 | `false` |
-| METHODS | `billing.charge` | `billing` |  | `absent` | JR-STUB-M003 / JR-007 | `false` |
-| METHODS | `billing.charge_status` | `billing` |  | `absent` | JR-STUB-M004 / JR-007 | `false` |
-| METHODS | `billing.keep_going_on_credits` | `billing` |  | `absent` | JR-STUB-M005 / JR-008 | `false` |
+| METHODS | `billing.auto_reload` | `billing` |  | `unsupported` | JR-STUB-M002 / JR-007 | `false` |
+| METHODS | `billing.charge` | `billing` |  | `unsupported` | JR-STUB-M003 / JR-007 | `false` |
+| METHODS | `billing.charge_status` | `billing` |  | `unsupported` | JR-STUB-M004 / JR-007 | `false` |
+| METHODS | `billing.keep_going_on_credits` | `billing` |  | `unsupported` | JR-STUB-M005 / JR-008 | `false` |
 | METHODS | `billing.state` | `billing` | yes | `unsupported` | — | `false` |
 | METHODS | `billing.step_up` | `billing` | yes | `unsupported` | — | `false` |
 | METHODS | `config.get` | `config` | yes | `handled` | — | `false` |
 | METHODS | `config.set` | `config` | yes | `handled` | — | `false` |
 | METHODS | `config.show` | `config` | yes | `handled` | — | `false` |
-| METHODS | `subscription.change` | `subscription` |  | `absent` | JR-STUB-M034 / JR-052 | `false` |
+| METHODS | `subscription.change` | `subscription` |  | `unsupported` | JR-STUB-M034 / JR-052 | `false` |
 | METHODS | `subscription.preview` | `subscription` | yes | `unsupported` | — | `false` |
-| METHODS | `subscription.resume` | `subscription` |  | `absent` | JR-STUB-M035 / JR-052 | `false` |
-| METHODS | `subscription.state` | `subscription` |  | `absent` | JR-STUB-M036 / JR-052 | `false` |
-| METHODS | `subscription.upgrade` | `subscription` |  | `absent` | JR-STUB-M037 / JR-053 | `false` |
+| METHODS | `subscription.resume` | `subscription` |  | `unsupported` | JR-STUB-M035 / JR-052 | `false` |
+| METHODS | `subscription.state` | `subscription` |  | `handled` | JR-STUB-M036 / JR-052 | `false` |
+| METHODS | `subscription.upgrade` | `subscription` |  | `unsupported` | JR-STUB-M037 / JR-053 | `false` |
 | Web routes | `DELETE /api/credentials/pool/{provider}/{index}` | `credentials` |  | `honest_error` | — | `false` |
 | Web routes | `GET /api/auth/me` | `auth` | yes | `registered` | — | `false` |
 | Web routes | `GET /api/auth/providers` | `auth` |  | `registered` | — | `false` |
@@ -861,7 +861,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 
 | Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |
 | --- | --- | --- | :---: | --- | --- | :---: |
-| METHODS | `usage.bars` | `usage` |  | `absent` | JR-STUB-M040 / JR-054 | `false` |
+| METHODS | `usage.bars` | `usage` |  | `handled` | JR-STUB-M040 / JR-054 | `false` |
 | Web routes | `DELETE /api/ops/hooks` | `ops` |  | `registered` | — | `false` |
 | Web routes | `GET /api/analytics/models` | `analytics` |  | `registered` | — | `false` |
 | Web routes | `GET /api/analytics/usage` | `analytics` |  | `registered` | — | `false` |

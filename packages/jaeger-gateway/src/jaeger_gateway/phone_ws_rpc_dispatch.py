@@ -14,6 +14,11 @@ from .phone_ws_rpc_media_sys import (
     handle_media_and_attachments_ws_rpc,
     handle_system_and_misc_ws_rpc,
 )
+from .phone_ws_rpc_parity import (
+    PARITY_JAEGER_WS_METHODS,
+    PARITY_UNSUPPORTED_BILLING_METHODS,
+    handle_parity_ws_rpc,
+)
 from .phone_ws_rpc_sessions import handle_profiles_projects_rollback_ws_rpc, handle_session_ws_rpc
 
 PHONE_BRIDGE_STATE_KEY = web.AppKey("phone_bridge_state", PhoneBridgeState)
@@ -66,7 +71,11 @@ JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
 })
 
 EXTENDED_PHONE_WS_METHODS: frozenset[str] = (
-    JAEGER_BACKED_WS_METHODS | POLICY_BLOCKED_WS_METHODS | UNSUPPORTED_WS_METHODS
+    JAEGER_BACKED_WS_METHODS
+    | PARITY_JAEGER_WS_METHODS
+    | PARITY_UNSUPPORTED_BILLING_METHODS
+    | POLICY_BLOCKED_WS_METHODS
+    | UNSUPPORTED_WS_METHODS
 )
 
 
@@ -100,6 +109,11 @@ def dispatch_extended_phone_ws_rpc(
     if res is not None:
         return res
     res = handle_media_and_attachments_ws_rpc(method, p, state=state, workspace_root=workspace_root)
+    if res is not None:
+        return res
+    res = handle_parity_ws_rpc(
+        method, p, store=store, state=state, workspace_root=workspace_root, tools_provider=tools_provider
+    )
     if res is not None:
         return res
     return handle_system_and_misc_ws_rpc(method, p, store=store, authority=authority, caller=caller, state=state, workspace_root=workspace_root)
