@@ -74,6 +74,7 @@ _PROVIDER_LABELS: dict[str, str] = {
     "ollama_cloud": "Ollama Cloud",
     "codex": "ChatGPT (Subscription)",
     "chatgpt": "ChatGPT (Subscription)",
+    "xai-oauth": "Grok (xAI OAuth)",
     "agy": "Antigravity (Subscription)",
     "agy-gemini": "Gemini (Antigravity)",
     "agy-claude": "Claude (Antigravity)",
@@ -328,6 +329,8 @@ def models_info(rt: Any) -> dict[str, Any]:
         )
 
     sub_entries = discover_cli_subscription_models()
+    if hasattr(rt, "xai_access"):
+        sub_entries.extend(rt.xai_access.list_models())
     for sub_entry in sub_entries:
         _append(sub_entry)
     _sync_subscription_connections(rt, sub_entries)
@@ -403,6 +406,7 @@ def _sync_subscription_connections(rt: Any, sub_entries: list[dict[str, Any]]) -
         return
     bucket_map = {
         "codex": "chatgpt",
+        "xai-oauth": "grok",
         "agy-gemini": "gemini",
         "gemini-cli": "gemini",
         "agy-claude": "claude",
@@ -438,6 +442,8 @@ def _sync_subscription_connections(rt: Any, sub_entries: list[dict[str, Any]]) -
 def _catalog_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
     if model.startswith("chatgpt:"):
         return rt.plan_access.model(model)
+    if model.startswith("xai-oauth:"):
+        return rt.xai_access.model(model, **({k: v for k, v in kwargs.items() if k == "timeout_s"}))
     return build_default_model(model=model, **kwargs)
 
 

@@ -79,6 +79,7 @@ _CLOUD_PROVIDERS = frozenset({
     "agy-gemini",
     "agy-claude",
     "xai",
+    "xai-oauth",
     "grok",
     "claude",
     "gemini-cli",

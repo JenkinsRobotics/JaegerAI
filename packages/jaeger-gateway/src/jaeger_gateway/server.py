@@ -611,7 +611,9 @@ def create_gateway_app(
     )
     register_intelligence_routes(
         app, state_dir=_parity_state_dir,
-        access=getattr(navigation_runtime, "plan_access", None), routing_updater=routing_updater,
+        access=getattr(navigation_runtime, "plan_access", None),
+        xai_access=getattr(navigation_runtime, "xai_access", None),
+        routing_updater=routing_updater,
     )
     register_perception_control_routes(app, state_dir=_parity_state_dir, vision=live_vision_controller, voice=(droid_os or {}).get("headless_voice"))
     register_embodiment_routes(

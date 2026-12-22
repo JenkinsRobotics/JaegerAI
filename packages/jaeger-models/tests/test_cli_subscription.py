@@ -62,6 +62,19 @@ def test_parse_json_cli_output_extracts_result_and_errors() -> None:
     assert text == "Grok reply"
     assert usage == {}
 
+    pretty_grok = json.dumps(
+        {
+            "text": "GROK_OK",
+            "result": "GROK_OK",
+            "is_error": False,
+            "usage": {"input_tokens": 200, "output_tokens": 12, "cache_read_input_tokens": 50},
+        },
+        indent=2,
+    )
+    text2, usage2 = _parse_json_cli_output(pretty_grok, "grok")
+    assert text2 == "GROK_OK"
+    assert usage2 == {"prompt_tokens": 200, "completion_tokens": 12, "cached_tokens": 50}
+
     with pytest.raises(RuntimeError, match="Not signed in"):
         _parse_json_cli_output(json.dumps({"is_error": True, "result": "Not signed in"}), "grok")
 

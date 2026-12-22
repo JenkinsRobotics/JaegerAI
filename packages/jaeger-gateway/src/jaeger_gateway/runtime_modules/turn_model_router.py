@@ -306,6 +306,8 @@ def resolve_served_omlx_model(model_id: str) -> str:
 def build_runtime_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
     if model.startswith("chatgpt:"):
         return rt.plan_access.model(model)
+    if model.startswith("xai-oauth:"):
+        return rt.xai_access.model(model, **({k: v for k, v in kwargs.items() if k == "timeout_s"}))
     return build_default_model(model=resolve_served_omlx_model(model), **kwargs)
 
 
@@ -357,7 +359,7 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
     primary = build_runtime_model(rt, model=primary_id)
     if isinstance(primary, OllamaModel):
         primary.reasoning_effort = cfg.reasoning_effort
-    if primary_id.startswith(CLI_SUBSCRIPTION_PREFIXES) and allow_fallback:
+    if primary_id.startswith((*CLI_SUBSCRIPTION_PREFIXES, "xai-oauth:")) and allow_fallback:
         allow_sub_failover = True
         plan_access = getattr(rt, "plan_access", None)
         manager = getattr(plan_access, "manager", None)
@@ -368,6 +370,11 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
                 logging.getLogger(__name__).debug("Could not read subscription failover policy; defaulting on", exc_info=True)
         if allow_sub_failover:
             fb_ids = subscription_bucket_fallbacks(primary_id)
+            xai = getattr(rt, "xai_access", None)
+            if xai is not None and not primary_id.startswith(("xai-oauth:", "grok:")) and xai.connected():
+                xai_models = xai.list_models()
+                if xai_models:
+                    fb_ids.insert(0, str(xai_models[0]["id"]))
             local_fb = (cfg.fallback or "").strip()
             if local_fb and not is_cloud_model_id(local_fb) and local_fb not in fb_ids:
                 fb_ids.append(local_fb)

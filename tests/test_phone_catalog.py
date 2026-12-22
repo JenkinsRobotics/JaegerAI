@@ -177,5 +177,27 @@ def test_phone_picker_supports_antigravity_gemini_and_claude_buckets():
     assert parse_choice(data, {"value": "agy-claude:claude-opus-5-5-high"}) == "agy-claude:claude-opus-5-5-high"
 
 
+def test_phone_picker_supports_xai_oauth():
+    from jaeger_gateway.phone_catalog import picker, parse_choice
+
+    data = {
+        "models": [
+            {
+                "id": "xai-oauth:grok-4",
+                "provider": "xai-oauth",
+                "provider_label": "Grok (xAI OAuth)",
+                "chat_capable": True,
+                "is_cloud": True,
+                "available": True,
+            }
+        ]
+    }
+    pick = picker(data, "xai-oauth:grok-4")
+    assert pick["provider"] == "xai-oauth"
+    assert pick["model"] == "grok-4"
+    assert pick["providers"][0]["authenticated"] is True
+    assert parse_choice(data, {"value": "grok-4", "provider": "xai-oauth"}) == "xai-oauth:grok-4"
+
+
 if __name__ == "__main__":
     unittest.main()

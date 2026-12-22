@@ -176,6 +176,18 @@ from .router import (
     ResponseFold,
     StickyFallbackModel,
 )
+from .xai_oauth import (
+    DEFAULT_XAI_OAUTH_BASE_URL,
+    XAI_OAUTH_PREFIX,
+    XaiOAuthError,
+    XaiOAuthModel,
+    discover_xai_oidc,
+    list_xai_oauth_models,
+    poll_xai_device_token,
+    refresh_xai_tokens,
+    request_xai_device_code,
+    xai_token_is_expiring,
+)
 
 __all__ = [
     "AnthropicModel",
@@ -262,6 +274,16 @@ __all__ = [
     "StickyFallbackModel",
     "subscription_bucket_fallbacks",
     "VALID_ROUTING_MODES",
+    "DEFAULT_XAI_OAUTH_BASE_URL",
+    "XAI_OAUTH_PREFIX",
+    "XaiOAuthError",
+    "XaiOAuthModel",
+    "discover_xai_oidc",
+    "list_xai_oauth_models",
+    "poll_xai_device_token",
+    "refresh_xai_tokens",
+    "request_xai_device_code",
+    "xai_token_is_expiring",
     "YesNoScorer",
     "bare_local_model_id",
     "benchmark_model",

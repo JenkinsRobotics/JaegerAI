@@ -20,7 +20,7 @@ def check_model_route(
     prefix, separator, suffix = model_id.partition(":")
     specs = {spec.id: spec for spec in PROVIDER_SPECS}
     cli_providers = ("codex", "agy", "agy-gemini", "agy-claude", "grok", "claude", "gemini-cli")
-    provider = prefix if separator and prefix in {*specs, "mlx", "gguf", *cli_providers} else "ollama"
+    provider = prefix if separator and prefix in {*specs, "mlx", "gguf", "xai-oauth", *cli_providers} else "ollama"
     requested = suffix if provider == prefix and separator else model_id
     if provider == "ollama" and requested.casefold().endswith((":cloud", "-cloud")):
         provider = "ollama_cloud"
@@ -31,7 +31,9 @@ def check_model_route(
         result["catalog_context_tokens"] = profile.context_window
     if not requested.strip():
         return {**result, "status": "missing_model_id"}
-    if provider in cli_providers:
+    if provider == "xai-oauth":
+        result["base_url"] = "https://api.x.ai/v1"
+    elif provider in cli_providers:
         from .cli_subscription import _find_binary
 
         bin_name = "gemini" if provider == "gemini-cli" else ("agy" if provider.startswith("agy") else provider)

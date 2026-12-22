@@ -22,6 +22,7 @@ from jaeger_models.intelligence_manager import (
 
 from .routes_helpers import has_owner_access, owner_local_only
 from .plan_access import PlanAccess
+from .xai_access import XaiAccess
 
 GUIDED_LESSONS: tuple[dict[str, Any], ...] = (
     {
@@ -86,10 +87,14 @@ def _read_json(path: Path) -> dict[str, Any]:
         return {}
 
 
-def register_intelligence_routes(app: web.Application, *, state_dir: Path, access=None, routing_updater=None) -> IntelligenceUsageManager:
+def register_intelligence_routes(
+    app: web.Application, *, state_dir: Path, access=None, xai_access=None, routing_updater=None,
+) -> IntelligenceUsageManager:
     access = access or PlanAccess(state_dir)
     manager = access.manager
+    xai = xai_access or XaiAccess(state_dir, manager=manager)
     app.on_cleanup.append(access.stop)
+    app.on_cleanup.append(xai.stop)
 
     def activate(model_id):
         if routing_updater:
@@ -106,15 +111,25 @@ def register_intelligence_routes(app: web.Application, *, state_dir: Path, acces
             raise web.HTTPForbidden()
         qualified_only = request.query.get("qualified_only", "").lower() in ("1", "true", "yes")
         rows = await asyncio.to_thread(manager.list_connections, qualified_only=qualified_only)
-        return web.json_response({"ok": True, "connections": rows, "sign_in": access.status})
+        return web.json_response({"ok": True, "connections": rows, "sign_in": access.status, "grok_sign_in": xai.status_dict()})
 
     async def connections_post(request: web.Request) -> web.Response:
         if not local_owner(request):
             raise web.HTTPForbidden()
-        if request.content_type != "application/json" or await request.json() != {"provider_id": "chatgpt", "action": "sign_in"}:
+        if request.content_type != "application/json":
             return web.json_response({"ok": False, "error": "Use the supported subscription sign-in flow."}, status=400)
-        url = await access.begin(activate)
-        return web.json_response({"ok": True, "url": url}, headers={"Cache-Control": "no-store"})
+        body = await request.json()
+        if body == {"provider_id": "chatgpt", "action": "sign_in"}:
+            url = await access.begin(activate)
+            return web.json_response({"ok": True, "url": url}, headers={"Cache-Control": "no-store"})
+        if body == {"provider_id": "grok", "action": "sign_in"}:
+            try:
+                info = await xai.begin_device_login()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("xAI OAuth sign-in start failed: %s", exc, exc_info=True)
+                return web.json_response({"ok": False, "error": str(exc)}, status=502)
+            return web.json_response({"ok": True, **info}, headers={"Cache-Control": "no-store"})
+        return web.json_response({"ok": False, "error": "Use the supported subscription sign-in flow."}, status=400)
 
     async def connection_qualify_post(request: web.Request) -> web.Response:
         if not local_owner(request):
@@ -138,6 +153,10 @@ def register_intelligence_routes(app: web.Application, *, state_dir: Path, acces
             await access.stop()
             revoked = await asyncio.to_thread(access.disconnect)
             return web.json_response({"ok": True, "remote_revoked": revoked, "status": "disconnected"})
+        if pid == "grok":
+            await xai.stop()
+            await asyncio.to_thread(xai.disconnect)
+            return web.json_response({"ok": True, "provider_id": "grok", "status": "disconnected"})
         if not await asyncio.to_thread(manager.disconnect, pid):
             raise web.HTTPNotFound()
         return web.json_response({"ok": True, "provider_id": pid, "status": "disconnected"})

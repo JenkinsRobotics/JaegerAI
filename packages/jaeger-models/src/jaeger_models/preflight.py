@@ -43,6 +43,7 @@ def infer_provider_key(model_id: str) -> str:
         return "ollama_cloud"
     for pref in (
         "chatgpt:",
+        "xai-oauth:",
         "codex:",
         "agy:",
         "agy-gemini:",

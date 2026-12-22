@@ -149,16 +149,20 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
             )
     out.extend(discover_agy_subscription_models())
     if _find_binary("grok") and _grok_authenticated():
-        out.append(
-            {
-                "id": "grok:default",
-                "provider": "grok",
-                "label": "Grok (Subscription CLI)",
-                "available": True,
-                "billing_mode": "included",
-                "auth_method": "subscription_cli",
-            }
-        )
+        for slug, label in (
+            ("default", "Grok 4.7 · Default (Subscription CLI)"),
+            ("grok-4.7", "Grok 4.7 (Subscription CLI)"),
+        ):
+            out.append(
+                {
+                    "id": f"grok:{slug}",
+                    "provider": "grok",
+                    "label": label,
+                    "available": True,
+                    "billing_mode": "included",
+                    "auth_method": "subscription_cli",
+                }
+            )
     if _find_binary("claude") and _claude_authenticated():
         out.append(
             {
@@ -301,10 +305,40 @@ def _parse_codex_ndjson(stdout: str) -> tuple[str, dict[str, int]]:
     return "\n\n".join(messages), usage
 
 
+def _extract_json_cli_payload(data: Mapping[str, Any], provider: str) -> tuple[str, dict[str, int]] | None:
+    if data.get("is_error") or data.get("error"):
+        err = data.get("result") or data.get("message") or data.get("error")
+        raise RuntimeError(f"{provider} subscription error: {err}")
+    usage: dict[str, int] = {}
+    raw_u = data.get("usage")
+    if isinstance(raw_u, Mapping):
+        usage = {
+            "prompt_tokens": int(raw_u.get("input_tokens") or raw_u.get("inputTokens") or 0),
+            "completion_tokens": int(raw_u.get("output_tokens") or raw_u.get("outputTokens") or 0),
+            "cached_tokens": int(raw_u.get("cache_read_input_tokens") or raw_u.get("cacheReadTokens") or 0),
+        }
+    for key in ("result", "response", "text", "content", "message"):
+        val = data.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip(), usage
+    return None
+
+
 def _parse_json_cli_output(stdout: str, provider: str) -> tuple[str, dict[str, int]]:
     text = stdout.strip()
     if not text:
         return "", {}
+    # Handle pretty-printed multi-line JSON objects (e.g. `grok -p ... --output-format json`).
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            whole = json.loads(text)
+        except ValueError:
+            logger.debug("Multi-line %s stdout was not a single JSON object", provider, exc_info=True)
+            whole = None
+        if isinstance(whole, Mapping):
+            extracted = _extract_json_cli_payload(whole, provider)
+            if extracted is not None:
+                return extracted
     for candidate in reversed(text.splitlines()):
         line = candidate.strip()
         if not line.startswith("{"):
@@ -314,15 +348,10 @@ def _parse_json_cli_output(stdout: str, provider: str) -> tuple[str, dict[str, i
         except ValueError:
             logger.debug("Skipping non-JSON %s stdout line", provider, exc_info=True)
             continue
-        if not isinstance(data, dict):
-            continue
-        if data.get("is_error") or data.get("error"):
-            err = data.get("result") or data.get("message") or data.get("error")
-            raise RuntimeError(f"{provider} subscription error: {err}")
-        for key in ("result", "response", "text", "content", "message"):
-            val = data.get(key)
-            if isinstance(val, str) and val.strip():
-                return val.strip(), {}
+        if isinstance(data, Mapping):
+            extracted = _extract_json_cli_payload(data, provider)
+            if extracted is not None:
+                return extracted
     return text, {}
 
 

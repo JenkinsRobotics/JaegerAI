@@ -152,7 +152,9 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.provider_config = ProviderConfigStore(rt.state_dir)
     rt.provider_rests = SharedProviderRestRegistry()
     from ..plan_access import PlanAccess
+    from ..xai_access import XaiAccess
     rt.plan_access = PlanAccess(rt.state_dir)
+    rt.xai_access = XaiAccess(rt.state_dir, manager=rt.plan_access.manager)
     rt.routing = HybridRoutingStore(rt.state_dir)
     rt.model_ledger = ModelUsageLedger(rt.state_dir / "model_telemetry.sqlite3")
     rt.preflight_gate = PreflightGate(
