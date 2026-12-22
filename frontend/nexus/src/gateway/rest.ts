@@ -14,12 +14,32 @@
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
 import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
+import type { MailStewardNativeProxy } from './mail-steward-auth.ts';
+import {
+  toMailStewardDiscoveryResult,
+  toMailStewardLedgerResult,
+  toMailStewardRunState,
+  toMailStewardRunSummary,
+  toMailStewardSettings,
+  toMailStewardStatusSnapshot,
+  type MailStewardDiscoveryResult,
+  type MailStewardLedgerResult,
+  type MailStewardMutationResult,
+  type MailStewardRunResult,
+  type MailStewardSettings,
+  type MailStewardSettingsPatch,
+  type MailStewardStatusSnapshot,
+} from './mail-steward.ts';
 import type { RemoteHostRecord, SystemBackupCreateInput, SystemBackupDbEntry, SystemBackupDetailResult, SystemBackupDiscoveredDb, SystemBackupListQuery, SystemBackupListResult, SystemBackupManifest, SystemBackupPruneInput, SystemBackupPruneReport, SystemBackupPruneResult, SystemBackupRestoreInput, SystemBackupRestoreReport, SystemBackupRestoreResult, SystemBackupVerifyReport, SystemBackupVerifyResult, BrowserActionInput, WorktreeCounts, WorktreeDetailQuery, WorktreeDetailResult, WorktreeGcInput, WorktreeGcResult, WorktreeLease, WorktreeListQuery, WorktreeListResult, WorktreeMergeInput, WorktreeMergeResponse, WorktreeMergeResult, WorktreeReleaseInput, WorktreeReleaseOutcome, WorktreeReleaseResponse, WorktreeRestoreResult, WorktreeSnapshotResult, SubagentAutoResumeDispatchError, SubagentAutoResumeResult, SubagentCheckpointInput, SubagentContinuationEntry, SubagentContinueInput, SubagentContinueResult, SubagentResumeAssignment, SubagentResumeCounts, SubagentResumeDetailQuery, SubagentResumeDetailResult, SubagentResumeEvent, SubagentResumeItem, SubagentResumeListQuery, SubagentResumeListResult, SubagentResumeSpec, SubagentResumeSpecInput, SubagentResumeSpecResult, SubagentResumeStopInput, SubagentResumeStopResult, SubagentValidateInput, SubagentValidateResult, DeliveryLedgerListResult, DeliveryLedgerQuery, DeliveryLedgerRecoverResult, DeliveryLedgerStats, DeliveryObligationRecord, GatewayReliabilityStatus, IdleRestartActiveMap, IdleRestartStatus, RestartCancelResult, RestartDrainInput, RestartDrainResult, RuntimeLockOwner, BrowserActionName, BrowserActionResult, BrowserGrantInput, BrowserGrantRecord, BrowserRevokeResult, BrowserSessionStatus, BrowserSnapshotHeading, BrowserStatusResult, BrowserStopResult, BrowserWorkerStatus, PermissionTier, GateDecisionKind, ObjectiveRollupStatus, ObjectiveStepRecord, ObjectiveGateDecision, ObjectiveDryRunReport, ObjectivePlanRecord, ObjectivePlanInput, ObjectivePlanResult, ObjectiveRollupCounts, ObjectiveRollupJob, ObjectiveRollup, ObjectiveAdvanceResult, VaultAuditEvent, VaultEntriesResult, VaultEntryCreateInput, VaultEntryKind, VaultEntryPatchInput, VaultEntryRecord, VaultRequestCreateInput, VaultRequestFulfillInput, VaultRequestFulfillResult, VaultRequestRecord, VaultRequestsResult, VaultRequestStatus, VaultSummary, PeerLinkRecord, PeerLinkSummary, PeerLinkListResult, PeerLinkCreateInput, PeerLinkCreateResult, PeerLinkPatchInput, PeerLinkPingResult, PeerExchangeRecord, PeerMessageInput, PeerMessageResult, BotDmMessage, BotDmSendInput, BotDmSendResult, BotDmThreadResult, BotExchangeRecord, BotExchangeSendInput, BotExchangeSendResult, BotPairExchangesResult, BotPendingQuestion, BotProfileRecord, BotUpsertInput, OpenAIResponseRecord, OpenAIResponseCreateInput, GatewayRunRecord, GatewayRunSubmitInput, GatewayRunCancelResult, WebPushVapidKey, WebPushSubscription, WebPushSubscriptionCreateInput, WebPushSubscriptionPatchInput, WebPushDelivery, WebPushSendInput, WebPushSendResult, InboundWakeRecord, InboundWakeCreateInput, InboundWakeCreateResult, WebPushStatusSnapshot, CatalogPluginEntry, InstalledPlugin, InstalledPluginsResult, PluginHookTestResult, PluginSettingField, PluginSettingFieldType, MonitoringInsights, ApprovalHistoryResult, AutoReviewConfig, AutoReviewDecisionRecord, AutoReviewTestInput, AutoReviewTestResult, ExecutionModeOption, ExecutionModeState, ExecutionModeUpdateInput, ResolvedApprovalRecord, UnattendedApprovalPolicy, ChannelApprovedSender, ChannelDraft, ChannelPairingOverview, ChannelPairingPolicy, ChannelPairingPolicyUpdate, ChannelPairingRequest, ChannelPairingStatus, McpCatalogInstallInput, McpCatalogPreset, McpServer, McpServerPatchInput, McpServersOverview, PermissionRule, PermissionRuleEffect, PermissionRuleSuggestion, SubagentMessageResult, SubagentProgressEvent, SubagentResumeResult, SubagentRun, SubagentStopResult, TaskBoardCreateInput, TaskBoardFilter, TaskBoardItem, TaskBoardAttachment, TaskBoardAttachmentCreateInput, TaskBoardComment, TaskBoardCommentCreateInput, TaskBoardCommentKind, TaskBoardEvent, TaskBoardMoveAction, TaskBoardNotification, TaskBoardNotificationsResult, TaskBoardReview, TaskBoardReviewChecklistItem, TaskBoardReviewDecisionInput, TaskBoardReviewDecisionResult, TaskBoardReviewRequestInput, TaskBoardReviewRequestResult, TaskBoardReviewsResult, TaskBoardReviewStatus, TaskLedgerStatus, TaskMessageLink, LivePage, LivePageFormat, LivePageInput, LivePageRevision, ChatSearchHit, DestinationsAPI, FooterAPI, LineageNode, ModelOptions, ModelInfo, Routine, RoutineControlsPatch, RoutineCreatedResult, RoutineDeliveryOptions, RoutineEventSource, RoutineEventActivationInput, RoutineEventActivationResult, RoutineEventMatch, RoutineCatchUpItem, RoutineCatchUpStatus, RoutineHealth, RoutineHealthState, RoutineIncident, RoutineRunEntry, RoutineRunsReport, RoutingInfo, SessionLineage, SessionSummary, EstopStatus, SystemSnapshot, SessionExportFile, SessionExportFormat } from './types.ts';
 
 export interface RestClientOptions {
   /** Origin of the gateway, e.g. `http://127.0.0.1:33418`. */
   baseUrl: string;
   fetchImpl?: typeof fetch;
+  /** Optional owner bearer token for owner-local bearer-gated routes. */
+  authToken?: string;
+  /** Optional native WKWebView AF_UNIX proxy used exclusively for `/v1/addons/mail-steward/*`. */
+  mailStewardNativeProxy?: MailStewardNativeProxy;
 }
 
 export class GatewayHttpError extends Error {
@@ -160,20 +180,28 @@ export function toModelInfo(entry: unknown): ModelInfo | null {
 export class RestClient {
   private readonly fetchImpl: typeof fetch;
   private readonly base: string;
+  private readonly authToken: string;
+  private readonly mailStewardNativeProxy?: MailStewardNativeProxy;
 
   constructor(opts: RestClientOptions) {
     this.base = opts.baseUrl.replace(/\/+$/, '');
+    this.authToken = typeof opts.authToken === 'string' ? opts.authToken.trim() : '';
+    this.mailStewardNativeProxy = opts.mailStewardNativeProxy;
     // Bind the native fetch: calling it as `this.fetchImpl(...)` would pass the client as `this`,
     // which browsers reject with "Illegal invocation" (Node does not, so unit tests cannot catch it).
     this.fetchImpl = opts.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   private async call<T extends Json>(method: string, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = body === undefined
+      ? { Accept: 'application/json' }
+      : { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
     const response = await this.fetchImpl(this.base + path, {
       method,
       // Never replay profile creation on a redirected route (307/308).
       ...(path === '/v1/agent-profiles' ? {redirect: 'error' as const} : {}),
-      headers: body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     let parsed: unknown = null;
@@ -3411,6 +3439,108 @@ export class RestClient {
 
   async getProvidersStatus(): Promise<Json> {
     return this.call<Json>('GET', '/v1/providers/status');
+  }
+
+  private async callMailSteward<T extends Json>(
+    method: 'GET' | 'PUT' | 'POST',
+    path: string,
+    body?: unknown,
+    allowOkFalse = false,
+  ): Promise<T> {
+    if (!this.authToken && this.mailStewardNativeProxy?.isAvailable()) {
+      const proxied = await this.mailStewardNativeProxy.request({ method, path, body });
+      if (proxied) {
+        if (proxied.status < 200 || proxied.status >= 300) {
+          throw new GatewayHttpError(
+            text(proxied.data.error, `Gateway HTTP ${proxied.status}`) || `Gateway HTTP ${proxied.status}`,
+            proxied.status,
+          );
+        }
+        if (!allowOkFalse && proxied.data.ok === false) {
+          throw new GatewayHttpError(text(proxied.data.error, 'Gateway refused the request'), proxied.status);
+        }
+        return proxied.data as T;
+      }
+    }
+
+    const headers: Record<string, string> = body === undefined
+      ? { Accept: 'application/json' }
+      : { 'Content-Type': 'application/json', Accept: 'application/json' };
+    if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
+    const response = await this.fetchImpl(this.base + path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    let parsed: unknown = null;
+    try {
+      parsed = await response.json();
+    } catch {
+      parsed = null;
+    }
+    const data: Json = isRecord(parsed) ? parsed : {};
+    if (!response.ok) {
+      throw new GatewayHttpError(
+        text(data.error, `Gateway HTTP ${response.status}`) || `Gateway HTTP ${response.status}`,
+        response.status,
+      );
+    }
+    if (!allowOkFalse && data.ok === false) {
+      throw new GatewayHttpError(text(data.error, 'Gateway refused the request'), response.status);
+    }
+    return data as T;
+  }
+
+  async getMailStewardStatus(): Promise<MailStewardStatusSnapshot> {
+    const data = await this.callMailSteward<Json>('GET', '/v1/addons/mail-steward/status');
+    return toMailStewardStatusSnapshot(data);
+  }
+
+  async getMailStewardSettings(): Promise<MailStewardSettings> {
+    const data = await this.callMailSteward<Json>('GET', '/v1/addons/mail-steward/settings');
+    return toMailStewardSettings(data.settings);
+  }
+
+  async updateMailStewardSettings(patch: MailStewardSettingsPatch): Promise<MailStewardMutationResult> {
+    const data = await this.callMailSteward<Json>('PUT', '/v1/addons/mail-steward/settings', patch);
+    return {
+      settings: toMailStewardSettings(data.settings),
+      state: toMailStewardRunState(data.state),
+    };
+  }
+
+  async disableMailSteward(): Promise<MailStewardMutationResult> {
+    const data = await this.callMailSteward<Json>('POST', '/v1/addons/mail-steward/disable', {});
+    return {
+      settings: toMailStewardSettings(data.settings),
+      state: toMailStewardRunState(data.state),
+    };
+  }
+
+  async runMailSteward(): Promise<MailStewardRunResult> {
+    const data = await this.callMailSteward<Json>('POST', '/v1/addons/mail-steward/run', {});
+    const run = isRecord(data.run) ? data.run : {};
+    return {
+      ok: data.ok === true && run.ok !== false,
+      ...(typeof run.skipped === 'boolean' ? { skipped: run.skipped } : {}),
+      ...(typeof run.reason === 'string' && run.reason ? { reason: run.reason } : {}),
+      ...(run.mode === 'read_only' || run.mode === 'execute' ? { mode: run.mode } : {}),
+      ...(typeof run.status === 'string' && run.status ? { status: run.status } : {}),
+      ...(typeof run.error === 'string' && run.error ? { error: run.error } : {}),
+      ...(isRecord(run.summary) ? { summary: toMailStewardRunSummary(run.summary) } : {}),
+      state: toMailStewardRunState(data.state),
+    };
+  }
+
+  async listMailStewardLedger(limit = 50): Promise<MailStewardLedgerResult> {
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(Number.isFinite(limit) ? limit : 50)));
+    const data = await this.callMailSteward<Json>('GET', `/v1/addons/mail-steward/ledger?limit=${safeLimit}`);
+    return toMailStewardLedgerResult(data);
+  }
+
+  async discoverMailStewardAccounts(): Promise<MailStewardDiscoveryResult> {
+    const data = await this.callMailSteward<Json>('GET', '/v1/addons/mail-steward/accounts/discover', undefined, true);
+    return toMailStewardDiscoveryResult(data);
   }
 
 }

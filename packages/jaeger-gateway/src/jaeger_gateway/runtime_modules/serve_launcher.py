@@ -293,6 +293,8 @@ def build_runtime_app(
         delivery_ledger=rt.delivery_ledger,
         worktree_pool=rt.worktree_pool,
         backup_manager=rt.backup_manager,
+        mail_steward_service=rt.mail_steward,
+        mail_steward_auth=rt.mail_steward_auth,
         subagent_resume=rt.subagent_resume,
         model_warmer=lambda **kw: warm_primary_model(rt, **kw),
         soak_reporter=lambda: soak_report(rt),

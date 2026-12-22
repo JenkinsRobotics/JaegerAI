@@ -197,3 +197,387 @@ print("chrome ok")
     )
     result = subprocess.run([str(executable)], check=True, timeout=10, capture_output=True, text=True)
     assert result.stdout.strip() == "chrome ok"
+
+
+def test_main_swift_installs_mail_auth_bridge_with_verified_state_directory():
+    main = (MACOS / "main.swift").read_text()
+    show = _section(main, "@objc private func showWindow", "@objc private func awakeSettings")
+    assert "MailAuthBridge(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)" in show
+    # Production builds MUST disable WKWebView inspectability.
+    assert "#if DEBUG" in show
+    assert "view.isInspectable = false" in show
+
+
+def test_mail_auth_bridge_source_uses_fd_o_nofollow_and_fstat_not_lstat():
+    src = (MACOS / "MailAuthBridge.swift").read_text()
+    verify_fn = _section(
+        src,
+        "nonisolated static func verifiedSocketPath",
+        "nonisolated private static func writeAll",
+    )
+    assert "O_NOFOLLOW" in verify_fn
+    assert "Darwin.openat" in verify_fn
+    assert "Darwin.fstat" in verify_fn
+    assert "Darwin.fstatat" in verify_fn
+    assert "AT_SYMLINK_NOFOLLOW" in verify_fn
+    assert "S_IFSOCK" in verify_fn
+    assert "lstat(" not in verify_fn
+    assert "Data(contentsOf:" not in src
+    assert "mail-steward-native.secret" not in src
+    assert '"token":' not in src
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac LocalServices state dir alignment")
+def test_local_services_state_directory_aligns_with_standard_and_portable_core(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    symlink_home = tmp_path / "symlink_home"
+    symlink_home.mkdir()
+    (symlink_home / ".jaeger").symlink_to(outside)
+
+    harness = tmp_path / "main.swift"
+    harness.write_text(
+        """
+import Foundation
+let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let symlinkHome = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let canonicalHome = home.resolvingSymlinksInPath().standardizedFileURL
+let stdRoot = canonicalHome.appendingPathComponent(".jaeger", isDirectory: true).standardizedFileURL
+let coreRoot = stdRoot.appendingPathComponent("core", isDirectory: true).standardizedFileURL
+
+// Standard start with explicit or omitted JAEGER_STATE_DIR
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: ["JAEGER_STATE_DIR": stdRoot.path],
+        command: ["/installed/jaeger", "start"],
+        home: home
+    )?.path == stdRoot.path
+)
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: [:],
+        command: ["/installed/jaeger", "start"],
+        home: home
+    )?.path == stdRoot.path
+)
+
+// Portable core with omitted or explicit ~/.jaeger/core
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: [:],
+        command: ["/installed/jaeger", "core"],
+        home: home
+    )?.path == coreRoot.path
+)
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: ["JAEGER_STATE_DIR": coreRoot.path],
+        command: ["/installed/jaeger", "core"],
+        home: home
+    )?.path == coreRoot.path
+)
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: ["JAEGER_STATE_DIR": "~/.jaeger/core"],
+        command: ["/installed/jaeger", "core"],
+        home: home
+    )?.path == coreRoot.path
+)
+
+// Out-of-root, traversal, symlinked ~/.jaeger, and invalid subcommands fail closed
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: ["JAEGER_STATE_DIR": "/tmp/evil"],
+        command: ["/installed/jaeger", "start"],
+        home: home
+    ) == nil
+)
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: ["JAEGER_STATE_DIR": stdRoot.path + "/../outside"],
+        command: ["/installed/jaeger", "start"],
+        home: home
+    ) == nil
+)
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: ["JAEGER_STATE_DIR": symlinkHome.appendingPathComponent(".jaeger").path],
+        command: ["/installed/jaeger", "start"],
+        home: symlinkHome
+    ) == nil
+)
+precondition(
+    LocalServices.resolveStateDirectory(
+        env: [:],
+        command: ["/installed/jaeger", "other"],
+        home: home
+    ) == nil
+)
+print("state-dir-align ok")
+"""
+    )
+    executable = tmp_path / "state_dir_align"
+    subprocess.run(
+        [
+            "xcrun",
+            "swiftc",
+            "-module-cache-path",
+            str(tmp_path / "swift-cache"),
+            str(MACOS / "LocalServices.swift"),
+            str(harness),
+            "-o",
+            str(executable),
+        ],
+        check=True,
+        timeout=90,
+    )
+    result = subprocess.run(
+        [str(executable), str(tmp_path / "normal_home"), str(symlink_home)],
+        check=True,
+        timeout=10,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "state-dir-align ok"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac WKWebView MailAuthBridge AF_UNIX proxy")
+def test_mail_auth_bridge_enforces_0600_socket_allowlist_and_af_unix_proxy(tmp_path):
+    import json
+    import os
+    import socket
+    import tempfile
+    import threading
+
+    seen_requests = []
+
+    with tempfile.TemporaryDirectory(prefix="ms-sw-", dir="/tmp") as short_root:
+        root = Path(short_root)
+        good_state = root / "g"
+        (good_state / "run").mkdir(parents=True)
+        os.chmod(good_state, 0o700)
+        os.chmod(good_state / "run", 0o700)
+        good_sock_path = good_state / "run/mail-steward-native.sock"
+
+        srv_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv_sock.bind(str(good_sock_path))
+        os.chmod(good_sock_path, 0o600)
+        srv_sock.listen(4)
+        srv_sock.settimeout(0.5)
+        stop_evt = threading.Event()
+
+        def serve():
+            while not stop_evt.is_set():
+                try:
+                    conn, _ = srv_sock.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                with conn:
+                    raw = conn.recv(65536)
+                    head, _, body = raw.partition(b"\r\n\r\n")
+                    req_line = head.decode("ascii", errors="replace").splitlines()[0]
+                    parts = req_line.split(" ")
+                    method, path = parts[0], parts[1]
+                    parsed_body = json.loads(body.decode("utf-8")) if body else None
+                    seen_requests.append((method, path, parsed_body))
+                    if method == "GET" and path == "/v1/addons/mail-steward/status":
+                        resp = {"ok": True, "settings": {"enabled": False}}
+                        code, reason = 200, "OK"
+                    elif method == "PUT" and path == "/v1/addons/mail-steward/settings":
+                        resp = {"ok": True, "settings": {"cadence_seconds": parsed_body["cadence_seconds"]}}
+                        code, reason = 200, "OK"
+                    else:
+                        resp = {"ok": False, "error": "Forbidden"}
+                        code, reason = 403, "Forbidden"
+                    payload = json.dumps(resp).encode("utf-8")
+                    wire = (
+                        f"HTTP/1.1 {code} {reason}\r\n"
+                        f"Content-Type: application/json\r\n"
+                        f"Content-Length: {len(payload)}\r\n"
+                        f"Connection: close\r\n\r\n"
+                    ).encode("ascii") + payload
+                    conn.sendall(wire)
+
+        thread = threading.Thread(target=serve, daemon=True)
+        thread.start()
+
+        bad_perm_state = root / "bp"
+        (bad_perm_state / "run").mkdir(parents=True)
+        os.chmod(bad_perm_state, 0o700)
+        os.chmod(bad_perm_state / "run", 0o700)
+        bp_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        bp_sock.bind(str(bad_perm_state / "run/mail-steward-native.sock"))
+        os.chmod(bad_perm_state / "run/mail-steward-native.sock", 0o644)
+
+        reg_file_state = root / "rf"
+        (reg_file_state / "run").mkdir(parents=True)
+        os.chmod(reg_file_state, 0o700)
+        os.chmod(reg_file_state / "run", 0o700)
+        rf_path = reg_file_state / "run/mail-steward-native.sock"
+        rf_path.write_text("not-a-socket", encoding="ascii")
+        os.chmod(rf_path, 0o600)
+
+        symlink_state = root / "sl"
+        (symlink_state / "run").mkdir(parents=True)
+        os.chmod(symlink_state, 0o700)
+        os.chmod(symlink_state / "run", 0o700)
+        (symlink_state / "run/mail-steward-native.sock").symlink_to(good_sock_path)
+
+        symlink_run_state = root / "sr"
+        symlink_run_state.mkdir(parents=True)
+        os.chmod(symlink_run_state, 0o700)
+        (symlink_run_state / "run").symlink_to(good_state / "run")
+
+        symlink_root_state = root / "sroot"
+        symlink_root_state.symlink_to(good_state)
+
+        group_writable_run_state = root / "gw"
+        (group_writable_run_state / "run").mkdir(parents=True)
+        os.chmod(group_writable_run_state, 0o700)
+        os.chmod(group_writable_run_state / "run", 0o770)
+        gw_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        gw_sock.bind(str(group_writable_run_state / "run/mail-steward-native.sock"))
+        os.chmod(group_writable_run_state / "run/mail-steward-native.sock", 0o600)
+
+        try:
+            harness = tmp_path / "main.swift"
+            harness.write_text(
+                """
+import Foundation
+
+let gateway = URL(string: "http://127.0.0.1:8790")!
+let remoteGateway = URL(string: "https://example.org:8790")!
+let goodState = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let badPermState = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let regFileState = URL(fileURLWithPath: CommandLine.arguments[3], isDirectory: true)
+let symlinkState = URL(fileURLWithPath: CommandLine.arguments[4], isDirectory: true)
+let symlinkRunState = URL(fileURLWithPath: CommandLine.arguments[5], isDirectory: true)
+let symlinkRootState = URL(fileURLWithPath: CommandLine.arguments[6], isDirectory: true)
+let groupWritableRunState = URL(fileURLWithPath: CommandLine.arguments[7], isDirectory: true)
+
+// Origin, loopback, and route allowlist checks
+precondition(MailAuthBridge.handlerName == "jaegerMailSteward")
+precondition(MailAuthBridge.isLoopback(gateway))
+precondition(!MailAuthBridge.isLoopback(remoteGateway))
+precondition(MailAuthBridge.matchesGatewayOrigin(protocol: "http", host: "127.0.0.1", port: 8790, gateway: gateway))
+precondition(!MailAuthBridge.matchesGatewayOrigin(protocol: "http", host: "127.0.0.1", port: 8791, gateway: gateway))
+precondition(!MailAuthBridge.matchesGatewayOrigin(protocol: "http", host: "evil.example", port: 8790, gateway: gateway))
+
+precondition(MailAuthBridge.isAllowedRoute(method: "GET", path: "/v1/addons/mail-steward/status"))
+precondition(MailAuthBridge.isAllowedRoute(method: "GET", path: "/v1/addons/mail-steward/ledger?limit=25"))
+precondition(MailAuthBridge.isAllowedRoute(method: "PUT", path: "/v1/addons/mail-steward/settings"))
+precondition(!MailAuthBridge.isAllowedRoute(method: "GET", path: "/v1/sessions"))
+precondition(!MailAuthBridge.isAllowedRoute(method: "POST", path: "/v1/addons/mail-steward/auth/session"))
+precondition(!MailAuthBridge.isAllowedRoute(method: "GET", path: "/v1/addons/mail-steward/../sessions"))
+precondition(!MailAuthBridge.isAllowedRoute(method: "GET", path: "/v1/addons/mail-steward/ledger?limit=abc"))
+
+// File descriptor O_NOFOLLOW + fstat + fstatat checks
+precondition(MailAuthBridge.verifiedSocketPath(in: goodState) != nil)
+precondition(MailAuthBridge.verifiedSocketPath(in: badPermState) == nil)
+precondition(MailAuthBridge.verifiedSocketPath(in: regFileState) == nil)
+precondition(MailAuthBridge.verifiedSocketPath(in: symlinkState) == nil)
+precondition(MailAuthBridge.verifiedSocketPath(in: symlinkRunState) == nil)
+precondition(MailAuthBridge.verifiedSocketPath(in: symlinkRootState) == nil)
+precondition(MailAuthBridge.verifiedSocketPath(in: groupWritableRunState) == nil)
+
+// Fail-closed error checks
+do {
+    _ = try MailAuthBridge.sendProxyRequest(
+        gateway: remoteGateway, stateDirectory: goodState, method: "GET", path: "/v1/addons/mail-steward/status"
+    )
+    fatalError("remote gateway must fail closed")
+} catch let err as MailAuthBridge.BridgeError {
+    precondition(err == .nonLoopbackGateway)
+}
+
+do {
+    _ = try MailAuthBridge.sendProxyRequest(
+        gateway: gateway, stateDirectory: nil, method: "GET", path: "/v1/addons/mail-steward/status"
+    )
+    fatalError("uninstalled gateway must fail closed")
+} catch let err as MailAuthBridge.BridgeError {
+    precondition(err == .uninstalledLocalGateway)
+}
+
+do {
+    _ = try MailAuthBridge.sendProxyRequest(
+        gateway: gateway, stateDirectory: goodState, method: "GET", path: "/v1/sessions"
+    )
+    fatalError("disallowed route must fail closed")
+} catch let err as MailAuthBridge.BridgeError {
+    precondition(err == .disallowedRoute)
+}
+
+do {
+    _ = try MailAuthBridge.sendProxyRequest(
+        gateway: gateway, stateDirectory: badPermState, method: "GET", path: "/v1/addons/mail-steward/status"
+    )
+    fatalError("0644 socket must fail closed")
+} catch let err as MailAuthBridge.BridgeError {
+    precondition(err == .socketUnavailable)
+}
+
+// End-to-end AF_UNIX GET and PUT JSON proxy (no bearer tokens)
+let r1 = try MailAuthBridge.sendProxyRequest(
+    gateway: gateway, stateDirectory: goodState, method: "GET", path: "/v1/addons/mail-steward/status"
+)
+precondition(r1.status == 200)
+precondition((r1.data["ok"] as? Bool) == true)
+
+let putBody = try JSONSerialization.data(withJSONObject: ["cadence_seconds": 480], options: [])
+let r2 = try MailAuthBridge.sendProxyRequest(
+    gateway: gateway,
+    stateDirectory: goodState,
+    method: "PUT",
+    path: "/v1/addons/mail-steward/settings",
+    bodyData: putBody
+)
+precondition(r2.status == 200)
+precondition(((r2.data["settings"] as? [String: Any])?["cadence_seconds"] as? Int) == 480)
+print("mail-auth-bridge ok")
+"""
+            )
+            executable = tmp_path / "mail_auth_bridge_test"
+            subprocess.run(
+                [
+                    "xcrun",
+                    "swiftc",
+                    "-module-cache-path",
+                    str(tmp_path / "swift-cache"),
+                    str(MACOS / "MailAuthBridge.swift"),
+                    str(harness),
+                    "-o",
+                    str(executable),
+                ],
+                check=True,
+                timeout=120,
+            )
+            result = subprocess.run(
+                [
+                    str(executable),
+                    str(good_state),
+                    str(bad_perm_state),
+                    str(reg_file_state),
+                    str(symlink_state),
+                    str(symlink_run_state),
+                    str(symlink_root_state),
+                    str(group_writable_run_state),
+                ],
+                check=True,
+                timeout=15,
+                capture_output=True,
+                text=True,
+            )
+            assert result.stdout.strip() == "mail-auth-bridge ok"
+            assert seen_requests == [
+                ("GET", "/v1/addons/mail-steward/status", None),
+                ("PUT", "/v1/addons/mail-steward/settings", {"cadence_seconds": 480}),
+            ]
+        finally:
+            stop_evt.set()
+            srv_sock.close()
+            bp_sock.close()
+            gw_sock.close()
+            thread.join(timeout=2.0)

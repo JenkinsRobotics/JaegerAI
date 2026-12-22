@@ -14,6 +14,7 @@
 // Only events for the open session are emitted; the gateway keeps delivering events for every session
 // the socket ever subscribed to, so others are dropped here.
 
+import { createNativeMailStewardProxy } from './mail-steward-auth.ts';
 import { RestClient } from './rest.ts';
 import { RpcSocket, toWebSocketUrl } from './ws.ts';
 import {
@@ -155,7 +156,8 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
 
 export function createGateway(options: GatewayOptions = {}): Gateway {
   const origin = (options.url ?? defaultOrigin()).replace(/\/+$/, '');
-  const rest = new RestClient({ baseUrl: origin });
+  const mailStewardNativeProxy = options.mailStewardNativeProxy ?? createNativeMailStewardProxy();
+  const rest = new RestClient({ baseUrl: origin, authToken: options.authToken, mailStewardNativeProxy });
   const handlers = new Set<(event: GatewayEvent) => void>();
   const drafts = new Map<string, { answer: string; reasoning: string }>();
   const openRequests = new Map<string, PendingPrompt>();
@@ -530,6 +532,13 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     saveOwnerName: name => rest.saveOwnerName(name),
     setupReadiness: () => rest.setupReadiness(),
     getProvidersStatus: () => rest.getProvidersStatus(),
+    getMailStewardStatus: () => rest.getMailStewardStatus(),
+    getMailStewardSettings: () => rest.getMailStewardSettings(),
+    updateMailStewardSettings: (patch) => rest.updateMailStewardSettings(patch),
+    disableMailSteward: () => rest.disableMailSteward(),
+    runMailSteward: () => rest.runMailSteward(),
+    listMailStewardLedger: (limit) => rest.listMailStewardLedger(limit),
+    discoverMailStewardAccounts: () => rest.discoverMailStewardAccounts(),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

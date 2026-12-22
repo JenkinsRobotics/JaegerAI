@@ -20,8 +20,10 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.*/
-import {useEffect, useState} from 'react';
-import {ArrowLeft, Check, LayoutGrid, List, Package, Plus, Search} from 'lucide-react';
+import {useCallback, useEffect, useState} from 'react';
+import {ArrowLeft, Check, LayoutGrid, List, Mail, Package, Plus, Search, SlidersHorizontal} from 'lucide-react';
+import type {MailStewardStatusSnapshot} from '../gateway/types';
+import {deriveMarketAddonState, formatMailStewardError} from '../settings/mail-steward-model';
 import type {MarketProps} from './shared';
 import './market.css';
 
@@ -91,6 +93,140 @@ function Catalog({gateway, kind, matches, clear}: Pick<MarketProps,'gateway'> & 
   </>;
 }
 
+function AutomatedEmailAddon({gateway, go, matches}: Pick<MarketProps, 'gateway' | 'go'> & {matches:(text:string)=>boolean}) {
+  const [snapshot, setSnapshot] = useState<MailStewardStatusSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    if (!gateway.getMailStewardStatus) {
+      setSnapshot(null);
+      setLoading(false);
+      setError('Mail Steward add-on API unavailable on this gateway.');
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      const next = await gateway.getMailStewardStatus();
+      setSnapshot(next);
+    } catch (err) {
+      setSnapshot(null);
+      setError(formatMailStewardError(err, 'Mail Steward add-on unavailable.'));
+    } finally {
+      setLoading(false);
+    }
+  }, [gateway]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const title = 'Automated Email Management';
+  const summary = 'Gateway-owned Apple Mail organization, filing rules, recoverable Trash routing, and read-only preview. Enabling runs under Jaeger without an open chat; disabling stops the worker and preserves saved settings.';
+  if (!matches(`${title} ${summary} mail steward apple mail email addon`)) return null;
+
+  const view = deriveMarketAddonState(snapshot, loading, error);
+
+  async function onToggle() {
+    if (saving || !view.available) return;
+    setSaving(true);
+    setError('');
+    try {
+      if (view.enabled) {
+        if (!gateway.disableMailSteward) throw new Error('Disable endpoint unavailable.');
+        const res = await gateway.disableMailSteward();
+        setSnapshot({
+          settings: {
+            enabled: res.settings.enabled,
+            execution_mode: res.settings.execution_mode,
+            cadence_seconds: res.settings.cadence_seconds,
+            max_messages_per_run: res.settings.max_messages_per_run,
+            max_actions_per_run: res.settings.max_actions_per_run,
+            filing_opt_in: res.settings.filing_opt_in,
+            marketing_trash_opt_in: res.settings.marketing_trash_opt_in,
+            account_selection_mode: res.settings.account_selection_mode,
+            excluded_account_count: res.settings.excluded_accounts.length,
+            account_count: Object.keys(res.settings.accounts).length,
+            rule_count: res.settings.rules.length,
+            live_gates: res.settings.live_gates,
+          },
+          state: res.state,
+        });
+      } else {
+        if (!gateway.updateMailStewardSettings) throw new Error('Settings endpoint unavailable.');
+        const res = await gateway.updateMailStewardSettings({enabled: true});
+        setSnapshot({
+          settings: {
+            enabled: res.settings.enabled,
+            execution_mode: res.settings.execution_mode,
+            cadence_seconds: res.settings.cadence_seconds,
+            max_messages_per_run: res.settings.max_messages_per_run,
+            max_actions_per_run: res.settings.max_actions_per_run,
+            filing_opt_in: res.settings.filing_opt_in,
+            marketing_trash_opt_in: res.settings.marketing_trash_opt_in,
+            account_selection_mode: res.settings.account_selection_mode,
+            excluded_account_count: res.settings.excluded_accounts.length,
+            account_count: Object.keys(res.settings.accounts).length,
+            rule_count: res.settings.rules.length,
+            live_gates: res.settings.live_gates,
+          },
+          state: res.state,
+        });
+      }
+    } catch (err) {
+      setError(formatMailStewardError(err, 'Failed to update Automated Email Management.'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="nm-addons" aria-label="Optional gateway add-ons">
+      <div className="nm-section-head">
+        <h2>Optional add-ons</h2>
+        <p>Enablement controls gateway-owned background services independently from sidebar shortcuts and plugin installs.</p>
+      </div>
+      <div className="nm-grid">
+        <article className="nm-addon-card" data-enabled={view.enabled}>
+          <div className="nm-name"><Mail size={20}/>{title}</div>
+          <p>{summary}</p>
+          <p className="nm-addon-meta" role="status">
+            <strong>{view.statusLabel}</strong>
+            {view.runStateLabel ? ` · ${view.runStateLabel}` : ''}
+          </p>
+          {view.error && (
+            <p className="nm-addon-error" role="alert">
+              {view.error}{' '}
+              <button type="button" onClick={() => void load()}>Retry</button>
+            </p>
+          )}
+          <div className="nm-addon-actions">
+            <button
+              type="button"
+              role="switch"
+              disabled={saving || !view.available}
+              aria-checked={view.enabled}
+              aria-label={view.enabled ? 'Disable Automated Email Management' : 'Enable Automated Email Management'}
+              onClick={() => void onToggle()}
+            >
+              {saving ? 'Saving…' : view.toggleLabel}
+            </button>
+            {view.showConfigure && (
+              <button
+                type="button"
+                className="nm-configure-btn"
+                onClick={() => go('settings:mail-steward')}
+              >
+                <SlidersHorizontal size={14}/>Configure
+              </button>
+            )}
+          </div>
+        </article>
+      </div>
+    </section>
+  );
+}
+
 function NoResults({clear}:{clear:()=>void}) {
   return <p role="status">No matches. <button onClick={clear}>Clear search</button></p>;
 }
@@ -107,7 +243,7 @@ export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:Mar
     <header>
       <button aria-label="Back" onClick={back}><ArrowLeft size={16}/></button>
       <h1>Jaeger Market</h1>
-      <p>Open Jaeger tools and manage sidebar shortcuts. Plugins and skills install separately.</p>
+      <p>Open Jaeger tools and manage sidebar shortcuts. Optional add-ons enable independently, and plugins/skills install separately.</p>
     </header>
     <div className="nm-bar">
       <div className="nm-tabs" role="group" aria-label="Market sections">
@@ -122,6 +258,11 @@ export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:Mar
       </div>
     </div>
     {tab!=='tools' ? <Catalog key={tab} kind={tab} gateway={gateway} matches={matches} clear={clear}/> : <>
+      <AutomatedEmailAddon gateway={gateway} go={go} matches={matches}/>
+      <div className="nm-section-head">
+        <h2>Sidebar shortcuts</h2>
+        <p>Pin or unpin Jaeger tools in the sidebar. Shortcuts do not install or enable background services.</p>
+      </div>
       {(note || busy) && <p role="status">{note || 'Saving sidebar…'}</p>}
       {!items.length ? <p>Jaeger tools unavailable.</p> : !tools.length && <p role="status">
         {onlyPinned && !query.trim()?'No tools in the sidebar.':'No matching tools.'} <button onClick={clear}>Show all tools</button>

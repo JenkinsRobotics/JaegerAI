@@ -118,6 +118,7 @@ from .droid_embodiment_bridge import (
 )
 from .execution_mode_service import load_auto_review_config, load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
+from .instance_lock import resolve_effective_state_dir
 from .memory_wiki_service import (
     evolve_auto_skill,
     read_auto_skill,
@@ -145,15 +146,7 @@ from .system_soak_service import (
 
 def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None, portable_core: bool) -> None:
     rt.portable_core = portable_core
-    env_state = os.environ.get("JAEGER_STATE_DIR", "").strip()
-    default_state = Path.home() / ".jaeger"
-    if portable_core:
-        default_state /= "core"
-    rt.state_dir = (
-        Path(state_dir).expanduser().resolve()
-        if state_dir is not None
-        else (Path(env_state).expanduser().resolve() if env_state else default_state)
-    )
+    rt.state_dir = resolve_effective_state_dir(state_dir, portable_core=portable_core)
     rt.state_dir.mkdir(parents=True, exist_ok=True)
     load_secrets_into_env(rt.state_dir)
     rt.provider_config = ProviderConfigStore(rt.state_dir)

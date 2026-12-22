@@ -520,6 +520,20 @@ def poll_apple_mail_once(
     }
 
 
+def run_mail_steward_tick(rt: Any, *, now: float | None = None) -> dict[str, Any] | None:
+    """Run one bounded Mail Steward add-on cycle inside the single gateway scheduler if enabled and due."""
+    governor = getattr(rt, "governor", None)
+    if governor is not None and governor.snapshot().get("estop_active"):
+        return None
+    service = getattr(rt, "mail_steward", None)
+    if service is None:
+        return None
+    now_m = time.monotonic() if now is None else float(now)
+    if not service.is_due(now_m):
+        return None
+    return service.run_once(now_monotonic=now_m)
+
+
 def scheduler_loop(rt: Any) -> None:
     observed: dict[str, float] = {}
     next_scan = 0.0
@@ -542,6 +556,7 @@ def scheduler_loop(rt: Any) -> None:
                     account=str(getattr(rt, "apple_mail_poll_account", "") or os.environ.get("JAEGER_APPLE_MAIL_ACCOUNT", "")),
                     mailbox=str(getattr(rt, "apple_mail_poll_mailbox", "INBOX") or os.environ.get("JAEGER_APPLE_MAIL_MAILBOX", "INBOX")),
                 )
+            run_mail_steward_tick(rt, now=now)
             dispatch_due_scheduled_job(rt)
         except Exception:  # noqa: BLE001
             logger.debug("Scheduler iteration failed", exc_info=True)

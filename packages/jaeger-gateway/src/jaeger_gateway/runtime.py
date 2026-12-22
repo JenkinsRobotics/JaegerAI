@@ -101,6 +101,12 @@ class ModularGatewayRuntime:
         return _launcher.build_runtime_app(self, serve_ui=serve_ui, auth=auth)
 
     def close(self) -> None:
+        mail_auth = self.__dict__.get("mail_steward_auth")
+        if mail_auth is not None:
+            try:
+                mail_auth.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("MailStewardNativeAuth close failed", exc_info=True)
         ledger = self.__dict__.get("delivery_ledger")
         if ledger is not None:
             try:
@@ -223,6 +229,8 @@ class ModularGatewayRuntime:
             "coordinator": ("jaeger_gateway.coordinator", "RunCoordinator", lambda: ((), {"store": self.store, "hub": self.hub, "executor": self._execute_turn, "idle_restart": self.idle_restart})),
             "soak": ("jaeger_gateway.soak", "SoakMonitor", lambda: ((sd,), {})),
             "nudges": ("jaeger_loop", "LearningNudgeTracker", lambda: ((), {})),
+            "mail_steward": ("jaeger_gateway.mail_steward_service", "MailStewardAddonService", lambda: ((sd,), {"global_bus": self.global_bus})),
+            "mail_steward_auth": ("jaeger_gateway.mail_steward_auth", "MailStewardNativeAuth", lambda: ((sd,), {"enabled": False, "service": self.mail_steward})),
         }
         if name == "model":
             val = self._build_active_model()

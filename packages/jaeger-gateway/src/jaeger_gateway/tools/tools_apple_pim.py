@@ -106,47 +106,133 @@ def register_apple_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
     def _plan_mail_triage_tool(args: dict[str, Any]) -> dict[str, Any]:
         from jaeger_macos.mail_reader import list_recent_mail, plan_mail_triage
 
+        svc = getattr(runtime, "mail_steward", None)
+        ready = svc.readiness() if svc is not None else None
+        if svc is not None and ready is not None and ready.get("scan_ready"):
+            planned = svc.plan_messages(
+                account=str(args.get("account") or "").strip(),
+                mailbox=str(args.get("mailbox") or "INBOX").strip() or "INBOX",
+                include_content=bool(args.get("include_content", True)),
+                limit=int(args.get("limit") or 25),
+            )
+            planned["readback"] = "mail_steward.plan_messages"
+            return planned
         account = str(args.get("account") or "").strip()
         mailbox = str(args.get("mailbox") or "INBOX").strip() or "INBOX"
         if args.get("stored_only") and getattr(runtime, "apple_mail_poller", None) is not None:
             props = runtime.apple_mail_poller.list_proposals(limit=int(args.get("limit") or 50))
-            return {"ok": True, "proposal_only": True, "count": len(props), "proposals": props}
-        msgs = list_recent_mail(
-            account=account,
-            mailbox=mailbox,
-            limit=int(args.get("limit") or 25),
-            unread_only=bool(args.get("unread_only", False)),
-            include_body=bool(args.get("include_body", True)),
-        )
+            return {"ok": True, "proposal_only": True, "count": len(props), "proposals": props, "readback": "apple_mail_poller"}
+        try:
+            msgs = list_recent_mail(
+                account=account,
+                mailbox=mailbox,
+                limit=int(args.get("limit") or 25),
+                unread_only=bool(args.get("unread_only", False)),
+                include_body=bool(args.get("include_body", True)),
+            )
+        except Exception as exc:
+            reasons = list((ready or {}).get("blocking_reasons") or [])
+            return {
+                "ok": False,
+                "unavailable": True,
+                "proposal_only": True,
+                "count": None,
+                "proposals": None,
+                "reason": "mail_reader_unavailable",
+                "error": f"{type(exc).__name__}",
+                "blocking_reasons": reasons,
+                "readback": "mail_reader.list_recent_mail",
+            }
         props = plan_mail_triage(msgs)
         return {
             "ok": True,
             "proposal_only": True,
             "count": len(props),
             "proposals": [p.to_dict() for p in props],
+            "readback": "mail_reader.list_recent_mail",
         }
 
-    def _move_mail_tool(args: dict[str, Any]) -> dict[str, Any]:
-        from jaeger_macos.mail_reader import move_mail_message
+    def _rfc_or_closed(raw_id: str) -> tuple[str | None, dict[str, Any] | None]:
+        from jaeger_macos.mail_steward.protection import normalize_message_id
 
-        return move_mail_message(
-            str(args.get("message_id") or ""),
-            destination_mailbox=str(args.get("destination_mailbox") or ""),
-            account=str(args.get("account") or ""),
-            source_mailbox=str(args.get("source_mailbox") or "INBOX"),
-            approved=bool(args.get("approved", False)),
+        mid = str(raw_id or "").strip()
+        rfc = normalize_message_id(mid)
+        if rfc is None:
+            return None, {
+                "ok": False,
+                "reason": "numeric_id_rfc_mapping_unavailable",
+                "migration": "use mail_move/mail_tag with account + rfc_message_id",
+                "message_id": mid,
+            }
+        return rfc, None
+
+    def _move_mail_tool(args: dict[str, Any]) -> dict[str, Any]:
+        dest = str(args.get("destination_mailbox") or "").strip()
+        dest_leaf = dest.replace("\\", "/").split("/")[-1].strip().lower()
+        forbidden = {"trash", "deleted", "deleted messages", "deleted items", "bin"}
+        if dest.lower() in forbidden or dest_leaf in forbidden:
+            return {"ok": False, "error": "Deleting mail is forbidden; move_mail never moves messages to Trash/Deleted."}
+        if not bool(args.get("approved", False)):
+            return {
+                "ok": False,
+                "requires_approval": True,
+                "message_id": str(args.get("message_id") or ""),
+                "destination_mailbox": dest,
+                "error": "Explicit approval (approved=True) is required before moving mail.",
+            }
+        rfc, err = _rfc_or_closed(str(args.get("message_id") or ""))
+        if err is not None:
+            return err
+        svc = getattr(runtime, "mail_steward", None)
+        if svc is None:
+            return {"ok": False, "reason": "mail_steward_unavailable", "migration": "mail_move"}
+        account = str(args.get("account") or "").strip()
+        if not account:
+            return {"ok": False, "reason": "account_required", "migration": "mail_move"}
+        return dict(
+            svc.execute_command(
+                "move",
+                provider_or_account=account,
+                rfc_message_id=rfc,
+                source=str(args.get("source_mailbox") or "INBOX").strip() or "INBOX",
+                destination=dest,
+            )
         )
 
     def _mark_mail_tool(args: dict[str, Any]) -> dict[str, Any]:
-        from jaeger_macos.mail_reader import mark_mail_message
-
-        return mark_mail_message(
-            str(args.get("message_id") or ""),
-            account=str(args.get("account") or ""),
-            mailbox=str(args.get("mailbox") or "INBOX"),
-            read=args.get("read") if "read" in args else None,
-            flagged=args.get("flagged") if "flagged" in args else None,
-            approved=bool(args.get("approved", False)),
+        if not bool(args.get("approved", False)):
+            return {
+                "ok": False,
+                "requires_approval": True,
+                "message_id": str(args.get("message_id") or ""),
+                "error": "Explicit approval (approved=True) is required before marking mail.",
+            }
+        rfc, err = _rfc_or_closed(str(args.get("message_id") or ""))
+        if err is not None:
+            return err
+        if args.get("read") is not None and args.get("flagged") is None:
+            return {
+                "ok": False,
+                "reason": "mark_read_not_in_steward",
+                "migration": "use mail_tag for flag; mark-read is not a Steward write",
+            }
+        svc = getattr(runtime, "mail_steward", None)
+        if svc is None:
+            return {"ok": False, "reason": "mail_steward_unavailable", "migration": "mail_tag"}
+        account = str(args.get("account") or "").strip()
+        if not account:
+            return {"ok": False, "reason": "account_required", "migration": "mail_tag"}
+        flagged = args.get("flagged")
+        if flagged is None:
+            return {"ok": False, "reason": "flagged_required_for_steward_mark", "migration": "mail_tag"}
+        return dict(
+            svc.execute_command(
+                "tag",
+                provider_or_account=account,
+                rfc_message_id=rfc,
+                source=str(args.get("mailbox") or "INBOX").strip() or "INBOX",
+                tag="flagged" if bool(flagged) else "unflagged",
+            )
         )
 
     reg(

@@ -61,6 +61,7 @@ def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
 def register_all_platform_tools(runtime: Any) -> None:
     """Register all 8 domain tool packs + orchestration/schedule tools onto runtime.tools."""
     from .tools_apple_pim import register_apple_pim_tools
+    from .tools_mail_steward import register_mail_steward_tools
     from .tools_coding_workspace import register_coding_workspace_tools
     from .tools_core_chat import register_core_chat_tools
     from .tools_droid_vision import register_droid_vision_tools
@@ -80,6 +81,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_coding_workspace_tools(runtime, reg)
     register_home_control_tools(runtime, reg)
     register_apple_pim_tools(runtime, reg)
+    register_mail_steward_tools(runtime, reg)
     register_remote_nodes_tools(runtime, reg)
     register_memory_goals_tools(runtime, reg)
     register_orchestration_schedule_tools(runtime, reg)

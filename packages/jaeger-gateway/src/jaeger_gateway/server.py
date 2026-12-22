@@ -68,6 +68,8 @@ from .routes_subagent_resume import register_subagent_resume_routes
 from .routes_vault import VAULT_KEY, register_vault_routes
 from .vault import VaultService
 from .routes_settings import register_settings_routes
+from .mail_steward_auth import MailStewardNativeAuth
+from .routes_mail_steward import register_mail_steward_routes
 from .routes_navigation import register_navigation_routes
 from .routes_market_sidebar import register_market_sidebar_routes
 from .routes_mcp_server import register_mcp_server_routes
@@ -244,6 +246,8 @@ def create_gateway_app(
     delivery_ledger: DeliveryLedger | None = None,
     worktree_pool: WorktreePool | None = None,
     backup_manager: SqliteBackupManager | None = None,
+    mail_steward_service: Any = None,
+    mail_steward_auth: MailStewardNativeAuth | None = None,
     subagent_resume: SubagentResumeController | None = None,
     on_subagent_continue: Callable[[str], Any] | None = None,
     model_warmer: Callable[..., dict[str, Any]] | None = None,
@@ -352,6 +356,24 @@ def create_gateway_app(
     register_extension_routes(app, extensions)
     register_plugin_routes(app, plugins)
     register_settings_routes(app, store, model_ledger=model_ledger, plugin_runtime=plugins)
+    register_mail_steward_routes(
+        app,
+        service=mail_steward_service,
+        auth_policy=policy,
+        mail_steward_auth=mail_steward_auth,
+    )
+    if mail_steward_auth is not None:
+        if mail_steward_service is not None:
+            mail_steward_auth.attach_service(mail_steward_service)
+        if mail_steward_auth.enabled:
+            async def _start_mail_steward_unix_proxy(_app: web.Application) -> None:
+                await mail_steward_auth.start_unix_proxy()
+
+            async def _stop_mail_steward_unix_proxy(_app: web.Application) -> None:
+                await mail_steward_auth.stop_unix_proxy()
+
+            app.on_startup.append(_start_mail_steward_unix_proxy)
+            app.on_cleanup.append(_stop_mail_steward_unix_proxy)
     from functools import partial
     from .inbox_delivery import inbox_for
     from .navigation_agents import read_agents

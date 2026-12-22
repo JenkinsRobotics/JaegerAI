@@ -6,6 +6,19 @@
 //    `packages/jaeger-gateway/src/jaeger_gateway/contracts/{base,canonical,events}.py`).
 //  - Plain HTTP JSON routes (`routes_sessions.py`, `routes_models.py`, `routes_system_admin.py`).
 
+import type { MailStewardNativeProxy } from './mail-steward-auth.ts';
+export type { MailStewardNativeProxy } from './mail-steward-auth.ts';
+import type {
+  MailStewardDiscoveryResult,
+  MailStewardLedgerResult,
+  MailStewardMutationResult,
+  MailStewardRunResult,
+  MailStewardSettings,
+  MailStewardSettingsPatch,
+  MailStewardStatusSnapshot,
+} from './mail-steward.ts';
+export * from './mail-steward.ts';
+
 export type HistoryMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -638,6 +651,20 @@ export interface Gateway {
   getSystemEfficiency?(): Promise<Record<string, unknown>>;
   /** List authorized remote SSH/LAN hosts (GET /v1/remote/hosts). */
   listRemoteHosts?(): Promise<RemoteHostRecord[]>;
+  /** Mail Steward add-on: privacy-safe status snapshot and visible run state (GET /v1/addons/mail-steward/status). */
+  getMailStewardStatus?(): Promise<MailStewardStatusSnapshot>;
+  /** Mail Steward add-on: full owner settings (GET /v1/addons/mail-steward/settings). */
+  getMailStewardSettings?(): Promise<MailStewardSettings>;
+  /** Mail Steward add-on: server-validated partial or full settings save (PUT /v1/addons/mail-steward/settings). */
+  updateMailStewardSettings?(patch: MailStewardSettingsPatch): Promise<MailStewardMutationResult>;
+  /** Mail Steward add-on: disable worker while preserving saved configuration (POST /v1/addons/mail-steward/disable). */
+  disableMailSteward?(): Promise<MailStewardMutationResult>;
+  /** Mail Steward add-on: trigger one bounded run (POST /v1/addons/mail-steward/run). */
+  runMailSteward?(): Promise<MailStewardRunResult>;
+  /** Mail Steward add-on: privacy-redacted activity ledger (GET /v1/addons/mail-steward/ledger). */
+  listMailStewardLedger?(limit?: number): Promise<MailStewardLedgerResult>;
+  /** Mail Steward add-on: discover connected Apple Mail accounts from Jaeger (GET /v1/addons/mail-steward/accounts/discover). */
+  discoverMailStewardAccounts?(): Promise<MailStewardDiscoveryResult>;
   pendingApprovals(): Promise<number>;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
 }
@@ -652,6 +679,10 @@ export type GatewayOptions = {
   reconnectDelaysMs?: number[];
   /** Time a JSON-RPC call may wait for its reply. Default: 15000ms. */
   requestTimeoutMs?: number;
+  /** Optional owner bearer token for owner-local bearer-gated routes (e.g. Mail Steward). */
+  authToken?: string;
+  /** Optional native WKWebView AF_UNIX proxy for Mail Steward routes (no bearer token in JS). */
+  mailStewardNativeProxy?: MailStewardNativeProxy;
 };
 
 /** A JSON-RPC error object returned by the gateway, carried on `Error`. */
