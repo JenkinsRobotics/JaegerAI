@@ -46,6 +46,13 @@ export function fileToDataUrl(file: File, maxBytes = MAX_IMAGE_BYTES): Promise<s
   });
 }
 
+const CONTEXT_MENTIONS: ReadonlyArray<{ token: string; label: string; hint: string }> = [
+  { token: '@file:', label: '@file', hint: 'Reference a workspace file path' },
+  { token: '@diff ', label: '@diff', hint: 'Include current workspace diff' },
+  { token: '@symbol:', label: '@symbol', hint: 'Reference a function or class symbol' },
+  { token: '@terminal ', label: '@terminal', hint: 'Reference recent terminal output' },
+];
+
 export function Composer({ state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort }: ComposerProps) {
   const sid = state.sessionId;
   const draft = useSyncExternalStore(
@@ -370,6 +377,30 @@ export function Composer({ state, simple, api, onDefault, onRefresh, disabled, f
         <div className="nb-strip">
           {!images.length && api && <button disabled={lock} onClick={() => void submit(true)}><CornerUpRight size={14} />Steer</button>}
           <button disabled={lock} onClick={() => void submit()}><ListPlus size={14} />Queue message</button>
+        </div>
+      )}
+      {/(?:^|\s)@[a-z]*$/i.test(text) && !offline && (
+        <div className="nx-mention-bar" role="listbox" aria-label="Context mentions">
+          {CONTEXT_MENTIONS.filter((m) => {
+            const match = text.match(/(?:^|\s)@([a-z]*)$/i);
+            const q = (match?.[1] ?? '').toLowerCase();
+            return !q || m.label.slice(1).startsWith(q);
+          }).map((m) => (
+            <button
+              key={m.label}
+              type="button"
+              role="option"
+              className="nx-mention-chip"
+              title={m.hint}
+              onClick={() => {
+                setText((prev) => prev.replace(/(?:^|\s)@[a-z]*$/i, (s) => (s.startsWith(' ') ? ' ' : '') + m.token));
+                textarea.current?.focus();
+              }}
+            >
+              <strong>{m.label}</strong>
+              <span>{m.hint}</span>
+            </button>
+          ))}
         </div>
       )}
 

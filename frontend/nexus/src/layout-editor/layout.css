@@ -31,3 +31,18 @@ dialog.nxle,dialog.nx-agent-dialog {position:fixed;inset:0 0 0 auto;margin:0;box
 .nx-layout{position:relative}
 .nx-restore-pane{position:absolute;bottom:4px;right:8px;padding:4px 8px;font:11px "Mona Sans",sans-serif;color:#aaaad4;border:0;background:#15152c;border-radius:5px;cursor:pointer}
 .nx-events{padding:12px;font:12px/1.7 "JetBrains Mono",monospace;overflow-wrap:anywhere;color:#b1b1c7}
+
+/* Wave 3: Workbench Code Lines, LSP Diagnostics, and Branch Pill */
+.nx-tool-crumb { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.nx-tool-mention { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 7px; border-radius: var(--jg-radius-pill, 999px); }
+.nx-tool-branch { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-family: var(--jg-font-mono, ui-monospace, monospace); color: var(--jg-accent-text, #5ea2ff); padding: 1px 6px; border-radius: 999px; background: var(--jg-surface-sunken, rgba(255,255,255,0.06)); }
+.nx-lsp-bar { display: flex; align-items: center; gap: 6px; font-size: 11px; padding: 4px 8px; border-radius: 6px; background: var(--jg-surface-sunken, rgba(255,255,255,0.05)); color: var(--jg-warning-text, #e8a940); }
+.nx-lsp-bar[data-ok] { color: var(--jg-success-text, #3fcf86); }
+.nx-lsp-list { margin: 4px 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; font-size: 11px; }
+.nx-lsp-list li { padding: 3px 6px; border-radius: 4px; background: var(--jg-surface-sunken, rgba(255,255,255,0.04)); color: var(--jg-text-secondary); }
+.nx-lsp-list li[data-sev="error"] { color: var(--jg-danger-text, #ff6b6b); }
+.nx-code-lines { margin: 6px 0 0; padding: 0; list-style: none; font-family: var(--jg-font-mono, ui-monospace, monospace); font-size: 12px; line-height: 1.45; overflow: auto; }
+.nx-code-lines li { display: flex; gap: 10px; padding: 0 6px; white-space: pre; }
+.nx-code-lines li[data-diag="error"] { background: rgba(255, 107, 107, 0.14); }
+.nx-code-lines li[data-diag="warning"] { background: rgba(232, 169, 64, 0.12); }
+.nx-code-ln { min-width: 32px; text-align: right; color: var(--jg-text-muted); user-select: none; }

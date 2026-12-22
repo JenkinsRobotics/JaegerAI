@@ -202,3 +202,10 @@
   background: var(--jg-surface-elevated, var(--aether-color-surface, rgba(255, 255, 255, 0.03)));
 }
 .nx-review-tray-label { font-size: 12px; font-weight: 500; }
+
+/* Wave 3: Per-hunk Accept / Reject & Split diff layout */
+.nx-review-hunk-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nx-review-hunk-actions { display: inline-flex; gap: 6px; }
+.nx-review-hunk[data-decision="accepted"] { border-color: var(--jg-success-fill, #3fcf86); }
+.nx-review-hunk[data-decision="rejected"] { border-color: var(--jg-danger-fill, #ff6b6b); }
+.nx-review-hunk[data-split] .nx-review-code { display: grid; grid-template-columns: minmax(0, 1fr); }

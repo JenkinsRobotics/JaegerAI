@@ -333,8 +333,10 @@ export interface Gateway {
   };
   workspace?: {
     defaultCwd?():Promise<string>;
+    defaultBranch?():Promise<string>;
     list(path:string,showIgnored?:boolean):Promise<{name:string;path:string;directory:boolean}[]>;
     read(path:string):Promise<string>;
+    diagnostics?(path:string):Promise<{ok:boolean;language:string;checker:string;errorCount:number;warningCount:number;diagnostics:{line:number;col:number;severity:string;message:string;source:string}[]}>;
     diff(sid:string):Promise<string>;
     terminal(sid:string,cols:number,rows:number):Promise<WebSocket>;
   };

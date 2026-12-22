@@ -38,6 +38,7 @@ _ROUTES = (
     "git/review/list",
     "git/review/diff",
     "git/review/rev-parse",
+    "lsp/diagnostics",
 )
 
 
@@ -235,6 +236,12 @@ def _payload(
             }
         if route in ("fs/read-text", "fs/read-data-url"):
             return _read_file(fd, target, info, route == "fs/read-data-url")
+        if route == "lsp/diagnostics":
+            if stat.S_ISDIR(info.st_mode):
+                raise IsADirectoryError
+            from jaeger_lsp.diagnostics import check_file_diagnostics
+
+            return check_file_diagnostics(target, timeout_s=4.0).to_dict()
         directory = stat.S_ISDIR(info.st_mode)
         if not directory and route != "fs/git-root":
             raise NotADirectoryError

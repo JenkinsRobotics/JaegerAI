@@ -997,6 +997,7 @@ export class RestClient {
   };
   readonly workspace = {
     defaultCwd: async()=>text((await this.call<Json>('GET','/v1/workspace/fs/default-cwd')).cwd),
+    defaultBranch: async()=>text((await this.call<Json>('GET','/v1/workspace/fs/default-cwd')).branch),
     list: async (path:string,showIgnored=false) => {
       if(!path){
         const {repos}=await this.call<Json>('GET','/v1/workspace/projects');
@@ -1012,6 +1013,24 @@ export class RestClient {
     read: async (path:string) => {
       const file=await this.call<Json>('GET','/v1/workspace/fs/read-text?path='+encodeURIComponent(path));
       return file.binary ? 'Binary file' : text(file.text);
+    },
+    diagnostics: async (path:string) => {
+      const data=await this.call<Json>('GET','/v1/workspace/lsp/diagnostics?path='+encodeURIComponent(path));
+      const rows=Array.isArray(data.diagnostics)?data.diagnostics.filter(isRecord).map(d=>({
+        line: typeof d.line==='number'?d.line:1,
+        col: typeof d.col==='number'?d.col:1,
+        severity: text(d.severity)||'warning',
+        message: text(d.message),
+        source: text(d.source),
+      })):[];
+      return {
+        ok: data.ok!==false,
+        language: text(data.language),
+        checker: text(data.checker),
+        errorCount: typeof data.error_count==='number'?data.error_count:rows.filter(r=>r.severity==='error').length,
+        warningCount: typeof data.warning_count==='number'?data.warning_count:rows.filter(r=>r.severity==='warning').length,
+        diagnostics: rows,
+      };
     },
     diff: async (sid:string) => {
       const data=await this.call<Json>('GET',`/v1/sessions/${encodeURIComponent(sid)}/diff`);

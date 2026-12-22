@@ -2,7 +2,7 @@
 // session (or a checkpoint), filter files, search within diffs, attach inline line comments,
 // and send all draft comments to the agent as one structured follow-up message.
 import { useEffect, useMemo, useState } from 'react';
-import { FileDiff, MessageSquarePlus, RefreshCw, RotateCcw, Send, X } from 'lucide-react';
+import { Check, Columns2, FileDiff, MessageSquarePlus, RefreshCw, RotateCcw, Send, X } from 'lucide-react';
 import type { SessionDiffInfo } from '../gateway/index.ts';
 import type { ChatController } from './controller.ts';
 import type { ChatState } from './state.ts';
@@ -52,6 +52,8 @@ export function ReviewPane({
   const [draftTarget, setDraftTarget] = useState<DraftTarget | null>(null);
   const [draftText, setDraftText] = useState('');
   const [sending, setSending] = useState(false);
+  const [splitView, setSplitView] = useState(false);
+  const [hunkDecisions, setHunkDecisions] = useState<Record<string, 'accepted' | 'rejected'>>({});
 
   const loadDiff = async (sid: string, cp?: string) => {
     setLoading(true);
@@ -181,14 +183,29 @@ export function ReviewPane({
     setComments((prev) => prev.filter((c) => c.id !== id));
   }
 
+  const rejectedHunks = useMemo(
+    () => Object.entries(hunkDecisions).filter(([, v]) => v === 'rejected').map(([k]) => k),
+    [hunkDecisions],
+  );
+
   async function handleSendComments() {
-    if (comments.length === 0 || sending || state.pending) return;
-    const prompt = formatReviewCommentsPrompt(comments, { checkpointLabel });
+    if ((comments.length === 0 && rejectedHunks.length === 0) || sending || state.pending) return;
+    const parts: string[] = [];
+    const commentPrompt = comments.length > 0 ? formatReviewCommentsPrompt(comments, { checkpointLabel }) : '';
+    if (commentPrompt) parts.push(commentPrompt);
+    if (rejectedHunks.length > 0) {
+      parts.push(
+        'Please revert or revise these rejected diff hunks:\n' +
+        rejectedHunks.map((k) => `- ${k}`).join('\n'),
+      );
+    }
+    const prompt = parts.join('\n\n');
     if (!prompt) return;
     setSending(true);
     try {
       await onSendComments(prompt);
       setComments([]);
+      setHunkDecisions({});
       onClose();
     } finally {
       setSending(false);
@@ -305,6 +322,15 @@ export function ReviewPane({
                   {activeFile.oldPath ? activeFile.oldPath + ' → ' + activeFile.path : activeFile.path}
                 </span>
                 <div className="nx-review-find">
+                  <button
+                    type="button"
+                    className="nx-review-btn"
+                    aria-pressed={splitView}
+                    onClick={() => setSplitView((v) => !v)}
+                    title="Toggle side-by-side diff view"
+                  >
+                    <Columns2 size={13} aria-hidden="true" /> {splitView ? 'Split' : 'Unified'}
+                  </button>
                   <input
                     type="search"
                     className="nx-review-input"
@@ -345,9 +371,40 @@ export function ReviewPane({
                   </button>
                 </div>
               )}
-              {!loading && !error && activeFile && (!activeFile.tooLarge || expandedLarge[activeFile.path]) && activeFile.hunks.map((hunk) => (
-                <div className="nx-review-hunk" key={hunk.id}>
-                  <div className="nx-review-hunk-head">{hunk.header}</div>
+              {!loading && !error && activeFile && (!activeFile.tooLarge || expandedLarge[activeFile.path]) && activeFile.hunks.map((hunk) => {
+                const hunkKey = `${activeFile.path} (${hunk.header})`;
+                const decision = hunkDecisions[hunkKey];
+                return (
+                <div className="nx-review-hunk" key={hunk.id} data-decision={decision || undefined} data-split={splitView || undefined}>
+                  <div className="nx-review-hunk-head">
+                    <span>{hunk.header}</span>
+                    <div className="nx-review-hunk-actions">
+                      <button
+                        type="button"
+                        className="nx-review-btn"
+                        aria-pressed={decision === 'accepted'}
+                        onClick={() => setHunkDecisions((prev) => {
+                          const next = { ...prev };
+                          if (next[hunkKey] === 'accepted') delete next[hunkKey]; else next[hunkKey] = 'accepted';
+                          return next;
+                        })}
+                      >
+                        <Check size={12} aria-hidden="true" /> {decision === 'accepted' ? 'Accepted' : 'Accept'}
+                      </button>
+                      <button
+                        type="button"
+                        className="nx-review-btn"
+                        aria-pressed={decision === 'rejected'}
+                        onClick={() => setHunkDecisions((prev) => {
+                          const next = { ...prev };
+                          if (next[hunkKey] === 'rejected') delete next[hunkKey]; else next[hunkKey] = 'rejected';
+                          return next;
+                        })}
+                      >
+                        <X size={12} aria-hidden="true" /> {decision === 'rejected' ? 'Rejected' : 'Reject'}
+                      </button>
+                    </div>
+                  </div>
                   <table className="nx-review-table">
                     <tbody>
                       {hunk.lines.map((line, idx) => {
@@ -425,19 +482,22 @@ export function ReviewPane({
                     </tbody>
                   </table>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         </div>
 
-        {comments.length > 0 && (
+        {(comments.length > 0 || rejectedHunks.length > 0) && (
           <footer className="nx-review-tray">
             <span className="nx-review-tray-label">
-              {comments.length} draft {comments.length === 1 ? 'comment' : 'comments'} ready to send
+              {comments.length > 0 ? `${comments.length} draft ${comments.length === 1 ? 'comment' : 'comments'}` : ''}
+              {comments.length > 0 && rejectedHunks.length > 0 ? ' · ' : ''}
+              {rejectedHunks.length > 0 ? `${rejectedHunks.length} rejected ${rejectedHunks.length === 1 ? 'hunk' : 'hunks'}` : ''}
             </span>
             <div className="nx-review-controls">
-              <button type="button" className="nx-review-btn" onClick={() => setComments([])}>
-                Clear comments
+              <button type="button" className="nx-review-btn" onClick={() => { setComments([]); setHunkDecisions({}); }}>
+                Clear
               </button>
               <button
                 type="button"

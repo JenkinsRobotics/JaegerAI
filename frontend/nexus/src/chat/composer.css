@@ -203,3 +203,9 @@
   color: #fff !important;
   animation: nx-chat-pulse 1.2s ease-in-out infinite;
 }
+
+/* Wave 3: Composer @file / @diff / @symbol / @terminal mention bar */
+.nx-mention-bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px; border-radius: var(--jg-radius-md, 12px); background: var(--jg-surface-elevated); border: 1px solid var(--jg-border-default); margin-bottom: 6px; }
+.nx-mention-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 999px; border: 1px solid var(--jg-border-default); background: var(--jg-surface-subtle); color: var(--jg-text-primary); font-size: 12px; }
+.nx-mention-chip span { color: var(--jg-text-muted); font-size: 11px; }
+.nx-mention-chip:hover { border-color: var(--jg-accent); }
