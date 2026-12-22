@@ -29,6 +29,8 @@ from .phone_ws_rpc_sessions import handle_profiles_projects_rollback_ws_rpc, han
 PHONE_BRIDGE_STATE_KEY = web.AppKey("phone_bridge_state", PhoneBridgeState)
 PHONE_WORKSPACE_ROOT_KEY = web.AppKey("phone_workspace_root", Path)
 PHONE_TOOLS_PROVIDER_KEY = web.AppKey("phone_tools_provider", object)
+PHONE_MODELS_PROVIDER_KEY = web.AppKey("phone_models_provider", object)
+PHONE_REQUIRE_AUTH_KEY = web.AppKey("phone_require_auth", object)
 PHONE_INSTALL_ID_KEY = web.AppKey("phone_install_id", str)
 
 JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
@@ -96,6 +98,7 @@ def dispatch_extended_phone_ws_rpc(
     state: PhoneBridgeState,
     workspace_root: Path,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
     install_id: str = "",
 ) -> dict[str, Any] | None:
     """Dispatch an extended phone WS RPC method; returns None if not handled here."""
@@ -136,7 +139,16 @@ def dispatch_extended_phone_ws_rpc(
     if res is not None:
         return res
     res = handle_parity_ws_rpc(
-        method, p, store=store, state=state, workspace_root=workspace_root, tools_provider=tools_provider
+        method,
+        p,
+        store=store,
+        authority=authority,
+        caller=caller,
+        state=state,
+        workspace_root=workspace_root,
+        tools_provider=tools_provider,
+        models_provider=models_provider,
+        authority_gateway_id=auth_id,
     )
     if res is not None:
         return res

@@ -18,6 +18,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 from .auth import GatewayAuthPolicy
+from .phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 
 
@@ -62,16 +63,25 @@ def register_chat_audio_routes(
     """Register `/api/audio/{voice-config,transcribe,speak,stt-lease,tts-lease}` on the Gateway app."""
     synth = synthesize_fn or _synthesize_mp3_local
 
-    def _auth(request: web.Request) -> web.Response | None:
+    async def _auth(request: web.Request) -> web.Response | None:
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")
-        if not dec.allowed:
-            return web.json_response({"ok": False, "error": dec.reason}, status=401)
-        request[ACTOR_KEY] = dec.actor
-        request[SCOPES_KEY] = dec.scopes
-        return None
+        if dec.allowed:
+            request[ACTOR_KEY] = dec.actor
+            request[SCOPES_KEY] = dec.scopes
+            return None
+        phone_auth = request.app.get(PHONE_REQUIRE_AUTH_KEY)
+        if callable(phone_auth):
+            try:
+                dev_id = await phone_auth(request)
+                request[ACTOR_KEY] = f"owner:phone:{dev_id}"
+                request[SCOPES_KEY] = frozenset({"chat", "audio"})
+                return None
+            except web.HTTPException:
+                logger.debug("Phone bearer auth fallback rejected for %s", request.path, exc_info=True)
+        return web.json_response({"ok": False, "error": dec.reason}, status=401)
 
     async def voice_config(request: web.Request) -> web.Response:
-        if (err := _auth(request)) is not None:
+        if (err := await _auth(request)) is not None:
             return err
         return web.json_response({
             "ok": True,
@@ -83,7 +93,7 @@ def register_chat_audio_routes(
         })
 
     async def transcribe(request: web.Request) -> web.Response:
-        if (err := _auth(request)) is not None:
+        if (err := await _auth(request)) is not None:
             return err
         if transcribe_clip_fn is None:
             return web.json_response({"ok": False, "error": "Local transcription unavailable."}, status=501)
@@ -111,7 +121,7 @@ def register_chat_audio_routes(
         return web.json_response({"ok": True, "provider": "local_whisper", "transcript": text, "text": text})
 
     async def speak(request: web.Request) -> web.Response:
-        if (err := _auth(request)) is not None:
+        if (err := await _auth(request)) is not None:
             return err
         body = await optional_json_body(request)
         text = str(body.get("text") or "").strip()
@@ -133,7 +143,7 @@ def register_chat_audio_routes(
         })
 
     async def lease_ack(request: web.Request) -> web.Response:
-        if (err := _auth(request)) is not None:
+        if (err := await _auth(request)) is not None:
             return err
         body = await optional_json_body(request)
         return web.json_response({

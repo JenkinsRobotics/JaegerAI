@@ -72,13 +72,14 @@ from .phone_binding import prepare
 from .phone_directory import PhoneDirectory
 from .phone_profiles import home_id, session_profile
 from .phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
-                             phone_probe, phone_result)
+                             phone_probe, phone_result, post_rpc_push_event)
 from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_dispatch import (
     EXTENDED_PHONE_WS_METHODS,
     PHONE_BRIDGE_STATE_KEY,
     PHONE_INSTALL_ID_KEY,
+    PHONE_MODELS_PROVIDER_KEY,
     PHONE_TOOLS_PROVIDER_KEY,
     PHONE_WORKSPACE_ROOT_KEY,
     dispatch_extended_phone_ws_rpc,
@@ -803,7 +804,14 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
         if method == "config.get" and params.get("key") == "provider" and "phone:specialist" in caller.scopes:
             from .phone_catalog import picker, provider_config
             return provider_config(picker(await listener.model_inventory(), model))
-        return chat_read(method, params, model)
+        return chat_read(
+            method,
+            params,
+            model,
+            state=app.get(PHONE_BRIDGE_STATE_KEY),
+            store=store,
+            workspace_root=app.get(PHONE_WORKSPACE_ROOT_KEY),
+        )
     if method in ("session.title", "session.archive"):
         from .phone_mutations import mutate
         return mutate(directory, caller, method, params, profile)
@@ -830,6 +838,7 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
         _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
         _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
         _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
+        _mprov = app.get(PHONE_MODELS_PROVIDER_KEY)
         ext = dispatch_extended_phone_ws_rpc(
             method,
             params,
@@ -839,33 +848,36 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             state=_pstate,
             workspace_root=_ws_root,
             tools_provider=_tprov if callable(_tprov) else None,
+            models_provider=_mprov if callable(_mprov) else None,
             install_id=str(app.get(PHONE_INSTALL_ID_KEY) or getattr(listener, "install_id", "") or ""),
         )
         if ext is not None:
-            if method in ("groups.create", "groups.send", "groups.members.update", "groups.disband", "groups.rename"):
-                if method == "groups.send" and not params.get("no_reply") and store is not None:
-                    gid = str(ext.get("room_id") or ext.get("group_id") or "")
-                    user_text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
-                    if gid and user_text:
-                        try:
-                            main_sid = str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
-                            authority.dispatch(
-                                "prompt.submit",
-                                {"session_id": main_sid, "text": f"[Group {gid}] {user_text}"},
-                                lambda s, c: pending.append((s, c)),
-                                caller=caller,
-                            )
-                        except Exception:
-                            logging.getLogger(__name__).debug("Could not dispatch group turn for %s", gid, exc_info=True)
+            if method == "groups.send" and not params.get("no_reply") and store is not None:
+                gid = str(ext.get("room_id") or ext.get("group_id") or "")
+                user_text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
+                if gid and user_text:
+                    try:
+                        main_sid = str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
+                        authority.dispatch(
+                            "prompt.submit",
+                            {"session_id": main_sid, "text": f"[Group {gid}] {user_text}"},
+                            lambda s, c: pending.append((s, c)),
+                            caller=caller,
+                        )
+                    except Exception:
+                        logging.getLogger(__name__).debug("Could not dispatch group turn for %s", gid, exc_info=True)
+            push = post_rpc_push_event(method, ext, params if isinstance(params, dict) else {})
+            if push is not None:
+                ev_name, ev_payload = push
                 await subscriptions.send({
                     "jsonrpc": "2.0",
                     "method": "event",
                     "params": {
-                        "event": "groups.changed",
-                        "type": "groups.changed",
+                        "event": ev_name,
+                        "type": ev_name,
                         "authority_epoch": authority.authority_epoch,
                         "timestamp_ms": _now_ms(),
-                        "payload": {"room_id": ext.get("room_id") or ext.get("group_id") or "", "action": method, "room": ext.get("room")},
+                        "payload": ev_payload,
                     },
                 })
             return ext
@@ -987,6 +999,7 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                         _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
                         _ws_root = app.get(PHONE_WORKSPACE_ROOT_KEY) or Path.cwd()
                         _tprov = app.get(PHONE_TOOLS_PROVIDER_KEY)
+                        _mprov = app.get(PHONE_MODELS_PROVIDER_KEY)
                         result = dispatch_extended_phone_ws_rpc(
                             method,
                             params,
@@ -996,6 +1009,7 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                             state=_pstate,
                             workspace_root=_ws_root,
                             tools_provider=_tprov if callable(_tprov) else None,
+                            models_provider=_mprov if callable(_mprov) else None,
                             install_id=str(app.get(PHONE_INSTALL_ID_KEY) or ""),
                         )
                     else:

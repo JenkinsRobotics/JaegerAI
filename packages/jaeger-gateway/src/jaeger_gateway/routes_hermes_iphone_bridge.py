@@ -632,7 +632,14 @@ def register_hermes_iphone_bridge_routes(
     from .phone_api_profiles_sessions import register_phone_profile_session_routes
     from .phone_api_skills import register_phone_skill_routes
     from .phone_api_state import PhoneBridgeState
-    from .phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY, PHONE_INSTALL_ID_KEY, PHONE_TOOLS_PROVIDER_KEY, PHONE_WORKSPACE_ROOT_KEY
+    from .phone_ws_rpc_dispatch import (
+        PHONE_BRIDGE_STATE_KEY,
+        PHONE_INSTALL_ID_KEY,
+        PHONE_MODELS_PROVIDER_KEY,
+        PHONE_REQUIRE_AUTH_KEY,
+        PHONE_TOOLS_PROVIDER_KEY,
+        PHONE_WORKSPACE_ROOT_KEY,
+    )
     from .phone_login import select_config
     from .phone_token_store import PhoneTokenStore
 
@@ -658,6 +665,8 @@ def register_hermes_iphone_bridge_routes(
     app[PHONE_WORKSPACE_ROOT_KEY] = workspace_root
     if tools_provider is not None:
         app[PHONE_TOOLS_PROVIDER_KEY] = tools_provider
+    if models_provider is not None:
+        app[PHONE_MODELS_PROVIDER_KEY] = models_provider
     effective_skills_dir = Path(skills_dir) if skills_dir is not None else (state_dir / "skills" if state_dir is not None else None)
 
     async def require_auth(request: web.Request) -> str:
@@ -679,6 +688,8 @@ def register_hermes_iphone_bridge_routes(
         if info.get("revision") != revision(config):
             raise _hermes_unauthorized()
         return _opaque_device_id(user_id)
+
+    app[PHONE_REQUIRE_AUTH_KEY] = require_auth
 
     register_phone_model_routes(app, require_auth=require_auth, state=bridge_state, models_provider=models_provider, model_selector=model_selector)
     register_phone_file_routes(app, require_auth=require_auth, workspace_root=workspace_root)

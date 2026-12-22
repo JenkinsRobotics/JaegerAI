@@ -161,7 +161,9 @@ def register_phone_extra_routes(
 
     async def get_config(request: web.Request) -> web.Response:
         await require_auth(request)
+        custom = state.get_section("config")
         return no_store_json({
+            **custom,
             "backend": "jaeger",
             "version": "0.0.9",
             "bound_host": "127.0.0.1",
@@ -169,13 +171,35 @@ def register_phone_extra_routes(
             "ui_preferences": state.get_section("ui_preferences"),
         })
 
+    async def put_config(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        blocked = ("api_key", "secret", "token", "password", "passwd", "credential")
+        safe_patch = {
+            k: v
+            for k, v in body.items()
+            if isinstance(k, str) and not any(b in k.lower() for b in blocked)
+        }
+        updated = state.update_section("config", lambda sec: {**sec, **safe_patch})
+        return no_store_json({"ok": True, "config": updated, "backend": "jaeger"})
+
     async def get_config_defaults(request: web.Request) -> web.Response:
         await require_auth(request)
         return no_store_json({"backend": "jaeger", "defaults": {"bound_host": "127.0.0.1", "port": 33418}})
 
     async def get_config_issues(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"issues": []})
+        issues: list[dict[str, Any]] = []
+        if store is not None and hasattr(store, "health_check"):
+            hc = await asyncio.to_thread(store.health_check)
+            if isinstance(hc, dict) and not hc.get("ok", True):
+                issues.append({"code": "store_unhealthy", "severity": "error", "message": "SQLite session store reported unhealthy."})
+        if models_provider is not None:
+            data = await asyncio.to_thread(models_provider)
+            models = data.get("models") if isinstance(data, dict) else []
+            if not models:
+                issues.append({"code": "no_models_available", "severity": "warning", "message": "No local or subscription models are currently discovered."})
+        return no_store_json({"issues": issues, "ok": not issues, "backend": "jaeger"})
 
     async def get_egress_status(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -226,8 +250,41 @@ def register_phone_extra_routes(
 
     async def get_health_idle(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"idle": True, "active_runs": 0, "backend": "jaeger"})
+        active_runs = 0
+        if store is not None and hasattr(store, "list_sessions"):
+            rows = await asyncio.to_thread(store.list_sessions, limit=100)
+            active_runs = sum(
+                1 for r in (rows or ()) if isinstance(r, dict) and str(r.get("execution_state") or "idle") != "idle"
+            )
+        return no_store_json({"idle": active_runs == 0, "active_runs": active_runs, "backend": "jaeger"})
 
+    app.router.add_get("/api/ui-preferences", get_ui_preferences)
+    app.router.add_patch("/api/ui-preferences", patch_ui_preferences)
+    app.router.add_get("/api/messaging/platforms", get_messaging_platforms)
+    app.router.add_get("/api/messaging/platforms/signature", get_messaging_signature)
+    app.router.add_get("/api/tools/toolsets", get_toolsets)
+    app.router.add_get("/api/mcp/servers", get_mcp_servers)
+    app.router.add_get("/api/memory", get_memory)
+    app.router.add_get("/api/config", get_config)
+    app.router.add_put("/api/config", put_config)
+    app.router.add_get("/api/config/defaults", get_config_defaults)
+    app.router.add_get("/api/config/issues", get_config_issues)
+    app.router.add_get("/api/egress/status", get_egress_status)
+    app.router.add_get("/api/analytics/usage", get_analytics_usage)
+    app.router.add_get("/api/analytics/models", get_analytics_models)
+    app.router.add_get("/api/system/stats", get_system_stats)
+    app.router.add_get("/api/host/identity", get_host_identity)
+    app.router.add_get("/api/health/idle", get_health_idle)
+    _register_git_extra_routes(app, require_auth=require_auth, root=root)
+    register_phone_kanban_routes(app, require_auth=require_auth, state_dir=state.state_dir, models_provider=models_provider)
+
+
+def _register_git_extra_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    root: Path,
+) -> None:
     async def git_branches(request: web.Request) -> web.Response:
         await require_auth(request)
         rc, out, err = await asyncio.to_thread(_git_cmd, root, ["branch", "--format=%(refname:short)"])
@@ -268,25 +325,8 @@ def register_phone_extra_routes(
             return json_error(400, err.strip() or "Could not compute diff")
         return no_store_json({"path": rel, "diff": out})
 
-    app.router.add_get("/api/ui-preferences", get_ui_preferences)
-    app.router.add_patch("/api/ui-preferences", patch_ui_preferences)
-    app.router.add_get("/api/messaging/platforms", get_messaging_platforms)
-    app.router.add_get("/api/messaging/platforms/signature", get_messaging_signature)
-    app.router.add_get("/api/tools/toolsets", get_toolsets)
-    app.router.add_get("/api/mcp/servers", get_mcp_servers)
-    app.router.add_get("/api/memory", get_memory)
-    app.router.add_get("/api/config", get_config)
-    app.router.add_get("/api/config/defaults", get_config_defaults)
-    app.router.add_get("/api/config/issues", get_config_issues)
-    app.router.add_get("/api/egress/status", get_egress_status)
-    app.router.add_get("/api/analytics/usage", get_analytics_usage)
-    app.router.add_get("/api/analytics/models", get_analytics_models)
-    app.router.add_get("/api/system/stats", get_system_stats)
-    app.router.add_get("/api/host/identity", get_host_identity)
-    app.router.add_get("/api/health/idle", get_health_idle)
     app.router.add_get("/api/git/branches", git_branches)
     app.router.add_get("/api/git/base-branches", git_branches)
     app.router.add_get("/api/git/review/rev-parse", git_rev_parse)
     app.router.add_get("/api/git/review/list", git_review_list)
     app.router.add_get("/api/git/file-diff", git_file_diff)
-    register_phone_kanban_routes(app, require_auth=require_auth, state_dir=state.state_dir, models_provider=models_provider)

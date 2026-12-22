@@ -1,26 +1,26 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
 
-Generated against `0.0.9-dev` commit `df1b6599f`. Single source of truth: [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `ab71deeb3`. Single source of truth: [`registry.json`](registry.json).
 Total packages: **35** (**33** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
-Total tracked API doors: **803** (**0** runtime-verified).
+Total tracked API doors: **803** (**740** runtime-verified).
 
 | Domain | Primary Packages | Doors | Registered / Handled / Referenced | Stubs |
 | --- | --- | ---: | ---: | ---: |
 | **Intelligence** | `jaeger-cognition`, `jaeger-loop`, `jaeger-models` | 18 | 17 | 0 |
 | **Perception** | `jaeger-browser`, `jaeger-vision`, `jaeger-wake`, `jaeger-whisper-stt` | 12 | 8 | 0 |
-| **Memory** | `jaeger-checkpoints`, `jaeger-memory` | 65 | 59 | 4 |
+| **Memory** | `jaeger-checkpoints`, `jaeger-memory` | 65 | 63 | 4 |
 | **Learning** | `jaeger-evals` | 8 | 8 | 3 |
-| **Communication** | `jaeger-channels`, `jaeger-protocols` | 43 | 40 | 9 |
+| **Communication** | `jaeger-channels`, `jaeger-protocols` | 43 | 43 | 9 |
 | **Personality** | `jaeger-avatar`, `jaeger-kokoro-tts` | 46 | 28 | 1 |
-| **Decision-making** | `jaeger-orchestration` | 53 | 52 | 42 |
-| **Skills & Tools** | `jaeger-mcp`, `jaeger-skills`, `jaeger-tools` | 62 | 60 | 12 |
-| **Automation** | `jaeger-reliability` | 21 | 19 | 1 |
+| **Decision-making** | `jaeger-orchestration` | 53 | 53 | 42 |
+| **Skills & Tools** | `jaeger-mcp`, `jaeger-skills`, `jaeger-tools` | 62 | 62 | 12 |
+| **Automation** | `jaeger-reliability` | 21 | 20 | 1 |
 | **Motor control** | `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft` | 0 | 0 | 0 |
 | **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 0 | 0 |
-| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 184 | 8 |
-| **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 13 | 9 |
-| **Storage** | `jaeger-contracts` | 71 | 58 | 5 |
-| **Security** | `jaeger-authority` | 35 | 20 | 11 |
+| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 223 | 8 |
+| **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 16 | 9 |
+| **Storage** | `jaeger-contracts` | 71 | 65 | 5 |
+| **Security** | `jaeger-authority` | 35 | 21 | 11 |
 | **Observability** | `jaeger-business`, `jaeger-events` | 24 | 24 | 1 |
 
 ## Domain Notes
@@ -35,7 +35,7 @@ Total tracked API doors: **803** (**0** runtime-verified).
 
 ### Memory
 - **Packages:** `jaeger-checkpoints`, `jaeger-memory`
-- **Doors (65):** absent: 5, handled: 33, method_mismatch: 1, referenced_in_source: 2, registered: 24
+- **Doors (65):** absent: 2, handled: 33, referenced_in_source: 5, registered: 25
 
 ### Learning
 - **Packages:** `jaeger-evals`
@@ -43,7 +43,7 @@ Total tracked API doors: **803** (**0** runtime-verified).
 
 ### Communication
 - **Packages:** `jaeger-channels`, `jaeger-protocols`
-- **Doors (43):** handled: 25, method_mismatch: 3, referenced_in_source: 1, registered: 14
+- **Doors (43):** handled: 25, referenced_in_source: 1, registered: 17
 
 ### Personality
 - **Packages:** `jaeger-avatar`, `jaeger-kokoro-tts`
@@ -51,16 +51,16 @@ Total tracked API doors: **803** (**0** runtime-verified).
 
 ### Decision-making
 - **Packages:** `jaeger-orchestration`
-- **Doors (53):** absent: 1, handled: 3, referenced_in_source: 1, registered: 48
+- **Doors (53):** handled: 3, referenced_in_source: 2, registered: 48
 - **Boundary note:** Owned by `jaeger-orchestration` (governor, routines, board, assignment runtime), enforced through `jaeger-authority` approval gates.
 
 ### Skills & Tools
 - **Packages:** `jaeger-mcp`, `jaeger-skills`, `jaeger-tools`
-- **Doors (62):** absent: 2, handled: 20, registered: 40
+- **Doors (62):** handled: 20, referenced_in_source: 2, registered: 40
 
 ### Automation
 - **Packages:** `jaeger-reliability`
-- **Doors (21):** absent: 1, handled: 3, registered: 16, unsupported: 1
+- **Doors (21):** handled: 3, referenced_in_source: 1, registered: 16, unsupported: 1
 
 ### Motor control
 - **Packages:** `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft`
@@ -72,20 +72,20 @@ Total tracked API doors: **803** (**0** runtime-verified).
 
 ### Interfaces
 - **Packages:** `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`
-- **Doors (307):** absent: 55, handled: 85, honest_error: 16, method_mismatch: 7, policy_blocked: 12, referenced_in_source: 13, registered: 86, unsupported: 33
+- **Doors (307):** absent: 23, handled: 85, honest_error: 16, policy_blocked: 12, referenced_in_source: 45, registered: 93, unsupported: 33
 
 ### Connectivity
 - **Packages:** `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube`
-- **Doors (34):** honest_error: 12, method_mismatch: 9, registered: 13
+- **Doors (34):** honest_error: 18, registered: 16
 
 ### Storage
 - **Packages:** `jaeger-contracts`
-- **Doors (71):** absent: 12, handled: 15, method_mismatch: 1, referenced_in_source: 2, registered: 41
+- **Doors (71):** absent: 6, handled: 15, referenced_in_source: 8, registered: 42
 - **Boundary note:** Shared schemas/ports live in `jaeger-contracts`; SQLite WAL persistence is currently distributed across `jaeger-memory`, `jaeger-checkpoints`, and `jaeger-gateway/store.py`.
 
 ### Security
 - **Packages:** `jaeger-authority`
-- **Doors (35):** absent: 1, handled: 4, honest_error: 2, method_mismatch: 2, registered: 16, unsupported: 10
+- **Doors (35):** absent: 1, handled: 4, honest_error: 3, registered: 17, unsupported: 10
 - **Boundary note:** Owned by `jaeger-authority` (fail-closed policy engine, sandboxes, privacy/redaction, destructive-command detectors) with gateway auth/vault modules in `jaeger-gateway`.
 
 ### Observability

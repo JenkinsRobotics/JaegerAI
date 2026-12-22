@@ -85,3 +85,53 @@ async def test_kanban_routes_crud_and_auth_enforcement(tmp_path: Path) -> None:
 
         r5 = await client.delete(f"/api/plugins/kanban/tasks/{tid}", headers=hdr)
         assert r5.status == 200
+
+
+def test_chat_read_live_state_and_history_page_defaults(tmp_path: Path) -> None:
+    from jaeger_gateway.phone_protocol import SUPPORTED_SERVER_REQUESTS, chat_read, phone_probe, post_rpc_push_event
+    from jaeger_gateway.store import GatewayStore
+
+    (tmp_path / "skills" / "my-skill").mkdir(parents=True)
+    state = PhoneBridgeState(tmp_path)
+    state.set_section("config", {"theme": "dark", "api_key": "must_never_leak"})
+    state.set_section("checkpoints", {"cp1": {"summary": "snap"}})
+    state.set_section("session_control", {"s1": {"goal": "verify", "locked": True}})
+    store = GatewayStore(tmp_path / "gw.sqlite3")
+    sess = store.create_session(title="Live Chat")
+    sid = str(sess["session_id"])
+
+    # history_page works with default keyword arguments (prevents 9 WS RPC TypeErrors)
+    page = store.history_page(sid, limit=10)
+    assert isinstance(page, dict) and "messages" in page
+
+    cat = chat_read("commands.catalog", {}, "codex:gpt-6-sol", state=state, store=store, workspace_root=tmp_path)
+    assert "/status" in cat["commands"] and "my-skill" in cat["skills"]
+
+    full_cfg = chat_read("config.get", {"key": "full"}, "codex:gpt-6-sol", state=state)
+    assert full_cfg["config"]["theme"] == "dark"
+    assert "api_key" not in full_cfg["config"]
+
+    rb = chat_read("rollback.list", {}, "codex:gpt-6-sol", state=state)
+    assert rb["enabled"] is True and len(rb["checkpoints"]) == 1
+
+    ctrl = chat_read("session.control.read", {"session_id": "s1"}, "codex:gpt-6-sol", state=state)
+    assert ctrl["control"]["goal"] == "verify" and ctrl["control"]["locked"] is True
+
+    caps = phone_probe("client.capabilities")
+    assert caps["server_requests"] == list(SUPPORTED_SERVER_REQUESTS)
+    assert post_rpc_push_event("skills.reload", {"count": 1}, {}) == ("skills.changed", {"action": "skills.reload", "count": 1})
+
+    # Fast models_provider path avoids blocking CLI discovery on WS loop
+    res_sub = dispatch_extended_phone_ws_rpc(
+        "subscription.state",
+        {},
+        store=store,
+        authority=None,
+        caller=None,
+        state=state,
+        workspace_root=tmp_path,
+        models_provider=lambda: {
+            "models": [{"id": "codex:gpt-6-sol", "provider": "codex", "provider_label": "ChatGPT", "provider_usage": {"remaining_percent": 82.0}}]
+        },
+    )
+    assert res_sub is not None and res_sub["active"] is True and res_sub["buckets"][0]["remaining_percent"] == 82.0

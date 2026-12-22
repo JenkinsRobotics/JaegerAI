@@ -8,6 +8,7 @@ import base64
 import ipaddress
 import json
 import logging
+import os
 import re
 import socket
 import urllib.parse
@@ -291,7 +292,8 @@ def register_phone_import_proxy_routes(
 
     async def export_report_preflight(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"ok": True, "writable": True, "root": str(root)})
+        writable = root.is_dir() and os.access(root, os.W_OK)
+        return no_store_json({"ok": writable, "writable": writable, "root": str(root)})
 
     async def export_report(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -315,5 +317,6 @@ def register_phone_import_proxy_routes(
     app.router.add_post("/api/sessions/import", import_sessions)
     app.router.add_post("/api/sessions/owner-backfill", backfill_session_owners)
     app.router.add_post("/api/profiles/import", import_profile)
+    app.router.add_get("/api/fs/export-report/preflight", export_report_preflight)
     app.router.add_post("/api/fs/export-report/preflight", export_report_preflight)
     app.router.add_post("/api/fs/export-report", export_report)

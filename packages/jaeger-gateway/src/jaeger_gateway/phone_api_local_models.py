@@ -341,6 +341,8 @@ def _register_audio_stream_routes(
                     continue
                 if payload.get("type") in ("end", "commit", "stop"):
                     break
+        if ws.closed:
+            return ws
         if not buf:
             await ws.send_json({"type": "transcript", "text": "", "final": True, "provider": "local_whisper"})
             await ws.close()

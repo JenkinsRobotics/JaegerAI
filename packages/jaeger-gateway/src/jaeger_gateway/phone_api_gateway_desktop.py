@@ -142,6 +142,15 @@ def _register_gateway_routes(
 
     async def last_used(request: web.Request) -> web.Response:
         await require_auth(request)
+        if request.method == "POST":
+            body = await read_json_object(request)
+            cid = str(body.get("connection_id") or body.get("id") or "jaeger-local").strip()
+            sec = _conns()
+            if cid not in sec:
+                return json_error(404, f"Connection '{cid}' not found.")
+            sec[cid]["last_used_at"] = time.time()
+            state.set_section("gateway_connections", sec)
+            return no_store_json({"ok": True, "connection": sec[cid], "backend": "jaeger"})
         items = sorted(_conns().values(), key=lambda x: float(x.get("last_used_at") or 0), reverse=True)
         return no_store_json({"connection": items[0] if items else _default_connection(), "backend": "jaeger"})
 
@@ -224,8 +233,10 @@ def _register_gateway_routes(
     app.router.add_get("/api/gateway-connections", list_conns)
     app.router.add_post("/api/gateway-connections", create_conn)
     app.router.add_get("/api/gateway-connections/last-used", last_used)
+    app.router.add_post("/api/gateway-connections/last-used", last_used)
     app.router.add_get("/api/gateway-connections/launch-mode", get_launch_mode)
     app.router.add_put("/api/gateway-connections/launch-mode", put_launch_mode)
+    app.router.add_post("/api/gateway-connections/launch-mode", put_launch_mode)
     app.router.add_get("/api/gateway-connections/{connection_id}", get_conn)
     app.router.add_delete("/api/gateway-connections/{connection_id}", delete_conn)
     app.router.add_post("/api/gateway-connections/{connection_id}/primary", set_primary)
@@ -301,6 +312,16 @@ def _register_desktop_webapp_routes(
         if not entry:
             return json_error(404, f"Agent plugin '{name}' not found.")
         return no_store_json({"plugin": entry, **entry})
+
+    async def ap_delete(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        reg = dict(state.get_section("agent_plugins"))
+        if name not in reg:
+            return json_error(404, f"Agent plugin '{name}' not found.")
+        reg.pop(name, None)
+        state.set_section("agent_plugins", reg)
+        return no_store_json({"ok": True, "deleted": name, "backend": "jaeger"})
 
     async def ap_install(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -408,6 +429,7 @@ def _register_desktop_webapp_routes(
     app.router.add_post("/api/dashboard/agent-plugins/install", ap_install)
     app.router.add_post("/api/dashboard/agent-plugins/update-all", ap_activate_or_update_all)
     app.router.add_get("/api/dashboard/agent-plugins/{name:.+}", ap_get)
+    app.router.add_delete("/api/dashboard/agent-plugins/{name:.+}", ap_delete)
     app.router.add_post("/api/dashboard/agent-plugins/{name:.+}/enable", ap_toggle)
     app.router.add_post("/api/dashboard/agent-plugins/{name:.+}/disable", ap_toggle)
     app.router.add_post("/api/dashboard/agent-plugins/{name:.+}/update", ap_toggle)
@@ -467,6 +489,14 @@ def _register_messaging_setup_routes(
         entry = {"code": code, "platform": platform, "status": "pending", "created_at": time.time()}
         links[code] = entry
         state.set_section("messaging_relay_links", links)
+        return no_store_json({"ok": True, **entry, "backend": "jaeger"})
+
+    async def relay_get_code(request: web.Request) -> web.Response:
+        await require_auth(request)
+        code = request.match_info["code"]
+        entry = state.get_section("messaging_relay_links").get(code)
+        if not entry:
+            return json_error(404, f"Relay code '{code}' not found.")
         return no_store_json({"ok": True, **entry, "backend": "jaeger"})
 
     async def relay_redeem_code(request: web.Request) -> web.Response:
@@ -530,14 +560,27 @@ def _register_messaging_setup_routes(
         state.set_section("messaging_onboarding", sec)
         return no_store_json({"ok": True, **entry, "backend": "jaeger"})
 
+    async def onboarding_delete(request: web.Request) -> web.Response:
+        await require_auth(request)
+        pid = request.match_info["pairing_id"]
+        sec = dict(state.get_section("messaging_onboarding"))
+        if pid not in sec:
+            return json_error(404, f"Onboarding session '{pid}' not found.")
+        sec.pop(pid, None)
+        state.set_section("messaging_onboarding", sec)
+        return no_store_json({"ok": True, "deleted": pid, "backend": "jaeger"})
+
     app.router.add_post("/api/messaging/catalog/{name}/install", catalog_install)
     app.router.add_get("/api/messaging/relay", relay_status)
     app.router.add_post("/api/messaging/relay/{platform}/link", relay_create_link)
+    app.router.add_get("/api/messaging/relay/link/{code}", relay_get_code)
     app.router.add_post("/api/messaging/relay/link/{code}", relay_redeem_code)
     app.router.add_delete("/api/messaging/relay/{platform}/accounts/{platform_user_id}", relay_unlink)
     app.router.add_post("/api/messaging/telegram/onboarding/start", onboarding_start)
     app.router.add_get("/api/messaging/telegram/onboarding/{pairing_id}", onboarding_get)
+    app.router.add_delete("/api/messaging/telegram/onboarding/{pairing_id}", onboarding_delete)
     app.router.add_post("/api/messaging/telegram/onboarding/{pairing_id}/apply", onboarding_apply)
     app.router.add_post("/api/messaging/whatsapp/onboarding/start", onboarding_start)
     app.router.add_get("/api/messaging/whatsapp/onboarding/{pairing_id}", onboarding_get)
+    app.router.add_delete("/api/messaging/whatsapp/onboarding/{pairing_id}", onboarding_delete)
     app.router.add_post("/api/messaging/whatsapp/onboarding/{pairing_id}/apply", onboarding_apply)

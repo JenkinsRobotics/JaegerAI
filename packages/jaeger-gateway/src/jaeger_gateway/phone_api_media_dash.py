@@ -185,13 +185,14 @@ def register_phone_media_dash_routes(
     app.router.add_put("/api/dashboard/theme", put_theme)
     app.router.add_get("/api/dashboard/font", get_font)
     app.router.add_put("/api/dashboard/font", put_font)
-    _register_git_cron_local_routes(app, require_auth=require_auth, root=root, store=store, models_provider=models_provider)
+    _register_git_cron_local_routes(app, require_auth=require_auth, state=state, root=root, store=store, models_provider=models_provider)
 
 
 def _register_git_cron_local_routes(
     app: web.Application,
     *,
     require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
     root: Path,
     store: Any,
     models_provider: Callable[[], dict[str, Any]] | None,
@@ -290,7 +291,16 @@ def _register_git_cron_local_routes(
 
     async def memory_provider(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"provider": "jaeger", "available": True})
+        if request.method == "PUT":
+            body = await read_json_object(request)
+            selected = str(body.get("provider") or body.get("name") or "jaeger").strip().lower()
+            allowed = {"jaeger", "sqlite", "local", "hybrid", "honcho", "hindsight", "mem0", "none"}
+            if selected not in allowed:
+                return json_error(400, f"Unsupported memory provider '{selected}'.")
+            state.update_section("memory_provider", lambda sec: {**sec, "provider": selected, "updated_at": time.time()})
+            return no_store_json({"ok": True, "provider": selected, "available": True, "backend": "jaeger"})
+        cur = str(state.get_section("memory_provider").get("provider") or "jaeger")
+        return no_store_json({"provider": cur, "available": True, "backend": "jaeger"})
 
     app.router.add_get("/api/git/status", git_status)
     app.router.add_get("/api/git/worktrees", git_worktrees)
@@ -301,3 +311,4 @@ def _register_git_cron_local_routes(
     app.router.add_get("/api/local-models/status", local_models_status)
     app.router.add_get("/api/local-models/hardware", local_models_hardware)
     app.router.add_get("/api/memory/provider", memory_provider)
+    app.router.add_put("/api/memory/provider", memory_provider)

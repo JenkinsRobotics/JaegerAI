@@ -161,51 +161,6 @@ def register_phone_profiles_cron_git_routes(
             "due_at": created.get("due_at", now),
         })
 
-    async def dashboard_plugins(request: web.Request) -> web.Response:
-        await require_auth(request)
-        settings = state.get_section("plugin_settings")
-        visibility = state.get_section("plugin_visibility")
-        return no_store_json({
-            "plugins": [],
-            "providers": [],
-            "catalog": [],
-            "auto_update": bool(settings.get("auto_update", False)),
-            "visibility": visibility,
-            "backend": "jaeger",
-        })
-
-    async def dashboard_plugins_auto_update(request: web.Request) -> web.Response:
-        await require_auth(request)
-        body = await read_json_object(request)
-        enabled = bool(body.get("auto_update", body.get("enabled", False)))
-        state.update_section("plugin_settings", lambda sec: {**sec, "auto_update": enabled})
-        return no_store_json({"ok": True, "auto_update": enabled})
-
-    async def dashboard_plugins_rescan(request: web.Request) -> web.Response:
-        await require_auth(request)
-        pdir = (workspace_root / "plugins") if workspace_root is not None else (Path.home() / ".jaeger" / "plugins")
-        def _scan() -> list[str]:
-            if not pdir.is_dir():
-                return []
-            return [e.name for e in sorted(pdir.iterdir()) if not e.name.startswith(".")]
-        found = await asyncio.to_thread(_scan)
-        reg = dict(state.get_section("agent_plugins"))
-        for name in found:
-            reg.setdefault(name, {"name": name, "enabled": True, "installed": True, "source": "jaeger_local"})
-        state.set_section("agent_plugins", reg)
-        return no_store_json({"ok": True, "rescanned": len(found), "plugins": found, "root": str(pdir), "backend": "jaeger"})
-    async def dashboard_plugin_visibility(request: web.Request) -> web.Response:
-        await require_auth(request)
-        name = request.match_info["name"]
-        body = await read_json_object(request)
-        visible = bool(body.get("visible", True))
-        state.update_section("plugin_visibility", lambda sec: {**sec, name: visible})
-        return no_store_json({"ok": True, "name": name, "visible": visible})
-
-    async def skills_hub_read(request: web.Request) -> web.Response:
-        await require_auth(request)
-        return no_store_json({"skills": [], "sources": [], "updates": [], "backend": "jaeger"})
-
     app.router.add_post("/api/profiles", create_profile)
     app.router.add_patch("/api/profiles/{name}", rename_profile)
     app.router.add_delete("/api/profiles/{name}", delete_profile)
@@ -222,12 +177,119 @@ def register_phone_profiles_cron_git_routes(
     app.router.add_post("/api/cron/blueprints/instantiate", cron_blueprints_instantiate)
     app.router.add_post("/api/cron/fire", cron_fire)
 
+    _register_dashboard_plugins_skills_routes(
+        app, require_auth=require_auth, state=state, workspace_root=workspace_root,
+    )
+    _register_webhooks_git_routes(app, require_auth=require_auth, state=state, channel_hub=channel_hub)
+
+
+def _register_dashboard_plugins_skills_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
+    workspace_root: Path | None = None,
+) -> None:
+    async def dashboard_plugins(request: web.Request) -> web.Response:
+        await require_auth(request)
+        settings = state.get_section("plugin_settings")
+        visibility = state.get_section("plugin_visibility")
+        agent_plugins = list((state.get_section("agent_plugins") or {}).values())
+        providers = list((state.get_section("plugin_providers") or {}).values())
+        return no_store_json({
+            "plugins": agent_plugins,
+            "providers": providers,
+            "catalog": agent_plugins,
+            "auto_update": bool(settings.get("auto_update", False)),
+            "visibility": visibility,
+            "backend": "jaeger",
+        })
+
+    async def dashboard_plugin_providers_put(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        raw_providers = body.get("providers")
+        if isinstance(raw_providers, list):
+            sec = {
+                str(p.get("id") or p.get("name") or f"provider_{i}"): dict(p)
+                for i, p in enumerate(raw_providers)
+                if isinstance(p, dict)
+            }
+            state.set_section("plugin_providers", sec)
+        elif isinstance(body.get("id") or body.get("name"), str):
+            pid = str(body.get("id") or body.get("name")).strip()
+            state.update_section("plugin_providers", lambda cur: {**cur, pid: dict(body)})
+        else:
+            return json_error(400, "providers list or provider id/name is required.")
+        return no_store_json({"ok": True, "providers": list(state.get_section("plugin_providers").values()), "backend": "jaeger"})
+
+    async def dashboard_plugins_auto_update(request: web.Request) -> web.Response:
+        await require_auth(request)
+        if request.method == "GET":
+            settings = state.get_section("plugin_settings")
+            return no_store_json({"ok": True, "auto_update": bool(settings.get("auto_update", False)), "backend": "jaeger"})
+        body = await read_json_object(request)
+        enabled = bool(body.get("auto_update", body.get("enabled", False)))
+        state.update_section("plugin_settings", lambda sec: {**sec, "auto_update": enabled})
+        return no_store_json({"ok": True, "auto_update": enabled})
+
+    async def dashboard_plugins_rescan(request: web.Request) -> web.Response:
+        await require_auth(request)
+        pdir = (workspace_root / "plugins") if workspace_root is not None else (Path.home() / ".jaeger" / "plugins")
+
+        def _scan() -> list[str]:
+            if not pdir.is_dir():
+                return []
+            return [e.name for e in sorted(pdir.iterdir()) if not e.name.startswith(".")]
+
+        found = await asyncio.to_thread(_scan)
+        reg = dict(state.get_section("agent_plugins"))
+        for name in found:
+            reg.setdefault(name, {"name": name, "enabled": True, "installed": True, "source": "jaeger_local"})
+        state.set_section("agent_plugins", reg)
+        return no_store_json({"ok": True, "rescanned": len(found), "plugins": found, "root": str(pdir), "backend": "jaeger"})
+
+    async def dashboard_plugin_visibility(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        body = await read_json_object(request)
+        visible = bool(body.get("visible", True))
+        state.update_section("plugin_visibility", lambda sec: {**sec, name: visible})
+        return no_store_json({"ok": True, "name": name, "visible": visible})
+
+    async def skills_hub_read(request: web.Request) -> web.Response:
+        await require_auth(request)
+        query = str(request.query.get("q") or request.query.get("query") or "").strip().lower()
+        roots = [p for p in ((workspace_root / "skills") if workspace_root is not None else None, Path.home() / ".jaeger" / "skills") if p is not None]
+
+        def _scan_skills() -> list[dict[str, Any]]:
+            found: dict[str, dict[str, Any]] = {}
+            for sdir in roots:
+                if not sdir.is_dir():
+                    continue
+                for entry in sorted(sdir.iterdir()):
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_dir() or entry.suffix == ".md":
+                        sname = entry.stem if entry.is_file() else entry.name
+                        if query and query not in sname.lower():
+                            continue
+                        found.setdefault(sname, {"name": sname, "id": sname, "path": str(entry), "installed": True, "source": "jaeger_local"})
+            return list(found.values())
+
+        skills = await asyncio.to_thread(_scan_skills)
+        return no_store_json({"skills": skills, "sources": ["jaeger_local"], "updates": [], "count": len(skills), "backend": "jaeger"})
+
     app.router.add_get("/api/dashboard/plugins", dashboard_plugins)
     app.router.add_get("/api/dashboard/plugins/catalog", dashboard_plugins)
     app.router.add_get("/api/dashboard/plugin-providers", dashboard_plugins)
+    app.router.add_put("/api/dashboard/plugin-providers", dashboard_plugin_providers_put)
+    app.router.add_get("/api/dashboard/plugins/rescan", dashboard_plugins_rescan)
     app.router.add_post("/api/dashboard/plugins/rescan", dashboard_plugins_rescan)
+    app.router.add_get("/api/dashboard/plugins/auto-update", dashboard_plugins_auto_update)
     app.router.add_put("/api/dashboard/plugins/auto-update", dashboard_plugins_auto_update)
     app.router.add_put("/api/dashboard/plugins/{name:.+}/visibility", dashboard_plugin_visibility)
+    app.router.add_post("/api/dashboard/plugins/{name:.+}/visibility", dashboard_plugin_visibility)
 
     for p in (
         "/api/skills/hub/official",
@@ -238,11 +300,6 @@ def register_phone_profiles_cron_git_routes(
         "/api/skills/hub/updates",
     ):
         app.router.add_get(p, skills_hub_read)
-
-
-
-
-    _register_webhooks_git_routes(app, require_auth=require_auth, state=state, channel_hub=channel_hub)
 
 
 def _register_webhooks_git_routes(
@@ -350,6 +407,7 @@ def _register_webhooks_git_routes(
     app.router.add_route("GET", "/api/webhooks", webhooks_collection)
     app.router.add_route("POST", "/api/webhooks", webhooks_collection)
     app.router.add_put("/api/webhooks/enable", webhooks_enable)
+    app.router.add_post("/api/webhooks/enable", webhooks_enable)
     app.router.add_route("GET", "/api/webhooks/{name}", webhook_item)
     app.router.add_route("PUT", "/api/webhooks/{name}", webhook_item)
     app.router.add_route("DELETE", "/api/webhooks/{name}", webhook_item)

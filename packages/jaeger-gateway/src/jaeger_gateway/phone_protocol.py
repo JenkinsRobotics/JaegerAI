@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import os
+from pathlib import Path
 import re
 import secrets
 
@@ -13,12 +14,89 @@ from .contracts import ContractValidationError
 from .phone_session_usage import with_session_usage
 
 
+_EVENT_PASSTHROUGH_MAP = {
+    "turn.started": "message.start",
+    "message.interim": "message.interim",
+    "reasoning.available": "reasoning.available",
+    "tool.progress": "tool.progress",
+    "tool.generating": "tool.generating",
+    "tool.output_risk": "tool.output_risk",
+    "subagent.start": "subagent.start",
+    "subagent.progress": "subagent.progress",
+    "subagent.tool": "subagent.tool",
+    "subagent.thinking": "subagent.thinking",
+    "subagent.complete": "subagent.complete",
+    "subagent.spawn_requested": "subagent.spawn_requested",
+    "todo.updated": "todo.updated",
+    "review.summary": "review.summary",
+    "notification.show": "notification.show",
+    "notification.clear": "notification.clear",
+    "approval.cancelled": "approval.cancelled",
+    "agent.terminal.output": "agent.terminal.output",
+    "agent.print": "agent.print",
+    "terminal.close": "terminal.close",
+    "voice.partial": "voice.partial",
+    "voice.transcript": "voice.transcript",
+    "voice.interrupted": "voice.interrupted",
+    "platforms.changed": "platforms.changed",
+    "pairing.changed": "pairing.changed",
+}
+
+SUPPORTED_SERVER_REQUESTS: tuple[str, ...] = (
+    "approval",
+    "clarify",
+    "secret",
+    "terminal.read",
+    "window.read",
+    "preview.read",
+    "preview.act",
+    "theme.apply",
+    "theme.pick",
+    "plugin.request",
+)
+
+
+def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, dict] | None:
+    """Build a real WS push event after a mutating phone RPC succeeds."""
+    if method in ("groups.create", "groups.send", "groups.members.update", "groups.disband", "groups.rename"):
+        return ("groups.changed", {"room_id": result.get("room_id") or result.get("group_id") or "", "action": method, "room": result.get("room")})
+    if method in ("session.create", "session.archive", "session.title", "session.set_hidden", "session.branch", "session.branch_stored", "session.branch_whole"):
+        return ("sessions.changed", {"action": method, "session_id": result.get("session_id") or params.get("session_id") or ""})
+    if method in ("session.cwd.set", "session.workspace.move", "session.status"):
+        return ("session.info", {"action": method, "session_id": result.get("session_id") or params.get("session_id") or "", "info": result})
+    if method == "session.control":
+        return ("session.control.update", {"session_id": params.get("session_id") or "", "control": result})
+    if method in ("projects.create", "projects.archive", "projects.delete", "projects.update", "projects.add_folder", "projects.remove_folder", "projects.set_primary", "projects.set_active"):
+        return ("projects.changed", {"action": method, "project": result.get("project")})
+    if method in ("skills.manage", "skills.reload"):
+        return ("skills.changed", {"action": method, "count": result.get("count", 0)})
+    if method == "cron.manage":
+        return ("cron.changed", {"action": params.get("action") or "update"})
+    if method == "config.set":
+        return ("model_catalog.changed", {"key": params.get("key") or "", "updated": True})
+    if method == "message.react":
+        return ("message.reaction", {"message_id": params.get("message_id") or "", "reaction": params.get("reaction") or params.get("emoji") or ""})
+    if method in ("bot_relay.deliver", "bot_relay.reply"):
+        return ("bot_relay.outbox.pending", {"action": method, "delivery": result})
+    if method == "prompt.background":
+        return ("background.complete", {"ok": bool(result.get("ok", True)), "result": result})
+    if method == "prompt.btw":
+        return ("btw.complete", {"ok": bool(result.get("ok", True)), "result": result})
+    if method in ("voice.toggle", "voice.record", "voice.tts"):
+        return ("voice.status", {"action": method, "voice": result.get("voice") or result})
+    if method == "wake.feed" and result.get("detected"):
+        return ("wake.detected", {"wake": result})
+    return None
+
+
 def event_params(event, *, hermes_wire=False):
     """Keep the canonical fields for paired clients and expose Hermes' type and text fields."""
     name = event["event"]
     payload = dict(event["payload"])
+    if name in _EVENT_PASSTHROUGH_MAP:
+        name = _EVENT_PASSTHROUGH_MAP[name]
     if name == "gateway.ready":
-        payload = dict(skin={}, change_events=False, heartbeat=False, resumed_handshake=False,
+        payload = dict(skin={}, change_events=True, heartbeat=False, resumed_handshake=False,
                        session_authority=False, replay_epoch=str(event["authority_epoch"]))
     elif name == "message.delta":
         if payload.get("channel") == "reasoning":
@@ -233,9 +311,50 @@ CHAT_READS = frozenset({"commands.catalog", "config.get", "process.list", "rollb
                         "session.control.read", "session.usage"})
 
 
-def chat_read(method, params, model):
+_SLASH_CATALOG = {
+    "/status": {"name": "/status", "description": "Show Jaeger gateway status", "category": "system"},
+    "/help": {"name": "/help", "description": "List available slash commands", "category": "system"},
+    "/models": {"name": "/models", "description": "Show available models and subscriptions", "category": "models"},
+    "/sessions": {"name": "/sessions", "description": "List recent sessions", "category": "sessions"},
+    "/skills": {"name": "/skills", "description": "List installed skills", "category": "skills"},
+    "/tools": {"name": "/tools", "description": "List available tools", "category": "tools"},
+    "/clear": {"name": "/clear", "description": "Clear local view marker", "category": "session"},
+}
+
+
+def _discover_skills_map(workspace_root=None):
+    skills = {}
+    roots = []
+    if workspace_root is not None:
+        roots.append(Path(workspace_root) / "skills")
+    roots.append(Path.home() / ".jaeger" / "skills")
+    for sdir in roots:
+        if not sdir.is_dir():
+            continue
+        for entry in sorted(sdir.iterdir()):
+            if entry.name.startswith("."):
+                continue
+            if entry.is_dir() or entry.suffix == ".md":
+                sname = entry.stem if entry.is_file() else entry.name
+                skills.setdefault(sname, {"name": sname, "path": str(entry), "source": "jaeger"})
+    return skills
+
+
+def chat_read(method, params, model, *, state=None, store=None, workspace_root=None):
     if method == "commands.catalog":
-        return dict(pairs=[], sub={}, canon={}, commands={}, categories=[], skills={}, skill_count=0)
+        skills = _discover_skills_map(workspace_root)
+        pairs = [[cmd, meta["description"]] for cmd, meta in _SLASH_CATALOG.items()]
+        canon = {cmd: cmd for cmd in _SLASH_CATALOG}
+        categories = sorted({meta["category"] for meta in _SLASH_CATALOG.values()})
+        return dict(
+            pairs=pairs,
+            sub={},
+            canon=canon,
+            commands=dict(_SLASH_CATALOG),
+            categories=categories,
+            skills=skills,
+            skill_count=len(skills),
+        )
     if method == "config.get":
         key = params.get("key")
         if not isinstance(key, str):
@@ -243,19 +362,56 @@ def chat_read(method, params, model):
         if key == "provider":
             options = model_options(model)
             return dict(model=options["model"], provider=options["provider"])
+        secret_bits = ("key", "secret", "token", "password", "passwd", "credential")
+        cfg = {}
+        if state is not None:
+            for sec_name in ("ui_preferences", "config", "config_overrides"):
+                for k, v in (state.get_section(sec_name) or {}).items():
+                    if k != "_rev" and not any(b in str(k).lower() for b in secret_bits):
+                        cfg[k] = v
+        defaults = {"theme": "auto", "skin": "default", "details_mode": "collapsed",
+                    "density": "off", "busy": "queue"}
+        merged = {**defaults, **cfg}
         if key == "full":
-            return {"config": {}}
-        return {"value": {"theme": "auto", "skin": "default", "details_mode": "collapsed",
-                          "density": "off", "busy": "queue"}.get(key)}
+            return {"config": merged}
+        return {"value": merged.get(key)}
     if method == "process.list":
-        return {"processes": []}
+        procs = []
+        if store is not None and hasattr(store, "list_sessions"):
+            for row in store.list_sessions(limit=50) or ():
+                if isinstance(row, dict) and str(row.get("execution_state") or "idle") != "idle":
+                    procs.append({
+                        "id": str(row.get("session_id") or ""),
+                        "kind": "agent_turn",
+                        "status": str(row.get("execution_state") or "running"),
+                        "title": str(row.get("title") or ""),
+                    })
+        return {"processes": procs}
     if method == "rollback.list":
-        return dict(enabled=False, checkpoints=[])
+        cps_map = (state.get_section("checkpoints") or {}) if state is not None else {}
+        cps = [{"id": k, **(v if isinstance(v, dict) else {})} for k, v in cps_map.items()]
+        return dict(enabled=state is not None, checkpoints=cps)
     if method == "session.control.read":
-        return dict(control=dict(goal=None, loop=None, heartbeat=None, revision="", updated_at=0))
+        sid = str(params.get("session_id") or "")
+        ctrl = ((state.get_section("session_control") or {}).get(sid) if state is not None else None) or {}
+        return dict(control=dict(
+            goal=ctrl.get("goal"),
+            loop=ctrl.get("loop"),
+            heartbeat=ctrl.get("heartbeat"),
+            locked=bool(ctrl.get("locked", False)),
+            controller=ctrl.get("controller"),
+            revision=str(ctrl.get("revision") or ""),
+            updated_at=float(ctrl.get("updated_at") or 0),
+        ))
     if method == "session.usage":
-        # No provider counters are reported on this surface. Unknown cost is not zero.
-        return {"model": model_options(model)["model"]}
+        opts = model_options(model)
+        out = {"model": opts["model"], "provider": opts["provider"]}
+        sid = str(params.get("session_id") or "")
+        if sid and store is not None and hasattr(store, "history_page"):
+            page = store.history_page(sid, limit=1)
+            if isinstance(page, dict):
+                out["message_count"] = int(page.get("total") or 0)
+        return out
     raise ContractValidationError(-32601, "Unknown phone read.")
 
 
@@ -267,8 +423,8 @@ def phone_probe(method):
     if method == "delegation.status":
         return dict(active=[], paused=False, max_spawn_depth=0, max_concurrent_children=0)
     if method == "client.capabilities":
-        return dict(server_requests=[], declines_not_shown=False, canonical_clarify_batch=False,
-                    client_activity=False, project_sessions_paging=False, device_bridge=False)
+        return dict(server_requests=list(SUPPORTED_SERVER_REQUESTS), declines_not_shown=False, canonical_clarify_batch=False,
+                    client_activity=True, project_sessions_paging=True, device_bridge=False)
     if method == "gateway.capabilities":
         return dict(per_session_exclusive_submit=False, resumed_handshake=False)
     if method == "projects.list":

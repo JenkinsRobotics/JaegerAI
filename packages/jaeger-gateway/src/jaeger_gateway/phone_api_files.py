@@ -334,7 +334,8 @@ def register_phone_file_routes(
         return await _serve_file(request, inline=True)
 
     app.router.add_get("/api/files/download", download_file)
-    app.router.add_get("/api/files/stream", stream_file)
+    app.router.add_get("/api/files/stream", stream_file, allow_head=False)
+    app.router.add_head("/api/files/stream", stream_file)
     _register_fs_routes(app, require_auth=require_auth, root=root, download_file=download_file)
 
 
@@ -479,4 +480,5 @@ def _register_fs_routes(
     app.router.add_post("/api/fs/write-text", fs_write_text)
     app.router.add_post("/api/fs/rename", fs_rename)
     app.router.add_get("/api/fs/stat", fs_stat)
-    app.router.add_get("/api/fs/download", download_file)
+    app.router.add_get("/api/fs/download", download_file, allow_head=False)
+    app.router.add_head("/api/fs/download", download_file)

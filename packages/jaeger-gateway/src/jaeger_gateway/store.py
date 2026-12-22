@@ -275,8 +275,26 @@ class GatewayStore:
             include_archived=include_archived, include_external=include_external, visibility=visibility,
         )
 
-    def history_page(self, session_id: str, **options: Any) -> dict[str, Any]:
-        return self._sessions.history_page(session_id, **options)
+    def history_page(
+        self,
+        session_id: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        order: str = "latest",
+        before_id: int | None = None,
+        around_id: int | None = None,
+        **options: Any,
+    ) -> dict[str, Any]:
+        return self._sessions.history_page(
+            session_id,
+            limit=limit,
+            offset=offset,
+            order=order,
+            before_id=before_id,
+            around_id=around_id,
+            **options,
+        )
 
     def delete_session(self, session_id: str) -> bool:
         return self._sessions.delete_session(session_id)
