@@ -1133,7 +1133,19 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
         return False
     if low.startswith(("omlx:", "mlx:", "gguf:")):
         return False
-    if low.startswith(("chatgpt:", "anthropic:", "openai:", "openrouter:", "gemini:", "google:", "ollama_cloud:")):
+    if low.startswith((
+        "chatgpt:",
+        "codex:",
+        "grok:",
+        "claude:",
+        "gemini-cli:",
+        "anthropic:",
+        "openai:",
+        "openrouter:",
+        "gemini:",
+        "google:",
+        "ollama_cloud:",
+    )):
         return True
     if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
         return True
@@ -1191,6 +1203,10 @@ def _build_default_model_inner(
         from .local_engine import LlamaCppChatModel
 
         return LlamaCppChatModel(chosen)
+    if chosen.startswith(("codex:", "grok:", "claude:", "gemini-cli:")):
+        from .cli_subscription import CliSubscriptionModel
+
+        return CliSubscriptionModel(chosen, **http_timeout)
     if chosen.startswith("anthropic:"):
         return AnthropicModel(
             chosen.split(":", 1)[1],

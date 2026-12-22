@@ -19,7 +19,8 @@ def check_model_route(
 ) -> dict[str, Any]:
     prefix, separator, suffix = model_id.partition(":")
     specs = {spec.id: spec for spec in PROVIDER_SPECS}
-    provider = prefix if separator and prefix in {*specs, "mlx", "gguf"} else "ollama"
+    cli_providers = ("codex", "grok", "claude", "gemini-cli")
+    provider = prefix if separator and prefix in {*specs, "mlx", "gguf", *cli_providers} else "ollama"
     requested = suffix if provider == prefix and separator else model_id
     if provider == "ollama" and requested.casefold().endswith((":cloud", "-cloud")):
         provider = "ollama_cloud"
@@ -30,7 +31,13 @@ def check_model_route(
         result["catalog_context_tokens"] = profile.context_window
     if not requested.strip():
         return {**result, "status": "missing_model_id"}
-    if provider in ("mlx", "gguf"):
+    if provider in cli_providers:
+        from .cli_subscription import _find_binary
+
+        bin_name = "gemini" if provider == "gemini-cli" else provider
+        if _find_binary(bin_name) is None:
+            return {**result, "status": "transport_unavailable"}
+    elif provider in ("mlx", "gguf"):
         dependency = "mlx_lm" if provider == "mlx" else "llama_cpp"
         if find_spec(dependency) is None:
             return {**result, "status": "transport_unavailable"}

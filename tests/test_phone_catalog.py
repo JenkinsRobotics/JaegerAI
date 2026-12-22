@@ -109,5 +109,41 @@ def test_model_visibility_hides_unused_and_keeps_active():
     assert hidden_count == 2
 
 
+def test_phone_picker_supports_subscription_cli_models():
+    from jaeger_gateway.phone_catalog import picker, parse_choice
+
+    data = {
+        "models": [
+            {
+                "id": "codex:gpt-6-sol",
+                "provider": "codex",
+                "provider_label": "ChatGPT (Subscription)",
+                "chat_capable": True,
+                "is_cloud": True,
+                "available": True,
+            },
+            {
+                "id": "grok:default",
+                "provider": "grok",
+                "provider_label": "Grok (Subscription)",
+                "chat_capable": True,
+                "is_cloud": True,
+                "available": True,
+            },
+        ]
+    }
+    pick = picker(data, "codex:gpt-6-sol")
+    assert pick["provider"] == "codex"
+    assert pick["model"] == "gpt-6-sol"
+    by_slug = {p["slug"]: p for p in pick["providers"]}
+    assert by_slug["codex"]["authenticated"] is True
+    assert by_slug["codex"]["name"] == "ChatGPT (Subscription)"
+    assert by_slug["codex"]["selectable_models"] == ["gpt-6-sol"]
+    assert by_slug["grok"]["authenticated"] is True
+    assert parse_choice(data, {"value": "gpt-6-sol", "provider": "codex"}) == "codex:gpt-6-sol"
+    assert parse_choice(data, {"value": "codex:gpt-6-sol"}) == "codex:gpt-6-sol"
+    assert parse_choice(data, {"value": "grok:default"}) == "grok:default"
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,6 +25,7 @@ from jaeger_models import (
     RoundtableParticipant,
     build_default_model,
     build_static_risk_card,
+    discover_cli_subscription_models,
     discover_local_models,
     estimate_model_pricing,
     fetch_ollama_cloud_telemetry,
@@ -71,6 +72,11 @@ _PROVIDER_LABELS: dict[str, str] = {
     "local_gguf": "On-Device GGUF",
     "local_mlx": "On-Device MLX",
     "ollama_cloud": "Ollama Cloud",
+    "codex": "ChatGPT (Subscription)",
+    "chatgpt": "ChatGPT (Subscription)",
+    "grok": "Grok (Subscription)",
+    "claude": "Claude (Subscription)",
+    "gemini-cli": "Gemini (Subscription)",
     "gemini": "Google Gemini",
     "anthropic": "Anthropic",
     "openai": "OpenAI",
@@ -318,6 +324,8 @@ def models_info(rt: Any) -> dict[str, Any]:
             }
         )
 
+    for sub_entry in discover_cli_subscription_models():
+        _append(sub_entry)
     for nm in discover_local_models(rt.state_dir):
         _append(nm)
     for om_entry in list_omlx_models():
@@ -435,9 +443,9 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
 
     def probe(model_id: str) -> Mapping[str, Any]:
         nonlocal reply
-        # Allow a cold local load inside the setup dialog's 60-second request.
-        cold_local = candidate is not None and model_id.startswith("omlx:")
-        selected = _catalog_model(rt, model=model_id, timeout_s=45.0 if cold_local else 10.0)
+        # Allow a cold local load or CLI subscription turn inside the setup dialog's 60-second request.
+        slow_start = candidate is not None and model_id.startswith(("omlx:", "codex:", "grok:", "claude:", "gemini-cli:"))
+        selected = _catalog_model(rt, model=model_id, timeout_s=45.0 if slow_start else 10.0)
         options = {"think": False} if isinstance(selected, OllamaModel) else {}
         model = guard_local_model_port(selected, governor=rt.governor, owner_tag="model-readiness")
         # Hosted GLMs can spend the entire short probe on reasoning before visible output.

@@ -1,0 +1,358 @@
+"""Subscription-backed CLI model adapters (`codex:`, `grok:`, `claude:`, `gemini-cli:`).
+
+Allows JaegerAI to route chat turns through the user's own installed, locally
+authenticated subscription CLIs (ChatGPT via Codex CLI, xAI via Grok CLI,
+Anthropic via Claude Code CLI, Google via Gemini CLI) with zero paid API keys.
+
+Layering invariant: lives in `jaeger-models` and imports only stdlib + sibling
+`jaeger_models` / `jaeger_contracts` modules.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from jaeger_contracts import ModelProfile
+
+from .providers import _emit_delta, check_cancelled
+
+logger = logging.getLogger(__name__)
+
+__all__ = [
+    "CLI_SUBSCRIPTION_PREFIXES",
+    "CliSubscriptionModel",
+    "discover_cli_subscription_models",
+]
+
+CLI_SUBSCRIPTION_PREFIXES: tuple[str, ...] = ("codex:", "grok:", "claude:", "gemini-cli:")
+
+_EXTRA_BIN_DIRS: tuple[str, ...] = (
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "~/.local/bin",
+    "~/.grok/bin",
+    "~/.npm-global/bin",
+    "~/.bun/bin",
+)
+
+# Verified ChatGPT-account models exposed by Codex CLI (`codex exec -m ...`).
+_DEFAULT_CODEX_MODELS: tuple[tuple[str, str], ...] = (
+    ("gpt-6-sol", "ChatGPT · GPT-6 Sol (Codex Subscription)"),
+    ("gpt-5.6-sol", "ChatGPT · GPT-5.6 Sol (Codex Subscription)"),
+    ("gpt-5.6-terra", "ChatGPT · GPT-5.6 Terra (Codex Subscription)"),
+    ("gpt-5.6-luna", "ChatGPT · GPT-5.6 Luna (Codex Subscription)"),
+)
+
+
+def _find_binary(name: str) -> str | None:
+    found = shutil.which(name)
+    if found:
+        return found
+    for raw_dir in _EXTRA_BIN_DIRS:
+        candidate = Path(raw_dir).expanduser() / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
+def _has_file(rel: str) -> bool:
+    p = Path(rel).expanduser()
+    try:
+        return p.is_file() and p.stat().st_size > 2
+    except OSError:
+        logger.debug("Could not stat local CLI auth file %s", p, exc_info=True)
+        return False
+
+
+def _codex_authenticated() -> bool:
+    return _has_file("~/.codex/auth.json")
+
+
+def _grok_authenticated() -> bool:
+    for rel in ("~/.grok/auth.json", "~/.grok/credentials.json", "~/.config/grok/auth.json"):
+        if _has_file(rel):
+            return True
+    return False
+
+
+def _claude_authenticated() -> bool:
+    return _has_file("~/.claude/.credentials.json")
+
+
+def _gemini_cli_authenticated() -> bool:
+    return _has_file("~/.gemini/oauth_creds.json")
+
+
+def discover_cli_subscription_models() -> list[dict[str, Any]]:
+    """Return catalog entries for installed subscription CLIs on this machine."""
+    out: list[dict[str, Any]] = []
+    if _find_binary("codex") and _codex_authenticated():
+        for slug, label in _DEFAULT_CODEX_MODELS:
+            out.append(
+                {
+                    "id": f"codex:{slug}",
+                    "provider": "codex",
+                    "label": label,
+                    "available": True,
+                    "billing_mode": "included",
+                    "auth_method": "subscription_cli",
+                }
+            )
+    if _find_binary("grok") and _grok_authenticated():
+        out.append(
+            {
+                "id": "grok:default",
+                "provider": "grok",
+                "label": "Grok (Subscription CLI)",
+                "available": True,
+                "billing_mode": "included",
+                "auth_method": "subscription_cli",
+            }
+        )
+    if _find_binary("claude") and _claude_authenticated():
+        out.append(
+            {
+                "id": "claude:default",
+                "provider": "claude",
+                "label": "Claude (Subscription CLI)",
+                "available": True,
+                "billing_mode": "included",
+                "auth_method": "subscription_cli",
+            }
+        )
+    if (
+        _find_binary("gemini")
+        and _gemini_cli_authenticated()
+        and (os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("JAEGER_ENABLE_GEMINI_CLI") == "1")
+    ):
+        out.append(
+            {
+                "id": "gemini-cli:default",
+                "provider": "gemini-cli",
+                "label": "Gemini (Subscription CLI)",
+                "available": True,
+                "billing_mode": "included",
+                "auth_method": "subscription_cli",
+            }
+        )
+    return out
+
+
+def _render_transcript_prompt(messages: Sequence[Mapping[str, Any]]) -> str:
+    """Serialize Jaeger's canonical multi-turn transcript for single-shot CLI turns."""
+    system_parts: list[str] = []
+    convo_parts: list[str] = []
+    for msg in messages:
+        role = str(msg.get("role") or "user").strip().lower()
+        content = str(msg.get("content") or "").strip()
+        if not content:
+            continue
+        if role in ("system", "developer"):
+            system_parts.append(content)
+        elif role == "assistant":
+            convo_parts.append(f"Assistant:\n{content}")
+        elif role == "tool":
+            tname = str(msg.get("name") or msg.get("tool_name") or "tool")
+            convo_parts.append(f"Tool ({tname}) result:\n{content}")
+        else:
+            convo_parts.append(f"User:\n{content}")
+
+    sections: list[str] = []
+    if system_parts:
+        sections.append("System instructions:\n" + "\n\n".join(system_parts))
+    if len(convo_parts) == 1 and convo_parts[0].startswith("User:\n") and not system_parts:
+        return convo_parts[0].split("\n", 1)[1]
+    if convo_parts:
+        sections.append(
+            "Conversation transcript (respond directly to the latest User message as Assistant):\n\n"
+            + "\n\n".join(convo_parts)
+        )
+    return "\n\n---\n\n".join(sections) if sections else "Hello"
+
+
+def _parse_codex_ndjson(stdout: str) -> tuple[str, dict[str, int]]:
+    messages: list[str] = []
+    usage: dict[str, int] = {}
+    error_msg = ""
+    for raw_line in stdout.splitlines():
+        line = raw_line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        etype = ev.get("type")
+        if etype == "item.completed":
+            item = ev.get("item")
+            if isinstance(item, dict) and item.get("type") == "agent_message":
+                txt = str(item.get("text") or "").strip()
+                if txt:
+                    messages.append(txt)
+        elif etype == "turn.completed" and isinstance(ev.get("usage"), dict):
+            u = ev["usage"]
+            usage = {
+                "prompt_tokens": int(u.get("input_tokens") or 0),
+                "completion_tokens": int(u.get("output_tokens") or 0),
+                "cached_tokens": int(u.get("cached_input_tokens") or 0),
+            }
+        elif etype == "turn.failed":
+            err = ev.get("error")
+            if isinstance(err, dict):
+                error_msg = str(err.get("message") or error_msg)
+        elif etype == "error":
+            error_msg = str(ev.get("message") or error_msg)
+    if not messages and error_msg:
+        raise RuntimeError(f"Codex subscription error: {error_msg}")
+    return "\n\n".join(messages), usage
+
+
+def _parse_json_cli_output(stdout: str, provider: str) -> tuple[str, dict[str, int]]:
+    text = stdout.strip()
+    if not text:
+        return "", {}
+    for candidate in reversed(text.splitlines()):
+        line = candidate.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            data = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if data.get("is_error") or data.get("error"):
+            err = data.get("result") or data.get("message") or data.get("error")
+            raise RuntimeError(f"{provider} subscription error: {err}")
+        for key in ("result", "response", "text", "content", "message"):
+            val = data.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip(), {}
+    return text, {}
+
+
+@dataclass
+class CliSubscriptionModel:
+    """`ModelPort` implementation backed by a locally installed subscription CLI."""
+
+    model_id: str
+    timeout_s: float = 180.0
+
+    def __post_init__(self) -> None:
+        if ":" not in self.model_id:
+            raise ValueError(f"Invalid CLI subscription model id: {self.model_id!r}")
+        self._provider, self._slug = self.model_id.split(":", 1)
+        self._provider = self._provider.strip().lower()
+        self._slug = self._slug.strip()
+
+    @property
+    def name(self) -> str:
+        return self.model_id
+
+    def profile(self, model_id: str) -> ModelProfile:
+        return ModelProfile(model_id=model_id, provider=self._provider, context_window=200_000)
+
+    def _build_command(self, prompt: str) -> list[str]:
+        if self._provider == "codex":
+            binary = _find_binary("codex")
+            if not binary:
+                raise RuntimeError("Codex CLI (`codex`) is not installed.")
+            cmd = [binary, "exec", "--skip-git-repo-check", "-s", "read-only", "--json"]
+            if self._slug and self._slug != "default":
+                cmd.extend(["-m", self._slug])
+            cmd.append(prompt)
+            return cmd
+        if self._provider == "grok":
+            binary = _find_binary("grok")
+            if not binary:
+                raise RuntimeError("Grok CLI (`grok`) is not installed.")
+            cmd = [
+                binary,
+                "-p",
+                prompt,
+                "--output-format",
+                "json",
+                "--permission-mode",
+                "plan",
+                "--no-memory",
+                "--no-subagents",
+            ]
+            if self._slug and self._slug != "default":
+                cmd.extend(["-m", self._slug])
+            return cmd
+        if self._provider == "claude":
+            binary = _find_binary("claude")
+            if not binary:
+                raise RuntimeError("Claude CLI (`claude`) is not installed.")
+            cmd = [binary, "-p", prompt, "--output-format", "json"]
+            if self._slug and self._slug != "default":
+                cmd.extend(["--model", self._slug])
+            return cmd
+        if self._provider == "gemini-cli":
+            binary = _find_binary("gemini")
+            if not binary:
+                raise RuntimeError("Gemini CLI (`gemini`) is not installed.")
+            cmd = [binary, "-p", prompt, "-o", "json", "--approval-mode", "plan", "--skip-trust"]
+            if self._slug and self._slug != "default":
+                cmd.extend(["-m", self._slug])
+            return cmd
+        raise ValueError(f"Unsupported CLI subscription provider: {self._provider!r}")
+
+    def complete(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        *,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 2048,
+        cancel_event: threading.Event | None = None,
+        **_kwargs: Any,
+    ) -> dict[str, Any]:
+        _ = (tools, temperature, max_tokens)
+        check_cancelled(cancel_event)
+        prompt = _render_transcript_prompt(messages)
+        cmd = self._build_command(prompt)
+        env = dict(os.environ)
+        env.setdefault("NO_COLOR", "1")
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        try:
+            stdout, stderr = proc.communicate(timeout=self.timeout_s)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s") from None
+        check_cancelled(cancel_event)
+        if self._provider == "codex":
+            content, usage = _parse_codex_ndjson(stdout)
+        else:
+            content, usage = _parse_json_cli_output(stdout, self._provider)
+        if proc.returncode != 0 and not content:
+            detail = (stderr or stdout or "").strip().splitlines()
+            tail = detail[-1] if detail else f"exit code {proc.returncode}"
+            raise RuntimeError(f"{self.model_id} failed: {tail}")
+        if content:
+            _emit_delta("text", content)
+        return {
+            "content": content,
+            "tool_calls": [],
+            "usage": usage,
+            "model": self.model_id,
+            "served_model": self._slug or self.model_id,
+            "provider": self._provider,
+            "finish_reason": "stop",
+        }

@@ -270,6 +270,11 @@ def estimate_model_pricing(
         ("omlx:", "omlx_local"),
         ("mlx:", "local_mlx"),
         ("gguf:", "local_gguf"),
+        ("codex:", "codex"),
+        ("grok:", "grok"),
+        ("claude:", "claude"),
+        ("gemini-cli:", "gemini-cli"),
+        ("chatgpt:", "chatgpt"),
         ("anthropic:", "anthropic"),
         ("openai:", "openai"),
         ("openrouter:", "openrouter"),
@@ -278,6 +283,19 @@ def estimate_model_pricing(
         if low.startswith(pref):
             inferred_provider = inferred_provider or pname
             break
+
+    if inferred_provider.lower() in ("codex", "grok", "claude", "gemini-cli", "chatgpt"):
+        return ModelPricing(
+            model_id=mid,
+            provider=inferred_provider.lower(),
+            input_per_mtok_usd=0.0,
+            output_per_mtok_usd=0.0,
+            cached_input_per_mtok_usd=0.0,
+            context_length=200000,
+            data_residency="cloud_standard",
+            concurrency_limit=None,
+            pricing_source="subscription",
+        )
 
     is_cloud = (
         inferred_provider.lower() in ("openai", "anthropic", "openrouter", "gemini", "google", "ollama_cloud", "cloud")

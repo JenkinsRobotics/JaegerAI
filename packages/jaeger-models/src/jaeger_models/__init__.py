@@ -15,6 +15,11 @@ from .capability_tiers import (
     resolve_capability_tier,
 )
 from .catalog import BUILTIN_PROFILES, ModelCatalog
+from .cli_subscription import (
+    CLI_SUBSCRIPTION_PREFIXES,
+    CliSubscriptionModel,
+    discover_cli_subscription_models,
+)
 from .decide import (
     BUILTIN_JEV_DECIDER_ID,
     JEVOS_RELEASE_VERSION,
@@ -198,7 +203,9 @@ __all__ = [
     "evaluate_preflight",
     "infer_provider_key",
     "CallableModel",
+    "CLI_SUBSCRIPTION_PREFIXES",
     "ChoiceAnswer",
+    "CliSubscriptionModel",
     "DecisionRouter",
     "DecisionValidationError",
     "DetectedFlag",
@@ -265,6 +272,7 @@ __all__ = [
     "extract_error_rest_info",
     "clear_llamacpp_scorer_cache",
     "decide",
+    "discover_cli_subscription_models",
     "discover_jev_gguf",
     "discover_local_models",
     "estimate_local_model_gb",
