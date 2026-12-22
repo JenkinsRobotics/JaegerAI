@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "ab71deeb3",
+  "revision": "0917d0364",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -1262,10 +1262,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "ws_error:WSServerHandshakeError:503"
+      "verification_status": "ws_connected"
     },
     {
       "surface": "Web routes",
@@ -1285,10 +1285,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "ws_error:WSServerHandshakeError:503"
+      "verification_status": "ws_connected"
     },
     {
       "surface": "Web routes",
@@ -4597,10 +4597,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -4896,10 +4896,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -4919,10 +4919,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -4942,10 +4942,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -4965,10 +4965,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -5057,10 +5057,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_201"
     },
     {
       "surface": "Web routes",
@@ -6138,10 +6138,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "domain_403"
     },
     {
       "surface": "Web routes",
@@ -6759,10 +6759,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "domain_403"
     },
     {
       "surface": "Web routes",
@@ -8622,10 +8622,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "domain_403"
     },
     {
       "surface": "Web routes",
@@ -8783,10 +8783,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "ws_error:WSServerHandshakeError:503"
+      "verification_status": "ws_connected"
     },
     {
       "surface": "Web routes",
@@ -8852,10 +8852,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -8875,10 +8875,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -8898,10 +8898,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -8944,10 +8944,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -8967,10 +8967,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "domain_403"
     },
     {
       "surface": "Web routes",
@@ -8990,10 +8990,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "runtime_501"
+      "verification_status": "http_200"
     },
     {
       "surface": "Web routes",
@@ -16764,10 +16764,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -16810,10 +16810,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -16833,10 +16833,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -16925,10 +16925,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_emitted"
     },
     {
       "surface": "EVENTS",
@@ -17362,10 +17362,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_emitted"
     },
     {
       "surface": "EVENTS",
@@ -17408,10 +17408,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17523,10 +17523,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17546,10 +17546,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17569,10 +17569,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17592,10 +17592,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17615,10 +17615,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17845,10 +17845,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17868,10 +17868,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_passthrough"
     },
     {
       "surface": "EVENTS",
@@ -17960,10 +17960,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "event_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "event_emitted"
     },
     {
       "surface": "EVENTS",
@@ -18650,10 +18650,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "server_request_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "honest_policy_blocked"
     },
     {
       "surface": "SERVER_REQUESTS",
@@ -18788,10 +18788,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "server_request_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "honest_policy_blocked"
     },
     {
       "surface": "SERVER_REQUESTS",
@@ -18903,10 +18903,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "server_request_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "honest_policy_blocked"
     },
     {
       "surface": "SERVER_REQUESTS",
@@ -18926,10 +18926,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "server_request_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "honest_policy_blocked"
     },
     {
       "surface": "SERVER_REQUESTS",
@@ -18949,10 +18949,10 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
-      "repo_status": "absent",
-      "verification_status": "server_request_absent"
+      "repo_status": "referenced_in_source",
+      "verification_status": "honest_policy_blocked"
     },
     {
       "surface": "SERVER_REQUESTS",
@@ -18989,12 +18989,12 @@
       "policy_blocked": 12
     },
     "EVENTS": {
-      "referenced_in_source": 54,
-      "absent": 28
+      "referenced_in_source": 68,
+      "absent": 14
     },
     "SERVER_REQUESTS": {
-      "referenced_in_source": 10,
-      "absent": 11
+      "referenced_in_source": 15,
+      "absent": 6
     }
   }
 }

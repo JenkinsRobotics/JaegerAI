@@ -136,6 +136,8 @@ def _http_payload_and_query(method: str, path: str, ctx: dict[str, str]) -> tupl
             body = {"provider": "basic", "username": "verify-owner", "password": "verify-pass"}
         elif path == "/api/audio/transcribe":
             body = {"data_url": ""}
+        elif path == "/api/mcp/catalog/install":
+            body = {"name": "catalog-mcp", "command": "echo"}
         elif path == "/api/cron/jobs":
             body = {"prompt": "noop verify", "interval_seconds": 3600}
     return query, body
@@ -236,12 +238,18 @@ def _ws_params_for(method: str, ctx: dict[str, str]) -> dict[str, Any]:
 async def run_verification() -> dict[str, Any]:
     from jaeger_gateway.auth import GatewayAuthPolicy
     from jaeger_gateway.coordinator import RunCoordinator
-    from jaeger_gateway.phone_protocol import SUPPORTED_SERVER_REQUESTS, event_params, post_rpc_push_event
+    from jaeger_gateway.phone_protocol import (
+        POLICY_BLOCKED_SERVER_REQUESTS,
+        SUPPORTED_SERVER_REQUESTS,
+        event_params,
+        post_rpc_push_event,
+    )
     from jaeger_gateway.phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY
     from jaeger_gateway.server import create_gateway_app
     from jaeger_gateway.store import GatewayStore
     from jaeger_gateway.stream import SessionEventHub
     from jaeger_gateway.tool_workspace import ToolWorkspace
+    from jaeger_tools import PtySessionManager
 
     reg = json.loads(REGISTRY_JSON.read_text(encoding="utf-8"))
     entries: list[dict[str, Any]] = reg["entries"]
@@ -281,6 +289,7 @@ async def run_verification() -> dict[str, Any]:
         def _tools_provider() -> list[dict[str, Any]]:
             return [{"name": "read_file", "category": "files"}, {"name": "shell", "category": "exec"}]
 
+        pty_manager = PtySessionManager(ws_dir)
         app = create_gateway_app(
             store=store,
             coordinator=coordinator,
@@ -290,6 +299,7 @@ async def run_verification() -> dict[str, Any]:
             models_provider=_models_provider,
             tools_provider=_tools_provider,
             model_selector=lambda mid: {"ok": True, "selected": mid},
+            terminal_manager=pty_manager,
         )
 
         # Use the canonical main chat session so phone-scoped routes like /api/sessions/{id}/messages authorize cleanly
@@ -343,6 +353,10 @@ async def run_verification() -> dict[str, Any]:
                 ctx["pairing_id"] = str((await r_onb.json()).get("pairing_id") or ctx["pairing_id"])
             await client.post("/api/dashboard/agent-plugins/install", json={"name": "demo-plugin"}, headers=auth_hdr)
             await client.post("/api/webhooks", json={"name": "demo-plugin", "url": "http://127.0.0.1:33418/health"}, headers=auth_hdr)
+            # Seed MCP OAuth flow for GET/DELETE/callback HTTP verification
+            r_mcp = await client.post("/api/mcp/servers/demo-mcp/auth", json={}, headers=auth_hdr)
+            if r_mcp.status in (200, 201):
+                ctx["flow_id"] = str((await r_mcp.json()).get("flow_id") or "probe_id")
             job = store.create_scheduled_job(session_id=sid, prompt="seed cron", due_at=9999999999.0)
             ctx["job_id"] = str(job.get("job_id") or job.get("id") or ctx["job_id"])
 
@@ -483,6 +497,24 @@ async def run_verification() -> dict[str, Any]:
                             else:
                                 results[key] = {"verified": True, "status": f"rpc_domain_{code}"}
 
+            # Verify fail-closed POLICY_BLOCKED_SERVER_REQUESTS over live /api/ws!
+            blocked_sr_verified: dict[str, bool] = {}
+            r_tkt2 = await client.post("/api/auth/ws-ticket", headers=auth_hdr)
+            ws_ticket2 = (await r_tkt2.json())["ticket"]
+            async with client.ws_connect(f"/api/ws?ticket={ws_ticket2}") as ws2:
+                await asyncio.wait_for(ws2.receive_json(), timeout=3.0)
+                await ws2.send_json({"jsonrpc": "2.0", "id": 9000, "method": "client.capabilities", "params": {}})
+                cap_frame = await asyncio.wait_for(ws2.receive_json(), timeout=3.0)
+                advertised = set((cap_frame.get("result") or {}).get("server_requests") or [])
+                for idx, sr_name in enumerate(sorted(POLICY_BLOCKED_SERVER_REQUESTS), 9001):
+                    await ws2.send_json({"jsonrpc": "2.0", "id": idx, "method": "request.answer", "params": {"kind": sr_name}})
+                    while True:
+                        raw_msg = await asyncio.wait_for(ws2.receive_json(), timeout=3.0)
+                        if str(raw_msg.get("id")) == str(idx):
+                            err_code = (raw_msg.get("error") or {}).get("code")
+                            blocked_sr_verified[sr_name] = (sr_name not in advertised) and (err_code == 4003)
+                            break
+
             # Finally verify /api/auth/logout cleanly at the very end!
             r_out = await client.post("/api/auth/logout", headers=auth_hdr)
             results[("Web routes", "POST /api/auth/logout")] = {
@@ -490,6 +522,7 @@ async def run_verification() -> dict[str, Any]:
                 "status": f"http_{r_out.status}",
                 "http": r_out.status,
             }
+            pty_manager.close_all()
 
         # 3. Verify WS EVENTS (82) & SERVER_REQUESTS (21)
         sample_rpc_by_event = {
@@ -507,6 +540,9 @@ async def run_verification() -> dict[str, Any]:
             "btw.complete": ("prompt.btw", {"ok": True}, {}),
             "voice.status": ("voice.toggle", {"enabled": True}, {}),
             "wake.detected": ("wake.feed", {"detected": True}, {}),
+            "display.lease": ("display.lease.acquire", {"lease": {"holder": "agent"}}, {}),
+            "onboarding.ended": ("onboarding.skip", {"skipped": True}, {}),
+            "setup.ready": ("setup.status", {"ok": True}, {}),
         }
         core_wire_events = {
             "gateway.ready": {"event": "gateway.ready", "authority_epoch": 1, "payload": {}},
@@ -541,6 +577,9 @@ async def run_verification() -> dict[str, Any]:
             elif e["surface"] == "SERVER_REQUESTS":
                 if name in SUPPORTED_SERVER_REQUESTS:
                     results[key] = {"verified": True, "status": "server_request_supported"}
+                elif name in POLICY_BLOCKED_SERVER_REQUESTS:
+                    ok = bool(blocked_sr_verified.get(name, False))
+                    results[key] = {"verified": ok, "status": "honest_policy_blocked" if ok else "policy_block_failed"}
                 else:
                     results[key] = {"verified": False, "status": "server_request_absent"}
 

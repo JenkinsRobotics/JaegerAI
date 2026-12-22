@@ -445,6 +445,10 @@ def handle_ops_and_interaction_ws_rpc(
         return {"ok": True, "session_id": sid, "message_id": mid, "reactions": updated[rkey]}
 
     if method == "request.answer":
+        from .phone_protocol import POLICY_BLOCKED_SERVER_REQUESTS
+        kind = str(params.get("kind") or params.get("request_kind") or params.get("type") or "").strip().lower()
+        if kind in POLICY_BLOCKED_SERVER_REQUESTS:
+            raise ContractValidationError(4003, f"Server request '{kind}' is blocked on the Jaeger phone bridge by fail-closed security policy.")
         return authority.dispatch("request.respond", dict(params), lambda _s, _c: None, caller=caller)
 
     return None

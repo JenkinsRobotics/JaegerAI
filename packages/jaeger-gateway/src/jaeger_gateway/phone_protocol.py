@@ -40,6 +40,20 @@ _EVENT_PASSTHROUGH_MAP = {
     "voice.interrupted": "voice.interrupted",
     "platforms.changed": "platforms.changed",
     "pairing.changed": "pairing.changed",
+    "browser.progress": "browser.progress",
+    "preview.open": "preview.open",
+    "preview.close": "preview.close",
+    "preview.restart.progress": "preview.restart.progress",
+    "preview.restart.complete": "preview.restart.complete",
+    "pane.reveal": "pane.reveal",
+    "plugin.card": "plugin.card",
+    "session.resume_progress": "session.resume_progress",
+    "session.reclaimed": "session.reclaimed",
+    "connection.request": "connection.request",
+    "connection.update": "connection.update",
+    "display.lease": "display.lease",
+    "onboarding.ended": "onboarding.ended",
+    "setup.ready": "setup.ready",
 }
 
 SUPPORTED_SERVER_REQUESTS: tuple[str, ...] = (
@@ -54,6 +68,14 @@ SUPPORTED_SERVER_REQUESTS: tuple[str, ...] = (
     "theme.pick",
     "plugin.request",
 )
+
+POLICY_BLOCKED_SERVER_REQUESTS: frozenset[str] = frozenset({
+    "sudo",
+    "display.install.sudo",
+    "vault.code",
+    "vault.save_login",
+    "vault.unlock_prompt",
+})
 
 
 def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, dict] | None:
@@ -86,6 +108,12 @@ def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, d
         return ("voice.status", {"action": method, "voice": result.get("voice") or result})
     if method == "wake.feed" and result.get("detected"):
         return ("wake.detected", {"wake": result})
+    if method in ("display.lease.acquire", "display.lease.release"):
+        return ("display.lease", {"action": method, "lease": result.get("lease") or result})
+    if method == "onboarding.skip" or (method == "onboarding.set_run" and result.get("completed")):
+        return ("onboarding.ended", {"action": method, "onboarding": result})
+    if method in ("setup.status", "setup.runtime_check") and result.get("ok"):
+        return ("setup.ready", {"ready": True, "backend": "jaeger"})
     return None
 
 

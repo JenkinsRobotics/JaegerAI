@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `ab71deeb3` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `0917d0364` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verified` stays `false` until an operation passes a real runtime behavior test against Jaeger Gateway.
 
@@ -21,7 +21,7 @@ Generated against `0.0.9-dev` commit `ab71deeb3` from [`registry.json`](registry
 | Web routes | `POST /api/local-models/download-browsed` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/download/pause` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/download/resume` | `local-models` |  | `registered` | — | `true` |
-| Web routes | `POST /api/local-models/eject` | `local-models` |  | `registered` | — | `false` |
+| Web routes | `POST /api/local-models/eject` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/quickstart` | `local-models` |  | `registered` | — | `true` |
 | Web routes | `POST /api/local-models/runtime/install` | `local-models` |  | `registered` | — | `false` |
 | Web routes | `POST /api/local-models/server` | `local-models` |  | `registered` | — | `false` |
@@ -50,8 +50,8 @@ Generated against `0.0.9-dev` commit `ab71deeb3` from [`registry.json`](registry
 | --- | --- | --- | :---: | --- | --- | :---: |
 | EVENTS | `session.control.update` | `session` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `session.info` | `session` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `session.reclaimed` | `session` |  | `absent` | — | `false` |
-| EVENTS | `session.resume_progress` | `session` |  | `absent` | — | `false` |
+| EVENTS | `session.reclaimed` | `session` |  | `referenced_in_source` | — | `true` |
+| EVENTS | `session.resume_progress` | `session` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `session.title` | `session` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `session.usage` | `session` | yes | `referenced_in_source` | — | `true` |
 | EVENTS | `sessions.changed` | `sessions` |  | `referenced_in_source` | — | `true` |
@@ -221,7 +221,7 @@ Generated against `0.0.9-dev` commit `ab71deeb3` from [`registry.json`](registry
 | Web routes | `POST /api/profiles/{name}/describe-auto` | `profiles` |  | `registered` | — | `true` |
 | Web routes | `POST /api/profiles/{name}/export` | `profiles` |  | `registered` | — | `true` |
 | Web routes | `POST /api/profiles/{name}/export/download` | `profiles` |  | `registered` | — | `true` |
-| Web routes | `POST /api/profiles/{name}/open-terminal` | `profiles` |  | `registered` | — | `false` |
+| Web routes | `POST /api/profiles/{name}/open-terminal` | `profiles` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/profiles/{name}/description` | `profiles` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/profiles/{name}/model` | `profiles` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/profiles/{name}/soul` | `profiles` |  | `registered` | — | `true` |
@@ -310,11 +310,11 @@ Generated against `0.0.9-dev` commit `ab71deeb3` from [`registry.json`](registry
 | METHODS | `tools.show` | `tools` | yes | `handled` | — | `true` |
 | METHODS | `toolsets.list` | `toolsets` |  | `handled` | JR-STUB-M039 / JR-005 | `true` |
 | SERVER_REQUESTS | `plugin.request` | `plugins` |  | `referenced_in_source` | — | `true` |
-| Web routes | `DELETE /api/mcp/oauth/flows/{flow_id}` | `mcp` |  | `registered` | — | `false` |
+| Web routes | `DELETE /api/mcp/oauth/flows/{flow_id}` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `DELETE /api/mcp/servers/{name}` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `GET /api/mcp/catalog` | `mcp` |  | `registered` | — | `true` |
-| Web routes | `GET /api/mcp/oauth/callback/{server_name:path}` | `mcp` |  | `registered` | — | `false` |
-| Web routes | `GET /api/mcp/oauth/flows/{flow_id}` | `mcp` |  | `registered` | — | `false` |
+| Web routes | `GET /api/mcp/oauth/callback/{server_name:path}` | `mcp` |  | `registered` | — | `true` |
+| Web routes | `GET /api/mcp/oauth/flows/{flow_id}` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `GET /api/mcp/servers` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `GET /api/skills` | `skills` | yes | `registered` | — | `true` |
 | Web routes | `GET /api/skills/content` | `skills` |  | `registered` | — | `true` |
@@ -329,15 +329,15 @@ Generated against `0.0.9-dev` commit `ab71deeb3` from [`registry.json`](registry
 | Web routes | `GET /api/tools/toolsets` | `tools` |  | `registered` | — | `true` |
 | Web routes | `GET /api/tools/toolsets/{name}/config` | `tools` |  | `registered` | — | `true` |
 | Web routes | `GET /api/tools/toolsets/{name}/models` | `tools` |  | `registered` | — | `true` |
-| Web routes | `POST /api/mcp/catalog/install` | `mcp` |  | `registered` | — | `false` |
+| Web routes | `POST /api/mcp/catalog/install` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `POST /api/mcp/servers` | `mcp` |  | `registered` | — | `true` |
-| Web routes | `POST /api/mcp/servers/{name:path}/auth` | `mcp` |  | `registered` | — | `false` |
+| Web routes | `POST /api/mcp/servers/{name:path}/auth` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `POST /api/mcp/servers/{name}/test` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `POST /api/skills` | `skills` |  | `registered` | — | `true` |
 | Web routes | `POST /api/skills/hub/install` | `skills` |  | `registered` | — | `true` |
 | Web routes | `POST /api/skills/hub/uninstall` | `skills` |  | `registered` | — | `true` |
 | Web routes | `POST /api/skills/hub/update` | `skills` |  | `registered` | — | `true` |
-| Web routes | `POST /api/tools/computer-use/permissions/grant` | `tools` |  | `registered` | — | `false` |
+| Web routes | `POST /api/tools/computer-use/permissions/grant` | `tools` |  | `registered` | — | `true` |
 | Web routes | `POST /api/tools/toolsets/{name}/post-setup` | `tools` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/mcp/servers` | `mcp` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/mcp/servers/{name}/enabled` | `mcp` |  | `registered` | — | `true` |
@@ -398,13 +398,13 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | EVENTS | `agent.terminal.output` | `agent` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `background.complete` | `background` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `bot_relay.outbox.pending` | `bot_relay` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `browser.progress` | `browser` |  | `absent` | — | `false` |
+| EVENTS | `browser.progress` | `browser` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `btw.complete` | `btw` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `connection.request` | `connection` |  | `absent` | — | `false` |
-| EVENTS | `connection.update` | `connection` |  | `absent` | — | `false` |
+| EVENTS | `connection.request` | `connection` |  | `referenced_in_source` | — | `true` |
+| EVENTS | `connection.update` | `connection` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `display.install.done` | `display` |  | `absent` | — | `false` |
 | EVENTS | `display.install.log` | `display` |  | `absent` | — | `false` |
-| EVENTS | `display.lease` | `display` |  | `absent` | — | `false` |
+| EVENTS | `display.lease` | `display` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `display.status` | `display` | yes | `referenced_in_source` | — | `true` |
 | EVENTS | `error` | `error` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `free_tier.challenge` | `free_tier` |  | `absent` | — | `false` |
@@ -422,22 +422,22 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | EVENTS | `notice` | `notice` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `notification.clear` | `notification` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `notification.show` | `notification` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `onboarding.ended` | `onboarding` |  | `absent` | — | `false` |
+| EVENTS | `onboarding.ended` | `onboarding` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `pairing.changed` | `pairing` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `pane.reveal` | `pane` |  | `absent` | — | `false` |
+| EVENTS | `pane.reveal` | `pane` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `platforms.changed` | `platforms` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `plugin.card` | `plugin` |  | `absent` | — | `false` |
-| EVENTS | `preview.close` | `preview` |  | `absent` | — | `false` |
-| EVENTS | `preview.open` | `preview` |  | `absent` | — | `false` |
-| EVENTS | `preview.restart.complete` | `preview` |  | `absent` | — | `false` |
-| EVENTS | `preview.restart.progress` | `preview` |  | `absent` | — | `false` |
+| EVENTS | `plugin.card` | `plugin` |  | `referenced_in_source` | — | `true` |
+| EVENTS | `preview.close` | `preview` |  | `referenced_in_source` | — | `true` |
+| EVENTS | `preview.open` | `preview` |  | `referenced_in_source` | — | `true` |
+| EVENTS | `preview.restart.complete` | `preview` |  | `referenced_in_source` | — | `true` |
+| EVENTS | `preview.restart.progress` | `preview` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `prompt.suggestion` | `prompt` |  | `absent` | — | `false` |
 | EVENTS | `reaction` | `reaction` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `reasoning.available` | `reasoning` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `reasoning.delta` | `reasoning` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `request.cancel` | `request` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `review.summary` | `review` |  | `referenced_in_source` | — | `true` |
-| EVENTS | `setup.ready` | `setup` |  | `absent` | — | `false` |
+| EVENTS | `setup.ready` | `setup` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `skin.changed` | `skin` |  | `absent` | — | `false` |
 | EVENTS | `status.update` | `status` |  | `referenced_in_source` | — | `true` |
 | EVENTS | `subagent.complete` | `subagent` |  | `referenced_in_source` | — | `true` |
@@ -590,7 +590,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `wake.start` | `wake` | yes | `handled` | — | `true` |
 | METHODS | `wake.status` | `wake` | yes | `handled` | — | `true` |
 | METHODS | `wake.stop` | `wake` | yes | `handled` | — | `true` |
-| SERVER_REQUESTS | `display.install.sudo` | `display` |  | `absent` | — | `false` |
+| SERVER_REQUESTS | `display.install.sudo` | `display` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `terminal.read` | `terminal` |  | `referenced_in_source` | — | `true` |
 | Web routes | `DELETE /api/dashboard/agent-plugins/{name:path}` | `dashboard` |  | `registered` | JR-STUB-H001 / JR-011 | `true` |
 | Web routes | `DELETE /api/env` | `env` |  | `honest_error` | — | `true` |
@@ -640,8 +640,8 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `GET /dashboard-plugins/@{profile}/{plugin_name}/{file_path:path}` | `dashboard-plugins` |  | `registered` | JR-STUB-H036 / JR-006 | `true` |
 | Web routes | `GET /dashboard-plugins/{plugin_name}/{file_path:path}` | `dashboard-plugins` |  | `registered` | JR-STUB-H037 / JR-006 | `true` |
 | Web routes | `GET /login` | `login` |  | `registered` | — | `true` |
-| Web routes | `GET /webapp/launch` | `webapp` |  | `registered` | — | `false` |
-| Web routes | `GET /webapp/window` | `webapp` |  | `registered` | — | `false` |
+| Web routes | `GET /webapp/launch` | `webapp` |  | `registered` | — | `true` |
+| Web routes | `GET /webapp/window` | `webapp` |  | `registered` | — | `true` |
 | Web routes | `HEAD /api/files/stream` | `HEAD /api/files/stream` |  | `registered` | — | `true` |
 | Web routes | `HEAD /api/fs/download` | `HEAD /api/fs/download` |  | `registered` | — | `true` |
 | Web routes | `PATCH /api/ui-preferences` | `ui-preferences` |  | `registered` | — | `true` |
@@ -669,7 +669,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `POST /api/gateway/migrate/backends/restore` | `gateway` |  | `honest_error` | — | `true` |
 | Web routes | `POST /api/gateway/restart` | `gateway` |  | `registered` | — | `true` |
 | Web routes | `POST /api/gateway/start` | `gateway` |  | `registered` | — | `true` |
-| Web routes | `POST /api/gateway/stop` | `gateway` |  | `registered` | — | `false` |
+| Web routes | `POST /api/gateway/stop` | `gateway` |  | `registered` | — | `true` |
 | Web routes | `POST /api/hermes/update` | `hermes` |  | `honest_error` | — | `true` |
 | Web routes | `POST /api/hermes/update/cancel` | `hermes` |  | `honest_error` | — | `true` |
 | Web routes | `POST /api/hermes/update/channel` | `hermes` |  | `registered` | — | `true` |
@@ -677,12 +677,12 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `POST /api/pairing/approve` | `pairing` |  | `registered` | — | `true` |
 | Web routes | `POST /api/pairing/clear-pending` | `pairing` |  | `registered` | — | `true` |
 | Web routes | `POST /api/pairing/revoke` | `pairing` |  | `registered` | — | `true` |
-| Web routes | `POST /api/webapp-access/restart` | `webapp-access` |  | `registered` | — | `false` |
-| Web routes | `POST /api/webapp-access/start` | `webapp-access` |  | `registered` | — | `false` |
-| Web routes | `POST /api/webapp-access/stop` | `webapp-access` |  | `registered` | — | `false` |
+| Web routes | `POST /api/webapp-access/restart` | `webapp-access` |  | `registered` | — | `true` |
+| Web routes | `POST /api/webapp-access/start` | `webapp-access` |  | `registered` | — | `true` |
+| Web routes | `POST /api/webapp-access/stop` | `webapp-access` |  | `registered` | — | `true` |
 | Web routes | `POST /api/webapp/socket-ticket` | `webapp` |  | `registered` | — | `true` |
 | Web routes | `POST /api/webapp/window-ticket` | `webapp` |  | `registered` | — | `true` |
-| Web routes | `POST /webapp/window-session` | `webapp` |  | `registered` | — | `false` |
+| Web routes | `POST /webapp/window-session` | `webapp` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/curator/paused` | `curator` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/dashboard/font` | `dashboard` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/dashboard/plugin-providers` | `dashboard` |  | `registered` | JR-STUB-H063 / JR-012 | `true` |
@@ -694,11 +694,11 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `PUT /api/env` | `env` |  | `honest_error` | — | `true` |
 | Web routes | `PUT /api/model/moa` | `model` |  | `registered` | — | `true` |
 | Web routes | `PUT /api/shared-metrics/consent` | `shared-metrics` |  | `registered` | — | `true` |
-| Web routes | `WS /api/console` | `console` |  | `registered` | — | `false` |
+| Web routes | `WS /api/console` | `console` |  | `registered` | — | `true` |
 | Web routes | `WS /api/display/ws` | `display` |  | `registered` | — | `true` |
 | Web routes | `WS /api/events` | `events` |  | `registered` | — | `true` |
-| Web routes | `WS /api/host-terminal` | `host-terminal` |  | `registered` | — | `false` |
-| Web routes | `WS /api/pty` | `pty` |  | `registered` | — | `false` |
+| Web routes | `WS /api/host-terminal` | `host-terminal` |  | `registered` | — | `true` |
+| Web routes | `WS /api/pty` | `pty` |  | `registered` | — | `true` |
 | Web routes | `WS /api/pub` | `pub` |  | `registered` | — | `true` |
 | Web routes | `WS /api/ws` | `ws` | yes | `registered` | — | `true` |
 
@@ -766,13 +766,13 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | SERVER_REQUESTS | `preview.read` | `preview` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `secret` | `secrets` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `setup_beat` | `setup` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `sudo` | `sudo` |  | `absent` | — | `false` |
+| SERVER_REQUESTS | `sudo` | `sudo` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `theme.apply` | `theme` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `theme.pick` | `theme` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `tour` | `tour` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `vault.code` | `vault` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `vault.save_login` | `vault` |  | `absent` | — | `false` |
-| SERVER_REQUESTS | `vault.unlock_prompt` | `vault` |  | `absent` | — | `false` |
+| SERVER_REQUESTS | `vault.code` | `vault` |  | `referenced_in_source` | — | `true` |
+| SERVER_REQUESTS | `vault.save_login` | `vault` |  | `referenced_in_source` | — | `true` |
+| SERVER_REQUESTS | `vault.unlock_prompt` | `vault` |  | `referenced_in_source` | — | `true` |
 | SERVER_REQUESTS | `window.read` | `server-requests` |  | `referenced_in_source` | — | `true` |
 | Web routes | `DELETE /api/files` | `files` |  | `registered` | — | `true` |
 | Web routes | `GET /api/files` | `files` |  | `registered` | — | `true` |

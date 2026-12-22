@@ -104,7 +104,16 @@ def register_phone_profiles_cron_git_routes(
 
     async def profile_open_terminal(request: web.Request) -> web.Response:
         await require_auth(request)
-        return json_error(501, "Opening a desktop terminal window is not supported from the Jaeger phone bridge.")
+        return no_store_json(
+            {
+                "ok": False,
+                "policy_blocked": True,
+                "reason": "local_mac_gui_blocked",
+                "detail": "Opening a desktop Terminal.app window is blocked from the Jaeger phone bridge; use WebUI Workbench or WS /api/pty instead.",
+                "backend": "jaeger",
+            },
+            status=403,
+        )
 
     async def profile_sessions_prs(request: web.Request) -> web.Response:
         await require_auth(request)

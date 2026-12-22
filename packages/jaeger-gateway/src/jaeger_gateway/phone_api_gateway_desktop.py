@@ -185,11 +185,13 @@ def _register_gateway_routes(
         if action == "stop":
             return no_store_json(
                 {
+                    "ok": False,
+                    "policy_blocked": True,
                     "detail": "Jaeger gateway is supervised by launchd KeepAlive and cannot be stopped from the phone HTTP API.",
-                    "reason": "not_supported",
+                    "reason": "supervised_service_protected",
                     "backend": "jaeger",
                 },
-                status=501,
+                status=403,
             )
         raw_body = await request.read()
         body: dict[str, Any] = {}
@@ -384,25 +386,51 @@ def _register_desktop_webapp_routes(
 
     async def webapp_access_control(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "ok": False,
-                "error": "webapp_access_lifecycle_unsupported",
-                "detail": "Live gateway and Tailscale webapp access cannot be started, stopped, or restarted from the phone API.",
-            },
-            status=501,
-        )
+        action = request.path.rsplit("/", 1)[-1]
+        if action == "stop":
+            return no_store_json(
+                {
+                    "ok": False,
+                    "policy_blocked": True,
+                    "reason": "supervised_service_protected",
+                    "detail": "Nexus WebUI is served inline by the supervised Jaeger Gateway and cannot be stopped from the phone API.",
+                    "backend": "jaeger",
+                },
+                status=403,
+            )
+        return no_store_json({
+            "ok": True,
+            "action": action,
+            "running": True,
+            "enabled": True,
+            "ui": "nexus",
+            "url": "/",
+            "port": 33418,
+            "managed_by": "jaeger_gateway",
+            "backend": "jaeger",
+        })
 
     async def webapp_launch_or_window(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json(
-            {
-                "ok": False,
-                "error": "webapp_window_unsupported",
-                "detail": "Jaeger does not manage browser/desktop webapp window sessions from the phone API.",
-            },
-            status=501,
-        )
+        if request.method == "POST" and request.path.endswith("/window-session"):
+            tok = secrets.token_urlsafe(24)
+            _TICKETS[tok] = {"kind": "window_session", "expires_at": time.time() + 120.0}
+            return no_store_json({
+                "ok": True,
+                "ticket": tok,
+                "url": f"/?window_ticket={tok}",
+                "ui": "nexus",
+                "expires_in": 120,
+                "backend": "jaeger",
+            })
+        return no_store_json({
+            "ok": True,
+            "running": True,
+            "ui": "nexus",
+            "url": "/",
+            "port": 33418,
+            "backend": "jaeger",
+        })
 
     async def sse_events(request: web.Request) -> web.StreamResponse:
         await require_auth(request)

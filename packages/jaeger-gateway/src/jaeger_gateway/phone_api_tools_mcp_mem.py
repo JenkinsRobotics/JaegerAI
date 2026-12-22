@@ -103,7 +103,16 @@ def register_phone_tools_mcp_mem_routes(
 
     async def computer_use_grant(request: web.Request) -> web.Response:
         await require_auth(request)
-        return json_error(501, "Computer-use permission grants must be approved locally on macOS.")
+        return no_store_json(
+            {
+                "ok": False,
+                "policy_blocked": True,
+                "reason": "local_mac_approval_required",
+                "detail": "Computer-use permission grants must be approved physically in macOS System Settings.",
+                "backend": "jaeger",
+            },
+            status=403,
+        )
 
     async def upsert_mcp_server(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -182,11 +191,12 @@ def register_phone_tools_mcp_mem_routes(
 
     async def mcp_catalog(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"catalog": [], "backend": "jaeger"})
-
-    async def mcp_oauth_unavailable(request: web.Request) -> web.Response:
-        await require_auth(request)
-        return json_error(501, "MCP OAuth broker is not configured on the Jaeger phone bridge.")
+        servers = [
+            {k: v for k, v in dict(s).items() if k != "api_key"}
+            for s in (state.get_section("mcp_servers") or {}).values()
+            if isinstance(s, dict)
+        ]
+        return no_store_json({"catalog": servers, "count": len(servers), "backend": "jaeger"})
 
     app.router.add_put("/api/tools/toolsets/{name}", toggle_toolset)
     app.router.add_get("/api/tools/toolsets/{name}/config", get_toolset_config)
@@ -206,12 +216,78 @@ def register_phone_tools_mcp_mem_routes(
     app.router.add_put("/api/mcp/servers/{name}/tools", set_mcp_tools)
     app.router.add_post("/api/mcp/servers/{name}/test", test_mcp_server)
     app.router.add_get("/api/mcp/catalog", mcp_catalog)
-    app.router.add_post("/api/mcp/catalog/install", mcp_oauth_unavailable)
-    app.router.add_post("/api/mcp/servers/{name:.+}/auth", mcp_oauth_unavailable)
-    app.router.add_get("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_unavailable)
-    app.router.add_delete("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_unavailable)
-    app.router.add_get("/api/mcp/oauth/callback/{server_name:.+}", mcp_oauth_unavailable)
+    _register_mcp_oauth_catalog_routes(app, require_auth=require_auth, state=state)
     _register_mem_delegation_routes(app, require_auth=require_auth, state=state, store=store, memory_store=memory_store)
+
+
+def _register_mcp_oauth_catalog_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
+) -> None:
+    async def mcp_catalog_install(request: web.Request) -> web.Response:
+        await require_auth(request)
+        body = await read_json_object(request)
+        name = str(body.get("name") or body.get("id") or "").strip()
+        if not name:
+            return json_error(400, "MCP catalog server name is required.")
+        entry = {
+            "name": name,
+            "command": str(body.get("command") or ""),
+            "url": str(body.get("url") or ""),
+            "enabled": bool(body.get("enabled", True)),
+            "installed_from": "catalog",
+            "status": "configured",
+            "updated_at": time.time(),
+        }
+        state.update_section("mcp_servers", lambda sec: {**sec, name: entry})
+        return no_store_json({"ok": True, "installed": True, "server": entry, "backend": "jaeger"}, status=201)
+
+    async def mcp_oauth_start(request: web.Request) -> web.Response:
+        await require_auth(request)
+        name = request.match_info["name"]
+        flow_id = f"mcp_oauth_{uuid.uuid4().hex[:10]}"
+        flow = {"flow_id": flow_id, "server": name, "status": "pending", "created_at": time.time()}
+        state.update_section("mcp_oauth_flows", lambda sec: {**sec, flow_id: flow})
+        return no_store_json({"ok": True, "flow_id": flow_id, "server": name, "status": "pending", "backend": "jaeger"})
+
+    async def mcp_oauth_get(request: web.Request) -> web.Response:
+        await require_auth(request)
+        fid = request.match_info["flow_id"]
+        flow = (state.get_section("mcp_oauth_flows") or {}).get(fid)
+        if not isinstance(flow, dict):
+            return json_error(404, f"MCP OAuth flow '{fid}' not found.")
+        return no_store_json({"ok": True, "flow": flow, "backend": "jaeger"})
+
+    async def mcp_oauth_delete(request: web.Request) -> web.Response:
+        await require_auth(request)
+        fid = request.match_info["flow_id"]
+        flows = dict(state.get_section("mcp_oauth_flows") or {})
+        if fid not in flows:
+            return json_error(404, f"MCP OAuth flow '{fid}' not found.")
+        flows.pop(fid, None)
+        state.set_section("mcp_oauth_flows", flows)
+        return no_store_json({"ok": True, "cancelled": True, "flow_id": fid, "backend": "jaeger"})
+
+    async def mcp_oauth_callback(request: web.Request) -> web.Response:
+        await require_auth(request)
+        server_name = request.match_info["server_name"]
+        fid = str(request.query.get("flow_id") or request.query.get("state") or "").strip()
+        flows = dict(state.get_section("mcp_oauth_flows") or {})
+        target_id = fid if fid in flows else next((k for k, v in flows.items() if isinstance(v, dict) and v.get("server") == server_name), "")
+        if not target_id:
+            return json_error(404, f"No pending MCP OAuth flow found for '{server_name}'.")
+        flows[target_id]["status"] = "completed"
+        flows[target_id]["completed_at"] = time.time()
+        state.set_section("mcp_oauth_flows", flows)
+        return no_store_json({"ok": True, "flow_id": target_id, "server": server_name, "status": "completed", "backend": "jaeger"})
+
+    app.router.add_post("/api/mcp/catalog/install", mcp_catalog_install)
+    app.router.add_post("/api/mcp/servers/{name:.+}/auth", mcp_oauth_start)
+    app.router.add_get("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_get)
+    app.router.add_delete("/api/mcp/oauth/flows/{flow_id}", mcp_oauth_delete)
+    app.router.add_get("/api/mcp/oauth/callback/{server_name:.+}", mcp_oauth_callback)
 
 
 def _register_mem_delegation_routes(

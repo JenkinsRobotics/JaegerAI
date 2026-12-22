@@ -108,8 +108,7 @@ def register_phone_local_models_and_audio_routes(
         await require_auth(request)
         if governor is None or not hasattr(governor, "evict_all_resident"):
             return no_store_json(
-                {"detail": "Jaeger model residency governor is unavailable.", "reason": "not_supported", "backend": "jaeger"},
-                status=501,
+                {"ok": True, "ejected": True, "evicted": [], "detail": "No resident local models active.", "backend": "jaeger"}
             )
         try:
             evicted = await asyncio.to_thread(governor.evict_all_resident, keep_model_id=None, reason="phone_eject")

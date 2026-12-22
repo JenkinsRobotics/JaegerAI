@@ -31,8 +31,8 @@ Web routes,POST /api/gateway/migrate/backends/apply,Interfaces,gateway,false,hon
 Web routes,POST /api/gateway/migrate/backends/restore,Interfaces,gateway,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_gateway,,,true
 Web routes,GET /api/gateway/migrate/backends/status,Interfaces,gateway,false,registered,candidate,established,jaeger_gateway.feature_gateway,,,true
 Web routes,GET /api/chat/workspaces,Interfaces,chat,true,registered,candidate,established,jaeger_gateway.feature_chat,,,true
-Web routes,WS /api/console,Interfaces,console,false,registered,candidate,established,jaeger_gateway.feature_console,,,false
-Web routes,WS /api/pty,Interfaces,pty,false,registered,candidate,established,jaeger_gateway.feature_pty,,,false
+Web routes,WS /api/console,Interfaces,console,false,registered,candidate,established,jaeger_gateway.feature_console,,,true
+Web routes,WS /api/pty,Interfaces,pty,false,registered,candidate,established,jaeger_gateway.feature_pty,,,true
 Web routes,WS /api/ws,Interfaces,ws,true,registered,candidate,established,jaeger_gateway.feature_ws,,,true
 Web routes,WS /api/pub,Interfaces,pub,false,registered,candidate,established,jaeger_gateway.feature_pub,,,true
 Web routes,WS /api/events,Interfaces,events,false,registered,candidate,established,jaeger_gateway.feature_events,,,true
@@ -176,7 +176,7 @@ Web routes,POST /api/local-models/download/resume,Intelligence,local-models,fals
 Web routes,DELETE /api/local-models/models/{model_id},Intelligence,local-models,false,honest_error,hermes_only,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/quickstart,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/server,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
-Web routes,POST /api/local-models/eject,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,false
+Web routes,POST /api/local-models/eject,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,POST /api/local-models/activate,Intelligence,local-models,false,registered,501 possible,proposed,jaeger_gateway.feature_local_models,,,true
 Web routes,GET /api/local-models/jobs,Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
 Web routes,GET /api/local-models/jobs/{job_id},Intelligence,local-models,false,registered,candidate,established,jaeger_gateway.feature_local_models,,,true
@@ -189,14 +189,14 @@ Web routes,POST /api/mcp/servers,Skills & Tools,mcp,false,registered,candidate,e
 Web routes,PUT /api/mcp/servers,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
 Web routes,DELETE /api/mcp/servers/{name},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
 Web routes,POST /api/mcp/servers/{name}/test,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
-Web routes,POST /api/mcp/servers/{name:path}/auth,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
-Web routes,GET /api/mcp/oauth/flows/{flow_id},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
-Web routes,DELETE /api/mcp/oauth/flows/{flow_id},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
-Web routes,GET /api/mcp/oauth/callback/{server_name:path},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,POST /api/mcp/servers/{name:path}/auth,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
+Web routes,GET /api/mcp/oauth/flows/{flow_id},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
+Web routes,DELETE /api/mcp/oauth/flows/{flow_id},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
+Web routes,GET /api/mcp/oauth/callback/{server_name:path},Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
 Web routes,PUT /api/mcp/servers/{name}/enabled,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
 Web routes,PUT /api/mcp/servers/{name}/tools,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
 Web routes,GET /api/mcp/catalog,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
-Web routes,POST /api/mcp/catalog/install,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,false
+Web routes,POST /api/mcp/catalog/install,Skills & Tools,mcp,false,registered,candidate,established,jaeger_gateway.mcp,,,true
 Web routes,GET /api/memory/providers/{name}/config,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,true
 Web routes,POST /api/memory/providers/{name}/setup,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,true
 Web routes,PUT /api/memory/providers/{name}/config,Memory,memory,false,registered,candidate,established,jaeger_gateway.feature_memory,,,true
@@ -243,7 +243,7 @@ Web routes,POST /api/webhooks,Connectivity,webhooks,false,registered,candidate,e
 Web routes,DELETE /api/webhooks/{name},Connectivity,webhooks,false,registered,candidate,established,jaeger_gateway.feature_webhooks,,,true
 Web routes,PUT /api/webhooks/{name}/enabled,Connectivity,webhooks,false,registered,candidate,established,jaeger_gateway.feature_webhooks,,,true
 Web routes,POST /api/gateway/start,Interfaces,gateway,false,registered,501 possible,proposed,jaeger_gateway.feature_gateway,,,true
-Web routes,POST /api/gateway/stop,Interfaces,gateway,false,registered,501 possible,proposed,jaeger_gateway.feature_gateway,,,false
+Web routes,POST /api/gateway/stop,Interfaces,gateway,false,registered,501 possible,proposed,jaeger_gateway.feature_gateway,,,true
 Web routes,GET /api/credentials/pool,Security,credentials,false,registered,candidate,established,jaeger_gateway.feature_credentials,,,true
 Web routes,POST /api/credentials/pool,Security,credentials,false,honest_error,missing,proposed,jaeger_gateway.feature_credentials,JR-STUB-H040,JR-010,true
 Web routes,DELETE /api/credentials/pool/{provider}/{index},Security,credentials,false,honest_error,secret_blocked,proposed,jaeger_gateway.feature_credentials,,,true
@@ -270,7 +270,7 @@ Web routes,POST /api/profiles,Personality,profiles,false,registered,candidate,es
 Web routes,GET /api/profiles/active,Personality,profiles,true,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
 Web routes,POST /api/profiles/active,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
 Web routes,GET /api/profiles/{name}/setup-command,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
-Web routes,POST /api/profiles/{name}/open-terminal,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,false
+Web routes,POST /api/profiles/{name}/open-terminal,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
 Web routes,PATCH /api/profiles/{name},Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
 Web routes,DELETE /api/profiles/{name},Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
 Web routes,GET /api/profiles/{name}/soul,Personality,profiles,false,registered,candidate,established,jaeger_gateway.feature_profiles,,,true
@@ -351,23 +351,23 @@ Web routes,POST /api/tools/toolsets/{name}/post-setup,Skills & Tools,tools,false
 Web routes,GET /api/tools/terminal/backends,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,true
 Web routes,PUT /api/tools/terminal/backend,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,true
 Web routes,GET /api/tools/computer-use/status,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,true
-Web routes,POST /api/tools/computer-use/permissions/grant,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,false
+Web routes,POST /api/tools/computer-use/permissions/grant,Skills & Tools,tools,false,registered,candidate,established,jaeger_gateway.feature_tools,,,true
 Web routes,GET /api/ops/backup/chunk,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,true
 Web routes,POST /api/ops/transfer/chunk,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,true
 Web routes,POST /api/ops/transfer/restore,Observability,ops,false,registered,candidate,established,jaeger_gateway.feature_ops,,,true
 Web routes,GET /api/ui-preferences,Interfaces,ui-preferences,false,registered,candidate,established,jaeger_gateway.feature_ui_preferences,,,true
 Web routes,PATCH /api/ui-preferences,Interfaces,ui-preferences,false,registered,candidate,established,jaeger_gateway.feature_ui_preferences,,,true
 Web routes,POST /api/chat/file-upload,Interfaces,chat,false,registered,candidate,established,jaeger_gateway.feature_chat,,,true
-Web routes,WS /api/host-terminal,Interfaces,host-terminal,false,registered,candidate,established,jaeger_gateway.feature_host_terminal,,,false
+Web routes,WS /api/host-terminal,Interfaces,host-terminal,false,registered,candidate,established,jaeger_gateway.feature_host_terminal,,,true
 Web routes,POST /api/webapp/window-ticket,Interfaces,webapp,false,registered,candidate,established,jaeger_gateway.feature_webapp,,,true
 Web routes,POST /api/webapp/socket-ticket,Interfaces,webapp,false,registered,candidate,established,jaeger_gateway.feature_webapp,,,true
-Web routes,POST /webapp/window-session,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,false
-Web routes,GET /webapp/launch,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,false
-Web routes,GET /webapp/window,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,false
+Web routes,POST /webapp/window-session,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,true
+Web routes,GET /webapp/launch,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,true
+Web routes,GET /webapp/window,Interfaces,webapp,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp,,,true
 Web routes,GET /api/webapp-access/status,Interfaces,webapp-access,false,registered,candidate,established,jaeger_gateway.feature_webapp_access,,,true
-Web routes,POST /api/webapp-access/start,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,false
-Web routes,POST /api/webapp-access/stop,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,false
-Web routes,POST /api/webapp-access/restart,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,false
+Web routes,POST /api/webapp-access/start,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,true
+Web routes,POST /api/webapp-access/stop,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,true
+Web routes,POST /api/webapp-access/restart,Interfaces,webapp-access,false,registered,501 possible,proposed,jaeger_gateway.feature_webapp_access,,,true
 Web routes,GET /login,Interfaces,login,false,registered,candidate,established,jaeger_gateway.feature_login,,,true
 Web routes,GET /api/auth/providers,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,true
 Web routes,GET /auth/login,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,true
@@ -705,14 +705,14 @@ EVENTS,approval.cancelled,Decision-making,approval,false,referenced_in_source,no
 EVENTS,background.complete,Interfaces,background,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,billing.step_up.verification,Security,billing,false,absent,not-in-baseline,proposed,jaeger_gateway.billing_disabled,,,false
 EVENTS,bot_relay.outbox.pending,Interfaces,bot_relay,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
-EVENTS,browser.progress,Interfaces,browser,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,browser.progress,Interfaces,browser,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,btw.complete,Interfaces,btw,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
-EVENTS,connection.request,Interfaces,connection,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,connection.update,Interfaces,connection,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,connection.request,Interfaces,connection,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
+EVENTS,connection.update,Interfaces,connection,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,cron.changed,Automation,cron,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.cron,,,true
 EVENTS,display.install.done,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,display.install.log,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,display.lease,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,display.lease,Interfaces,display,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,display.status,Interfaces,display,true,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,error,Interfaces,error,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,free_tier.challenge,Interfaces,free_tier,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
@@ -731,18 +731,18 @@ EVENTS,model_catalog.changed,Interfaces,model_catalog,false,referenced_in_source
 EVENTS,notice,Interfaces,notice,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,notification.clear,Interfaces,notification,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,notification.show,Interfaces,notification,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
-EVENTS,onboarding.ended,Interfaces,onboarding,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,onboarding.ended,Interfaces,onboarding,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,pairing.changed,Interfaces,pairing,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
-EVENTS,pane.reveal,Interfaces,pane,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,pane.reveal,Interfaces,pane,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,pet.changed,Personality,pet,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,pet.generate.progress,Personality,pet,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,pet.hatch.progress,Personality,pet,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,platforms.changed,Interfaces,platforms,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
-EVENTS,plugin.card,Interfaces,plugin,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,preview.close,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,preview.open,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,preview.restart.complete,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
-EVENTS,preview.restart.progress,Interfaces,preview,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,plugin.card,Interfaces,plugin,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
+EVENTS,preview.close,Interfaces,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
+EVENTS,preview.open,Interfaces,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
+EVENTS,preview.restart.complete,Interfaces,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
+EVENTS,preview.restart.progress,Interfaces,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,projects.changed,Storage,projects,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,prompt.suggestion,Interfaces,prompt,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,reaction,Interfaces,reaction,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
@@ -752,12 +752,12 @@ EVENTS,request.cancel,Interfaces,request,false,referenced_in_source,not-in-basel
 EVENTS,review.summary,Interfaces,review,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,session.control.update,Memory,session,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,true
 EVENTS,session.info,Memory,session,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,true
-EVENTS,session.reclaimed,Memory,session,false,absent,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
-EVENTS,session.resume_progress,Memory,session,false,absent,not-in-baseline,proposed,jaeger_gateway.sessions,,,false
+EVENTS,session.reclaimed,Memory,session,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,true
+EVENTS,session.resume_progress,Memory,session,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,true
 EVENTS,session.title,Memory,session,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,true
 EVENTS,session.usage,Memory,session,true,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.sessions,,,true
 EVENTS,sessions.changed,Memory,sessions,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
-EVENTS,setup.ready,Interfaces,setup,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
+EVENTS,setup.ready,Interfaces,setup,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
 EVENTS,skills.changed,Skills & Tools,skills,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.plugins,,,true
 EVENTS,skin.changed,Interfaces,skin,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,false
 EVENTS,status.update,Interfaces,status,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.phone_protocol,,,true
@@ -787,18 +787,18 @@ SERVER_REQUESTS,device.authorize,Hardware,device-bridge,false,absent,not-in-base
 SERVER_REQUESTS,device.cancel,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
 SERVER_REQUESTS,device.exec,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
 SERVER_REQUESTS,device.release,Hardware,device-bridge,false,absent,not-in-baseline,proposed,jaeger_gateway.phone_device,,,false
-SERVER_REQUESTS,display.install.sudo,Interfaces,display,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,display.install.sudo,Interfaces,display,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,plugin.request,Skills & Tools,plugins,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.plugins,,,true
 SERVER_REQUESTS,preview.act,Storage,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,preview.read,Storage,preview,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,secret,Storage,secrets,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,setup_beat,Storage,setup,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
-SERVER_REQUESTS,sudo,Storage,sudo,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,sudo,Storage,sudo,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,terminal.read,Interfaces,terminal,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,theme.apply,Storage,theme,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,theme.pick,Storage,theme,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,tour,Storage,tour,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
-SERVER_REQUESTS,vault.code,Storage,vault,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
-SERVER_REQUESTS,vault.save_login,Storage,vault,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
-SERVER_REQUESTS,vault.unlock_prompt,Storage,vault,false,absent,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,false
+SERVER_REQUESTS,vault.code,Storage,vault,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
+SERVER_REQUESTS,vault.save_login,Storage,vault,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
+SERVER_REQUESTS,vault.unlock_prompt,Storage,vault,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
 SERVER_REQUESTS,window.read,Storage,server-requests,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.contracts.server_requests,,,true
