@@ -44,6 +44,10 @@ def _format_session_row(row: dict[str, Any]) -> dict[str, Any]:
         "last_active": row.get("updated_at") or row.get("created_at"),
         "archived": bool(row.get("archived", False)),
         "source": "jaeger",
+        "input_tokens": int(row.get("input_tokens") or 0),
+        "output_tokens": int(row.get("output_tokens") or 0),
+        "estimated_cost_usd": float(row.get("estimated_cost_usd") or 0.0),
+        "actual_cost_usd": float(row.get("actual_cost_usd") or 0.0),
     }
 
 

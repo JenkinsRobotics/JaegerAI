@@ -10,6 +10,7 @@ import secrets
 
 from .canonical_ws_events import SocketSubscriptions
 from .contracts import ContractValidationError
+from .phone_session_usage import with_session_usage
 
 
 def event_params(event, *, hermes_wire=False):
@@ -136,11 +137,13 @@ def phone_result(method, result, *, model="", hermes_wire=False):
         return snapshot
     if method == "session.list":
         if hermes_wire:
-            return dict(sessions=[dict(id=row["session_id"], title=row["title"], source="jaeger",
-                                       started_at=row["created_at"], message_count=row["message_count"] or 0)
+            return dict(sessions=[with_session_usage(dict(
+                                       id=row["session_id"], title=row["title"], source="jaeger",
+                                       started_at=row["created_at"], message_count=row["message_count"] or 0))
                                   for row in result["sessions"]])
-        return dict(result, sessions=[dict(row, id=row["session_id"], started_at=row["created_at"],
-                                           message_count=row["message_count"] or 0) for row in result["sessions"]])
+        return dict(result, sessions=[with_session_usage(dict(
+                                           row, id=row["session_id"], started_at=row["created_at"],
+                                           message_count=row["message_count"] or 0)) for row in result["sessions"]])
     if method == "session.history":
         return dict({} if hermes_wire else result, count=len(result["messages"]), messages=transcript(result["messages"]))
     if method == "session.events.since":
@@ -182,6 +185,7 @@ def active_sessions(rows, current_id, attached, model):
                              message_count=row.get("message_count") or 0, preview="", source="jaeger",
                              model=model_options(row.get("model") or model)["model"],
                              status="working" if busy else "idle"))
+        sessions[-1] = with_session_usage(sessions[-1])
     return {"sessions": sessions}
 
 

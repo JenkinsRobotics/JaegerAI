@@ -6,6 +6,7 @@ import jaeger_cognition
 
 from .contracts import ContractValidationError
 from .phone_profiles import agent_rows, home_id, select_profile, session_profile
+from .phone_session_usage import with_session_usage
 
 
 class PhoneDirectory:
@@ -113,6 +114,7 @@ class PhoneDirectory:
                     "message_count": chat.get("message_count"),
                     "preview": "",
                 }
+                item["canonical_session"] = with_session_usage(item["canonical_session"])
             if include_sessions:
                 listed = await asyncio.to_thread(
                     session_list, device_id, "session.list", dict(profile=key, limit=1)
@@ -122,5 +124,6 @@ class PhoneDirectory:
                     item["last_session"] = dict(id=sess["session_id"], title=sess["title"], preview="",
                         message_count=sess.get("message_count") or 0, started_at=sess["created_at"],
                         last_active=sess["updated_at"])
+                    item["last_session"] = with_session_usage(item["last_session"])
             out.append(item)
         return {**base_listing, "profiles": out}

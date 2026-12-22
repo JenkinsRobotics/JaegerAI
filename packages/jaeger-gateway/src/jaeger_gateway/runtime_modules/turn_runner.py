@@ -12,7 +12,8 @@ import time
 import uuid
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import is_dataclass, replace
+from functools import partial
 from typing import Any
 
 from jaeger_checkpoints import TurnDiffTracker
@@ -231,6 +232,40 @@ def turn_budget_profile(rt: Any) -> dict[str, int]:
     if os.environ.get("JAEGER_MAX_TOOL_CALLS", "").strip():
         profile["max_tool_calls"] = max(4, min(int(os.environ["JAEGER_MAX_TOOL_CALLS"]), 64))
     return profile
+
+
+def _guard_fallback_legs(turn_model: Any, guard: Any) -> Any:
+    """Governor-guard the fallback legs of a local-primary turn model.
+
+    guard_with_preflight wraps the turn model in PreflightGuardedModel, which is
+    not a dataclass but forwards fallbacks from the inner model. Calling
+    dataclasses.replace on that wrapper raised "TypeError: replace() should be
+    called on dataclass instances" and interrupted every local chat turn. Guard
+    the legs on the inner dataclass instead and keep the preflight wrapper.
+    """
+    wrapper = None
+    target = turn_model
+    if not is_dataclass(target):
+        inner = getattr(target, "_inner", None)
+        if inner is not None and is_dataclass(inner) and not isinstance(inner, type):
+            wrapper, target = target, inner
+    if not is_dataclass(target) or isinstance(target, type):
+        return turn_model
+    fields = set(getattr(target, "__dataclass_fields__", {}))
+    updates: dict[str, Any] = {}
+    if "fallbacks" in fields:
+        updates["fallbacks"] = tuple(guard(fb) for fb in (getattr(target, "fallbacks", ()) or ()))
+    if "overflow_fallbacks" in fields:
+        updates["overflow_fallbacks"] = tuple(
+            guard(fb) for fb in (getattr(target, "overflow_fallbacks", ()) or ())
+        )
+    if not updates:
+        return turn_model
+    guarded = replace(target, **updates)
+    if wrapper is not None:
+        wrapper._inner = guarded
+        return turn_model
+    return guarded
 
 
 def execute_turn(
@@ -465,17 +500,13 @@ def _execute_turn_inner(
             # If a local-primary fallback wrapper also carries local fallback legs, guard those
             # fallback legs so a mid-turn failover can never silently load a second heavy model.
             if hasattr(turn_model, "fallbacks") and getattr(turn_model, "fallbacks", None):
-                from dataclasses import replace as _dc_replace
-
-                turn_model = _dc_replace(
+                turn_model = _guard_fallback_legs(
                     turn_model,
-                    fallbacks=tuple(
-                        guard_local_model_port(fb, governor=rt.governor, owner_tag=session_id, is_autonomous=False)
-                        for fb in turn_model.fallbacks
-                    ),
-                    overflow_fallbacks=tuple(
-                        guard_local_model_port(fb, governor=rt.governor, owner_tag=session_id, is_autonomous=False)
-                        for fb in getattr(turn_model, "overflow_fallbacks", ())
+                    partial(
+                        guard_local_model_port,
+                        governor=rt.governor,
+                        owner_tag=session_id,
+                        is_autonomous=False,
                     ),
                 )
         elif might_use_local or hasattr(turn_model, "fallbacks"):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from dataclasses import dataclass
 from datetime import datetime
 import json
@@ -239,6 +241,9 @@ def test_jev_route(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+logger = logging.getLogger(__name__)
+
+
 class UnconfiguredModel:
     """Let setup start without substituting a provider the owner never selected."""
 
@@ -249,10 +254,57 @@ class UnconfiguredModel:
         raise RuntimeError("No model selected. Choose a model in setup.")
 
 
+_OMLX_CATALOG_TTL_S = 30.0
+_omlx_catalog_cache: dict[str, Any] = {"at": 0.0, "ids": ()}
+_NON_CHAT_MARKERS = ("embed", "whisper", "tts", "rerank", "stt")
+
+
+def _served_omlx_ids() -> tuple[str, ...]:
+    now = time.monotonic()
+    if _omlx_catalog_cache["ids"] and now - float(_omlx_catalog_cache["at"]) < _OMLX_CATALOG_TTL_S:
+        return _omlx_catalog_cache["ids"]
+    try:
+        from jaeger_models.omlx import list_omlx_models
+
+        ids = tuple(
+            str(m.get("id") or "") for m in list_omlx_models() if isinstance(m, Mapping) and m.get("id")
+        )
+    except (ImportError, OSError, ValueError) as exc:
+        logger.debug("oMLX model discovery failed: %s", exc)
+        ids = ()
+    _omlx_catalog_cache.update(at=now, ids=ids)
+    return ids
+
+
+def resolve_served_omlx_model(model_id: str) -> str:
+    """Use the model oMLX actually serves when a configured oMLX model was removed.
+
+    Routing can still name an oMLX model the owner deleted (for example
+    gemma-4-e4b-it-4bit), which made every chat turn fail with "Model not
+    found". When the requested omlx: model is missing from oMLX's catalog, use
+    a model oMLX serves instead of assuming any particular model. If oMLX
+    cannot be reached or lists nothing, the requested id is kept unchanged.
+    """
+    if not model_id.startswith("omlx:"):
+        return model_id
+    served = _served_omlx_ids()
+    if not served:
+        return model_id
+    bare = model_id.split(":", 1)[1]
+    if any(s == model_id or s.split(":", 1)[-1] == bare for s in served):
+        return model_id
+    chat = [s for s in served if not any(m in s.lower() for m in _NON_CHAT_MARKERS)]
+    chosen = (chat or list(served))[0]
+    if not chosen.startswith("omlx:"):
+        chosen = "omlx:" + chosen
+    logger.warning("Configured oMLX model %s is not served by oMLX; using %s instead", model_id, chosen)
+    return chosen
+
+
 def build_runtime_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
     if model.startswith("chatgpt:"):
         return rt.plan_access.model(model)
-    return build_default_model(model=model, **kwargs)
+    return build_default_model(model=resolve_served_omlx_model(model), **kwargs)
 
 
 def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:

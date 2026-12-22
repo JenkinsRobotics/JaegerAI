@@ -13,6 +13,7 @@ from aiohttp import web
 from .routes_hermes_iphone_bridge import _load_basic_auth_config, verify_scrypt_password
 from .contracts import ContractValidationError
 from .phone_protocol import CHAT_READS, transcript
+from .phone_session_usage import with_session_usage
 from .phone_ws_rpc_dispatch import EXTENDED_PHONE_WS_METHODS
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY
 
@@ -223,6 +224,7 @@ class PhoneListener:
                      profile=profile, source="jaeger", is_default_profile=profile == "default", preview="",
                      is_active=s["execution_state"] != "idle", archived=s["archived"], pinned=s["pinned"],
                      message_count=s.get("message_count") or 0) for s in listing["sessions"]]
+        rows = [with_session_usage(row) for row in rows]
         more = listing["next_offset"] is not None
         return web.json_response(dict(sessions=rows, storage={}, limit=limit, offset=offset,
                                       total=offset + len(rows) + int(more), has_more=more))
@@ -298,12 +300,14 @@ class PhoneListener:
                     id=chat["session_id"], resolved_id=chat["session_id"], root_title=chat["title"],
                     title=chat["title"], started_at=chat["created_at"], last_active=chat["updated_at"],
                     message_count=chat.get("message_count") or 0, preview="")
+                profile["canonical_session"] = with_session_usage(profile["canonical_session"])
             listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=1))
             if listing["sessions"]:
                 latest = listing["sessions"][0]
                 profile["last_session"] = dict(id=latest["session_id"], title=latest["title"], preview="",
                                                message_count=latest["message_count"] or 0,
                                                started_at=latest["created_at"], last_active=latest["updated_at"])
+                profile["last_session"] = with_session_usage(profile["last_session"])
         return dict(profiles=[profile], bot_mode_protocol=False, install_id=self.install_id)
 
     async def profiles(self, request):

@@ -469,6 +469,10 @@ async def _standalone_account_routes(
                             "title": item.get("title") or "Untitled",
                             "last_active": item.get("updated_at") or item.get("created_at"),
                             "source": "jaeger",
+                            "input_tokens": int(item.get("input_tokens") or 0),
+                            "output_tokens": int(item.get("output_tokens") or 0),
+                            "estimated_cost_usd": float(item.get("estimated_cost_usd") or 0.0),
+                            "actual_cost_usd": float(item.get("actual_cost_usd") or 0.0),
                         })
             except (OSError, RuntimeError, ValueError):
                 _log.debug("Standalone fallback could not list Jaeger sessions", exc_info=True)
