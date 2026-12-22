@@ -540,6 +540,7 @@ def create_gateway_app(
         model_puller=model_puller, model_jev_tester=model_jev_tester, model_jev_status=model_jev_status,
         model_jev_installer=model_jev_installer, model_jev_upstream=model_jev_upstream,
         routing_provider=routing_provider, routing_updater=routing_updater, routing_checker=routing_checker,
+        state_dir=Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None,
     )
     register_memory_research_routes(
         app, store=store, global_bus=global_bus, memory_store=memory_store, learning_store=learning_store,

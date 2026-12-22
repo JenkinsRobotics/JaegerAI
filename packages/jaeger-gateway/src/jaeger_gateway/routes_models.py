@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from aiohttp import web
 
 from .model_failure import provider_failure
 from .routes_helpers import has_owner_access, is_owner_actor, owner_local_only, strict_json_object
+from .runtime_modules.model_catalog_service import load_model_visibility, save_model_visibility
 
 
 async def _select_model(
@@ -75,6 +77,7 @@ def register_models_routes(
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     routing_checker: Callable[..., dict[str, Any]] | None = None,
+    state_dir: Path | None = None,
 ) -> None:
     """Register `/v1/models*` routes cleanly on the Gateway app."""
     models_cache: dict[str, Any] = {"ts": 0.0, "info": None}
@@ -90,15 +93,17 @@ def register_models_routes(
 
     async def list_models(request: web.Request) -> web.Response:
         force_refresh = request.query.get("refresh") in ("1", "true", "yes")
+        include_hidden = request.query.get("include_hidden") in ("1", "true", "yes")
         info = await _models_info(force_refresh)
-        raw_models = list(info.get("models") or [])
-        openai_data = _openai_model_entries(info)
+        raw_models = list((info.get("all_models") if include_hidden and "all_models" in info else info.get("models")) or [])
+        public_info = {k: v for k, v in info.items() if k != "all_models"}
+        openai_data = _openai_model_entries({**public_info, "models": raw_models})
         # Additive: Nexus reads a display `label` for every model; entries without one fall back to name/id.
         catalog_models = [
             {**m, "label": m.get("name") or m.get("id")} if isinstance(m, dict) and not m.get("label") else m
             for m in raw_models
         ]
-        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **info, "models": catalog_models})
+        return web.json_response({"ok": True, "object": "list", "data": openai_data, "default": "jaeger", "candidate_check": routing_checker is not None, **public_info, "models": catalog_models})
 
     async def retrieve_model(request: web.Request) -> web.Response:
         """OpenAI-compatible `GET /v1/models/{model}` for the ids listed in `/v1/models` `data`."""
@@ -284,6 +289,7 @@ def register_models_routes(
 
     app.router.add_get("/v1/models", list_models)
     app.router.add_post("/v1/models/select", select_model)
+    register_model_visibility_routes(app, state_dir=state_dir, models_cache=models_cache)
     app.router.add_get("/v1/models/cookbook", get_model_cookbook)
     app.router.add_post("/v1/models/roundtable", run_model_roundtable)
     app.router.add_get("/v1/models/telemetry", get_model_telemetry)
@@ -301,6 +307,36 @@ def register_models_routes(
     register_model_readiness_route(app, routing_checker, models_provider)
     # Registered last and limited to `jaeger` / `jaeger/...` ids so it never shadows the static /v1/models/* routes.
     app.router.add_get(r"/v1/models/{model_id:jaeger(?:/.+)?}", retrieve_model)
+
+
+def register_model_visibility_routes(
+    app: web.Application,
+    *,
+    state_dir: Path | None,
+    models_cache: dict[str, Any],
+) -> None:
+    async def get_model_visibility(_request: web.Request) -> web.Response:
+        vis = await asyncio.to_thread(load_model_visibility, state_dir)
+        return web.json_response({"ok": True, "visibility": vis})
+
+    async def put_model_visibility(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Model visibility requires owner access."}, status=403)
+        if state_dir is None:
+            return web.json_response({"ok": False, "error": "model visibility unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            vis = await asyncio.to_thread(save_model_visibility, state_dir, body)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        models_cache["info"] = None
+        models_cache["ts"] = 0.0
+        return web.json_response({"ok": True, "visibility": vis})
+
+    app.router.add_get("/v1/models/visibility", get_model_visibility)
+    app.router.add_put("/v1/models/visibility", put_model_visibility)
 
 
 def register_model_readiness_route(

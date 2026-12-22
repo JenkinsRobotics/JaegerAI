@@ -912,6 +912,8 @@ def main(argv: list[str] | None = None) -> int:
         from .stack import main as stack_main
 
         return stack_main(["restart", *rest])
+    if cmd == "update":
+        return subprocess.call([sys.executable, "-B", str(REPO_ROOT / "scripts/push-update.py"), *rest])
     if cmd == "reset":
         return _cmd_reset(rest)
     if cmd == "health":

@@ -23,9 +23,9 @@ def switch_local(directory, caller, profile, params, data):
     try:
         route = parse_choice(data, params)
     except ValueError as e:
-        raise ContractValidationError(4003, "Choose an available local model and provider.") from e
+        raise ContractValidationError(4003, "Choose an available model and provider.") from e
     if not route:
-        raise ContractValidationError(4003, "unknown local model")
+        raise ContractValidationError(4003, "unknown model")
     updated = directory.authority.dispatch(
         "session.mutate",
         dict(session_id=sid, model=route, expected_revision=handle["revision"],

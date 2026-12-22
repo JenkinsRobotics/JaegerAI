@@ -67,6 +67,11 @@ def options(data, selected):
         providers.append({"slug": slug, "name": labels.get(slug, slug), "is_current": slug == cur_p, "models": mods, "total_models": len(mods)})
     return {"model": cur_m, "provider": cur_p, "providers": providers}
 
+_CLOUD_PROVIDERS = frozenset({
+    "ollama_cloud", "openai", "anthropic", "gemini", "openrouter", "chatgpt", "xai", "grok", "claude",
+})
+
+
 def local_choice(data, provider, model):
     if not _ok(provider) or not _ok(model) or provider not in ("omlx", "gguf"):
         raise ValueError("invalid")
@@ -76,6 +81,29 @@ def local_choice(data, provider, model):
             continue
         if m.get("id") == want and m.get("chat_capable") is True and m.get("is_cloud") is False:
             return want
+    raise ValueError("unmatched")
+
+
+def selectable_choice(data, provider, model):
+    """Validate a chat-capable model choice across local runtimes and configured cloud providers."""
+    if not _ok(provider):
+        raise ValueError("invalid")
+    if provider in ("omlx", "gguf"):
+        return local_choice(data, provider, model)
+    if provider not in _CLOUD_PROVIDERS:
+        raise ValueError("invalid")
+    if not isinstance(model, str) or not model or len(model) > 128 or ".." in model or "//" in model:
+        raise ValueError("invalid")
+    candidates = {model} if provider == "ollama_cloud" else {f"{provider}:{model}", model}
+    for m in (data or {}).get("models") or ():
+        if not isinstance(m, dict) or m.get("chat_capable") is not True:
+            continue
+        if m.get("available") is False:
+            continue
+        mid = str(m.get("id") or "")
+        mprov = str(m.get("provider") or "")
+        if mid in candidates and (provider == mprov or mid.startswith(f"{provider}:")):
+            return mid
     raise ValueError("unmatched")
 
 
@@ -89,9 +117,8 @@ def picker(data, selected):
         selectable = []
         for name in models:
             try:
-                local_choice(data, slug, name)
+                selectable_choice(data, slug, name)
             except ValueError:
-                # Not a selectable local choice; omit it from selectable_models.
                 _log.debug("Skipping non-selectable model %r for provider %r", name, slug)
                 continue
             selectable.append(name)
@@ -154,10 +181,16 @@ def parse_choice(data, params):
     token = positionals[0] if positionals else ""
     prefix = None
     model = token
+    # Preserve `name:cloud` Ollama Cloud tags when provider is explicitly ollama_cloud or suffix is cloud.
     if token and ":" in token:
-        prefix, model = token.split(":", 1)
-        if not prefix or not model:
+        left, right = token.split(":", 1)
+        if not left or not right:
             raise ValueError("invalid choice")
+        if declared == "ollama_cloud" or flag_provider == "ollama_cloud" or right.endswith("cloud"):
+            prefix = "ollama_cloud"
+            model = token
+        else:
+            prefix, model = left, right
 
     sources = [p for p in (declared, flag_provider, prefix) if p]
     if sources and any(p != sources[0] for p in sources):
@@ -181,7 +214,7 @@ def parse_choice(data, params):
         else:
             raise ValueError("invalid choice")
 
-    return local_choice(data, slug, model)
+    return selectable_choice(data, slug, model)
 
 def provider_config(pick):
     return {

@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
+import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_models import (
@@ -83,6 +86,100 @@ def is_chat_capable_model_id(model_id: str) -> bool:
     if not low:
         return False
     return not any(tok in low for tok in _NON_CHAT_MODEL_MARKERS)
+
+
+_DEFAULT_VISIBILITY: dict[str, Any] = {
+    "hidden_models": [],
+    "hidden_providers": [],
+    "allowed_models": [],
+    "hide_non_chat": False,
+}
+
+
+def load_model_visibility(state_dir: Path | None) -> dict[str, Any]:
+    """Load persisted model visibility filter (`~/.jaeger/model_visibility.json`)."""
+    out = {
+        "hidden_models": [],
+        "hidden_providers": [],
+        "allowed_models": [],
+        "hide_non_chat": False,
+    }
+    if state_dir is None:
+        return out
+    path = Path(state_dir) / "model_visibility.json"
+    if not path.is_file():
+        return out
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logging.getLogger(__name__).debug("Failed reading model_visibility.json; using defaults", exc_info=True)
+        return out
+    if not isinstance(raw, Mapping):
+        return out
+    for key in ("hidden_models", "hidden_providers", "allowed_models"):
+        vals = raw.get(key)
+        if isinstance(vals, list):
+            out[key] = sorted({str(v).strip() for v in vals if isinstance(v, str) and str(v).strip()})
+    if isinstance(raw.get("hide_non_chat"), bool):
+        out["hide_non_chat"] = raw["hide_non_chat"]
+    return out
+
+
+def save_model_visibility(state_dir: Path, patch: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate and atomically persist model visibility filters."""
+    cur = load_model_visibility(state_dir)
+    for key in ("hidden_models", "hidden_providers", "allowed_models"):
+        if key in patch:
+            vals = patch[key]
+            if not isinstance(vals, list) or not all(isinstance(v, str) for v in vals):
+                raise ValueError(f"{key} must be a list of strings")
+            cur[key] = sorted({v.strip() for v in vals if v.strip()})
+    if "hide_non_chat" in patch:
+        if not isinstance(patch["hide_non_chat"], bool):
+            raise ValueError("hide_non_chat must be a boolean")
+        cur["hide_non_chat"] = patch["hide_non_chat"]
+    path = Path(state_dir) / "model_visibility.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as fp:
+        json.dump(cur, fp, indent=2)
+        fp.write("\n")
+        tmp_name = fp.name
+    os.replace(tmp_name, path)
+    return cur
+
+
+def apply_model_visibility(
+    models: list[dict[str, Any]],
+    *,
+    active: str,
+    visibility: Mapping[str, Any],
+) -> tuple[list[dict[str, Any]], int]:
+    """Filter hidden/unused models while always keeping the currently active model visible."""
+    hidden_models = set(visibility.get("hidden_models") or ())
+    hidden_providers = set(visibility.get("hidden_providers") or ())
+    allowed_models = set(visibility.get("allowed_models") or ())
+    hide_non_chat = bool(visibility.get("hide_non_chat", False))
+    if not (hidden_models or hidden_providers or allowed_models or hide_non_chat):
+        return models, 0
+    kept: list[dict[str, Any]] = []
+    hidden_count = 0
+    for entry in models:
+        mid = str(entry.get("id") or "")
+        prov = str(entry.get("provider") or "")
+        if mid == active:
+            kept.append(entry)
+            continue
+        if hide_non_chat and entry.get("chat_capable") is False:
+            hidden_count += 1
+            continue
+        if mid in hidden_models or prov in hidden_providers:
+            hidden_count += 1
+            continue
+        if allowed_models and mid not in allowed_models:
+            hidden_count += 1
+            continue
+        kept.append(entry)
+    return kept, hidden_count
 
 
 def _canonical_active_model_id(rt: Any, cfg: Any | None = None) -> str:
@@ -259,6 +356,9 @@ def models_info(rt: Any) -> dict[str, Any]:
         if fallback_id:
             _append({"id": fallback_id, "provider": "default", "available": False})
 
+    visibility = load_model_visibility(getattr(rt, "state_dir", None))
+    visible_models, hidden_count = apply_model_visibility(models, active=active, visibility=visibility)
+
     last_jev = None
     if isinstance(rt.model, JevRoutedModel) and rt.model.last_decision is not None:
         last_jev = rt.model.last_decision.to_dict()
@@ -269,7 +369,10 @@ def models_info(rt: Any) -> dict[str, Any]:
         "default_configured": bool(
             routing_cfg.primary or isinstance(rt.model, JevRoutedModel) or os.getenv("JAEGER_GATEWAY_OLLAMA_MODEL", "").strip()
         ),
-        "models": models,
+        "models": visible_models,
+        "all_models": models,
+        "hidden_count": hidden_count,
+        "visibility": visibility,
         "running_models": running_models,
         "routing": routing_cfg.to_dict(),
         "jev_active": isinstance(rt.model, JevRoutedModel),

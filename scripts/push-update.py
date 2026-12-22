@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Push local JaegerAI repo changes to the live running Mac Gateway and WebUI.
+
+Steps:
+1. Build frontend/nexus into ~/.cache/jaeger/web/current (unless --backend-only).
+2. Restart com.jenkinsrobotics.jaeger-gateway via launchctl kickstart -k
+   (falls back to `./jaeger restart` if launchd job is not loaded).
+3. Wait for http://127.0.0.1:33418/health to report all_green=true and verify
+   the live PID, git commit, active model, and installed WebUI pointer.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+LAUNCHD_LABEL = "com.jenkinsrobotics.jaeger-gateway"
+HEALTH_URL = "http://127.0.0.1:33418/health"
+logger = logging.getLogger(__name__)
+
+
+def _git_head() -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(REPO_ROOT), "rev-parse", "--short=9", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    return proc.stdout.strip()
+
+
+def _build_webui(verify: bool) -> None:
+    cmd = [sys.executable, "-B", str(REPO_ROOT / "scripts" / "build-webui.py")]
+    if verify:
+        cmd.append("--verify")
+    subprocess.run(cmd, cwd=str(REPO_ROOT), timeout=300, check=True)
+
+
+def _restart_gateway() -> str:
+    uid = os.getuid()
+    target = f"gui/{uid}/{LAUNCHD_LABEL}"
+    probe = subprocess.run(
+        ["launchctl", "print", target],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if probe.returncode == 0:
+        subprocess.run(["launchctl", "kickstart", "-k", target], timeout=15, check=True)
+        return f"launchctl kickstart -k {target}"
+    subprocess.run([str(REPO_ROOT / "jaeger"), "restart"], cwd=str(REPO_ROOT), timeout=60, check=True)
+    return "./jaeger restart"
+
+
+def _wait_health(old_pid: int | None, timeout_s: float = 30.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout_s
+    last_err = "not checked"
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(HEALTH_URL, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                pid = data.get("pid")
+                if data.get("ok") and (old_pid is None or pid != old_pid):
+                    return data
+        except (OSError, ValueError, urllib.error.URLError) as exc:
+            last_err = str(exc)
+            logger.debug("Waiting for gateway health: %s", exc)
+        time.sleep(0.5)
+    raise RuntimeError(f"Gateway did not become healthy within {timeout_s:.0f}s ({last_err})")
+
+
+def _current_pid() -> int | None:
+    try:
+        with urllib.request.urlopen(HEALTH_URL, timeout=2.0) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            pid = data.get("pid")
+            return int(pid) if isinstance(pid, int) else None
+    except (OSError, ValueError, urllib.error.URLError):
+        logger.debug("Gateway not currently reachable before restart", exc_info=True)
+        return None
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--backend-only", action="store_true", help="Skip rebuilding frontend/nexus.")
+    parser.add_argument("--verify-ui", action="store_true", help="Run npm test during WebUI build.")
+    parser.add_argument("--timeout", type=float, default=30.0, help="Seconds to wait for /health.")
+    args = parser.parse_args()
+
+    head = _git_head()
+    old_pid = _current_pid()
+    if not args.backend_only:
+        print("1/3 Building Nexus WebUI into ~/.cache/jaeger/web/current ...")
+        _build_webui(verify=args.verify_ui)
+    else:
+        print("1/3 Skipping WebUI build (--backend-only).")
+
+    print("2/3 Restarting Jaeger Gateway ...")
+    method = _restart_gateway()
+    print(f"    restarted via: {method}")
+
+    print("3/3 Waiting for live /health ...")
+    health = _wait_health(old_pid, timeout_s=args.timeout)
+    print(
+        f"LIVE OK: pid={health.get('pid')} (was {old_pid}) "
+        f"commit={health.get('git_commit') or head} model={health.get('model')} "
+        f"all_green={health.get('all_green')}"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

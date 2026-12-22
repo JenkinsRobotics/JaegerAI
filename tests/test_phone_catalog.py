@@ -65,11 +65,11 @@ class PhoneCatalogTests(unittest.TestCase):
 
 
 def test_options_ollama_cloud_tag_grouping():
-    from jaeger_gateway.phone_catalog import options
+    from jaeger_gateway.phone_catalog import options, picker, parse_choice
 
     data = [
-        {"id": "sample:cloud", "provider": "ollama_cloud", "chat_capable": True},
-        {"id": "sample:8b-cloud", "provider": "ollama_cloud", "chat_capable": True},
+        {"id": "sample:cloud", "provider": "ollama_cloud", "chat_capable": True, "is_cloud": True},
+        {"id": "sample:8b-cloud", "provider": "ollama_cloud", "chat_capable": True, "is_cloud": True},
     ]
     out = options({"models": data}, "sample:cloud")
     assert out["provider"] == "ollama_cloud"
@@ -78,6 +78,35 @@ def test_options_ollama_cloud_tag_grouping():
     row = out["providers"][0]
     assert row["slug"] == "ollama_cloud"
     assert row["models"] == sorted(["sample:cloud", "sample:8b-cloud"])
+
+    pick = picker({"models": data}, "sample:cloud")
+    assert pick["providers"][0]["authenticated"] is True
+    assert pick["providers"][0]["selectable_models"] == sorted(["sample:cloud", "sample:8b-cloud"])
+    assert parse_choice({"models": data}, {"value": "sample:cloud", "provider": "ollama_cloud"}) == "sample:cloud"
+    assert parse_choice({"models": data}, {"value": "sample:8b-cloud"}) == "sample:8b-cloud"
+
+
+def test_model_visibility_hides_unused_and_keeps_active():
+    from jaeger_gateway.runtime_modules.model_catalog_service import apply_model_visibility
+
+    models = [
+        {"id": "omlx:Qwen3-4B-Instruct-2507-4bit", "provider": "omlx_local", "chat_capable": True},
+        {"id": "gguf:gemma-4-E4B-it-Q4_K_M", "provider": "local_gguf", "chat_capable": True},
+        {"id": "mlx:Qwen3-TTS", "provider": "local_mlx", "chat_capable": False},
+        {"id": "kimi-k2.7-code:cloud", "provider": "ollama_cloud", "chat_capable": True},
+    ]
+    kept, hidden_count = apply_model_visibility(
+        models,
+        active="omlx:Qwen3-4B-Instruct-2507-4bit",
+        visibility={
+            "hidden_providers": ["local_gguf", "local_mlx"],
+            "hidden_models": [],
+            "allowed_models": [],
+            "hide_non_chat": True,
+        },
+    )
+    assert [m["id"] for m in kept] == ["omlx:Qwen3-4B-Instruct-2507-4bit", "kimi-k2.7-code:cloud"]
+    assert hidden_count == 2
 
 
 if __name__ == "__main__":
