@@ -1,0 +1,322 @@
+"""RoomLink runtime helpers: rolling room history, attachment text-link preservation, and tool registration."""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import os
+import re
+import time
+import urllib.parse
+import uuid
+from pathlib import Path
+from typing import Any, Mapping
+
+from .phone_api_state import PhoneBridgeState
+
+logger = logging.getLogger(__name__)
+
+_MAX_HISTORY_TURNS = 12
+_MAX_ENTRY_CHARS = 1600
+_PLAYLIST_URL_RE = re.compile(r"[?&]list=([A-Za-z0-9_-]{10,80})")
+
+_ROOMLINK_ADDENDUM = (
+    "\n\n## Group Chat, Tooling & Artifact Sharing Rules\n"
+    "- You have full local tool access in this room (`shell`, `web_fetch`, file tools, `youtube_latest_playlist_video`, "
+    "`youtube_search`). Never claim you lack tools without checking.\n"
+    "- For web app, video, or audio builds, run real end-to-end verification before claiming completion: "
+    "launch the local server, test in headless Chrome/Playwright if available, and verify recorded media with "
+    "`ffprobe`/`ffmpeg` (resolution, codec, duration, non-silent audio dB).\n"
+    "- Always share deliverables, videos, screenshots, and web links as clean clickable markdown text links "
+    "(e.g. `[Pilot.mp4](file:///abs/path/Pilot.mp4)` or `[Title](https://...)`) so Matthew can open them directly from chat.\n"
+    "- Any images or files Matthew attached in this room are preserved as clickable text links below; inspect them via tools when relevant."
+)
+
+
+def _extract_playlist_id(raw: str) -> str:
+    text = raw.strip()
+    m = _PLAYLIST_URL_RE.search(text)
+    if m:
+        return m.group(1)
+    return text
+
+
+def _save_inline_attachment(state_dir: Path, room_id: str, item: Mapping[str, Any]) -> Path | None:
+    raw_b64 = str(item.get("data") or item.get("base64") or item.get("content_base64") or "").strip()
+    data_url = str(item.get("data_url") or item.get("url") or "").strip()
+    if not raw_b64 and data_url.startswith("data:") and ";base64," in data_url:
+        raw_b64 = data_url.split(";base64,", 1)[1].strip()
+    if not raw_b64:
+        return None
+    mime = str(item.get("mime") or item.get("mime_type") or item.get("content_type") or "application/octet-stream").lower()
+    ext = {
+        "image/png": ".png",
+        "image/jpeg": ".jpg",
+        "image/jpg": ".jpg",
+        "image/webp": ".webp",
+        "image/gif": ".gif",
+        "video/mp4": ".mp4",
+        "video/webm": ".webm",
+        "audio/wav": ".wav",
+        "audio/mpeg": ".mp3",
+        "application/pdf": ".pdf",
+    }.get(mime, ".bin")
+    raw_name = str(item.get("name") or item.get("filename") or f"artifact_{uuid.uuid4().hex[:8]}{ext}")
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(raw_name).name) or f"artifact_{uuid.uuid4().hex[:8]}{ext}"
+    if "." not in safe_name:
+        safe_name += ext
+    safe_room = re.sub(r"[^A-Za-z0-9._-]+", "_", room_id or "default")
+    dest_dir = (state_dir / "roomlink-artifacts" / safe_room).resolve()
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{int(time.time())}_{safe_name}"
+    try:
+        dest.write_bytes(base64.b64decode(raw_b64, validate=False))
+        return dest
+    except (OSError, ValueError) as exc:
+        logger.warning("Failed to persist RoomLink attachment %s: %s", safe_name, exc)
+        return None
+
+
+def extract_artifact_text_links(
+    body: Mapping[str, Any],
+    *,
+    state_dir: Path,
+    room_id: str,
+) -> list[str]:
+    """Normalize any inbound images/files/attachments into clickable text links for chat & model context."""
+    items: list[Mapping[str, Any]] = []
+    dispatch = body.get("hosted_room_dispatch") if isinstance(body.get("hosted_room_dispatch"), Mapping) else {}
+    for container in (body, dispatch):
+        for key in ("attachments", "media", "images", "files"):
+            val = container.get(key)
+            if isinstance(val, list):
+                items.extend(x for x in val if isinstance(x, Mapping))
+    links: list[str] = []
+    for item in items:
+        name = str(item.get("name") or item.get("filename") or item.get("title") or item.get("kind") or "attachment").strip()
+        url = str(item.get("url") or "").strip()
+        file_path = str(item.get("path") or item.get("file_path") or item.get("local_path") or "").strip()
+        if url and url.startswith(("http://", "https://", "file://")):
+            links.append(f"[{name}]({url})")
+            continue
+        if file_path:
+            p = Path(file_path).expanduser().resolve()
+            links.append(f"[{name}](file://{urllib.parse.quote(str(p))})")
+            continue
+        saved = _save_inline_attachment(state_dir, room_id, item)
+        if saved is not None:
+            links.append(f"[{name}](file://{urllib.parse.quote(str(saved))})")
+    return links
+
+
+def record_room_turn(
+    state: PhoneBridgeState,
+    room_id: str,
+    role: str,
+    text: str,
+    *,
+    artifact_links: list[str] | None = None,
+) -> None:
+    """Append a bounded turn entry to the room's rolling transcript in PhoneBridgeState."""
+    clean = text.strip()
+    if artifact_links:
+        suffix = "\nArtifacts: " + " · ".join(artifact_links)
+        clean = (clean + suffix).strip()
+    if not clean:
+        return
+    entry = {
+        "role": role,
+        "text": clean[:_MAX_ENTRY_CHARS],
+        "at": time.time(),
+    }
+
+    def _update(sec: dict[str, Any]) -> dict[str, Any]:
+        prev = list(sec.get(room_id) or []) if isinstance(sec.get(room_id), list) else []
+        prev.append(entry)
+        return {**sec, room_id: prev[-_MAX_HISTORY_TURNS:]}
+
+    state.update_section("roomlink_history", _update)
+
+
+def build_room_prompt_with_history(
+    state: PhoneBridgeState,
+    room_id: str,
+    prompt: str,
+    *,
+    body: Mapping[str, Any],
+    artifact_links: list[str],
+) -> str:
+    """Prepend recent room transcript context and preserve inbound artifact text links."""
+    lines: list[str] = []
+    # Include any explicit history/messages array forwarded by the room host
+    raw_hist = body.get("history") or body.get("messages") or body.get("recent_messages")
+    if isinstance(raw_hist, list) and raw_hist:
+        for msg in raw_hist[-_MAX_HISTORY_TURNS:]:
+            if isinstance(msg, Mapping):
+                who = str(msg.get("member_id") or msg.get("author") or msg.get("role") or "member")
+                txt = str(msg.get("text") or msg.get("content") or "").strip()
+                if txt:
+                    lines.append(f"- {who}: {txt[:_MAX_ENTRY_CHARS]}")
+    else:
+        saved = state.get_section("roomlink_history").get(room_id)
+        if isinstance(saved, list):
+            for entry in saved[-_MAX_HISTORY_TURNS:]:
+                if isinstance(entry, Mapping):
+                    who = str(entry.get("role") or "member")
+                    txt = str(entry.get("text") or "").strip()
+                    if txt:
+                        lines.append(f"- {who}: {txt[:_MAX_ENTRY_CHARS]}")
+
+    parts: list[str] = []
+    if lines:
+        parts.append("[Recent Group Chat History]\n" + "\n".join(lines))
+    parts.append(f"[Current Turn]\n{prompt.strip()}")
+    if artifact_links:
+        parts.append("[Attached Artifacts (preserved as text links)]\n" + "\n".join(f"- {lnk}" for lnk in artifact_links))
+    return "\n\n".join(parts)
+
+
+def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
+    """Register YouTube Data API & hybrid search tools into the RoomLink AgentLoop registry."""
+    try:
+        from jaeger_tools.registry import ToolSpec
+        from jaeger_youtube.data_api import latest_playlist_video
+        from jaeger_youtube import search_videos_hybrid
+    except ImportError as exc:
+        logger.debug("Optional jaeger-youtube tools unavailable for RoomLink: %s", exc)
+        return
+
+    def _yt_latest(args: Mapping[str, Any]) -> dict[str, Any]:
+        raw = str(args.get("playlist") or args.get("playlist_id") or args.get("url") or "").strip()
+        if not raw:
+            return {"ok": False, "error": "playlist, playlist_id, or url is required."}
+        pid = _extract_playlist_id(raw)
+        try:
+            res = latest_playlist_video(state_dir, pid)
+            return {"ok": True, **res} if isinstance(res, dict) else {"ok": True, "result": res}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    def _yt_search(args: Mapping[str, Any]) -> dict[str, Any]:
+        query = str(args.get("query") or "").strip()
+        limit = max(1, min(20, int(args.get("limit") or 5)))
+        if not query:
+            return {"ok": False, "error": "query is required."}
+        try:
+            items = search_videos_hybrid(query, limit=limit, state_dir=state_dir)
+            return {"ok": True, "results": items}
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+
+    registry.register(
+        ToolSpec(
+            name="youtube_latest_playlist_video",
+            description="Find the most recently added video in a YouTube playlist by name, playlist ID, or URL using official playlist addition timestamps.",
+            schema={
+                "type": "object",
+                "properties": {
+                    "playlist": {"type": "string"},
+                    "playlist_id": {"type": "string"},
+                    "url": {"type": "string"},
+                },
+            },
+            handler=_yt_latest,
+            tier="read_only",
+            read_only=True,
+            source="jaeger-youtube",
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="youtube_search",
+            description="Search YouTube videos via hybrid YouTube Data API + yt-dlp fallback.",
+            schema={
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string"},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                },
+                "required": ["query"],
+            },
+            handler=_yt_search,
+            tier="read_only",
+            read_only=True,
+            source="jaeger-youtube",
+        )
+    )
+
+
+def run_jaeger_peer_turn(
+    prompt: str,
+    state_dir: Path | None,
+    *,
+    on_progress: Any = None,
+) -> str:
+    """Execute one Jaeger group-chat turn with full tools, YouTube/QA support, and high step budget."""
+    from jaeger_cognition.identity import IdentityStore
+    from jaeger_loop import AgentLoop
+    from jaeger_memory import SqliteStateMemory
+    from jaeger_models import build_default_model
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+    from .link_context import enrich_prompt_with_links
+
+    sdir = state_dir or (Path.home() / ".jaeger")
+    sys_prompt = IdentityStore(sdir).compile_system_prompt() + _ROOMLINK_ADDENDUM
+    model_id = "codex:gpt-6-sol"
+    routing_path = sdir / "routing.json"
+    if routing_path.is_file():
+        try:
+            raw = json.loads(routing_path.read_text(encoding="utf-8"))
+            if isinstance(raw, Mapping) and str(raw.get("primary") or "").strip():
+                model_id = str(raw["primary"]).strip()
+        except (OSError, ValueError):
+            logger.debug("Could not read routing.json for RoomLink turn", exc_info=True)
+    enriched_prompt = enrich_prompt_with_links(prompt)
+    mdl = build_default_model(model=model_id)
+    ws_env = os.environ.get("JAEGER_WORKSPACE") or str(Path.home() / "Jaeger Workspace")
+    workspace = Path(ws_env).expanduser().resolve()
+    if not workspace.is_dir():
+        workspace = sdir.resolve()
+    if callable(on_progress):
+        on_progress()
+    try:
+        mem = SqliteStateMemory(sdir)
+        registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
+        register_builtin_tools(
+            registry,
+            workspace=workspace,
+            memory=mem,
+            allow_network=True,
+        )
+        register_roomlink_extra_tools(registry, state_dir=sdir)
+        loop = AgentLoop(
+            model=mdl,
+            tools=registry,
+            memory=mem,
+            system_prompt=sys_prompt,
+            workspace=workspace,
+            verify_after_edit=False,
+        )
+        outcome = loop.run_turn(enriched_prompt, max_steps=16, max_tool_calls=32)
+        if callable(on_progress):
+            on_progress()
+        content = str(outcome.get("content") or "").strip()
+        if content:
+            return content
+    except Exception:
+        logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
+    res = mdl.complete([
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": enriched_prompt},
+    ])
+    return str(res.get("content") or "").strip()
+
+
+__all__ = [
+    "build_room_prompt_with_history",
+    "extract_artifact_text_links",
+    "record_room_turn",
+    "register_roomlink_extra_tools",
+    "run_jaeger_peer_turn",
+]

@@ -17,6 +17,12 @@ from typing import Any, Awaitable, Callable, Mapping
 from aiohttp import web
 
 from .phone_api_state import PhoneBridgeState
+from .phone_roomlink_runtime import (
+    build_room_prompt_with_history,
+    extract_artifact_text_links,
+    record_room_turn,
+    run_jaeger_peer_turn,
+)
 from .phone_ws_rpc_groups_relay import (
     build_room_link_catalog,
     mint_room_invite_grant,
@@ -40,62 +46,8 @@ def _err(status: int, code: str, message: str) -> web.Response:
 
 
 def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
-    """Execute one bounded Jaeger group-chat turn with real AgentLoop tools and Jaeger identity."""
-    import os
-    from jaeger_cognition.identity import IdentityStore
-    from jaeger_loop import AgentLoop
-    from jaeger_memory import SqliteStateMemory
-    from jaeger_models import build_default_model
-    from jaeger_tools import ToolRegistry, register_builtin_tools
-    from .link_context import enrich_prompt_with_links
-
-    sdir = state_dir or (Path.home() / ".jaeger")
-    sys_prompt = IdentityStore(sdir).compile_system_prompt()
-    model_id = "codex:gpt-6-sol"
-    routing_path = sdir / "routing.json"
-    if routing_path.is_file():
-        try:
-            import json
-
-            raw = json.loads(routing_path.read_text(encoding="utf-8"))
-            if isinstance(raw, Mapping) and str(raw.get("primary") or "").strip():
-                model_id = str(raw["primary"]).strip()
-        except (OSError, ValueError):
-            logger.debug("Could not read routing.json for RoomLink turn", exc_info=True)
-    enriched_prompt = enrich_prompt_with_links(prompt)
-    mdl = build_default_model(model=model_id)
-    ws_env = os.environ.get("JAEGER_WORKSPACE") or str(Path.home() / "Jaeger Workspace")
-    workspace = Path(ws_env).expanduser().resolve()
-    if not workspace.is_dir():
-        workspace = sdir.resolve()
-    try:
-        mem = SqliteStateMemory(sdir)
-        registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
-        register_builtin_tools(
-            registry,
-            workspace=workspace,
-            memory=mem,
-            allow_network=True,
-        )
-        loop = AgentLoop(
-            model=mdl,
-            tools=registry,
-            memory=mem,
-            system_prompt=sys_prompt,
-            workspace=workspace,
-            verify_after_edit=False,
-        )
-        outcome = loop.run_turn(enriched_prompt, max_steps=6, max_tool_calls=12)
-        content = str(outcome.get("content") or "").strip()
-        if content:
-            return content
-    except Exception:
-        logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
-    res = mdl.complete([
-        {"role": "system", "content": sys_prompt},
-        {"role": "user", "content": enriched_prompt},
-    ])
-    return str(res.get("content") or "").strip()
+    """Backward-compatible wrapper around `run_jaeger_peer_turn`."""
+    return run_jaeger_peer_turn(prompt, state_dir)
 
 
 def register_phone_roomlink_routes(
@@ -222,8 +174,22 @@ def register_phone_roomlink_routes(
         body = await _json_body(req)
         prompt = str(body.get("input") or "").strip()
         dispatch = body.get("hosted_room_dispatch") if isinstance(body.get("hosted_room_dispatch"), Mapping) else {}
+        room_id = str(claims.get("room_id") or dispatch.get("room_id") or "default")
+        sdir = state.state_dir or (Path.home() / ".jaeger")
+        artifact_links = await asyncio.to_thread(extract_artifact_text_links, body, state_dir=sdir, room_id=room_id)
+        if not prompt and artifact_links:
+            prompt = "Shared artifact(s): " + " · ".join(artifact_links)
         if not prompt:
             return _err(400, "invalid_room_dispatch", "input prompt is required")
+        full_prompt = await asyncio.to_thread(
+            build_room_prompt_with_history,
+            state,
+            room_id,
+            prompt,
+            body=body,
+            artifact_links=artifact_links,
+        )
+        await asyncio.to_thread(record_room_turn, state, room_id, "room", prompt, artifact_links=artifact_links)
         exec_gen = int(dispatch.get("execution_generation") or 1)
         idem = (req.headers.get("Idempotency-Key") or "").strip() or f"room:{dispatch.get('task_id') or uuid.uuid4().hex[:8]}:{exec_gen}"
         with runs_lock:
@@ -242,14 +208,28 @@ def register_phone_roomlink_routes(
                 "execution_generation": exec_gen,
                 "progress_at": time.time(),
                 "pending_controls": [],
-                "room_id": claims.get("room_id"),
+                "room_id": room_id,
+                "artifact_links": artifact_links,
             }
             runs[rid] = rec
             idem_to_run[idem] = rid
 
+        async def _heartbeat(run_id: str) -> None:
+            while True:
+                await asyncio.sleep(5.0)
+                with runs_lock:
+                    cur = runs.get(run_id)
+                    if cur is None or cur["status"] != "running":
+                        return
+                    cur["progress_at"] = time.time()
+
         async def _execute() -> None:
+            hb = asyncio.create_task(_heartbeat(rid))
             try:
-                reply = await asyncio.to_thread(runner_fn, prompt)
+                reply = await asyncio.to_thread(runner_fn, full_prompt)
+                if artifact_links and not any(lnk in reply for lnk in artifact_links):
+                    reply = reply + "\n\n_Referenced artifacts:_ " + " · ".join(artifact_links)
+                await asyncio.to_thread(record_room_turn, state, room_id, "jaeger", reply)
                 with runs_lock:
                     if runs[rid]["status"] == "running":
                         runs[rid].update(status="completed", output=reply, progress_at=time.time())
@@ -261,6 +241,7 @@ def register_phone_roomlink_routes(
                 with runs_lock:
                     runs[rid].update(status="failed", error=str(exc), progress_at=time.time())
             finally:
+                hb.cancel()
                 active_tasks.pop(rid, None)
 
         active_tasks[rid] = asyncio.create_task(_execute())
