@@ -552,6 +552,10 @@ class CliSubscriptionModel:
                     _emit_delta("thinking", txt)
                 return False, ""
             if etype == "assistant":
+                # Grok `stream-json --include-partial-messages` emits incremental chunks with
+                # `timestamp_ms` and then one final summary `assistant` event without `timestamp_ms`.
+                if chunks and "timestamp_ms" not in ev:
+                    return False, ""
                 msg = ev.get("message")
                 parts = msg.get("content") if isinstance(msg, Mapping) else None
                 emitted = False

@@ -51,9 +51,11 @@ def test_parse_agy_stream_line_handles_deltas_and_result() -> None:
 
 def test_grok_stream_json_emits_thinking_and_text_deltas_incrementally() -> None:
     lines = [
-        json.dumps({"type": "thinking", "subtype": "delta", "text": "Planning..."}),
-        json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "1, "}]}}),
-        json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "2, 3"}]}}),
+        json.dumps({"type": "thinking", "subtype": "delta", "text": "Planning...", "timestamp_ms": 1}),
+        json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "1, "}]}, "timestamp_ms": 2}),
+        json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "2, 3"}]}, "timestamp_ms": 3}),
+        # Final summary assistant event without timestamp_ms must not duplicate streamed text.
+        json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "1, 2, 3"}]}}),
         json.dumps({"type": "result", "result": "1, 2, 3", "usage": {"input_tokens": 100, "output_tokens": 9}}),
     ]
     proc = _StreamingFakeProc(lines)

@@ -49,13 +49,14 @@ def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
 
     if is_full_access:
         delegation_note = (
-            "Execute bounded owner requests directly, or delegate long/background work to your specialist roster "
-            "and deliver crisp verified summaries. Use `propose_work_plan` only when asked for a saved multi-day plan "
-            "or proposing unrequested background work. "
+            "Direct execution by default: read files, edit code, run commands, and verify results directly in the current turn "
+            "unless the owner explicitly asks to delegate to a subagent or Kanban worker. "
+            "Use `propose_work_plan` only when asked for a saved multi-day plan or proposing unrequested background work. "
         )
     else:
         delegation_note = (
-            "Execute bounded requests directly. For substantial new multi-step background projects, use `propose_work_plan` "
+            "Direct execution by default: read files, edit code, run commands, and verify results directly for owner requests. "
+            "Only delegate or call `propose_work_plan` when explicitly requested for substantial multi-step background work "
             "(kind=requested for explicit work, kind=inferred for grounded suggestions). "
         )
 

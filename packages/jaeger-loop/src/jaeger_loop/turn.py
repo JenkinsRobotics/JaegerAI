@@ -549,22 +549,18 @@ def execute_turn(
                 loop, tool_calls, tool_call_limit - tool_calls_made, mutation_limit,
             )
 
-            assistant_msg: dict[str, Any] = {"role": "assistant", "content": content}
-            if tool_calls:
-                assistant_msg["tool_calls"] = tool_calls
+            assistant_msg: dict[str, Any] = {"role": "assistant", "content": content, **({"tool_calls": tool_calls} if tool_calls else {})}
             ctx.messages.append(assistant_msg)
-
             if not tool_calls:
+                if cancel_scope is not None and cancel_scope.is_cancelled:
+                    return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": content or "Cancelled.", "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
                 if not content.strip():
                     ctx.messages.pop()
                     content = state.recover_empty(prompt)
                     ctx.messages.append({"role": "assistant", "content": content})
                     return state.finish(content, step, checkpoint=True)
                 if step < total_steps:
-                    nudge = convergence.maybe_finish_nudge(
-                        workspace=loop._workspace, has_edit_tool=has_edit_tool, has_verify_tool=has_verify_tool,
-                        verify_edits=loop._verify_after_edit,
-                    )
+                    nudge = convergence.maybe_finish_nudge(workspace=loop._workspace, has_edit_tool=has_edit_tool, has_verify_tool=has_verify_tool, verify_edits=loop._verify_after_edit)
                     if nudge:
                         ctx.messages.append({"role": "user", "content": nudge})
                         loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
