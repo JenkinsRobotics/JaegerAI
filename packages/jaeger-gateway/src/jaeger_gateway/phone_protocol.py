@@ -64,10 +64,46 @@ class PhoneSubscriptions(SocketSubscriptions):
         await super().send(frame)
 
 
+PUBLIC_WIRE_KEYS = (
+    "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name", "effect_disposition",
+    "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content", "reasoning_details",
+    "codex_reasoning_items", "codex_message_items", "platform_message_id", "observed", "active", "compacted",
+    "api_content", "display_kind", "display_metadata", "message_uid", "absorbed_message_uids", "tool_call_uids",
+    "tool_call_uid",
+)
+# Present on the wire as null; never copy model sidecars or hidden reasoning.
+_PRIVATE_NULL = frozenset({
+    "api_content", "reasoning", "reasoning_content", "reasoning_details",
+    "codex_reasoning_items", "codex_message_items",
+})
+
+
 def transcript(messages):
-    return [dict(id=row["id"], row_id=row["id"], role=row["role"], content=row["content"],
-                 text=row["content"], timestamp=row["created_at"], created_at=row["created_at"])
-            for row in messages]
+    """Public Hermes history row: every wire key present; sidecars stay null."""
+    rows = []
+    for row in messages:
+        content = row.get("content") or ""
+        ts = row.get("created_at") if row.get("created_at") is not None else row.get("timestamp")
+        wire = {key: None for key in PUBLIC_WIRE_KEYS}
+        wire.update(
+            id=row.get("id"),
+            row_id=row.get("id"),
+            session_id=row.get("session_id"),
+            role=row.get("role"),
+            content=content,
+            text=content,
+            timestamp=ts,
+            created_at=ts,
+            observed=int(row["observed"]) if "observed" in row else 0,
+            active=int(row["active"]) if "active" in row else 1,
+            compacted=int(row["compacted"]) if "compacted" in row else 0,
+            display_kind=row.get("display_kind"),
+        )
+        # Keep arbitrary display metadata private until a public schema is defined.
+        for key in _PRIVATE_NULL:
+            wire[key] = None
+        rows.append(wire)
+    return rows
 
 
 def phone_params(method, params, *, device_id=""):
