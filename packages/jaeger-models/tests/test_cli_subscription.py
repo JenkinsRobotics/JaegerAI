@@ -195,6 +195,23 @@ def test_parse_agy_models_usage_and_json_output() -> None:
     assert usage["gemini"]["resets_at"].startswith("2026-12-23T09:05:00")
     assert usage["claude"]["remaining_percent"] == 100.0
 
+    # Non-TTY machine-readable TSV + ISO-8601 UTC output emitted when piped.
+    tsv_models = "gemini-4-neon-high\tGemini Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
+    assert parse_agy_models_output(tsv_models) == [
+        ("gemini-4-neon-high", "Gemini Neon (High)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+    ]
+    tsv_usage = (
+        "Gemini Models\tWeekly Limit Remaining\t47%\t2026-12-23T17:05:30Z\n"
+        "Gemini Models\tFive Hour Limit Remaining\t78%\t2026-12-22T08:17:13Z\n"
+        "Claude and GPT models\tWeekly Limit Remaining\t100%\t\n"
+        "Claude and GPT models\tFive Hour Limit Remaining\t100%\t\n"
+    )
+    usage2 = parse_agy_usage_output(tsv_usage)
+    assert usage2["gemini"]["remaining_percent"] == 47.0
+    assert usage2["gemini"]["resets_at"] == "2026-12-23T17:05:30+00:00"
+    assert usage2["claude"]["remaining_percent"] == 100.0
+
     resp, tokens = parse_agy_json_output(
         json.dumps({
             "status": "SUCCESS",

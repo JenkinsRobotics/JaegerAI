@@ -39,9 +39,9 @@ AGY_PREFIXES: tuple[str, ...] = ("agy:", "agy-gemini:", "agy-claude:")
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _SPINNER_PREFIX_RE = re.compile(r"^[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]\s*Fetching[^\n.]*\.{3}\s*")
-_MODEL_LINE_RE = re.compile(r"^([a-z0-9][a-z0-9._-]{2,62})\s{2,}(.+?)\s*$")
+_MODEL_LINE_RE = re.compile(r"^([a-z0-9][a-z0-9._-]{2,62})(?:\t+|\s{2,})(.+?)\s*$")
 _USAGE_LINE_RE = re.compile(
-    r"^(?P<pool>.+?)\s{2,}(?P<window>(?:Weekly|Five Hour) Limit Remaining)\s+(?P<pct>\d{1,3})%(?:\s+(?P<reset>.+?))?\s*$"
+    r"^(?P<pool>.+?)(?:\t+|\s{2,})(?P<window>(?:Weekly|Five Hour) Limit Remaining)(?:\t+|\s+)(?P<pct>\d{1,3})%(?:(?:\t+|\s+)(?P<reset>.+?))?\s*$"
 )
 
 # Common North American & UTC abbreviations emitted by `agy usage`.
@@ -90,6 +90,16 @@ def _parse_reset_timestamp(raw: str) -> tuple[str, float | None]:
     text = (raw or "").strip()
     if not text:
         return "", None
+    # Non-TTY `agy usage` emits native ISO-8601 timestamps like `2026-12-23T17:05:30Z`.
+    if "T" in text:
+        try:
+            iso_candidate = text[:-1] + "+00:00" if text.endswith("Z") else text
+            dt = datetime.fromisoformat(iso_candidate)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.isoformat(), dt.timestamp()
+        except ValueError:
+            logger.debug("Could not parse ISO Antigravity reset time %r", text, exc_info=True)
     parts = text.split()
     tz_info: Any = timezone.utc
     dt_str = text
