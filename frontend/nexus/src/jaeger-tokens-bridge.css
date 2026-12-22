@@ -1,0 +1,123 @@
+/* Canonical Jaeger design tokens (`packages/jaeger-design-tokens/dist/jaeger-tokens.css`)
+   bridged cleanly onto existing `--aether-*` variables used across Nexus components.
+   Replaces legacy `aether-tokens.css` and `layout/hermes-skin.css` (zero Hermes fonts/purple skin). */
+@import "../../../packages/jaeger-design-tokens/dist/jaeger-tokens.css";
+
+:root,
+:root[data-theme="dark"],
+:root[data-theme="light"] {
+  --aether-color-bg-app: var(--jg-surface-canvas);
+  --aether-color-bg-shell: var(--jg-surface-subtle);
+  --aether-color-bg-bar: var(--jg-surface-elevated);
+  --aether-color-bg-panel: var(--jg-surface-elevated);
+  --aether-color-bg-rail: var(--jg-surface-subtle);
+  --aether-color-bg-inset: var(--jg-surface-sunken);
+  --aether-color-bg-control: var(--jg-surface-subtle);
+  --aether-color-bg-control-hover: var(--jg-surface-overlay);
+  --aether-color-bg-hover: var(--jg-surface-subtle);
+  --aether-color-bg-row-hover: var(--jg-surface-subtle);
+  --aether-color-bg-selected: var(--jg-accent);
+  --aether-color-text-on-selected: var(--jg-text-on-accent);
+  --aether-color-bg-segment-selected: var(--jg-accent);
+  --aether-color-text-segment-selected: var(--jg-text-on-accent);
+
+  --aether-color-border: var(--jg-border-default);
+  --aether-color-border-subtle: var(--jg-border-subtle);
+  --aether-color-border-control: var(--jg-border-default);
+  --aether-color-border-control-hover: var(--jg-border-strong);
+  --aether-color-border-focus: var(--jg-border-focus);
+
+  --aether-color-text: var(--jg-text-primary);
+  --aether-color-text-soft: var(--jg-text-secondary);
+  --aether-color-text-dim: var(--jg-text-muted);
+  --aether-color-text-faint: var(--jg-text-muted);
+
+  --aether-color-accent: var(--jg-accent);
+  --aether-color-accent-strong: var(--jg-accent-hover);
+  --aether-color-accent-icon: var(--jg-accent-text);
+  --aether-color-selection-edge: var(--jg-accent-text);
+  --aether-color-ok: var(--jg-success-fill);
+  --aether-color-warn: var(--jg-warning-fill);
+  --aether-color-error: var(--jg-danger-fill);
+  --aether-color-part: #36d6c3;
+  --aether-color-joint: #8b87ff;
+  --aether-color-hardware: #ff8a3d;
+  --aether-color-shadow: rgba(0, 0, 0, 0.35);
+  --aether-color-scrim: rgba(0, 0, 0, 0.56);
+  --aether-focus-halo: none;
+
+  --aether-viewport-bg-top: var(--jg-surface-elevated);
+  --aether-viewport-bg-bottom: var(--jg-surface-sunken);
+  --aether-viewport-grid: rgba(128, 128, 128, 0.08);
+  --aether-viewport-grid-axis: rgba(128, 128, 128, 0.16);
+  --aether-viewport-selection: var(--jg-accent-text);
+  --aether-viewport-hover: var(--jg-accent-text);
+  --aether-viewport-part: #474e59;
+  --aether-viewport-part-shade: #262b32;
+  --aether-viewport-part-edge: rgba(255, 255, 255, 0.16);
+  --aether-viewport-cavity: var(--jg-surface-sunken);
+  --aether-viewport-sketch: var(--jg-accent);
+  --aether-viewport-sketch-constrained: var(--jg-text-primary);
+  --aether-viewport-construction: var(--jg-warning-fill);
+
+  --aether-radius-control: var(--jg-radius-sm);
+  --aether-radius-button: var(--jg-radius-sm);
+  --aether-radius-field: var(--jg-radius-sm);
+  --aether-radius-row: var(--jg-radius-sm);
+  --aether-radius-panel: var(--jg-radius-md);
+  --aether-radius-pill: var(--jg-radius-pill);
+
+  --aether-space-1: var(--jg-space-1);
+  --aether-space-2: var(--jg-space-2);
+  --aether-space-3: var(--jg-space-3);
+  --aether-space-4: var(--jg-space-4);
+  --aether-space-5: var(--jg-space-5);
+
+  --aether-size-topbar: var(--jg-layout-header-height);
+  --aether-size-ribbon: 72px;
+  --aether-size-statusbar: 27px;
+  --aether-size-rail: var(--jg-layout-rail-width);
+  --aether-size-sidebar: 250px;
+  --aether-size-row: 36px;
+  --aether-size-icon-slot: 36px;
+  --aether-size-grid: 4px;
+  --aether-size-control: var(--jg-pointer-target-min);
+  --aether-control-padding-x: 11px;
+  --aether-control-padding-y: 8px;
+  --aether-control-border-width: 1px;
+  --aether-selection-cell-inset: 0px;
+  --aether-selection-cell-gap: 0px;
+  --aether-selection-cell-radius: 0px;
+
+  --aether-font-family: var(--jg-font-sans);
+  --aether-font-mono: var(--jg-font-mono);
+  --aether-font-size-body: var(--jg-font-size-body-app);
+  --aether-font-size-label: var(--jg-font-size-caption);
+  --aether-font-size-caption: var(--jg-font-size-caption);
+  --aether-font-size-micro: 10px;
+  --aether-font-weight-strong: var(--jg-font-weight-strong);
+  --aether-font-letter-caps: 0.08em;
+}
+
+.nx-app {
+  font-family: var(--jg-font-sans);
+  font-size: var(--jg-font-size-body-web);
+  color: var(--jg-text-primary);
+  background: var(--jg-surface-canvas);
+}
+
+.nx-app .nx-main,
+.nx-app .nx-workspace {
+  background: var(--jg-surface-canvas);
+}
+
+.nx-app .nx-sidebar {
+  background: var(--jg-surface-subtle);
+  color: var(--jg-text-primary);
+}
+
+.nx-app .nx-caption,
+.nx-app .nx-chip,
+.nx-chip {
+  font-family: var(--jg-font-mono);
+}

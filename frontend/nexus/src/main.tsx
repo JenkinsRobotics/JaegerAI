@@ -21,10 +21,9 @@ import { emptyLayout, loadLayout, removePane, saveLayout, type Layout } from './
 // `#pill` is Quick Ask.
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import './aether-tokens.css';
+import './jaeger-tokens-bridge.css';
 import './app.css';
 import './layout/hermes-layout.css';
-import './layout/hermes-skin.css';
 import './layout/round1.css';
 import './layout/round2.css';
 import { health, hear, interrupt, listen, loadConfig, loadOlderHistory, newTopic, pending, say, sayWithImages, speakAloud, wear, type CameraStateEvent, type Config, type Health, type VisionObservation } from './agent.ts';
@@ -460,6 +459,7 @@ function applyAppearance() {
   const mode = get('mode') || 'System';
   const isLight = mode === 'Light' || (mode === 'System' && matchMedia('(prefers-color-scheme: light)').matches);
   root.dataset.light = String(isLight);
+  root.dataset.theme = isLight ? 'light' : 'dark';
   const accents: Record<string,string> = {White: '#dedee4', Blue: '#3589ff', Green: '#25855e'};
   root.style.setProperty('--aether-color-accent', accents[get('accent')] || '');
   const hexLum = (h: string) => {
