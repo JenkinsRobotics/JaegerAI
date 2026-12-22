@@ -32,15 +32,24 @@ sys.path.insert(0, str(ROOT))
 from jaeger_ai.webui import webui_cache
 
 NEXUS = ROOT / "frontend" / "nexus"
+DESIGN_TOKENS = ROOT / "packages" / "jaeger-design-tokens"
 IGNORED = ("node_modules", "dist", ".git", "coverage", "test-results", "playwright-report")
 
 
 def stage_source(stage: Path) -> Path:
     if not (NEXUS / "package-lock.json").is_file():
         raise ValueError(f"Missing Nexus lockfile: {NEXUS / 'package-lock.json'}")
-    source = stage / "source"
+    source = stage / "frontend" / "nexus"
     shutil.copytree(NEXUS, source, symlinks=True, ignore=shutil.ignore_patterns(*IGNORED))
-    links = [path for path in source.rglob("*") if path.is_symlink()]
+    if DESIGN_TOKENS.is_dir():
+        tokens_dst = stage / "packages" / "jaeger-design-tokens"
+        shutil.copytree(
+            DESIGN_TOKENS,
+            tokens_dst,
+            symlinks=True,
+            ignore=shutil.ignore_patterns("node_modules", ".git"),
+        )
+    links = [path for path in stage.rglob("*") if path.is_symlink()]
     if links:
         raise ValueError(f"Symlinks must not reach the WebUI build: {links[0]}")
     return source
