@@ -52,7 +52,7 @@ async def _run_isolated_e2e(results: list[dict[str, Any]]) -> None:
     from jaeger_gateway.tool_workspace import ToolWorkspace
     from jaeger_tools import PtySessionManager
 
-    with tempfile.TemporaryDirectory(prefix="jaeger_e2e_") as td:
+    with tempfile.TemporaryDirectory(prefix="jaeger_e2e_", ignore_cleanup_errors=True) as td:
         tmp = Path(td)
         ws_dir = tmp / "workspace"
         ws_dir.mkdir()
@@ -183,19 +183,21 @@ def _run_live_checks(results: list[dict[str, Any]]) -> None:
     # Check live Hermes + Jaeger room peer route & distinct member profiles
     hermes_py = Path("/Applications/Hermes Agent.app/Contents/Resources/agent-payload/venv/bin/python")
     if hermes_py.is_file():
-        probe_code = (
-            "import json, sys; from pathlib import Path; "
-            "sys.path.insert(0, '/Applications/Hermes Agent.app/Contents/Resources/agent-payload/hermes-agent'); "
-            "from hermes_cli.gateway_runtime import discover_gateway_endpoint; "
-            "from tui_gateway.owner_forward import forward_rpc; "
-            "home = Path.home()/'.hermes'; disc = discover_gateway_endpoint(home, timeout=5); "
-            "rooms = forward_rpc(home, disc.endpoint, 'groups.list', {}).get('rooms', []); "
-            "out = []; "
-            "for r in rooms: "
-            "  st = forward_rpc(home, disc.endpoint, 'groups.state', {'room_id': r['room_id']}); "
-            "  out.append({'name': r['name'], 'profiles': [m.get('profile') for m in st['room'].get('members', [])], 'routes': (st.get('driver_status') or {}).get('peer_routes', [])}); "
-            "print(json.dumps(out))"
-        )
+        probe_code = "\n".join([
+            "import json, sys",
+            "from pathlib import Path",
+            "sys.path.insert(0, '/Applications/Hermes Agent.app/Contents/Resources/agent-payload/hermes-agent')",
+            "from hermes_cli.gateway_runtime import discover_gateway_endpoint",
+            "from tui_gateway.owner_forward import forward_rpc",
+            "home = Path.home() / '.hermes'",
+            "disc = discover_gateway_endpoint(home, timeout=5)",
+            "rooms = forward_rpc(home, disc.endpoint, 'groups.list', {}).get('rooms', [])",
+            "out = []",
+            "for r in rooms:",
+            "    st = forward_rpc(home, disc.endpoint, 'groups.state', {'room_id': r['room_id']})",
+            "    out.append({'name': r['name'], 'profiles': [m.get('profile') for m in st['room'].get('members', [])], 'routes': (st.get('driver_status') or {}).get('peer_routes', [])})",
+            "print(json.dumps(out))",
+        ])
         proc = subprocess.run([str(hermes_py), "-B", "-c", probe_code], capture_output=True, text=True, timeout=15, check=False)
         if proc.returncode == 0 and proc.stdout.strip():
             rooms = json.loads(proc.stdout.strip())

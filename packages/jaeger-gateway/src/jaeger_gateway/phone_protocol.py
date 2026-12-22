@@ -266,7 +266,7 @@ def phone_params(method, params, *, device_id=""):
     """Translate only chat parameters. A declared client or project never changes authorization."""
     if not isinstance(params, dict):
         raise ContractValidationError(-32602, "Expected a parameter object.")
-    if params.get("profile") not in (None, "", "default"):
+    if params.get("profile") not in (None, "", "default", "jaeger") and not method.startswith("groups."):
         raise ContractValidationError(4004, "Unknown phone profile.")
     if method == "session.create":
         if any(params.get(k) for k in ("cwd_explicit", "messages", "parent_session_id", "hidden", "room_plumbing")):

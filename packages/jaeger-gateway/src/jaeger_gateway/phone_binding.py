@@ -32,6 +32,8 @@ def prepare(directory, caller, method, params, device_id, default="default"):
             directory.require_session(caller, gs, profile)
         clean.pop("profile", None)
         return profile, clean
+    if method.startswith("groups."):
+        return default, phone_params(method, params, device_id=device_id)
     if (not supplied) and default == "default" and sid:
         row = directory.store.get_session(sid)
         if row is None:
