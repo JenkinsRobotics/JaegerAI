@@ -6,13 +6,13 @@
 .nx-app .nx-sections { gap: 4px; }
 .nx-app .nx-section + .nx-section { padding-top: 8px; border-top: 0; }
 .nx-app .nx-caption { display: none; }
-.nx-app .nx-row { height: 36px; min-height: 36px; font-size: 14px; border-radius: 8px; padding: 0 10px; color: rgba(242, 242, 242, 0.78); }
+.nx-app .nx-row { height: 36px; min-height: 36px; font-size: 14px; border-radius: 8px; padding: 0 10px; color: var(--jg-text-secondary); }
 .nx-app .nx-row .nx-icon { width: 16px; height: 16px; opacity: 0.9; }
-.nx-app .nx-row[aria-current="page"], .nx-app .nx-row[aria-current="page"]:hover { background: rgba(242, 242, 242, 0.1) !important; color: rgba(242, 242, 242, 0.92) !important; }
-.nx-app .nx-row:hover:not(:disabled):not([aria-current="page"]) { background: rgba(242, 242, 242, 0.05); }
+.nx-app .nx-row[aria-current="page"], .nx-app .nx-row[aria-current="page"]:hover { background: var(--jg-surface-overlay) !important; color: var(--jg-text-primary) !important; }
+.nx-app .nx-row:hover:not(:disabled):not([aria-current="page"]) { background: var(--jg-surface-elevated); }
 .nx-app .nx-brand { font-size: 16px; }
 .nx-app .nx-settings { margin-top: auto; border-bottom: 0; padding-bottom: 4px; }
-.nx-app .nx-profile { border-top: 1px solid rgba(242, 242, 242, 0.08); padding-top: 10px; }
+.nx-app .nx-profile { border-top: 1px solid var(--jg-border-subtle); padding-top: 10px; }
 
 /* Top bar of the conversation: only the right-hand panel control remains on the chat screen. */
 .nx-workspace .workspace-topbar { min-height: 44px; padding: 4px 10px; justify-content: flex-end; border-bottom: 1px solid rgba(242, 242, 242, 0.06); }
