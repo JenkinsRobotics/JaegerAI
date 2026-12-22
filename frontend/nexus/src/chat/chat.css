@@ -651,7 +651,8 @@
   top: calc(100% + 6px);
   right: 0;
   z-index: 30;
-  width: 264px;
+  width: 340px;
+  max-width: calc(100vw - 24px);
   padding: 12px;
   border-radius: var(--nx-chat-radius-lg);
   background: var(--nx-chat-panel);
@@ -661,6 +662,55 @@
   flex-direction: column;
   gap: 8px;
 }
+.nx-chat-ctx-sources {
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0;
+  border-top: 1px solid var(--nx-chat-border);
+  border-bottom: 1px solid var(--nx-chat-border);
+}
+.nx-chat-ctx-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--nx-chat-radius);
+  font-size: 11px;
+}
+.nx-chat-ctx-row:hover { background: var(--nx-chat-hover); }
+.nx-chat-ctx-row[data-disabled] { opacity: 0.55; }
+.nx-chat-ctx-row-info { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1; }
+.nx-chat-ctx-kind {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--nx-chat-inset);
+  color: var(--nx-chat-soft);
+  flex-shrink: 0;
+}
+.nx-chat-ctx-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--nx-chat-text); }
+.nx-chat-ctx-tok { font-family: var(--nx-chat-mono); color: var(--nx-chat-dim); flex-shrink: 0; }
+.nx-chat-ctx-row-ctrl { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.nx-chat-ctx-toggle,
+.nx-chat-ctx-rm {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--nx-chat-border);
+  background: var(--nx-chat-control);
+  color: var(--nx-chat-soft);
+  font-size: 10px;
+  font-weight: 600;
+}
+.nx-chat-ctx-toggle[aria-checked="true"] {
+  border-color: var(--nx-chat-ok);
+  color: var(--nx-chat-text);
+}
+.nx-chat-ctx-toggle:disabled { opacity: 0.5; cursor: default; }
 .nx-chat-ctx-head { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
 .nx-chat-ctx-meter { height: 6px; border-radius: 999px; background: var(--nx-chat-inset); overflow: hidden; }
 .nx-chat-ctx-meter-fill { height: 100%; border-radius: 999px; background: var(--nx-chat-ok); }

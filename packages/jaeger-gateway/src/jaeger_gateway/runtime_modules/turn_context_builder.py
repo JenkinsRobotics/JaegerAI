@@ -125,7 +125,14 @@ def volatile_turn_tail(
     tz_name = now_local.tzname() or "local"
     live_clock = now_local.strftime(f"%A, %B %d, %Y · %I:%M %p {tz_name}").replace(" 0", " ")
     parts = [f"\nCurrent local date/time: {live_clock} (ISO: {now_local.isoformat(timespec='minutes')})."]
-    lessons = learned_lessons_block(rt, prompt) if share_owner_context and recall_lessons else ""
+    from ..routes_session_context import session_disabled_context_ids
+
+    disabled_ctx = session_disabled_context_ids(getattr(rt, "state_dir", None), session_id)
+    lessons = (
+        learned_lessons_block(rt, prompt)
+        if share_owner_context and recall_lessons and "memory:recall" not in disabled_ctx
+        else ""
+    )
     if lessons:
         parts.append(lessons)
     hint = rt.nudges.consume_hint(session_id)

@@ -67,6 +67,29 @@ export type SessionCompressResult = {
   error?: string;
 };
 
+export type SessionContextItem = {
+  id: string;
+  kind: 'system' | 'rule' | 'skill' | 'memory' | 'file' | string;
+  label: string;
+  path?: string;
+  estTokens: number;
+  enabled: boolean;
+  removable: boolean;
+};
+
+export type SessionContextSnapshot = {
+  ok: boolean;
+  sessionId: string;
+  items: SessionContextItem[];
+  disabledIds: string[];
+  attachedFiles: string[];
+  historyMessages: number;
+  historyEstTokens: number;
+  totalEstTokens: number;
+  activeCount: number;
+  totalCount: number;
+};
+
 export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
 export type ModelInfo = {
   providerLabel?:string;
@@ -468,6 +491,10 @@ export interface Gateway {
   rewindSession?(sessionId: string, opts?: { checkpointId?: string; messageId?: number }): Promise<SessionRewindResult>;
   /** P2-1 run on-demand context compaction for a session (POST /v1/sessions/{id}/compress). */
   compressSession?(sessionId: string): Promise<SessionCompressResult>;
+  /** Pillar 4: inspect every rule, skill, memory block, and attached file injected into a session. */
+  getSessionContext?(sessionId: string): Promise<SessionContextSnapshot>;
+  /** Pillar 4: toggle or update per-session disabled context IDs and attached files. */
+  updateSessionContext?(sessionId: string, patch: { disabledIds?: string[]; attachedFiles?: string[] }): Promise<SessionContextSnapshot>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;

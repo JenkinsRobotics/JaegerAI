@@ -28,6 +28,7 @@ from .routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
 from .routes_hermes_mobile import register_hermes_mobile_routes
 from .routes_hermes_parity import register_hermes_parity_routes
 from .routes_intelligence import register_intelligence_routes
+from .routes_session_context import register_session_context_routes
 from .routes_perception_controls import register_perception_control_routes
 from .routes_paperclip_adapters import register_paperclip_adapter_routes
 from .routes_canonical_ws import register_canonical_ws_routes
@@ -614,6 +615,13 @@ def create_gateway_app(
         access=getattr(navigation_runtime, "plan_access", None),
         xai_access=getattr(navigation_runtime, "xai_access", None),
         routing_updater=routing_updater,
+    )
+    register_session_context_routes(
+        app,
+        state_dir=_parity_state_dir,
+        workspace=getattr(navigation_runtime, "workspace", None),
+        store=store,
+        runtime=navigation_runtime,
     )
     register_perception_control_routes(app, state_dir=_parity_state_dir, vision=live_vision_controller, voice=(droid_os or {}).get("headless_voice"))
     register_embodiment_routes(

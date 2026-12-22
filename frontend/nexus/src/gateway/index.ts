@@ -344,6 +344,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     getSessionDiff: (id, checkpointId) => rest.getSessionDiff(id, checkpointId),
     rewindSession: (id, opts) => rest.rewindSession(id, opts),
     compressSession: (id) => rest.compressSession(id),
+    getSessionContext: (id) => rest.getSessionContext(id),
+    updateSessionContext: (id, patch) => rest.updateSessionContext(id, patch),
     footer: rest.footer,
     workspace: rest.workspace,
     composer: rest.composer,

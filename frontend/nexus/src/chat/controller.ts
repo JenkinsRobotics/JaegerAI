@@ -1,7 +1,7 @@
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
-import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionCompressResult, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionCompressResult, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
@@ -300,6 +300,19 @@ export class ChatController {
       await this.refreshSessions();
     }
     return res;
+  }
+
+  async getSessionContext(sessionId: string): Promise<SessionContextSnapshot | null> {
+    if (!this.gateway.getSessionContext) return null;
+    return await this.gateway.getSessionContext(sessionId);
+  }
+
+  async updateSessionContext(
+    sessionId: string,
+    patch: { disabledIds?: string[]; attachedFiles?: string[] },
+  ): Promise<SessionContextSnapshot | null> {
+    if (!this.gateway.updateSessionContext) return null;
+    return await this.gateway.updateSessionContext(sessionId, patch);
   }
 
   /** Delete a conversation. If it was the open one, the most recent remaining conversation opens, or a new one starts. */
