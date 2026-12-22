@@ -24,7 +24,7 @@ from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_footer_compat import register_footer_compat_routes
-from .routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+from .hermes_adapter import register_hermes_adapter
 from .routes_hermes_mobile import register_hermes_mobile_routes
 from .routes_hermes_parity import register_hermes_parity_routes
 from .routes_intelligence import register_intelligence_routes
@@ -665,7 +665,7 @@ def create_gateway_app(
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
     register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
-    register_hermes_iphone_bridge_routes(
+    register_hermes_adapter(
         app,
         store=store,
         models_provider=models_provider,

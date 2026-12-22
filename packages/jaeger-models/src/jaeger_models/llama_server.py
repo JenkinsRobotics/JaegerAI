@@ -32,13 +32,25 @@ def default_llama_server_bin(assets_dir: Path | None = None) -> Path | None:
     return Path(found) if found else None
 
 
-def default_gemma4_paths(assets_dir: Path | None = None) -> tuple[Path | None, Path | None]:
-    """Return ``(model_gguf, mmproj_gguf)`` for the installed Gemma 4 E4B checkpoint."""
+def default_local_gguf_paths(assets_dir: Path | None = None) -> tuple[Path | None, Path | None]:
+    """Discover the first installed ``(model_gguf, mmproj_gguf)`` pair under ``assets_dir/models``."""
     base = Path(assets_dir).expanduser() if assets_dir else (Path.home() / ".jaeger")
-    model_dir = base / "models/gemma-4-e4b-it-q4_k_m"
-    model = model_dir / "gemma-4-E4B-it-Q4_K_M.gguf"
-    mmproj = model_dir / "mmproj-gemma-4-E4B-it-BF16.gguf"
-    return (model if model.is_file() else None, mmproj if mmproj.is_file() else None)
+    models_root = base / "models"
+    if not models_root.is_dir():
+        return (None, None)
+    for subdir in sorted(models_root.iterdir()):
+        if not subdir.is_dir():
+            continue
+        ggufs = sorted(subdir.glob("*.gguf"))
+        mmproj = next((p for p in ggufs if p.name.lower().startswith("mmproj")), None)
+        model = next((p for p in ggufs if not p.name.lower().startswith("mmproj")), None)
+        if model is not None:
+            return (model, mmproj)
+    return (None, None)
+
+
+# Backward-compatible alias for callers importing the legacy helper name.
+default_gemma4_paths = default_local_gguf_paths
 
 
 def _process_rss_mb(pid: int | None) -> float | None:
@@ -268,7 +280,7 @@ class WarmLlamaServerModel:
         self,
         *,
         base_url: str,
-        model_id: str = "gemma-4-e4b-local",
+        model_id: str = "local-gguf",
         context_window: int = 8192,
         timeout_s: float = 90.0,
         chat_slot: int | None = None,

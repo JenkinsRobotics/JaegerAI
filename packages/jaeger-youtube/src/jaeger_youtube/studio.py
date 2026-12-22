@@ -5,7 +5,7 @@ Promoted and modularized from JaegerAI's on-device `youtube_research.py` v2:
   model (either VLM or LLM, never both simultaneously) is resident in 32 GB RAM:
     Phase 1 (CPU / lightweight): meta -> transcript -> frames -> ocr -> audio
     Phase 2 (VLM slot):          shot_notes (qwen3-vl:8b / qwen2.5vl:7b)
-    Phase 3 (LLM slot):          timeline -> analysis (gemma4:12b) + style guide KB
+    Phase 3 (LLM slot):          timeline -> analysis (active configured model) + style guide KB
 - Full YouTube Episode Studio backed by SQLite WAL:
     idea -> research -> script -> storyboard -> edit -> approval_gate -> ready_to_publish
 - Emits multi-track NLE clips directly consumable by `@jaeger/ui-kit` `StudioTimeline`.
@@ -31,7 +31,7 @@ PHASES = (
     ("shot_notes",),
     ("timeline", "analysis"),
 )
-DEFAULT_MODEL = "gemma4:12b"
+DEFAULT_MODEL = "auto"
 VLM_PREFS = ("qwen3-vl:8b", "qwen2.5vl:7b", "minicpm-v:latest")
 AREAS = ("engineering", "production", "visuals", "sound", "hardware", "software", "narrative")
 EPISODE_STAGES = (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -170,10 +171,23 @@ def watch_recorded_video(
     if not source.is_file():
         raise RuntimeError("No authorized playback capture for this video is in Jaeger's video intake.")
     binary = state_dir / "bin" / "video-inference" / "llama-cli"
-    models = state_dir / "models" / "gemma-4-e4b-it-q4_k_m"
-    model = models / "gemma-4-E4B-it-Q4_K_M.gguf"
-    projector = models / "mmproj-gemma-4-E4B-it-BF16.gguf"
-    if not all(path.is_file() for path in (binary, model, projector)):
+    env_model = os.environ.get("JAEGER_AV_MODEL_PATH", "").strip()
+    env_proj = os.environ.get("JAEGER_AV_MMPROJ_PATH", "").strip()
+    model = Path(env_model).expanduser() if env_model else None
+    projector = Path(env_proj).expanduser() if env_proj else None
+    models_root = state_dir / "models"
+    if (model is None or projector is None) and models_root.is_dir():
+        for subdir in sorted(models_root.iterdir()):
+            if not subdir.is_dir():
+                continue
+            ggufs = sorted(subdir.glob("*.gguf"))
+            proj = next((p for p in ggufs if p.name.lower().startswith("mmproj")), None)
+            main_gguf = next((p for p in ggufs if not p.name.lower().startswith("mmproj")), None)
+            if main_gguf and proj:
+                model = model or main_gguf
+                projector = projector or proj
+                break
+    if not binary.is_file() or model is None or projector is None or not model.is_file() or not projector.is_file():
         raise RuntimeError("The local joint audiovisual runtime or its model is unavailable.")
     with tempfile.TemporaryDirectory(prefix="jaeger-watch-video-") as directory:
         video = Path(directory) / "clip.mp4"

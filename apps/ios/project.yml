@@ -16,12 +16,10 @@ targets:
     sources:
       - path: Sources/JaegerIOSApp
         excludes: [Info.plist]
+      - path: ../../packages/jaeger-design-tokens/dist/JaegerTheme.swift
     dependencies:
       - package: JaegerIOS
         product: JaegerIOSShellCore
-    # When packages/jaeger-design-tokens lands, add:
-    #   - path: ../../packages/jaeger-design-tokens/dist/JaegerTokens.swift
-    # and drop the fallback constants in Sources/JaegerIOSShellCore/JaegerThemeTokens.swift.
     info:
       path: Sources/JaegerIOSApp/Info.plist
     settings:

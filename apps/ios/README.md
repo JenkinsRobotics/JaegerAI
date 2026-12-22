@@ -18,9 +18,9 @@ startup retry. It draws no chat, navigation, menus or tabs.
   - `LayoutClass.swift` — spec §B breakpoints (compact/medium/regular/expanded/wide, short).
   - `SceneState.swift` — tracks rotation / fold / Split View / Slide Over changes;
     never reloads or recreates the web view.
-  - `JaegerThemeTokens.swift` — token v1.0.0 fallback colours `#fcfcfc` / `#121212`.
-    `packages/jaeger-design-tokens` is not on `0.0.9-dev`; swap to the generated
-    tokens when it lands.
+  - `JaegerThemeTokens.swift` — token v1.0.0 fallback colours `#fcfcfc` / `#121212`
+    alongside the shared generated `packages/jaeger-design-tokens/dist/JaegerTheme.swift`
+    wired in `project.yml`.
   - `StartupRetry.swift` — 30 s retry window, 0.5 s delay (mirrors `apps/macos/main.swift`).
 - `Sources/JaegerIOSApp/` — UIKit shell: `JaegerApp.swift` (scene entry),
   `JaegerWebViewController.swift`, `JaegerShellChrome.swift`, `JaegerBridge.swift`,

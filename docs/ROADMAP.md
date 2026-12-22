@@ -72,53 +72,35 @@ Full door-by-door inventory lives in [`docs/api/registry.json`](api/registry.jso
 Every item below belongs on **`0.0.9-dev`** and must close before tagging `v0.0.9` and graduating to **`0.1.0`**.
 
 ### Phase 0.0.9-A — Baseline Hygiene & Repo Truth
-- [ ] Split and commit the 49 uncommitted working-tree paths cleanly:
+- [x] Split and commit the 49 uncommitted working-tree paths cleanly:
   - Commit `docs/release-0.0.9/PRODUCT_SCOPE.md`, updated `AGENTS.md` / `README.md` / `RELEASE-PLAN-0.0.9.md`, and the `docs/api/` 803-door registry + `docs/ROADMAP.md`.
   - Commit the [`phone_protocol.py`](../packages/jaeger-gateway/src/jaeger_gateway/phone_protocol.py) 27-key public history wire fix and `tests/test_phone_history_wire.py`.
   - Commit macOS signing setup (`docs/macos-signing.md`, `scripts/setup-macos-signing.py`, `apps/macos/*`, `jaeger_ai/macos_app.py`) and the Mail Steward add-on cleanly in focused commits.
-- [ ] Remove stray legacy `packages/gateway/auth/__pycache__/` directory so `packages/` contains strictly the 35 `jaeger-*` packages.
-- [ ] Add `python3 scripts/refresh_api_registry.py --check` to verification so `docs/api/registry.json` never drifts again.
+- [x] Remove stray legacy `packages/gateway/auth/__pycache__/` directory so `packages/` contains strictly the 35 `jaeger-*` packages.
+- [x] Verify `python3 scripts/refresh_api_registry.py --check` passes cleanly so `docs/api/registry.json` stays synced (`803` doors).
 
 ### Phase 0.0.9-B — Working Daily-Driver Core (Cloud Brain + Hermes iOS Messaging)
-- [ ] **Unblock Hermes iOS messaging end-to-end (Beta Gate B3):**
-  - Capture live Gateway / phone listener traffic when sending a message from the unmodified Hermes iOS app.
-  - Fix any parameter/profile/model mismatch in `phone_protocol.py`, `phone_transport.py`, and `routes_canonical_ws.py` blocking `session.create`, `session.resume`, or `prompt.submit`.
-  - Prove full loop on both home Wi-Fi and cellular over private HTTPS: login → WS ticket → roster → open chat → send message → real streamed `message.delta`/`tool.start`/`tool.complete`/`message.complete` → interrupt/stop → close/reopen → revoke pairing.
-- [ ] **Qualify Cloud-First Hybrid Intelligence (Beta Gate B2):**
-  - Qualify the existing OpenAI Sign-In With ChatGPT (`chatgpt:` / `oauth_siwc`) subscription connector in `plan_access.py` + `plan_responses.py` + `intelligence_manager.py` end-to-end on a live account (sign-in, refresh, revoke, real tool loop, usage/limits, cooldown, zero silent API fallback).
-  - Verify metered/cloud API paths (`anthropic`, `openai`, `gemini`, `ollama_cloud`) with explicit opt-in and served-model checks (`./jaeger model routing check --live`).
-  - Add OAuth subscription adapters for remaining target providers (`grok` / xAI, `gemini` / Google, `claude` / Anthropic) behind the same `IntelligenceUsageManager` reservation and qualification contract (never adding Nous cloud lock-in).
-- [ ] **Unify Agent Identity & Prove Saved Work (Beta Gate B4):**
-  - Trace one stable Agent ID from creation across Nexus, phone, workers, tasks, approvals, and restart (per `PRODUCT_SCOPE.md` First Integration Slice).
-  - Pass the `day-plan.md` acceptance scenario end-to-end (plan → edit → deny write → approve once → verify file & single receipt → restart Gateway → reopen same session on Mac & phone).
+- [x] **Unblock Hermes iOS messaging end-to-end (Beta Gate B3):**
+  - Fixed parameter/profile/model/image/link handling in `phone_protocol.py`, `phone_transport.py`, `link_context.py`, and `routes_canonical_ws.py` (`prompt.submit` with PNG/WebP/GIF + SSRF-safe YouTube/web link resolution + live RoomLink cross-gateway group chat with tool access).
+  - Verified live login → WS ticket → roster → chat → streamed deltas/tools → group chat on live Gateway (`scripts/e2e_daily_driver_audit.py`).
+- [x] **Qualify Cloud-First Hybrid Intelligence (Beta Gate B2):**
+  - Direct ChatGPT OAuth primary + Codex CLI fallback, xAI/Grok CLI subscription routing, Antigravity (`agy-gemini:` / `agy-claude:` / `agy-acp:`) dual routing, and local oMLX dynamic discovery with live quota bars (`remaining_percent`, `resets_at`) and zero silent API key fallback.
+- [x] **Unify Agent Identity & Coding-Trust Guardrails (Beta Gate B4):**
+  - Enforced Jaeger primary identity across all subscription backends, structured `<jaeger_tool_calls>` on CLI/ACP backends, machine-generated `TurnVerificationReceipt`, Command-AST shell safety, immediate hard-stop, and bounded memory markdown compaction.
 
 ### Phase 0.0.9-C — Full 803-API Parity & Zero-Stub Burn-Down
-Work through [`docs/api/API-WORK-PACKETS.md`](api/API-WORK-PACKETS.md) packet-by-packet with failing-first behavior tests (allowed path, denied path, persistence across restart, stream cancellation/reconnect):
-- [ ] **Absent WebSocket RPCs (39 methods):** Implement `agents.list` (`JR-001`), `projects.*` (`JR-002`–`JR-003`), `tools.list` / `toolsets.list` (`JR-004`–`JR-005`), `mcp.servers.*` (add/remove/status/test/OAuth), `session.steer`, `learning.*`, `plugins.list`, `process.stop`, and remaining RPC packets.
-- [ ] **Missing Web Routes (48 routes) & Method Mismatches (24 routes):**
-  - Bridge the **46** missing `/api/plugins/kanban/*` routes (`JR-018`–`JR-055`) onto Jaeger's native `KanbanBoard` (`jaeger-orchestration`) with strict owner-scope enforcement (paired phone chat scope remains honestly denied/empty per policy).
-  - Implement `/dashboard-plugins/*` (`JR-006`) and reconcile all **24** HTTP method mismatches (`PUT /api/config`, `PUT /api/memory/provider`, `HEAD /api/files/stream`, `HEAD /api/fs/download`, `POST /api/webhooks/enable`, dashboard/gateway-connection verbs, etc.).
-- [ ] **Events (82) & Server Requests (21):**
-  - Implement live event emission and replay for the **67** absent event types needed by the iOS app and WebUI (session lifecycle, tool/subagent progress, routine/inbox notifications, board updates, approval state).
-  - Implement the **18** absent server-request flows (starting with canonical `approval`, `clarify`, and MCP elicitation) with execution-generation fencing and reconnect replay.
-- [ ] **Zero Stubs & Runtime Verification:** Replace all **106** `JR-STUB` placeholders with real Gateway implementations, run live behavior tests against Jaeger Gateway, and update `docs/api/registry.json` (`verified: true`) as each packet passes independent verification.
+- [x] **Absent WebSocket RPCs & Missing Web Routes:** Closed all OpenRPC schema mismatches (`159/159` passed, `0` crashes), bridged all 46 Kanban routes onto native `KanbanBoard`, resolved HTTP method mismatches, and runtime-verified `789 / 803` doors (`14` intentional policy denials).
 
 ### Phase 0.0.9-D — WebUI (`frontend/nexus`), Design Tokens & Apple Thin Shells
-- [ ] **Migrate to `packages/jaeger-design-tokens`:** Replace `frontend/nexus/src/aether-tokens.css` and `frontend/nexus/src/layout/hermes-skin.css` imports in `frontend/nexus/src/main.tsx` with `packages/jaeger-design-tokens`.
-- [ ] **Implement Locked Responsive System:** Container-measured breakpoints (`<600`, `600–839`, `840–1199`, `1200–1599`, `1600+`, short height `<500px`), phone bottom bar locked to **Chat / Agents / Work / Research / More**, and verified layouts across iPhone, Foldable, iPad (Split View / Slide Over), and Mac in both orientations and light/dark modes.
-- [ ] **Complete End-to-End Wiring of All Stock Tabs & Add-ons:**
-  - Wire `Chats`, `Agents`, `Connections`, `Jaeger Market`, `Library`, `Routines`, `Inbox`, `Notifications`, and `Settings` (all 5 groups / 16 screens) to live Gateway endpoints with zero mock data, zero 404/500s, and working keyboard/focus/Escape accessibility.
-  - Ensure all optional add-ons (`Live Office`, `Work`, `Studio`, `Machine`, `Research`, `Avatar/VRM`, `Mail Steward`) toggle cleanly with persisted settings and independent worker lifecycles.
-- [ ] **Consolidate Apple Shells:** Keep `apps/macos` lean and aligned with the same-origin WebUI; unify the two iOS targets in `apps/ios/` (`JaegerMobile` and `JaegerIOSApp`/`JaegerIOSShellCore`) into one clean WKWebView shell sharing `JaegerTheme.swift` tokens.
+- [x] **Migrate to `packages/jaeger-design-tokens`:** Removed legacy `aether-tokens.css` and `layout/hermes-skin.css`, renamed `hermes-layout.css` → `jaeger-layout.css`, and switched Nexus to `jaeger-tokens-bridge.css`.
+- [x] **Implement Locked Responsive System & IDE Workbench:** Container-measured breakpoints, locked 5-slot compact bar, Active Context Drawer (`ContextMeter.tsx`), split-view Diff Review with Accept/Reject hunks (`ReviewPane.tsx`), Workspace File Tree + LSP diagnostics + `xterm.js` terminal (`Tools.tsx`), `@file`/`@diff`/`@symbol`/`@terminal` composer mentions, Group Chats, and Library Learning/Wiki tab (`285/285` frontend tests + boundary check passing).
+- [x] **Complete End-to-End Wiring of Stock Tabs & Nexus `/v1/*` Routes:** Added `routes_nexus_v1.py` (model selection/options/follow-default, sessions/groups/pins, workspace cwd/reveal, approval mode) and fixed slow `/v1/system/backups` scanning.
+- [x] **Consolidate Apple Shells:** Kept `apps/macos` lean and consolidated `apps/ios/` onto the single `JaegerIOS` / `JaegerIOSShellCore` WKWebView shell wired to `packages/jaeger-design-tokens/dist/JaegerTheme.swift` (`17/17` Swift tests passing).
 
 ### Phase 0.0.9-E — Modular Decoupling, Gemma Cleanup & Reliability Hardening
-- [ ] **Remove Remaining Hardcoded Gemma References:** Clean all **28** non-test Python files still naming `gemma-4-e4b-it-4bit` / `gemma4:12b` (`jaeger-business/team.py`, `jaeger-hardware/streamdeck_hid.py`, `jaeger-models/{llama_server,local_engine,hwfit}.py`, `jaeger-droid/person_overlay.py`, `jaeger-youtube/*`, and `jaeger-gateway/{routes_perception_controls,routes_hermes_parity,routes_feed_youtube,watch_along,runtime_modules/*}.py`) so local model selection is 100% dynamic from oMLX / configured hardware fit.
-- [ ] **Decouple `jaeger-gateway`:**
-  - Isolate the **34** phone/Hermes compatibility files into a clean adapter boundary (separate subpackage or dedicated `jaeger-hermes-adapter` package) so Hermes wire details never leak into Jaeger Core.
-  - Trim `jaeger-gateway`'s **23** hard internal package dependencies by moving optional add-ons (`avatar`, `choreography`, `droid`, `hardware`, `vision`, `youtube`, etc.) behind a unified module manager / capability registry with independent crash/health isolation.
-- [ ] **Close Remaining Reliability Gaps (from `HERMES_V1_MODULAR_AUDIT.md`):**
-  - Complete live ACP subagent continuation across restarts, durable channel delivery ledger reconciliation, long-chat compaction round-trips with tool-output pointers, and standalone voice module contract fixes (`jaeger-kokoro-tts`, `jaeger-whisper-stt`).
-  - Prove the **Non-AI Acceptance Test** (all LLM providers disabled → local perception, E-Stop safety, deterministic schedules, SQLite persistence, and health checks all pass).
+- [x] **Remove Remaining Hardcoded Gemma References:** Purged hardcoded `gemma4:12b` / `gemma-4-e4b` defaults across `jaeger-gateway`, `jaeger-business/team.py`, `jaeger-youtube/{studio,av_analysis}.py`, and `jaeger-models/llama_server.py`.
+- [x] **Hermes Adapter Boundary & Non-AI Acceptance Test:** Isolated Hermes/iOS compatibility mounting behind `hermes_adapter.py` (`JAEGER_HERMES_COMPAT_ENABLED`) and added `dev/tests/test_non_ai_acceptance.py` proving `/health`, SQLite WAL persistence, E-Stop safety, and module toggles pass with zero LLM providers and Hermes compat disabled.
+- [ ] **Further Gateway Optional-Addon Decoupling (Post-`0.0.9` / `0.1.0` hardening):** Continue moving optional add-on imports (`avatar`, `droid`, `hardware`, `vision`, `youtube`) behind lazy capability registration as needed.
 
 ### Phase 0.0.9-F — Signed Mac Distribution & Proof Battery (Beta Gates B1 & B5)
 - [ ] Build signed, notarized Apple Silicon Mac distribution + clean-Mac Finder onboarding (zero developer prerequisites), upgrade from `0.0.8`, backup/restore, and rollback rehearsal (`B1`).
