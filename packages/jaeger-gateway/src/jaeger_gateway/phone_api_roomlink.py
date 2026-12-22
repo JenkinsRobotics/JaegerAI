@@ -25,6 +25,7 @@ from .phone_ws_rpc_groups_relay import (
 )
 
 logger = logging.getLogger(__name__)
+ROOMLINK_RUNS_KEY = web.AppKey("jaeger_roomlink_runs", dict)
 
 
 def _extract_room_grant(request: web.Request) -> str:
@@ -223,7 +224,7 @@ def register_phone_roomlink_routes(
                 with runs_lock:
                     runs[rid].update(status="interrupted", error="stopped", progress_at=time.time())
             except Exception as exc:
-                logger.warning("RoomLink peer turn %s failed: %s", rid, exc)
+                logger.warning("RoomLink peer turn %s failed: %s", rid, exc, exc_info=True)
                 with runs_lock:
                     runs[rid].update(status="failed", error=str(exc), progress_at=time.time())
             finally:
@@ -237,7 +238,7 @@ def register_phone_roomlink_routes(
             _check_grant(req, "status")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
-        rid = req.match_info["run_id"]
+        rid = req.match_info.get("run_id") or req.path.removeprefix("/v1/runs/").split("/", 1)[0]
         with runs_lock:
             rec = runs.get(rid)
             if rec is None:
@@ -274,6 +275,7 @@ def register_phone_roomlink_routes(
             return _err(401, "invalid_room_grant", str(exc))
         return web.json_response({"ok": True, "status": "interrupted"})
 
+    app[ROOMLINK_RUNS_KEY] = {"create": create_run, "get": get_run}
     app.router.add_get("/v1/room-members/capabilities", room_capabilities)
     app.router.add_post("/v1/room-members/invitations", room_invitations)
     app.router.add_post("/v1/room-members/grants/refresh", grant_refresh)

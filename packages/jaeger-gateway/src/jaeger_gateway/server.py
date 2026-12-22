@@ -324,6 +324,13 @@ def create_gateway_app(
         if request.path == "/v1/peers/inbound" and request.method == "POST":
             return await handler(request)
         if (request.path.startswith("/v1/room-members/") or request.path == "/v1/runs" or request.path.startswith("/v1/runs/")) and (request.headers.get("Authorization") or "").startswith("HermesRoom "):
+            from .phone_api_roomlink import ROOMLINK_RUNS_KEY
+            rl = request.app.get(ROOMLINK_RUNS_KEY)
+            if isinstance(rl, Mapping):
+                if request.path == "/v1/runs" and request.method == "POST":
+                    return await rl["create"](request)
+                if request.path.startswith("/v1/runs/") and request.path.count("/") == 3 and request.method == "GET":
+                    return await rl["get"](request)
             return await handler(request)
         if request.path in ("/v1/ws", CANONICAL_WS_PATH, TERMINAL_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
