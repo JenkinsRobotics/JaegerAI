@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any, Mapping
+
+logger = logging.getLogger(__name__)
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..store import MAIN_CHAT_SESSION_ID
@@ -69,7 +72,7 @@ def session_diff(rt: Any, session_id: str, checkpoint_id: str | None = None) -> 
         if target_cp:
             shadow_diff = rt.shadow_checkpoints.diff(ws, target_cp)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Unable to persist compaction handoff metadata for %s", session_id, exc_info=True)
     return {
         "ok": True,
         "session_id": session_id,
@@ -173,9 +176,51 @@ def session_fork(
     return {"ok": True, "session": new_sess, "copied_messages": len(msgs)}
 
 
-def session_compress(rt: Any, session_id: str) -> dict[str, Any]:
-    """Run on-demand LLM-backed context compaction for a session while preserving searchable history."""
-    from jaeger_memory.context_guard import ContextBudget, ContextGuard
+_INVARIANT_HEADER_RE = re.compile(r"\b(X-[A-Za-z0-9-]+:\s*[^\s,;`'\"`]+)")
+_INVARIANT_CODE_RE = re.compile(r"\b([A-Z]{2,}[A-Z0-9]*(?:-[A-Z0-9]{2,}){1,4})\b")
+_INVARIANT_ROUTE_RE = re.compile(r"\b((?:GET|POST|PUT|PATCH|DELETE|HEAD)\s+/[A-Za-z0-9_./{}-]+)")
+
+
+def extract_exact_invariants(messages: list[Mapping[str, Any]], *, max_items: int = 16) -> list[str]:
+    """Deterministically extract exact headers, magic codes, API routes, and MUST/FORBIDDEN rules."""
+    found: list[str] = []
+    seen: set[str] = set()
+
+    def _add(item: str) -> None:
+        cleaned = " ".join(item.split()).strip().rstrip(".,;")
+        if cleaned and cleaned not in seen and len(found) < max_items:
+            seen.add(cleaned)
+            found.append(cleaned)
+
+    for m in messages:
+        text = str(m.get("content") or "")
+        if not text:
+            continue
+        for match in _INVARIANT_HEADER_RE.findall(text):
+            _add(f"Header: {match}")
+        for match in _INVARIANT_CODE_RE.findall(text):
+            if any(ch.isdigit() for ch in match) or match.count("-") >= 2:
+                _add(f"Token/Code: {match}")
+        for match in _INVARIANT_ROUTE_RE.findall(text):
+            _add(f"Endpoint: {match}")
+        for line in text.splitlines():
+            s = line.strip()
+            if 12 <= len(s) <= 220 and any(
+                kw in s for kw in ("MUST", "FORBIDDEN", "INVARIANT", "NEVER", "STRICT", "soft-archive")
+            ):
+                _add(s)
+    return found
+
+
+def session_compress(
+    rt: Any,
+    session_id: str,
+    *,
+    reason: str = "session_compress",
+    keep_recent: int = 0,
+) -> dict[str, Any]:
+    """Run structured LLM-backed context compaction preserving exact invariants across compactions."""
+    from jaeger_memory.context_guard import STRUCTURED_COMPACTION_INSTRUCTIONS, ContextBudget, ContextGuard
 
     msgs = rt.store.list_messages(session_id)
     convo = [
@@ -186,58 +231,124 @@ def session_compress(rt: Any, session_id: str) -> dict[str, Any]:
     if len(convo) < 2:
         return {"ok": True, "session_id": session_id, "compacted": False, "before_messages": len(convo), "summary": ""}
 
+    sess_row = rt.store.get_session(session_id) or {}
+    meta = dict(sess_row.get("metadata") or {}) if isinstance(sess_row.get("metadata"), dict) else {}
+    prior_handoff = str(meta.get("compaction_handoff") or "").strip()
+    prior_invariants = list(meta.get("preserved_invariants") or [])
+    new_invariants = extract_exact_invariants(convo)
+    merged_invariants: list[str] = []
+    for item in [*prior_invariants, *new_invariants]:
+        s = str(item).strip()
+        if s and s not in merged_invariants and len(merged_invariants) < 20:
+            merged_invariants.append(s)
+
+    def _build_transcript_slice() -> str:
+        chunks: list[str] = []
+        if prior_handoff:
+            chunks.append(f"[Prior Compaction Handoff]\n{prior_handoff[:6000]}")
+        # Always preserve early turns verbatim at generous length so Turn 1 contracts never vanish.
+        head_n = min(4, len(convo))
+        for idx in range(head_n):
+            m = convo[idx]
+            chunks.append(f"[Early {m['role']} #{idx + 1}]: {m['content'][:4000]}")
+        tail_start = max(head_n, len(convo) - 24)
+        for idx in range(tail_start, len(convo)):
+            m = convo[idx]
+            chunks.append(f"[{m['role']} #{idx + 1}]: {m['content'][:1600]}")
+        return "\n\n".join(chunks)[:48_000]
+
     def _llm_sum(text: str) -> str:
         resp = rt.model.complete(
             [
                 {
                     "role": "system",
                     "content": (
-                        "Summarize this conversation into concise handoff notes preserving goals, "
-                        "key decisions, exact file paths, constraints, and open next steps."
+                        STRUCTURED_COMPACTION_INSTRUCTIONS
+                        + "CRITICAL: Preserve verbatim every contract invariant, HTTP header name/value, "
+                        "magic reconciliation/auth code, JSON response envelope keys, exact file paths, "
+                        "and forbidden operations from early turns."
                     ),
                 },
-                {"role": "user", "content": text[:16_000]},
+                {"role": "user", "content": text[:48_000]},
             ],
             temperature=0.0,
-            max_tokens=600,
+            max_tokens=1600,
         )
         return str(resp.get("content") or "").strip()
 
-    guard = ContextGuard(ContextBudget(ctx_window=1536, reserve_for_completion=256, safety_margin=64), summarizer=_llm_sum)
+    guard = ContextGuard(ContextBudget(ctx_window=8192, reserve_for_completion=1024, safety_margin=256), summarizer=_llm_sum)
     before_tokens = guard.estimate_messages_tokens(convo, system_prompt="", tools=())
     summary_text = ""
     try:
-        trimmed = guard.trim_to_fit(convo, system_prompt="", tools=())
-        for m in trimmed.messages:
-            if str(m.get("content") or "").startswith("[EARLIER CONTEXT"):
-                summary_text = str(m["content"])
-                break
+        summary_text = _llm_sum(_build_transcript_slice())
     except Exception:  # noqa: BLE001
         summary_text = ""
     if not summary_text:
-        try:
-            joined = "\n".join(f"{m['role']}: {m['content'][:400]}" for m in convo[-24:])
-            summary_text = _llm_sum(joined)
-        except Exception:  # noqa: BLE001
-            summary_text = "; ".join(m["content"][:100] for m in convo[-4:])
-    reset_info = reset_session_context(rt, session_id, reason="session_compress")
+        summary_text = "## Goal & Constraints\n" + "\n".join(
+            f"- {m['role']}: {m['content'][:240]}" for m in convo[:2]
+        )
+    if merged_invariants:
+        inv_block = "\n".join(f"- {item}" for item in merged_invariants)
+        if "## Preserved Exact Invariants" not in summary_text:
+            summary_text = f"{summary_text.rstrip()}\n\n## Preserved Exact Invariants\n{inv_block}"
+
+    tail_keep = [m for m in convo[-keep_recent:]] if keep_recent > 0 and len(convo) > keep_recent else []
+    reset_info = reset_session_context(rt, session_id, reason=reason)
     if summary_text:
         rt.store.append_message(
             session_id,
             "assistant",
             f"[Session context compressed]\n{summary_text}",
-            metadata={"source": "session_compress"},
+            metadata={"source": reason, "structured_compaction": True},
         )
+    for kept_m in tail_keep:
+        rt.store.append_message(
+            session_id,
+            kept_m["role"],
+            kept_m["content"],
+            metadata={"source": "compaction_tail_preserved"},
+        )
+
+    # Persist durable handoff & compaction counter in session metadata for multi-compaction chains.
+    try:
+        comp_count = int(meta.get("compaction_count") or 0) + 1
+        meta["compaction_handoff"] = summary_text[:12_000]
+        meta["preserved_invariants"] = merged_invariants
+        meta["compaction_count"] = comp_count
+        if hasattr(rt.store, "update_session_metadata"):
+            rt.store.update_session_metadata(session_id, meta)
+        elif hasattr(rt.store, "_connect"):
+            import json as _json
+
+            with rt.store._lock, rt.store._connect() as conn:  # noqa: SLF001
+                row = conn.execute("SELECT metadata_json FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+                cur_meta = _json.loads(row["metadata_json"] or "{}") if row is not None else {}
+                cur_meta.update(
+                    {
+                        "compaction_handoff": summary_text[:12_000],
+                        "preserved_invariants": merged_invariants,
+                        "compaction_count": comp_count,
+                    }
+                )
+                conn.execute(
+                    "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                    (_json.dumps(cur_meta), session_id),
+                )
+    except Exception:  # noqa: BLE001
+        logger.debug("Unable to persist compaction handoff metadata for %s", session_id, exc_info=True)
+
     after_tokens = guard.estimate_messages_tokens(
-        [{"role": "assistant", "content": summary_text}], system_prompt="", tools=()
+        [{"role": "assistant", "content": summary_text}, *tail_keep], system_prompt="", tools=()
     )
     return {
         "ok": True,
         "session_id": session_id,
         "compacted": True,
+        "compactions": 1,
         "before_messages": len(convo),
         "before_tokens_est": before_tokens,
         "after_tokens_est": after_tokens,
+        "preserved_invariants_count": len(merged_invariants),
         "summary": summary_text,
         "reset": reset_info,
     }

@@ -321,11 +321,62 @@ def collect_hysteresis_history(
             snip = " ".join(str(row["content"]).split()).strip()
             if snip and not snip.startswith(("/reset", "/health")):
                 overflow_topics.append(snip[:140] + ("…" if len(snip) > 140 else ""))
+    # Automatic structured compaction when session verbatim history exceeds token budget
+    # or overflows the hysteresis window substantially, preserving Turn-1 invariants durably.
+    auto_compact_tok = int(os.environ.get("JAEGER_AUTO_COMPACT_TOKENS") or "36000")
+    auto_compact_msgs = int(os.environ.get("JAEGER_AUTO_COMPACT_MESSAGES") or "0")
+    est_active_tokens = sum(len(str(r.get("content") or "")) for r in active_rows_newest) // 3
+    auto_compacted = 0
+    if (
+        len(active_rows_newest) >= 6
+        and (
+            (auto_compact_tok > 0 and est_active_tokens >= auto_compact_tok)
+            or (auto_compact_msgs > 0 and len(active_rows_newest) >= auto_compact_msgs)
+            or len(overflow_rows) >= 8
+        )
+    ):
+        try:
+            from .session_lifecycle import session_compress
+
+            comp = session_compress(rt, session_id, reason="auto_context_compaction", keep_recent=4)
+            if comp.get("compacted"):
+                auto_compacted = 1
+                rt._verbatim_anchors.pop(session_id, None)
+                comp_summary = str(comp.get("summary") or "").strip()
+                kept_tail = [{"role": r["role"], "content": r["content"]} for r in active_rows_newest[:4]]
+                if comp_summary:
+                    recent_verbatim_newest = [
+                        *kept_tail,
+                        {"role": "assistant", "content": f"[Session context compressed]\n{comp_summary}"},
+                    ]
+                else:
+                    recent_verbatim_newest = kept_tail
+                overflow_rows = []
+                overflow_topics = []
+        except Exception:  # noqa: BLE001
+            logger.debug("Automatic session compaction skipped for %s", session_id, exc_info=True)
+
+    rt._last_auto_compactions = getattr(rt, "_last_auto_compactions", {})
+    rt._last_auto_compactions[session_id] = auto_compacted
+
+    # Inject any persisted durable compaction handoff invariants if not already in verbatim history
+    handoff_note = ""
+    try:
+        sess_meta = (rt.store.get_session(session_id) or {}).get("metadata") or {}
+        persisted_invs = sess_meta.get("preserved_invariants") or []
+        if persisted_invs and not any("[Session context compressed]" in str(m.get("content") or "") for m in recent_verbatim_newest):
+            handoff_note = (
+                "\nPreserved session invariants from earlier compacted turns:\n"
+                + "\n".join(f"- {inv}" for inv in persisted_invs[:16])
+            )
+    except Exception:  # noqa: BLE001
+        logger.debug("Unable to read persisted invariants for %s", session_id, exc_info=True)
+
     combined_digest = rt.store._merge_rolling_digest(rolling_digest, overflow_topics, cap=8)  # noqa: SLF001
-    digest_prompt_note = ""
+    digest_prompt_note = handoff_note
     if combined_digest:
         bullets = "\n".join(f"- {item}" for item in combined_digest)
-        digest_prompt_note = (
+        digest_prompt_note += (
             "\nEarlier topics in this continuous thread (rolled out of raw verbatim history; "
             "call `session_search` if exact quotes are needed):\n" + bullets
         )
@@ -388,12 +439,33 @@ def try_slash_command(
         return {"content": text, "verdict": "complete", "tool_calls": [], "fork": fork_info}
     if stripped_prompt == "/compress":
         comp_info = session_compress(rt, session_id)
+        comp_n = 1 if comp_info.get("compacted") else 0
         text = (
             f"Compressed session `{session_id}` ({comp_info.get('before_messages', 0)} messages → summary).\n\n"
             + str(comp_info.get("summary") or "")
         ).strip()
         hub.publish(session_id, "text.delta", {"delta": text}, generation=generation)
-        return {"content": text, "verdict": "complete", "tool_calls": [], "compress": comp_info}
+        if comp_n:
+            hub.publish(
+                session_id,
+                "context.compacted",
+                {
+                    "session_id": session_id,
+                    "reason": "slash_compress",
+                    "before_messages": comp_info.get("before_messages", 0),
+                    "before_tokens_est": comp_info.get("before_tokens_est", 0),
+                    "after_tokens_est": comp_info.get("after_tokens_est", 0),
+                },
+                generation=generation,
+            )
+        return {
+            "content": text,
+            "verdict": "complete",
+            "tool_calls": [],
+            "context_compactions": comp_n,
+            "usage": {"context_compactions": comp_n},
+            "compress": comp_info,
+        }
     if stripped_prompt in ("/reset", "/reset chat"):
         reset_info = reset_session_context(rt, session_id, reason="slash_reset")
         text = (

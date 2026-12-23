@@ -445,6 +445,8 @@ def _maybe_turn_end_nudge(
     has_verify_tool: bool,
     has_browser_verify: bool = False,
     lsp_checked: list[bool],
+    quality_checked: list[bool] | None = None,
+    quality_baseline: Mapping[str, Mapping[tuple[str, str, str], int]] | None = None,
 ) -> str | None:
     if not lsp_checked[0]:
         lsp_checked[0] = True
@@ -460,7 +462,13 @@ def _maybe_turn_end_nudge(
     )
     if nudge:
         loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
-    return nudge
+        return nudge
+    from .quality_gate import maybe_quality_gate_nudge
+
+    return maybe_quality_gate_nudge(
+        loop, step=step, has_edit_tool=has_edit_tool, mutated_files=convergence.mutated_files,
+        quality_checked=quality_checked, quality_baseline=quality_baseline,
+    )
 
 
 def _check_step_interrupts(
@@ -559,9 +567,8 @@ def execute_turn(
         has_browser_verify = "browser_verify_local" in available_tool_names
         has_shell = "shell" in available_tool_names
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
-        tool_calls_made = 0
-        tool_budget_warned = False
-        lsp_checked = [False]
+        tool_calls_made, tool_budget_warned = 0, False
+        lsp_checked, quality_checked, quality_baseline = [False], [False], {}
         state = _TurnState(
             loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
             receipt=TurnVerificationReceipt(workspace=loop._workspace),
@@ -672,19 +679,17 @@ def execute_turn(
                     return state.finish(content, step, checkpoint=True)
                 if step < total_steps:
                     if nudge := _maybe_turn_end_nudge(
-                        loop,
-                        ctx,
-                        convergence,
-                        step=step,
-                        has_edit_tool=has_edit_tool,
-                        has_verify_tool=has_verify_tool,
-                        has_browser_verify=has_browser_verify,
-                        lsp_checked=lsp_checked,
+                        loop, ctx, convergence, step=step, has_edit_tool=has_edit_tool,
+                        has_verify_tool=has_verify_tool, has_browser_verify=has_browser_verify,
+                        lsp_checked=lsp_checked, quality_checked=quality_checked, quality_baseline=quality_baseline,
                     ):
                         ctx.messages.append({"role": "user", "content": nudge})
                         continue
                 return state.finish(content, step, checkpoint=True)
 
+            from .quality_gate import snapshot_quality_if_needed
+
+            snapshot_quality_if_needed(loop._workspace, has_edit_tool, tool_calls, quality_baseline)
             batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox)
             tool_calls_made += len(batch_results)
             strategy_hint = state.record_batch(batch_results)

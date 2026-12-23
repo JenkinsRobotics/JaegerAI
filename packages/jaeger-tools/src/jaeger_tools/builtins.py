@@ -646,24 +646,38 @@ def register_builtin_tools(
             val = memory.recall(key, subject=subject)
             if val is not None:
                 return ToolResult("memory_recall", True, output=val)
-            # Fuzzy fallback across saved facts (hermes-agent tolerant memory recall pattern)
+            # Fuzzy & topic-ranked fallback across saved facts (handles multi-fact specs and phrase variations)
             q = key.strip().lower()
             if q and hasattr(memory, "_connect"):
                 try:
                     with memory._connect() as conn:  # noqa: SLF001
                         rows = conn.execute(
-                            "SELECT subject, key, value, category FROM facts ORDER BY updated_at DESC LIMIT 100"
+                            "SELECT subject, key, value, category FROM facts ORDER BY updated_at DESC LIMIT 200"
                         ).fetchall()
-                    q_tokens = [tok for tok in re.findall(r"[a-z0-9_]+", q) if len(tok) >= 2]
-                    hits = []
+                    stop = {"the", "and", "for", "with", "rules", "rule", "spec", "specification", "memory", "recall", "all"}
+                    q_tokens = [tok for tok in re.findall(r"[a-z0-9_]+", q) if len(tok) >= 2 and tok not in stop]
+                    if not q_tokens:
+                        q_tokens = [tok for tok in re.findall(r"[a-z0-9_]+", q) if len(tok) >= 2]
+                    scored: list[tuple[int, dict[str, Any]]] = []
                     for r in rows:
+                        key_l = f"{r[1]} {r[3] or ''}".lower()
                         hay = f"{r[0]} {r[1]} {r[2]} {r[3] or ''}".lower()
-                        if q in hay or (q_tokens and all(tok in hay for tok in q_tokens)):
-                            hits.append({"subject": r[0], "key": r[1], "value": r[2], "category": r[3]})
-                    if hits:
-                        return ToolResult("memory_recall", True, output=json.dumps(hits[:10], ensure_ascii=False))
+                        score = 0
+                        if q in key_l:
+                            score += 10
+                        elif q in hay:
+                            score += 6
+                        token_hits = sum(1 for tok in q_tokens if tok in hay)
+                        key_hits = sum(1 for tok in q_tokens if tok in key_l)
+                        if q_tokens and token_hits >= max(1, (len(q_tokens) + 1) // 2):
+                            score += token_hits * 2 + key_hits * 3
+                        if score > 0:
+                            scored.append((score, {"subject": r[0], "key": r[1], "value": r[2], "category": r[3]}))
+                    if scored:
+                        scored.sort(key=lambda pair: -pair[0])
+                        return ToolResult("memory_recall", True, output=json.dumps([h for _, h in scored[:10]], ensure_ascii=False))
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("memory_recall fuzzy fallback failed", exc_info=True)
             return ToolResult("memory_recall", True, output="")
 
         _add(ToolSpec(

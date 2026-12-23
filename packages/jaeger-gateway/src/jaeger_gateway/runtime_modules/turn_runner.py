@@ -750,6 +750,11 @@ def _execute_turn_inner(
             session_id=session_id,
         )
         result["model_id"] = actual_model_id
+        session_auto_comp = int((getattr(rt, "_last_auto_compactions", None) or {}).pop(session_id, 0))
+        if session_auto_comp:
+            result["context_compactions"] = int(result.get("context_compactions") or 0) + session_auto_comp
+            if isinstance(result.get("usage"), dict):
+                result["usage"]["context_compactions"] = result["context_compactions"]
         if task_route != "default":
             result["task_route"] = task_route
         recovered = None if not owner_actions or result.get("verdict") != "complete" else rt.authorized_tasks.recover_from_provider_refusal(
