@@ -102,6 +102,29 @@ def resolve_effective_approval_level(
     return effective
 
 
+def resolve_autonomous_worker_approval_level(
+    *,
+    bot_level: str | AutonomyMode | None = None,
+    interactive_level: str | AutonomyMode | None = None,
+    untrusted: bool = False,
+) -> AutonomyMode:
+    """Resolve delegated autonomous worker authority without inheriting interactive escalation.
+
+    - Untrusted origins are always capped at `ASK_ON_WRITE`.
+    - Interactive `FULL_ACCESS` (`yolo`) NEVER silently elevates a specialist above its declared
+      `bot_level`; autonomous authority is bounded by the stricter of `bot_level` and `interactive_level`.
+    - Generic/anonymous autonomous workers (`bot_level` unset) are capped at `WORKSPACE_SANDBOX`.
+    """
+    if untrusted:
+        return AutonomyMode.ASK_ON_WRITE
+    ceiling = normalize_approval_level(interactive_level, AutonomyMode.WORKSPACE_SANDBOX)
+    if bot_level is None or not str(bot_level).strip():
+        declared = AutonomyMode.WORKSPACE_SANDBOX
+    else:
+        declared = normalize_approval_level(bot_level, AutonomyMode.WORKSPACE_SANDBOX)
+    return declared if LEVEL_RANK[declared] <= LEVEL_RANK[ceiling] else ceiling
+
+
 def evaluate_jev_auto_review(
     *,
     scorer: Any,
@@ -318,5 +341,6 @@ __all__ = [
     "evaluate_jev_auto_review",
     "normalize_approval_level",
     "normalize_auto_review_config",
+    "resolve_autonomous_worker_approval_level",
     "resolve_effective_approval_level",
 ]

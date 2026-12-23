@@ -33,7 +33,10 @@ from ..client_controls import requires_owner_context
 from ..clarifications import clarification_tool_result
 from ..store import AGENT_SESSION_ID
 from .approval_coordinator import request_tool_approval
-from .approval_policy import resolve_effective_approval_level
+from .approval_policy import (
+    resolve_autonomous_worker_approval_level,
+    resolve_effective_approval_level,
+)
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
 from .subagent_delegator import worker_specialist
@@ -420,11 +423,18 @@ def build_subagent_loop(
     inherited_route = meta.pop("inherited_route", None)
     role, bot = _worker_identity(rt, child_id, role, meta)
     source_registry = tools_for_workspace(rt, child_workspace)
-    child_mode = resolve_effective_approval_level(
-        bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
-        chief_level=rt._autonomy_mode,
-        untrusted=False,
-    )
+    if is_autonomous:
+        child_mode = resolve_autonomous_worker_approval_level(
+            bot_level=bot.approval_level if bot is not None else None,
+            interactive_level=rt._autonomy_mode,
+            untrusted=False,
+        )
+    else:
+        child_mode = resolve_effective_approval_level(
+            bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
+            chief_level=rt._autonomy_mode,
+            untrusted=False,
+        )
     if effective_profile is not None and not effective_profile.allow_network and child_mode == AutonomyMode.FULL_ACCESS:
         child_mode = AutonomyMode.WORKSPACE_SANDBOX
     origin = meta.get("owner_origin")
