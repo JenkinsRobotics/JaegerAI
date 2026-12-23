@@ -617,6 +617,7 @@ def build_subagent_loop(
         system_prompt=(
             f"{role_intro} (Worker ID: {child_id})\n"
             + (f"{project_context}\n" if project_context else "")
+            + f"Primary workspace root (read project files & write required deliverables here): `{child_workspace}`\n"
             + f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
             "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root.\n"
             "Complete your assigned task end-to-end using your tools, settle Task Board items with "

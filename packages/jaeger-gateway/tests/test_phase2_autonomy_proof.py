@@ -220,3 +220,39 @@ def test_board_item_cancellation_and_daemon_restart_reconciliation(tmp_path: Pat
     recovered = rt_restarted.task_board.get(item_rec.item_id)
     assert recovered is not None and recovered.state == "done"
     assert "Completed before daemon restart" in recovered.result
+
+
+def test_autonomous_background_model_prefers_cloud_coding_model_over_local_4b(monkeypatch: Any) -> None:
+    """When background is a small local model but coding_model is cloud, autonomous tool workers use coding_model."""
+    from jaeger_gateway.runtime_modules import turn_model_router as tmr
+    from jaeger_models.hybrid_routing import HybridRoutingConfig
+
+    cfg = HybridRoutingConfig(
+        primary="codex:gpt-6-sol",
+        background="omlx:Qwen3-4B-Instruct-2507-4bit",
+        coding_model="codex:gpt-6-sol",
+        fallback="omlx:Qwen3-4B-Instruct-2507-4bit",
+        jev_local_model="omlx:Qwen3-4B-Instruct-2507-4bit",
+    )
+    built: list[str] = []
+
+    def _fake_build(_rt: Any, *, model: str) -> Any:
+        built.append(model)
+        return SimpleNamespace(model_id=model, name=model)
+
+    monkeypatch.setattr(tmr, "build_runtime_model", _fake_build)
+    monkeypatch.setattr(
+        tmr,
+        "evaluate_resource_route",
+        lambda _rt, ctx, **_kw: {"target": ctx["target"], "circuit_tripped": False},
+    )
+    rt = SimpleNamespace(
+        model=SimpleNamespace(model_id="codex:gpt-6-sol"),
+        routing=SimpleNamespace(load=lambda: cfg),
+        reliability=SimpleNamespace(classify_error=lambda _e: "transient"),
+        provider_rests=None,
+    )
+    chosen = tmr.background_model(rt, is_autonomous=True)
+    primary = getattr(chosen, "primary", chosen)
+    assert primary.model_id == "codex:gpt-6-sol"
+    assert built[0] == "codex:gpt-6-sol"

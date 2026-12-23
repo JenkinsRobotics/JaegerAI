@@ -566,8 +566,19 @@ def background_model(
     local_id = (
         cfg.jev_local_model
         or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
+        or (cfg.background if cfg.background and not is_cloud_model_id(cfg.background) else "")
     ).strip()
-    cloud_bg_id = (cfg.background or cfg.coding_model or cfg.jev_cloud_model or cfg.primary or "").strip()
+    cloud_bg_id = (
+        (cfg.background if cfg.background and is_cloud_model_id(cfg.background) else "")
+        or (cfg.coding_model if cfg.coding_model and is_cloud_model_id(cfg.coding_model) else "")
+        or (cfg.jev_cloud_model if cfg.jev_cloud_model and is_cloud_model_id(cfg.jev_cloud_model) else "")
+        or (cfg.primary if cfg.primary and is_cloud_model_id(cfg.primary) else "")
+        or cfg.background
+        or cfg.coding_model
+        or cfg.jev_cloud_model
+        or cfg.primary
+        or ""
+    ).strip()
     if is_autonomous:
         gov = evaluate_resource_route(rt, {
             "target": "cloud" if (cloud_bg_id and is_cloud_model_id(cloud_bg_id)) else "local",
