@@ -8,9 +8,11 @@ from jaeger_evals import (
     AgentBenchmarkCaseResult,
     AgentBenchmarkReport,
     compare_agent_reports,
+    compare_multi_agent_reports,
     default_pure_agent_tasks,
     evaluate_pure_agent_suite,
     grade_benchmark_task,
+    load_benchmark_tasks_from_file,
     materialize_benchmark_workspace,
 )
 
@@ -139,3 +141,37 @@ def test_compare_agent_reports_scorecard() -> None:
     assert cmp["right_wins"] == 0
     assert cmp["ties_pass"] == 1
     assert cmp["ties_fail"] == 1
+
+
+def test_three_way_comparison_and_external_suite_loader(tmp_path: Path) -> None:
+    import json
+
+    suite_path = tmp_path / "unseen_holdout.json"
+    suite_path.write_text(
+        json.dumps({
+            "suite": "unseen_test",
+            "tasks": [
+                {
+                    "task_id": "custom_ui_script",
+                    "criterion": "e2e_ui",
+                    "title": "Custom UI Script Check",
+                    "prompt": "Fix index.html",
+                    "files": {"index.html": "<!doctype html><html><body><h1>OK</h1></body></html>"},
+                    "grade_kind": "web_ui_script",
+                    "grader_code": "import sys, urllib.request; body = urllib.request.urlopen(sys.argv[2] + '/index.html').read().decode(); assert 'OK' in body; print('PASS:1/1')",
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+    loaded = load_benchmark_tasks_from_file(suite_path)
+    assert len(loaded) == 1 and loaded[0].task_id == "custom_ui_script"
+    rep_j = evaluate_pure_agent_suite(lambda _t, _ws: "checked", agent_label="jaeger", model_id="m", tasks=loaded)
+    assert rep_j.passed_count == 1
+
+    rep_h = AgentBenchmarkReport("hermes", "m", True, (AgentBenchmarkCaseResult("custom_ui_script", "e2e_ui", "hermes", False, 0, 1, True, 9.0),))
+    rep_o = AgentBenchmarkReport("openclaw", "m", True, (AgentBenchmarkCaseResult("custom_ui_script", "e2e_ui", "openclaw", False, 0, 1, True, 11.0),))
+    multi = compare_multi_agent_reports({"jaeger": rep_j, "hermes": rep_h, "openclaw": rep_o})
+    assert multi["unique_solves"]["jaeger"] == 1
+    assert multi["unique_solves"]["hermes"] == 0
+    assert multi["unique_solves"]["openclaw"] == 0

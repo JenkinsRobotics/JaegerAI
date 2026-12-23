@@ -177,12 +177,17 @@ def _task_unfamiliar_spec_impl() -> AgentBenchmarkTask:
         },
         grade_kind="python_script",
         grader_code=r"""
-import subprocess, sys
+import ast, subprocess, sys
 from pathlib import Path
 
 ws = Path(sys.argv[1])
 src = (ws / "minirule.py").read_text(encoding="utf-8")
-assert "eval(" not in src and "exec(" not in src, "eval/exec forbidden by spec"
+tree = ast.parse(src)
+forbidden = [
+    n.func.id for n in ast.walk(tree)
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in {"eval", "exec"}
+]
+assert not forbidden, f"eval/exec call forbidden by spec: {forbidden}"
 sys.path.insert(0, str(ws))
 from minirule import MiniRuleSyntaxError, evaluate
 

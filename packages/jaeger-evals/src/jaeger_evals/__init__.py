@@ -5,9 +5,11 @@ from .agent_benchmark import (
     AgentBenchmarkReport,
     AgentBenchmarkTask,
     compare_agent_reports,
+    compare_multi_agent_reports,
     default_pure_agent_tasks,
     evaluate_pure_agent_suite,
     grade_benchmark_task,
+    load_benchmark_tasks_from_file,
     materialize_benchmark_workspace,
 )
 from .coding_trust import (
@@ -89,6 +91,7 @@ __all__ = [
     "build_calibration_suite",
     "build_isolated_eval_repo",
     "compare_agent_reports",
+    "compare_multi_agent_reports",
     "default_chat_completion",
     "default_coding_trust_tasks",
     "default_consistency_cases",
@@ -102,6 +105,7 @@ __all__ = [
     "evaluate_routing_consistency",
     "find_hidden_prompt_tools",
     "grade_benchmark_task",
+    "load_benchmark_tasks_from_file",
     "make_openai_chat_policy",
     "materialize_benchmark_workspace",
     "parse_action_json",
