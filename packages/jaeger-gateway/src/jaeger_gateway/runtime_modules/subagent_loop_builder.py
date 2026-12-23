@@ -20,7 +20,6 @@ from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
 from jaeger_models import (
     JevRoutedModel,
     StickyFallbackModel,
-    build_default_model,
     estimate_local_model_gb,
     infer_local_model_backend,
     is_local_heavy_model,
@@ -403,6 +402,18 @@ def _prepare_child_tool_registry(
     return child_tools, excluded, rebound_meta_tools, read_only_child, confined_override
 
 
+def _build_child_skills_index(rt: Any, child_workspace: Path, child_tools: Any) -> str:
+    """Build a compact progressive-disclosure skill index when the subagent has skill tools."""
+    from .memory_wiki_service import skills_index_prompt_block
+
+    names = {str(t.get("name") or "") for t in (child_tools.list_tools() or ()) if isinstance(t, Mapping)}
+    if "load_workspace_skill" not in names:
+        return ""
+    return skills_index_prompt_block(
+        rt, workspace=child_workspace, share_owner_context=True, max_chars=1400, max_skills=14,
+    )
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -612,6 +623,7 @@ def build_subagent_loop(
         extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
     )
     project_context = compile_project_context_block(child_workspace)
+    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools)
     loop = AgentLoop(
         model=model,
         tools=child_tools,
@@ -627,6 +639,7 @@ def build_subagent_loop(
         system_prompt=(
             f"{role_intro} (Worker ID: {child_id})\n"
             + (f"{project_context}\n" if project_context else "")
+            + (f"{child_skills_index}\n" if child_skills_index else "")
             + f"Primary workspace root (read project files & write required deliverables here): `{child_workspace}`\n"
             + f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
             "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root.\n"

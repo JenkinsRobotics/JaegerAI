@@ -20,7 +20,6 @@ from jaeger_checkpoints import TurnDiffTracker
 from jaeger_cognition import (
     IdentityProfile,
     compile_layered_system_prompt,
-    compile_project_context_block,
 )
 from jaeger_cognition.owner_model import PROFILE_DIRECTIVE
 from jaeger_loop import (
@@ -33,7 +32,6 @@ from jaeger_loop import (
 )
 from jaeger_loop.toolsets import DomainToolsetRouter
 from jaeger_models import (
-    build_default_model,
     estimate_local_model_gb,
     infer_local_model_backend,
 )
@@ -68,7 +66,7 @@ from .character_catalog_service import (
     resolve_run_character_and_agent,
 )
 from .execution_mode_service import get_effective_session_mode
-from .memory_wiki_service import memory_snapshot_block
+from .memory_wiki_service import memory_snapshot_block, skills_index_prompt_block
 from .target_clarification import ClarifyTarget, missing_target
 from .task_continuity import ScopedToolsetRouter as _ScopedToolsetRouter
 from .task_continuity import resolve_turn_toolset_and_context
@@ -601,6 +599,19 @@ def _execute_turn_inner(
             checkpoint_manager=rt.checkpoint_manager,
         )
         progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
+        from ..routes_session_context import session_disabled_context_ids
+
+        disabled_ctx_ids = session_disabled_context_ids(getattr(rt, "state_dir", None), session_id)
+        skills_index_block = (
+            skills_index_prompt_block(
+                rt,
+                workspace=turn_workspace,
+                share_owner_context=share_owner_context,
+                disabled_ids=disabled_ctx_ids,
+            )
+            if (not guest and "load_workspace_skill" in available_tool_names)
+            else ""
+        )
         loop = AgentLoop(
             model=turn_model,
             tools=tool_gate,
@@ -633,6 +644,7 @@ def _execute_turn_inner(
                    "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[rt.routing.load().reasoning_effort]
                 + static_rules
                 + (("\n" + project_context_block) if project_context_block else "")
+                + skills_index_block
                 + (live_runtime_truth_block(rt, turn_workspace) if share_owner_context and not offline else "")
                 + owner_memory_block
                 + ("\n" + PROFILE_DIRECTIVE if share_owner_context else "")

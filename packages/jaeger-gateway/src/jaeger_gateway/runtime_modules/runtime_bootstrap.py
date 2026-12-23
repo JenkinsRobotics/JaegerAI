@@ -124,6 +124,7 @@ from .memory_wiki_service import (
     read_auto_skill,
     save_auto_skill,
     sync_memory_md,
+    synthesize_procedural_skill,
 )
 from .model_residency import register_default_residency_backends
 from .proactive_agenda import autonomous_agenda_step
@@ -285,6 +286,8 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         skill_saver=lambda name, md: save_auto_skill(rt, name, md),
         skill_evolver=lambda name, md: evolve_auto_skill(rt, name, md),
         skill_reader=lambda name: read_auto_skill(rt, name),
+        skill_synthesizer=synthesize_procedural_skill,
+        allow_generic_template_skills=False,
         memory_sync=lambda: sync_memory_md(rt),
         event_publisher=rt.global_bus.publish,
         is_estop=lambda: bool(rt.governor.snapshot().get("estop_active")),

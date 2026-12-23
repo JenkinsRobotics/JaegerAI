@@ -127,15 +127,19 @@ def build_session_context_snapshot(
     })
 
     # 4. Active workspace skills (on-demand index)
+    from jaeger_skills import is_boilerplate_auto_skill
+
     skills_dir = state_dir / "skills"
     if skills_dir.is_dir():
-        for skill_md in sorted(skills_dir.glob("*/SKILL.md"))[:24]:
+        for skill_md in sorted(skills_dir.glob("*/SKILL.md"))[:32]:
             sname = skill_md.parent.name
             try:
                 body = skill_md.read_text(encoding="utf-8", errors="ignore")[:8_000]
             except OSError:
                 logger.debug("Could not read skill %s", skill_md, exc_info=True)
                 body = ""
+            if is_boilerplate_auto_skill(sname, body):
+                continue
             sid_key = f"skill:{sname}"
             items.append({
                 "id": sid_key,

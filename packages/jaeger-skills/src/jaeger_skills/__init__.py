@@ -8,6 +8,13 @@ from .importer import (
     discover_external_agents,
     import_external_agent,
 )
+from .index import (
+    SkillIndexEntry,
+    build_skills_index_prompt,
+    discover_safe_skill_entries,
+    is_boilerplate_auto_skill,
+    validate_procedural_skill_draft,
+)
 from .merge import MergedText, merge_skill_markdown, merge_text
 from .skill_linter import LintFinding, lint_skill
 from .skills_ast_audit import ast_scan_path, format_ast_report
@@ -42,18 +49,22 @@ __all__ = [
     "STARTER_SKILLS",
     "ScanResult",
     "SkillExistsError",
+    "SkillIndexEntry",
     "SkillStoreError",
     "SkillSummary",
     "SkillValidationError",
     "WorkspaceSkillStore",
     "ast_scan_path",
+    "build_skills_index_prompt",
     "clean_skill_name",
     "discover_external_agents",
+    "discover_safe_skill_entries",
     "ensure_starter_skills",
     "format_ast_report",
     "format_scan_report",
     "import_external_agent",
     "importer",
+    "is_boilerplate_auto_skill",
     "lint_skill",
     "merge_skill_markdown",
     "merge_text",
@@ -65,5 +76,6 @@ __all__ = [
     "skill_linter",
     "skills_ast_audit",
     "skills_guard",
+    "validate_procedural_skill_draft",
     "validate_skill_markdown",
 ]

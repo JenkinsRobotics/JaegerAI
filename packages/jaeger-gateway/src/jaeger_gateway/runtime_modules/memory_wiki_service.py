@@ -5,10 +5,16 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Mapping
 
 from jaeger_memory import export_memory_markdown, sync_memory_markdown
-from jaeger_skills import WorkspaceSkillStore, scan_skill_cached
+from jaeger_skills import (
+    WorkspaceSkillStore,
+    build_skills_index_prompt,
+    is_boilerplate_auto_skill,
+    scan_skill_cached,
+    validate_procedural_skill_draft,
+)
 from jaeger_skills.workspace import SkillStoreError, legacy_auto_capture
 
 
@@ -89,9 +95,136 @@ def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
         return store.save(name=name, markdown=markdown)
     except Exception:
         existing = read_auto_skill(rt, name)
-        if existing is not None and ("auto-captured" in existing or "autodream" in existing):
+        if existing is not None and (
+            "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
+        ):
             return store.evolve(name=name, markdown=markdown)
         raise
+
+
+def synthesize_procedural_skill(evidence: Mapping[str, Any]) -> dict[str, str] | None:
+    """Distill privacy-safe structural run evidence into a concrete ``procedural-v2`` skill."""
+    cmds = [str(c) for c in (evidence.get("command_families") or ()) if str(c).strip()]
+    exts = [str(e) for e in (evidence.get("file_extensions") or ()) if str(e).strip()]
+    seq = [str(t) for t in (evidence.get("tool_sequence") or ()) if str(t).strip() and str(t) != "other_tool"]
+    failed = [str(t) for t in (evidence.get("failed_tools") or ()) if str(t).strip() and str(t) != "other_tool"]
+    recovered = bool(evidence.get("recovered_from_errors"))
+    verified_after_edit = bool(evidence.get("verified_after_edit"))
+    tool_count = int(evidence.get("tool_count") or 0)
+
+    if len(seq) < 3:
+        return None
+    if not recovered and not (cmds and verified_after_edit and tool_count >= 4):
+        return None
+
+    label_parts = [p.lstrip(".") for p in [*exts[:2], *cmds[:2]] if p]
+    if not label_parts:
+        label_parts = [t.replace("_", "-") for t in seq[:3]]
+    slug = "-".join(label_parts)[:40].strip("-")
+    if not slug:
+        return None
+    skill_name = f"learned-{slug}"
+
+    ext_note = ", ".join(exts[:5]) if exts else "project source files"
+    cmd_note = ", ".join(f"`{c}`" for c in cmds[:6]) if cmds else "verification checks"
+    steps = [
+        f"1. Inspect the relevant {ext_note} with targeted reads (`{'`, `'.join(seq[:3])}`) before modifying anything.",
+        "2. Apply minimal, focused edits and check syntax/LSP diagnostics (`code_diagnostics`) immediately after changes.",
+        f"3. Run concrete verification commands ({cmd_note}) and inspect actual exit codes and output before finishing.",
+    ]
+    if "browser_verify_local" in seq:
+        steps.append(
+            "4. Verify live rendering, console errors, and mobile/desktop layout overflow using `browser_verify_local`."
+        )
+    if recovered and failed:
+        steps.append(
+            f"{len(steps) + 1}. Recovery check: prior runs hit errors in `{'`, `'.join(failed[:4])}`; "
+            "diagnose the failing prerequisite before retrying rather than repeating the same call."
+        )
+
+    description = (
+        f"Verified {('recovery ' if recovered else '')}engineering procedure for {ext_note} using {cmd_note.replace('`', '')}."
+    )[:170]
+    markdown = (
+        "---\n"
+        f"name: {skill_name}\n"
+        f"description: {description}\n"
+        "tags:\n"
+        "  - procedural-v2\n"
+        "  - auto-captured\n"
+        + ("  - recovered\n" if recovered else "")
+        + "---\n\n"
+        f"# {skill_name}\n\n"
+        "## When to Use\n"
+        f"- Use when modifying {ext_note} and validating changes with {cmd_note}.\n\n"
+        "## Procedure\n"
+        + "\n".join(steps)
+        + "\n\n## Verification\n"
+        "- Confirm modified files pass diagnostics and test/build commands cleanly before reporting completion.\n"
+    )
+    ok, _reason = validate_procedural_skill_draft(skill_name, markdown)
+    if not ok:
+        return None
+    return {"name": skill_name, "markdown": markdown}
+
+
+def skills_index_prompt_block(
+    rt: Any,
+    *,
+    workspace: Path | None = None,
+    share_owner_context: bool = True,
+    disabled_ids: Iterable[str] = (),
+    max_chars: int = 2000,
+    max_skills: int = 22,
+) -> str:
+    """Build a cache-stable, skills-guard-verified ``<available_skills>`` prompt index."""
+    ws = workspace or getattr(rt, "workspace", None)
+    stores: list[tuple[str, Path, bool]] = []
+    if ws is not None:
+        stores.append(("workspace", Path(ws), False))
+    if share_owner_context:
+        state_dir = getattr(rt, "state_dir", None)
+        if state_dir is not None:
+            stores.append(("state", Path(state_dir), False))
+        stores.append(("shared", _shared_skills_parent(), True))
+
+    excluded = tuple(
+        sorted(
+            item[6:]
+            for item in disabled_ids
+            if isinstance(item, str) and item.startswith("skill:") and len(item) > 6
+        )
+    )
+    if "skills:index" in set(disabled_ids):
+        return ""
+
+    mtime_sig: list[tuple[str, float]] = []
+    for _, root, _ in stores:
+        sdir = root if root.name == "skills" else (root / "skills")
+        try:
+            mtime_sig.append((str(sdir), sdir.stat().st_mtime if sdir.is_dir() else 0.0))
+        except OSError:
+            mtime_sig.append((str(sdir), 0.0))
+
+    cache_key = (tuple(mtime_sig), excluded, max_chars, max_skills)
+    cached = getattr(rt, "_skills_index_cache", None)
+    if cached is not None and cached[0] == cache_key:
+        return str(cached[1])
+
+    state_dir = getattr(rt, "state_dir", None)
+    cache_dir = (Path(state_dir) / "skill-scan-cache") if state_dir is not None else None
+    rendered = build_skills_index_prompt(
+        stores,
+        cache_dir=cache_dir,
+        exclude_names=excluded,
+        max_chars=max_chars,
+        max_skills=max_skills,
+    )
+    try:
+        rt._skills_index_cache = (cache_key, rendered)
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).debug("Unable to cache skills index on runtime", exc_info=True)
+    return rendered
 
 
 def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
@@ -196,7 +329,7 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
                 except (ValueError, OSError, SkillStoreError) as exc:
                     logging.getLogger(__name__).debug("Omitting unreadable generated skill (%s)", type(exc).__name__)
                     continue
-                if legacy_auto_capture(text):
+                if is_boilerplate_auto_skill(md.parent.name, text):
                     continue
             try:
                 st = md.stat()

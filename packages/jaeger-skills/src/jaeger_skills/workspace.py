@@ -295,7 +295,13 @@ class WorkspaceSkillStore:
                 clean, text, skill_file = self._load_verified(entry.name)
             except (SkillValidationError, SkillStoreError, OSError):
                 continue  # never surface unsafe or invalid files
-            if legacy_auto_capture(text):
+            if legacy_auto_capture(text) or (
+                clean.startswith("auto-")
+                and (
+                    clean.startswith("auto-other-tool")
+                    or "select an authorized tool and verify the result." in text.lower()
+                )
+            ):
                 continue
             fm = parse_frontmatter(text)
             candidates.append(

@@ -16,11 +16,14 @@ improves without slowing down interactive responses:
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
+
+logger = logging.getLogger(__name__)
 
 _CORRECTION_RE = re.compile(
     r"\b(?:from now on|don'?t do|do not do|stop doing|never do|not readable|lead with the answer|"
@@ -69,9 +72,83 @@ def _slugify(text: str) -> str:
 # copy arbitrary names, arguments, prompts, outcomes or errors into global sinks.
 _GENERAL_TOOLS = frozenset({
     "read_file", "write_file", "list_files", "edit_file", "search_files", "apply_patch",
+    "glob", "code_diagnostics", "browser_verify_local",
     "shell", "run_command", "web_search", "web_fetch", "browser", "remote_exec",
     "memory_remember", "memory_recall", "send_chat_media", "git_diff", "git_status",
+    "delegate_task", "search_workspace_skills", "load_workspace_skill", "save_workspace_skill",
 })
+
+# Strict allowlist of generic engineering tool/command families — never copy paths,
+# arguments, repo names, or raw user text into global skill synthesis payloads.
+_SAFE_CMD_FAMILIES = frozenset({
+    "pytest", "python", "python3", "ruff", "mypy", "pyright", "npm", "npx", "pnpm",
+    "yarn", "vite", "vitest", "tsc", "eslint", "node", "git", "cargo", "go", "swift",
+    "xcodebuild", "make", "uv", "curl",
+})
+_SAFE_FILE_EXTS = frozenset({
+    ".py", ".ts", ".tsx", ".js", ".jsx", ".css", ".html", ".json", ".toml", ".yaml",
+    ".yml", ".md", ".sql", ".sh", ".swift", ".rs", ".go",
+})
+_EXT_RE = re.compile(r"(?i)(\.[a-z0-9]{1,6})\b")
+_VERIFICATION_TOOLS = frozenset({"shell", "run_command", "code_diagnostics", "browser_verify_local"})
+
+
+def _extract_procedure_evidence(
+    raw_calls: Sequence[Any],
+    *,
+    unique_tools: Sequence[str],
+    failed_tools: Sequence[str],
+    recovered_from_errors: bool,
+    verdict: str,
+    source: str,
+) -> dict[str, Any]:
+    """Extract strictly privacy-safe structural evidence for procedural skill synthesis."""
+    cmd_families: list[str] = []
+    file_exts: list[str] = []
+    tool_sequence: list[str] = []
+    saw_edit = False
+    verified_after_edit = False
+    for tc in raw_calls:
+        if isinstance(tc, Mapping):
+            raw_name = str(tc.get("tool") or tc.get("name") or "").strip()
+            args = tc.get("arguments") or tc.get("args") or {}
+        else:
+            raw_name = str(getattr(tc, "tool", None) or getattr(tc, "name", None) or "").strip()
+            args = getattr(tc, "arguments", None) or getattr(tc, "args", None) or {}
+        tool = _general_tool(raw_name) if raw_name else ""
+        if tool:
+            if not tool_sequence or tool_sequence[-1] != tool:
+                tool_sequence.append(tool)
+            if tool in ("edit_file", "write_file", "apply_patch"):
+                saw_edit = True
+            elif saw_edit and tool in _VERIFICATION_TOOLS:
+                verified_after_edit = True
+        if not isinstance(args, Mapping):
+            continue
+        cmd_raw = str(args.get("command") or args.get("cmd") or "").strip()
+        if cmd_raw and tool in ("shell", "run_command"):
+            for tok in re.findall(r"[A-Za-z0-9_.-]+", cmd_raw):
+                base = tok.rsplit("/", 1)[-1].lower()
+                if base in _SAFE_CMD_FAMILIES and base not in cmd_families:
+                    cmd_families.append(base)
+        path_raw = str(args.get("path") or args.get("file_path") or args.get("target") or "").strip()
+        if path_raw:
+            for ext in _EXT_RE.findall(path_raw):
+                low = ext.lower()
+                if low in _SAFE_FILE_EXTS and low not in file_exts:
+                    file_exts.append(low)
+    return {
+        "tools": list(unique_tools[:10]),
+        "tool_sequence": tool_sequence[:12],
+        "tool_count": len(raw_calls),
+        "failed_tools": list(failed_tools[:6]),
+        "recovered_from_errors": bool(recovered_from_errors),
+        "command_families": cmd_families[:8],
+        "file_extensions": file_exts[:6],
+        "verified_after_edit": bool(verified_after_edit),
+        "verdict": verdict,
+        "source": source,
+    }
 
 
 def _general_tool(name: str) -> str:
@@ -123,6 +200,8 @@ class PostTaskReflector:
         skill_saver: Callable[[str, str], Any] | None = None,
         skill_evolver: Callable[[str, str], Any] | None = None,
         skill_reader: Callable[[str], str | None] | None = None,
+        skill_synthesizer: Callable[[Mapping[str, Any]], Mapping[str, str] | None] | None = None,
+        allow_generic_template_skills: bool = True,
         memory_sync: Callable[[], Any] | None = None,
         event_publisher: Callable[[str, Mapping[str, Any]], None] | None = None,
         is_estop: Callable[[], bool] | None = None,
@@ -134,6 +213,8 @@ class PostTaskReflector:
         self._skill_saver = skill_saver
         self._skill_evolver = skill_evolver
         self._skill_reader = skill_reader
+        self._skill_synthesizer = skill_synthesizer
+        self._allow_generic_template_skills = bool(allow_generic_template_skills)
         self._memory_sync = memory_sync
         self._publish = event_publisher
         self._is_estop = is_estop or (lambda: False)
@@ -232,6 +313,163 @@ class PostTaskReflector:
             with self._lock:
                 self._last_error = f"graph:{type(exc).__name__}"
             return False
+
+    def _capture_procedural_skill(
+        self,
+        *,
+        slug: str,
+        raw_calls: Sequence[Any],
+        tool_names: Sequence[str],
+        unique_tools: Sequence[str],
+        failed_tools: Sequence[str],
+        recovered_from_errors: bool,
+        verdict: str,
+        source: str,
+    ) -> str:
+        """Synthesize or refine a verified procedural skill without generating junk boilerplate."""
+        if self._skill_saver is None:
+            return ""
+        sig = f"{slug}:{','.join(sorted(unique_tools[:5]))}:{'rec' if recovered_from_errors else 'ok'}"
+        qualifies_for_skill = (
+            len(unique_tools) >= self._min_tools_for_skill
+            or (recovered_from_errors and len(tool_names) >= self._min_tools_for_skill)
+        )
+        if not qualifies_for_skill or sig in self._captured_signatures:
+            return ""
+
+        if self._skill_synthesizer is not None:
+            evidence = _extract_procedure_evidence(
+                raw_calls,
+                unique_tools=unique_tools,
+                failed_tools=failed_tools,
+                recovered_from_errors=recovered_from_errors,
+                verdict=verdict,
+                source=source,
+            )
+            try:
+                draft = self._skill_synthesizer(evidence)
+            except Exception:  # noqa: BLE001
+                logger.debug("Procedural skill synthesizer failed; skipping skill capture", exc_info=True)
+                draft = None
+            if not isinstance(draft, Mapping):
+                return ""
+            synth_name = str(draft.get("name") or "").strip().lower()
+            synth_md = str(draft.get("markdown") or "").strip()
+            if not synth_name or not synth_md or synth_name.startswith("auto-other-tool"):
+                return ""
+            return self._persist_synthesized_skill(synth_name, synth_md, sig=sig)
+
+        if not self._allow_generic_template_skills:
+            return ""
+        if not any(t != "other_tool" for t in unique_tools):
+            return ""
+        return self._persist_template_skill(
+            slug=slug,
+            tool_names=tool_names,
+            unique_tools=unique_tools,
+            failed_tools=failed_tools,
+            recovered_from_errors=recovered_from_errors,
+            source=source,
+            sig=sig,
+        )
+
+    def _persist_synthesized_skill(self, skill_name: str, skill_md: str, *, sig: str) -> str:
+        """Save or safely evolve a synthesized ``procedural-v2`` skill without touching manual skills."""
+        try:
+            existing_md = self._skill_reader(skill_name) if self._skill_reader is not None else None
+            if existing_md is not None:
+                header = existing_md.partition("\n---\n")[0].splitlines()
+                if self._skill_evolver is None or "  - procedural-v2" not in header:
+                    return ""
+                self._skill_evolver(skill_name, skill_md)
+            else:
+                assert self._skill_saver is not None
+                self._skill_saver(skill_name, skill_md)
+            with self._lock:
+                self._captured_signatures.add(sig)
+            return skill_name
+        except Exception:  # noqa: BLE001
+            logger.debug("Refused or failed to persist synthesized skill %r", skill_name, exc_info=True)
+            return ""
+
+    def _persist_template_skill(
+        self,
+        *,
+        slug: str,
+        tool_names: Sequence[str],
+        unique_tools: Sequence[str],
+        failed_tools: Sequence[str],
+        recovered_from_errors: bool,
+        source: str,
+        sig: str,
+    ) -> str:
+        skill_name = f"auto-{slug}"
+        steps_md = "\n".join(
+            f"{idx + 1}. Run `{t}` and verify concrete output before proceeding."
+            if t != "other_tool" else f"{idx + 1}. Select an authorized tool and verify the result."
+            for idx, t in enumerate(unique_tools[:8])
+        )
+        recovery_section = (
+            "\n## Edge Cases & Recovery\n"
+            f"- Prior run hit errors in `{', '.join(failed_tools[:5])}` before succeeding; "
+            "verify prerequisites and handle those failures explicitly.\n"
+            if recovered_from_errors
+            else ""
+        )
+        skill_md = (
+            "---\n"
+            f"name: {skill_name}\n"
+            f"description: General workflow using {slug}\n"
+            "tags:\n"
+            "  - auto-captured\n"
+            "  - generalized-workflow-v1\n"
+            f"  - {source}\n"
+            + ("  - recovered\n" if recovered_from_errors else "")
+            + "---\n\n"
+            f"# {skill_name}\n\n"
+            f"Captured automatically from a verified multi-step run (`{len(tool_names)}` tool calls).\n\n"
+            "## Trigger\n"
+            "Consider this sequence only when the current task requires these tools and permits their use.\n\n"
+            "## Verified Tool Sequence\n"
+            f"{steps_md}\n"
+            f"{recovery_section}\n"
+            "## Verified Outcome Pattern\n"
+            "Confirm the final state with real tool output before reporting completion.\n"
+        )
+        try:
+            existing_md = self._skill_reader(skill_name) if self._skill_reader is not None else None
+            if existing_md is not None:
+                header = existing_md.partition("\n---\n")[0].splitlines()
+                if (
+                    self._skill_evolver is not None
+                    and "  - generalized-workflow-v1" in header
+                    and f"description: General workflow using {slug}" in header
+                    and "  - auto-captured" in header
+                    and len(existing_md) < 8000
+                ):
+                    patch_note = (
+                        f"\n### Refined Run ({time.strftime('%Y-%m-%d')})\n"
+                        f"- Tools verified: `{', '.join(unique_tools[:8])}` ({len(tool_names)} calls)\n"
+                        + (
+                            f"- Edge-case recovery: handled failure in `{', '.join(failed_tools[:5])}`\n"
+                            if recovered_from_errors
+                            else ""
+                        )
+                        + "- Verify the current result independently.\n"
+                    )
+                    self._skill_evolver(skill_name, existing_md.rstrip() + "\n" + patch_note)
+                    with self._lock:
+                        self._captured_signatures.add(sig)
+                    return skill_name
+                return ""
+            assert self._skill_saver is not None
+            self._skill_saver(skill_name, skill_md)
+            with self._lock:
+                self._captured_signatures.add(sig)
+            return skill_name
+        except Exception:  # noqa: BLE001
+            logger.debug("Template skill capture failed for %r", skill_name, exc_info=True)
+            return ""
 
     def schedule_reflection(
         self,
@@ -342,83 +580,16 @@ class PostTaskReflector:
                 confidence=0.9 if recovered_from_errors else 0.85,
             )
 
-            sig = f"{slug}:{','.join(sorted(unique_tools[:5]))}:{'rec' if recovered_from_errors else 'ok'}"
-            qualifies_for_skill = (
-                len(unique_tools) >= self._min_tools_for_skill
-                or (recovered_from_errors and len(tool_names) >= self._min_tools_for_skill)
+            skill_captured = self._capture_procedural_skill(
+                slug=slug,
+                raw_calls=raw_calls,
+                tool_names=tool_names,
+                unique_tools=unique_tools,
+                failed_tools=failed_tools,
+                recovered_from_errors=recovered_from_errors,
+                verdict=verdict,
+                source=source,
             )
-            if (
-                self._skill_saver is not None
-                and qualifies_for_skill
-                and sig not in self._captured_signatures
-            ):
-                skill_name = f"auto-{slug}"
-                steps_md = "\n".join(
-                    f"{idx + 1}. Run `{t}` and verify concrete output before proceeding."
-                    if t != "other_tool" else f"{idx + 1}. Select an authorized tool and verify the result."
-                    for idx, t in enumerate(unique_tools[:8])
-                )
-                recovery_section = (
-                    "\n## Edge Cases & Recovery\n"
-                    f"- Prior run hit errors in `{', '.join(failed_tools[:5])}` before succeeding; "
-                    "verify prerequisites and handle those failures explicitly.\n"
-                    if recovered_from_errors
-                    else ""
-                )
-                skill_md = (
-                    "---\n"
-                    f"name: {skill_name}\n"
-                    f"description: General workflow using {slug}\n"
-                    "tags:\n"
-                    "  - auto-captured\n"
-                    "  - generalized-workflow-v1\n"
-                    f"  - {source}\n"
-                    + ("  - recovered\n" if recovered_from_errors else "")
-                    + "---\n\n"
-                    f"# {skill_name}\n\n"
-                    f"Captured automatically from a verified multi-step run (`{len(tool_names)}` tool calls).\n\n"
-                    "## Trigger\n"
-                    "Consider this sequence only when the current task requires these tools and permits their use.\n\n"
-                    "## Verified Tool Sequence\n"
-                    f"{steps_md}\n"
-                    f"{recovery_section}\n"
-                    "## Verified Outcome Pattern\n"
-                    "Confirm the final state with real tool output before reporting completion.\n"
-                )
-                try:
-                    existing_md = self._skill_reader(skill_name) if self._skill_reader is not None else None
-                    if existing_md is not None:
-                        header = existing_md.partition("\n---\n")[0].splitlines()
-                        # Hermes-style self-patching: ONLY refine previously auto-captured skills,
-                        # never overwrite hand-authored user skills.
-                        if (
-                            self._skill_evolver is not None
-                            and "  - generalized-workflow-v1" in header
-                            and f"description: General workflow using {slug}" in header
-                            and "  - auto-captured" in header
-                            and len(existing_md) < 8000
-                        ):
-                            patch_note = (
-                                f"\n### Refined Run ({time.strftime('%Y-%m-%d')})\n"
-                                f"- Tools verified: `{', '.join(unique_tools[:8])}` ({len(tool_names)} calls)\n"
-                                + (
-                                    f"- Edge-case recovery: handled failure in `{', '.join(failed_tools[:5])}`\n"
-                                    if recovered_from_errors
-                                    else ""
-                                )
-                                + "- Verify the current result independently.\n"
-                            )
-                            self._skill_evolver(skill_name, existing_md.rstrip() + "\n" + patch_note)
-                            skill_captured = skill_name
-                            with self._lock:
-                                self._captured_signatures.add(sig)
-                    else:
-                        self._skill_saver(skill_name, skill_md)
-                        skill_captured = skill_name
-                        with self._lock:
-                            self._captured_signatures.add(sig)
-                except Exception:  # noqa: BLE001
-                    pass
 
         # 4. Feed CognitiveGraphEngine so multi-factor predictions learn organically
         graph_updated = self._feed_graph(
