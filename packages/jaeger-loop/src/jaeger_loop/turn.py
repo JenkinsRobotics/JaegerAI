@@ -143,6 +143,7 @@ class _TurnState:
             "verdict": verdict, "content": content, "steps": step,
             "messages": ctx.messages, "tool_calls": list(ctx.tool_history),
             "usage": dict(self.usage),
+            "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
             "verification_receipt": self.receipt.to_dict(),
             **outcome,
         }
@@ -537,6 +538,7 @@ def execute_turn(
     liveness_wd: TurnLivenessWatchdog | None = None
     try:
         loop._apply_turn_toolset_routing(prompt)
+        loop._compactions_in_turn = 0
         ctx, used_call_ids = _initial_context(loop, prompt, history)
         issued_call_ids: set[str] = set()
         liveness_wd = _start_liveness_watchdog(loop, ctx, mailbox=mailbox, cancel_scope=cancel_scope)

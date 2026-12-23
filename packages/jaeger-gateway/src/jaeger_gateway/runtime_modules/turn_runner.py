@@ -732,9 +732,9 @@ def _execute_turn_inner(
             elapsed_ms=turn_elapsed_ms,
             session_id=session_id,
         )
+        result["model_id"] = actual_model_id
         if task_route != "default":
             result["task_route"] = task_route
-            result["model_id"] = actual_model_id
         recovered = None if not owner_actions or result.get("verdict") != "complete" else rt.authorized_tasks.recover_from_provider_refusal(
             prompt,
             str(result.get("content") or ""),

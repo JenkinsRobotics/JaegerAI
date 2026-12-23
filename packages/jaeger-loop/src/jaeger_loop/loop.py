@@ -231,6 +231,7 @@ class AgentLoop:
         self._active_tool_order: list[str] = []
         self._active_tool_set: set[str] = set()
         self._deferred_catalog_block: str = ""
+        self._compactions_in_turn: int = 0
         self._context_guard = ContextGuard(
             ContextBudget(ctx_window=self._window),
             summarizer=self._summarize_for_compaction,
@@ -469,6 +470,7 @@ class AgentLoop:
                 )
                 if reference:
                     messages = [{"role": "system", "content": f"Earlier conversation: {reference} (search_offloaded_output)."}, *messages]
+            self._compactions_in_turn += 1
             self._emit("context.compacted", {
                 "used_tokens": used,
                 "ctx_window": window,
