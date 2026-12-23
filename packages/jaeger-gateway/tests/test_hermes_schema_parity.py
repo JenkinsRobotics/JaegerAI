@@ -298,3 +298,78 @@ def test_phone_credential_revision_ignores_non_auth_config_edits(tmp_path: Path)
     )
     rev2 = revision(cfg)
     assert rev2 is not None and rev2 != rev1
+
+
+@pytest.mark.asyncio
+async def test_phone_sessions_profile_all_last_session_distinct_and_ws_filters(tmp_path: Path) -> None:
+    """Verify profile=all on /api/sessions, distinct last_session vs canonical_session, and Hermes WS list filters."""
+    from jaeger_gateway.phone_binding import prepare
+    from jaeger_gateway.phone_directory import PhoneDirectory
+    from jaeger_gateway.phone_transport import PhoneListener
+    from jaeger_gateway.routes_canonical_ws import CallerContext
+
+    store = GatewayStore(tmp_path / "sessions_distinct.db")
+    main = store.main_chat_session()
+    store.append_message(main["session_id"], "user", "persistent msg")
+    other = store.create_session(title="Side Investigation")
+    store.append_message(other["session_id"], "user", "investigate bug")
+    store.append_message(other["session_id"], "assistant", "found root cause")
+    empty = store.create_session(title="Empty Scratch")
+
+    class _AuthStub:
+        def _check_session_visible(self, _caller: Any, _sid: str) -> bool:
+            return True
+
+        def _session_handle(self, row: dict[str, Any], *, caller: Any = None) -> dict[str, Any]:
+            return dict(row, execution_state="idle", revision=1, execution_generation=0)
+
+    directory = PhoneDirectory(store, _AuthStub(), lambda: {"model": "gpt-6-sol", "provider": "openai-codex"})
+    caller = CallerContext("owner:phone:dev1", frozenset({"chat", "phone:approve"}), True, False)
+
+    # 1. WS session.list accepts Hermes archived/min_messages/exclude_sources filters without -32602
+    prof, clean = prepare(
+        directory,
+        caller,
+        "session.list",
+        {"limit": 20, "min_messages": 1, "archived": "exclude", "exclude_sources": "cron,bot_room", "order": "recent"},
+        "dev1",
+    )
+    listed = directory.listing(caller, prof, clean)
+    listed_ids = [s["session_id"] for s in listed["sessions"]]
+    assert other["session_id"] in listed_ids
+    assert empty["session_id"] not in listed_ids
+
+    # 2. PhoneListener profile_listing picks a non-canonical session for last_session + accepts ?profile=all
+    def _phone_sessions(_did: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if method == "phone.home":
+            row = store.get_session(main["session_id"])
+            return {"model": "gpt-6-sol", "provider": "openai-codex", "chat": dict(row, message_count=1)}
+        if method == "session.list":
+            p, c = prepare(directory, caller, method, params, "dev1")
+            return directory.listing(caller, p, c)
+        raise AssertionError(method)
+
+    _phone_sessions.directory = directory  # type: ignore[attr-defined]
+
+    class _AllowListener(PhoneListener):
+        specialist_access = True
+
+        async def authenticated(self, _token: str) -> str:
+            return "dev1"
+
+    listener = _AllowListener(store=store, handler=None, session_list=_phone_sessions)
+    prof_payload = await listener.profile_listing("dev1", include_sessions=True)
+    p0 = prof_payload["profiles"][0]
+    assert p0["canonical_session"]["id"] == main["session_id"]
+    assert p0["last_session"]["id"] == other["session_id"]
+    assert p0["last_session"]["id"] != p0["canonical_session"]["id"]
+
+    app = web.Application()
+    app.router.add_get("/api/sessions", listener.list_sessions)
+    async with TestClient(TestServer(app)) as client:
+        resp = await client.get("/api/sessions?profile=all&min_messages=1&archived=exclude&order=recent")
+        assert resp.status == 200
+        body = await resp.json()
+        ids = [s["id"] for s in body["sessions"]]
+        assert other["session_id"] in ids
+        assert empty["session_id"] not in ids

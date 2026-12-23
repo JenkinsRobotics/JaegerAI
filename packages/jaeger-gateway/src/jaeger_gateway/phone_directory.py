@@ -81,6 +81,25 @@ class PhoneDirectory:
         if scope not in ("stored", "live"):
             scope = "stored"
         include_hidden = bool(params.get("include_hidden"))
+        archived_mode = str(params.get("archived") or "exclude").strip().lower()
+        if archived_mode not in ("exclude", "only", "include"):
+            archived_mode = "exclude"
+        min_messages = self._bound(params, "min_messages", 0, 0, 100_000)
+        source_filter = str(params.get("source") or "").strip()
+        raw_sources = params.get("sources")
+        sources_filter: set[str] = set()
+        if isinstance(raw_sources, str):
+            sources_filter = {s.strip() for s in raw_sources.split(",") if s.strip()}
+        elif isinstance(raw_sources, (list, tuple)):
+            sources_filter = {str(s).strip() for s in raw_sources if str(s).strip()}
+        if source_filter:
+            sources_filter.add(source_filter)
+        raw_excl = params.get("exclude_sources")
+        exclude_sources: set[str] = set()
+        if isinstance(raw_excl, str):
+            exclude_sources = {s.strip() for s in raw_excl.split(",") if s.strip()}
+        elif isinstance(raw_excl, (list, tuple)):
+            exclude_sources = {str(s).strip() for s in raw_excl if str(s).strip()}
         search = params.get("search")
         if search is None:
             search = params.get("q")
@@ -95,10 +114,22 @@ class PhoneDirectory:
         start = 0
         while True:
             raw = self.store.list_sessions_with_counts(
-                limit=200, offset=start, search=search or "", include_archived=False,
+                limit=200, offset=start, search=search or "", include_archived=(archived_mode != "exclude"),
                 include_external=False, visibility=caller.approvals.sessions)
             for row in raw:
                 if session_profile(row) != profile:
+                    continue
+                is_arch = bool(row.get("archived") or (row.get("metadata") or {}).get("archived") or row.get("status") == "archived")
+                if archived_mode == "exclude" and is_arch:
+                    continue
+                if archived_mode == "only" and not is_arch:
+                    continue
+                if int(row.get("message_count") or 0) < min_messages:
+                    continue
+                row_src = "bot_room" if self._is_group_room_session(row) else str((row.get("metadata") or {}).get("source") or "local")
+                if sources_filter and row_src not in sources_filter:
+                    continue
+                if exclude_sources and row_src in exclude_sources:
                     continue
                 if title == "Bot Chat":
                     if row["session_id"] != home_id(profile):
@@ -173,11 +204,13 @@ class PhoneDirectory:
                 item["canonical_session"] = with_session_usage(item["canonical_session"])
             if include_sessions:
                 listed = await asyncio.to_thread(
-                    session_list, device_id, "session.list", dict(profile=key, limit=1)
+                    session_list, device_id, "session.list", dict(profile=key, limit=10, min_messages=1)
                 ) or {}
-                sess = (listed.get("sessions") or [None])[0]
+                canon_id = (item.get("canonical_session") or {}).get("id")
+                cands = listed.get("sessions") or []
+                sess = next((s for s in cands if s.get("session_id") != canon_id), cands[0] if cands else None)
                 if sess:
-                    item["last_session"] = dict(id=sess["session_id"], title=sess["title"], preview="",
+                    item["last_session"] = dict(id=sess["session_id"], title=sess["title"], preview=str(sess.get("preview") or ""),
                         message_count=sess.get("message_count") or 0, started_at=sess["created_at"],
                         last_active=sess["updated_at"])
                     item["last_session"] = with_session_usage(item["last_session"])

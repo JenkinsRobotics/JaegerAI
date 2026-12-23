@@ -188,6 +188,8 @@ def _register_profile_session_listing_routes(
         }
         if search:
             payload["search"] = search.lower()
+        _log.warning("[phone-http] GET /api/profiles/sessions profile=%s qkeys=%s -> %d/%d",
+                     prof_filter, sorted(request.query.keys()), len(window), len(rows))
         return no_store_json(payload)
 
     async def profiles_sessions_sidebar(request: web.Request) -> web.Response:
@@ -216,6 +218,8 @@ def _register_profile_session_listing_routes(
                 window.append(r)
                 seen_ids.add(r["id"])
         profiles_truncated = {prof: count > recents_limit for prof, count in profile_totals.items()}
+        _log.warning("[phone-http] GET /api/profiles/sessions/sidebar profile=%s -> %d/%d",
+                     recents_profile, len(window), len(rows))
         return no_store_json({
             "recents": {
                 "sessions": window,

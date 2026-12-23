@@ -10,6 +10,8 @@ _log = logging.getLogger(__name__)
 _LIST_SAFE = frozenset({
     "limit", "offset", "title", "search", "include_hidden", "exact_title", "q",
     "scope", "picker", "query", "cursor", "workspace",
+    "archived", "order", "min_messages", "source", "sources", "exclude_sources",
+    "include_subagents", "include_children", "cwd_prefix", "full",
 })
 
 

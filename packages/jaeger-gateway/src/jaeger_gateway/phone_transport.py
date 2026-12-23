@@ -186,7 +186,9 @@ class PhoneListener:
             memory_provider="", memory_options=[], context_engine="", context_options=[])))
 
     def request_profile(self, request):
-        key = request.query.get("profile") or "default"
+        key = (request.query.get("profile") or "default").strip() or "default"
+        if key == "all":
+            return "default"
         if key != "default" and not getattr(self, "specialist_access", False):
             raise web.HTTPNotFound()
         if key != "default":
@@ -265,6 +267,8 @@ class PhoneListener:
         total = len(all_rows)
         rows = all_rows[offset:offset + limit] if limit > 0 else []
         more = (offset + len(rows)) < total
+        _LOG.warning("[phone-http] GET /api/sessions profile=%s qkeys=%s -> %d/%d",
+                     profile, sorted(request.query.keys()), len(rows), total)
         return web.json_response(dict(sessions=rows, storage={}, limit=limit, offset=offset,
                                       total=total, has_more=more))
 
@@ -392,19 +396,23 @@ class PhoneListener:
             # The main chat is the stable target of the agent card, independent of recent chats.
             home = await asyncio.to_thread(self.session_list, device_id, "phone.home", {})
             profile.update(model=home["model"], provider=home["provider"])
+            canon_id = None
             if home["chat"]:
                 chat = home["chat"]
+                canon_id = chat["session_id"]
                 msg_count = chat.get("message_count") or 0
                 profile["canonical_session"] = dict(
-                    id=chat["session_id"], resolved_id=chat["session_id"], root_title=chat["title"],
+                    id=canon_id, resolved_id=canon_id, root_title=chat["title"],
                     title=chat["title"], started_at=self._as_epoch(chat["created_at"]),
                     last_active=self._as_epoch(chat["updated_at"]),
-                    message_count=msg_count, live_message_count=msg_count, preview="")
+                    message_count=msg_count, live_message_count=msg_count, preview=str(chat.get("preview") or ""))
                 profile["canonical_session"] = with_session_usage(profile["canonical_session"])
-            listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=1))
-            if listing["sessions"]:
-                latest = listing["sessions"][0]
-                profile["last_session"] = dict(id=latest["session_id"], title=latest["title"], preview="",
+            listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=10, min_messages=1))
+            cands = listing.get("sessions") or []
+            latest = next((s for s in cands if s.get("session_id") != canon_id), cands[0] if cands else None)
+            if latest:
+                profile["last_session"] = dict(id=latest["session_id"], title=latest["title"],
+                                               preview=str(latest.get("preview") or ""),
                                                message_count=latest["message_count"] or 0,
                                                started_at=self._as_epoch(latest["created_at"]),
                                                last_active=self._as_epoch(latest["updated_at"]))

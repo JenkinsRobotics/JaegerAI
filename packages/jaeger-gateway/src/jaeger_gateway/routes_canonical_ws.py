@@ -1048,6 +1048,10 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                     if profile != "default" and "phone:specialist" not in caller.scopes:
                         raise ContractValidationError(4003, "Profile unavailable on this pairing")
                     result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
+                    if method in ("profiles.list", "session.list", "session.create", "session.resume", "session.active_list"):
+                        cnt = len(result.get("sessions") or result.get("profiles") or []) if isinstance(result, dict) else 0
+                        logger.warning("[phone-ws] ok method=%s profile=%s pkeys=%s count=%d",
+                                       method, profile, sorted(params.keys()) if isinstance(params, dict) else [], cnt)
                 else:
                     if method in EXTENDED_PHONE_WS_METHODS:
                         _pstate = app.get(PHONE_BRIDGE_STATE_KEY) or PhoneBridgeState()
@@ -1084,6 +1088,9 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                     }
                 )
             except ContractValidationError as exc:
+                if phone:
+                    logger.warning("[phone-ws] err method=%s code=%s msg=%s pkeys=%s",
+                                   method, exc.code, str(exc), sorted(params.keys()) if isinstance(params, dict) else [])
                 err_obj: dict[str, Any] = {"code": exc.code, "message": str(exc)}
                 if exc.field_path:
                     err_obj["field_path"] = exc.field_path
