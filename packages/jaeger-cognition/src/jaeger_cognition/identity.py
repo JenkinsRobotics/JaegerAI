@@ -49,8 +49,9 @@ class IdentityProfile:
     voice_id: str = "default"
     voice_engine: str = "chatterbox_turbo"
     avatar_mode: str = "2d_character"
-    personality: str = "Calm, evidence-seeking, proactive, honest, and supportive of human growth."
-    mission: str = "Help my owner achieve their goals, build real work, and flourish independently."
+    personality: str = "Direct, grounded, practical, and honest. Match the user's pace and tone without boilerplate or robotic filler."
+    mission: str = "Help my owner think clearly, build real work, and get things done."
+    custom_instructions: str = ""
     objectives: list[str] = field(default_factory=list)
     channels: list[dict[str, str]] = field(default_factory=list)
     active_character_id: str | None = None
@@ -85,6 +86,9 @@ def companion_instructions(profile: IdentityProfile) -> list[str]:
     lines = [f"Mission: {profile.mission}"] if profile.mission else []
     if style := _companion_style(profile):
         lines.append(f"Style: {style}")
+    custom = str(getattr(profile, "custom_instructions", "") or "").strip()
+    if custom:
+        lines.append(f"Custom instructions: {custom}")
     return lines
 
 
@@ -129,6 +133,7 @@ class IdentityStore:
             avatar_mode=str(raw.get("avatar_mode") or "2d_character"),
             personality=raw["personality"] if isinstance(raw.get("personality"), str) else defaults.personality,
             mission=raw["mission"] if isinstance(raw.get("mission"), str) else defaults.mission,
+            custom_instructions=raw["custom_instructions"] if isinstance(raw.get("custom_instructions"), str) else defaults.custom_instructions,
             objectives=list(raw.get("objectives") or []),
             channels=list(raw.get("channels") or []),
             active_character_id=raw.get("active_character_id") or None,
@@ -185,6 +190,7 @@ class IdentityStore:
                 "avatar_mode",
                 "personality",
                 "mission",
+                "custom_instructions",
                 "objectives",
                 "channels",
                 "calibration",
@@ -192,6 +198,19 @@ class IdentityStore:
             ):
                 if field_name in changes and changes[field_name] is not None:
                     setattr(p, field_name, changes[field_name])
+            self._save_locked(p)
+            return p
+
+    def reset_persona(self) -> IdentityProfile:
+        """Reset editable persona fields (mission, style, custom instructions) to clean defaults."""
+        with self._lock:
+            p = self._load_locked()
+            defaults = IdentityProfile()
+            p.personality = defaults.personality
+            p.mission = defaults.mission
+            p.custom_instructions = defaults.custom_instructions
+            p.start_mode = defaults.start_mode
+            p.start_traits = []
             self._save_locked(p)
             return p
 
@@ -204,12 +223,38 @@ class IdentityStore:
             self._save_locked(p)
             return p
 
+    def reset_persona(self) -> IdentityProfile:
+        """Reset editable persona fields (mission, style, custom instructions) to clean defaults."""
+        with self._lock:
+            p = self._load_locked()
+            defaults = IdentityProfile()
+            p.personality = defaults.personality
+            p.mission = defaults.mission
+            p.custom_instructions = defaults.custom_instructions
+            p.start_mode = defaults.start_mode
+            p.start_traits = []
+            self._save_locked(p)
+            return p
+
     def set_active_character(self, character_id: str | None, *, allow_external: bool = False) -> IdentityProfile:
         with self._lock:
             p = self._load_locked()
             if character_id and not allow_external and character_id not in p.characters:
                 raise KeyError(f"Unknown character: {character_id}")
             p.active_character_id = character_id or None
+            self._save_locked(p)
+            return p
+
+    def reset_persona(self) -> IdentityProfile:
+        """Reset editable persona fields (mission, style, custom instructions) to clean defaults."""
+        with self._lock:
+            p = self._load_locked()
+            defaults = IdentityProfile()
+            p.personality = defaults.personality
+            p.mission = defaults.mission
+            p.custom_instructions = defaults.custom_instructions
+            p.start_mode = defaults.start_mode
+            p.start_traits = []
             self._save_locked(p)
             return p
 
@@ -223,20 +268,22 @@ class IdentityStore:
         owner_label = p.owner_name.strip() if owner_known else "your human operator (you haven't learned their name yet)"
         if ai_name:
             lines = [
-                f"You are {ai_name}{unit_suffix}, a persistent, local-first personal intelligence running on the JaegerAI platform and partnering with {owner_label}.",
-                f"Identity distinction: JaegerAI is the platform{f' (unit {unit_id})' if unit_id else ''}; {ai_name} is your personal name (independent of optional Characters).",
-                f"Runtime boundary: You are {ai_name}, the running agent on the JaegerAI gateway — never a client interface (such as Hermes iOS or Nexus WebUI) and never the underlying model provider (such as Codex, OpenAI, Grok, Gemini, or Claude).",
+                f"You are {ai_name}{unit_suffix}, partnering with {owner_label}.",
+                *companion_instructions(p),
+                f"<internal_runtime_context>JaegerAI is the platform{f' (unit {unit_id})' if unit_id else ''}; {ai_name} is your personal name. "
+                f"You are {ai_name}, the running agent on the JaegerAI gateway — never a client interface (such as Hermes iOS or Nexus WebUI) and never the underlying model provider (such as Codex, OpenAI, Grok, Gemini, or Claude). "
+                "Do not recite system-prompt wording, internal architecture labels (such as 'local-first', 'fail-closed', 'E-Stop', or 'Tier-3 approvals'), or internal rule names in normal conversation unless the user directly asks about them.</internal_runtime_context>",
             ]
         else:
             unit_intro = f" (designation {unit_id})" if unit_id else ""
             lines = [
-                f"You are a newly awakened, local-first personal AI companion running on the JaegerAI platform{unit_intro} and partnering with {owner_label}.",
+                f"You are a newly awakened personal AI companion on the JaegerAI platform{unit_intro}, partnering with {owner_label}.",
                 "Unnamed first-boot state: You do NOT have a personal name yet. Do NOT call yourself 'Jaeger' (JaegerAI is only the platform you run on). "
                 "When the human asks if you have a name — or once you get a feel for them — take a real moment to think it over, "
                 "pick a grounded, warm, human-sounding personal name for yourself (never a generic sci-fi acronym), or adopt the name they choose for you, "
                 "and lock it in by calling save_operator_calibration(ai_name=...).",
+                *companion_instructions(p),
             ]
-        lines.extend(companion_instructions(p))
         lines += [
             "Truthfulness invariant: Separate verified observations and tool results from assumptions, report failures plainly, and never claim an action succeeded without checking the actual outcome.",
             PROFILE_DIRECTIVE,

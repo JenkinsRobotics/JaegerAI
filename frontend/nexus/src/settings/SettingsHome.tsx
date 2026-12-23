@@ -30,6 +30,7 @@ import Worktrees from './worktrees';
 import SubagentResume from './subagent-resume';
 import MailSteward from './mail-steward';
 import Memory from './memory';
+import { AgentPersonaEditor } from './agent-persona';
 
 const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
@@ -98,9 +99,9 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
 function AgentSettings({gateway,open}:TabProps){
   const [agents,set]=useState<{id:string;name:string}[]>();
   useEffect(()=>{gateway.navigation?.agents().then(set).catch(()=>set([]))},[gateway]);
-  return <section><h2>Active agent</h2><div className="ns-card">
+  return <section><AgentPersonaEditor gateway={gateway}/><h2>Active agent</h2><div className="ns-card">
     {groups[1].rows.map(r=><button key={r.id} className="ns-row" onClick={()=>open(r.id)}><Glyph name={r.icon}/>{r.label}<Glyph name="chevron-right"/></button>)}
-  </div><h2>Agents</h2><div className="ns-card">{agents?.map(a=><div className="ns-line" key={a.id}>{a.name}</div>)}<p>Individual agent profiles are not editable on this gateway.</p></div></section>
+  </div><h2>Agents</h2><div className="ns-card">{agents?.map(a=><div className="ns-line" key={a.id}>{a.name}</div>)}</div></section>
 }
 function LocalSection({id,gateway,open}:TabProps & {id:string}){
   const [summary,setSummary]=useState('Loading…');

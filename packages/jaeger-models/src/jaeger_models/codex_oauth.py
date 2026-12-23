@@ -420,7 +420,7 @@ def build_codex_responses_body(
         input_items.append({"role": "user", "content": "Hello"})
 
     instructions = "\n\n".join(system_parts).strip() or (
-        "You are Jaeger, a persistent, local-first personal AI companion running on the JaegerAI gateway."
+        "You are Jaeger, a helpful personal AI partner."
     )
     flat_tools: list[dict[str, Any]] = []
     if tools:

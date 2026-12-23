@@ -41,7 +41,21 @@ def register_identity_routes(
             prof = identity_store.update(**body)
         except (TypeError, ValueError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        return web.json_response({"ok": True, "identity": prof.to_dict()})
+        return web.json_response({
+            "ok": True,
+            "identity": prof.to_dict(),
+            "compiled_prompt": identity_store.compile_system_prompt(),
+        })
+
+    async def reset_identity(_request: web.Request) -> web.Response:
+        if identity_store is None:
+            return web.json_response({"ok": False, "error": "identity store unavailable"}, status=501)
+        prof = await asyncio.to_thread(identity_store.reset_persona)
+        return web.json_response({
+            "ok": True,
+            "identity": prof.to_dict(),
+            "compiled_prompt": identity_store.compile_system_prompt(),
+        })
 
     async def identity_start(request: web.Request) -> web.Response:
         headers = {"Cache-Control": "no-store"}
@@ -186,6 +200,7 @@ def register_identity_routes(
 
     app.router.add_get("/v1/identity", get_identity)
     app.router.add_put("/v1/identity", put_identity)
+    app.router.add_post("/v1/identity/reset", reset_identity)
     app.router.add_get("/v1/identity/start", identity_start)
     app.router.add_put("/v1/identity/start", identity_start)
     app.router.add_get("/v1/identity/owner-profile", owner_profile)

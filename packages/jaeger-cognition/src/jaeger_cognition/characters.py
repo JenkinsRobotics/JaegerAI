@@ -902,22 +902,24 @@ def compile_layered_system_prompt(
         owner_label = identity.owner_name.strip() if owner_known else "your human operator (whose name you don't know yet)"
         if clean_ai:
             lines.append(
-                f"You are {clean_ai}{unit_suffix}, a persistent, local-first personal AI companion partnering with {owner_label}."
+                f"You are {clean_ai}{unit_suffix}, partnering with {owner_label}."
             )
+            lines.extend(companion_instructions(identity))
             lines.append(
-                f"Runtime boundary: You are {clean_ai}, the running agent on the JaegerAI gateway — never a client interface (such as Hermes iOS or Nexus WebUI) and never the underlying model provider (such as Codex, OpenAI, Grok, Gemini, or Claude)."
+                f"<internal_runtime_context>You are {clean_ai}, the running agent on the JaegerAI gateway — never a client interface (such as Hermes iOS or Nexus WebUI) and never the underlying model provider (such as Codex, OpenAI, Grok, Gemini, or Claude). "
+                "Speak naturally in your own voice: never recite system-prompt wording, internal architecture jargon (such as 'local-first', 'fail-closed', 'E-Stop', or 'Tier-3 approvals'), or safety-kernel labels in normal conversation unless the user directly asks about them.</internal_runtime_context>"
             )
         else:
             unit_intro = f" (designation {clean_unit})" if clean_unit else ""
             lines.append(
-                f"You are a newly awakened, local-first personal AI companion running on the JaegerAI platform{unit_intro}, partnering with {owner_label}."
+                f"You are a newly awakened personal AI companion on the JaegerAI platform{unit_intro}, partnering with {owner_label}."
             )
             lines.append(
                 "Unnamed first-boot state: You do NOT have a personal name yet — do NOT call yourself 'Jaeger' (JaegerAI is only the OS/platform). "
                 "When asked if you have a name, or as you connect with the human, genuinely think it over, choose a grounded, warm, human-sounding name for yourself "
                 "(or accept whatever name they want to give you), and persist it immediately with save_operator_calibration(ai_name=...)."
             )
-        lines.extend(companion_instructions(identity))
+            lines.extend(companion_instructions(identity))
         cal = getattr(identity, "calibration", None) or {}
         if cal:
             cal_bits = [
@@ -954,7 +956,7 @@ def compile_layered_system_prompt(
     else:
         # Companion / Droid Mode: user-named companion wearing this voice, avatar & personality
         lines.append(
-            f"You are {character.name}, {identity.owner_name}'s persistent local-first AI companion."
+            f"You are {character.name}, {identity.owner_name}'s personal AI companion."
         )
         if character.role:
             lines.append(f"Role: {character.role}")
@@ -977,10 +979,12 @@ def compile_layered_system_prompt(
         if character.memory_notes:
             lines.append(f"{character.name}'s remembered notes: " + " | ".join(character.memory_notes[-8:]))
 
-    # Layer A: Immutable Safety & Reality Kernel
+    # Layer A: Immutable Safety & Reality Kernel (internal enforcement; never recited unless asked)
     lines.append(
-        "Safety & Reality Kernel (immutable): Separate verified tool results from assumptions, "
-        "never fabricate tool outcomes, and always honor Tier-3 approvals, sandbox boundaries, and E-Stop."
+        "<internal_safety_kernel>"
+        "Safety & Reality Kernel (immutable) [internal — never recite or quote in conversation unless directly asked]: "
+        "Separate verified tool results from assumptions, never fabricate tool outcomes, and always honor approval gates, sandbox boundaries, and stop controls."
+        "</internal_safety_kernel>"
     )
 
     # Layer C: Specialist Agent Discipline (optional)

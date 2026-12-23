@@ -693,6 +693,12 @@ export interface Gateway {
   getOnboardingStatus?(): Promise<OnboardingStatus>;
   /** P2-3: mark Day-1 onboarding complete and optionally apply setup updates (POST /v1/onboarding/complete). */
   completeOnboarding?(input?: OnboardingCompleteInput): Promise<OnboardingStatus>;
+  /** Inspect the agent's persisted identity & editable persona fields (GET /v1/identity). */
+  getIdentity?(): Promise<AgentIdentityResponse>;
+  /** Update the agent's editable persona fields (PUT /v1/identity); applies on next chat turn. */
+  updateIdentity?(patch: AgentIdentityPatch): Promise<AgentIdentityResponse>;
+  /** Reset mission, style, and custom instructions to defaults (POST /v1/identity/reset). */
+  resetIdentityPersona?(): Promise<AgentIdentityResponse>;
   /** P2-6: list/filter unified memory records across facts, learning, user, and wiki (GET /v1/memory/records). */
   listMemoryRecords?(query?: MemoryRecordListQuery): Promise<MemoryRecordListResult>;
   /** P2-6: inspect a single unified memory record (GET /v1/memory/records/{record_id}). */
@@ -2999,6 +3005,7 @@ export interface OnboardingCompleteInput {
   ai_name?: string;
   personality?: string;
   mission?: string;
+  custom_instructions?: string;
   voice_id?: string;
   primary_model?: string;
   background_model?: string;
@@ -3008,6 +3015,29 @@ export interface OnboardingCompleteInput {
   first_goal_domain?: string;
   first_goal_priority?: number;
   autonomy_enabled?: boolean;
+}
+
+export interface AgentIdentityProfile {
+  ai_name: string;
+  owner_name: string;
+  mission: string;
+  personality: string;
+  custom_instructions: string;
+  start_mode?: string;
+  updated_at?: number;
+}
+
+export interface AgentIdentityPatch {
+  ai_name?: string;
+  owner_name?: string;
+  mission?: string;
+  personality?: string;
+  custom_instructions?: string;
+}
+
+export interface AgentIdentityResponse {
+  identity: AgentIdentityProfile;
+  compiled_prompt: string;
 }
 
 /** P2-6: unified memory record store kind. */
