@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .catalog import BUILTIN_PROFILES
 from .fallback_chain import FallbackReason, classify_provider_error
+from .optional_providers import OPTIONAL_PROVIDER_BY_ID, is_optional_provider_configured
 from .provider_config import PROVIDER_SPECS
 from .providers import ollama_cloud_base_url, resolve_ollama_cloud_key
 
@@ -20,6 +21,22 @@ def check_model_route(
     prefix, separator, suffix = model_id.partition(":")
     specs = {spec.id: spec for spec in PROVIDER_SPECS}
     cli_providers = ("codex", "agy", "agy-gemini", "agy-claude", "agy-acp", "grok", "claude", "gemini-cli")
+    opt_spec = (
+        OPTIONAL_PROVIDER_BY_ID.get(prefix.strip().lower())
+        if separator and not suffix.strip().lower().endswith(("cloud", "-cloud"))
+        else None
+    )
+    if opt_spec is not None and prefix not in specs:
+        requested = suffix
+        result = {"model_id": model_id, "provider": opt_spec.id, "status": "configured", "verified": False}
+        if not requested.strip():
+            return {**result, "status": "missing_model_id"}
+        base_url = (os.environ.get(opt_spec.base_url_env, "") if opt_spec.base_url_env else "").strip() or opt_spec.default_base_url
+        if base_url:
+            result["base_url"] = base_url.rstrip("/")
+        if not is_optional_provider_configured(opt_spec):
+            return {**result, "status": "missing_credentials"}
+        return result
     provider = prefix if separator and prefix in {*specs, "mlx", "gguf", "xai-oauth", *cli_providers} else "ollama"
     requested = suffix if provider == prefix and separator else model_id
     if provider == "ollama" and requested.casefold().endswith((":cloud", "-cloud")):

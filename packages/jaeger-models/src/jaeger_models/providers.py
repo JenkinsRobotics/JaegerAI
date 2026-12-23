@@ -1158,9 +1158,17 @@ def is_cloud_model_id(model_id: str, *, size_bytes: int | None = None) -> bool:
         "openrouter:",
         "gemini:",
         "google:",
+        "google-ai-ultra:",
+        "nous:",
         "ollama_cloud:",
     )):
         return True
+    if ":" in low:
+        from .optional_providers import OPTIONAL_PROVIDER_BY_ID
+        pref = low.split(":", 1)[0]
+        spec = OPTIONAL_PROVIDER_BY_ID.get(pref)
+        if spec is not None:
+            return spec.kind != "local"
     if low.endswith((":cloud", "-cloud")) or ":cloud" in low or "-cloud" in low:
         return True
     return size_bytes is not None and 0 < size_bytes < 50_000
@@ -1260,6 +1268,12 @@ def _build_default_model_inner(
             require_api_key=True,
             **http_timeout,
         )
+    if ":" in chosen and not chosen.startswith(("ollama:", "ollama_cloud:")):
+        from .optional_providers import resolve_optional_provider_model
+
+        optional_model = resolve_optional_provider_model(chosen, timeout_s=timeout_s)
+        if optional_model is not None:
+            return optional_model
     declared_cloud = chosen.startswith("ollama_cloud:")
     if chosen.startswith(("ollama:", "ollama_cloud:")):
         chosen = chosen.split(":", 1)[1]

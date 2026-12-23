@@ -200,7 +200,8 @@ def is_package_installed(package_name: str, *, repo_root: Path | None = None) ->
     mod_name = package_name.replace("-", "_")
     try:
         return importlib.util.find_spec(mod_name) is not None
-    except (ImportError, ValueError):
+    except (ImportError, ValueError) as exc:
+        _LOG.debug("Package spec lookup failed for %s: %s", package_name, exc)
         return False
 
 
@@ -316,7 +317,7 @@ class CapabilityRegistry:
                         try:
                             healthy = bool(p.health_check())
                         except Exception as exc:
-                            _LOG.debug("Health check failed for %s/%s: %s", cap_name, p.provider_id, exc)
+                            _LOG.debug("Health check failed for %s/%s: %s", cap_name, p.provider_id, exc, exc_info=True)
                             healthy = False
                     provs_out.append(p.to_dict(active=(p.provider_id == active_id), installed=installed, healthy=healthy))
                 caps[cap_name] = {
