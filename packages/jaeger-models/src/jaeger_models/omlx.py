@@ -595,6 +595,7 @@ class OmlxLocalModel(OpenAICompatModel):
         temperature: float = 0.2,
         max_tokens: int | None = None,
         cancel_event: threading.Event | None = None,
+        **_kwargs: Any,
     ) -> Mapping[str, Any]:
         res = dict(super().complete(
             messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,

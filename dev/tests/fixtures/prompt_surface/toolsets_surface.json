@@ -1,18 +1,43 @@
 {
   "core_chat_tools": [
+    "apply_patch",
     "ask_user",
+    "browser_verify_local",
+    "code_diagnostics",
+    "delegate_task",
+    "edit_file",
+    "glob",
+    "load_workspace_skill",
     "memory_forget",
     "memory_list",
     "memory_recall",
     "memory_remember",
+    "read_file",
+    "search_files",
+    "search_workspace_skills",
     "self_health",
+    "shell",
     "tool_call",
     "tool_describe",
     "tool_search",
     "web_fetch",
-    "web_search"
+    "web_search",
+    "write_file"
   ],
   "domain_toolsets": [
+    {
+      "description": "Worldview 3D geospatial globe events, provenance inspection, camera focus, and layer controls",
+      "exact_tools": [
+        "worldview_get_selected_event",
+        "worldview_list_events",
+        "worldview_focus_event",
+        "worldview_set_layer_visibility"
+      ],
+      "name": "worldview",
+      "prefixes": [
+        "worldview_"
+      ]
+    },
     {
       "description": "HomeKit / HomeClaw smart lighting, scenes, rooms, and desk lamp control",
       "exact_tools": [
@@ -112,7 +137,7 @@
       "prefixes": []
     },
     {
-      "description": "Workspace files, code editing, tests, shell execution, git, and FTS workspace search/indexing",
+      "description": "Workspace files, code editing, tests, shell execution, git, repo map, PTY, offloaded output, and workspace skills",
       "exact_tools": [
         "read_file",
         "write_file",
@@ -121,13 +146,22 @@
         "search_files",
         "glob",
         "shell",
-        "execute_code",
-        "index_workspace",
-        "search_workspace",
+        "repo_map",
+        "search_offloaded_output",
+        "inspect_evidence",
         "code_diagnostics",
+        "browser_verify_local",
+        "load_workspace_skill",
+        "search_workspace_skills",
+        "save_workspace_skill",
+        "update_workspace_skill",
+        "delegate_task",
         "git_worktree",
+        "execute_code",
         "acp_delegate",
-        "acp_agents_list"
+        "acp_agents_list",
+        "index_workspace",
+        "search_workspace"
       ],
       "name": "coding_workspace",
       "prefixes": [
@@ -182,16 +216,28 @@
       ]
     },
     {
-      "description": "Lightweight always-available core memory, web search, self-health & overflow tool_search",
+      "description": "Always-ready core engineering, memory, web research, skill discovery, and overflow tool_search",
       "exact_tools": [
         "ask_user",
         "self_health",
-        "memory_recall",
-        "memory_remember",
-        "memory_list",
-        "memory_forget",
+        "read_file",
+        "write_file",
+        "edit_file",
+        "apply_patch",
+        "search_files",
+        "glob",
+        "shell",
+        "code_diagnostics",
+        "browser_verify_local",
         "web_search",
         "web_fetch",
+        "memory_recall",
+        "memory_remember",
+        "search_workspace_skills",
+        "load_workspace_skill",
+        "delegate_task",
+        "memory_list",
+        "memory_forget",
         "tool_search",
         "tool_describe",
         "tool_call"

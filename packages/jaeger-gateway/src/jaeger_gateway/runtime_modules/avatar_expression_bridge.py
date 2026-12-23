@@ -8,13 +8,26 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from jaeger_avatar import (
-    SafeAvatarGate,
-    StaleGenerationError,
-    VirtualPerformer,
-    build_coarticulated_rhubarb_track,
-    discover_avatar_packs,
-)
+try:
+    from jaeger_avatar import (
+        SafeAvatarGate,
+        StaleGenerationError,
+        VirtualPerformer,
+        build_coarticulated_rhubarb_track,
+        discover_avatar_packs,
+    )
+except ImportError:  # Optional add-on absent in Portable Core installs
+    SafeAvatarGate = None  # type: ignore[assignment]
+    VirtualPerformer = None  # type: ignore[assignment]
+
+    class StaleGenerationError(RuntimeError):  # type: ignore[no-redef]
+        """Fallback error type when optional jaeger-avatar package is not installed."""
+
+    def build_coarticulated_rhubarb_track(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:  # type: ignore[misc]
+        return []
+
+    def discover_avatar_packs(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:  # type: ignore[misc]
+        return []
 from jaeger_cognition import AVATAR_EMOTIONS, AVATAR_GESTURES, AVATAR_MOVES
 
 from ..coordinator import ACTIVE_RUN_CONTEXT

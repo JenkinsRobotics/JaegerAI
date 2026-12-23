@@ -394,6 +394,7 @@ class OllamaModel:
         max_tokens: int | None = None,
         think: bool | str | None = None,
         cancel_event: threading.Event | None = None,
+        **_kwargs: Any,
     ) -> Mapping[str, Any]:
         if self._is_local_runner():
             from .local_concurrency import shared_local_ollama_gate
@@ -690,6 +691,7 @@ class OpenAICompatModel:
         temperature: float = 0.2,
         max_tokens: int | None = None,
         cancel_event: threading.Event | None = None,
+        **_kwargs: Any,
     ) -> Mapping[str, Any]:
         check_cancelled(cancel_event)
         if self._require_api_key and not self._api_key.strip():
@@ -880,6 +882,7 @@ class AnthropicModel:
         temperature: float = 0.2,
         max_tokens: int | None = None,
         cancel_event: threading.Event | None = None,
+        **_kwargs: Any,
     ) -> Mapping[str, Any]:
         check_cancelled(cancel_event)
         if self._require_api_key and not self._api_key.strip():

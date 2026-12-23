@@ -12,11 +12,21 @@ from .authorized_tasks import (
 from .client import JaegerClient, JaegerClientError
 from .coordinator import RunCoordinator, RunExecutor
 from .modules import MODULE_CATALOG, MODULE_PRESETS, ModuleToggleRegistry
-from .runtime import ModularGatewayRuntime, serve_modular_gateway
-from .server import ACTOR_KEY, create_gateway_app
 from .soak import SoakMonitor
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub, StaleWriterError, format_sse
+
+
+def __getattr__(name: str):
+    if name in ("ModularGatewayRuntime", "serve_modular_gateway"):
+        from . import runtime as _runtime
+
+        return getattr(_runtime, name)
+    if name in ("ACTOR_KEY", "create_gateway_app"):
+        from . import server as _server
+
+        return getattr(_server, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 __all__ = [
     "ACTOR_KEY",

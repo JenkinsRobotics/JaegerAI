@@ -12,7 +12,18 @@ from pathlib import Path
 from typing import Any, Callable
 
 from aiohttp import web
-from jaeger_avatar import AvatarError, build_viseme_timeline
+try:
+    from jaeger_avatar import AvatarError, build_viseme_timeline
+except ImportError:  # Optional add-on absent in Portable Core installs
+
+    class AvatarError(RuntimeError):  # type: ignore[no-redef]
+        def __init__(self, message: str = "avatar subsystem unavailable", status: int = 501) -> None:
+            super().__init__(message)
+            self.status = status
+            self.payload = {"error": message}
+
+    def build_viseme_timeline(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:  # type: ignore[misc]
+        return []
 
 from .routes_helpers import is_owner_actor, strict_json_object
 

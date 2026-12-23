@@ -77,6 +77,7 @@ def test_browser_verify_local_fail_closed_url_validation(tmp_path: Path) -> None
 
 
 def test_browser_verify_local_detects_live_js_error_and_mobile_overflow(tmp_path: Path) -> None:
+    pytest.importorskip("playwright.sync_api")
     broken_html = tmp_path / "broken.html"
     broken_html.write_text(
         "<!doctype html><html><head><title>Broken Demo</title>"
