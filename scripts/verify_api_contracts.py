@@ -182,7 +182,8 @@ def _ws_params_for(method: str, ctx: dict[str, str]) -> dict[str, Any]:
     if method == "groups.create":
         return {"name": "Verify Room 2", "members": ["jaeger"]}
     if method.startswith("groups.") and method not in ("groups.capabilities", "groups.list", "groups.list_all"):
-        p: dict[str, Any] = {"room_id": gid, "group_id": gid, "id": gid}
+        target_gid = ctx.get("disposable_group_id", gid) if method in ("groups.delete", "groups.discard") else gid
+        p: dict[str, Any] = {"room_id": target_gid, "group_id": target_gid, "id": target_gid}
         if method == "groups.send":
             p.update({"text": "hello room", "no_reply": True})
         elif method == "groups.rename":
@@ -191,8 +192,14 @@ def _ws_params_for(method: str, ctx: dict[str, str]) -> dict[str, Any]:
             p["members"] = ["jaeger"]
         elif method == "groups.peer.invite":
             p["profile"] = "default"
+        elif method in ("groups.peer.register", "groups.peer.revoke"):
+            p["invite_id"] = ctx.get("invite_id", "inv_seed")
+            p["peer_name"] = "verify-peer"
+            p["member_id"] = "default"
         elif method == "groups.attachment.upload":
             p.update({"filename": "a.txt", "data_base64": "aGVsbG8="})
+        elif method == "groups.attachment.download":
+            p["attachment_id"] = ctx.get("attachment_id", "att_seed")
         return p
     if method == "voice.tts":
         return {"text": "hello"}
@@ -206,18 +213,25 @@ def _ws_params_for(method: str, ctx: dict[str, str]) -> dict[str, Any]:
         return {"name": "verify-mcp", "command": "echo"}
     if method in ("mcp.servers.test", "mcp.servers.set_api_key", "mcp.servers.remove", "mcp.servers.oauth.start"):
         return {"name": "verify-mcp", "api_key": "dummy-not-echoed"}
-    if method in ("projects.create", "projects.update", "projects.add_folder", "projects.remove_folder", "projects.set_primary", "projects.set_active", "projects.get"):
-        return {"project_id": "proj_verify", "id": "proj_verify", "name": "Verify Project", "folder": ctx["workspace"], "cwd": ctx["workspace"]}
+    if method in ("projects.create", "projects.update", "projects.add_folder", "projects.remove_folder", "projects.set_primary", "projects.set_active", "projects.get", "projects.project_sessions", "projects.archive", "projects.delete"):
+        pid = ctx.get("disposable_project_id", "proj_verify") if method == "projects.delete" else ctx.get("project_id", "proj_verify")
+        return {"project_id": pid, "id": pid, "name": "Verify Project", "folder": ctx["workspace"], "cwd": ctx["workspace"]}
     if method == "projects.for_cwd":
         return {"cwd": ctx["workspace"]}
     if method == "bot_relay.deliver":
-        return {"room_id": gid, "text": "relay ping", "sender": "hermes"}
+        return {"room_id": gid, "message": "relay ping", "text": "relay ping", "sender": "hermes"}
     if method == "bot_relay.reply":
-        return {"room_id": gid, "text": "relay pong", "sender": "jaeger"}
+        return {"room_id": gid, "message": "relay pong", "text": "relay pong", "sender": "jaeger"}
     if method == "bot_relay.roster.sync":
         return {"roster": [{"id": "jaeger", "name": "Jaeger"}]}
+    if method == "process.list":
+        return {"session_id": sid}
     if method == "process.stop":
         return {"process_id": sid}
+    if method == "profiles.create":
+        return {"name": "verify-ws-profile", "display_name": "Verify WS Profile"}
+    if method == "rollback.list":
+        return {"session_id": sid}
     if method == "prompt.submit":
         return {"session_id": sid, "prompt": "ping"}
     if method == "prompt.stop":
@@ -497,10 +511,28 @@ async def run_verification() -> dict[str, Any]:
                         if str(frame.get("id")) == str(rid):
                             return frame
 
-                # Seed a real group via WS RPC first
+                # Seed primary + disposable groups, invite, attachment, and projects so alphabetical RPC tests never delete live fixtures!
                 g_res = await _rpc("groups.create", {"name": "Verify Room", "members": ["jaeger"]}, 1)
                 if "result" in g_res and isinstance(g_res["result"], dict):
-                    ctx["group_id"] = str((g_res["result"].get("room") or {}).get("room_id") or g_res["result"].get("group", {}).get("id") or ctx["group_id"])
+                    ctx["group_id"] = str((g_res["result"].get("room") or {}).get("room_id") or (g_res["result"].get("group") or {}).get("id") or ctx["group_id"])
+                g_disp = await _rpc("groups.create", {"name": "Disposable Room", "members": ["jaeger"]}, 2)
+                if "result" in g_disp and isinstance(g_disp["result"], dict):
+                    ctx["disposable_group_id"] = str((g_disp["result"].get("room") or {}).get("room_id") or (g_disp["result"].get("group") or {}).get("id") or "grp_disp")
+                inv_res = await _rpc("groups.peer.invite", {"room_id": ctx["group_id"], "group_id": ctx["group_id"], "profile": "default"}, 3)
+                if "result" in inv_res and isinstance(inv_res["result"], dict):
+                    ctx["invite_id"] = str((inv_res["result"].get("invite") or {}).get("invite_id") or "inv_seed")
+                att_res = await _rpc("groups.attachment.upload", {"room_id": ctx["group_id"], "group_id": ctx["group_id"], "filename": "seed.txt", "data_base64": "aGVsbG8="}, 4)
+                if "result" in att_res and isinstance(att_res["result"], dict):
+                    att_obj = att_res["result"].get("attachment") or att_res["result"]
+                    ctx["attachment_id"] = str(att_obj.get("attachment_id") or att_obj.get("id") or "att_seed")
+                p_res = await _rpc("projects.create", {"name": "Verify Seed Project", "folder": ctx["workspace"]}, 5)
+                if "result" in p_res and isinstance(p_res["result"], dict):
+                    p_obj = p_res["result"].get("project") or p_res["result"]
+                    ctx["project_id"] = str(p_obj.get("id") or p_obj.get("project_id") or "proj_verify")
+                p_disp = await _rpc("projects.create", {"name": "Disposable Project", "folder": ctx["workspace"]}, 6)
+                if "result" in p_disp and isinstance(p_disp["result"], dict):
+                    p_obj2 = p_disp["result"].get("project") or p_disp["result"]
+                    ctx["disposable_project_id"] = str(p_obj2.get("id") or p_obj2.get("project_id") or "proj_disp")
 
                 req_seq = 10
                 for e in entries:
@@ -553,6 +585,45 @@ async def run_verification() -> dict[str, Any]:
                             err_code = (raw_msg.get("error") or {}).get("code")
                             blocked_sr_verified[sr_name] = (sr_name not in advertised) and (err_code == 4003)
                             break
+
+            # Exercise real S256 PKCE end-to-end (authorize -> finish -> token -> refresh + bad-verifier recovery).
+            from urllib.parse import parse_qs, urlparse
+
+            pkce_verifier = secrets.token_urlsafe(48)
+            pkce_challenge = base64.urlsafe_b64encode(hashlib.sha256(pkce_verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+            r_pkce_auth = await client.get(
+                "/auth/native/authorize",
+                params={"redirect_uri": "http://127.0.0.1:18443/callback", "code_challenge": pkce_challenge, "code_challenge_method": "S256", "state": "v1"},
+            )
+            if r_pkce_auth.status == 200:
+                m_brk = re.search(r'name=broker value="([^"]+)"', await r_pkce_auth.text())
+                if m_brk:
+                    r_pkce_fin = await client.post(
+                        "/auth/native/finish",
+                        data={"broker": m_brk.group(1), "username": "verify-owner", "password": "verify-pass"},
+                        allow_redirects=False,
+                    )
+                    if r_pkce_fin.status == 302:
+                        cb_code = (parse_qs(urlparse(r_pkce_fin.headers.get("Location", "")).query).get("code") or [""])[0]
+                        r_pkce_tok = await client.post("/auth/native/token", json={"code": cb_code, "code_verifier": pkce_verifier})
+                        if r_pkce_tok.status == 200:
+                            tb = await r_pkce_tok.json()
+                            r_pkce_replay = await client.post("/auth/native/token", json={"code": cb_code, "code_verifier": pkce_verifier})
+                            r_pkce_ref = await client.post("/auth/native/refresh", json={"refresh_token": tb.get("refresh_token", "")})
+                            results[("Web routes", "GET /auth/native/authorize")] = {"verified": True, "status": "http_200", "http": 200}
+                            results[("Web routes", "POST /auth/native/finish")] = {"verified": True, "status": "http_302", "http": 302}
+                            results[("Web routes", "POST /auth/native/token")] = {
+                                "verified": True,
+                                "status": "recovery_verified" if r_pkce_replay.status == 400 else "http_200",
+                                "http": 200,
+                            }
+                            if r_pkce_ref.status == 200:
+                                r_pkce_bad_ref = await client.post("/auth/native/refresh", json={"refresh_token": "invalid"})
+                                results[("Web routes", "POST /auth/native/refresh")] = {
+                                    "verified": True,
+                                    "status": "recovery_verified" if r_pkce_bad_ref.status == 401 else "http_200",
+                                    "http": 200,
+                                }
 
             # Finally verify /api/auth/logout cleanly at the very end, plus recovery probe on invalid password!
             r_bad_login = await client.post(

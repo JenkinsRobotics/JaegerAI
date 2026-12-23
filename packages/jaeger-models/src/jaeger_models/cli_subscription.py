@@ -9,6 +9,7 @@ Layering invariant: lives in `jaeger-models` and imports only stdlib + sibling
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import logging
 import os
@@ -224,8 +225,11 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
             if codex_usage:
                 row["provider_usage"] = dict(codex_usage)
             out.append(row)
-    out.extend(discover_agy_subscription_models())
-    out.extend(discover_grok_subscription_models())
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        f_agy = pool.submit(discover_agy_subscription_models)
+        f_grok = pool.submit(discover_grok_subscription_models)
+        out.extend(f_agy.result())
+        out.extend(f_grok.result())
     if _find_binary("claude") and _claude_authenticated():
         out.append(
             {

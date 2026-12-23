@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `b65557fc6` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `67e9e7e98` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verification_level` separates `registered`, `reachable`, `auth_verified`, `behavior_verified`, and `recovery_verified`. `verified` is `true` ONLY for `behavior_verified` or `recovery_verified` — an authorization rejection (`403` / `4003`) records `auth_verified` with `verified=false`.
 
@@ -133,7 +133,7 @@ Generated against `0.0.9-dev` commit `b65557fc6` from [`registry.json`](registry
 | --- | --- | --- | :---: | --- | --- | :---: |
 | EVENTS | `groups.changed` | `groups` |  | `referenced_in_source` | `behavior_verified` | `true` |
 | METHODS | `groups.approve` | `groups` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `groups.attachment.download` | `groups` | yes | `handled` | `reachable` | `false` |
+| METHODS | `groups.attachment.download` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.attachment.upload` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.capabilities` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.context` | `groups` |  | `handled` | `behavior_verified` | `true` |
@@ -141,14 +141,14 @@ Generated against `0.0.9-dev` commit `b65557fc6` from [`registry.json`](registry
 | METHODS | `groups.create` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.demote` | `groups` |  | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.disband` | `groups` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `groups.discard` | `groups` | yes | `handled` | `reachable` | `false` |
+| METHODS | `groups.discard` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.list` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.list_all` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.log` | `groups` |  | `handled` | `reachable` | `false` |
 | METHODS | `groups.members.update` | `groups` | yes | `handled` | `reachable` | `false` |
 | METHODS | `groups.peer.invite` | `groups` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `groups.peer.register` | `groups` | yes | `handled` | `reachable` | `false` |
-| METHODS | `groups.peer.revoke` | `groups` | yes | `handled` | `reachable` | `false` |
+| METHODS | `groups.peer.register` | `groups` | yes | `handled` | `behavior_verified` | `true` |
+| METHODS | `groups.peer.revoke` | `groups` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `groups.promote` | `groups` | yes | `handled` | `reachable` | `false` |
 | METHODS | `groups.rename` | `groups` |  | `handled` | `reachable` | `false` |
 | METHODS | `groups.replica_state` | `groups` |  | `handled` | `reachable` | `false` |
@@ -199,7 +199,7 @@ Generated against `0.0.9-dev` commit `b65557fc6` from [`registry.json`](registry
 | METHODS | `pet.select` | `pet` | yes | `unsupported` | `auth_verified` | `false` |
 | METHODS | `pet.thumb` | `pet` | yes | `unsupported` | `auth_verified` | `false` |
 | METHODS | `profiles.configure` | `profiles` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `profiles.create` | `profiles` | yes | `handled` | `reachable` | `false` |
+| METHODS | `profiles.create` | `profiles` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `profiles.describe` | `profiles` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `profiles.get_asset` | `profiles` | yes | `handled` | `reachable` | `false` |
 | METHODS | `profiles.list` | `profiles` | yes | `handled` | `behavior_verified` | `true` |
@@ -358,7 +358,7 @@ Generated against `0.0.9-dev` commit `b65557fc6` from [`registry.json`](registry
 | EVENTS | `cron.changed` | `cron` |  | `referenced_in_source` | `behavior_verified` | `true` |
 | METHODS | `cron.manage` | `cron` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `process.kill` | `process` | yes | `handled` | `reachable` | `false` |
-| METHODS | `process.list` | `process` | yes | `handled` | `reachable` | `false` |
+| METHODS | `process.list` | `process` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `process.stop` | `process` |  | `handled` | `behavior_verified` | `true` |
 | Web routes | `DELETE /api/cron/jobs/{job_id}` | `cron` |  | `registered` | `reachable` | `false` |
 | Web routes | `GET /api/cron/blueprints` | `cron` |  | `registered` | `behavior_verified` | `true` |
@@ -461,7 +461,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | EVENTS | `voice.transcript` | `voice` |  | `referenced_in_source` | `behavior_verified` | `true` |
 | EVENTS | `wake.detected` | `wake` |  | `referenced_in_source` | `behavior_verified` | `true` |
 | METHODS | `bot_delivery.list` | `bot_delivery` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `bot_relay.deliver` | `bot_relay` | yes | `handled` | `reachable` | `false` |
+| METHODS | `bot_relay.deliver` | `bot_relay` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `bot_relay.outbox.drain` | `bot_relay` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `bot_relay.reply` | `bot_relay` | yes | `handled` | `reachable` | `false` |
 | METHODS | `bot_relay.roster.sync` | `bot_relay` | yes | `handled` | `behavior_verified` | `true` |
@@ -543,7 +543,7 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | METHODS | `reload.mcp` | `reload` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `request.answer` | `request` | yes | `handled` | `reachable` | `false` |
 | METHODS | `rollback.diff` | `rollback` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `rollback.list` | `rollback` | yes | `handled` | `reachable` | `false` |
+| METHODS | `rollback.list` | `rollback` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `rollback.restore` | `rollback` | yes | `handled` | `reachable` | `false` |
 | METHODS | `setup.runtime_check` | `setup` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `setup.status` | `setup` | yes | `handled` | `behavior_verified` | `true` |
@@ -747,14 +747,14 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | --- | --- | --- | :---: | --- | --- | :---: |
 | EVENTS | `projects.changed` | `projects` |  | `referenced_in_source` | `behavior_verified` | `true` |
 | METHODS | `projects.add_folder` | `projects` |  | `handled` | `behavior_verified` | `true` |
-| METHODS | `projects.archive` | `projects` | yes | `handled` | `reachable` | `false` |
+| METHODS | `projects.archive` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.create` | `projects` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `projects.delete` | `projects` | yes | `handled` | `reachable` | `false` |
+| METHODS | `projects.delete` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.discover_repos` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.for_cwd` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.get` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.list` | `projects` | yes | `handled` | `behavior_verified` | `true` |
-| METHODS | `projects.project_sessions` | `projects` | yes | `handled` | `reachable` | `false` |
+| METHODS | `projects.project_sessions` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.record_repos` | `projects` | yes | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.remove_folder` | `projects` |  | `handled` | `behavior_verified` | `true` |
 | METHODS | `projects.set_active` | `projects` | yes | `handled` | `behavior_verified` | `true` |
@@ -847,12 +847,12 @@ _No Hermes compatibility API doors assigned to this domain (native Jaeger hardwa
 | Web routes | `GET /api/credentials/pool` | `credentials` |  | `registered` | `behavior_verified` | `true` |
 | Web routes | `GET /auth/callback` | `auth` |  | `registered` | `reachable` | `false` |
 | Web routes | `GET /auth/login` | `auth` |  | `registered` | `reachable` | `false` |
-| Web routes | `GET /auth/native/authorize` | `auth` |  | `registered` | `reachable` | `false` |
+| Web routes | `GET /auth/native/authorize` | `auth` |  | `registered` | `behavior_verified` | `true` |
 | Web routes | `POST /api/auth/ws-ticket` | `auth` | yes | `registered` | `behavior_verified` | `true` |
 | Web routes | `POST /api/credentials/pool` | `credentials` |  | `honest_error` | `auth_verified` | `false` |
 | Web routes | `POST /auth/logout` | `auth` |  | `registered` | `behavior_verified` | `true` |
-| Web routes | `POST /auth/native/refresh` | `auth` |  | `registered` | `auth_verified` | `false` |
-| Web routes | `POST /auth/native/token` | `auth` |  | `registered` | `reachable` | `false` |
+| Web routes | `POST /auth/native/refresh` | `auth` |  | `registered` | `recovery_verified` | `true` |
+| Web routes | `POST /auth/native/token` | `auth` |  | `registered` | `recovery_verified` | `true` |
 | Web routes | `POST /auth/password-login` | `auth` | yes | `registered` | `recovery_verified` | `true` |
 | Web routes | `PUT /api/config` | `config` |  | `registered` | `behavior_verified` | `true` |
 | Web routes | `PUT /api/config/raw` | `config` |  | `honest_error` | `auth_verified` | `false` |

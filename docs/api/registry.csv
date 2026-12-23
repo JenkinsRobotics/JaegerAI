@@ -371,14 +371,14 @@ Web routes,POST /api/webapp-access/restart,Interfaces,webapp-access,false,regist
 Web routes,GET /login,Interfaces,login,false,registered,candidate,established,jaeger_gateway.feature_login,,,behavior_verified,http_200,true
 Web routes,GET /api/auth/providers,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,behavior_verified,http_200,true
 Web routes,GET /auth/login,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,reachable,domain_422,false
-Web routes,GET /auth/native/authorize,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,reachable,domain_400,false
+Web routes,GET /auth/native/authorize,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,behavior_verified,http_200,true
 Web routes,GET /auth/callback,Security,auth,false,registered,missing,proposed,jaeger_gateway.auth,JR-STUB-H035,JR-006,reachable,domain_404,false
 Web routes,POST /auth/password-login,Security,auth,true,registered,candidate,established,jaeger_gateway.auth,,,recovery_verified,recovery_verified,true
 Web routes,POST /auth/logout,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,behavior_verified,deferred_logout,true
 Web routes,GET /api/auth/me,Security,auth,true,registered,candidate,established,jaeger_gateway.auth,,,behavior_verified,http_200,true
 Web routes,POST /api/auth/ws-ticket,Security,auth,true,registered,candidate,established,jaeger_gateway.auth,,,behavior_verified,http_200,true
-Web routes,POST /auth/native/token,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,reachable,domain_400,false
-Web routes,POST /auth/native/refresh,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,auth_verified,domain_401_expected,false
+Web routes,POST /auth/native/token,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,recovery_verified,recovery_verified,true
+Web routes,POST /auth/native/refresh,Security,auth,false,registered,candidate,established,jaeger_gateway.auth,,,recovery_verified,recovery_verified,true
 Web routes,GET /api/plugins/kanban/board,Decision-making,kanban,false,registered,missing,proposed,jaeger_orchestration.board,,,behavior_verified,http_200,true
 Web routes,GET /api/plugins/kanban/tasks/{task_id},Decision-making,kanban,false,registered,missing,proposed,jaeger_orchestration.board,,,behavior_verified,http_200,true
 Web routes,POST /api/plugins/kanban/tasks,Decision-making,kanban,false,registered,missing,proposed,jaeger_orchestration.board,,,behavior_verified,http_201,true
@@ -439,7 +439,7 @@ METHODS,billing.keep_going_on_credits,Security,billing,false,unsupported,missing
 METHODS,billing.state,Security,billing,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,auth_verified,honest_unsupported,false
 METHODS,billing.step_up,Security,billing,true,unsupported,unsupported,proposed,jaeger_gateway.billing_disabled,,,auth_verified,honest_unsupported,false
 METHODS,bot_delivery.list,Interfaces,bot_delivery,true,handled,extended,proposed,jaeger_gateway.feature_bot_delivery,,,behavior_verified,rpc_ok,true
-METHODS,bot_relay.deliver,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,reachable,rpc_domain_4001,false
+METHODS,bot_relay.deliver,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,behavior_verified,rpc_ok,true
 METHODS,bot_relay.outbox.drain,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,behavior_verified,rpc_ok,true
 METHODS,bot_relay.reply,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,reachable,rpc_domain_4001,false
 METHODS,bot_relay.roster.sync,Interfaces,bot_relay,true,handled,unsupported,proposed,jaeger_gateway.feature_bot_relay,,,behavior_verified,rpc_ok,true
@@ -490,7 +490,7 @@ METHODS,free_tier.provision,Interfaces,free_tier,true,unsupported,unsupported,pr
 METHODS,free_tier.status,Interfaces,free_tier,true,unsupported,unsupported,proposed,jaeger_gateway.feature_free_tier,,,auth_verified,honest_unsupported,false
 METHODS,gateway.capabilities,Interfaces,gateway,true,handled,base,proposed,jaeger_gateway.feature_gateway,,,behavior_verified,rpc_ok,true
 METHODS,groups.approve,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
-METHODS,groups.attachment.download,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,reachable,rpc_domain_4004,false
+METHODS,groups.attachment.download,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.attachment.upload,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.capabilities,Communication,groups,true,handled,base,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.context,Communication,groups,false,handled,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M006,JR-016,behavior_verified,rpc_ok,true
@@ -498,14 +498,14 @@ METHODS,groups.continue,Communication,groups,true,handled,extended,proposed,jaeg
 METHODS,groups.create,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.demote,Communication,groups,false,handled,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M007,JR-016,behavior_verified,rpc_ok,true
 METHODS,groups.disband,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
-METHODS,groups.discard,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,reachable,rpc_domain_4004,false
+METHODS,groups.discard,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.list,Communication,groups,true,handled,base,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.list_all,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.log,Communication,groups,false,handled,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M008,JR-016,reachable,rpc_domain_4004,false
 METHODS,groups.members.update,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,reachable,rpc_domain_4004,false
 METHODS,groups.peer.invite,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
-METHODS,groups.peer.register,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,reachable,rpc_domain_4004,false
-METHODS,groups.peer.revoke,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,reachable,rpc_domain_4004,false
+METHODS,groups.peer.register,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
+METHODS,groups.peer.revoke,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,behavior_verified,rpc_ok,true
 METHODS,groups.promote,Communication,groups,true,handled,extended,proposed,jaeger_gateway.phone_groups,,,reachable,rpc_domain_4004,false
 METHODS,groups.rename,Communication,groups,false,handled,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M009,JR-017,reachable,rpc_domain_4004,false
 METHODS,groups.replica_state,Communication,groups,false,handled,missing,proposed,jaeger_gateway.phone_groups,JR-STUB-M010,JR-017,reachable,rpc_domain_4004,false
@@ -576,24 +576,24 @@ METHODS,plugins.list,Skills & Tools,plugins,false,handled,missing,proposed,jaege
 METHODS,plugins.manage,Skills & Tools,plugins,true,handled,extended,proposed,jaeger_gateway.plugins,,,behavior_verified,rpc_ok,true
 METHODS,preview.restart,Interfaces,preview,true,unsupported,unsupported,proposed,jaeger_gateway.feature_preview,,,auth_verified,honest_unsupported,false
 METHODS,process.kill,Automation,process,true,handled,unsupported,proposed,jaeger_gateway.feature_process,,,reachable,rpc_domain_4001,false
-METHODS,process.list,Automation,process,true,handled,base,proposed,jaeger_gateway.feature_process,,,reachable,rpc_domain_4001,false
+METHODS,process.list,Automation,process,true,handled,base,proposed,jaeger_gateway.feature_process,,,behavior_verified,rpc_ok,true
 METHODS,process.stop,Automation,process,false,handled,missing,proposed,jaeger_gateway.feature_process,JR-STUB-M025,JR-048,behavior_verified,rpc_ok,true
 METHODS,profiles.configure,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,behavior_verified,rpc_ok,true
-METHODS,profiles.create,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,reachable,rpc_domain_4001,false
+METHODS,profiles.create,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,behavior_verified,rpc_ok,true
 METHODS,profiles.describe,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,behavior_verified,rpc_ok,true
 METHODS,profiles.get_asset,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,reachable,rpc_domain_4001,false
 METHODS,profiles.list,Personality,profiles,true,handled,base,proposed,jaeger_gateway.feature_profiles,,,behavior_verified,rpc_ok,true
 METHODS,profiles.set_asset,Personality,profiles,true,handled,extended,proposed,jaeger_gateway.feature_profiles,,,reachable,rpc_domain_4001,false
 METHODS,project.facts,Interfaces,project,true,handled,extended,proposed,jaeger_gateway.feature_project,,,behavior_verified,rpc_ok,true
 METHODS,projects.add_folder,Storage,projects,false,handled,missing,proposed,jaeger_gateway.feature_projects,JR-STUB-M026,JR-002,behavior_verified,rpc_ok,true
-METHODS,projects.archive,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,reachable,rpc_domain_4004,false
+METHODS,projects.archive,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.create,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
-METHODS,projects.delete,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,reachable,rpc_domain_4004,false
+METHODS,projects.delete,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.discover_repos,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.for_cwd,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.get,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.list,Storage,projects,true,handled,base,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
-METHODS,projects.project_sessions,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,reachable,rpc_domain_4004,false
+METHODS,projects.project_sessions,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.record_repos,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
 METHODS,projects.remove_folder,Storage,projects,false,handled,missing,proposed,jaeger_gateway.feature_projects,JR-STUB-M027,JR-002,behavior_verified,rpc_ok,true
 METHODS,projects.set_active,Storage,projects,true,handled,extended,proposed,jaeger_gateway.feature_projects,,,behavior_verified,rpc_ok,true
@@ -607,7 +607,7 @@ METHODS,reload.env,Interfaces,reload,false,handled,missing,proposed,jaeger_gatew
 METHODS,reload.mcp,Interfaces,reload,true,handled,extended,proposed,jaeger_gateway.feature_reload,,,behavior_verified,rpc_ok,true
 METHODS,request.answer,Interfaces,request,true,handled,extended,proposed,jaeger_gateway.feature_request,,,reachable,rpc_domain_4001,false
 METHODS,rollback.diff,Interfaces,rollback,true,handled,extended,proposed,jaeger_gateway.feature_rollback,,,behavior_verified,rpc_ok,true
-METHODS,rollback.list,Interfaces,rollback,true,handled,base,proposed,jaeger_gateway.feature_rollback,,,reachable,rpc_domain_4001,false
+METHODS,rollback.list,Interfaces,rollback,true,handled,base,proposed,jaeger_gateway.feature_rollback,,,behavior_verified,rpc_ok,true
 METHODS,rollback.restore,Interfaces,rollback,true,handled,extended,proposed,jaeger_gateway.feature_rollback,,,reachable,rpc_domain_4004,false
 METHODS,session.activate,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,behavior_verified,rpc_ok,true
 METHODS,session.active_list,Memory,session,true,handled,base,proposed,jaeger_gateway.sessions,,,behavior_verified,rpc_ok,true

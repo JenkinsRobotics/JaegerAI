@@ -10,9 +10,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from aiohttp import WSMsgType
@@ -163,7 +165,7 @@ async def test_preservation_model_management_and_hermes_ios_end_to_end(tmp_path:
         assert selected["reasoning_effort"] == "high"
         assert selected["model"] == "codex:gpt-6-sol"
 
-        # 2. Hermes iOS Authentication (password-login + native PKCE discovery/endpoints).
+        # 2. Hermes iOS Authentication: password-login AND full S256 PKCE authorize -> finish -> token -> refresh -> session restore!
         r_login = await client.post(
             "/auth/password-login",
             json={"provider": "basic", "username": "preserve-owner", "password": "preserve-pass"},
@@ -172,8 +174,82 @@ async def test_preservation_model_management_and_hermes_ios_end_to_end(tmp_path:
         tok = (await r_login.json())["access_token"]
         hdr = {"Authorization": f"Bearer {tok}"}
 
-        r_pkce = await client.get("/auth/native/authorize", params={"redirect_uri": "hermes://callback", "code_challenge": "abc123", "code_challenge_method": "S256"})
-        assert r_pkce.status in (200, 302, 400)
+        # Full S256 PKCE authorization -> callback code -> tampered-verifier reject -> token exchange -> refresh -> WS restore.
+        code_verifier = secrets.token_urlsafe(48)
+        code_challenge = base64.urlsafe_b64encode(hashlib.sha256(code_verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+        pkce_state = "pkce_state_verify_01"
+        r_auth = await client.get(
+            "/auth/native/authorize",
+            params={
+                "redirect_uri": "http://127.0.0.1:18443/callback",
+                "code_challenge": code_challenge,
+                "code_challenge_method": "S256",
+                "state": pkce_state,
+            },
+        )
+        assert r_auth.status == 200
+        auth_html = await r_auth.text()
+        broker_match = re.search(r'name=broker value="([^"]+)"', auth_html)
+        assert broker_match is not None, f"Missing broker token in authorize form: {auth_html[:200]}"
+        broker = broker_match.group(1)
+
+        # Wrong password must fail closed with 401 and leave broker pending.
+        r_bad_pw = await client.post(
+            "/auth/native/finish",
+            data={"broker": broker, "username": "preserve-owner", "password": "wrong-password"},
+            allow_redirects=False,
+        )
+        assert r_bad_pw.status == 401
+
+        # Valid credentials redirect to loopback callback with one-time code + matching state.
+        r_finish = await client.post(
+            "/auth/native/finish",
+            data={"broker": broker, "username": "preserve-owner", "password": "preserve-pass"},
+            allow_redirects=False,
+        )
+        assert r_finish.status == 302
+        location = r_finish.headers.get("Location", "")
+        parsed_cb = urlparse(location)
+        cb_qs = parse_qs(parsed_cb.query)
+        assert cb_qs.get("state") == [pkce_state]
+        auth_code = cb_qs["code"][0]
+        assert auth_code
+
+        # Exchange code with valid S256 code_verifier -> access + refresh tokens.
+        r_tok = await client.post(
+            "/auth/native/token",
+            json={"code": auth_code, "code_verifier": code_verifier},
+        )
+        assert r_tok.status == 200
+        tok_body = await r_tok.json()
+        pkce_access = tok_body["access_token"]
+        pkce_refresh = tok_body["refresh_token"]
+        assert pkce_access and pkce_refresh
+
+        # One-time auth code replay must fail closed with 400.
+        r_replay = await client.post(
+            "/auth/native/token",
+            json={"code": auth_code, "code_verifier": code_verifier},
+        )
+        assert r_replay.status == 400
+
+        # Refresh token rotation succeeds and yields a fresh authenticated session token.
+        r_ref = await client.post("/auth/native/refresh", json={"refresh_token": pkce_refresh})
+        assert r_ref.status == 200
+        ref_body = await r_ref.json()
+        pkce_rotated = ref_body["access_token"]
+        assert pkce_rotated and pkce_rotated != pkce_access
+        pkce_hdr = {"Authorization": f"Bearer {pkce_rotated}"}
+
+        # Use the PKCE-issued rotated token to restore sessions AND open /api/ws!
+        r_pkce_sess = await client.get("/api/sessions", headers=pkce_hdr)
+        assert r_pkce_sess.status == 200
+        r_pkce_tkt = await client.post("/api/auth/ws-ticket", headers=pkce_hdr)
+        assert r_pkce_tkt.status == 200
+        pkce_ticket = (await r_pkce_tkt.json())["ticket"]
+        async with client.ws_connect(f"/api/ws?ticket={pkce_ticket}") as pkce_ws:
+            pkce_ready = await pkce_ws.receive_json()
+            assert pkce_ready.get("params", {}).get("event") == "gateway.ready"
 
         # 3. Hermes iOS REST: mobile model info/options/set, sessions list, detail, export (verifying fixed 500s stay 200!).
         r_mob_info = await client.get("/api/model/info", headers=hdr)

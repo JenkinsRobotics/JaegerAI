@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -12,6 +13,8 @@ from aiohttp import web
 from .model_failure import provider_failure
 from .routes_helpers import has_owner_access, is_owner_actor, owner_local_only, strict_json_object
 from .runtime_modules.model_catalog_service import load_model_visibility, save_model_visibility
+
+logger = logging.getLogger(__name__)
 
 
 async def _select_model(
@@ -77,6 +80,61 @@ def _hydrate_catalog_models(
     return out
 
 
+def _make_models_cache_loader(
+    app: web.Application,
+    models_provider: Callable[[], dict[str, Any]] | None,
+) -> tuple[dict[str, Any], Callable[..., Any]]:
+    """Create a single-flight, stale-while-revalidate model catalog loader with startup pre-warm."""
+    models_cache: dict[str, Any] = {"ts": 0.0, "info": None, "task": None}
+    fresh_ttl_s = 30.0
+    stale_ttl_s = 300.0
+
+    async def _refresh() -> dict[str, Any]:
+        info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
+        models_cache["ts"] = time.monotonic()
+        models_cache["info"] = info
+        return info
+
+    async def _load(force_refresh: bool = False) -> dict[str, Any]:
+        now = time.monotonic()
+        age = now - float(models_cache.get("ts") or 0.0)
+        cached = models_cache.get("info")
+        if not force_refresh and cached is not None:
+            if age < fresh_ttl_s:
+                return cached
+            if age < stale_ttl_s:
+                existing = models_cache.get("task")
+                if existing is None or existing.done():
+                    models_cache["task"] = asyncio.create_task(_refresh())
+                return cached
+        existing = models_cache.get("task")
+        if existing is None or existing.done():
+            existing = asyncio.create_task(_refresh())
+            models_cache["task"] = existing
+        return await existing
+
+    if models_provider is not None:
+        async def _prewarm(_app: web.Application) -> None:
+            if models_cache.get("info") is None and models_cache.get("task") is None:
+                models_cache["task"] = asyncio.create_task(_refresh())
+
+        async def _cleanup(_app: web.Application) -> None:
+            task = models_cache.get("task")
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    logger.debug("Model catalog warmup task cancelled during shutdown")
+                except RuntimeError:
+                    logger.debug("Model catalog warmup task stopped during shutdown", exc_info=True)
+
+        app.on_startup.append(_prewarm)
+        app.on_cleanup.append(_cleanup)
+
+    return models_cache, _load
+
+
 def register_models_routes(
     app: web.Application,
     *,
@@ -100,16 +158,7 @@ def register_models_routes(
     state_dir: Path | None = None,
 ) -> None:
     """Register `/v1/models*` routes cleanly on the Gateway app."""
-    models_cache: dict[str, Any] = {"ts": 0.0, "info": None}
-
-    async def _models_info(force_refresh: bool = False) -> dict[str, Any]:
-        now = time.monotonic()
-        if not force_refresh and models_cache["info"] is not None and (now - models_cache["ts"]) < 10.0:
-            return models_cache["info"]
-        info = await asyncio.to_thread(models_provider) if models_provider is not None else {"active": "", "models": []}
-        models_cache["ts"] = time.monotonic()
-        models_cache["info"] = info
-        return info
+    models_cache, _models_info = _make_models_cache_loader(app, models_provider)
 
     async def list_models(request: web.Request) -> web.Response:
         force_refresh = request.query.get("refresh") in ("1", "true", "yes")

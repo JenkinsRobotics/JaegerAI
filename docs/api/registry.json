@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "b65557fc6",
+  "revision": "67e9e7e98",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -9454,11 +9454,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "domain_400",
-      "verification_level": "reachable"
+      "verification_status": "http_200",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "Web routes",
@@ -9598,11 +9598,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "domain_400",
-      "verification_level": "reachable"
+      "verification_status": "recovery_verified",
+      "verification_level": "recovery_verified"
     },
     {
       "surface": "Web routes",
@@ -9622,11 +9622,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "registered",
-      "verification_status": "domain_401_expected",
-      "verification_level": "auth_verified"
+      "verification_status": "recovery_verified",
+      "verification_level": "recovery_verified"
     },
     {
       "surface": "Web routes",
@@ -11086,11 +11086,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4001",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -12310,11 +12310,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -12502,11 +12502,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -12646,11 +12646,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -12670,11 +12670,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -14374,11 +14374,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4001",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -14446,11 +14446,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4001",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -14614,11 +14614,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -14662,11 +14662,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -14782,11 +14782,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4004",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -15118,11 +15118,11 @@
       "stub_id": null,
       "candidate_id": null,
       "packet": null,
-      "verified": false,
+      "verified": true,
       "implemented_assumed": false,
       "repo_status": "handled",
-      "verification_status": "rpc_domain_4001",
-      "verification_level": "reachable"
+      "verification_status": "rpc_ok",
+      "verification_level": "behavior_verified"
     },
     {
       "surface": "METHODS",
@@ -19801,14 +19801,14 @@
   },
   "verification_summary": {
     "Web routes": {
-      "auth_verified": 54,
-      "behavior_verified": 270,
-      "reachable": 104,
-      "recovery_verified": 1
+      "auth_verified": 53,
+      "behavior_verified": 271,
+      "reachable": 102,
+      "recovery_verified": 3
     },
     "METHODS": {
-      "behavior_verified": 152,
-      "reachable": 54,
+      "behavior_verified": 163,
+      "reachable": 43,
       "auth_verified": 65
     },
     "EVENTS": {
