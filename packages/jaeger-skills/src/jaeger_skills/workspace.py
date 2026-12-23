@@ -60,41 +60,37 @@ class SkillExistsError(SkillStoreError):
 class WorkspaceSkillStore:
     """Durable, workspace-local store for agent-learned procedures."""
 
-    def __init__(self, workspace: str | os.PathLike[str]) -> None:
+    def __init__(self, workspace: str | os.PathLike[str], *, allow_symlinks: bool = False) -> None:
         raw = Path(workspace)
+        self._allow_symlinks = bool(allow_symlinks)
         # Reject a symlinked skills root on the original path, before resolving.
-        if (raw / "skills").is_symlink():
+        if not self._allow_symlinks and (raw / "skills").is_symlink():
             raise SkillStoreError("workspace skills root must not be a symlink")
         self.workspace = raw.resolve()
         self.skills_root = self.workspace / "skills"
 
     def _check_skills_root(self) -> None:
-        """Reject a skills root swapped for a symlink after ``__init__``.
-
-        Runs on every save/search/load, not just at construction: a root
-        redirected later must never be followed into writes or reads.
-        """
-        if self.skills_root.is_symlink():
+        """Reject a skills root swapped for a symlink after ``__init__``."""
+        if not self._allow_symlinks and self.skills_root.is_symlink():
             raise SkillStoreError("workspace skills root must not be a symlink")
 
     # -- path safety -----------------------------------------------------
 
     def _skill_dir(self, name: str) -> Path:
-        """Resolve ``skills/<normalized-name>`` and reject escapes/symlinks.
-
-        Symlink checks run on the original (unresolved) candidate directory and
-        SKILL.md *before* any resolution or read; resolved components are not
-        walked again.
-        """
+        """Resolve ``skills/<normalized-name>`` and reject escapes/symlinks unless trusted shared store."""
         self._check_skills_root()
         clean = clean_skill_name(name)  # raises SkillValidationError on bad names
         candidate = self.skills_root / clean
-        if candidate.is_symlink() or (candidate / SKILL_FILE).is_symlink():
-            raise SkillStoreError(f"skill path contains a symlink: {name!r}")
-        resolved = candidate.resolve()
-        if resolved != self.skills_root and not resolved.is_relative_to(self.skills_root):
-            raise SkillStoreError(f"skill path escapes the workspace skills root: {name!r}")
-        return resolved
+        if not self._allow_symlinks:
+            if candidate.is_symlink() or (candidate / SKILL_FILE).is_symlink():
+                raise SkillStoreError(f"skill path contains a symlink: {name!r}")
+            resolved = candidate.resolve()
+            if resolved != self.skills_root and not resolved.is_relative_to(self.skills_root):
+                raise SkillStoreError(f"skill path escapes the workspace skills root: {name!r}")
+            return resolved
+        if not candidate.is_dir():
+            raise SkillStoreError(f"skill {clean!r} not found")
+        return candidate.resolve()
 
     def _skill_file(self, name: str) -> Path:
         return self._skill_dir(name) / SKILL_FILE
@@ -110,7 +106,8 @@ class WorkspaceSkillStore:
         therefore refused (ELOOP) instead of reading a foreign file. The fd
         must fstat as a regular file before the bounded read.
         """
-        flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+        nofollow = 0 if self._allow_symlinks else getattr(os, "O_NOFOLLOW", 0)
+        flags = os.O_RDONLY | os.O_DIRECTORY | nofollow
         try:
             skill_fd = os.open(clean, flags, dir_fd=root_fd)
         except OSError as exc:
@@ -123,7 +120,7 @@ class WorkspaceSkillStore:
             entries = os.listdir(skill_fd)
             if SKILL_FILE not in entries:
                 raise SkillStoreError(f"skill {clean!r} missing {SKILL_FILE}")
-            file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+            file_flags = os.O_RDONLY | nofollow | getattr(os, "O_NONBLOCK", 0)
             try:
                 fd = os.open(SKILL_FILE, file_flags, dir_fd=skill_fd)
             except OSError as exc:
@@ -191,11 +188,11 @@ class WorkspaceSkillStore:
         clean = clean_skill_name(name)
         skill_dir = self._skill_dir(clean)  # root + original-path symlink + escape checks
         skill_file = skill_dir / SKILL_FILE
-        if skill_file.is_symlink() or not skill_file.is_file():
+        if (not self._allow_symlinks and skill_file.is_symlink()) or not skill_file.is_file():
             raise SkillStoreError(f"skill {clean!r} not found")
         # Pin the read to directory fds so a parent swapped for an outside
         # symlink just before the open cannot redirect the read.
-        root_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+        root_flags = os.O_RDONLY | os.O_DIRECTORY | (0 if self._allow_symlinks else getattr(os, "O_NOFOLLOW", 0))
         root_fd = os.open(self.skills_root, root_flags)
         try:
             raw = self._read_bounded(root_fd, clean)  # fd-pinned, bounded, UTF-8

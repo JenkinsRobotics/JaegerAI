@@ -293,7 +293,7 @@ def test_put_approval_mode_invokes_enforced_mode_setter_and_health_is_truthful(t
             store=store,
             coordinator=coordinator,
             hub=hub,
-            mode_setter=_mode_setter,
+            execution_mode_setter=_mode_setter,
             subsystem_supervisor=_FakeSupervisor(),
         )
         async with TestClient(TestServer(app)) as client:

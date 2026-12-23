@@ -310,7 +310,7 @@ def _register_footer_workspace_and_approval_routes(
     *,
     store: Any,
     state_dir: Path | None,
-    mode_setter: Callable[..., dict[str, Any]] | None = None,
+    execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     initial_mode = load_persisted_approval_mode(state_dir)
     app[APPROVAL_MODE_KEY] = {"mode": initial_mode}
@@ -365,8 +365,8 @@ def _register_footer_workspace_and_approval_routes(
             return web.json_response({"ok": False, "error": f"Unsupported approval mode: {mode!r}."}, status=400)
         mapped = _APPROVAL_TO_AUTONOMY_MODE[mode]
         enforced: dict[str, Any] = {"autonomy_mode": mapped}
-        if mode_setter is not None:
-            res = await asyncio.to_thread(mode_setter, mode=mapped)
+        if execution_mode_setter is not None:
+            res = await asyncio.to_thread(execution_mode_setter, mode=mapped)
             if isinstance(res, dict) and not res.get("ok", True):
                 return web.json_response(
                     {"ok": False, "mode": mode, "error": str(res.get("error") or "Execution mode rejected.")},
@@ -392,7 +392,7 @@ def register_nexus_v1_routes(
     model_selector: Callable[[str], dict[str, Any]] | None = None,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
-    mode_setter: Callable[..., dict[str, Any]] | None = None,
+    execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     state_dir: Path | None = None,
 ) -> None:
     """Register Nexus WebUI v1 REST routes for composer models, groups, pins, workspace cwd/reveal, and approvals."""
@@ -409,7 +409,7 @@ def register_nexus_v1_routes(
         app,
         store=store,
         state_dir=state_dir,
-        mode_setter=mode_setter,
+        execution_mode_setter=execution_mode_setter,
     )
 
 

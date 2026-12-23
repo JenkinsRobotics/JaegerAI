@@ -99,9 +99,13 @@ def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
 
 
 def load_unified_skill(rt: Any, *, name: str, workspace: Path | None = None) -> str:
-    for root in (rt.state_dir, workspace or rt.workspace, _shared_skills_parent()):
+    for root, allow_symlinks in (
+        (rt.state_dir, False),
+        (workspace or rt.workspace, False),
+        (_shared_skills_parent(), True),
+    ):
         try:
-            text = WorkspaceSkillStore(root).load(name=name)
+            text = WorkspaceSkillStore(root, allow_symlinks=allow_symlinks).load(name=name)
             if not legacy_auto_capture(text):
                 return text
         except Exception:  # noqa: BLE001
@@ -144,13 +148,13 @@ def _iter_skill_mds(root: Path, *, limit: int = 150) -> list[Path]:
 def search_unified_skills(rt: Any, *, query: str, limit: int = 5, workspace: Path | None = None) -> dict[str, Any]:
     seen: set[str] = set()
     ws_hits: list[dict[str, Any]] = []
-    for source_label, root in (
-        ("state", rt.state_dir),
-        ("workspace", workspace or rt.workspace),
-        ("shared", _shared_skills_parent()),
+    for source_label, root, allow_symlinks in (
+        ("state", rt.state_dir, False),
+        ("workspace", workspace or rt.workspace, False),
+        ("shared", _shared_skills_parent(), True),
     ):
         try:
-            for s in WorkspaceSkillStore(root).search(query=query, limit=limit):
+            for s in WorkspaceSkillStore(root, allow_symlinks=allow_symlinks).search(query=query, limit=limit):
                 if s.name in seen:
                     continue
                 seen.add(s.name)
