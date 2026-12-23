@@ -15,6 +15,7 @@ export type LayoutZonesProps = {
 
   logs: ReactNode;
   routines: ReactNode;
+  worldview?: ReactNode;
   /** Address shown in the Browser pane, if any. */
   browserUrl: string | null;
   onLayouts: () => void;
@@ -24,7 +25,7 @@ export type LayoutZonesProps = {
 
 const OVERVIEW_KEY = 'nexus.overview.open.v1';
 
-export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routines,browserUrl,onLayouts,onRemove,gateway,sid,settings,change}:LayoutZonesProps){
+export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routines,worldview,browserUrl,onLayouts,onRemove,gateway,sid,settings,change}:LayoutZonesProps){
   const [sessions,setHost]=useState<HTMLDivElement|null>(null);
   const [tab,select]=useState<'chat'|'files'|'review'>('chat');
   const [overviewOpen,setOverviewOpen]=useState<boolean>(()=>{
@@ -62,6 +63,13 @@ export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routine
     else if(!zones.bottom||!zones.bottom2||!zones.right)update({...zones,[!zones.bottom?'bottom':!zones.bottom2?'bottom2':'right']:'terminal'});
     else update({...zones,bottom:'terminal'});
   }
+  function toggleWorldview(){
+    const location=Object.keys(zones).find(k=>zones[k as ZoneId]==='worldview') as ZoneId|undefined;
+    if(location){onRemove(location);return;}
+    const next:Layout['zones']={...zones};
+    next.right='worldview';
+    change({...layout,mode:'advanced',shape:shape==='simple'?'terminal-deck':shape,zones:next});
+  }
   function sidebar(){
     if(focus||quad){select(tab==='chat'?'files':'chat');return;}
     const next={...zones};
@@ -93,7 +101,7 @@ export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routine
   const tool=(review:boolean)=>api?<WorkspaceTool reveal={review?undefined:reveal} api={api} sid={sid} review={review}/>:null;
   const tabs=(review:boolean)=><div className="nx-tabs">{(['chat','files','review'] as const).map(t=>t==='review'&&!review?null:<button key={t} aria-pressed={tab===t} onClick={()=>select(t)}>{PANE_NAMES[t]}</button>)}</div>;
   const inMain=focus||(quad&&!rail);
-  return (<View.Provider value={{rail:rail&&!(quad&&tab==='files'),wide,toggleRail,toggleOverview,overviewOpen:dockedOverview,chatToggle,sideOpen:focus||quad?tab!=='chat':(tools||dockedOverview),terminalOpen:Object.values(zones).includes('terminal'),sidebar,terminal,settings,layouts:onLayouts,sessions}}>
+  return (<View.Provider value={{rail:rail&&!(quad&&tab==='files'),wide,toggleRail,toggleOverview,toggleWorldview,worldviewOpen:Object.values(zones).includes('worldview'),overviewOpen:dockedOverview,chatToggle,sideOpen:focus||quad?tab!=='chat':(tools||dockedOverview),terminalOpen:Object.values(zones).includes('terminal'),sidebar,terminal,settings,layouts:onLayouts,sessions}}>
     <div ref={grid} className="nx-layout" data-mode={layout.mode} data-template={shape} data-rail={rail} data-overview={dockedOverview||undefined}
       style={{gap:0,gridTemplateColumns:stacked?'repeat(4,minmax(0,1fr))':columns,gridTemplateRows:stacked?'3fr 1fr'+(hasBottom?' 1fr':''):rows}}>
       <div className="nx-session-column" style={{...area('1/2',pair||focus?'1/-1':'1'),display:rail?'flex':'none'}}>
@@ -124,6 +132,7 @@ export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routine
           </div>
           <div className="nx-zone-body">
             {pane==='terminal'&&api?<Shell api={api} key={sid} sid={sid}/>:pane==='files'||pane==='review'?tool(pane==='review'):
+pane === 'worldview' ? (worldview ?? <p className="nx-zone-empty">Worldview extension unavailable.</p>) :
 pane === 'logs' ? logs : pane === 'routines' ? routines : pane === 'browser' && browserUrl ? <iframe src={browserUrl} title="Browser" sandbox="allow-scripts allow-same-origin allow-forms" /> : <p className="nx-zone-empty">{pane === 'browser' ? 'No page opened. Open a link from a chat to show it here.' : ''}</p>}
           </div>
         </div>;

@@ -18,6 +18,8 @@ import type {
   MailStewardStatusSnapshot,
 } from './mail-steward.ts';
 export * from './mail-steward.ts';
+import type { WorldviewAPI } from './worldview.ts';
+export * from './worldview.ts';
 
 export type HistoryMessage = {
   id: string;
@@ -113,6 +115,8 @@ export type GatewayEvent =
   | { type: 'message.complete'; requestId: string; content: string }
   | { type: 'turn.state'; state: string }
   | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
+  | { type: 'worldview.eventSelected'; payload: Record<string, unknown> }
+  | { type: 'worldview.command'; payload: Record<string, unknown> }
   | { type: 'error'; message: string; requestId?: string };
 
 export type RoutineTriggerType = 'cron' | 'interval' | 'webhook' | 'event';
@@ -324,6 +328,7 @@ export interface Gateway {
   sidebarTabs?: { list():Promise<string[]>; set(id:string,added:boolean):Promise<void> };
   pinChat?:(id:string,pinned:boolean)=>Promise<void>;
   footer?:FooterAPI;
+  worldview?: WorldviewAPI;
   composer?: {
     selectModel?(sid:string|null,provider:string,id:string):Promise<RoutingInfo>;
     modelOptions?(provider:string,id:string,patch:ModelOptions):Promise<void>;

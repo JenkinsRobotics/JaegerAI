@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ellipsis, PanelRight, SquareTerminal, PanelsTopLeft, Settings } from 'lucide-react';
+import { Ellipsis, Globe, PanelRight, SquareTerminal, PanelsTopLeft, Settings } from 'lucide-react';
 
-export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
+export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;worldviewOpen?:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;toggleWorldview?:()=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
 export function PanelActions({label='More options',sidebar,sideOpen}:{label?:string;sidebar?:()=>void;sideOpen?:boolean}) {
   const view = useContext(View);
   const [open,setOpen] = useState(false);
@@ -62,6 +62,7 @@ export function PanelActions({label='More options',sidebar,sideOpen}:{label?:str
       <span>VIEW</span>
       <button role="menuitem" onClick={()=>choose(sidebar ?? view.toggleOverview)}><PanelRight/>Overview sidebar{(sideOpen??(view.overviewOpen||view.sideOpen))&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
       <button role="menuitem" onClick={()=>choose(view.terminal)}><SquareTerminal/>Terminal{view.terminalOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>
+      {view.toggleWorldview && <button role="menuitem" data-action="worldview" onClick={()=>choose(view.toggleWorldview!)}><Globe/>Worldview{view.worldviewOpen&&<span style={{marginLeft:'auto'}}>✓</span>}</button>}
       <hr/>
       <button role="menuitem" data-action="layouts" onClick={()=>choose(view.layouts)}><PanelsTopLeft/>Layout editor</button>
       <hr/>

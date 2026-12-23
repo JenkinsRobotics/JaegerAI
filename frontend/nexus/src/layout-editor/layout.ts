@@ -1,7 +1,7 @@
 // Layout editor: the pure rules. The layout says which pane sits in which zone.
 // Chat is the main pane; Logs and Browser can be placed in side zones. Stored in the browser only.
 
-export type PaneId = 'chat' | 'logs' | 'browser' | 'routines' | 'terminal' | 'files' | 'review';
+export type PaneId = 'chat' | 'logs' | 'browser' | 'routines' | 'terminal' | 'files' | 'review' | 'worldview';
 export type ZoneId = 'main' | 'right' | 'bottom' | 'bottom2';
 export type Mode = 'simple' | 'advanced';
 export type Zones = Partial<Record<ZoneId, PaneId>>;
@@ -9,7 +9,7 @@ export type TemplateId = 'default' | 'basic' | 'focus' | 'terminal-deck' | 'quad
 export type Template = { id: TemplateId; name: string; zones: Zones; shape?: TemplateId; builtin: boolean };
 export type Layout = { mode: Mode; template: TemplateId; zones: Zones; shape?: TemplateId; custom: Template[] };
 
-export const PANE_NAMES: Record<PaneId, string> = { chat: 'Chat', logs: 'Logs', browser: 'Browser', routines: 'Routines', terminal:'Terminal', files:'Files', review:'Review' };
+export const PANE_NAMES: Record<PaneId, string> = { chat: 'Chat', logs: 'Logs', browser: 'Browser', routines: 'Routines', terminal:'Terminal', files:'Files', review:'Review', worldview:'Worldview' };
 
 /** Built-in templates, in the order the editor lists them. `main` always holds the chat. */
 export const TEMPLATES: Template[] = [

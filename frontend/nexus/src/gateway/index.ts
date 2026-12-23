@@ -15,6 +15,7 @@
 // the socket ever subscribed to, so others are dropped here.
 
 import { createNativeMailStewardProxy } from './mail-steward-auth.ts';
+import { createWorldviewClient } from './worldview.ts';
 import { RestClient } from './rest.ts';
 import { RpcSocket, toWebSocketUrl } from './ws.ts';
 import {
@@ -149,6 +150,10 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       return [{ type: 'turn.state', state: 'recovering' }];
     case 'scheduled.result':
       return [{ type: 'scheduled.result', summary: text(p.summary) || text(p.title) || text(p.content) || undefined, payload: p }];
+    case 'worldview.eventSelected':
+      return [{ type: 'worldview.eventSelected', payload: p }];
+    case 'worldview.command':
+      return [{ type: 'worldview.command', payload: p }];
     default:
       return [];
   }
@@ -562,6 +567,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     recordMemoryCitations: (input) => rest.recordMemoryCitations(input),
     getProjectMemoryScope: (projectId) => rest.getProjectMemoryScope(projectId),
     setProjectMemoryScope: (projectId, mode) => rest.setProjectMemoryScope(projectId, mode),
+    worldview: createWorldviewClient(origin, options.authToken),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);

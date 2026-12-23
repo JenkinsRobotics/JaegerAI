@@ -6,7 +6,7 @@ import './layout.css';
 
 type Props = { layout: Layout; onChange: (value: Layout) => void; onClose: () => void; onReset: () => void };
 const zones = [['right','Right'],['bottom','Bottom left'],['bottom2','Bottom right']] as const;
-const panes: PaneId[] = ['terminal','files','review','logs','browser','routines'];
+const panes: PaneId[] = ['terminal','files','review','worldview','logs','browser','routines'];
 
 // All miniatures include the navigation rail. Dotted slots indicate optional panes.
 const previews: Record<string, number[][]> = {

@@ -19,7 +19,8 @@ import { emptyLayout, loadLayout, removePane, saveLayout, type Layout } from './
 // Chat: the avatar (the face it wears: Jaeger Avatar's flat face in Jaeger's own frozen look, or a pack's VRM such as
 // Vita, speaking with Jaeger Agent's Kokoro voice) beside the chat, which runs on the Gateway. The other pages are the Swift app's native surfaces (INVENTORY.md).
 // `#pill` is Quick Ask.
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+const LazyWorldviewPane = lazy(() => import('./worldview/WorldviewPane.tsx').then((m) => ({ default: m.WorldviewPane })));
 import { createRoot } from 'react-dom/client';
 import './jaeger-tokens-bridge.css';
 import './app.css';
@@ -743,6 +744,7 @@ function App() {
         onAddPane={() => setLayoutsOpen(true)}
       />}
       routines={<Routines gateway={gateway} />}
+      worldview={<Suspense fallback={<p className="nx-zone-empty">Loading Worldview…</p>}><LazyWorldviewPane gateway={gateway} sessionId={layoutSession} /></Suspense>}
       onLayouts={() => setLayoutsOpen(true)}
 
       logs={<EventLog gateway={gateway}/>}
