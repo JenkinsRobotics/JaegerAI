@@ -15,6 +15,7 @@ _log = logging.getLogger(__name__)
 
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
 from .phone_profiles import session_profile
+from .phone_session_usage import with_session_usage
 
 
 def _known_profiles() -> set[str]:
@@ -63,7 +64,7 @@ def _format_session_row(row: dict[str, Any], *, now: float) -> dict[str, Any] | 
     title_str = str(row.get("title") or "Untitled")
     is_room = md.get("source") == "bot_room" or bool(md.get("room_id")) or ("· group only" in title_str.lower())
     source = "bot_room" if is_room else str(md.get("source") or "local")
-    return {
+    return with_session_usage({
         "id": sid,
         "session_id": sid,
         "resolved_id": sid,
@@ -88,7 +89,7 @@ def _format_session_row(row: dict[str, Any], *, now: float) -> dict[str, Any] | 
         "output_tokens": int(row.get("output_tokens") or 0),
         "estimated_cost_usd": float(row.get("estimated_cost_usd") or 0.0),
         "actual_cost_usd": float(row.get("actual_cost_usd") or 0.0),
-    }
+    })
 
 
 def _load_filtered_session_rows(

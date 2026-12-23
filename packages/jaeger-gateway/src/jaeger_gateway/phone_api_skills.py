@@ -69,6 +69,8 @@ def register_phone_skill_routes(
         for item in items:
             item["enabled"] = item["name"] not in disabled
             item["locked"] = item["name"] in locked
+            item.setdefault("usage", 0)
+            item.setdefault("provenance", "agent")
         return no_store_json(items)
 
     async def get_skill_content(request: web.Request) -> web.Response:

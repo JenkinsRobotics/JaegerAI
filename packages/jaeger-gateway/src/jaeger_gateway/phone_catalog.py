@@ -160,6 +160,67 @@ def picker(data, selected):
     result["providers"] = rows
     return result
 
+def _preferred_provider_slug(model: str, candidates: list[str]) -> str:
+    """Resolve an unqualified bare model name deterministically when multiple providers offer it."""
+    lm = (model or "").strip().lower()
+    if lm.startswith(("gpt-", "o1", "o3", "o4")):
+        order = ("codex", "chatgpt", "openai", "grok", "agy-acp")
+    elif lm.startswith("grok-"):
+        order = ("grok", "xai-oauth", "xai")
+    elif lm.startswith("claude-"):
+        order = ("agy-acp", "agy-claude", "claude", "anthropic")
+    elif lm.startswith("gemini-"):
+        order = ("agy-acp", "agy-gemini", "gemini-cli", "gemini")
+    else:
+        order = ("codex", "grok", "agy-acp", "agy-gemini", "agy-claude", "omlx", "gguf", "ollama_cloud")
+    for pref in order:
+        if pref in candidates:
+            return pref
+    return candidates[0]
+
+
+def _parse_choice_tokens(raw: str) -> tuple[str | None, list[str]]:
+    """Tokenize a Hermes model-switch string into (flag_provider, positional_tokens)."""
+    flag_provider: str | None = None
+    positionals: list[str] = []
+    tokens = raw.split()
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if not token.startswith("-"):
+            positionals.append(token)
+            i += 1
+            continue
+        if token in ("--session", "--global", "--once", "--fast", "--refresh", "--force-refresh"):
+            i += 1
+            continue
+        if token == "--reasoning":
+            i += 1
+            if i >= len(tokens) or tokens[i].startswith("-"):
+                raise ValueError("missing --reasoning value")
+            i += 1
+            continue
+        if token.startswith("--reasoning="):
+            i += 1
+            continue
+        if token == "--provider":
+            i += 1
+            if i >= len(tokens) or tokens[i].startswith("-"):
+                raise ValueError("missing --provider value")
+            slug = tokens[i]
+        elif token.startswith("--provider="):
+            slug = token.split("=", 1)[1]
+            if not slug:
+                raise ValueError("missing --provider value")
+        else:
+            raise ValueError("unsafe flag: %s" % token)
+        if flag_provider is not None:
+            raise ValueError("conflicting providers")
+        flag_provider = slug
+        i += 1
+    return flag_provider, positionals
+
+
 def parse_choice(data, params):
     if params is None:
         params = {}
@@ -180,30 +241,7 @@ def parse_choice(data, params):
         if not declared:
             raise ValueError("empty provider")
 
-    flag_provider = None
-    positionals = []
-    tokens = raw.split()
-    i = 0
-    while i < len(tokens):
-        token = tokens[i]
-        if token.startswith("-"):
-            if token == "--provider":
-                i += 1
-                if i >= len(tokens) or tokens[i].startswith("-"):
-                    raise ValueError("missing --provider value")
-                slug = tokens[i]
-            elif token.startswith("--provider="):
-                slug = token.split("=", 1)[1]
-                if not slug:
-                    raise ValueError("missing --provider value")
-            else:
-                raise ValueError("unsafe flag: %s" % token)
-            if flag_provider is not None:
-                raise ValueError("conflicting providers")
-            flag_provider = slug
-        else:
-            positionals.append(token)
-        i += 1
+    flag_provider, positionals = _parse_choice_tokens(raw)
 
     if len(positionals) > 1:
         raise ValueError("invalid choice")
@@ -234,11 +272,11 @@ def parse_choice(data, params):
             names = row.get("models") or []
             if model in names:
                 row_slug = row.get("slug")
-                if row_slug not in seen:
+                if row_slug and row_slug not in seen:
                     seen.append(row_slug)
         if len(seen) > 1:
-            raise ValueError("nonunique name: %s" % model)
-        if len(seen) == 1:
+            slug = _preferred_provider_slug(model, seen)
+        elif len(seen) == 1:
             slug = seen[0]
         else:
             raise ValueError("invalid choice")

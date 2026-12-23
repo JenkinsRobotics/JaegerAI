@@ -6,6 +6,7 @@ import asyncio
 import logging
 import time
 import uuid
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from aiohttp import web
@@ -15,6 +16,32 @@ _log = logging.getLogger(__name__)
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
 
 
+def _iso_or_none(val: Any) -> str | None:
+    if val is None or val == "":
+        return None
+    if isinstance(val, str):
+        return val
+    try:
+        return datetime.fromtimestamp(float(val), tz=timezone.utc).isoformat()
+    except (TypeError, ValueError, OSError) as exc:
+        _log.debug("Ignoring invalid cron timestamp %r: %s", val, exc)
+        return None
+
+
+def _hermes_schedule(raw: Any, display: str) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        out = dict(raw)
+        out.setdefault("kind", "cron")
+        out.setdefault("display", display or str(out.get("expr") or out.get("value") or "one-shot"))
+        return out
+    expr = str(raw or "").strip()
+    if expr and len(expr.split()) == 5:
+        return {"kind": "cron", "expr": expr, "display": display or expr}
+    if expr:
+        return {"kind": "interval", "expr": expr, "display": display or expr}
+    return {"kind": "once", "expr": "", "display": display or "one-shot"}
+
+
 def _format_job(row: dict[str, Any], meta_override: dict[str, Any] | None = None) -> dict[str, Any]:
     meta = dict(row.get("metadata") or {})
     if meta_override:
@@ -22,24 +49,57 @@ def _format_job(row: dict[str, Any], meta_override: dict[str, Any] | None = None
     status = str(row.get("status") or meta.get("status") or "pending").lower()
     paused = bool(meta.get("paused", False)) or status == "paused"
     enabled = not paused and status not in {"cancelled", "canceled", "deleted"}
+    if paused:
+        state = "paused"
+    elif status in {"completed", "done"}:
+        state = "completed"
+    elif status in {"failed", "error"}:
+        state = "error"
+    else:
+        state = "scheduled"
+    raw_sched = meta.get("schedule") if meta.get("schedule") is not None else row.get("schedule")
+    sched_display = str(meta.get("schedule_display") or (raw_sched.get("display") if isinstance(raw_sched, dict) else raw_sched) or "one-shot")
+    prof = str(meta.get("profile") or "default")
+    sid = str(row.get("session_id") or "sess_jaeger_chat")
+    raw_skills = meta.get("skills") if isinstance(meta.get("skills"), list) else []
+    skills = [str(s) for s in raw_skills if s]
     return {
         "id": str(row.get("job_id") or row.get("id") or ""),
         "name": str(meta.get("name") or row.get("name") or row.get("prompt", "")[:48] or "Scheduled job"),
         "prompt": str(row.get("prompt") or ""),
-        "schedule": str(meta.get("schedule") or row.get("schedule") or ""),
-        "schedule_display": str(meta.get("schedule_display") or meta.get("schedule") or "one-shot"),
+        "schedule": _hermes_schedule(raw_sched, sched_display),
+        "schedule_display": sched_display,
+        "repeat": {"times": None, "completed": int(meta.get("completed_runs") or 0)},
         "enabled": enabled,
         "paused": paused,
-        "state": "paused" if paused else ("active" if enabled else status),
+        "state": state,
         "status": status,
         "deliver": str(meta.get("deliver") or "local"),
-        "profile": str(meta.get("profile") or "default"),
-        "session_id": str(row.get("session_id") or "sess_jaeger_chat"),
-        "next_run_at": row.get("due_at"),
-        "created_at": row.get("created_at"),
-        "updated_at": row.get("updated_at"),
-        "last_run_at": row.get("completed_at") or row.get("started_at"),
-        "last_status": row.get("status"),
+        "profile": prof,
+        "is_default_profile": prof == "default",
+        "session_id": sid,
+        "origin": {"platform": "local", "chat_id": sid},
+        "skills": skills,
+        "skill": skills[0] if skills else None,
+        "script": meta.get("script"),
+        "no_agent": bool(meta.get("no_agent", False)),
+        "attach_to_session": bool(meta.get("attach_to_session", True)),
+        "wrap_response": bool(meta.get("wrap_response", False)),
+        "enabled_toolsets": list(meta.get("enabled_toolsets") or []),
+        "failure_streak": int(meta.get("failure_streak") or 0),
+        "last_error": meta.get("last_error"),
+        "last_status": str(row.get("status")) if row.get("status") is not None else None,
+        "next_run_at": _iso_or_none(row.get("due_at")),
+        "created_at": _iso_or_none(row.get("created_at")),
+        "updated_at": _iso_or_none(row.get("updated_at")),
+        "last_run_at": _iso_or_none(row.get("completed_at") or row.get("started_at")),
+        "latest_execution": None,
+        "live_execution": None,
+        "model": meta.get("model"),
+        "provider": meta.get("provider"),
+        "base_url": None,
+        "workdir": None,
+        "timezone": str(meta.get("timezone") or "America/Los_Angeles"),
     }
 
 
@@ -107,7 +167,8 @@ def register_phone_cron_routes(
         await require_auth(request)
         profile = str(request.query.get("profile") or "all").strip()
         jobs = await asyncio.to_thread(_list_all, profile)
-        return no_store_json({"jobs": jobs, "total": len(jobs)})
+        _log.warning("[phone-http] GET /api/cron/jobs profile=%s -> %d", profile, len(jobs))
+        return no_store_json(jobs)
 
     async def get_cron_job(request: web.Request) -> web.Response:
         await require_auth(request)
