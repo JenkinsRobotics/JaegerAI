@@ -9,7 +9,42 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
+from .module_manager import ModuleManager
 from .modules import ModuleToggleRegistry
+
+MODULE_MANAGER_KEY: web.AppKey[ModuleManager] = web.AppKey("module_manager", ModuleManager)
+
+
+def _register_module_manager_routes(app: web.Application, manager: ModuleManager) -> None:
+    app[MODULE_MANAGER_KEY] = manager
+
+    async def get_system_domains(_request: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(manager.domains_snapshot))
+
+    async def get_system_capabilities(_request: web.Request) -> web.Response:
+        return web.json_response(await asyncio.to_thread(manager.capabilities.snapshot))
+
+    async def put_system_capability(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Swapping capabilities requires owner access."}, status=403)
+        cap = request.match_info["capability"].strip()
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        provider_id = str(body.get("provider_id") or body.get("provider") or "").strip()
+        if not provider_id:
+            return web.json_response({"ok": False, "error": "provider_id is required."}, status=400)
+        try:
+            result = await asyncio.to_thread(manager.capabilities.swap, cap, provider_id)
+        except KeyError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=404)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return web.json_response(result)
+
+    app.router.add_get("/v1/system/domains", get_system_domains)
+    app.router.add_get("/v1/system/capabilities", get_system_capabilities)
+    app.router.add_put("/v1/system/capabilities/{capability:.+}", put_system_capability)
 from .monitoring_insights import build_usage_insights
 from .routes_helpers import (
     SCOPES_KEY,
@@ -489,7 +524,8 @@ def register_system_admin_routes(
     app.router.add_get("/v1/system/efficiency", system_efficiency)
     app.router.add_get("/v1/onboarding/status", get_onboarding_status)
     app.router.add_post("/v1/onboarding/complete", post_onboarding_complete)
+    _register_module_manager_routes(app, ModuleManager(store.db_path.parent, toggles=modules))
     return modules
 
 
-__all__ = ["register_system_admin_routes"]
+__all__ = ["MODULE_MANAGER_KEY", "register_system_admin_routes"]

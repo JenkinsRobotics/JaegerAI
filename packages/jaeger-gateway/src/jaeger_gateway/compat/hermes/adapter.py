@@ -59,7 +59,7 @@ async def dispatch_roomlink_request(request: web.Request) -> web.StreamResponse 
         or request.path.startswith("/v1/runs/")
     ):
         return None
-    from ...phone_api_roomlink import ROOMLINK_RUNS_KEY
+    from .phone_api_roomlink import ROOMLINK_RUNS_KEY
 
     rl = request.app.get(ROOMLINK_RUNS_KEY)
     if isinstance(rl, Mapping):
@@ -94,9 +94,9 @@ def register_hermes_compat_adapter(
     is_enabled = hermes_compat_enabled() if enabled is None else bool(enabled)
     mounted_surfaces: list[str] = []
     if is_enabled:
-        from ...routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
-        from ...routes_hermes_mobile import register_hermes_mobile_routes
-        from ...routes_hermes_parity import register_hermes_parity_routes
+        from .routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+        from .routes_hermes_mobile import register_hermes_mobile_routes
+        from .routes_hermes_parity import register_hermes_parity_routes
 
         mobile_store = register_hermes_mobile_routes(
             app,
@@ -134,7 +134,7 @@ def register_hermes_adapter(
     is_enabled = hermes_compat_enabled() if enabled is None else bool(enabled)
     mounted = False
     if is_enabled:
-        from ...routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
+        from .routes_hermes_iphone_bridge import register_hermes_iphone_bridge_routes
 
         register_hermes_iphone_bridge_routes(app, **bridge_kwargs)
         mounted = True

@@ -1,4 +1,4 @@
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_profiles import home_id
 
 _ALLOWED = frozenset({"session.title", "session.archive"})

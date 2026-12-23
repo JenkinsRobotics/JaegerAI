@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from aiohttp import web
 
-from .routes_helpers import has_owner_access
+from ...routes_helpers import has_owner_access
 
 
 def _safe_repo_dir(raw: str | None, default_repo: Path) -> Path:

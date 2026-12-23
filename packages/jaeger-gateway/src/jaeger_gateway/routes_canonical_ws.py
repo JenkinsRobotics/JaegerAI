@@ -68,14 +68,14 @@ from .routes_helpers import (
 )
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
-from .phone_binding import prepare
-from .phone_directory import PhoneDirectory
-from .phone_profiles import home_id, session_profile
-from .phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
+from .compat.hermes.phone_binding import prepare
+from .compat.hermes.phone_directory import PhoneDirectory
+from .compat.hermes.phone_profiles import home_id, session_profile
+from .compat.hermes.phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
                              phone_probe, phone_result, post_rpc_push_event)
-from .phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
-from .phone_api_state import PhoneBridgeState
-from .phone_ws_rpc_dispatch import (
+from .compat.hermes.phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
+from .compat.hermes.phone_api_state import PhoneBridgeState
+from .compat.hermes.phone_ws_rpc_dispatch import (
     EXTENDED_PHONE_WS_METHODS,
     PHONE_BRIDGE_STATE_KEY,
     PHONE_EXECUTION_MODE_GETTER_KEY,
@@ -919,7 +919,7 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
                                           include_messages=False, subscribe=False), lambda *_: None, caller=caller)
             model = snapshot["handle"].get("model") or model
         if method == "config.get" and params.get("key") == "provider" and "phone:specialist" in caller.scopes:
-            from .phone_catalog import picker, provider_config
+            from .compat.hermes.phone_catalog import picker, provider_config
             return provider_config(picker(await listener.model_inventory(), model))
         return chat_read(
             method,
@@ -932,10 +932,10 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             execution_mode_getter=app.get(PHONE_EXECUTION_MODE_GETTER_KEY),
         )
     if method in ("session.title", "session.archive"):
-        from .phone_mutations import mutate
+        from .compat.hermes.phone_mutations import mutate
         return mutate(directory, caller, method, params, profile)
     if method == "config.set":
-        from .phone_switch import switch_local
+        from .compat.hermes.phone_switch import switch_local
         res = switch_local(
             directory,
             caller,
@@ -967,7 +967,7 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
     if method == "model.options":
         if "phone:specialist" not in caller.scopes:
             return model_options(phone_model())
-        from .phone_catalog import picker
+        from .compat.hermes.phone_catalog import picker
         selected = phone_model()
         if params.get("session_id"):
             row = directory.require_session(caller, params["session_id"], profile)
@@ -1147,7 +1147,7 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                     if (method == "session.create" and isinstance(params, dict)
                             and params.get("model") is not None and caller.is_owner
                             and "phone:specialist" in caller.scopes):
-                        from .phone_catalog import parse_choice
+                        from .compat.hermes.phone_catalog import parse_choice
                         try:
                             initial_model = parse_choice(await phone[0].model_inventory(), {
                                 "value": params["model"], "provider": params.get("provider")})

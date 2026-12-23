@@ -221,12 +221,22 @@ class ModuleToggleRegistry:
 
     def _save_locked(self) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "version": 1,
+        existing_providers: dict[str, Any] = {}
+        if self._path.is_file():
+            try:
+                loaded = json.loads(self._path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict) and isinstance(loaded.get("providers"), dict):
+                    existing_providers = dict(loaded["providers"])
+            except (OSError, ValueError):
+                existing_providers = {}
+        payload: dict[str, Any] = {
+            "version": 2 if existing_providers else 1,
             "preset": self._preset,
             "updated_at": self._updated_at,
             "modules": {mod_id: bool(self._enabled[mod_id]) for mod_id in MODULE_SPECS},
         }
+        if existing_providers:
+            payload["providers"] = existing_providers
         tmp = self._path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, self._path)

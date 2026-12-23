@@ -138,30 +138,32 @@ def _scan_gateway_sources() -> dict[str, Any]:
     reg_routes: set[tuple[str, str]] = set()
     honest_routes: set[tuple[str, str]] = set()
 
+    by_basename = {Path(rel).name: txt for rel, txt in sources.items()}
     for rel, txt in sources.items():
+        bname = Path(rel).name
         for m in re.finditer(r'\.add_(get|post|put|patch|delete|head|options)\(\s*["\']([^"\']+)["\']', txt):
             reg_routes.add((m.group(1).upper(), _norm_path(m.group(2))))
         for m in re.finditer(r'\.add_route\(\s*["\']([A-Z]+)["\']\s*,\s*["\']([^"\']+)["\']', txt):
             reg_routes.add((m.group(1).upper(), _norm_path(m.group(2))))
-        if rel == "phone_api_unsupported_honest.py":
+        if bname == "phone_api_unsupported_honest.py":
             for m in re.finditer(r'\(\s*["\'](GET|POST|PUT|PATCH|DELETE)["\']\s*,\s*["\']([^"\']+)["\']\s*\)', txt):
                 pair = (m.group(1).upper(), _norm_path(m.group(2)))
                 honest_routes.add(pair)
                 reg_routes.add(pair)
-        if rel == "phone_api_profiles_cron_git.py":
+        if bname == "phone_api_profiles_cron_git.py":
             for m in re.finditer(r'"(/api/skills/hub/[^"]+)"', txt):
                 reg_routes.add(("GET", _norm_path(m.group(1))))
-        if rel == "routes_hermes_iphone_bridge.py":
+        if bname == "routes_hermes_iphone_bridge.py":
             for m in re.finditer(r'path\s*==\s*"([^"]+)"\s*and\s*method\s*==\s*"([A-Z]+)"', txt):
                 reg_routes.add((m.group(2).upper(), _norm_path(m.group(1))))
-        if rel == "plan_access.py":
+        if bname == "plan_access.py":
             for m in re.finditer(r'\.add_(get|post)\(\s*["\']([^"\']+)["\']', txt):
                 reg_routes.add((m.group(1).upper(), _norm_path(m.group(2))))
 
-    disp_txt = sources.get("phone_ws_rpc_dispatch.py", "")
-    media_txt = sources.get("phone_ws_rpc_media_sys.py", "")
-    parity_txt = sources.get("phone_ws_rpc_parity.py", "")
-    actions_txt = sources.get("phone_ws_rpc_phone_actions.py", "")
+    disp_txt = by_basename.get("phone_ws_rpc_dispatch.py", "")
+    media_txt = by_basename.get("phone_ws_rpc_media_sys.py", "")
+    parity_txt = by_basename.get("phone_ws_rpc_parity.py", "")
+    actions_txt = by_basename.get("phone_ws_rpc_phone_actions.py", "")
     return {
         "all_text": all_text,
         "reg_routes": reg_routes,

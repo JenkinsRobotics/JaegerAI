@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
 
 GROUP_CAPABILITY_FEATURES: list[str] = [

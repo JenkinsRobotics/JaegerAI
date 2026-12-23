@@ -15,7 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Mapping
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
 
 _LOG = logging.getLogger(__name__)

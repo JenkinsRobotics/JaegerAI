@@ -18,7 +18,7 @@ from typing import Any, Callable
 from aiohttp import web
 
 from .auth import GatewayAuthPolicy
-from .phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
+from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 
 

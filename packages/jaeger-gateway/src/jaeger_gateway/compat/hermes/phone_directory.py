@@ -4,7 +4,7 @@ import asyncio
 
 import jaeger_cognition
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_profiles import agent_rows, home_id, select_profile, session_profile
 from .phone_session_usage import with_session_usage
 

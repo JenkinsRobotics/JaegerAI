@@ -260,7 +260,7 @@ def _handle_projects_groups_learning_ws(
         grp = groups.get(gid)
         auth_gw = normalize_authority_gateway_id(authority_gateway_id)
         if not isinstance(grp, dict):
-            from .contracts import ContractValidationError
+            from ...contracts import ContractValidationError
             raise ContractValidationError(4004, f"Group '{gid}' not found")
         auth_obj = {"gateway_id": auth_gw, "epoch": int(grp.get("authority_epoch") or 1)}
         if method == "groups.context":

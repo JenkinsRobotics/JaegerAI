@@ -145,15 +145,26 @@ def test_wave3_interactive_pty_tools(tmp_path: Path) -> None:
     )
     runtime = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=ws)
     try:
-        r0 = runtime.tools.execute("pty_start", {"command": "python3 -u interactive.py", "initial_wait_s": 0.35})
+        r0 = runtime.tools.execute("pty_start", {"command": "python3 -u interactive.py", "initial_wait_s": 0.5})
         assert r0.ok, r0.error
-        pid = json.loads(r0.output)["pty_id"]
-        r1 = runtime.tools.execute("pty_send", {"pty_id": pid, "data": "alpha", "wait_s": 0.25})
+        out0 = json.loads(r0.output)
+        pid = out0["pty_id"]
+        buf = str(out0.get("output") or "")
+        for _ in range(10):
+            if "First:" in buf:
+                break
+            poll = runtime.tools.execute("pty_read", {"pty_id": pid, "wait_s": 0.2})
+            assert poll.ok, poll.error
+            buf += str(json.loads(poll.output).get("output") or "")
+        r1 = runtime.tools.execute("pty_send", {"pty_id": pid, "data": "alpha", "wait_s": 0.35})
         assert r1.ok, r1.error
-        r2 = runtime.tools.execute("pty_send", {"pty_id": pid, "data": "beta", "wait_s": 0.35})
+        r2 = runtime.tools.execute("pty_send", {"pty_id": pid, "data": "beta", "wait_s": 0.5})
         assert r2.ok, r2.error
-        r3 = runtime.tools.execute("pty_read", {"pty_id": pid, "wait_s": 0.1})
-        assert r3.ok, r3.error
+        for _ in range(10):
+            if (ws / "result.txt").is_file():
+                break
+            r3 = runtime.tools.execute("pty_read", {"pty_id": pid, "wait_s": 0.15})
+            assert r3.ok, r3.error
         r4 = runtime.tools.execute("pty_stop", {"pty_id": pid})
         assert r4.ok, r4.error
         assert (ws / "result.txt").read_text(encoding="utf-8") == "alpha+beta"

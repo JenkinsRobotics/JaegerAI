@@ -10,8 +10,8 @@ from pathlib import Path
 import re
 import secrets
 
-from .canonical_ws_events import SocketSubscriptions
-from .contracts import ContractValidationError
+from ...canonical_ws_events import SocketSubscriptions
+from ...contracts import ContractValidationError
 from .phone_session_usage import with_session_usage
 
 _LOG = logging.getLogger(__name__)

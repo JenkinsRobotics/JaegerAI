@@ -28,11 +28,11 @@ def parse_autonomy_mode(raw: str | None) -> AutonomyMode | None:
         "ask": AutonomyMode.ASK_ON_WRITE,
         "ask_for_approval": AutonomyMode.ASK_ON_WRITE,
         "supervised": AutonomyMode.ASK_ON_WRITE,
-        "default": AutonomyMode.ASK_ON_WRITE,
         "auto_accept_edits": AutonomyMode.AUTO_ACCEPT_EDITS,
         "auto_edits": AutonomyMode.AUTO_ACCEPT_EDITS,
         "accept_edits": AutonomyMode.AUTO_ACCEPT_EDITS,
         "workspace_sandbox": AutonomyMode.WORKSPACE_SANDBOX,
+        "default": AutonomyMode.WORKSPACE_SANDBOX,
         "bounded": AutonomyMode.WORKSPACE_SANDBOX,
         "approve_for_me": AutonomyMode.WORKSPACE_SANDBOX,
         "auto": AutonomyMode.WORKSPACE_SANDBOX,
@@ -61,8 +61,8 @@ def load_autonomy_mode(rt: Any) -> AutonomyMode:
                 if data.get("elevated"):
                     return AutonomyMode.FULL_ACCESS
         except (OSError, ValueError):
-            return AutonomyMode.WORKSPACE_SANDBOX if getattr(rt, "portable_core", False) else AutonomyMode.ASK_ON_WRITE
-    return AutonomyMode.WORKSPACE_SANDBOX if getattr(rt, "portable_core", False) else AutonomyMode.ASK_ON_WRITE
+            return AutonomyMode.WORKSPACE_SANDBOX
+    return AutonomyMode.WORKSPACE_SANDBOX
 
 
 def load_elevated_mode(rt: Any) -> bool:

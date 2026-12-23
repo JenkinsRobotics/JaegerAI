@@ -1,7 +1,7 @@
 import logging
 import sqlite3
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_profiles import home_id, prepare_create, session_profile
 from .phone_protocol import phone_params
 

@@ -15,7 +15,7 @@ from typing import Any, Callable
 from aiohttp import WSMsgType, web
 
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
-from .routes_chat_audio import _synthesize_mp3_local
+from ...routes_chat_audio import _synthesize_mp3_local
 
 logger = logging.getLogger(__name__)
 

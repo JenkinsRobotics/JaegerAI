@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_parity import _norm_mcp_server
 from .phone_ws_rpc_sessions import _norm_project

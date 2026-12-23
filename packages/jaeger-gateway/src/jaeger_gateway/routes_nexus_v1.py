@@ -15,8 +15,8 @@ from typing import Any, Callable
 from aiohttp import web
 
 from .model_failure import provider_failure
-from .phone_api_state import PhoneBridgeState
-from .phone_ws_rpc_groups_relay import format_hermes_room
+from .compat.hermes.phone_api_state import PhoneBridgeState
+from .compat.hermes.phone_ws_rpc_groups_relay import format_hermes_room
 from .routes_canonical_ws import PHONE_BRIDGE_STATE_KEY
 from .routes_helpers import external_session_guard, has_owner_access, owner_local_only, strict_json_object
 

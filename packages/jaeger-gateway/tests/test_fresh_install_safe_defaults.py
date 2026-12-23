@@ -25,14 +25,14 @@ def test_fresh_install_defaults_to_safe_approval_and_sandbox(tmp_path: Path, mon
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=ws)
     try:
         mode_info = get_execution_mode(rt)
-        assert mode_info["autonomy_mode"] == AutonomyMode.ASK_ON_WRITE.value
+        assert mode_info["autonomy_mode"] == AutonomyMode.WORKSPACE_SANDBOX.value
         assert mode_info["autonomy_mode"] != "full_access"
         assert mode_info["elevated"] is False
         assert rt._elevated_mode is False  # noqa: SLF001
         if sys.platform == "darwin":
             assert mode_info["sandbox"] == "macos_seatbelt"
             assert mode_info["sandbox"] != "unconfined"
-        assert parse_autonomy_mode("default") == AutonomyMode.ASK_ON_WRITE
+        assert parse_autonomy_mode("default") == AutonomyMode.WORKSPACE_SANDBOX
     finally:
         rt.close()
 
@@ -79,7 +79,7 @@ def test_corrupt_execution_mode_file_fails_closed_to_safe_default(
 
     rt = ModularGatewayRuntime(state_dir=state_dir, workspace=ws)
     try:
-        assert rt._autonomy_mode == AutonomyMode.ASK_ON_WRITE  # noqa: SLF001
+        assert rt._autonomy_mode == AutonomyMode.WORKSPACE_SANDBOX  # noqa: SLF001
         assert rt._elevated_mode is False  # noqa: SLF001
     finally:
         rt.close()

@@ -45,7 +45,7 @@ async def _run_isolated_e2e(results: list[dict[str, Any]]) -> None:
     from jaeger_gateway.auth import GatewayAuthPolicy
     from jaeger_gateway.coordinator import RunCoordinator
     from jaeger_gateway.link_context import _is_public_url
-    from jaeger_gateway.phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY
+    from jaeger_gateway.compat.hermes.phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY
     from jaeger_gateway.server import create_gateway_app
     from jaeger_gateway.store import GatewayStore
     from jaeger_gateway.stream import SessionEventHub

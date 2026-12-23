@@ -88,7 +88,7 @@ def schema(model):
 def inventory(repo, version=None):
     sys.path.insert(0, str(repo))
     from tui_gateway.contracts import registry
-    from jaeger_gateway.phone_transport import PHONE_METHODS
+    from jaeger_gateway.compat.hermes.phone_transport import PHONE_METHODS
 
     missing = OBSERVED - PHONE_METHODS
     if missing:

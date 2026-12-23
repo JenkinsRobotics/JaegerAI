@@ -21,8 +21,8 @@ from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
 def test_full_access_default_and_four_approval_levels(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(workspace=tmp_path / "ws", state_dir=tmp_path / "state")
     try:
-        # Local full profile defaults to FULL_ACCESS (OpenMausBot default)
-        assert rt._autonomy_mode == AutonomyMode.FULL_ACCESS  # noqa: SLF001
+        # Fresh installs default to safe sandboxed WORKSPACE_SANDBOX (never FULL_ACCESS / yolo / unconfined)
+        assert rt._autonomy_mode == AutonomyMode.WORKSPACE_SANDBOX  # noqa: SLF001
         info = rt._set_execution_mode()  # noqa: SLF001
         mode_ids = {m["id"] for m in info["modes"]}
         assert {"ask_on_write", "auto_accept_edits", "workspace_sandbox", "full_access"} <= mode_ids

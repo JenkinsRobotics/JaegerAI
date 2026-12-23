@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from jaeger_models import clamp_reasoning_effort, normalize_reasoning_effort
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_catalog import parse_choice
 
 _LOG = logging.getLogger(__name__)

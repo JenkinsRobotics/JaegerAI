@@ -1,6 +1,9 @@
 """jaeger-gateway: standalone single-fiber Gateway server, runtime, zombie-fenced SSE, WAL store & auth."""
 
 from .auth import AuthDecision, GatewayAuthPolicy
+from .compat.hermes import install_legacy_import_aliases as _install_hermes_compat_aliases
+
+_install_hermes_compat_aliases()
 from .authorized_tasks import (
     AuthorizedGrantStore,
     AuthorizedSettings,
@@ -11,6 +14,13 @@ from .authorized_tasks import (
 )
 from .client import JaegerClient, JaegerClientError
 from .coordinator import RunCoordinator, RunExecutor
+from .module_manager import (
+    JMA_DOMAINS,
+    CapabilityProvider,
+    CapabilityRegistry,
+    DomainSpec,
+    ModuleManager,
+)
 from .modules import MODULE_CATALOG, MODULE_PRESETS, ModuleToggleRegistry
 from .soak import SoakMonitor
 from .store import GatewayStore, RequestConflictError
@@ -34,14 +44,19 @@ __all__ = [
     "AuthorizedGrantStore",
     "AuthorizedSettings",
     "AuthorizedTaskEngine",
+    "CapabilityProvider",
+    "CapabilityRegistry",
+    "DomainSpec",
     "FolderGrant",
     "GatewayAuthPolicy",
     "GatewayStore",
+    "JMA_DOMAINS",
     "JaegerClient",
     "JaegerClientError",
     "MODULE_CATALOG",
     "MODULE_PRESETS",
     "ModularGatewayRuntime",
+    "ModuleManager",
     "ModuleToggleRegistry",
     "RequestConflictError",
     "RunCoordinator",

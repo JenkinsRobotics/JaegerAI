@@ -496,13 +496,13 @@ def _classify_level(
 async def run_verification() -> dict[str, Any]:
     from jaeger_gateway.auth import GatewayAuthPolicy
     from jaeger_gateway.coordinator import RunCoordinator
-    from jaeger_gateway.phone_protocol import (
+    from jaeger_gateway.compat.hermes.phone_protocol import (
         POLICY_BLOCKED_SERVER_REQUESTS,
         SUPPORTED_SERVER_REQUESTS,
         event_params,
         post_rpc_push_event,
     )
-    from jaeger_gateway.phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY
+    from jaeger_gateway.compat.hermes.phone_ws_rpc_dispatch import PHONE_BRIDGE_STATE_KEY
     from jaeger_gateway.server import create_gateway_app
     from jaeger_gateway.store import GatewayStore
     from jaeger_gateway.stream import SessionEventHub

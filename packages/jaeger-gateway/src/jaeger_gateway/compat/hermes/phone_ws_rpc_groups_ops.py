@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from .contracts import ContractValidationError
+from ...contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_groups_relay import (
     build_groups_capabilities,

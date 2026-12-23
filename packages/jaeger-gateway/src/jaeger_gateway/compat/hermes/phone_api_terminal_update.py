@@ -13,7 +13,7 @@ from typing import Any, Callable
 from aiohttp import WSMsgType, web
 
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
-from .runtime_modules.runtime_config_helpers import probe_git_commit
+from ...runtime_modules.runtime_config_helpers import probe_git_commit
 
 logger = logging.getLogger(__name__)
 

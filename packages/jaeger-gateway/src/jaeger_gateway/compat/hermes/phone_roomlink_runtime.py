@@ -266,7 +266,7 @@ def run_jaeger_peer_turn(
     from jaeger_memory import SqliteStateMemory
     from jaeger_models import build_default_model
     from jaeger_tools import ToolRegistry, register_builtin_tools
-    from .link_context import enrich_prompt_with_links
+    from ...link_context import enrich_prompt_with_links
 
     sdir = state_dir or (Path.home() / ".jaeger")
     sys_prompt = IdentityStore(sdir).compile_system_prompt() + _ROOMLINK_ADDENDUM
