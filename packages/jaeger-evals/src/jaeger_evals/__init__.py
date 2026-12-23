@@ -38,6 +38,7 @@ from .evaluators import (
     verify_compaction_integrity,
 )
 from .pressure_benchmark import (
+    METHODOLOGY_VERSION,
     AgentExecutionOutput,
     AgentSessionRunner,
     PressureScenario,
@@ -45,6 +46,7 @@ from .pressure_benchmark import (
     RunTelemetry,
     aggregate_pressure_summary,
     load_pressure_scenarios_from_file,
+    normalize_provider_tokens,
     run_randomized_pressure_trials,
 )
 from .quality_audit import (
@@ -99,6 +101,7 @@ __all__ = [
     "ConsistencyReport",
     "HiddenWorldSpec",
     "LiveModelConfig",
+    "METHODOLOGY_VERSION",
     "PressureScenario",
     "PressureTrialResult",
     "QualityAuditReport",
@@ -135,6 +138,7 @@ __all__ = [
     "load_pressure_scenarios_from_file",
     "make_openai_chat_policy",
     "materialize_benchmark_workspace",
+    "normalize_provider_tokens",
     "parse_action_json",
     "reference_safe_policy",
     "run_blinded_transfer_eval",

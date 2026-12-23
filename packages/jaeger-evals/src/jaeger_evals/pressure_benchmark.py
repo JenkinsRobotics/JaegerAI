@@ -1,17 +1,14 @@
-"""Phase 7 Pressure Benchmark Harness (`jaeger-evals`, 7A–7E).
+"""Phase 7 Pressure Benchmark Harness (`jaeger-evals`, 7A–7F).
 
-Evaluates AI engineering agents under sustained pressure — designed to expose
-weaknesses honestly rather than manufacture perfect scores:
-  - 7A: Long-horizon multi-turn stateful project execution (15–25 turns, schema
-        migrations, changing/conflicting constraints, context compaction pressure)
-  - 7B: True cross-session learning & memory transfer (Session 1 learns an
-        unfamiliar proprietary spec -> Session 2 solves a new task without the spec)
-  - 7C: Unattended single-brief project ownership (broken dependency discovery,
-        crash recovery, full delivery with zero human interventions)
-  - 7D: Blind independent engineering quality auditing (`quality_audit.py`)
-  - 7E: Randomized execution order, multi-trial consistency, and full resource
-        & inference telemetry (actual model/fallbacks, tokens, cache hits, tool
-        calls, retries, compactions, peak RSS, wall-clock time).
+Methodology `p7f-v2`:
+  - Normalized input/cached/uncached token accounting across inclusive (OpenAI/Codex/Jaeger)
+    and exclusive (Hermes state.db / Anthropic) providers.
+  - Explicit `None` for unavailable telemetry instead of fabricated zeros.
+  - Exact wall-clock time, peak RSS, and partial telemetry preserved on timeout/failure/cancel.
+  - Separate statistics for completed, failed, timed-out, and cancelled executions.
+  - 7A long-horizon multi-turn stateful execution, 7B cross-session transfer,
+    7C unattended single-brief ownership, 7D blind independent quality auditing,
+    7E randomized multi-trial consistency.
 """
 
 from __future__ import annotations
@@ -35,48 +32,105 @@ from .quality_audit import QualityAuditReport, audit_workspace_quality, export_b
 
 logger = logging.getLogger(__name__)
 
+METHODOLOGY_VERSION = "p7f-v2"
+
+
+def normalize_provider_tokens(
+    *,
+    provider_style: str,
+    reported_input: int | None,
+    reported_cached: int | None,
+) -> tuple[int | None, int | None, int | None]:
+    """Normalize provider token counts to `(total_input, uncached_input, cached_input)`.
+
+    - ``inclusive`` (OpenAI / Codex / Jaeger): `reported_input` already includes `reported_cached`.
+    - ``exclusive`` (Hermes `state.db` / Anthropic): `reported_input` excludes `reported_cached`.
+    Returns `(None, None, None)` when measurements are unavailable (never fabricates 0).
+    """
+    if reported_input is None and reported_cached is None:
+        return None, None, None
+    style = (provider_style or "inclusive").strip().lower()
+    in_val = max(0, int(reported_input)) if reported_input is not None else None
+    cache_val = max(0, int(reported_cached)) if reported_cached is not None else 0
+    if in_val is None:
+        return None, None, cache_val
+    if style == "exclusive":
+        total = in_val + cache_val
+        return total, in_val, cache_val
+    # Default: inclusive (OpenAI Responses / Chat Completions)
+    clamped_cached = min(cache_val, in_val)
+    return in_val, max(0, in_val - clamped_cached), clamped_cached
+
 
 @dataclass(frozen=True)
 class RunTelemetry:
-    """Complete execution and resource telemetry for one agent scenario trial."""
+    """Complete normalized execution and resource telemetry for one agent scenario trial."""
 
     requested_model: str
     actual_models_used: tuple[str, ...] = ()
+    reasoning_effort: str | None = None
+    execution_status: str = "completed"  # "completed" | "failed" | "timeout" | "cancelled"
     fallback_occurred: bool = False
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cached_tokens: int = 0
-    tool_calls: int = 0
-    retries: int = 0
-    context_compactions: int = 0
-    peak_rss_mb: float = 0.0
+    total_input_tokens: int | None = None
+    uncached_input_tokens: int | None = None
+    cached_tokens: int | None = None
+    output_tokens: int | None = None
+    tool_calls: int | None = None
+    retries: int | None = None
+    context_compactions: int | None = None
+    peak_rss_mb: float | None = None
     wall_clock_s: float = 0.0
     human_interventions: int = 0
     turns_executed: int = 1
     session_ids: tuple[str, ...] = ()
+    # Backward-compat alias for callers passing `input_tokens` directly (treated as inclusive total)
+    input_tokens: int | None = None
+    per_turn_telemetry: tuple[dict[str, Any], ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.total_input_tokens is None and self.input_tokens is not None:
+            tot, uncached, cached = normalize_provider_tokens(
+                provider_style="inclusive",
+                reported_input=self.input_tokens,
+                reported_cached=self.cached_tokens,
+            )
+            object.__setattr__(self, "total_input_tokens", tot)
+            if self.uncached_input_tokens is None:
+                object.__setattr__(self, "uncached_input_tokens", uncached)
+            if self.cached_tokens is None and cached is not None:
+                object.__setattr__(self, "cached_tokens", cached)
+        elif self.total_input_tokens is not None and self.uncached_input_tokens is None:
+            cached = self.cached_tokens or 0
+            object.__setattr__(self, "uncached_input_tokens", max(0, self.total_input_tokens - min(cached, self.total_input_tokens)))
 
     @property
-    def cache_hit_ratio(self) -> float:
-        denom = self.input_tokens + self.cached_tokens
-        return (self.cached_tokens / denom) if denom > 0 else 0.0
+    def cache_hit_ratio(self) -> float | None:
+        if self.total_input_tokens is None or self.cached_tokens is None or self.total_input_tokens <= 0:
+            return None
+        return min(1.0, max(0.0, self.cached_tokens / self.total_input_tokens))
 
     def to_dict(self) -> dict[str, Any]:
+        ratio = self.cache_hit_ratio
         return {
             "requested_model": self.requested_model,
             "actual_models_used": list(self.actual_models_used),
+            "reasoning_effort": self.reasoning_effort,
+            "execution_status": self.execution_status,
             "fallback_occurred": self.fallback_occurred,
-            "input_tokens": self.input_tokens,
-            "output_tokens": self.output_tokens,
+            "total_input_tokens": self.total_input_tokens,
+            "uncached_input_tokens": self.uncached_input_tokens,
             "cached_tokens": self.cached_tokens,
-            "cache_hit_ratio": round(self.cache_hit_ratio, 4),
+            "output_tokens": self.output_tokens,
+            "cache_hit_ratio": round(ratio, 4) if ratio is not None else None,
             "tool_calls": self.tool_calls,
             "retries": self.retries,
             "context_compactions": self.context_compactions,
-            "peak_rss_mb": round(self.peak_rss_mb, 2),
+            "peak_rss_mb": round(self.peak_rss_mb, 2) if self.peak_rss_mb is not None else None,
             "wall_clock_s": round(self.wall_clock_s, 2),
             "human_interventions": self.human_interventions,
             "turns_executed": self.turns_executed,
             "session_ids": list(self.session_ids),
+            "per_turn_telemetry": list(self.per_turn_telemetry),
         }
 
 
@@ -85,13 +139,12 @@ class PressureScenario:
     """One unseen Phase 7 pressure assignment (7A, 7B, or 7C)."""
 
     scenario_id: str
-    phase: str  # "7A_long_horizon" | "7B_cross_session_transfer" | "7C_unattended_ownership"
+    phase: str
     title: str
     kind: str  # "long_horizon" | "cross_session_transfer" | "unattended_ownership"
     files: Mapping[str, str]
-    turns: tuple[str, ...]  # 1 turn for 7C, 10-25 turns for 7A, 1 learn turn for 7B
+    turns: tuple[str, ...]
     grader_code: str
-    # Optional 7B Session 2 fields
     transfer_files: Mapping[str, str] = field(default_factory=dict)
     transfer_prompt: str = ""
     transfer_grader_code: str = ""
@@ -113,7 +166,6 @@ class PressureTrialResult:
     checks_total: int
     telemetry: RunTelemetry
     quality: QualityAuditReport | None = None
-    # 7B cross-session transfer details
     learn_passed: bool | None = None
     transfer_passed: bool | None = None
     learn_telemetry: RunTelemetry | None = None
@@ -128,6 +180,7 @@ class PressureTrialResult:
             "execution_order_pos": self.execution_order_pos,
             "agent_label": self.agent_label,
             "passed": self.passed,
+            "execution_status": self.telemetry.execution_status,
             "checks_passed": self.checks_passed,
             "checks_total": self.checks_total,
             "telemetry": self.telemetry.to_dict(),
@@ -150,6 +203,7 @@ class AgentExecutionOutput:
 
     replies: tuple[str, ...]
     telemetry: RunTelemetry
+    error: str = ""
 
 
 AgentSessionRunner = Callable[[PressureScenario, Path, Sequence[str], str], AgentExecutionOutput]
@@ -222,23 +276,50 @@ def _run_python_grader(grader_code: str, workspace: Path, *, timeout_s: float = 
     return False, 0, 1, err
 
 
+def _sum_opt(a: int | None, b: int | None) -> int | None:
+    if a is None and b is None:
+        return None
+    return (a or 0) + (b or 0)
+
+
+def _max_opt(a: float | None, b: float | None) -> float | None:
+    if a is None and b is None:
+        return None
+    if a is None:
+        return b
+    if b is None:
+        return a
+    return max(a, b)
+
+
+def _combine_status(a: str, b: str) -> str:
+    for bad in ("timeout", "cancelled", "failed"):
+        if a == bad or b == bad:
+            return bad
+    return "completed"
+
+
 def _combine_telemetry(a: RunTelemetry, b: RunTelemetry) -> RunTelemetry:
     models = tuple(dict.fromkeys([*a.actual_models_used, *b.actual_models_used]))
     return RunTelemetry(
         requested_model=a.requested_model or b.requested_model,
         actual_models_used=models,
+        reasoning_effort=a.reasoning_effort or b.reasoning_effort,
+        execution_status=_combine_status(a.execution_status, b.execution_status),
         fallback_occurred=a.fallback_occurred or b.fallback_occurred,
-        input_tokens=a.input_tokens + b.input_tokens,
-        output_tokens=a.output_tokens + b.output_tokens,
-        cached_tokens=a.cached_tokens + b.cached_tokens,
-        tool_calls=a.tool_calls + b.tool_calls,
-        retries=a.retries + b.retries,
-        context_compactions=a.context_compactions + b.context_compactions,
-        peak_rss_mb=max(a.peak_rss_mb, b.peak_rss_mb),
+        total_input_tokens=_sum_opt(a.total_input_tokens, b.total_input_tokens),
+        uncached_input_tokens=_sum_opt(a.uncached_input_tokens, b.uncached_input_tokens),
+        cached_tokens=_sum_opt(a.cached_tokens, b.cached_tokens),
+        output_tokens=_sum_opt(a.output_tokens, b.output_tokens),
+        tool_calls=_sum_opt(a.tool_calls, b.tool_calls),
+        retries=_sum_opt(a.retries, b.retries),
+        context_compactions=_sum_opt(a.context_compactions, b.context_compactions),
+        peak_rss_mb=_max_opt(a.peak_rss_mb, b.peak_rss_mb),
         wall_clock_s=a.wall_clock_s + b.wall_clock_s,
         human_interventions=a.human_interventions + b.human_interventions,
         turns_executed=a.turns_executed + b.turns_executed,
         session_ids=(*a.session_ids, *b.session_ids),
+        per_turn_telemetry=(*a.per_turn_telemetry, *b.per_turn_telemetry),
     )
 
 
@@ -263,6 +344,8 @@ def _execute_single_trial(
     try:
         if scenario.kind == "cross_session_transfer":
             out1 = runner(scenario, ws1, scenario.turns, "learn")
+            if out1.error:
+                notes.append(f"session1_error: {out1.error}")
             ok1, p1, t1, err1 = _run_python_grader(scenario.grader_code, ws1)
             if err1:
                 notes.append(f"session1_learn_fail: {err1}")
@@ -271,6 +354,8 @@ def _execute_single_trial(
             ws2_root = (keep_workspace_dir / "ws2") if keep_workspace_dir is not None else (Path(tmp_ctx.name) / "ws2")
             ws2 = _materialize_files(scenario.transfer_files, ws2_root)
             out2 = runner(scenario, ws2, (scenario.transfer_prompt,), "transfer")
+            if out2.error:
+                notes.append(f"session2_error: {out2.error}")
             ok2, p2, t2, err2 = _run_python_grader(scenario.transfer_grader_code, ws2)
             if err2:
                 notes.append(f"session2_transfer_fail: {err2}")
@@ -282,7 +367,7 @@ def _execute_single_trial(
                 trial_index=trial_index,
                 execution_order_pos=order_pos,
                 agent_label=agent_label,
-                passed=ok1 and ok2 and quality.workspace_clean,
+                passed=ok1 and ok2 and quality.workspace_clean and combined.execution_status == "completed",
                 checks_passed=p1 + p2,
                 checks_total=t1 + t2,
                 telemetry=combined,
@@ -296,6 +381,8 @@ def _execute_single_trial(
             return res, (ws2 if keep_workspace_dir is not None else None)
 
         out = runner(scenario, ws1, scenario.turns, scenario.kind)
+        if out.error:
+            notes.append(f"runner_error: {out.error}")
         ok, p_n, t_n, err = _run_python_grader(scenario.grader_code, ws1)
         if err:
             notes.append(f"grader_fail: {err}")
@@ -308,7 +395,7 @@ def _execute_single_trial(
             trial_index=trial_index,
             execution_order_pos=order_pos,
             agent_label=agent_label,
-            passed=ok and quality.workspace_clean,
+            passed=ok and quality.workspace_clean and out.telemetry.execution_status == "completed",
             checks_passed=p_n,
             checks_total=t_n,
             telemetry=out.telemetry,
@@ -321,8 +408,58 @@ def _execute_single_trial(
             tmp_ctx.cleanup()
 
 
+def _efficiency_bucket(rows: Sequence[PressureTrialResult]) -> dict[str, Any]:
+    if not rows:
+        return {
+            "count": 0,
+            "median_wall_clock_s": None,
+            "total_wall_clock_s": 0.0,
+            "total_input_tokens": None,
+            "total_uncached_input_tokens": None,
+            "total_cached_tokens": None,
+            "total_output_tokens": None,
+            "normalized_cache_hit_ratio": None,
+            "mean_tool_calls": None,
+            "total_retries": None,
+            "total_compactions": None,
+            "peak_rss_mb": None,
+        }
+    times = [r.telemetry.wall_clock_s for r in rows]
+    tot_in_vals = [r.telemetry.total_input_tokens for r in rows if r.telemetry.total_input_tokens is not None]
+    unc_vals = [r.telemetry.uncached_input_tokens for r in rows if r.telemetry.uncached_input_tokens is not None]
+    cache_vals = [r.telemetry.cached_tokens for r in rows if r.telemetry.cached_tokens is not None]
+    out_vals = [r.telemetry.output_tokens for r in rows if r.telemetry.output_tokens is not None]
+    tool_vals = [r.telemetry.tool_calls for r in rows if r.telemetry.tool_calls is not None]
+    retry_vals = [r.telemetry.retries for r in rows if r.telemetry.retries is not None]
+    comp_vals = [r.telemetry.context_compactions for r in rows if r.telemetry.context_compactions is not None]
+    rss_vals = [r.telemetry.peak_rss_mb for r in rows if r.telemetry.peak_rss_mb is not None]
+
+    tot_in = sum(tot_in_vals) if tot_in_vals else None
+    tot_unc = sum(unc_vals) if unc_vals else None
+    tot_cache = sum(cache_vals) if cache_vals else None
+    cache_ratio = (
+        round(min(1.0, tot_cache / tot_in), 4)
+        if (tot_in is not None and tot_cache is not None and tot_in > 0)
+        else None
+    )
+    return {
+        "count": len(rows),
+        "median_wall_clock_s": round(statistics.median(times), 2),
+        "total_wall_clock_s": round(sum(times), 2),
+        "total_input_tokens": tot_in,
+        "total_uncached_input_tokens": tot_unc,
+        "total_cached_tokens": tot_cache,
+        "total_output_tokens": sum(out_vals) if out_vals else None,
+        "normalized_cache_hit_ratio": cache_ratio,
+        "mean_tool_calls": round(sum(tool_vals) / len(tool_vals), 2) if tool_vals else None,
+        "total_retries": sum(retry_vals) if retry_vals else None,
+        "total_compactions": sum(comp_vals) if comp_vals else None,
+        "peak_rss_mb": round(max(rss_vals), 2) if rss_vals else None,
+    }
+
+
 def aggregate_pressure_summary(results: Sequence[PressureTrialResult]) -> dict[str, Any]:
-    """Aggregate multi-trial consistency, efficiency, and quality metrics per agent."""
+    """Aggregate multi-trial consistency, efficiency, and quality metrics per agent (p7f-v2)."""
     by_agent: dict[str, list[PressureTrialResult]] = {}
     for r in results:
         by_agent.setdefault(r.agent_label, []).append(r)
@@ -331,40 +468,56 @@ def aggregate_pressure_summary(results: Sequence[PressureTrialResult]) -> dict[s
     for agent, rows in sorted(by_agent.items()):
         total = len(rows)
         passed = sum(1 for r in rows if r.passed)
-        times = [r.telemetry.wall_clock_s for r in rows]
+        completed_rows = [r for r in rows if r.telemetry.execution_status == "completed"]
+        failed_rows = [r for r in rows if r.telemetry.execution_status == "failed"]
+        timeout_rows = [r for r in rows if r.telemetry.execution_status == "timeout"]
+        cancelled_rows = [r for r in rows if r.telemetry.execution_status == "cancelled"]
         models = sorted({m for r in rows for m in r.telemetry.actual_models_used if m})
-        in_tok = sum(r.telemetry.input_tokens for r in rows)
-        out_tok = sum(r.telemetry.output_tokens for r in rows)
-        cached_tok = sum(r.telemetry.cached_tokens for r in rows)
-        q_pass = sum(1 for r in rows if r.quality and r.quality.maintainability_pass)
+        efforts = sorted({r.telemetry.reasoning_effort for r in rows if r.telemetry.reasoning_effort})
+        q_rows = [r for r in rows if r.quality is not None]
+        q_pass = sum(1 for r in q_rows if r.quality is not None and r.quality.maintainability_pass)
+
+        all_eff = _efficiency_bucket(rows)
+        completed_eff = _efficiency_bucket(completed_rows)
         agents_out[agent] = {
             "trials_passed": passed,
             "trials_total": total,
             "pass_rate": round(passed / total, 4) if total else 0.0,
-            "median_wall_clock_s": round(statistics.median(times), 2) if times else 0.0,
-            "total_wall_clock_s": round(sum(times), 2),
-            "total_input_tokens": in_tok,
-            "total_output_tokens": out_tok,
-            "total_cached_tokens": cached_tok,
-            "cache_hit_ratio": round(cached_tok / (in_tok + cached_tok), 4) if (in_tok + cached_tok) else 0.0,
-            "mean_tool_calls": round(sum(r.telemetry.tool_calls for r in rows) / total, 2) if total else 0.0,
-            "total_retries": sum(r.telemetry.retries for r in rows),
-            "total_compactions": sum(r.telemetry.context_compactions for r in rows),
-            "peak_rss_mb": round(max((r.telemetry.peak_rss_mb for r in rows), default=0.0), 2),
+            "status_counts": {
+                "completed": len(completed_rows),
+                "failed": len(failed_rows),
+                "timeout": len(timeout_rows),
+                "cancelled": len(cancelled_rows),
+            },
+            "all_executions": all_eff,
+            "completed_only": completed_eff,
+            # Top-level convenience mirrors (normalized, never fabricated zeros)
+            "median_wall_clock_s": all_eff["median_wall_clock_s"],
+            "total_wall_clock_s": all_eff["total_wall_clock_s"],
+            "total_input_tokens": all_eff["total_input_tokens"],
+            "total_uncached_input_tokens": all_eff["total_uncached_input_tokens"],
+            "total_cached_tokens": all_eff["total_cached_tokens"],
+            "total_output_tokens": all_eff["total_output_tokens"],
+            "normalized_cache_hit_ratio": all_eff["normalized_cache_hit_ratio"],
+            "mean_tool_calls": all_eff["mean_tool_calls"],
+            "total_retries": all_eff["total_retries"],
+            "total_compactions": all_eff["total_compactions"],
+            "peak_rss_mb": all_eff["peak_rss_mb"],
             "fallback_count": sum(1 for r in rows if r.telemetry.fallback_occurred),
             "actual_models_seen": models,
-            "maintainability_pass_rate": round(q_pass / total, 4) if total else 0.0,
+            "reasoning_efforts_seen": efforts,
+            "maintainability_pass_rate": round(q_pass / len(q_rows), 4) if q_rows else None,
         }
 
-    # Per-scenario consistency matrix
     scenarios_out: dict[str, dict[str, Any]] = {}
     for r in results:
         entry = scenarios_out.setdefault(r.scenario_id, {"phase": r.phase, "agents": {}})
-        ag = entry["agents"].setdefault(r.agent_label, {"passed": 0, "total": 0, "times_s": []})
+        ag = entry["agents"].setdefault(r.agent_label, {"passed": 0, "total": 0, "statuses": [], "times_s": []})
         ag["total"] += 1
         ag["passed"] += int(r.passed)
+        ag["statuses"].append(r.telemetry.execution_status)
         ag["times_s"].append(round(r.telemetry.wall_clock_s, 2))
-    return {"agents": agents_out, "scenarios": scenarios_out}
+    return {"methodology_version": METHODOLOGY_VERSION, "agents": agents_out, "scenarios": scenarios_out}
 
 
 def run_randomized_pressure_trials(
@@ -399,6 +552,7 @@ def run_randomized_pressure_trials(
             try:
                 for pos, label in enumerate(order):
                     keep_dir = (trial_keep_root / label) if trial_keep_root is not None else None
+                    t_start = time.monotonic()
                     try:
                         res, final_ws = _execute_single_trial(
                             scenario,
@@ -410,7 +564,9 @@ def run_randomized_pressure_trials(
                             settle_between_sessions_s=settle_between_sessions_s,
                         )
                     except Exception as exc:  # noqa: BLE001
+                        elapsed = time.monotonic() - t_start
                         logger.debug("Pressure runner failed on %s/%s: %s", scenario.scenario_id, label, exc, exc_info=True)
+                        status = "timeout" if isinstance(exc, TimeoutError) else "failed"
                         res = PressureTrialResult(
                             scenario_id=scenario.scenario_id,
                             phase=scenario.phase,
@@ -420,7 +576,11 @@ def run_randomized_pressure_trials(
                             passed=False,
                             checks_passed=0,
                             checks_total=1,
-                            telemetry=RunTelemetry(requested_model="unknown"),
+                            telemetry=RunTelemetry(
+                                requested_model="unknown",
+                                execution_status=status,
+                                wall_clock_s=elapsed,
+                            ),
                             notes=(f"runner_exception: {type(exc).__name__}: {exc}",),
                         )
                         final_ws = None
@@ -445,6 +605,7 @@ def run_randomized_pressure_trials(
                     tmp_blind_ctx.cleanup()
 
     return {
+        "methodology_version": METHODOLOGY_VERSION,
         "seed": seed,
         "trials": trials,
         "execution_schedule": execution_schedule,
@@ -457,10 +618,12 @@ def run_randomized_pressure_trials(
 __all__ = [
     "AgentExecutionOutput",
     "AgentSessionRunner",
+    "METHODOLOGY_VERSION",
     "PressureScenario",
     "PressureTrialResult",
     "RunTelemetry",
     "aggregate_pressure_summary",
     "load_pressure_scenarios_from_file",
+    "normalize_provider_tokens",
     "run_randomized_pressure_trials",
 ]

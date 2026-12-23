@@ -6,12 +6,15 @@ import json
 from pathlib import Path
 
 from jaeger_evals import (
+    METHODOLOGY_VERSION,
     AgentExecutionOutput,
     PressureScenario,
     RunTelemetry,
+    aggregate_pressure_summary,
     audit_workspace_quality,
     export_blind_review_pack,
     load_pressure_scenarios_from_file,
+    normalize_provider_tokens,
     run_randomized_pressure_trials,
 )
 
@@ -176,3 +179,106 @@ def test_randomized_pressure_trials_multiturn_transfer_and_telemetry(tmp_path: P
     )
     loaded = load_pressure_scenarios_from_file(suite_file)
     assert len(loaded) == 1 and loaded[0].scenario_id == "s1"
+
+
+def test_phase7f1_normalized_token_accounting_and_timeout_telemetry(tmp_path: Path) -> None:
+    assert METHODOLOGY_VERSION == "p7f-v2"
+
+    # OpenAI / Codex / Jaeger inclusive style: input_tokens INCLUDES cached_tokens
+    tot_j, unc_j, cache_j = normalize_provider_tokens(
+        provider_style="inclusive",
+        reported_input=115_987,
+        reported_cached=56_448,
+    )
+    assert (tot_j, unc_j, cache_j) == (115_987, 59_539, 56_448)
+
+    # Hermes state.db / Anthropic exclusive style: input_tokens EXCLUDES cache_read_tokens
+    tot_h, unc_h, cache_h = normalize_provider_tokens(
+        provider_style="exclusive",
+        reported_input=34_319,
+        reported_cached=333_541,
+    )
+    assert (tot_h, unc_h, cache_h) == (367_860, 34_319, 333_541)
+
+    # Unavailable measurements must stay None (never fabricated zeros)
+    assert normalize_provider_tokens(provider_style="inclusive", reported_input=None, reported_cached=None) == (None, None, None)
+
+    sc = PressureScenario(
+        scenario_id="timeout_case",
+        phase="7C_unattended_ownership",
+        title="Timeout Telemetry Case",
+        kind="unattended_ownership",
+        files={"a.txt": "x"},
+        turns=("Do work",),
+        grader_code="print('PASS:1/1')",
+    )
+
+    def _timeout_runner(_sc, _ws, _turns, _tag) -> AgentExecutionOutput:
+        # Preserves exact wall-clock + partial telemetry even on timeout
+        return AgentExecutionOutput(
+            replies=(),
+            error="Timed out after 240s",
+            telemetry=RunTelemetry(
+                requested_model="gpt-6-sol",
+                actual_models_used=("gpt-6-sol",),
+                reasoning_effort="medium",
+                execution_status="timeout",
+                total_input_tokens=None,
+                uncached_input_tokens=None,
+                cached_tokens=None,
+                output_tokens=None,
+                tool_calls=5,
+                peak_rss_mb=312.5,
+                wall_clock_s=240.4,
+                turns_executed=0,
+            ),
+        )
+
+    def _ok_runner(_sc, _ws, _turns, _tag) -> AgentExecutionOutput:
+        return AgentExecutionOutput(
+            replies=("done",),
+            telemetry=RunTelemetry(
+                requested_model="gpt-6-sol",
+                actual_models_used=("gpt-6-sol",),
+                reasoning_effort="medium",
+                execution_status="completed",
+                total_input_tokens=10_000,
+                uncached_input_tokens=2_000,
+                cached_tokens=8_000,
+                output_tokens=500,
+                tool_calls=3,
+                retries=0,
+                context_compactions=0,
+                peak_rss_mb=180.0,
+                wall_clock_s=15.0,
+                turns_executed=1,
+            ),
+        )
+
+    out = run_randomized_pressure_trials(
+        (sc,),
+        {"timed_out_agent": _timeout_runner, "ok_agent": _ok_runner},
+        trials=1,
+        seed=1,
+        settle_between_sessions_s=0.0,
+    )
+    summary = out["summary"]
+    assert summary["methodology_version"] == "p7f-v2"
+
+    to_ag = summary["agents"]["timed_out_agent"]
+    assert to_ag["trials_passed"] == 0
+    assert to_ag["status_counts"] == {"completed": 0, "failed": 0, "timeout": 1, "cancelled": 0}
+    assert to_ag["median_wall_clock_s"] == 240.4
+    assert to_ag["total_input_tokens"] is None
+    assert to_ag["normalized_cache_hit_ratio"] is None
+    assert to_ag["completed_only"]["count"] == 0
+    assert to_ag["completed_only"]["median_wall_clock_s"] is None
+
+    ok_ag = summary["agents"]["ok_agent"]
+    assert ok_ag["trials_passed"] == 1
+    assert ok_ag["status_counts"]["completed"] == 1
+    assert ok_ag["total_uncached_input_tokens"] == 2_000
+    assert ok_ag["normalized_cache_hit_ratio"] == 0.8
+    assert ok_ag["reasoning_efforts_seen"] == ["medium"]
+    assert ok_ag["completed_only"]["count"] == 1
+    assert aggregate_pressure_summary([])["methodology_version"] == "p7f-v2"
