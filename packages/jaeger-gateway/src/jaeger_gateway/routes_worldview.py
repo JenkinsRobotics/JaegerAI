@@ -19,12 +19,14 @@ from .stream import SessionEventHub
 logger = logging.getLogger(__name__)
 
 _NO_STORE = {"Cache-Control": "no-store"}
+_WORLDVIEW_EXC = (ValueError, KeyError, RuntimeError, PermissionError)
 
 
 async def _read_json(request: web.Request) -> Any:
     try:
         return await request.json()
     except (ValueError, TypeError):
+        logger.debug("Malformed JSON body on Worldview route", exc_info=True)
         return None
 
 
@@ -83,7 +85,7 @@ def register_worldview_routes(
             return _json_no_store({"ok": False, "error": "Valid `session_id` query parameter is required."}, status=404)
         try:
             state = svc.get_state(sid)
-        except Exception as exc:  # noqa: BLE001
+        except _WORLDVIEW_EXC as exc:
             return _map_worldview_error(exc)
         return _json_no_store({"ok": True, **state})
 
@@ -104,7 +106,7 @@ def register_worldview_routes(
             return _json_no_store({"ok": False, "error": "`event_id` must be a string or null."}, status=400)
         try:
             selected_ev, state = svc.select_event(sid, event_id)
-        except Exception as exc:  # noqa: BLE001
+        except _WORLDVIEW_EXC as exc:
             return _map_worldview_error(exc)
         hub.publish(
             sid,
@@ -136,7 +138,7 @@ def register_worldview_routes(
         }
         try:
             receipt, event_payload = svc.dispatch_command(sid, kind=cmd_kind, payload=payload)
-        except Exception as exc:  # noqa: BLE001
+        except _WORLDVIEW_EXC as exc:
             return _map_worldview_error(exc)
         hub.publish(sid, "worldview.command", event_payload)
         return _json_no_store({"ok": True, "receipt": receipt.to_dict(), "event": event_payload})
@@ -159,7 +161,7 @@ def register_worldview_routes(
         detail = str(body.get("detail") or "")
         try:
             receipt = svc.ack_command(sid, command_id, applied=applied, camera=camera, detail=detail)
-        except Exception as exc:  # noqa: BLE001
+        except _WORLDVIEW_EXC as exc:
             return _map_worldview_error(exc)
         return _json_no_store({"ok": True, "receipt": receipt.to_dict()})
 
@@ -179,7 +181,7 @@ def register_worldview_routes(
         action = str(body.get("action") or "attach").strip().lower()
         try:
             info = svc.detach_client(sid, client_id) if action == "detach" else svc.attach_client(sid, client_id)
-        except Exception as exc:  # noqa: BLE001
+        except _WORLDVIEW_EXC as exc:
             return _map_worldview_error(exc)
         return _json_no_store({"ok": True, **info})
 
