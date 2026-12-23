@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import difflib
 import re
-import textwrap
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from typing import Protocol, runtime_checkable
 
 
@@ -60,6 +60,19 @@ class SearchReplaceEditor:
                     "type": "string",
                     "description": "New text including any unchanged context. Use an empty string to delete the match.",
                 },
+                "edits": {
+                    "type": "array",
+                    "description": "Optional list of {target, replacement, replace_all?} edits applied atomically in one call.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "target": {"type": "string"},
+                            "replacement": {"type": "string"},
+                            "replace_all": {"type": "boolean"},
+                        },
+                        "required": ["target", "replacement"],
+                    },
+                },
                 "replace_all": {
                     "type": "boolean",
                     "default": False,
@@ -69,7 +82,7 @@ class SearchReplaceEditor:
                     ),
                 },
             },
-            "required": ["path", "target", "replacement"],
+            "required": ["path"],
         }
 
     @property
@@ -77,6 +90,28 @@ class SearchReplaceEditor:
         return "aider_search_replace"
 
     def apply(self, path: Path, payload: dict) -> EditOutcome:
+        raw_edits = payload.get("edits")
+        if isinstance(raw_edits, list) and raw_edits:
+            if not path.is_file():
+                return EditOutcome(False, self.name, str(path), f"File not found: {path}")
+            snapshot = path.read_text(encoding="utf-8")
+            total_rep = 0
+            for idx, item in enumerate(raw_edits, 1):
+                if not isinstance(item, dict):
+                    path.write_text(snapshot, encoding="utf-8")
+                    return EditOutcome(False, self.name, str(path), f"Edit #{idx} must be an object.")
+                res = self.apply(path, item)
+                if not res.ok:
+                    path.write_text(snapshot, encoding="utf-8")
+                    return EditOutcome(False, self.name, str(path), f"Batched edit #{idx} failed: {res.message}")
+                total_rep += res.replacements
+            return EditOutcome(
+                True,
+                "batched_exact",
+                str(path),
+                f"Applied {len(raw_edits)} batched edits ({total_rep} replacements).",
+                replacements=total_rep,
+            )
         target = ""
         for key in ("target", "old_string", "old_text", "search", "old"):
             val = payload.get(key)
@@ -271,6 +306,21 @@ class ApplyPatchEditor:
         return None
 
 
+def _is_hard_syntax_error(diag: Any) -> bool:
+    code = str(getattr(diag, "code", "") or "").lower()
+    msg = str(getattr(diag, "message", "") or "").lower()
+    return (
+        code in {"syntax-error", "e999", "invalid-syntax", "json-decode-error", "yaml-syntax-error", "toml-decode-error"}
+        or "syntaxerror" in msg
+        or "syntax error" in msg
+        or "invalid syntax" in msg
+        or "expected ':'" in msg
+        or "unterminated string" in msg
+        or "unexpected indent" in msg
+        or "indentationerror" in msg
+    )
+
+
 def lint_guarded_edit(
     path: Path,
     editor: EditEngine,
@@ -278,12 +328,11 @@ def lint_guarded_edit(
     *,
     workspace: Path | None = None,
 ) -> EditOutcome:
-    """SWE-agent lint-gated auto-rollback edit.
+    """Apply an edit with fast fail-closed syntax gating and non-reverting semantic diagnostics.
 
-    Snapshots the original file content, applies ``editor.apply(path, payload)``,
-    and runs ``diagnose_file(path)``. If the edit introduces syntax/lint errors,
-    atomically rolls back to the original content and returns the exact
-    diagnostics so the model can self-correct without corrupting the file.
+    Hard parse/syntax errors roll back atomically so files are never left syntactically corrupted;
+    semantic/lint diagnostics (e.g., temporary undefined names during multi-step refactors) are
+    reported in the outcome message without rolling back the edit or double-spawning slow linters.
     """
     from .diagnostics import diagnose_file
 
@@ -292,28 +341,48 @@ def lint_guarded_edit(
         return editor.apply(target, payload)
 
     before_text = target.read_text(encoding="utf-8")
-    before_report = diagnose_file(target, workspace=workspace)
-    before_err_list = [d for d in before_report.diagnostics if d.severity == "error"]
-    before_errors = len(before_err_list)
-    before_sigs = {(d.message, d.code) for d in before_err_list}
-
     outcome = editor.apply(target, payload)
     if not outcome.ok:
         return outcome
 
+    # Verify UTF-8 persistence integrity on disk.
+    try:
+        target.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        target.write_text(before_text, encoding="utf-8")
+        return EditOutcome(False, f"{outcome.strategy}_rolled_back", str(target), f"Post-write readback failed: {exc}")
+
     after_report = diagnose_file(target, workspace=workspace)
     after_errors = [d for d in after_report.diagnostics if d.severity == "error"]
-    if len(after_errors) > before_errors:
+    if not after_errors:
+        return outcome
+
+    syntax_errors = [d for d in after_errors if _is_hard_syntax_error(d)]
+    if syntax_errors:
+        # Confirm syntax error was newly introduced by comparing fast syntax parse on before_text.
         target.write_text(before_text, encoding="utf-8")
-        new_errors = [d for d in after_errors if (d.message, d.code) not in before_sigs] or after_errors
-        details = "; ".join(
-            f"L{d.line}: {d.message}" for d in new_errors[:5]
-        )
-        return EditOutcome(
-            ok=False,
-            strategy=f"{outcome.strategy}_rolled_back",
-            path=str(target),
-            message=f"Edit rolled back due to syntax/lint error(s): {details}",
-            replacements=0,
-        )
-    return outcome
+        before_report = diagnose_file(target, workspace=workspace)
+        before_syntax_count = sum(1 for d in before_report.diagnostics if d.severity == "error" and _is_hard_syntax_error(d))
+        if len(syntax_errors) > before_syntax_count:
+            details = "; ".join(f"L{d.line}: {d.message}" for d in syntax_errors[:5])
+            return EditOutcome(
+                ok=False,
+                strategy=f"{outcome.strategy}_rolled_back",
+                path=str(target),
+                message=f"Edit rolled back due to syntax error(s): {details}",
+                replacements=0,
+            )
+        # Re-apply edit if file already had those syntax errors before.
+        outcome = editor.apply(target, payload)
+        if not outcome.ok:
+            return outcome
+
+    # Report non-syntax diagnostics directly to the model without reverting valid multi-step edits.
+    advisory = "; ".join(f"L{d.line}: {d.message}" for d in after_errors[:5])
+    return EditOutcome(
+        ok=True,
+        strategy=outcome.strategy,
+        path=outcome.path,
+        message=f"{outcome.message} (post-edit diagnostics: {advisory})",
+        replacements=outcome.replacements,
+    )

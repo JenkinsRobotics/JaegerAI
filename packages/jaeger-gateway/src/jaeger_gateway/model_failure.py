@@ -9,6 +9,8 @@ from urllib.error import URLError
 from jaeger_loop import RecoveryInterruptedError
 from jaeger_models import FallbackReason, classify_provider_error
 
+from jaeger_models.http_transport import ModelCallCancelled
+
 from .stream import StaleWriterError
 
 _MESSAGES = {
@@ -101,7 +103,7 @@ class ProviderBoundary:
     def on_model_call(self, ctx, call_next):
         try:
             return call_next(ctx)
-        except (RecoveryInterruptedError, StaleWriterError):
+        except (RecoveryInterruptedError, StaleWriterError, ModelCallCancelled):
             raise
         except (RuntimeError, OSError, ValueError, ImportError) as exc:
             raise ProviderFailed(exc) from exc

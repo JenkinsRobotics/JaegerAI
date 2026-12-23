@@ -90,8 +90,7 @@ class _SseLoopMiddleware:
                 liveness_touch("stream_delta")
             if kind != "thinking" and delta:
                 ctx.metadata["_streamed_answer_on_call"] = True
-            # A candidate completion may require repair. Its authoritative text
-            # arrives with the terminal event, while real tool progress stays live.
+            # Buffer candidate text only during narrow exact-value or single-artifact verification.
             if kind != "thinking" and ctx.metadata.get("_pending_verification"):
                 return
             ev_name = "thinking.delta" if kind == "thinking" else "text.delta"

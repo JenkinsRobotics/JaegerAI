@@ -13,7 +13,10 @@ All tools respect PolicyPort + SandboxPort gating and zero upward dependencies:
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import platform
 import re
 import sys
@@ -108,7 +111,7 @@ def register_builtin_tools(
         if not target.is_file():
             return ToolResult("read_file", False, error=f"File not found: {raw}")
         offset = max(1, int(args.get("offset") or 1))
-        limit = max(1, min(400, int(args.get("limit") or 120)))
+        limit = max(1, min(2000, int(args.get("limit") or 800)))
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         chunk = lines[offset - 1 : offset - 1 + limit]
         numbered = "\n".join(
@@ -330,15 +333,68 @@ def register_builtin_tools(
     ))
 
     def _search_files(args: Mapping[str, Any]) -> ToolResult:
+        import shutil
+        import subprocess
+
         pattern = str(args.get("pattern") or "").strip()
         if not pattern:
             return ToolResult("search_files", False, error="pattern is required")
-        rx = re.compile(pattern, re.IGNORECASE)
         sub = str(args.get("subpath") or "").strip()
         scan = _safe_resolve(ws, sub) if sub else ws
+        max_results = max(1, min(500, int(args.get("max_results") or 100)))
+        glob_pat = str(args.get("glob") or "").strip()
+        case_sensitive = bool(args.get("case_sensitive", False))
+        ctx_lines = max(0, min(5, int(args.get("context_lines") or 0)))
+
+        rg_bin = shutil.which("rg")
+        if rg_bin:
+            cmd = [
+                rg_bin,
+                "--no-heading",
+                "--line-number",
+                "--color=never",
+                "--max-filesize",
+                "512K",
+            ]
+            if not case_sensitive:
+                cmd.append("-i")
+            if glob_pat:
+                cmd.extend(["-g", glob_pat])
+            if ctx_lines > 0:
+                cmd.extend(["-C", str(ctx_lines)])
+            cmd.extend(["--", pattern, str(scan)])
+            try:
+                proc = subprocess.run(cmd, check=False, cwd=str(ws), capture_output=True, text=True, timeout=15)
+                if proc.returncode in (0, 1):
+                    out_lines: list[str] = []
+                    for raw_ln in (proc.stdout or "").splitlines():
+                        ln = raw_ln
+                        if ln.startswith(str(ws) + "/"):
+                            ln = ln[len(str(ws)) + 1 :]
+                        out_lines.append(ln[:240])
+                        if len(out_lines) >= max_results:
+                            break
+                    return ToolResult("search_files", True, output="\n".join(out_lines) or "(no matches)")
+            except (OSError, subprocess.SubprocessError) as exc:
+                logger.debug("ripgrep search fallback to python: %s", exc)
+
+        flags = 0 if case_sensitive else re.IGNORECASE
+        rx = re.compile(pattern, flags)
+        ignored_dirs = {".git", "node_modules", "__pycache__", ".venv", "dist"}
+        gi_path = ws / ".gitignore"
+        if gi_path.is_file():
+            try:
+                for raw_gi in gi_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    entry = raw_gi.strip().rstrip("/")
+                    if entry and not entry.startswith("#") and "/" not in entry and "*" not in entry:
+                        ignored_dirs.add(entry)
+            except OSError as exc:
+                logger.debug("Skipping unreadable .gitignore: %s", exc)
         hits: list[str] = []
         for p in sorted(scan.rglob("*")):
-            if not p.resolve().is_relative_to(ws) or not p.is_file() or any(part in (".git", "node_modules", "__pycache__", ".venv", "dist") for part in p.parts):
+            if not p.resolve().is_relative_to(ws) or not p.is_file() or any(part in ignored_dirs for part in p.parts):
+                continue
+            if glob_pat and not p.match(glob_pat):
                 continue
             if p.stat().st_size > 512_000:
                 continue
@@ -348,17 +404,24 @@ def register_builtin_tools(
                 continue
             for idx, ln in enumerate(text.splitlines(), 1):
                 if rx.search(ln):
-                    hits.append(f"{p.relative_to(ws)}:{idx}: {ln[:160]}")
-                    if len(hits) >= 50:
+                    hits.append(f"{p.relative_to(ws)}:{idx}: {ln[:240]}")
+                    if len(hits) >= max_results:
                         return ToolResult("search_files", True, output="\n".join(hits))
         return ToolResult("search_files", True, output="\n".join(hits) or "(no matches)")
 
     _add(ToolSpec(
         name="search_files",
-        description="Regex search across text files in the workspace.",
+        description="Fast ripgrep-backed regex search across text files in the workspace (respects .gitignore).",
         schema={
             "type": "object",
-            "properties": {"pattern": {"type": "string"}, "subpath": {"type": "string"}},
+            "properties": {
+                "pattern": {"type": "string"},
+                "subpath": {"type": "string"},
+                "glob": {"type": "string"},
+                "max_results": {"type": "integer"},
+                "context_lines": {"type": "integer"},
+                "case_sensitive": {"type": "boolean"},
+            },
             "required": ["pattern"],
         },
         handler=_search_files,
@@ -890,7 +953,7 @@ def register_builtin_tools(
                 tags=("mail", "macos", "move"),
             ))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Optional macOS Mail builtin registration skipped", exc_info=True)
 
     # 11. Progressive tool disclosure bridge (Hermes tools/tool_search.py pattern)
     registered.extend(register_progressive_tool_bridge(registry, include_tool_call=True))

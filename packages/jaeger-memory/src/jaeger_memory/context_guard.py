@@ -139,17 +139,12 @@ class ContextGuard:
                 chars += len(str(tc.get("name") or "")) + len(str(args or ""))
         if tools:
             try:
-                chars += len(
-                    json.dumps(
-                        [
-                            t.to_openai_schema()
-                            for t in tools
-                            if hasattr(t, "to_openai_schema")
-                        ],
-                        ensure_ascii=False,
-                    )
-                )
-            except Exception:  # noqa: BLE001
+                serialized = [
+                    t.to_openai_schema() if hasattr(t, "to_openai_schema") else t
+                    for t in tools
+                ]
+                chars += len(json.dumps(serialized, ensure_ascii=False, default=str))
+            except (TypeError, ValueError):
                 pass
         if chars < 800:
             return
@@ -172,14 +167,11 @@ class ContextGuard:
         for m in messages:
             total += self._estimate_message(m)
         if tools:
-            schema_blob = json.dumps(
-                [
-                    t.to_openai_schema()
-                    for t in tools
-                    if hasattr(t, "to_openai_schema")
-                ],
-                ensure_ascii=False,
-            )
+            serialized = [
+                t.to_openai_schema() if hasattr(t, "to_openai_schema") else t
+                for t in tools
+            ]
+            schema_blob = json.dumps(serialized, ensure_ascii=False, default=str)
             total += self.estimate_text_tokens(schema_blob)
         return total
 

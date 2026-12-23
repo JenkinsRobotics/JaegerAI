@@ -30,6 +30,7 @@ from .fallback_chain import (
     classify_provider_error,
     extract_error_rest_info,
 )
+from .http_transport import ModelCallCancelled
 from .hybrid_routing import HybridRoutingConfig
 from .providers import is_cloud_model_id
 
@@ -629,6 +630,8 @@ class PreflightGuardedModel:
                     latency_ms=int((time.monotonic() - t0) * 1000),
                 )
                 return res
+            except ModelCallCancelled:
+                raise
             except Exception as exc:
                 self._gate.record_outcome(
                     decision.effective_model,
@@ -648,6 +651,8 @@ class PreflightGuardedModel:
                 latency_ms=int((time.monotonic() - t0) * 1000),
             )
             return res
+        except ModelCallCancelled:
+            raise
         except Exception as exc:
             self._gate.record_outcome(
                 target_id,

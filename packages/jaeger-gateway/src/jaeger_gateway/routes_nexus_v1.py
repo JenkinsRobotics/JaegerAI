@@ -24,6 +24,16 @@ logger = logging.getLogger(__name__)
 
 APPROVAL_MODE_KEY: web.AppKey[dict[str, str]] = web.AppKey("approval_mode_state", dict)
 _VALID_APPROVAL_MODES = frozenset({"ask", "auto", "safe", "plan", "strict", "balanced", "yolo", "unattended"})
+_APPROVAL_TO_AUTONOMY_MODE: dict[str, str] = {
+    "ask": "ask_on_write",
+    "safe": "ask_on_write",
+    "strict": "ask_on_write",
+    "plan": "ask_on_write",
+    "balanced": "auto_accept_edits",
+    "auto": "workspace_sandbox",
+    "yolo": "full_access",
+    "unattended": "full_access",
+}
 _VALID_OPTION_KEYS = frozenset({"effort", "fast", "service_tier", "extended_context"})
 
 
@@ -300,6 +310,7 @@ def _register_footer_workspace_and_approval_routes(
     *,
     store: Any,
     state_dir: Path | None,
+    mode_setter: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     initial_mode = load_persisted_approval_mode(state_dir)
     app[APPROVAL_MODE_KEY] = {"mode": initial_mode}
@@ -352,9 +363,22 @@ def _register_footer_workspace_and_approval_routes(
         mode = str(body.get("mode") or "").strip().lower()
         if mode not in _VALID_APPROVAL_MODES:
             return web.json_response({"ok": False, "error": f"Unsupported approval mode: {mode!r}."}, status=400)
+        mapped = _APPROVAL_TO_AUTONOMY_MODE[mode]
+        enforced: dict[str, Any] = {"autonomy_mode": mapped}
+        if mode_setter is not None:
+            res = await asyncio.to_thread(mode_setter, mode=mapped)
+            if isinstance(res, dict) and not res.get("ok", True):
+                return web.json_response(
+                    {"ok": False, "mode": mode, "error": str(res.get("error") or "Execution mode rejected.")},
+                    status=403,
+                )
+            if isinstance(res, dict):
+                enforced = res
         app[APPROVAL_MODE_KEY]["mode"] = mode
         await asyncio.to_thread(_save_approval_mode, state_dir, mode)
-        return web.json_response({"ok": True, "mode": mode})
+        return web.json_response(
+            {"ok": True, "mode": mode, "autonomy_mode": str(enforced.get("autonomy_mode") or mapped)}
+        )
 
     app.router.add_put("/v1/workspace/cwd", put_workspace_cwd)
     app.router.add_post("/v1/workspace/reveal", post_workspace_reveal)
@@ -368,6 +392,7 @@ def register_nexus_v1_routes(
     model_selector: Callable[[str], dict[str, Any]] | None = None,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    mode_setter: Callable[..., dict[str, Any]] | None = None,
     state_dir: Path | None = None,
 ) -> None:
     """Register Nexus WebUI v1 REST routes for composer models, groups, pins, workspace cwd/reveal, and approvals."""
@@ -380,7 +405,12 @@ def register_nexus_v1_routes(
         state_dir=state_dir,
     )
     _register_session_group_and_pin_routes(app, store=store)
-    _register_footer_workspace_and_approval_routes(app, store=store, state_dir=state_dir)
+    _register_footer_workspace_and_approval_routes(
+        app,
+        store=store,
+        state_dir=state_dir,
+        mode_setter=mode_setter,
+    )
 
 
 __all__ = ["APPROVAL_MODE_KEY", "load_model_options_map", "load_persisted_approval_mode", "register_nexus_v1_routes"]

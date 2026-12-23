@@ -530,7 +530,7 @@ class OmlxLocalModel(OpenAICompatModel):
         base_url: str | None = None,
         api_key: str | None = None,
         timeout_s: float = 180.0,
-        context_window: int = 8192,
+        context_window: int = 32768,
     ) -> None:
         bare = bare_local_model_id(model)
         root = resolve_omlx_base_url(base_url)

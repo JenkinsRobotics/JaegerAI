@@ -668,6 +668,11 @@ class RunCoordinator:
                 asst_metadata["agent_id"] = str(result["agent_id"])
             if result.get("error"):
                 asst_metadata["error"] = str(result["error"])
+            from .runtime_modules.task_continuity import build_compact_tool_trace
+
+            compact_trace = build_compact_tool_trace(result.get("tool_calls"))
+            if compact_trace:
+                asst_metadata["tool_trace"] = compact_trace
             self._store.append_message(
                 item.session_id,
                 "assistant",

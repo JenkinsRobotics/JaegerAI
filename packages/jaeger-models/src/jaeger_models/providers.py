@@ -892,14 +892,20 @@ class AnthropicModel:
             if role == "system":
                 system_parts.append(content)
             elif role == "tool":
-                anth_msgs.append({
-                    "role": "user",
-                    "content": [{
-                        "type": "tool_result",
-                        "tool_use_id": str(m.get("tool_call_id") or "call_0"),
-                        "content": content,
-                    }],
-                })
+                tr_block = {
+                    "type": "tool_result",
+                    "tool_use_id": str(m.get("tool_call_id") or "call_0"),
+                    "content": content,
+                }
+                if (
+                    anth_msgs
+                    and anth_msgs[-1].get("role") == "user"
+                    and isinstance(anth_msgs[-1].get("content"), list)
+                    and all(isinstance(b, dict) and b.get("type") == "tool_result" for b in anth_msgs[-1]["content"])
+                ):
+                    anth_msgs[-1]["content"].append(tr_block)
+                else:
+                    anth_msgs.append({"role": "user", "content": [tr_block]})
             elif role == "assistant" and m.get("tool_calls"):
                 blocks: list[dict[str, Any]] = []
                 if content:
@@ -918,7 +924,7 @@ class AnthropicModel:
         streaming = _stream_sink_var.get() is not None
         payload: dict[str, Any] = {
             "model": self._model,
-            "max_tokens": int(max_tokens or 4096),
+            "max_tokens": int(max_tokens or 16384),
             "temperature": temperature,
             "messages": anth_msgs,
             "stream": streaming,

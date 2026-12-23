@@ -34,6 +34,8 @@ def reset_session_context(
         reason=reason,
         runtime_signature=live_runtime_signature(rt),
     )
+    if hasattr(rt.store, "clear_active_task"):
+        rt.store.clear_active_task(sid)
     rt.global_bus.publish(
         "session.context_reset",
         {
@@ -99,12 +101,30 @@ def session_rewind(
         return {"ok": False, "error": "No shadow checkpoints exist for this workspace yet."}
     trimmed = 0
     if message_id is not None:
+        cutoff = int(message_id)
         with rt.store._lock, rt.store._connect() as conn:  # noqa: SLF001
             cur = conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND id > ?",
-                (session_id, int(message_id)),
+                (session_id, cutoff),
             )
             trimmed = int(cur.rowcount or 0)
+            row = conn.execute("SELECT metadata_json FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+            if row is not None:
+                import json as _json
+
+                meta = _json.loads(row["metadata_json"] or "{}")
+                active = meta.get("active_task")
+                if isinstance(active, dict):
+                    orig_mid = int(active.get("originating_message_id") or 0)
+                    if orig_mid == 0 or orig_mid > cutoff:
+                        meta.pop("active_task", None)
+                        meta["active_task_revision"] = int(meta.get("active_task_revision") or 0) + 1
+                        conn.execute(
+                            "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                            (_json.dumps(meta), session_id),
+                        )
+    elif target_cp and hasattr(rt.store, "clear_active_task"):
+        rt.store.clear_active_task(session_id)
     return {
         "ok": True,
         "session_id": session_id,
@@ -130,6 +150,8 @@ def session_fork(
         msgs = [m for m in msgs if int(m.get("id") or 0) <= int(message_id)]
     fork_title = (title or f"Fork of {orig.get('title') or session_id}").strip()[:160]
     meta = dict(orig.get("metadata") or {}) if isinstance(orig.get("metadata"), dict) else {}
+    meta.pop("active_task", None)
+    meta.pop("active_task_revision", None)
     meta["forked_from"] = session_id
     if message_id is not None:
         meta["forked_at_message_id"] = int(message_id)

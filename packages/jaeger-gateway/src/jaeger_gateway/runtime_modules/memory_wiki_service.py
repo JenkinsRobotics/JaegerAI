@@ -99,14 +99,14 @@ def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
 
 
 def load_unified_skill(rt: Any, *, name: str, workspace: Path | None = None) -> str:
-    for root in (rt.state_dir, workspace or rt.workspace):
+    for root in (rt.state_dir, workspace or rt.workspace, _shared_skills_parent()):
         try:
             text = WorkspaceSkillStore(root).load(name=name)
             if not legacy_auto_capture(text):
                 return text
         except Exception:  # noqa: BLE001
             continue
-    raise FileNotFoundError(f"Skill not found in state or workspace stores: {name}")
+    raise FileNotFoundError(f"Skill not found in state, workspace, or shared stores: {name}")
 
 
 def _shared_skills_parent() -> Path:

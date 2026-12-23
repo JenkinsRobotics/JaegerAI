@@ -146,7 +146,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
     ),
     DomainToolset(
         name="coding_workspace",
-        description="Workspace files, code editing, tests, shell execution, git, and FTS workspace search/indexing",
+        description="Workspace files, code editing, tests, shell execution, git, repo map, PTY, offloaded output, and workspace skills",
         exact_tools=(
             "read_file",
             "write_file",
@@ -155,13 +155,19 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
             "search_files",
             "glob",
             "shell",
-            "execute_code",
-            "index_workspace",
-            "search_workspace",
+            "repo_map",
+            "search_offloaded_output",
+            "inspect_evidence",
             "code_diagnostics",
+            "load_workspace_skill",
+            "search_workspace_skills",
+            "delegate_task",
             "git_worktree",
+            "execute_code",
             "acp_delegate",
             "acp_agents_list",
+            "index_workspace",
+            "search_workspace",
         ),
         prefixes=("git_", "lsp_", "acp_"),
         patterns=_rx(
@@ -285,11 +291,17 @@ class DomainToolsetRouter:
         available_tools: Iterable[str],
         max_active: int = 24,
         max_domains: int = 2,
+        hint_domains: Sequence[str] = (),
     ) -> ToolsetPlan:
         cap = max(6, min(int(max_active), 24))
         avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
         avail_set = set(avail)
         domains = self.classify_domains(prompt_text, max_domains=max_domains)
+        if domains == ("core_chat",) and hint_domains:
+            valid_hints = [str(d) for d in hint_domains if str(d) in self._by_name and str(d) != "core_chat"]
+            if valid_hints:
+                merged = list(dict.fromkeys([*valid_hints[: max(1, int(max_domains))], "core_chat"]))
+                domains = tuple(merged)
 
         active: list[str] = []
         seen: set[str] = set()

@@ -334,9 +334,14 @@ def build_runtime_subsystem_supervisor(
         if getattr(rt, "sysmon", None) is not None:
             rt.sysmon.start()
         if getattr(rt, "droid", None) is not None:
-            rt.droid.refresh_devices()
             if getattr(rt.droid, "reflex", None) is not None:
                 rt.droid.reflex.start()
+            # Run slow macOS system_profiler peripheral discovery off the 3s readiness path.
+            threading.Thread(
+                target=rt.droid.refresh_devices,
+                name="jaeger-droid-peripherals",
+                daemon=True,
+            ).start()
 
     def _stop_embodiment() -> None:
         if getattr(rt, "droid", None) is not None and getattr(rt.droid, "reflex", None) is not None:
@@ -381,10 +386,15 @@ def build_runtime_subsystem_supervisor(
                 await res
 
     def _start_integrations() -> None:
-        if getattr(rt, "mcp", None) is not None and getattr(rt, "tools", None) is not None:
-            rt.mcp.register_into_registry(rt.tools)
+        # Start channel ingress immediately so slow/offline MCP servers never stall boot or channels.
         if getattr(rt, "channel_ingress", None) is not None:
             rt.channel_ingress.start()
+        if getattr(rt, "mcp", None) is not None and getattr(rt, "tools", None) is not None:
+            threading.Thread(
+                target=lambda: rt.mcp.register_into_registry(rt.tools),
+                name="jaeger-mcp-connect",
+                daemon=True,
+            ).start()
 
     async def _stop_integrations() -> None:
         if getattr(rt, "channel_ingress", None) is not None and hasattr(rt.channel_ingress, "stop"):

@@ -206,7 +206,7 @@ def test_value_only_checks_the_visible_answer_against_a_real_read(tmp_path, requ
     ("build_id=A-90", "A-90"),
     ("BUILD_ID=", "A-90"),
     ("BUILD_ID=A-90\n" + "x" * 2050, "A-90"),
-    ("BUILD_ID=A-90\n" + "x\n" * 125, "A-90"),
+    ("BUILD_ID=A-90\n" + "x\n" * 805, "A-90"),
     ("BUILD_ID=A-90\n" + ("x" * 1000 + "\n") * 13, "A-90"),
 ])
 def test_unverified_field_never_becomes_a_success(tmp_path, body, answer):

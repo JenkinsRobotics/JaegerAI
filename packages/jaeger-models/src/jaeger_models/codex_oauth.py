@@ -7,14 +7,31 @@ Codex CLI's built-in persona override and subprocess startup overhead. Falls bac
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import threading
 import time
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 import httpx
+
+_HTTP_CLIENT_LOCK = threading.Lock()
+_SHARED_HTTP_CLIENT: httpx.Client | None = None
+
+
+def _get_codex_http_client() -> httpx.Client:
+    global _SHARED_HTTP_CLIENT
+    with _HTTP_CLIENT_LOCK:
+        if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+            _SHARED_HTTP_CLIENT = httpx.Client(
+                follow_redirects=False,
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+            )
+        return _SHARED_HTTP_CLIENT
 
 from .providers import _emit_delta, _to_openai_tools, check_cancelled
 
@@ -52,6 +69,7 @@ def build_codex_responses_body(
     messages: Sequence[Mapping[str, Any]],
     *,
     tools: Sequence[Mapping[str, Any]] | None = None,
+    prompt_cache_key: str | None = None,
 ) -> dict[str, Any]:
     """Build an OpenAI Responses API payload with top-level `instructions` and clean history."""
     system_parts: list[str] = []
@@ -103,12 +121,16 @@ def build_codex_responses_body(
     instructions = "\n\n".join(system_parts).strip() or (
         "You are Jaeger, a persistent, local-first personal AI companion running on the JaegerAI gateway."
     )
+    cache_key = (prompt_cache_key or "").strip() or (
+        f"jaeger-{model_slug}-{hashlib.sha256(instructions.encode('utf-8')).hexdigest()[:16]}"
+    )
     body: dict[str, Any] = {
         "model": model_slug,
         "instructions": instructions,
         "input": input_items,
         "store": False,
         "stream": True,
+        "prompt_cache_key": cache_key,
     }
     if tools:
         oa_tools = _to_openai_tools(list(tools))
@@ -147,7 +169,7 @@ def _parse_completed_response(
             try:
                 parsed_args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args)
             except (ValueError, TypeError):
-                parsed_args = {"raw": str(raw_args)}
+                parsed_args = {"_raw": str(raw_args)}
             tool_calls.append({
                 "id": str(item.get("call_id") or item.get("id") or f"call_{int(time.time() * 1000)}"),
                 "name": str(item.get("name") or ""),
@@ -227,11 +249,17 @@ def complete_codex_oauth(
     cancel_event: Any = None,
     timeout_s: float = 120.0,
     auth_path: Path | None = None,
+    prompt_cache_key: str | None = None,
 ) -> dict[str, Any]:
     """Stream one turn directly through ChatGPT/Codex OAuth Responses API."""
     check_cancelled(cancel_event)
     access_token, account_id = load_codex_oauth_credentials(auth_path)
-    body = build_codex_responses_body(model_slug, messages, tools=tools)
+    body = build_codex_responses_body(
+        model_slug,
+        messages,
+        tools=tools,
+        prompt_cache_key=prompt_cache_key,
+    )
     headers = {
         "Authorization": f"Bearer {access_token}",
         "OpenAI-Beta": "responses=experimental",
@@ -248,13 +276,13 @@ def complete_codex_oauth(
     completed: Mapping[str, Any] | None = None
 
     try:
-        with httpx.stream(
+        client = _get_codex_http_client()
+        with client.stream(
             "POST",
             endpoint,
             headers=headers,
             json=body,
             timeout=httpx.Timeout(connect=15.0, read=timeout_s, write=30.0, pool=15.0),
-            follow_redirects=False,
         ) as resp:
             if resp.status_code != 200:
                 detail = resp.read().decode("utf-8", errors="ignore")[:240]

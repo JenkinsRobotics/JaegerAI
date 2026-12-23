@@ -70,6 +70,8 @@ from .character_catalog_service import (
 from .execution_mode_service import get_effective_session_mode
 from .memory_wiki_service import memory_snapshot_block
 from .target_clarification import ClarifyTarget, missing_target
+from .task_continuity import ScopedToolsetRouter as _ScopedToolsetRouter
+from .task_continuity import resolve_turn_toolset_and_context
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
 from .turn_context_builder import (
     authorized_mode_prompt_note,
@@ -126,49 +128,6 @@ def _configured_remote_aliases(rt: Any) -> tuple[str, ...]:
         )
     except Exception:  # noqa: BLE001
         return ()
-
-
-class _ScopedToolsetRouter:
-    """Wrap DomainToolsetRouter to promote turn-eligible tools (<= max_active) consistently."""
-
-    def __init__(self, base: DomainToolsetRouter, promoted: tuple[str, ...] = ()) -> None:
-        self._base = base
-        self._promoted = tuple(p for p in promoted if p)
-
-    def select(
-        self,
-        prompt_text: str,
-        *,
-        available_tools: Any,
-        max_active: int = 24,
-        max_domains: int = 2,
-    ) -> Any:
-        plan = self._base.select(
-            prompt_text,
-            available_tools=available_tools,
-            max_active=max_active,
-            max_domains=max_domains,
-        )
-        if not self._promoted:
-            return plan
-        avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
-        avail_set = set(avail)
-        active = list(plan.active_tools)
-        cap = max(6, min(int(max_active), 32))
-        for name in self._promoted:
-            if name in avail_set and name not in active:
-                if len(active) >= cap:
-                    evict_idx = next(
-                        (i for i in range(len(active) - 1, -1, -1) if active[i] not in ("tool_search", "tool_describe", "tool_call")),
-                        None,
-                    )
-                    if evict_idx is not None:
-                        active.pop(evict_idx)
-                if len(active) < cap:
-                    active.append(name)
-        active_set = set(active)
-        deferred = tuple(t for t in avail if t not in active_set)
-        return type(plan)(domains=plan.domains, active_tools=tuple(active), deferred_tools=deferred)
 
 
 def _proactive_initiative_enabled(rt: Any) -> bool:
@@ -581,18 +540,34 @@ def _execute_turn_inner(
         base_router = DomainToolsetRouter(
             extra_domain_keywords={"remote_nodes": remote_aliases} if remote_aliases else None
         )
-        turn_toolset_router: Any = _ScopedToolsetRouter(base_router, promoted=promoted_tools) if promoted_tools else base_router
-        turn_tool_plan = turn_toolset_router.select(
-            effective_prompt,
+        turn_tool_plan, project_context_block, active_task = resolve_turn_toolset_and_context(
+            store=rt.store,
+            session_id=session_id,
+            prompt=effective_prompt,
+            turn_workspace=turn_workspace,
             available_tools=available_tool_names,
+            guest=guest,
+            needs_target=needs_target,
+            request_id=str(run_ctx_initial.get("request_id") or ""),
+            base_router=base_router,
             max_active=24,
         )
-        # Only load repo AGENTS.md / project instructions on coding/workspace turns (saves ~1,800 chars on personal chat)
-        project_context_block = (
-            compile_project_context_block(turn_workspace)
-            if not guest and not needs_target and "coding_workspace" in turn_tool_plan.domains
-            else ""
+        hint_domains = (
+            (str(active_task["domain"]),)
+            if isinstance(active_task, Mapping) and active_task.get("domain")
+            else ()
         )
+        turn_toolset_router: Any = (
+            _ScopedToolsetRouter(base_router, promoted=promoted_tools, hint_domains=hint_domains)
+            if (promoted_tools or hint_domains)
+            else base_router
+        )
+        if promoted_tools:
+            turn_tool_plan = turn_toolset_router.select(
+                effective_prompt,
+                available_tools=available_tool_names,
+                max_active=24,
+            )
         domain_guidance_block = compose_domain_prompt(
             turn_tool_plan.domains,
             active_tools=turn_tool_plan.active_tools,
@@ -602,7 +577,6 @@ def _execute_turn_inner(
             "\n"
             + compose_core_prompt()
             + (("\n" + domain_guidance_block) if domain_guidance_block else "")
-            + (INLINE_VISUALS_PROMPT_GUIDE if include_visuals_guide else "")
         )
         capability_tail = (
             "Offline task. Only workspace file tools and sandboxed shell are available. Do not use external services."
@@ -663,14 +637,15 @@ def _execute_turn_inner(
                 + owner_memory_block
                 + ("\n" + PROFILE_DIRECTIVE if share_owner_context else "")
                 + effective_owner_profile_context
-                + digest_prompt_note
                 + ("\nNo target has been specified. Ask one short question about the goal before using tools."
                    if needs_target else "")
                 + (("\n" + mode_system_note(session_mode)) if session_mode != AgentMode.AGENT else "")
                 + (authorized_mode_prompt_note(rt) if share_owner_context else "")
             ),
             volatile_system_suffix=(
-                (awareness_brief(rt) if share_owner_context else "")
+                (INLINE_VISUALS_PROMPT_GUIDE if include_visuals_guide else "")
+                + digest_prompt_note
+                + (awareness_brief(rt) if share_owner_context else "")
                 + capability_tail
                 + "\n"
                 + volatile_turn_tail(rt, session_id, prompt, share_owner_context=share_owner_context, recall_lessons=recall)

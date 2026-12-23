@@ -20,7 +20,7 @@ def chat_tool_arguments(raw: Any) -> dict[str, Any]:
     raise RuntimeError("The provider returned invalid tool arguments.")
 
 
-def validate_chat_frame(frame: Any) -> None:
+def validate_chat_frame(frame: Any, *, has_tool_call: bool = False) -> None:
     """An HTTP 200 can still contain an error, including after partial output."""
     if not isinstance(frame, dict):
         raise TypeError("Invalid chat response.")
@@ -39,7 +39,7 @@ def validate_chat_frame(frame: Any) -> None:
         raise RuntimeError("Invalid chat response choices.")
     for choice in choices:
         reason = choice.get("finish_reason")
-        if reason in ("length", "max_tokens"):
+        if reason in ("length", "max_tokens") and has_tool_call:
             raise RuntimeError("The model reached its output limit before completing the response.")
         if reason in ("abort", "aborted", "cancelled", "canceled", "error", "failed", "content_filter"):
             raise RuntimeError("The model provider stopped the response with an error.")
@@ -48,6 +48,7 @@ def validate_chat_frame(frame: Any) -> None:
 def chat_frames(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
     """Keep live deltas but never return an accumulated tool call from a broken stream."""
     choices_seen = False
+    saw_tool_call = False
     for line in lines:
         if line.startswith("event:") and line[6:].strip().lower() in (
             "error", "failed", "response.error", "response.failed", "response.incomplete",
@@ -63,7 +64,15 @@ def chat_frames(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
                 raise RuntimeError("The model stream contained no choices.")
             return
         frame = json.loads(body)
-        validate_chat_frame(frame)
+        for ch in frame.get("choices") or ():
+            if isinstance(ch, dict):
+                delta = ch.get("delta")
+                msg = ch.get("message")
+                if (isinstance(delta, dict) and delta.get("tool_calls")) or (
+                    isinstance(msg, dict) and msg.get("tool_calls")
+                ):
+                    saw_tool_call = True
+        validate_chat_frame(frame, has_tool_call=saw_tool_call)
         choices_seen = choices_seen or bool(frame.get("choices"))
         yield frame
     raise RuntimeError("The model stream ended before the completion marker.")

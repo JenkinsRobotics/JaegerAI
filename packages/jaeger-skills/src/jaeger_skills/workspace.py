@@ -120,10 +120,9 @@ class WorkspaceSkillStore:
                 raise SkillStoreError(f"skill {clean!r} not found") from exc
             raise
         try:
-            if os.listdir(skill_fd) != [SKILL_FILE]:
-                raise SkillStoreError(
-                    f"skill directory of {clean!r} must contain only {SKILL_FILE}"
-                )
+            entries = os.listdir(skill_fd)
+            if SKILL_FILE not in entries:
+                raise SkillStoreError(f"skill {clean!r} missing {SKILL_FILE}")
             file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
             try:
                 fd = os.open(SKILL_FILE, file_flags, dir_fd=skill_fd)

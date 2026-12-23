@@ -282,6 +282,10 @@ def collect_hysteresis_history(
                             + ", ".join(saved_paths)
                             + " — you can re-inspect any of these with `inspect_image(path=...)`.]"
                         )
+                elif row["role"] == "assistant" and len(active_rows_newest) < 10:
+                    from .task_continuity import format_prior_tool_trace
+
+                    hist_content += format_prior_tool_trace(rt.store, row)
                 active_rows_newest.append({"id": int(row["id"]), "role": row["role"], "content": hist_content})
         if len(page) < 64:
             break

@@ -243,22 +243,136 @@ class GatewayStore:
         pinned: bool | None = None, unread: bool | None = None,
         title: str | None = None, archived: bool | None = None, expected_revision: int | None = None,
     ) -> bool:
-        """Commit one revision with all sidebar edits, preserving unrelated metadata and worker status."""
+        """Commit one revision with all sidebar edits, clearing stale active_task atomically on workspace switch."""
         changes = {"model": model, "pinned": pinned, "unread": unread, "archived": archived}
         patch = json.dumps({key: value for key, value in changes.items() if value is not None})
         updated_at = time.time() if title is not None or archived is not None else None
         with self._lock, self._db.connect() as conn:
             cursor = conn.execute(
-                """UPDATE sessions SET workspace=coalesce(?, workspace), title=coalesce(?, title),
+                """UPDATE sessions SET
+                   metadata_json=CASE
+                     WHEN ? IS NOT NULL AND coalesce(workspace, '') != ? THEN
+                       json_set(
+                         json_remove(json_patch(metadata_json, ?), '$.active_task'),
+                         '$.session_revision', coalesce(json_extract(metadata_json, '$.session_revision'), 1) + 1,
+                         '$.active_task_revision', coalesce(json_extract(metadata_json, '$.active_task_revision'), 0) + 1
+                       )
+                     ELSE
+                       json_set(
+                         json_patch(metadata_json, ?),
+                         '$.session_revision', coalesce(json_extract(metadata_json, '$.session_revision'), 1) + 1
+                       )
+                   END,
+                   workspace=coalesce(?, workspace),
+                   title=coalesce(?, title),
                    updated_at=coalesce(?, updated_at),
                    status=CASE WHEN ? = 1 THEN 'archived'
-                               WHEN ? = 0 AND status='archived' THEN 'idle' ELSE status END,
-                   metadata_json=json_set(json_patch(metadata_json, ?), '$.session_revision',
-                     coalesce(json_extract(metadata_json, '$.session_revision'), 1) + 1)
+                               WHEN ? = 0 AND status='archived' THEN 'idle' ELSE status END
                    WHERE session_id=? AND (? IS NULL OR coalesce(json_extract(metadata_json, '$.session_revision'), 1)=?)""",
-                (workspace, title, updated_at, archived, archived, patch, session_id, expected_revision, expected_revision),
+                (
+                    workspace, workspace, patch, patch,
+                    workspace, title, updated_at, archived, archived,
+                    session_id, expected_revision, expected_revision,
+                ),
             )
             return cursor.rowcount == 1
+
+    def get_active_task(self, session_id: str) -> dict[str, Any] | None:
+        """Return persisted session task-continuity hint (never permissions, grants, or cached instructions)."""
+        sess = self.get_session(session_id)
+        if sess is None:
+            return None
+        meta = sess.get("metadata") if isinstance(sess.get("metadata"), Mapping) else {}
+        raw = meta.get("active_task")
+        if not isinstance(raw, Mapping) or str(raw.get("status") or "active") != "active":
+            return None
+        return {
+            "task_id": str(raw.get("task_id") or ""),
+            "domain": str(raw.get("domain") or ""),
+            "workspace": str(raw.get("workspace") or ""),
+            "originating_request_id": str(raw.get("originating_request_id") or ""),
+            "originating_message_id": int(raw.get("originating_message_id") or 0),
+            "status": str(raw.get("status") or "active"),
+            "updated_at": float(raw.get("updated_at") or 0.0),
+            "task_revision": int(meta.get("active_task_revision") or 0),
+        }
+
+    def set_active_task(
+        self,
+        session_id: str,
+        task: Mapping[str, Any],
+        *,
+        expected_task_revision: int | None = None,
+        expected_workspace: str | None = None,
+    ) -> tuple[bool, int]:
+        """Atomically persist minimal task-continuity state with CAS revision & optional workspace checks."""
+        clean = {
+            "task_id": str(task.get("task_id") or "").strip(),
+            "domain": str(task.get("domain") or "").strip(),
+            "workspace": str(task.get("workspace") or ""),
+            "originating_request_id": str(task.get("originating_request_id") or ""),
+            "originating_message_id": int(task.get("originating_message_id") or 0),
+            "status": str(task.get("status") or "active"),
+            "updated_at": float(task.get("updated_at") or time.time()),
+        }
+        if not clean["task_id"] or not clean["domain"]:
+            return False, 0
+        with self._lock, self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT workspace, metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return False, 0
+            cur_ws = str(row["workspace"] or "")
+            meta = json.loads(row["metadata_json"] or "{}")
+            cur_rev = int(meta.get("active_task_revision") or 0)
+            if expected_task_revision is not None and cur_rev != int(expected_task_revision):
+                return False, cur_rev
+            if expected_workspace is not None and cur_ws != str(expected_workspace):
+                return False, cur_rev
+            next_rev = cur_rev + 1
+            meta["active_task"] = clean
+            meta["active_task_revision"] = next_rev
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                (json.dumps(meta), session_id),
+            )
+            return True, next_rev
+
+    def clear_active_task(
+        self,
+        session_id: str,
+        *,
+        expected_task_id: str | None = None,
+        expected_task_revision: int | None = None,
+    ) -> bool:
+        """Atomically clear session task continuity, rejecting stale late-worker clears."""
+        with self._lock, self._db.connect() as conn:
+            row = conn.execute(
+                "SELECT metadata_json FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            meta = json.loads(row["metadata_json"] or "{}")
+            cur_rev = int(meta.get("active_task_revision") or 0)
+            existing = meta.get("active_task")
+            if expected_task_revision is not None and cur_rev != int(expected_task_revision):
+                return False
+            if expected_task_id is not None:
+                cur_id = str(existing.get("task_id") or "") if isinstance(existing, Mapping) else ""
+                if cur_id != str(expected_task_id):
+                    return False
+            if "active_task" not in meta:
+                return expected_task_id is None
+            meta.pop("active_task", None)
+            meta["active_task_revision"] = cur_rev + 1
+            conn.execute(
+                "UPDATE sessions SET metadata_json = ? WHERE session_id = ?",
+                (json.dumps(meta), session_id),
+            )
+            return True
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
         return self._sessions.rename_session(session_id, title)

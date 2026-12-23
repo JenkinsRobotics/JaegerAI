@@ -83,13 +83,20 @@ def register_system_admin_routes(
             if hermes_adapter is not None and hasattr(hermes_adapter, "to_dict")
             else {"adapter": "hermes_compat", "enabled": False, "mounted": False}
         )
+        enabled_subsystems = [
+            s for s in subsystems_info if isinstance(s, dict) and s.get("enabled", True)
+        ]
+        all_green = (
+            not bool(extra.get("degraded_probe"))
+            and all(bool(s.get("healthy", True)) for s in enabled_subsystems)
+        )
         return web.json_response({
             "ok": True,
-            "status": "ok",
+            "status": "ok" if all_green else "degraded",
             "service": "jaeger-gateway",
             "studio_contract": 1,
             "architecture": "modular-standalone",
-            "all_green": True,
+            "all_green": all_green,
             "uptime_s": round(time.time() - started_at, 1),
             "pid": os.getpid(),
             "approval_mode": approval_mode,

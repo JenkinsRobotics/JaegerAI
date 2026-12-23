@@ -379,13 +379,15 @@ class LiveMCPManager:
         return redact_secrets(raw, known_secrets)
 
     def connect_all(self) -> list[dict[str, Any]]:
-        """Connect to all enabled configured MCP servers and return budget-enforced tool specs."""
+        """Connect to all enabled configured MCP servers concurrently with bounded timeouts."""
         if not self._configs:
             return []
-        all_tools: list[dict[str, Any]] = []
-        for cfg in self._configs.values():
+        configs = list(self._configs.values())
+
+        async def _connect_bounded(cfg: MCPServerConfig) -> list[dict[str, Any]]:
+            per_server_timeout = min(max(3.0, float(cfg.timeout_s)), 15.0)
             try:
-                all_tools.extend(self._run(self._connect_one(cfg), timeout=cfg.timeout_s + 5.0))
+                return await asyncio.wait_for(self._connect_one(cfg), timeout=per_server_timeout)
             except BaseException as exc:
                 if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                     raise
@@ -398,6 +400,16 @@ class LiveMCPManager:
                     error=self._format_connect_error(exc, known_secrets)[:300],
                     last_checked_at=time.time(),
                 )
+                return []
+
+        async def _connect_all_parallel() -> list[dict[str, Any]]:
+            results = await asyncio.gather(*(_connect_bounded(cfg) for cfg in configs), return_exceptions=False)
+            merged: list[dict[str, Any]] = []
+            for batch in results:
+                merged.extend(batch)
+            return merged
+
+        all_tools = self._run(_connect_all_parallel(), timeout=20.0)
         self._discovered_tools = all_tools
         return list(all_tools)
 

@@ -407,7 +407,10 @@ def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext
 def _attach_proof_hints(loop: AgentLoop, ctx: TurnContext, proof: Any, available_tool_names: set[str]) -> None:
     if not (proof.root and (proof.names or proof.command or proof.reads)):
         return
-    ctx.metadata["_pending_verification"] = True
+    # Only buffer live streaming on strict single-value extraction or exact-artifact write checks,
+    # never on ordinary read/inspect/test coding turns.
+    if proof.answer or proof.names:
+        ctx.metadata["_pending_verification"] = True
     loop._middlewares.append(proof)
     if hint := proof.read_hint(available="read_file" in available_tool_names):
         loop._promote_tools(["read_file"], max_total=24)
@@ -449,7 +452,7 @@ def execute_turn(
             max_read_stall=max_read_stall, workspace=loop._workspace,
         )
         proof = convergence.evidence
-        tool_call_limit = max(4, min(int(max_tool_calls), 64))
+        tool_call_limit = max(4, min(int(max_tool_calls), 200))
         tool_warning_at = max(1, int(tool_call_limit * 0.85))
         available_tool_names = {
             str(t.get("name") or "").strip().lower()
