@@ -72,6 +72,36 @@ test('performer gateway client drives state, mode switch, Escape override latch,
   }
 });
 
+test('performer gateway client fetches state when override/resume omits nested performer object', async () => {
+  const originalFetch = globalThis.fetch;
+  let state = makeState();
+  const seenOps: string[] = [];
+  globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body || '{}')) as Record<string, unknown>;
+    seenOps.push(String(body.op));
+    if (body.op === 'override') {
+      state = makeState({ muted: true, human_control: true, generation: 2 });
+      return new Response(JSON.stringify({ ok: true, type: 'stop', muted: true, generation: 2 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ ok: true, performer: state }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }) as typeof globalThis.fetch;
+
+  try {
+    const latched = await overrideAvatarPerformer('legacy_gateway');
+    assert.equal(latched.muted, true);
+    assert.equal(latched.generation, 2);
+    assert.deepEqual(seenOps, ['override', 'state']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('PerformerControls UI exposes all three modes, provenance labels, and Shift+Esc override', () => {
   const src = readFileSync(new URL('../avatar/PerformerControls.tsx', import.meta.url), 'utf8');
   assert.match(src, /Human Pilot/);

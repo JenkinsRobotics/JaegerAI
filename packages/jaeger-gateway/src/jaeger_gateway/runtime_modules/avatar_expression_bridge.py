@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import logging
 import time
-from typing import Any, Mapping
+from collections.abc import Mapping
+from datetime import datetime
+from typing import Any
 
 from jaeger_avatar import (
     SafeAvatarGate,
@@ -16,6 +18,8 @@ from jaeger_avatar import (
 from jaeger_cognition import AVATAR_EMOTIONS, AVATAR_GESTURES, AVATAR_MOVES
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_avatar_action(args: Mapping[str, Any]) -> dict[str, str]:
@@ -157,11 +161,11 @@ def _handle_performer_op(rt: Any, op: str, args: Mapping[str, Any]) -> dict[str,
         if op == "override":
             res = gate.stop(reason=str(args.get("reason") or "human_override"))
             publish_session_ui_event(rt, "avatar.override", res, session_id=session_id)
-            return {"ok": True, **res}
+            return {"ok": True, **res, "performer": performer.state()}
         if op == "resume":
             res = gate.resume(human_confirmed=bool(args.get("human_confirmed") is True))
             publish_session_ui_event(rt, "avatar.performer", res, session_id=session_id)
-            return {"ok": True, **res}
+            return {"ok": True, **res, "performer": performer.state()}
         if op == "propose":
             started_gen = int(args.get("generation", performer.generation))
             res = performer.propose_speech(
@@ -340,7 +344,7 @@ def mirror_living_avatar(rt: Any, emotion: str | None) -> None:
         return
     try:
         rt.avatar_link.feel(str(emotion))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Best-effort avatar_link.feel(%r) skipped", emotion, exc_info=True)
 
 

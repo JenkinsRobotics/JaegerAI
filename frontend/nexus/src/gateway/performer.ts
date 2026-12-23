@@ -39,10 +39,16 @@ async function postPerformer(body: Record<string, unknown>, signal?: AbortSignal
     signal,
   });
   const data = (await res.json().catch(() => ({}))) as PerformerResponse;
-  if (!res.ok || !data.ok || !data.performer) {
+  if (!res.ok || !data.ok) {
     throw new Error(data.error || `Performer request failed (${res.status})`);
   }
-  return data.performer;
+  if (data.performer) {
+    return data.performer;
+  }
+  if (body.op !== 'state') {
+    return postPerformer({ op: 'state' }, signal);
+  }
+  throw new Error('Performer response missing state payload');
 }
 
 export function getAvatarPerformerState(signal?: AbortSignal): Promise<VirtualPerformerState> {
