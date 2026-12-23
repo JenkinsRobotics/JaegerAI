@@ -3,10 +3,68 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable
+import json
+import sqlite3
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from aiohttp import web
-from jaeger_youtube import export_episode_to_otio, plan_phased_research, probe_youtube_toolchain
+from jaeger_youtube import (
+    export_episode_to_otio,
+    plan_phased_research,
+    probe_youtube_toolchain,
+)
+
+
+def _read_playlist_kb_status() -> dict[str, Any]:
+    """Read local YouTube Playlist KB card counts and staged removal queue."""
+    refs_db = Path.home() / ".jaeger" / "youtube_references.sqlite3"
+    kb_dir = Path.home() / "Jaeger Workspace" / "Knowledge" / "youtube"
+    tok_path = Path.home() / ".config" / "jaeger-youtube-research" / "youtube-write.json"
+    ingested, removed = 0, 0
+    recent: list[dict[str, Any]] = []
+    if refs_db.is_file():
+        with sqlite3.connect(refs_db) as conn:
+            tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            if "playlist_kb_cards" in tbls:
+                ingested = int(conn.execute("SELECT count(*) FROM playlist_kb_cards").fetchone()[0])
+                removed = int(
+                    conn.execute("SELECT count(*) FROM playlist_kb_cards WHERE removed_from_playlist = 1").fetchone()[0]
+                )
+                rows = conn.execute(
+                    "SELECT video_id, title, channel, view_count, like_rate_pct, card_path, removed_from_playlist "
+                    "FROM playlist_kb_cards ORDER BY ingested_at DESC LIMIT 10"
+                ).fetchall()
+                recent = [
+                    {
+                        "video_id": r[0],
+                        "title": r[1],
+                        "channel": r[2],
+                        "views": r[3],
+                        "like_rate_pct": r[4],
+                        "card_path": r[5],
+                        "removed": bool(r[6]),
+                    }
+                    for r in rows
+                ]
+    q_path = kb_dir / "removal_queue.json"
+    staged = 0
+    if q_path.is_file():
+        try:
+            raw = json.loads(q_path.read_text(encoding="utf-8"))
+            staged = len(raw) if isinstance(raw, list) else 0
+        except (OSError, ValueError):
+            staged = 0
+    return {
+        "ok": True,
+        "ingested_count": ingested,
+        "removed_count": removed,
+        "staged_for_removal_count": staged,
+        "write_oauth_connected": tok_path.is_file(),
+        "knowledge_dir": str(kb_dir),
+        "recent_cards": recent,
+    }
 
 
 def register_feed_youtube_routes(
@@ -119,7 +177,7 @@ def register_feed_youtube_routes(
             return web.json_response({"ok": False, "error": "feed store unavailable"}, status=501)
         try:
             body = await request.json()
-        except Exception:
+        except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
             body = {}
         sid = str(body.get("source_id") or "").strip()
         res = await asyncio.to_thread(feed_store.refresh_source, sid) if sid else await asyncio.to_thread(feed_store.refresh_all)
@@ -195,7 +253,14 @@ def register_feed_youtube_routes(
         )
         return web.json_response({"ok": True, "dry_run": report.to_dict()})
 
+    async def youtube_playlist_kb_status(_request: web.Request) -> web.Response:
+        return web.json_response(
+            await asyncio.to_thread(_read_playlist_kb_status),
+            headers={"Cache-Control": "no-store"},
+        )
+
     app.router.add_get("/v1/youtube/tools", youtube_tools)
+    app.router.add_get("/v1/youtube/playlist-kb/status", youtube_playlist_kb_status)
     app.router.add_get("/v1/youtube/episodes", youtube_list_episodes)
     app.router.add_post("/v1/youtube/episodes", youtube_create_episode)
     app.router.add_post("/v1/youtube/episodes/{episode_id}/advance", youtube_advance_episode)

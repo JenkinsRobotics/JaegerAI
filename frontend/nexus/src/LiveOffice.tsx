@@ -22,6 +22,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { PerformerControls } from './avatar/PerformerControls';
 import './live-office.css';
 
 type QueuePreview = {
@@ -742,6 +743,7 @@ export function LiveOffice({
 
       <div className="lo-main">
         <div className="lo-canvas-scroll">
+          <PerformerControls />
           {(viewMode === 'hq' || viewMode === 'split') && hqStageWidget}
           {(viewMode === 'widgets' || viewMode === 'split') && widgetDeck}
         </div>

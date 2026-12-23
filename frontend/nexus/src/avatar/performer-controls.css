@@ -1,0 +1,169 @@
+.vp-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.22));
+  background: var(--surface-elevated, var(--bg-secondary, transparent));
+}
+
+.vp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vp-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.vp-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-primary, inherit);
+}
+
+.vp-latch-badge {
+  font-size: 11px;
+  font-weight: 500;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.28));
+  color: var(--text-secondary, inherit);
+}
+
+.vp-latch-badge.is-muted {
+  border-color: var(--status-danger, #dc2626);
+  color: var(--status-danger, #dc2626);
+  background: rgba(220, 38, 38, 0.08);
+}
+
+.vp-latch-badge.is-armed {
+  border-color: var(--status-success, #16a34a);
+  color: var(--status-success, #16a34a);
+  background: rgba(22, 163, 74, 0.08);
+}
+
+.vp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border-default, rgba(128, 128, 128, 0.3));
+  background: transparent;
+  color: var(--text-primary, inherit);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out;
+}
+
+.vp-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.vp-btn-override {
+  border-color: var(--status-danger, #dc2626);
+  color: var(--status-danger, #dc2626);
+}
+
+.vp-btn-override:hover:not(:disabled) {
+  background: rgba(220, 38, 38, 0.1);
+}
+
+.vp-btn-resume {
+  border-color: var(--status-success, #16a34a);
+  color: var(--status-success, #16a34a);
+}
+
+.vp-btn-resume:hover:not(:disabled) {
+  background: rgba(22, 163, 74, 0.1);
+}
+
+.vp-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vp-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.25));
+  background: transparent;
+  color: var(--text-secondary, inherit);
+  transition: background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.vp-mode-btn.is-active {
+  border-color: var(--accent-primary, #2563eb);
+  color: var(--text-primary, inherit);
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.vp-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vp-signal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  border: 1px solid var(--border-subtle, rgba(128, 128, 128, 0.22));
+  color: var(--text-secondary, inherit);
+}
+
+.vp-signal-chip.src-measured {
+  border-color: rgba(22, 163, 74, 0.45);
+}
+
+.vp-signal-chip.src-inferred {
+  border-color: rgba(217, 119, 6, 0.45);
+}
+
+.vp-signal-name {
+  text-transform: uppercase;
+  font-weight: 600;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.vp-signal-src {
+  opacity: 0.9;
+}
+
+.vp-signal-pct {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+
+.vp-error {
+  font-size: 12px;
+  color: var(--status-danger, #dc2626);
+}
