@@ -1,0 +1,41 @@
+{
+  "id": "worldview",
+  "package": "jaeger-worldview",
+  "name": "Worldview",
+  "version": "0.1.0",
+  "description": "Modular 3D geospatial globe extension with Gateway-owned sourced events, swappable GlobeRenderer (Three.js initial slice, CesiumJS-ready), and scoped agent tools.",
+  "license": "MIT",
+  "upstream": {
+    "repository": "https://github.com/kevtoe/worldview",
+    "revision": "db607a44f15c037fefc4969a7fd607d7f625c171",
+    "copyright": "Copyright (c) 2026 Kevin (Khoa) To"
+  },
+  "renderer": {
+    "default": "threejs",
+    "interface": "GlobeRenderer",
+    "future_supported": ["cesiumjs"]
+  },
+  "routes": [
+    "/v1/worldview/state",
+    "/v1/worldview/select",
+    "/v1/worldview/command",
+    "/v1/worldview/ack",
+    "/v1/worldview/presence"
+  ],
+  "events": [
+    "worldview.eventSelected",
+    "worldview.command"
+  ],
+  "commands": [
+    "worldview.focusEvent",
+    "worldview.setLayerVisibility"
+  ],
+  "tools": [
+    "worldview_get_selected_event",
+    "worldview_list_events",
+    "worldview_focus_event",
+    "worldview_set_layer_visibility"
+  ],
+  "offline_first": true,
+  "requires_paid_api_keys": false
+}

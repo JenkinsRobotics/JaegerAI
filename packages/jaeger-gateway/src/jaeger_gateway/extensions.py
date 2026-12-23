@@ -41,6 +41,12 @@ CATALOG = (
     ExtensionSpec("youtube", "YouTube", "YouTube reference and studio tools."),
     ExtensionSpec("business", "Business", "Business workflows and records."),
     ExtensionSpec("channels", "Messaging Channels", "External messaging adapters."),
+    ExtensionSpec(
+        "worldview",
+        "Worldview Globe",
+        "Interactive 3D globe with Gateway-owned sourced geographic events.",
+        ("/v1/worldview/state", "/v1/worldview/select", "/v1/worldview/command"),
+    ),
 )
 _SPECS = {spec.id: spec for spec in CATALOG}
 

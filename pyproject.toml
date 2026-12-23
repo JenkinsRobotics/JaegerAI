@@ -38,6 +38,7 @@ jaeger-tools = { workspace = true }
 jaeger-vision = { workspace = true }
 jaeger-wake = { workspace = true }
 jaeger-whisper-stt = { workspace = true }
+jaeger-worldview = { workspace = true }
 jaeger-youtube = { workspace = true }
 
 [build-system]

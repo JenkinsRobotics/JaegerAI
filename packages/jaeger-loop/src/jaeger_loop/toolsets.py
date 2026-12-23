@@ -52,6 +52,21 @@ def _rx(*exprs: str) -> tuple[re.Pattern[str], ...]:
 
 DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
     DomainToolset(
+        name="worldview",
+        description="Worldview 3D geospatial globe events, provenance inspection, camera focus, and layer controls",
+        exact_tools=(
+            "worldview_get_selected_event",
+            "worldview_list_events",
+            "worldview_focus_event",
+            "worldview_set_layer_visibility",
+        ),
+        prefixes=("worldview_",),
+        patterns=_rx(
+            r"\b(?:worldview|globe|seismic|earthquake|earthquakes|geospatial|marker|wv-eq-[a-z0-9-]+)\b",
+            r"\b(?:focus|center|select|hide|show|toggle)\b.*\b(?:globe|event|layer|seismic|worldview|tokyo|alaska|chile|iceland|cascadia|tonga)\b",
+        ),
+    ),
+    DomainToolset(
         name="home_control",
         description="HomeKit / HomeClaw smart lighting, scenes, rooms, and desk lamp control",
         exact_tools=("desk_light", "home_control", "homekit_set", "homekit_list", "homekit_rooms"),

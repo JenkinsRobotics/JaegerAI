@@ -81,6 +81,7 @@ from .routes_sessions_ext import register_session_ext_routes
 from .routes_system_admin import register_system_admin_routes
 from .routes_terminal import TERMINAL_PATH, register_terminal_routes
 from .routes_tools_skills import register_tools_skills_routes
+from .routes_worldview import register_worldview_routes
 from .store import GatewayStore
 from .stream import SessionEventHub
 from .tool_workspace import ToolWorkspace
@@ -148,6 +149,7 @@ def create_gateway_app(
     kanban_board: Any = None,
     kanban_board_provider: Callable[[], Any] | None = None,
     extension_registry: ExtensionRegistry | None = None,
+    worldview_provider: Callable[[], Any] | None = None,
     plugin_runtime: PluginRuntime | None = None,
     web_push_service: WebPushService | None = None,
     peer_link_service: PeerLinkService | None = None,
@@ -616,6 +618,7 @@ def create_gateway_app(
         state_dir=store.db_path.parent if getattr(store, "db_path", None) is not None else None,
     )
     register_paperclip_adapter_routes(app)
+    register_worldview_routes(app, store=store, hub=hub, worldview_provider=worldview_provider)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
     register_intelligence_routes(
         app, state_dir=_parity_state_dir,

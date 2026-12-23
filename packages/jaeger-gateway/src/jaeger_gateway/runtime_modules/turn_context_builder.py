@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 import os
 from pathlib import Path
-import sys
 import time
 from typing import Any, Mapping
+
+logger = logging.getLogger(__name__)
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
@@ -223,6 +225,14 @@ def volatile_turn_tail(
             "Use natural contractions and spoken phrasing. "
             "If a task needs heavy background work or specialist delegation, give a brief natural confirmation and report the outcome concisely."
         )
+    wv = getattr(rt, "worldview", None)
+    if wv is not None and hasattr(wv, "format_volatile_selection_note"):
+        try:
+            wv_note = wv.format_volatile_selection_note(session_id)
+            if wv_note:
+                parts.append(wv_note)
+        except Exception:  # noqa: BLE001
+            logger.debug("Worldview volatile selection note unavailable for %s", session_id, exc_info=True)
     return "".join(parts)
 
 

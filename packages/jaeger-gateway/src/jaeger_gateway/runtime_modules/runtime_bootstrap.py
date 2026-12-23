@@ -457,6 +457,17 @@ def _init_tools_models_and_coordinator(
         allow_network=rt._elevated_mode,
         shell_timeout_s=120.0 if rt._elevated_mode else 45.0,
     )
+    rt.worldview = None
+    if os.environ.get("JAEGER_WORLDVIEW_ENABLED", "1").strip().lower() not in ("0", "false", "no", "off"):
+        try:
+            from jaeger_worldview import WorldviewService
+
+            rt.worldview = WorldviewService(
+                enabled=True,
+                estop_checker=lambda: bool(rt.governor.snapshot().get("estop_active")),
+            )
+        except ImportError:
+            logger.debug("Optional jaeger-worldview extension not installed; skipping initialization")
     rt._register_platform_tools()
 
     rt.cache_health = ConversationCacheMarkStore()

@@ -57,6 +57,7 @@ PORTABLE_PACKAGES = CORE_PKGS + (
     "jaeger-wake",
     "jaeger-choreography",
     "jaeger-satellite",
+    "jaeger-worldview",
 )
 
 COMPANION_PKGS = PORTABLE_PACKAGES + (

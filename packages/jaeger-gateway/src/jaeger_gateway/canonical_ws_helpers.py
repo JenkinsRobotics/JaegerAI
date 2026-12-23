@@ -221,6 +221,10 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             max(1, gen),
         )
+    if raw_event in ("worldview.eventSelected", "worldview.command"):
+        if not sid:
+            return None
+        return (raw_event, {"session_id": sid, **dict(payload)}, gen)
     return None
 
 

@@ -135,12 +135,16 @@ def build_runtime_app(
     auth: GatewayAuthPolicy | None = None,
 ) -> web.Application:
     if not hasattr(rt, "extensions"):
-        rt.extensions = ExtensionRegistry(rt.store, probes={"kanban": lambda: rt.board.summary()})
+        probes: dict[str, Any] = {"kanban": lambda: rt.board.summary()}
+        if getattr(rt, "worldview", None) is not None:
+            probes["worldview"] = lambda: rt.worldview.health()
+        rt.extensions = ExtensionRegistry(rt.store, probes=probes)
     return create_gateway_app(
         store=rt.store,
         navigation_runtime=rt,
         coordinator=rt.coordinator,
         hub=rt.hub,
+        worldview_provider=lambda: getattr(rt, "worldview", None),
         auth=auth or rt.auth,
         runtime_info=lambda: runtime_info(rt),
         tools_provider=lambda: list(rt.tools.list_tools(limit=sys.maxsize)),
