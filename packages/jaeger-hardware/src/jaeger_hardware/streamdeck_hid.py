@@ -47,7 +47,7 @@ DEFAULT_KEY_LAYOUT: tuple[str, ...] = (
     "duplex.toggle",            # 5: Row 2 Col 1 — Sense 1: MIC (Hearing / Voice Chat)
     "droid.eyes_cycle",         # 6: Row 2 Col 2 — Sense 2: EYES (Combined Camera + Gimbal)
     "droid.wake_ritual",        # 7: Row 2 Col 3 — CENTER CORE (WAKE / AWAKE / THINK / SPEAK / INTERRUPT)
-    "droid.live_vision_toggle", # 8: Row 2 Col 4 — Sense 3: VISION (Gemma Scene Understanding)
+    "droid.live_vision_toggle", # 8: Row 2 Col 4 — Sense 3: VISION (Live Scene Understanding)
     "screen.toggle",            # 9: Row 2 Col 5 — Sense 4: SCREEN (Monitor Read Permission)
     "watch.toggle",             # 10: Row 3 Col 1 — Sense 5: WATCH (Media / YouTube Audio Watch)
     "droid.headlights_toggle",  # 11: Row 3 Col 2 — Automatic webcam and microphone indicator
@@ -64,7 +64,7 @@ AVAILABLE_KEY_ACTIONS: tuple[dict[str, str], ...] = (
     {"id": "estop.toggle", "label": "E-Stop / Reset", "group": "State & Autonomy", "hint": "Hard emergency halt and clean app restart"},
     {"id": "duplex.toggle", "label": "Mic (Hearing)", "group": "Sensory Inputs", "hint": "Toggle live full-duplex AEC microphone"},
     {"id": "droid.eyes_cycle", "label": "Eyes (Cam + Gimbal)", "group": "Sensory Inputs", "hint": "Cycle Tracking -> Fixed -> Parked (-85 deg)"},
-    {"id": "droid.live_vision_toggle", "label": "Vision (Gemma)", "group": "Sensory Inputs", "hint": "Toggle continuous room scene understanding"},
+    {"id": "droid.live_vision_toggle", "label": "Live Vision", "group": "Sensory Inputs", "hint": "Toggle continuous room scene understanding"},
     {"id": "screen.toggle", "label": "Screen Input", "group": "Sensory Inputs", "hint": "Toggle whether Jaeger can inspect your screen"},
     {"id": "watch.toggle", "label": "Watch-Along", "group": "Sensory Inputs", "hint": "Toggle media / YouTube audio watch-along"},
     {"id": "droid.wake_ritual", "label": "Jaeger Core / Wake", "group": "Controls", "hint": "Wake from standby; interrupt while speaking"},
@@ -583,7 +583,7 @@ def _render_camera_tile(state: dict[str, Any], frame: int, *, mode: str = "cam")
 
     if mode == "vision":
         on = bool(state.get("live_vision_running"))
-        top = "GEMMA"
+        top = "VISION"
         sub = f"{state.get('objects_count', 0)} OBJ" if on else "OFF"
         acc = _hex_rgb("#a855f7" if on else "#475569")
         bg = (22, 14, 34) if on else (11, 14, 20)

@@ -223,7 +223,7 @@ def watch_recorded_video(
             raise RuntimeError("The local model returned no audiovisual observations.")
     return {
         "status": "analyzed",
-        "method": "Local Gemma 4 E4B, joint video and raw waveform in one model turn",
+        "method": "Local multimodal vision model, joint video and raw waveform in one model turn",
         "video_fps": 4,
         "capture_interval_seconds": [start_seconds, round(start_seconds + duration, 3)],
         "timestamp_reference": "Report timestamps are relative to this clip, not the YouTube playhead.",

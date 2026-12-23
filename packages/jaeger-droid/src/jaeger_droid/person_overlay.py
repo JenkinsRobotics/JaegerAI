@@ -2,7 +2,7 @@
 
 Draws named faces (YuNet + SFace via PeopleRegistry) and live objects (YOLO11n
 ONNX on CPU, ~36 ms, zero GPU contention) on the preview MJPEG stream while
-leaving raw frames sent to Gemma 4 E4B vision completely unannotated.
+leaving raw frames sent to the active vision model completely unannotated.
 """
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ class _YoloObjectDetector:
 
 
 class PersonOverlay:
-    """Renders real-time named face boxes + YOLO object boxes + Gemma semantic HUD onto preview frames."""
+    """Renders real-time named face boxes + YOLO object boxes + semantic vision HUD onto preview frames."""
 
     def __init__(self, people_registry: Any = None, *, on_detections: Any = None, semantic_getter: Any = None):
         import cv2
@@ -279,7 +279,7 @@ class PersonOverlay:
             cv2.rectangle(image, (x, ty - th - 5), (x + tw + 10, ty + 3), (15, 22, 18), -1)
             cv2.putText(image, label, (x + 5, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.54, color, 2, cv2.LINE_AA)
 
-        # Draw compact semantic-vision HUD strip at bottom if Gemma 4 E4B recently identified objects
+        # Draw compact semantic-vision HUD strip at bottom if the vision model recently identified objects
         semantic_items: list[dict[str, Any]] = []
         if callable(self._semantic_getter):
             try:

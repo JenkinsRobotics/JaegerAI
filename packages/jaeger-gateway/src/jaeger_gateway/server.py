@@ -24,9 +24,11 @@ from .observation_index import register_observations
 from .routes_business import register_business_routes
 from .routes_autonomy_board import register_autonomy_board_routes
 from .routes_footer_compat import register_footer_compat_routes
-from .hermes_adapter import register_hermes_adapter
-from .routes_hermes_mobile import register_hermes_mobile_routes
-from .routes_hermes_parity import register_hermes_parity_routes
+from .compat.hermes import (
+    dispatch_roomlink_request,
+    register_hermes_compat_adapter,
+)
+from .compat.hermes.adapter import is_roomlink_passthrough
 from .routes_intelligence import register_intelligence_routes
 from .routes_session_context import register_session_context_routes
 from .routes_perception_controls import register_perception_control_routes
@@ -324,14 +326,10 @@ def create_gateway_app(
             return await handler(request)
         if request.path == "/v1/peers/inbound" and request.method == "POST":
             return await handler(request)
-        if (request.path.startswith("/v1/room-members/") or request.path == "/v1/runs" or request.path.startswith("/v1/runs/")) and (request.headers.get("Authorization") or "").startswith("HermesRoom "):
-            from .phone_api_roomlink import ROOMLINK_RUNS_KEY
-            rl = request.app.get(ROOMLINK_RUNS_KEY)
-            if isinstance(rl, Mapping):
-                if request.path == "/v1/runs" and request.method == "POST":
-                    return await rl["create"](request)
-                if request.path.startswith("/v1/runs/") and request.path.count("/") == 3 and request.method == "GET":
-                    return await rl["get"](request)
+        if is_roomlink_passthrough(request):
+            rl_resp = await dispatch_roomlink_request(request)
+            if rl_resp is not None:
+                return rl_resp
             return await handler(request)
         if request.path in ("/v1/ws", CANONICAL_WS_PATH, TERMINAL_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
@@ -619,16 +617,6 @@ def create_gateway_app(
     )
     register_paperclip_adapter_routes(app)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
-    mobile_store = register_hermes_mobile_routes(
-        app,
-        state_dir=_parity_state_dir,
-        autonomy_subagents_handler=autonomy_subagents_handler,
-    )
-    register_hermes_parity_routes(
-        app,
-        state_dir=_parity_state_dir,
-        autonomy_subagents_handler=autonomy_subagents_handler,
-    )
     register_intelligence_routes(
         app, state_dir=_parity_state_dir,
         access=getattr(navigation_runtime, "plan_access", None),
@@ -666,8 +654,10 @@ def create_gateway_app(
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
     register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
-    register_hermes_adapter(
+    register_hermes_compat_adapter(
         app,
+        state_dir=_parity_state_dir,
+        autonomy_subagents_handler=autonomy_subagents_handler,
         store=store,
         models_provider=models_provider,
         model_selector=model_selector,
@@ -677,7 +667,6 @@ def create_gateway_app(
         mcp_provider=mcp_provider,
         memory_store=memory_store,
         channel_hub=channel_hub,
-        install_id=mobile_store.phone_install_id(),
         cookbook_provider=cookbook_provider,
         model_puller=model_puller,
         governor=governor,

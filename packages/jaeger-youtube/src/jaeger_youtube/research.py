@@ -4,7 +4,7 @@ Supports BOTH:
   1. Built-in YouTube Data API v3 (`<state_dir>/secrets/youtube_api_key`): fast search,
      statistics, full playlist enumeration, and channel metadata.
   2. 3rd-party / zero-API fallbacks (`yt-dlp`, `ffmpeg`/`ffprobe`, `whisper-cli`, and local
-     joint audiovisual Gemma 4 E4B video+audio inference @ 4 FPS): works even without API
+     joint audiovisual multimodal video+audio inference @ 4 FPS): works even without API
      quota, retrieves bounded video clips into `<state_dir>/video-intake/`, measures real
      shot/scene-cut pacing via `ffmpeg`, extracts captions/transcripts, and watches actual
      moving video + synchronized audio (not just still images!).
@@ -398,7 +398,7 @@ def retrieve_video_to_intake(state_dir: Path, video_id: str, *, max_height: int 
     """Ensure a bounded playable copy of ``video_id`` exists under ``<state_dir>/video-intake/``.
 
     Reuses an existing `.webm` or `.mp4` capture if already present, otherwise fetches a bounded
-    <=480p / <=120MB copy via 3rd-party `yt-dlp` so `watch_recorded_video` (Gemma 4 E4B moving
+    <=480p / <=120MB copy via 3rd-party `yt-dlp` so `watch_recorded_video` (local multimodal moving
     video + raw audio) and `measure_scene_pacing` work automatically on any public YouTube video.
     """
     vid = extract_video_id(video_id)
