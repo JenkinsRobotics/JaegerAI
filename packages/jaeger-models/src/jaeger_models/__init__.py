@@ -180,8 +180,8 @@ from .reasoning_tags import remove_reasoning_content, replace_reasoning_tags
 from .llama_server import (
     WarmLlamaServer,
     WarmLlamaServerModel,
-    default_gemma4_paths,
     default_llama_server_bin,
+    default_local_gguf_paths,
 )
 from .roundtable import (
     ModelRoundtable,
@@ -290,8 +290,8 @@ __all__ = [
     "RouteDecision",
     "WarmLlamaServer",
     "WarmLlamaServerModel",
-    "default_gemma4_paths",
     "default_llama_server_bin",
+    "default_local_gguf_paths",
     "ScoreAnswer",
     "SharedProviderRestRegistry",
     "RiskFlagSpec",

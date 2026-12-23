@@ -165,7 +165,7 @@ def _persist_approval(
         if sid:
             state.update_section("session_approval_mode", lambda s: {**s, sid: mode})
     if callable(execution_mode_setter):
-        exec_mode = "full_access" if mode == "off" else ("supervised" if mode == "manual" else "bounded")
+        exec_mode = "full_access" if mode == "off" else ("ask_on_write" if mode == "manual" else "workspace_sandbox")
         try:
             execution_mode_setter(mode=exec_mode)
         except Exception:  # noqa: BLE001

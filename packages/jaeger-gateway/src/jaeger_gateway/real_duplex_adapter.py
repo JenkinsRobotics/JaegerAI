@@ -28,8 +28,6 @@ import wave
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from jaeger_droid.avaudio_duplex import NativeFullDuplexAudio
-
 
 def _tts_say(text: str, *, voice: str, rate: int) -> bytes:
     """macOS ``say`` -> 24k mono s16le PCM via ffmpeg. Returns raw PCM bytes."""
@@ -64,7 +62,7 @@ class RealDuplexAdapter:
     def __init__(
         self,
         *,
-        native: NativeFullDuplexAudio | None = None,
+        native: Any = None,
         tts_fn: Callable[..., bytes] | None = None,
         device_id: str = "coreaudio_default",
     ) -> None:
@@ -82,7 +80,11 @@ class RealDuplexAdapter:
         self.device_id_override = device_id
         self.utterance_handler: Callable[[bytes], None] | None = None
         self._busy = threading.Semaphore(1)
-        self.native = native or NativeFullDuplexAudio(on_utterance=self._on_utterance)
+        if native is None:
+            from jaeger_droid.avaudio_duplex import NativeFullDuplexAudio
+
+            native = NativeFullDuplexAudio(on_utterance=self._on_utterance)
+        self.native = native
 
     # ── capture side ────────────────────────────────────────────────
     def _on_utterance(self, pcm: bytes) -> None:

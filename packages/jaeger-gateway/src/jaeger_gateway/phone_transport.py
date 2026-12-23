@@ -409,6 +409,9 @@ class PhoneListener:
                 profile["canonical_session"] = with_session_usage(profile["canonical_session"])
             listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=10, min_messages=1))
             cands = listing.get("sessions") or []
+            if not cands:
+                fallback_listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=10))
+                cands = fallback_listing.get("sessions") or []
             latest = next((s for s in cands if s.get("session_id") != canon_id), cands[0] if cands else None)
             if latest:
                 profile["last_session"] = dict(id=latest["session_id"], title=latest["title"],

@@ -33,12 +33,6 @@ from jaeger_cognition import (
 )
 from jaeger_contracts import AutonomyMode
 from jaeger_events import EventBus
-from jaeger_hardware import (
-    ChassisProfile,
-    DeviceRegistry,
-    EStopLatch,
-    SafetySupervisorDaemon,
-)
 from jaeger_loop import AgentMode, LearningNudgeTracker, TurnMailbox
 from jaeger_mcp import (
     LiveMCPManager,
@@ -229,11 +223,23 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.workflows = WorkflowEngine(rt.state_dir / "workflows.sqlite3")
     rt.dry_run = DryRunSimulator()
     droid_state_dir = rt.state_dir / "droid"
-    rt.estop_latch = EStopLatch(
-        state_path=droid_state_dir / "estop.lock",
-        receipt_log_path=droid_state_dir / "actuator_receipts.jsonl",
-        auto_arm=False,
-    )
+    try:
+        from jaeger_hardware import (
+            ChassisProfile,
+            DeviceRegistry,
+            EStopLatch,
+            SafetySupervisorDaemon,
+        )
+    except ImportError:
+        ChassisProfile = DeviceRegistry = EStopLatch = SafetySupervisorDaemon = None  # type: ignore[assignment]
+    if EStopLatch is not None:
+        rt.estop_latch = EStopLatch(
+            state_path=droid_state_dir / "estop.lock",
+            receipt_log_path=droid_state_dir / "actuator_receipts.jsonl",
+            auto_arm=False,
+        )
+    else:
+        rt.estop_latch = None
     rt.governor = ResourceGovernor(
         memory_cap_gb=24.0,
         idle_cooldown_s=60.0,
@@ -247,9 +253,14 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
         ),
     )
     chassis_cfg_path = droid_state_dir / "chassis.yaml"
-    rt.chassis_profile = ChassisProfile.load(chassis_cfg_path) if chassis_cfg_path.is_file() else ChassisProfile()
-    rt.device_registry = DeviceRegistry(profile=rt.chassis_profile, boot_id=rt.estop_latch.boot_id)
-    rt.safety_supervisor = SafetySupervisorDaemon(estop_latch=rt.estop_latch, watchdog_timeout_s=0.25)
+    if ChassisProfile is not None and DeviceRegistry is not None and SafetySupervisorDaemon is not None and rt.estop_latch is not None:
+        rt.chassis_profile = ChassisProfile.load(chassis_cfg_path) if chassis_cfg_path.is_file() else ChassisProfile()
+        rt.device_registry = DeviceRegistry(profile=rt.chassis_profile, boot_id=rt.estop_latch.boot_id)
+        rt.safety_supervisor = SafetySupervisorDaemon(estop_latch=rt.estop_latch, watchdog_timeout_s=0.25)
+    else:
+        rt.chassis_profile = None
+        rt.device_registry = None
+        rt.safety_supervisor = None
     rt.sysmon = SystemMonitor(
         interval_s=3.0,
         history_size=60,

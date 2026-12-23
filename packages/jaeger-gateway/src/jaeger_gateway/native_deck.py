@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
-from jaeger_hardware import NativeStreamDeckController
 
 IS_MACOS = sys.platform == "darwin"
 log = logging.getLogger(__name__)
@@ -28,7 +27,7 @@ class NativeDeck:
         self.enabled = enabled
         self.snapshot = snapshot
         self.dispatch = dispatch
-        self.controller: NativeStreamDeckController | None = None
+        self.controller: Any = None
         self._monitor: asyncio.Task | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._running = False
@@ -84,6 +83,7 @@ class NativeDeck:
         self._loop = asyncio.get_running_loop()
         try:
             from PIL import Image  # noqa: F401 - check before claiming the device
+            from jaeger_hardware import NativeStreamDeckController
 
             self.controller = NativeStreamDeckController(
                 state_provider=self.snapshot,

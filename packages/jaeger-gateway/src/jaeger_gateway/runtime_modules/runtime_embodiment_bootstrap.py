@@ -8,26 +8,10 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from jaeger_avatar import AvatarLink, AvatarStore, SafeAvatarGate, VirtualPerformer
-from jaeger_channels import ChannelConfigStore, ChannelHub, ChannelIngressSupervisor
 from jaeger_cognition import CharacterStore
 from jaeger_contracts import DroidPowerTier
-from jaeger_droid import (
-    DualStreamAudioHub,
-    ExpressionSynchronizer,
-    HeadlessVoiceService,
-    HostDroidEmbodiment,
-    OwnVoiceGuard,
-    PeopleRegistry,
-    SimulatedAudioDuplex,
-    WakeOnChangeGate,
-)
-from jaeger_hardware import JP01Embodiment, PowerManager, StationFilePowerDriver
 from jaeger_protocols import HiveMeshNode, ROS2ZenohBridge
 from jaeger_realtime import RealtimeVoiceSession
-from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer, SharedCameraHub
-from jaeger_vision.live import CameraStream
-from jaeger_youtube import FeedStore, MediaArchiveStore, YouTubeReferenceLibrary, YouTubeStudioStore
 
 from ..multimodal_turn import PanTiltLandmarkMap
 from .channel_bridge_service import register_configured_channels
@@ -45,6 +29,23 @@ logger = logging.getLogger(__name__)
 
 
 def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
+    from jaeger_avatar import AvatarLink, AvatarStore, SafeAvatarGate, VirtualPerformer
+    from jaeger_channels import ChannelConfigStore, ChannelHub, ChannelIngressSupervisor
+    from jaeger_droid import (
+        DualStreamAudioHub,
+        ExpressionSynchronizer,
+        HeadlessVoiceService,
+        HostDroidEmbodiment,
+        OwnVoiceGuard,
+        PeopleRegistry,
+        SimulatedAudioDuplex,
+        WakeOnChangeGate,
+    )
+    from jaeger_hardware import JP01Embodiment, PowerManager, StationFilePowerDriver
+    from jaeger_vision import LiveVisionReasoner, RollingFrameBuffer, SharedCameraHub
+    from jaeger_vision.live import CameraStream
+    from jaeger_youtube import FeedStore, MediaArchiveStore, YouTubeReferenceLibrary, YouTubeStudioStore
+
     pack_dirs: list[Path] = [
         rt.state_dir / "avatars" / "packs",
         rt.state_dir / "avatars",

@@ -179,7 +179,7 @@ def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, An
             "acp_agent": str(getattr(bot, "acp_agent", "") or ""),
             "use_worktree": bool(getattr(bot, "use_worktree", True)),
             "enabled": bool(getattr(bot, "enabled", True)),
-            "approval_level": str(getattr(bot, "approval_level", "full_access") or "full_access"),
+            "approval_level": str(getattr(bot, "approval_level", "ask_on_write") or "ask_on_write"),
             "is_chief": bool(getattr(bot, "is_chief", False)),
             "color": bot_colors.get(bot.bot_id, "#6366f1"),
             "specialties": [p.strip() for p in re.split(r"[,;/]+", specialty_text) if p.strip()],

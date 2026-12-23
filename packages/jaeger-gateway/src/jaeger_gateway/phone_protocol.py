@@ -396,9 +396,7 @@ def phone_result(method, result, *, model="", hermes_wire=False, effort_info=Non
         queued = result.get("queued") or []
         queued_prompt = {"user": queued[0]["text"]} if queued else None
         if not hermes_wire:
-            merged = {**result, **snapshot}
-            merged["queued"] = queued_prompt
-            return merged
+            return {**result, **snapshot}
         # Hermes LiveSessionSnapshot.queued is a single optional QueuedPrompt.
         # The Gateway's FIFO stays internal, including its request IDs.
         snapshot.update(session_key=sid, resumed=sid, messages_omitted=bool(result.get("messages_omitted")))
@@ -603,7 +601,7 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
                 try:
                     raw_exec = execution_mode_getter()
                     em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
-                    mode = "off" if em == "full_access" else ("manual" if em == "supervised" else "smart")
+                    mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
                 except Exception:  # noqa: BLE001
                     _LOG.debug("Could not read approval mode from execution_mode_getter", exc_info=True)
                     mode = "smart"

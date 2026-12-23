@@ -6,20 +6,17 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_orchestration import PriorityTier
-from jaeger_youtube import (
-    extract_video_id,
-    fetch_playlist_items,
-    fetch_video_captions,
-    measure_scene_pacing,
-    retrieve_video_to_intake,
-    search_videos_hybrid,
-    synthesize_style_brief,
-)
-from jaeger_youtube.av_analysis import describe_sampled_frames, watch_recorded_video
-from jaeger_youtube.data_api import latest_playlist_video
 
 
 def watch_video(rt: Any, video_id: str, start: float, seconds: float, *, playlist: str = "") -> dict[str, Any]:
+    from jaeger_youtube import (
+        extract_video_id,
+        fetch_video_captions,
+        measure_scene_pacing,
+        retrieve_video_to_intake,
+    )
+    from jaeger_youtube.av_analysis import watch_recorded_video
+
     vid = extract_video_id(video_id)
     if not vid:
         raise ValueError("Provide a valid YouTube URL or 11-character video ID.")
@@ -64,6 +61,13 @@ def watch_video(rt: Any, video_id: str, start: float, seconds: float, *, playlis
 
 
 def youtube_research_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    from jaeger_youtube import (
+        fetch_playlist_items,
+        fetch_video_captions,
+        search_videos_hybrid,
+        synthesize_style_brief,
+    )
+
     action = str(args.get("action") or "").strip().lower()
     if action == "search":
         return search_videos_hybrid(
@@ -180,6 +184,8 @@ def youtube_research_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def inspect_video_frames(rt: Any, media: Path, scratch: Path, duration: float) -> dict[str, Any]:
+    from jaeger_youtube.av_analysis import describe_sampled_frames
+
     model_id = "qwen3-vl:8b"
     with rt._video_model_lock:
         if rt.governor.snapshot()["active_heavy_model"]:
@@ -196,6 +202,8 @@ def inspect_video_frames(rt: Any, media: Path, scratch: Path, duration: float) -
 
 
 def latest_playlist_video_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    from jaeger_youtube.data_api import latest_playlist_video
+
     playlist = str(
         args.get("playlist")
         or args.get("playlist_url")

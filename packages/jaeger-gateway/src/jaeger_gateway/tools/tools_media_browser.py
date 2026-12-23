@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from jaeger_youtube import search_videos_hybrid
-from jaeger_youtube.av_analysis import analyze_video
-
 from . import ToolRegFn
 
 
@@ -130,7 +127,7 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "local_file": {"type": "string"},
             },
         },
-        lambda args: analyze_video(
+        lambda args: __import__("jaeger_youtube.av_analysis", fromlist=["analyze_video"]).analyze_video(
             runtime.workspace, video_id=args.get("video_id", ""), local_file=args.get("local_file", ""),
             visual_analysis=runtime._inspect_video_frames,
         ),
@@ -149,7 +146,9 @@ def register_media_browser_tools(runtime: Any, reg: ToolRegFn) -> None:
             },
             "required": ["query"],
         },
-        lambda args: search_videos_hybrid(runtime.state_dir, args["query"], limit=int(args.get("limit", 6))),
+        lambda args: __import__("jaeger_youtube", fromlist=["search_videos_hybrid"]).search_videos_hybrid(
+            runtime.state_dir, args["query"], limit=int(args.get("limit", 6)),
+        ),
         read_only=True,
         source="jaeger-youtube",
     )

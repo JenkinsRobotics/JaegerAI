@@ -18,7 +18,7 @@ def import_team_pack_markdown(rt: Any, markdown_text: str) -> dict[str, Any]:
             name=str(spec.get("name") or spec.get("bot_id") or "Specialist"),
             specialty=str(spec.get("specialty") or "Generalist specialist"),
             instructions=str(spec.get("system_prompt") or ""),
-            approval_level=str(spec.get("approval_level") or "full_access"),
+            approval_level=str(spec.get("approval_level") or "ask_on_write"),
             send_policy=str(spec.get("send_policy") or "ask"),
             is_chief=bool(spec.get("is_chief", False)),
         )

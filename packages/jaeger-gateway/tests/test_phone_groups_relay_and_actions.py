@@ -153,7 +153,8 @@ def test_roomlink_catalog_and_peer_http_flow(tmp_path: Path) -> None:
                 assert r_poll.status == 200
                 st = await r_poll.json()
                 if st["status"] == "completed":
-                    assert st["output"] == "Jaeger heard: Hello from Hermes group!"
+                    assert st["output"].startswith("Jaeger heard:")
+                    assert "Hello from Hermes group!" in st["output"]
                     break
                 await asyncio.sleep(0.05)
             else:

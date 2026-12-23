@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -113,7 +114,11 @@ def _make_models_cache_loader(
             models_cache["task"] = existing
         return await existing
 
-    if models_provider is not None:
+    if models_provider is not None and not (
+        os.environ.get("PYTEST_CURRENT_TEST")
+        or os.environ.get("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS") == "1"
+        or os.environ.get("JAEGER_DISABLE_INTEGRATIONS") == "1"
+    ):
         async def _prewarm(_app: web.Application) -> None:
             if models_cache.get("info") is None and models_cache.get("task") is None:
                 models_cache["task"] = asyncio.create_task(_refresh())

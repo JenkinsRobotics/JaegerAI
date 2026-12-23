@@ -169,8 +169,8 @@ async def test_gateway_hybrid_routing_onboarding_and_briefing(tmp_path: Path) ->
             assert "Prepare Q4 engineering roadmap" in br_data["summary"]
             assert len(br_data["active_goals"]) == 1
 
-            # 5. Owner-controlled Elevated Autonomous Mode toggle (non-overridable safety stays intact)
-            assert rt._elevated_mode is True  # noqa: SLF001
+            # 5. Owner-controlled Elevated Autonomous Mode toggle (safe fresh-install default, non-overridable safety stays intact)
+            assert rt._elevated_mode is False  # noqa: SLF001
             el_off0 = await client.post("/v1/cognition/autonomy", json={"elevated": False})
             assert el_off0.status == 200
             assert (await el_off0.json())["execution_mode"]["elevated"] is False

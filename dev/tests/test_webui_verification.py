@@ -41,7 +41,7 @@ def nexus(tmp_path):
     npm.write_text(
         """#!/bin/sh
 set -eu
-case "$PWD" in "$JAEGER_UI_CACHE"/.build-*/source) ;; *) exit 47 ;; esac
+case "$PWD" in "$JAEGER_UI_CACHE"/.build-*/source|"$JAEGER_UI_CACHE"/.build-*/frontend/nexus) ;; *) exit 47 ;; esac
 test -L "$ROOT/frontend/nexus/node_modules"
 if [ "$1" = ci ]; then mkdir node_modules; else test -d node_modules; fi
 step="$*"

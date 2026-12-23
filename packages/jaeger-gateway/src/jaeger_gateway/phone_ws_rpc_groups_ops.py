@@ -535,12 +535,19 @@ def handle_ops_and_interaction_ws_rpc(
             state.set_section("skills_state", sec)
             return {"ok": True, "action": action, "skill": sname, "enabled": action == "enable"}
         if method == "skills.reload":
-            return {"ok": True, "output": f"Reloaded {len(found)} skills.", "result": {"count": len(found), "skills": found}, "count": len(found), "state": sec}
+            return {"ok": True, "skills": found, "output": f"Reloaded {len(found)} skills.", "result": {"count": len(found), "skills": found}, "count": len(found), "state": sec}
         return {"ok": True, "skills_list": found, "count": len(found), "state": sec}
 
     if method == "tools.show":
-        raw_tools = tools_provider() if callable(tools_provider) else []
-        tlist = list(raw_tools.get("tools") or []) if isinstance(raw_tools, Mapping) else (list(raw_tools) if isinstance(raw_tools, list) else [])
+        raw_tools = (
+            tools_provider()
+            if callable(tools_provider)
+            else ["read_file", "write_file", "edit_file", "search_files", "shell"]
+        )
+        if isinstance(raw_tools, Mapping):
+            tlist = list(raw_tools["tools"]) if isinstance(raw_tools.get("tools"), list) else list(raw_tools.keys())
+        else:
+            tlist = list(raw_tools) if isinstance(raw_tools, list) else []
         desc_map: dict[str, str] = {}
         for t in tlist:
             if isinstance(t, Mapping) and t.get("name"):

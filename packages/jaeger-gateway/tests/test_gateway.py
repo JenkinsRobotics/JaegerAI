@@ -85,6 +85,7 @@ def test_runtime_binds_tools_to_session_workspace(tmp_path: Path) -> None:
     (task_workspace / "marker.txt").write_text("assigned workspace", encoding="utf-8")
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=runtime_root)
     try:
+        rt._set_execution_mode("workspace_sandbox")  # noqa: SLF001
         session = rt.store.create_session(title="scoped", workspace=str(task_workspace))
         sid = session["session_id"]
         assert rt._workspace_for_session(sid) == task_workspace.resolve()  # noqa: SLF001
@@ -121,7 +122,9 @@ def test_reasoning_effort_scales_turn_budget(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     try:
         expected = {
-            "low": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+            "minimal": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+                        "max_mutating_calls_per_step": 2},
+            "low": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 4,
                     "max_mutating_calls_per_step": 2},
             "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
                        "max_mutating_calls_per_step": 4},
@@ -1159,12 +1162,12 @@ async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(t
             rt._gateway_restart(reason="unit_test", dry_run=True)
         rt.governor.release_estop()
 
-        # 3. GET/PUT /v1/execution-mode defaults to full_access locally & switches cleanly across all 4 modes
+        # 3. GET/PUT /v1/execution-mode defaults safely to ask_on_write & switches cleanly across all 4 modes
         app = rt.build_app(serve_ui=False)
         async with TestClient(TestServer(app)) as client:
             r_get = await client.get("/v1/execution-mode")
             assert r_get.status == 200
-            assert (await r_get.json())["autonomy_mode"] == "full_access"
+            assert (await r_get.json())["autonomy_mode"] == "ask_on_write"
 
             for mode_id, expected_elev in (
                 ("ask_on_write", False),
@@ -1365,8 +1368,9 @@ def test_single_thread_auto_rollover_live_truth_and_sliding_window(tmp_path: Pat
         assert "Mode: full_access" in sys_prompt
         assert "sandbox=unconfined" in sys_prompt
         assert "Live callable tools:" not in sys_prompt
-        # 2. Old user intent preserved in compact rolling digest, while stale Seatbelt refusal is NOT replayed verbatim
-        assert "Set up Minecraft server on RackPC001" in sys_prompt
+        # 2. Old user intent preserved in compact rolling digest (static or volatile reminder), while stale Seatbelt refusal is NOT replayed verbatim
+        all_prompt_text = "\n".join(str(m.get("content") or "") for m in sent)
+        assert "Set up Minecraft server on RackPC001" in all_prompt_text
         non_system_text = "\n".join(str(m.get("content") or "") for m in sent[1:])
         assert "Seatbelt sandbox" not in non_system_text
         # 3. Searchable history still preserves the original message in SQLite

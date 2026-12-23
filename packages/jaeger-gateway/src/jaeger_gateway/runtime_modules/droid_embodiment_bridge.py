@@ -9,7 +9,6 @@ import time
 from typing import Any, Mapping
 from urllib.request import Request, urlopen
 
-from jaeger_hardware import NexusStationBridge, build_jp01_telemetry_channels
 from jaeger_models.local_concurrency import mark_background_local_model
 
 from .awareness_onboarding_service import awareness_brief
@@ -250,6 +249,8 @@ def autonomous_minecraft_step(rt: Any, _payload: dict[str, Any]) -> dict[str, An
 
 
 def nexus_telemetry_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    from jaeger_hardware import NexusStationBridge, build_jp01_telemetry_channels
+
     act = str(args.get("action") or "jp01_channels").strip().lower()
     if act == "jp01_channels":
         return {"ok": True, **build_jp01_telemetry_channels(rt.jp01.observe())}
@@ -271,6 +272,8 @@ def nexus_telemetry_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def nexus_control_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    from jaeger_hardware import NexusStationBridge
+
     act = str(args.get("action") or "").strip().lower()
     url = str(args.get("station_url") or "http://127.0.0.1:8000").strip()
     allow_write = bool(args.get("allow_write", False))

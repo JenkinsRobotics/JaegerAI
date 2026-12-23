@@ -10,11 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from aiohttp import web
-from jaeger_youtube import (
-    export_episode_to_otio,
-    plan_phased_research,
-    probe_youtube_toolchain,
-)
 
 
 def _read_playlist_kb_status() -> dict[str, Any]:
@@ -79,6 +74,8 @@ def register_feed_youtube_routes(
     """Register `/v1/feed*`, `/v1/youtube*`, and `/v1/workflows*` routes."""
 
     async def youtube_tools(_request: web.Request) -> web.Response:
+        from jaeger_youtube import probe_youtube_toolchain
+
         models_info = await asyncio.to_thread(models_provider) if models_provider is not None else {}
         model_ids = [str(m.get("id") or "") for m in (models_info.get("models") or []) if isinstance(m, dict)]
         tools = await asyncio.to_thread(probe_youtube_toolchain, model_ids)
@@ -119,6 +116,8 @@ def register_feed_youtube_routes(
         )
 
     async def youtube_plan_research(request: web.Request) -> web.Response:
+        from jaeger_youtube import plan_phased_research
+
         body = await request.json()
         plan = plan_phased_research(
             str(body.get("source") or ""),
@@ -135,6 +134,8 @@ def register_feed_youtube_routes(
         if ep is None:
             return web.json_response({"ok": False, "error": "episode not found"}, status=404)
         fps = float(request.query.get("fps") or "24.0")
+        from jaeger_youtube import export_episode_to_otio
+
         return web.json_response({"ok": True, "otio": export_episode_to_otio(ep, fps=fps)})
 
     async def feed_get(request: web.Request) -> web.Response:

@@ -8,8 +8,6 @@ import re
 import time
 from typing import Any, Mapping
 
-from jaeger_droid.audio_streams import _token_set
-
 from .vision_camera_service import capture_fresh_droid_jpeg
 
 
@@ -101,6 +99,8 @@ def watch_room_check(rt: Any, body: Mapping[str, Any]) -> dict[str, Any]:
 
 def watch_along_recall(rt: Any, question: str, *, top_k: int = 8) -> dict[str, Any]:
     """Retrieve IDF-ranked early-clue and recent audiovisual evidence across the full session."""
+    from jaeger_droid.audio_streams import _token_set
+
     k = max(4, min(12, int(top_k)))
     in_mem = rt.audio_streams.retrieve_evidence(question, recent_k=2, top_k=k)
     persisted = rt.world.recent_perceptions(limit=1200, modality="audiovisual")

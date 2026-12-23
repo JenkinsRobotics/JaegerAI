@@ -49,10 +49,6 @@ def default_local_gguf_paths(assets_dir: Path | None = None) -> tuple[Path | Non
     return (None, None)
 
 
-# Backward-compatible alias for callers importing the legacy helper name.
-default_gemma4_paths = default_local_gguf_paths
-
-
 def _process_rss_mb(pid: int | None) -> float | None:
     if not pid or pid <= 0:
         return None
@@ -464,6 +460,6 @@ class WarmLlamaServerModel:
 __all__ = [
     "WarmLlamaServer",
     "WarmLlamaServerModel",
-    "default_gemma4_paths",
     "default_llama_server_bin",
+    "default_local_gguf_paths",
 ]

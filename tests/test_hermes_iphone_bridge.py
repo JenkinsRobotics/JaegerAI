@@ -130,7 +130,12 @@ async def test_explicit_phone_login_uses_hermes_password_and_obeys_revocation(tm
             me = await (await client.get(base + "/api/auth/me", headers=headers)).json()
             assert me["user_id"] == "testphone" and me["expires_at"] > 0
             cfg.write_text(cfg.read_text() + "\n")
+            assert (await client.get(base + "/api/auth/me", headers=headers)).status == 200
+            cfg.write_text("dashboard:\n  basic_auth:\n    username: visitor\n    password_hash: '" +
+                           _make_scrypt_hash("rotated-secret") + "'\n")
             assert (await client.get(base + "/api/auth/me", headers=headers)).status == 401
+            cfg.write_text("dashboard:\n  basic_auth:\n    username: visitor\n    password_hash: '" +
+                           _make_scrypt_hash("test-only") + "'\n")
             refreshed = await client.post(path, json=login)
             assert refreshed.status == 200
             headers = {"Authorization": "Bearer " + (await refreshed.json())["access_token"]}
@@ -358,6 +363,9 @@ async def test_phone_chat_via_jaeger_gateway(tmp_path, monkeypatch):
                                 assert msg["error"]["code"] in (4004, -32602)
                             break
             cfg.write_text(cfg.read_text() + "\n")
+            assert (await client.get("/api/profiles", headers=headers)).status == 200
+            cfg.write_text("dashboard:\n  basic_auth:\n    username: matthew\n    password_hash: '" +
+                           _make_scrypt_hash("rotated-pw") + "'\n")
             assert (await client.get("/api/profiles", headers=headers)).status == 401
     finally:
         coordinator.close()

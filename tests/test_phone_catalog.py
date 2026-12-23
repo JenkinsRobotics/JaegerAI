@@ -42,7 +42,7 @@ class PhoneCatalogTests(unittest.TestCase):
         self.assertNotIn("/m", blob)
         self.assertNotIn("/tmp", blob)
         by = {p["slug"]: p for p in out["providers"]}
-        self.assertEqual(by["omlx"]["models"], ["a", "b", "ghost"])
+        self.assertEqual(by["omlx"]["models"], ["b", "a", "ghost"])
         self.assertEqual(by["omlx"]["total_models"], 3)
         self.assertTrue(by["omlx"]["is_current"])
         self.assertEqual(by["cloud"]["models"], ["gpt"])
@@ -77,11 +77,11 @@ def test_options_ollama_cloud_tag_grouping():
     assert len(out["providers"]) == 1
     row = out["providers"][0]
     assert row["slug"] == "ollama_cloud"
-    assert row["models"] == sorted(["sample:cloud", "sample:8b-cloud"])
+    assert row["models"] == ["sample:cloud", "sample:8b-cloud"]
 
     pick = picker({"models": data}, "sample:cloud")
     assert pick["providers"][0]["authenticated"] is True
-    assert pick["providers"][0]["selectable_models"] == sorted(["sample:cloud", "sample:8b-cloud"])
+    assert pick["providers"][0]["selectable_models"] == ["sample:cloud", "sample:8b-cloud"]
     assert parse_choice({"models": data}, {"value": "sample:cloud", "provider": "ollama_cloud"}) == "sample:cloud"
     assert parse_choice({"models": data}, {"value": "sample:8b-cloud"}) == "sample:8b-cloud"
 

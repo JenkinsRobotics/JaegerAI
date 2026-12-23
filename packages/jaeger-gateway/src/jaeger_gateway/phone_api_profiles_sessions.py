@@ -46,10 +46,11 @@ def _as_epoch(value: Any) -> float:
     return 0.0
 
 
-def _format_session_row(row: dict[str, Any], *, now: float) -> dict[str, Any] | None:
+def _format_session_row(row: dict[str, Any], *, now: float | None = None) -> dict[str, Any] | None:
     prof = session_profile(row)
     if prof is None:
         return None
+    ts_now = time.time() if now is None else now
     sid = str(row.get("session_id") or row.get("id") or "")
     if not sid:
         return None
@@ -60,7 +61,7 @@ def _format_session_row(row: dict[str, Any], *, now: float) -> dict[str, Any] | 
     pinned = bool(row.get("pinned") or md.get("pinned"))
     unread = bool(row.get("unread") or md.get("unread"))
     exec_state = str(row.get("execution_state") or row.get("status") or "idle")
-    is_active = exec_state not in ("idle", "archived", "closed") or (not archived and last_active > 0 and (now - last_active) < 300)
+    is_active = exec_state not in ("idle", "archived", "closed") or (not archived and last_active > 0 and (ts_now - last_active) < 300)
     title_str = str(row.get("title") or "Untitled")
     is_room = md.get("source") == "bot_room" or bool(md.get("room_id")) or ("· group only" in title_str.lower())
     source = "bot_room" if is_room else str(md.get("source") or "local")

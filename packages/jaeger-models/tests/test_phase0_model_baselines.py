@@ -45,10 +45,18 @@ def test_preflight_circuit_breaker_ignores_user_cancellation() -> None:
     assert gate.circuit_breaker.is_open("codex") is None
 
 
-def test_omlx_local_model_context_window_not_hardcoded_8192() -> None:
-    """Local oMLX models should default to at least 32K (bounded by safe_local_context_window), not 8192."""
-    model = OmlxLocalModel("omlx:Qwen4-35B-A3B-oQ3e-mtp")
-    assert model._context_window >= 32768
+def test_omlx_local_model_context_window_not_hardcoded_8192(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Local oMLX models should default to at least 32K on 32 GB hosts (and >=16K on 16 GB), never 8192."""
+    import jaeger_models.local_budget as lb
+
+    monkeypatch.setattr(lb, "host_total_memory_gb", lambda: 32.0)
+    model_32 = OmlxLocalModel("omlx:Qwen4-35B-A3B-oQ3e-mtp")
+    assert model_32._context_window >= 32768
+
+    monkeypatch.setattr(lb, "host_total_memory_gb", lambda: 16.0)
+    model_16 = OmlxLocalModel("omlx:Qwen4-35B-A3B-oQ3e-mtp")
+    assert model_16._context_window >= 16384
+    assert model_16._context_window > 8192
 
 
 def test_anthropic_model_merges_parallel_tool_results_and_raises_max_tokens(monkeypatch: pytest.MonkeyPatch) -> None:

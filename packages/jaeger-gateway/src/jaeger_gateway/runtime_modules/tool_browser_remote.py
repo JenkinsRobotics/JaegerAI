@@ -11,8 +11,6 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
-from jaeger_youtube.browse import YouTubeBrowserSession
-
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import MAIN_CHAT_SESSION_ID
@@ -125,7 +123,9 @@ def supervised_browser_tool(
     )
 
 
-def youtube_browse_session(rt: Any) -> YouTubeBrowserSession:
+def youtube_browse_session(rt: Any) -> Any:
+    from jaeger_youtube.browse import YouTubeBrowserSession
+
     if rt._browser_session is not None:
         return rt._browser_session
     client = rt.browser_manager.ensure_client()

@@ -820,7 +820,7 @@ def _session_effort_info(app: web.Application, session_id: str, active_model: st
         try:
             raw_exec = em_get()
             em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
-            approval_mode = "off" if em == "full_access" else ("manual" if em == "supervised" else "smart")
+            approval_mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
         except Exception:  # noqa: BLE001
             logger.debug("Could not read execution mode in _session_effort_info", exc_info=True)
             approval_mode = "smart"

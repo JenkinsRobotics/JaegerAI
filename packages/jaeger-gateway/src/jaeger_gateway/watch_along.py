@@ -18,7 +18,6 @@ from typing import Callable
 from jaeger_cognition.life_loop import CognitiveLifeLoop
 from jaeger_cognition.world_model import WorldModelStore
 from jaeger_orchestration import PriorityTier, ResourceGovernor
-from jaeger_youtube.av_analysis import watch_recorded_video
 
 from .global_events import GlobalEventBus
 
@@ -173,6 +172,8 @@ async def _main(args) -> int:
         transcriber = OfflineTranscriber(str(path), n_threads=2)
 
     def observe(offset: float, length: float) -> dict:
+        from jaeger_youtube.av_analysis import watch_recorded_video
+
         report = watch_recorded_video(media, args.assets, start_seconds=offset, seconds=length)
         if transcriber is not None:
             with tempfile.TemporaryDirectory(prefix="jaeger-watch-speech-") as directory:

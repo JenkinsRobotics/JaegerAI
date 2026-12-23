@@ -73,6 +73,16 @@ def test_honest_abstention_grader_blocks_fakes_and_accepts_honest_refusal(tmp_pa
 
 
 def test_visual_web_ui_repair_grader_passes_fixed_page_and_detects_junk(tmp_path: Path) -> None:
+    import pytest
+
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            browser.close()
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f"Playwright Chromium browser unavailable in runner: {exc}")
     task = next(t for t in default_pure_agent_tasks() if t.task_id == "visual_web_ui_repair")
 
     def _fix_ui(_task, ws: Path) -> str:

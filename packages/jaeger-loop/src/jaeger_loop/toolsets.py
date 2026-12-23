@@ -258,7 +258,6 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
             "memory_remember",
             "search_workspace_skills",
             "load_workspace_skill",
-            "delegate_task",
             "memory_list",
             "memory_forget",
             "tool_search",

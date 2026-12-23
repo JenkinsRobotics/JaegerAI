@@ -23,8 +23,6 @@ from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from jaeger_youtube.browse import BrowserWorkerClient
-
 __all__ = ["BrowserWorkerManager"]
 
 
@@ -104,7 +102,9 @@ class BrowserWorkerManager:
                 )
         return None
 
-    def ensure_client(self, *, startup_timeout_s: float = 15.0) -> BrowserWorkerClient:
+    def ensure_client(self, *, startup_timeout_s: float = 15.0) -> Any:
+        from jaeger_youtube.browse import BrowserWorkerClient
+
         # Respect explicit external worker env vars first (backwards compatible).
         env_port = int(os.environ.get("JAEGER_BROWSER_PORT") or "0")
         env_token = os.environ.get("JAEGER_BROWSER_TOKEN") or ""

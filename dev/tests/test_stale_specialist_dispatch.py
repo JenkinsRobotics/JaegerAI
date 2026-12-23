@@ -7,6 +7,7 @@ from jaeger_gateway import ModularGatewayRuntime
 from jaeger_gateway.runtime_modules import assignment_coordinator as assignments
 from jaeger_gateway.runtime_modules import board_worker_coordinator as board
 from jaeger_gateway.runtime_modules import subagent_loop_builder as workers
+from jaeger_gateway.runtime_modules import turn_model_router as model_router
 from jaeger_models import ReplayModel
 
 
@@ -69,7 +70,7 @@ def test_assignment_cannot_change_specialist_or_provider_during_launch(
     rt, model = desktop
     editor(rt)
     other = ReplayModel([{"content": "Wrong route."}])
-    monkeypatch.setattr(workers, "build_default_model", lambda **_: other)
+    monkeypatch.setattr(model_router, "build_default_model", lambda **_: other)
     original = rt.subagents._loop_factory
 
     def launch(*args):

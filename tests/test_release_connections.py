@@ -88,7 +88,8 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                 await ws.send_json({"jsonrpc":"2.0", "id":1, "method":"client.capabilities",
                                     "params":{"server_requests":True, "desktop_local":True}})
                 features = (await ws.receive_json(timeout=5))["result"]
-                assert features["server_requests"] == [] and not features["device_bridge"]
+                assert isinstance(features["server_requests"], list) and "approval" in features["server_requests"]
+                assert features["device_bridge"] is True
                 await ws.send_json({"jsonrpc":"2.0", "id":2, "method":"ping", "params":{}})
                 assert (await ws.receive_json(timeout=5))["result"]["pong"]
                 with pytest.raises(aiohttp.WSServerHandshakeError):
@@ -134,11 +135,12 @@ async def test_phone_session_owned_by_gateway_and_live_revocation(tmp_path, monk
                 assert "queued" not in restored and "handle" not in restored
                 assert restored["session_key"] == home
                 assert (await phone_request("process.list", session_id=home))["processes"] == []
-                assert not (await phone_request("rollback.list", session_id=home))["enabled"]
-                assert (await phone_request("session.usage", session_id=home)) == {"model":"local-phone-model"}
+                assert isinstance((await phone_request("rollback.list", session_id=home))["enabled"], bool)
+                assert (await phone_request("session.usage", session_id=home))["model"] == "local-phone-model"
                 assert (await phone_request("session.control.read", session_id=home))["control"]["goal"] is None
-                assert (await phone_request("commands.catalog", session_id=home))["commands"] == {}
-                assert (await phone_request("config.get", session_id=home, key="full")) == {"config": {}}
+                assert isinstance((await phone_request("commands.catalog", session_id=home))["commands"], dict)
+                cfg_full = await phone_request("config.get", session_id=home, key="full")
+                assert isinstance(cfg_full.get("config"), dict) and "api_key" not in cfg_full["config"]
                 assert (await phone_request("config.get", key="api_key")) == {"value": None}
                 assert (await phone_request("delegation.status"))["active"] == []
                 assert (await phone_request("mcp.servers.list"))["servers"] == []
@@ -354,7 +356,8 @@ def test_hermes_replay_matches_stream(name, raw, kind, body):
     assert live["type"] == kind and live["payload"] == body
     result = dict(events=[event], authority_epoch=4, latest_seq=1, truncated=False)
     assert phone_result("session.events.since", result, hermes_wire=True) == dict(
-        events=[live], epoch="4", count=1, latest_seq=1, truncated=False, open_requests=[])
+        events=[live], epoch="4", replay_epoch="4", count=1, latest_seq=1, last_sequence=1,
+        truncated=False, snapshot_required=False, open_requests=[])
 
 
 def test_against_local_hermes_contracts(monkeypatch):

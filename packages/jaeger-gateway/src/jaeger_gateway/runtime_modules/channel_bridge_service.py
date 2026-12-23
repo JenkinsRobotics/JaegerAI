@@ -11,19 +11,6 @@ import time
 from typing import Any, Mapping
 
 from jaeger_authority import redact_text
-from jaeger_channels import (
-    DiscordChannelPoller,
-    MatrixChannelPoller,
-    SlackChannelPoller,
-    TelegramPoller,
-    build_discord_adapter,
-    build_imessage_adapter,
-    build_matrix_adapter,
-    build_slack_adapter,
-    build_telegram_adapter,
-)
-from jaeger_channels.email_transport import configured_email_adapter
-from jaeger_channels.webhook import build_webhook_adapter
 
 from .health_restart_service import gateway_restart
 
@@ -75,6 +62,22 @@ async def handle_channel_inbound(
 
 def register_configured_channels(rt: Any) -> None:
     """Wire owner-configured outbound adapters & in-process ingress pollers (fail closed)."""
+    try:
+        from jaeger_channels import (
+            DiscordChannelPoller,
+            MatrixChannelPoller,
+            SlackChannelPoller,
+            TelegramPoller,
+            build_discord_adapter,
+            build_imessage_adapter,
+            build_matrix_adapter,
+            build_slack_adapter,
+            build_telegram_adapter,
+        )
+        from jaeger_channels.email_transport import configured_email_adapter
+        from jaeger_channels.webhook import build_webhook_adapter
+    except ImportError:
+        return
     cfg = rt.channel_config.load()
 
     wh_cfg = cfg.get("webhook") if isinstance(cfg.get("webhook"), Mapping) else {}

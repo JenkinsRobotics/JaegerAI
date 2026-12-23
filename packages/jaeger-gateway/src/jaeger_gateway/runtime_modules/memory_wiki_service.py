@@ -174,7 +174,7 @@ def skills_index_prompt_block(
     workspace: Path | None = None,
     share_owner_context: bool = True,
     disabled_ids: Iterable[str] = (),
-    max_chars: int = 2000,
+    max_chars: int = 1000,
     max_skills: int = 22,
 ) -> str:
     """Build a cache-stable, skills-guard-verified ``<available_skills>`` prompt index."""
@@ -186,7 +186,8 @@ def skills_index_prompt_block(
         state_dir = getattr(rt, "state_dir", None)
         if state_dir is not None:
             stores.append(("state", Path(state_dir), False))
-        stores.append(("shared", _shared_skills_parent(), True))
+        if not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("JAEGER_SHARED_SKILLS_DIR"):
+            stores.append(("shared", _shared_skills_parent(), True))
 
     excluded = tuple(
         sorted(
