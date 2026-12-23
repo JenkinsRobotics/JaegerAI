@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+from pathlib import Path
 from typing import Any, Callable
 
 from aiohttp import web
@@ -30,25 +32,218 @@ def _known_profiles() -> set[str]:
     return names
 
 
-def _format_session_row(row: dict[str, Any]) -> dict[str, Any]:
+def _as_epoch(value: Any) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str) and value.strip():
+        from datetime import datetime
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError as exc:
+            _log.debug("Ignoring non-ISO session timestamp %r: %s", value, exc)
+            return 0.0
+    return 0.0
+
+
+def _format_session_row(row: dict[str, Any], *, now: float) -> dict[str, Any] | None:
+    prof = session_profile(row)
+    if prof is None:
+        return None
     sid = str(row.get("session_id") or row.get("id") or "")
-    prof = session_profile(row) or "default"
+    if not sid:
+        return None
+    md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    started = _as_epoch(row.get("created_at"))
+    last_active = _as_epoch(row.get("updated_at") or row.get("created_at"))
+    archived = bool(row.get("archived") or md.get("archived") or row.get("status") == "archived")
+    pinned = bool(row.get("pinned") or md.get("pinned"))
+    unread = bool(row.get("unread") or md.get("unread"))
+    exec_state = str(row.get("execution_state") or row.get("status") or "idle")
+    is_active = exec_state not in ("idle", "archived", "closed") or (not archived and last_active > 0 and (now - last_active) < 300)
     return {
         "id": sid,
         "session_id": sid,
         "title": str(row.get("title") or "Untitled"),
         "profile": prof,
-        "model": row.get("model") or "",
+        "is_default_profile": prof == "default",
+        "model": str(row.get("model") or md.get("model") or ""),
         "message_count": int(row.get("message_count") or 0),
-        "started_at": row.get("created_at"),
-        "last_active": row.get("updated_at") or row.get("created_at"),
-        "archived": bool(row.get("archived", False)),
-        "source": "jaeger",
+        "started_at": started,
+        "last_active": last_active,
+        "is_active": is_active,
+        "archived": archived,
+        "pinned": pinned,
+        "unread": unread,
+        "preview": str(row.get("preview") or ""),
+        "source": str(md.get("source") or "web"),
         "input_tokens": int(row.get("input_tokens") or 0),
         "output_tokens": int(row.get("output_tokens") or 0),
         "estimated_cost_usd": float(row.get("estimated_cost_usd") or 0.0),
         "actual_cost_usd": float(row.get("actual_cost_usd") or 0.0),
     }
+
+
+def _load_filtered_session_rows(
+    store: Any,
+    *,
+    prof_filter: str,
+    archived_mode: str,
+    min_messages: int,
+    search: str,
+    exclude_sources: set[str],
+    order: str,
+) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, dict[str, float]]]:
+    if store is None:
+        return [], {}, {}
+    raw = (
+        store.list_sessions_with_counts(limit=500, include_archived=(archived_mode != "exclude"))
+        if hasattr(store, "list_sessions_with_counts")
+        else store.list_sessions(limit=500)
+    )
+    now = time.time()
+    q = search.strip().lower()
+    rows: list[dict[str, Any]] = []
+    profile_totals: dict[str, int] = {}
+    profile_usage: dict[str, dict[str, float]] = {}
+    for item in raw or ():
+        if not isinstance(item, dict):
+            continue
+        formatted = _format_session_row(item, now=now)
+        if formatted is None:
+            continue
+        prof = formatted["profile"]
+        if prof_filter and prof_filter != "all" and prof != prof_filter:
+            continue
+        if archived_mode == "exclude" and formatted["archived"]:
+            continue
+        if archived_mode == "only" and not formatted["archived"]:
+            continue
+        if formatted["message_count"] < min_messages:
+            continue
+        if exclude_sources and formatted["source"] in exclude_sources:
+            continue
+        if q and q not in f"{formatted['title']}\n{formatted['preview']}\n{formatted['id']}".lower():
+            continue
+        rows.append(formatted)
+        profile_totals[prof] = profile_totals.get(prof, 0) + 1
+        pu = profile_usage.setdefault(prof, {"tokens": 0.0, "cost_usd": 0.0, "sessions": 0.0})
+        pu["tokens"] += float(formatted["input_tokens"] + formatted["output_tokens"])
+        pu["cost_usd"] += float(formatted["actual_cost_usd"] or formatted["estimated_cost_usd"])
+        pu["sessions"] += 1.0
+    sort_key = "started_at" if order == "created" else "last_active"
+    rows.sort(key=lambda r: float(r.get(sort_key) or r.get("started_at") or 0.0), reverse=True)
+    return rows, profile_totals, profile_usage
+
+
+def _register_profile_session_listing_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
+    store: Any,
+    workspace_root: Path | None,
+) -> None:
+    async def profiles_sessions(request: web.Request) -> web.Response:
+        await require_auth(request)
+        try:
+            limit = min(max(int(request.query.get("limit") or 20), 0), 500)
+            offset = max(int(request.query.get("offset") or 0), 0)
+            min_messages = max(int(request.query.get("min_messages") or 0), 0)
+        except ValueError:
+            return json_error(400, "Invalid numeric query parameter.")
+        archived_mode = str(request.query.get("archived") or "exclude").strip().lower()
+        if archived_mode not in ("exclude", "only", "include"):
+            return json_error(400, "archived must be one of: exclude, only, include")
+        order = str(request.query.get("order") or "recent").strip().lower()
+        prof_filter = str(request.query.get("profile") or "all").strip() or "all"
+        search = str(request.query.get("search") or "").strip()
+        exclude_sources = {s.strip() for s in str(request.query.get("exclude_sources") or "").split(",") if s.strip()}
+        rows, profile_totals, _usage = await asyncio.to_thread(
+            _load_filtered_session_rows,
+            store,
+            prof_filter=prof_filter,
+            archived_mode=archived_mode,
+            min_messages=min_messages,
+            search=search,
+            exclude_sources=exclude_sources,
+            order=order,
+        )
+        window = rows[offset : offset + limit] if limit > 0 else []
+        payload: dict[str, Any] = {
+            "sessions": window,
+            "total": len(rows),
+            "profile_totals": profile_totals,
+            "limit": limit,
+            "offset": offset,
+            "errors": [],
+            "storage": {},
+        }
+        if search:
+            payload["search"] = search.lower()
+        return no_store_json(payload)
+
+    async def profiles_sessions_sidebar(request: web.Request) -> web.Response:
+        await require_auth(request)
+        try:
+            recents_limit = min(max(int(request.query.get("recents_limit") or request.query.get("limit") or 20), 1), 500)
+        except ValueError:
+            recents_limit = 20
+        recents_profile = str(request.query.get("recents_profile") or request.query.get("profile") or "all").strip() or "all"
+        exclude_sources = {s.strip() for s in str(request.query.get("recents_exclude") or "").split(",") if s.strip()}
+        rows, profile_totals, profile_usage = await asyncio.to_thread(
+            _load_filtered_session_rows,
+            store,
+            prof_filter=recents_profile,
+            archived_mode="exclude",
+            min_messages=1,
+            search="",
+            exclude_sources=exclude_sources,
+            order="recent",
+        )
+        window = rows[:recents_limit]
+        seen_ids = {r["id"] for r in window}
+        for r in rows[recents_limit:]:
+            if r.get("pinned") and r["id"] not in seen_ids:
+                window.append(r)
+                seen_ids.add(r["id"])
+        profiles_truncated = {prof: count > recents_limit for prof, count in profile_totals.items()}
+        return no_store_json({
+            "recents": {
+                "sessions": window,
+                "profiles_truncated": profiles_truncated,
+                "profiles_usage": profile_usage,
+            },
+            "cron": {"sessions": []},
+            "messaging": {"sessions": [], "total": 0},
+            "errors": [],
+            "storage": {},
+        })
+
+    async def profiles_projects_tree(request: web.Request) -> web.Response:
+        await require_auth(request)
+        projs = state.get_section("projects") or {}
+        items = [v for v in projs.values() if isinstance(v, dict) and not v.get("archived")]
+        active_id = next((p.get("id") for p in items if p.get("active")), None)
+        return no_store_json({"projects": items, "active_id": active_id, "scoped_session_ids": [], "errors": []})
+
+    async def chat_workspaces(request: web.Request) -> web.Response:
+        await require_auth(request)
+        ws_root = workspace_root or Path.cwd()
+        ws = str(ws_root)
+        projs = [v for v in (state.get_section("projects") or {}).values() if isinstance(v, dict) and not v.get("archived")]
+        return no_store_json({
+            "workspaces": [{"path": ws, "label": ws_root.name}],
+            "projects": projs,
+            "repos": [{"path": ws, "label": ws_root.name}],
+            "default_cwd": ws,
+            "home": str(Path.home()),
+            "scan_enabled": True,
+        })
+
+    app.router.add_get("/api/profiles/sessions", profiles_sessions)
+    app.router.add_get("/api/profiles/sessions/sidebar", profiles_sessions_sidebar)
+    app.router.add_get("/api/profiles/projects/tree", profiles_projects_tree)
+    app.router.add_get("/api/chat/workspaces", chat_workspaces)
 
 
 def register_phone_profile_session_routes(
@@ -57,8 +252,16 @@ def register_phone_profile_session_routes(
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
     store: Any = None,
+    workspace_root: Path | None = None,
 ) -> None:
     """Register extended profile and session endpoints backed by Jaeger's store."""
+    _register_profile_session_listing_routes(
+        app,
+        require_auth=require_auth,
+        state=state,
+        store=store,
+        workspace_root=workspace_root,
+    )
 
     def _is_home(sid: str) -> bool:
         return sid == "sess_jaeger_chat" or sid.startswith("sess_phone_home_")
@@ -71,32 +274,6 @@ def register_phone_profile_session_routes(
             return json_error(404, f"Unknown profile '{name}'.")
         state.update_section("profile_overrides", lambda sec: {**sec, "active": name})
         return no_store_json({"ok": True, "active": name, "profile": name})
-
-    async def profiles_sessions(request: web.Request) -> web.Response:
-        await require_auth(request)
-        limit = min(max(int(request.query.get("limit") or 50), 1), 500)
-        prof_filter = str(request.query.get("profile") or "").strip()
-        rows: list[dict[str, Any]] = []
-        if store is not None:
-            raw = await asyncio.to_thread(
-                store.list_sessions_with_counts if hasattr(store, "list_sessions_with_counts") else store.list_sessions,
-                limit=limit,
-            )
-            for item in raw or ():
-                if not isinstance(item, dict):
-                    continue
-                formatted = _format_session_row(item)
-                if prof_filter and prof_filter != "all" and formatted["profile"] != prof_filter:
-                    continue
-                rows.append(formatted)
-        return no_store_json({
-            "sessions": rows,
-            "total": len(rows),
-            "recents": {"sessions": rows, "total": len(rows), "has_more": False},
-            "cron": {"sessions": [], "total": 0, "has_more": False},
-            "messaging": {"sessions": [], "total": 0, "has_more": False},
-            "errors": [],
-        })
 
     async def get_profile_soul(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -265,8 +442,6 @@ def register_phone_profile_session_routes(
         )
 
     app.router.add_post("/api/profiles/active", set_active_profile)
-    app.router.add_get("/api/profiles/sessions", profiles_sessions)
-    app.router.add_get("/api/profiles/sessions/sidebar", profiles_sessions)
     app.router.add_get("/api/profiles/{name}/soul", get_profile_soul)
     app.router.add_put("/api/profiles/{name}/soul", put_profile_soul)
     app.router.add_put("/api/profiles/{name}/description", put_profile_description)

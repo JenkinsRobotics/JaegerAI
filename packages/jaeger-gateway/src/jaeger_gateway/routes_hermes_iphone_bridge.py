@@ -237,10 +237,7 @@ def register_local_chat(app, tokens, config_path, *, models_provider=None, skill
     router.add_get("/api/profiles", listener.profiles)
     router.add_get("/api/profiles/active", listener.active_profile)
     router.add_get("/api/sessions", listener.list_sessions)
-    router.add_get("/api/profiles/projects/tree", listener.projects)
-    router.add_get("/api/chat/workspaces", listener.workspaces)
     router.add_get("/api/dashboard/plugins/hub", listener.plugins)
-    router.add_get("/api/plugins/kanban/boards", listener.boards)
     router.add_get("/api/ws", listener.upgrade)
     router.add_post("/api/auth/ws-ticket", listener.ticket)
     router.add_get("/api/sessions/{session_id}/messages", listener.messages)
@@ -700,6 +697,7 @@ def register_hermes_iphone_bridge_routes(
         require_auth=require_auth,
         state=bridge_state,
         store=store,
+        workspace_root=workspace_root,
     )
     register_phone_agent_history_routes(
         app,

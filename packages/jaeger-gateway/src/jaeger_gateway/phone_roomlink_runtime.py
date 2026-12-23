@@ -305,6 +305,14 @@ def run_jaeger_peer_turn(
             on_progress()
         content = str(outcome.get("content") or "").strip()
         if content:
+            try:
+                mem.put_fact(
+                    "last_group_chat_work",
+                    f"[{time.strftime('%Y-%m-%d %H:%M')}] Completed group-chat turn: {content[:360]}",
+                    source="roomlink",
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not persist RoomLink work summary to memory", exc_info=True)
             return content
     except Exception:
         logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)

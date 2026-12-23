@@ -317,7 +317,24 @@ def _register_kanban_board_and_task_routes(
             ks._save()
             return _ok({"ok": True})
 
+    async def list_boards(req: web.Request) -> web.Response:
+        await require_auth(req)
+        with ks._lock:
+            boards = [
+                {
+                    "slug": str(b.get("slug") or slug),
+                    "name": str(b.get("name") or slug),
+                    "task_count": len(b.get("tasks") or {}),
+                    "columns": list(b.get("columns") or []),
+                }
+                for slug, b in (ks._data.get("boards") or {}).items()
+                if isinstance(b, dict)
+            ]
+            current = str(ks._data.get("active_board") or (boards[0]["slug"] if boards else "default"))
+            return _ok({"boards": boards, "current": current})
+
     app.router.add_get("/api/plugins/kanban/board", get_board)
+    app.router.add_get("/api/plugins/kanban/boards", list_boards)
     app.router.add_post("/api/plugins/kanban/boards", create_board)
     app.router.add_patch("/api/plugins/kanban/boards/{slug}", patch_board)
     app.router.add_delete("/api/plugins/kanban/boards/{slug}", delete_board)

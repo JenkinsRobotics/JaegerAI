@@ -213,6 +213,7 @@ class PhoneListener:
         try:
             limit = min(100, max(1, int(request.query.get("limit", "50"))))
             offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
+            min_messages = max(0, int(request.query.get("min_messages", "0")))
         except ValueError:
             raise web.HTTPBadRequest() from None
         try:
@@ -222,10 +223,14 @@ class PhoneListener:
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
         rows = [dict(id=s["session_id"], session_id=s["session_id"], title=s["title"],
-                     created_at=s["created_at"], started_at=s["created_at"], last_active=s["updated_at"],
-                     profile=profile, source="jaeger", is_default_profile=profile == "default", preview="",
-                     is_active=s["execution_state"] != "idle", archived=s["archived"], pinned=s["pinned"],
-                     message_count=s.get("message_count") or 0) for s in listing["sessions"]]
+                     created_at=self._as_epoch(s["created_at"]), started_at=self._as_epoch(s["created_at"]),
+                     last_active=self._as_epoch(s["updated_at"]),
+                     profile=profile, source="web", is_default_profile=profile == "default", preview="",
+                     is_active=s["execution_state"] != "idle", archived=bool(s["archived"]),
+                     pinned=bool(s["pinned"]), unread=bool(s.get("unread", False)),
+                     message_count=s.get("message_count") or 0)
+                for s in listing["sessions"]
+                if (s.get("message_count") or 0) >= min_messages]
         rows = [with_session_usage(row) for row in rows]
         more = listing["next_offset"] is not None
         return web.json_response(dict(sessions=rows, storage={}, limit=limit, offset=offset,
@@ -302,8 +307,9 @@ class PhoneListener:
 
     async def profile_listing(self, device_id, *, include_sessions=True):
         """One paired Gateway profile. Never enumerate unrelated Hermes accounts or home paths."""
-        profile = dict(name="default", display_name="JaegerAI", is_default=True,
+        profile = dict(name="default", display_name="JaegerAI", bot_title="Jaeger", is_default=True,
                        path="", model="", provider="", description="JaegerAI on this Mac",
+                       has_env=True, gateway_running=True, ui_meta={},
                        skill_count=0, previous_names=[], has_avatar=False)
         if include_sessions and self.session_list:
             # The main chat is the stable target of the agent card, independent of recent chats.
@@ -325,7 +331,7 @@ class PhoneListener:
                                                started_at=self._as_epoch(latest["created_at"]),
                                                last_active=self._as_epoch(latest["updated_at"]))
                 profile["last_session"] = with_session_usage(profile["last_session"])
-        return dict(profiles=[profile], bot_mode_protocol=True, install_id=self.install_id)
+        return dict(profiles=[profile], unfinished_deletes=[], bot_mode_protocol=True, install_id=self.install_id)
 
     async def profiles(self, request):
         device_id = await self.authenticated(self.bearer(request))
