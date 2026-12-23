@@ -282,7 +282,7 @@ def collect_hysteresis_history(
                             + ", ".join(saved_paths)
                             + " — you can re-inspect any of these with `inspect_image(path=...)`.]"
                         )
-                elif row["role"] == "assistant" and len(active_rows_newest) < 10:
+                elif row["role"] == "assistant" and len(active_rows_newest) < (verbatim_cap + 12):
                     from .task_continuity import format_prior_tool_trace
 
                     hist_content += format_prior_tool_trace(rt.store, row)

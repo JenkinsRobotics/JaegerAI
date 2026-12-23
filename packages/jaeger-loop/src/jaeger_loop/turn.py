@@ -650,7 +650,17 @@ def execute_turn(
                 loop, tool_calls, tool_call_limit - tool_calls_made, mutation_limit,
             )
 
-            assistant_msg: dict[str, Any] = {"role": "assistant", "content": content, **({"tool_calls": tool_calls} if tool_calls else {})}
+            reasoning_items = resp.get("codex_reasoning_items")
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": content,
+                **({"tool_calls": tool_calls} if tool_calls else {}),
+                **(
+                    {"codex_reasoning_items": list(reasoning_items)}
+                    if isinstance(reasoning_items, list) and reasoning_items
+                    else {}
+                ),
+            }
             ctx.messages.append(assistant_msg)
             if not tool_calls:
                 if cancel_scope is not None and cancel_scope.is_cancelled:

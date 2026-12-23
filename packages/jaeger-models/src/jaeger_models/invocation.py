@@ -13,20 +13,35 @@ from .http_transport import check_cancelled
 logger = logging.getLogger(__name__)
 
 
-def complete_model(model: ModelPort, messages: Any, **options: Any) -> Any:
-    """Forward cancellation when supported, without retrying a submitted request.
+_NEGOTIATED_OPTIONS = ("cancel_event", "session_id", "prompt_cache_key", "reasoning_effort", "tool_choice")
 
-    Routing and memory guards accept arbitrary options. Only the final adapter
-    knows whether its provider can consume a cancellation event.
+
+def complete_model(model: ModelPort, messages: Any, **options: Any) -> Any:
+    """Forward optional transport features when supported, without breaking minimal adapters.
+
+    Routing and memory guards accept arbitrary options. Only adapters that declare
+    the keyword (or ``**kwargs``) receive optional cache/session/cancellation metadata.
     """
     complete = model.complete
-    event = options.pop("cancel_event", None)
+    event = options.get("cancel_event")
     check_cancelled(event)
-    if event is not None:
+    try:
+        sig = inspect.signature(complete)
+    except (TypeError, ValueError):
+        sig = None
+    for key in _NEGOTIATED_OPTIONS:
+        if key not in options:
+            continue
+        val = options.pop(key)
+        if val is None:
+            continue
+        if sig is None:
+            logger.debug("Model adapter has no inspectable signature for %s", key)
+            continue
         try:
-            inspect.signature(complete).bind_partial(cancel_event=event)
-        except (TypeError, ValueError):
-            logger.debug("Model adapter has no inspectable cancel_event keyword")
+            sig.bind_partial(**{key: val})
+        except TypeError:
+            logger.debug("Model adapter does not accept optional keyword %s", key)
         else:
-            options["cancel_event"] = event
+            options[key] = val
     return complete(messages, **options)

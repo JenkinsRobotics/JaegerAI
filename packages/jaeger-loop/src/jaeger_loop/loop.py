@@ -504,7 +504,13 @@ class AgentLoop:
                     schema for schema in tool_schemas
                     if str(schema.get("name") or "").strip().lower() in allowed_tool_names
                 ]
-            return complete_model(self._model, c.messages, tools=tool_schemas, cancel_event=cancel_event)
+            return complete_model(
+                self._model,
+                c.messages,
+                tools=tool_schemas,
+                cancel_event=cancel_event,
+                session_id=c.session_id,
+            )
 
         def base(c: TurnContext) -> Mapping[str, Any]:
             def _should_interrupt() -> bool:

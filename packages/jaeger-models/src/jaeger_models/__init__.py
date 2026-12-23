@@ -1,7 +1,15 @@
 """jaeger-models: ModelCatalog, ModelRouter, StickyFallbackModel, Telemetry, Risk Cards & Evals."""
 
 from . import cache_health, overlay, reasoning_tags
-from .cache_health import CacheCollapseEvent, ConversationCacheMarkStore
+from .cache_health import (
+    CacheCollapseEvent,
+    ConversationCacheMarkStore,
+    PrefixDivergenceEvent,
+    PrefixDivergenceTracker,
+    PrefixFingerprint,
+    compute_prefix_fingerprint,
+    get_prefix_divergence_tracker,
+)
 from .capability_tiers import (
     CAPABILITY_TIERS,
     CAPABILITY_TIER_DEEP_CODING,
@@ -356,4 +364,9 @@ __all__ = [
     "unload_resident_ollama_models_verified",
     "unload_resident_omlx_models",
     "validate_request",
+    "PrefixDivergenceEvent",
+    "PrefixDivergenceTracker",
+    "PrefixFingerprint",
+    "compute_prefix_fingerprint",
+    "get_prefix_divergence_tracker",
 ]

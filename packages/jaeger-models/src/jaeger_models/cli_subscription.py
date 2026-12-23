@@ -26,17 +26,13 @@ from typing import Any, Mapping, Sequence
 from jaeger_contracts import ModelProfile
 
 from .antigravity_cli import (
-    AGY_PREFIXES,
     discover_agy_subscription_models,
     find_agy_binary,
     parse_agy_json_output,
     parse_agy_stream_line,
 )
 from .codex_oauth import CodexOAuthFallbackError, complete_codex_oauth
-from .grok_cli import (
-    discover_grok_subscription_models,
-    grok_cli_authenticated as _grok_authenticated,
-)
+from .grok_cli import discover_grok_subscription_models
 from .providers import _emit_delta, check_cancelled
 from .structured_tools import (
     ToolTagStreamFilter,
@@ -651,7 +647,10 @@ class CliSubscriptionModel:
     ) -> dict[str, Any]:
         _ = (temperature, max_tokens)
         check_cancelled(cancel_event)
-        cache_key = str(_kwargs.get("prompt_cache_key") or _kwargs.get("session_id") or "").strip() or None
+        raw_sid = str(_kwargs.get("session_id") or "").strip() or None
+        explicit_cache_key = str(_kwargs.get("prompt_cache_key") or raw_sid or "").strip() or None
+        effort = str(_kwargs.get("reasoning_effort") or getattr(self, "reasoning_effort", "") or "").strip() or None
+        tool_choice = str(_kwargs.get("tool_choice") or "").strip() or None
         if self._provider == "codex" and os.environ.get("JAEGER_CODEX_TRANSPORT", "").strip().lower() != "cli":
             try:
                 res = complete_codex_oauth(
@@ -661,7 +660,10 @@ class CliSubscriptionModel:
                     tools=tools,
                     cancel_event=cancel_event,
                     timeout_s=self.timeout_s,
-                    prompt_cache_key=cache_key,
+                    prompt_cache_key=explicit_cache_key,
+                    session_id=raw_sid,
+                    reasoning_effort=effort,
+                    tool_choice=tool_choice,
                 )
                 res.setdefault("provider", "codex")
                 res.setdefault("finish_reason", "tool_calls" if res.get("tool_calls") else "stop")
@@ -673,7 +675,7 @@ class CliSubscriptionModel:
 
             try:
                 return AntigravityAcpModel(self.model_id, timeout_s=self.timeout_s).complete(
-                    messages, tools=tools, cancel_event=cancel_event, session_id=cache_key,
+                    messages, tools=tools, cancel_event=cancel_event, session_id=raw_sid or explicit_cache_key,
                 )
             except RuntimeError:
                 logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)

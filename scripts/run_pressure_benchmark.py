@@ -191,16 +191,16 @@ def make_jaeger_pressure_runner(
         t0 = time.monotonic()
 
         try:
+            if reasoning_effort:
+                try:
+                    _http_json(f"{base}/v1/models/routing", method="PUT", payload={"reasoning_effort": reasoning_effort})
+                except (urllib.error.URLError, OSError, ValueError):
+                    logger.debug("Could not sync reasoning_effort=%s via /v1/models/routing", reasoning_effort, exc_info=True)
             for turn_idx, turn_prompt in enumerate(turns, start=1):
                 turn_t0 = time.monotonic()
                 body: dict[str, Any] = {"prompt": turn_prompt}
-                controls: dict[str, Any] = {}
                 if model:
-                    controls["model"] = model
-                if reasoning_effort:
-                    controls["reasoning_effort"] = reasoning_effort
-                if controls:
-                    body["client_controls"] = controls
+                    body["client_controls"] = {"model": model}
                 submitted = _http_json(f"{base}/v1/sessions/{sid}/runs", method="POST", payload=body)
                 rid = str(submitted.get("request_id") or "")
                 if not rid:
