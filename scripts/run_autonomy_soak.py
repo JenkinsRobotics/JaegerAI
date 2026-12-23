@@ -87,7 +87,7 @@ def _build_soak_tasks(run_id: str, count: int, *, bot_id: str, include_canary: b
         artifact = f"{base_rel}/task_{idx + 1:02d}.md"
         tasks.append({
             "title": f"[Soak {run_id}] #{idx + 1}: {title_base}",
-            "brief": tmpl.format(artifact=artifact),
+            "brief": tmpl.replace("{artifact}", artifact),
             "for_bot": bot_id,
             "priority": 1,
             "task_key": f"soak-{run_id}-{idx + 1:02d}",
