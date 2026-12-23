@@ -127,14 +127,19 @@ class PersistentLSPClient:
         self.last_used = time.monotonic()
 
     async def _drain_stderr(self) -> None:
-        if self._proc is None or self._proc.stderr is None:
+        proc = self._proc
+        stderr = proc.stderr if proc is not None else None
+        if stderr is None:
             return
         try:
-            while True:
-                line = await self._proc.stderr.readline()
+            while not self._closed:
+                line = await stderr.readline()
                 if not line:
                     break
-        except (OSError, asyncio.CancelledError):
+        except asyncio.CancelledError:
+            raise
+        except OSError:
+            logger.debug("LSP stderr stream closed for %s", self.server_id, exc_info=True)
             return
 
     async def _send_raw(self, payload: Mapping[str, Any]) -> None:
@@ -159,10 +164,13 @@ class PersistentLSPClient:
             self._pending.pop(req_id, None)
 
     async def _read_loop(self) -> None:
-        assert self._proc is not None and self._proc.stdout is not None
+        proc = self._proc
+        stdout = proc.stdout if proc is not None else None
+        if stdout is None:
+            return
         try:
-            while True:
-                msg = await read_message(self._proc.stdout)
+            while not self._closed:
+                msg = await read_message(stdout)
                 if msg is None:
                     break
                 await self._dispatch_message(msg)
@@ -275,6 +283,7 @@ class PersistentLSPClient:
                     logger.debug("LSP pull diagnostic error on %s: %s", self.server_id, exc)
                     return None
             except TimeoutError:
+                logger.debug("LSP pull diagnostic timed out for %s", self.server_id)
                 return None
 
         # Push diagnostics path: wait for a publishDiagnostics event newer than seq_before.

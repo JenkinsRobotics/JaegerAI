@@ -81,13 +81,14 @@ class _InflightCheck:
 
 
 def _find_executable(binary: str) -> str | None:
-    """Resolve binary from PATH or the active Python environment's bin directory."""
+    """Resolve binary from PATH or the active Python venv's bin directory."""
     direct = shutil.which(binary)
     if direct:
         return direct
-    venv_cand = Path(sys.executable).resolve().parent / binary
-    if venv_cand.is_file():
-        return str(venv_cand)
+    for base in (Path(sys.executable).parent, Path(sys.prefix) / "bin"):
+        cand = base / binary
+        if cand.is_file():
+            return str(cand)
     return None
 
 

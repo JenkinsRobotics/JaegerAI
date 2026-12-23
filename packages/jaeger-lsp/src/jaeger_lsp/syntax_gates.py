@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -114,11 +117,12 @@ def _check_yaml_syntax(path_str: str, text: str) -> list[SyntaxDiagnostic]:
     try:
         import yaml  # type: ignore[import-untyped]
     except ImportError:
+        logger.debug("PyYAML not installed; skipping YAML syntax gate for %s", path_str)
         return []
     try:
         for _ in yaml.safe_load_all(text):
             pass
-    except Exception as exc:  # noqa: BLE001
+    except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = int(getattr(mark, "line", 0)) + 1 if mark is not None else 1
         col = int(getattr(mark, "column", 0)) + 1 if mark is not None else 1
