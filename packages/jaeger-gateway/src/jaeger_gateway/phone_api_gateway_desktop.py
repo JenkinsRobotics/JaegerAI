@@ -485,13 +485,25 @@ def _register_messaging_setup_routes(
         await require_auth(request)
         name = request.match_info["name"].strip().lower()
         hub_status = channel_hub.status() if (channel_hub is not None and hasattr(channel_hub, "status")) else {}
-        adapters = hub_status.get("adapters") if isinstance(hub_status, dict) else None
-        registered = (
-            [str(k).lower() for k in adapters.keys()] if isinstance(adapters, dict)
-            else [str(x).lower() for x in adapters] if isinstance(adapters, list)
-            else []
-        )
-        live_connected = name in registered
+        from jaeger_channels.relay import SUPPORTED_CHANNELS
+
+        if not isinstance(hub_status, dict):
+            hub_status = {}
+        adapters = hub_status.get("adapters", {})
+        details = {str(k).lower(): v for k, v in adapters.items()} if isinstance(adapters, dict) else {}
+        registered_names = set(details)
+        for names in (adapters, hub_status.get("configured_adapters")):
+            if isinstance(names, (list, tuple)):
+                registered_names.update(x.lower() for x in names if isinstance(x, str))
+        registered = sorted(registered_names)
+        supported = hub_status.get("supported_channels")
+        if not isinstance(supported, (list, tuple)):
+            supported = SUPPORTED_CHANNELS
+        # WhatsApp has a separate onboarding route even without a relay adapter.
+        if name not in supported and name not in registered_names and name != "whatsapp":
+            return json_error(404, "Unknown messaging channel.")
+        detail = details.get(name)
+        live_connected = isinstance(detail, dict) and detail.get("connected") is True
         entry = {
             "id": name,
             "name": name,
