@@ -28,7 +28,10 @@ _CODE_EDIT_TOOLS = frozenset({
     "write_file", "patch", "edit_file", "apply_patch", "notebook_edit", "append_file",
 })
 _VERIFY_TOOLS = frozenset({
-    "terminal", "execute_code", "run_shell", "run_python", "bash", "shell", "exec_command",
+    "terminal", "execute_code", "run_shell", "run_python", "bash", "shell", "exec_command", "browser_verify_local",
+})
+_UI_EXTENSIONS = frozenset({
+    ".html", ".htm", ".css", ".scss", ".jsx", ".tsx", ".vue", ".svelte",
 })
 _SHELL_POLL_CMD_RE = re.compile(
     r"^\s*(?:(?:ls|ps|pgrep|pidof|cat|tail|head|stat|test|sleep|df|du|uptime|wc|grep|rg|find)\b|"
@@ -212,12 +215,14 @@ class TaskConvergenceController:
         max_shell_failures: int = 3,
         max_finish_nudges: int = 2,
         workspace: Path | None = None,
+        enable_self_critique: bool = True,
     ) -> None:
         self._max_read_stall = max(3, int(max_read_stall))
         self._max_untested_edits = max(2, int(max_untested_edits))
         self._max_shell_failures = max(2, int(max_shell_failures))
         self._max_finish_nudges = max(0, int(max_finish_nudges))
         self._workspace = workspace
+        self._enable_self_critique = bool(enable_self_critique)
         self._verify_guard = PostEditVerificationGuard(max_nudges=1, workspace=workspace)
         self.reset(prompt)
 
@@ -240,6 +245,9 @@ class TaskConvergenceController:
         self.edits_since_verify: int = 0
         self.shell_failures_in_row: int = 0
         self.finish_nudges_used: int = 0
+        self.critic_nudges_used: int = 0
+        self._mutated_ui_files: list[str] = []
+        self._browser_verified: bool = False
         self._read_alarm_fired: bool = False
         self._edit_alarm_fired: bool = False
         self._shell_alarm_fired: bool = False
@@ -351,6 +359,11 @@ class TaskConvergenceController:
             )
 
         if name in _CODE_EDIT_TOOLS and ok:
+            raw_path = str((arguments or {}).get("path") or (arguments or {}).get("file_path") or "").strip()
+            if raw_path and Path(raw_path).suffix.lower() in _UI_EXTENSIONS and raw_path not in self._mutated_ui_files:
+                self._mutated_ui_files.append(raw_path)
+            if raw_path and Path(raw_path).suffix.lower() in _UI_EXTENSIONS:
+                self._browser_verified = False
             self.stage = "edit"
             self.read_calls_since_edit = 0
             self.poll_calls_in_row = 0
@@ -400,6 +413,8 @@ class TaskConvergenceController:
             self.stage = "verify"
             self.edits_since_verify = 0
             self._edit_alarm_fired = False
+            if name == "browser_verify_local" and ok:
+                self._browser_verified = True
             if ok:
                 args = dict(arguments or {})
                 command = str(args.get("command") or args.get("code") or args.get("script") or "")
@@ -497,8 +512,9 @@ class TaskConvergenceController:
         has_verify_tool: bool = True,
         has_edit_tool: bool = True,
         verify_edits: bool = True,
+        has_browser_verify: bool = False,
     ) -> str | None:
-        """Check missing requested artifacts and unverified code edits before concluding."""
+        """Check missing requested artifacts, unverified code edits, and multi-file self-critique."""
         if self.finish_nudges_used >= self._max_finish_nudges:
             return None
         repair = self.evidence.repair_hint(workspace, has_edit_tool, has_verify_tool)
@@ -512,5 +528,43 @@ class TaskConvergenceController:
         if verify_nudge:
             self.finish_nudges_used += 1
             return verify_nudge
+        critique = self._maybe_self_critique_nudge(
+            verify_edits=verify_edits,
+            has_verify_tool=has_verify_tool,
+            has_browser_verify=has_browser_verify,
+        )
+        if critique:
+            self.critic_nudges_used += 1
+            self.finish_nudges_used += 1
+            return critique
         self.stage = "report"
         return None
+
+    def _maybe_self_critique_nudge(
+        self,
+        *,
+        verify_edits: bool,
+        has_verify_tool: bool,
+        has_browser_verify: bool,
+    ) -> str | None:
+        """Bounded 1-shot pre-finish critique for multi-file builds or unverified UI edits."""
+        if not self._enable_self_critique or self.critic_nudges_used > 0 or self._skip_tests or not verify_edits:
+            return None
+        needs_ui_check = bool(self._mutated_ui_files) and has_browser_verify and not self._browser_verified
+        multi_file_build = len(self.mutated_files) >= 2 and has_verify_tool
+        if not needs_ui_check and not multi_file_build:
+            return None
+        if needs_ui_check:
+            ui_list = ", ".join(self._mutated_ui_files[:4])
+            return (
+                f"PRE-FINISH CRITIQUE (UI): You edited UI files ({ui_list}) without running "
+                "`browser_verify_local`. Run `browser_verify_local` on the local URL or HTML file now to confirm "
+                "zero console/page errors and zero desktop/mobile horizontal overflow, then review your diff "
+                "against every user requirement before reporting completion."
+            )
+        files = ", ".join(self.mutated_files[:5])
+        return (
+            f"PRE-FINISH CRITIQUE: Before concluding this multi-file change ({files}), review your edits "
+            "against every requirement and edge case in the user's prompt. If any gap, dead code, or untested "
+            "edge case remains, fix and verify it now; otherwise report the concise verified result."
+        )

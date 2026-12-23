@@ -1,6 +1,7 @@
 """jaeger-tools: ToolDef, ToolRegistry, ToolRouter, RwLock dispatcher, progressive discovery, EditEngines, RepoMap."""
 
-from . import aider_search_replace, arg_coercion, browser_guard, builtins, evidence, pty_manager, remote_exec, router, search, tool_registry, tool_schema, web_search
+from . import aider_search_replace, arg_coercion, browser_guard, browser_verify, builtins, evidence, pty_manager, remote_exec, router, search, tool_registry, tool_schema, web_search
+from .browser_verify import validate_local_verify_target, verify_local_page
 from .browser_guard import (
     BrowserDomainPolicy,
     BrowserJudgement,
@@ -124,6 +125,7 @@ __all__ = [
     "WorktreePool",
     "WorktreePoolError",
     "arg_coercion",
+    "browser_verify",
     "build_repo_map",
     "builtins",
     "clear_registry",
@@ -160,4 +162,6 @@ __all__ = [
     "tool_result_failed",
     "tool_schema",
     "unregister_tool",
+    "validate_local_verify_target",
+    "verify_local_page",
 ]

@@ -442,6 +442,7 @@ def _maybe_turn_end_nudge(
     step: int,
     has_edit_tool: bool,
     has_verify_tool: bool,
+    has_browser_verify: bool = False,
     lsp_checked: list[bool],
 ) -> str | None:
     if not lsp_checked[0]:
@@ -454,6 +455,7 @@ def _maybe_turn_end_nudge(
         has_edit_tool=has_edit_tool,
         has_verify_tool=has_verify_tool,
         verify_edits=loop._verify_after_edit,
+        has_browser_verify=has_browser_verify,
     )
     if nudge:
         loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
@@ -552,6 +554,7 @@ def execute_turn(
         }
         has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
         has_verify_tool = bool(available_tool_names & _VERIFY_TOOLS)
+        has_browser_verify = "browser_verify_local" in available_tool_names
         has_shell = "shell" in available_tool_names
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
         tool_calls_made = 0
@@ -663,6 +666,7 @@ def execute_turn(
                         step=step,
                         has_edit_tool=has_edit_tool,
                         has_verify_tool=has_verify_tool,
+                        has_browser_verify=has_browser_verify,
                         lsp_checked=lsp_checked,
                     ):
                         ctx.messages.append({"role": "user", "content": nudge})

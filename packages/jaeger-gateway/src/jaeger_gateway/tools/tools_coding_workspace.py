@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from jaeger_skills import WorkspaceSkillStore
+from jaeger_tools import verify_local_page
 
 from ..office_presets import authoring_capabilities
 from . import ToolRegFn
@@ -95,6 +96,47 @@ def register_workspace_skills(runtime: Any, reg: ToolRegFn, workspace: Path) -> 
         },
         read_only=True,
         source="jaeger-skills",
+    )
+    reg(
+        "browser_verify_local",
+        (
+            "Verify a local web app (`http://127.0.0.1:<port>/...`, `http://localhost:<port>/...`) "
+            "or workspace HTML file in headless Chromium across desktop (1440x900) and mobile (390x844). "
+            "Reports HTTP status, JS page/console errors, failed requests, broken images, horizontal "
+            "overflow px, and visible text preview. Local-only (fail-closed on external URLs)."
+        ),
+        {
+            "type": "object",
+            "properties": {
+                "url": {
+                    "type": "string",
+                    "description": "Loopback URL (http://127.0.0.1:<port>/...) or relative workspace HTML file path.",
+                },
+                "viewports": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Viewport labels ('desktop', 'mobile', or 'WxH'). Defaults to ['desktop', 'mobile'].",
+                },
+                "click_selector": {"type": "string", "description": "Optional CSS selector to click before measuring."},
+                "assert_text": {"type": "string", "description": "Optional visible substring required on the page."},
+                "wait_ms": {"type": "integer", "default": 300, "minimum": 0, "maximum": 3000},
+                "save_screenshot": {"type": "boolean", "default": False},
+                "timeout_s": {"type": "number", "default": 20.0, "minimum": 4.0, "maximum": 30.0},
+            },
+            "required": ["url"],
+        },
+        lambda args: verify_local_page(
+            str(args["url"]),
+            workspace=workspace,
+            viewports=args.get("viewports") if isinstance(args.get("viewports"), list) else None,
+            click_selector=str(args.get("click_selector") or ""),
+            assert_text=str(args.get("assert_text") or ""),
+            wait_ms=int(args.get("wait_ms") if args.get("wait_ms") is not None else 300),
+            save_screenshot=bool(args.get("save_screenshot", False)),
+            timeout_s=float(args.get("timeout_s") or 20.0),
+        ),
+        read_only=True,
+        source="jaeger-tools",
     )
 
 

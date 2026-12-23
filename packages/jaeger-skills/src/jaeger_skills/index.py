@@ -155,6 +155,7 @@ def discover_safe_skill_entries(
         try:
             children = sorted(skills_root.iterdir(), key=lambda p: p.name.lower())
         except OSError:
+            logger.debug("Skipping unreadable skills directory %s", skills_root, exc_info=True)
             continue
         for child in children:
             if scanned >= max_per_store:
@@ -164,6 +165,7 @@ def discover_safe_skill_entries(
             try:
                 clean = clean_skill_name(child.name)
             except SkillValidationError:
+                logger.debug("Skipping invalid skill directory name %r", child.name)
                 continue
             if clean in seen or clean in excluded:
                 continue
@@ -173,6 +175,7 @@ def discover_safe_skill_entries(
             try:
                 text = validate_skill_markdown(clean, raw_text)
             except SkillValidationError:
+                logger.debug("Skipping invalid SKILL.md for %r", clean)
                 continue
             if is_boilerplate_auto_skill(clean, text):
                 continue
