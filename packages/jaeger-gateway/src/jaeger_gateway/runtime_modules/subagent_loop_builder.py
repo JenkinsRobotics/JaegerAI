@@ -13,6 +13,7 @@ import sys
 from typing import Any, Mapping
 
 from jaeger_authority import MacOsSeatbeltSandbox
+from jaeger_cognition import compile_project_context_block
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
 from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
@@ -600,6 +601,7 @@ def build_subagent_loop(
         role,
         extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
     )
+    project_context = compile_project_context_block(child_workspace)
     loop = AgentLoop(
         model=model,
         tools=child_tools,
@@ -610,11 +612,12 @@ def build_subagent_loop(
         name=f"jaeger_subagent:{role}",
         progressive_tools=progressive_enabled,
         toolset_router=subagent_router,
-        max_active_tools=16,
+        max_active_tools=24,
         workspace=child_workspace,
         system_prompt=(
             f"{role_intro} (Worker ID: {child_id})\n"
-            f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
+            + (f"{project_context}\n" if project_context else "")
+            + f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
             "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root.\n"
             "Complete your assigned task end-to-end using your tools, settle Task Board items with "
             "`task_board_update` (`done`, `later`, `ask`, or `failed`), use `report_to_parent` for major "

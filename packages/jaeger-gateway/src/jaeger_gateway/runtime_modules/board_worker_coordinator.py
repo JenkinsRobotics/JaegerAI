@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from typing import Any, Mapping
@@ -14,6 +15,57 @@ from .assignment_coordinator import enabled_specialist, extract_turn_evidence, p
 from .bot_dm_service import append_agent_session, append_bot_dm_message
 from .subagent_delegator import capture_worker_route
 from .turn_model_router import record_turn_telemetry
+
+logger = logging.getLogger(__name__)
+
+
+def _emit_board_settlement(
+    rt: Any,
+    item: TaskBoardItem,
+    *,
+    assignment_id: str,
+    bot_id: str,
+    ev: Any,
+    summary: str,
+) -> None:
+    """Publish durable & live settlement events across initiative, agent session, and global bus."""
+    board_state = rt.task_board.get(item.item_id)
+    state = board_state.state if board_state is not None else "unknown"
+    status_label = "completed" if state == "done" else ("failed" if state == "failed" else "deferred")
+    rt.initiative.record_action(
+        kind="board_worker_settled",
+        status=status_label,
+        reason=f"board_item:{item.title[:80]}",
+        summary=summary[:800] or f"@{bot_id} finished {item.title}",
+        detail={
+            "item_id": item.item_id,
+            "assignment_id": assignment_id,
+            "bot_id": bot_id,
+            "ok_tool_calls": ev.ok_tool_calls,
+            "steps": ev.steps,
+        },
+    )
+    append_agent_session(
+        rt,
+        f"@{bot_id}",
+        f"{state}: `{item.title}` ({ev.ok_tool_calls} tool calls, {ev.steps} steps): {summary[:500]}",
+        kind="board_settled",
+        meta={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id, "state": state},
+    )
+    rt.global_bus.publish(
+        "board.settled",
+        {
+            "item_id": item.item_id,
+            "assignment_id": assignment_id,
+            "bot_id": bot_id,
+            "title": item.title,
+            "state": state,
+            "ok_tool_calls": ev.ok_tool_calls,
+            "steps": ev.steps,
+            "verification": dict(ev.verification) if isinstance(ev.verification, Mapping) else {},
+            "summary": summary[:600],
+        },
+    )
 
 
 def is_board_item_active(rt: Any, item_id: str) -> bool:
@@ -288,24 +340,27 @@ def launch_board_assignment(
                         text="Ended without verified tool execution or settlement.",
                     )
 
-            board_state = rt.task_board.get(item.item_id)
-            state = board_state.state if board_state is not None else "unknown"
-            rt.initiative.record_action(
-                kind="board_worker_settled",
-                status="completed" if state == "done" else ("failed" if state == "failed" else "deferred"),
-                reason=f"board_item:{item.title[:80]}",
-                summary=summary[:800] or f"@{bot_id} finished {item.title}",
-                detail={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id, "ok_tool_calls": ev.ok_tool_calls, "steps": ev.steps},
-            )
-            append_agent_session(
+            _emit_board_settlement(
                 rt,
-                f"@{bot_id}",
-                f"{state}: `{item.title}` ({ev.ok_tool_calls} tool calls, {ev.steps} steps): {summary[:500]}",
-                kind="board_settled",
-                meta={"item_id": item.item_id, "assignment_id": assignment_id, "bot_id": bot_id},
+                item,
+                assignment_id=assignment_id,
+                bot_id=bot_id,
+                ev=ev,
+                summary=summary,
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:
+            logger.exception("Board worker settlement failed for item %s", item.item_id)
+            try:
+                cur_err = rt.task_board.get(item.item_id)
+                if cur_err is not None and cur_err.state == "working":
+                    rt.task_board.move(
+                        item.item_id,
+                        "failed",
+                        actor_kind="dispatcher",
+                        text=f"Settlement error: {type(exc).__name__}: {exc}"[:400],
+                    )
+            except Exception:
+                logger.debug("Fallback board fail move skipped for %s", item.item_id, exc_info=True)
         finally:
             if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
                 rt._active_board_items.pop(item.item_id, None)
