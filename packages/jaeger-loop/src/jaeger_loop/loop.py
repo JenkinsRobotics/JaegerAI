@@ -244,13 +244,17 @@ class AgentLoop:
         return offloader.for_session(session_id) if hasattr(offloader, "for_session") else None
 
     def _summarize_for_compaction(self, snippet_text: str) -> str:
-        """Bounded LLM-backed compaction summary with deterministic fallback on stall/error."""
-        prompt = (
-            "Summarize this earlier conversation excerpt concisely for seamless continuation. "
-            "Preserve exact file paths, decisions made, tool outcomes, errors, and open next steps "
-            "in under 220 words:\n\n"
-            + snippet_text[:6000]
-        )
+        """Bounded structured LLM compaction summary with deterministic fallback on stall/error."""
+        raw = str(snippet_text or "")
+        if "## Goal & Constraints" in raw and "## Exact Next Step" in raw:
+            prompt = raw[:18_000]
+        else:
+            prompt = (
+                "Update the running engineering handoff summary for seamless continuation. "
+                "Preserve exact file paths, architectural decisions, root causes, verified test receipts, "
+                "open issues, and exact next step using concise Markdown sections:\n\n"
+                + raw[:18_000]
+            )
         done = threading.Event()
         box: dict[str, Any] = {}
 
@@ -260,7 +264,7 @@ class AgentLoop:
                     [{"role": "user", "content": prompt}],
                     tools=[],
                     temperature=0.1,
-                    max_tokens=450,
+                    max_tokens=1_100,
                 )
                 box["text"] = str(resp.get("content") or "").strip()
             except Exception as exc:
@@ -461,6 +465,7 @@ class AgentLoop:
                     used_tokens=used,
                     threshold=self._compact_threshold,
                     system_prompt=self._system_prompt,
+                    summarizer=self._summarize_for_compaction if window >= 4096 else None,
                 )
                 if reference:
                     messages = [{"role": "system", "content": f"Earlier conversation: {reference} (search_offloaded_output)."}, *messages]

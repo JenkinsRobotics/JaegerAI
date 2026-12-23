@@ -118,3 +118,36 @@ def test_fileless_repair_and_delegation_still_find_required_schemas():
         "Give the reviewer a new instruction and check worker progress.",
     ):
         assert coordination <= set(router.select(text, available_tools=catalog).active_tools)
+
+
+def test_ambiguous_engineering_and_general_prompts_always_keep_core_workspace_tools():
+    """Phase 6A: ambiguous app-build, debug, and open-ended prompts must never start tool-starved."""
+    router = DomainToolsetRouter()
+    core = {"read_file", "write_file", "edit_file", "shell", "glob", "search_files", "web_search", "web_fetch"}
+    catalog = sorted(
+        core
+        | {
+            "apply_patch", "code_diagnostics", "browser_verify_local",
+            "search_workspace_skills", "load_workspace_skill", "delegate_task",
+            "ask_user", "self_health", "memory_recall", "memory_remember",
+            "tool_search", "tool_describe", "tool_call",
+            "homekit_set", "droid_look", "apple_mail",
+        }
+    )
+    for text in (
+        "Build me a sleek personal finance tracker web app with SQLite and React",
+        "Research the latest Tauri v2 IPC patterns and scaffold a minimal prototype",
+        "Why is my server slow? Investigate and optimize it.",
+        "Make a polished landing page for my robotics company",
+        "Review my work and tell me what is wrong with the architecture",
+        "Can you help me organize my project and clean up technical debt?",
+    ):
+        plan = router.select(text, available_tools=catalog)
+        assert "coding_workspace" in plan.domains
+        assert core <= set(plan.active_tools)
+        assert len(plan.active_tools) <= 24
+
+    # Even a completely general prompt gets core engineering primitives in core_chat backfill
+    general = router.select("Let's plan our approach before editing anything", available_tools=catalog)
+    assert {"read_file", "edit_file", "shell", "web_search"} <= set(general.active_tools)
+    assert len(general.active_tools) <= 24

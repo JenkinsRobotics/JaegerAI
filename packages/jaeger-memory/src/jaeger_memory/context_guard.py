@@ -84,6 +84,21 @@ _PRUNE_RESULT_OVER_CHARS = 240
 _INFLIGHT_PROTECT_RESULTS = 2
 _DIGEST_RESERVE_TOKENS = 450
 _DIGEST_MAX_CHARS = 1_200
+_LARGE_WINDOW_DIGEST_RESERVE_TOKENS = 1_400
+_LARGE_WINDOW_DIGEST_MAX_CHARS = 4_800
+
+STRUCTURED_COMPACTION_INSTRUCTIONS = (
+    "Update the running engineering handoff summary from the prior summary (if any) "
+    "and newly compacted conversation turns. Preserve exact facts, never invent outcomes, "
+    "and output ONLY these compact Markdown sections (omit empty bullets):\n"
+    "## Goal & Constraints\n"
+    "## Architectural Decisions\n"
+    "## Files Read & Modified\n"
+    "## Root Causes & Verified Fixes\n"
+    "## Active Hypotheses & Open Issues\n"
+    "## Verified Receipts\n"
+    "## Exact Next Step\n\n"
+)
 
 
 class ContextGuard:
@@ -301,7 +316,17 @@ class ContextGuard:
             kept = kept[group_n:]
 
         digested = False
-        digest_cap = min(_DIGEST_MAX_CHARS, int(digest_reserve * self._ratio))
+        max_digest_chars = (
+            _LARGE_WINDOW_DIGEST_MAX_CHARS
+            if self.budget.ctx_window >= 32_000
+            else _DIGEST_MAX_CHARS
+        )
+        effective_reserve = (
+            max(digest_reserve, min(_LARGE_WINDOW_DIGEST_RESERVE_TOKENS, int(budget * 0.12)))
+            if self.budget.ctx_window >= 32_000
+            else digest_reserve
+        )
+        digest_cap = min(max_digest_chars, int(effective_reserve * self._ratio))
         if self.offloader is not None and (dropped_msgs or prior_digest) and (not digest_affordable or digest_cap < 80):
             raise ContextOverflow(estimated=estimate, budget=budget, system_prompt_tokens=system_tokens,
                                   tools_tokens=tools_tokens, latest_user_tokens=latest_user_tokens)
@@ -344,24 +369,18 @@ class ContextGuard:
         if prior_digest:
             body = prior_digest.split("\n", 1)[-1].strip()
             if body:
-                lines.append(f"[EARLIER DIGEST]: {body[:600]}")
+                lines.append(f"[PRIOR STATE SUMMARY — UPDATE IN PLACE]:\n{body[:3_000]}")
         for msg in dropped:
             role = str(msg.get("role") or "?").upper()
             content = msg.get("content")
             text = content if isinstance(content, str) else ""
             for tc in (msg.get("tool_calls") or []):
                 text += f" [called {tc.get('name')}({tc.get('arguments')})]"
-            text = " ".join(text.split())[:500]
+            text = " ".join(text.split())[:800]
             if text:
                 lines.append(f"{role}: {text}")
-        serialized = "\n".join(lines)[:6_000]
-        prompt = (
-            "Compress this span of an agent conversation into a dense "
-            "factual digest (max ~150 words): the user's asks, what was "
-            "done, key results/decisions, errors hit, anything still "
-            "open. No preamble, no commentary — output ONLY the "
-            "digest.\n\n" + serialized
-        )
+        serialized = "\n".join(lines)[:16_000]
+        prompt = STRUCTURED_COMPACTION_INSTRUCTIONS + serialized
         try:
             out = self.summarizer(prompt)
         except Exception:  # noqa: BLE001

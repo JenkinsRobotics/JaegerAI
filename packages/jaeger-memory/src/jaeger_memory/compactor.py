@@ -14,12 +14,19 @@ Zero upward imports on ``jaeger_ai``: host applications can optionally register
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable
 
+from .context_guard import STRUCTURED_COMPACTION_INSTRUCTIONS
 from .history import close_dangling_tool_calls
 from .store import ToolOutputOffloader
+
+logger = logging.getLogger(__name__)
+
+_PATH_RE = re.compile(r"(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\.[A-Za-z0-9]{1,8}")
 
 DEFAULT_THRESHOLD = 0.80
 DEFAULT_KEEP_TURNS = 2
@@ -207,7 +214,73 @@ def _tool_stats(groups: list[list[dict[str, Any]]]) -> tuple[int, list[str], int
     return len(names), unique, errors
 
 
-def _progress_digest(old_groups: list[list[dict[str, Any]]], ledger_text: str) -> str:
+def _serialize_groups_for_summary(
+    old_groups: list[list[dict[str, Any]]],
+    *,
+    prior_digest: str = "",
+    ledger_text: str = "",
+) -> str:
+    parts: list[str] = []
+    if prior_digest:
+        parts.append(f"[PRIOR STATE SUMMARY — UPDATE IN PLACE]:\n{prior_digest[:3_000]}")
+    if ledger_text.strip():
+        parts.append(f"[WORK LEDGER]:\n{ledger_text.strip()[:1_500]}")
+    for group in old_groups:
+        for message in group:
+            role = str(message.get("role") or "?").upper()
+            text = str(message.get("content") or "")
+            calls = message.get("tool_calls") or []
+            if calls:
+                call_bits = [
+                    f"{c.get('name')}({str(c.get('arguments') or '')[:160]})"
+                    for c in calls
+                    if isinstance(c, dict) and c.get("name")
+                ]
+                if call_bits:
+                    text = (text + " " + " ".join(f"[called {b}]" for b in call_bits)).strip()
+            compact_line = " ".join(text.split())[:700]
+            if compact_line:
+                parts.append(f"{role}: {compact_line}")
+    return "\n".join(parts)[:16_000]
+
+
+def _extract_mentioned_paths(old_groups: list[list[dict[str, Any]]]) -> list[str]:
+    paths: list[str] = []
+    seen: set[str] = set()
+    for group in old_groups:
+        for message in group:
+            blob = str(message.get("content") or "")
+            for call in message.get("tool_calls") or []:
+                if isinstance(call, dict):
+                    blob += " " + str(call.get("arguments") or "")
+            for m in _PATH_RE.findall(blob):
+                if m not in seen:
+                    seen.add(m)
+                    paths.append(m)
+                    if len(paths) >= 12:
+                        return paths
+    return paths
+
+
+def _progress_digest(
+    old_groups: list[list[dict[str, Any]]],
+    ledger_text: str,
+    *,
+    prior_digest: str = "",
+    summarizer: Callable[[str], str] | None = None,
+) -> str:
+    if summarizer is not None and old_groups:
+        serialized = _serialize_groups_for_summary(
+            old_groups, prior_digest=prior_digest, ledger_text=ledger_text
+        )
+        try:
+            llm_out = str(summarizer(STRUCTURED_COMPACTION_INSTRUCTIONS + serialized) or "").strip()
+        except Exception:  # noqa: BLE001
+            logger.debug("Compactor summarizer callback failed; using deterministic digest", exc_info=True)
+            llm_out = ""
+        if llm_out:
+            return llm_out if llm_out.startswith(DIGEST_TAG) else f"{DIGEST_TAG}\n{llm_out[:4_800]}"
+
     n_calls, tools, errors = _tool_stats(old_groups)
     tool_list = ", ".join(tools[:12]) if tools else "none"
     para1 = (
@@ -216,13 +289,16 @@ def _progress_digest(old_groups: list[list[dict[str, Any]]], ledger_text: str) -
     )
     if errors:
         para1 += f" {errors} of those calls returned an error."
+    touched = _extract_mentioned_paths(old_groups)
+    if touched:
+        para1 += "\nReferenced files: " + ", ".join(touched[:10])
     para2 = (ledger_text or "").strip()
     if not para2:
         excerpts: list[str] = []
         for group in old_groups[-6:]:
             for message in group:
                 if str(message.get("role") or "") == "user":
-                    snippet = " ".join(str(message.get("content") or "").split())[:120]
+                    snippet = " ".join(str(message.get("content") or "").split())[:200]
                     if snippet:
                         excerpts.append(f"- {snippet}")
                     break
@@ -239,6 +315,10 @@ def _progress_digest(old_groups: list[list[dict[str, Any]]], ledger_text: str) -
             )
     if para2.startswith(_ledger_tag) or para2.upper().startswith("[WORK LEDGER"):
         para2 = "Current work ledger:\n" + para2
+    if prior_digest:
+        prev_body = prior_digest.removeprefix(DIGEST_TAG).strip()
+        if prev_body:
+            para2 = f"Prior digest:\n{prev_body[:1_600]}\n\n{para2}"
     return f"{DIGEST_TAG}\n{para1}\n\n{para2}"
 
 
@@ -252,8 +332,16 @@ def compact_messages(
     ledger_text: str = "",
     system_prompt: str = "",
     state_root: Path | None = None,
+    summarizer: Callable[[str], str] | None = None,
+    prune_only_if_sufficient: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return a compacted copy of ``messages``. Never mutates the input list."""
+    """Return a compacted copy of ``messages``. Never mutates the input list.
+
+    Two-stage compaction:
+      1. Proactively prune/offload bulky tool outputs in older turns first (zero LLM cost).
+      2. Fold older turns into an iterative structured summary (skipped if ``prune_only_if_sufficient=True``
+         and Stage 1 already brought token usage under threshold).
+    """
     if not should_compact(
         messages,
         ctx_window=ctx_window,
@@ -263,17 +351,39 @@ def compact_messages(
     ):
         return list(messages)
 
+    keep = max(0, int(keep_turns))
+    pruned_first = _truncate_old_tool_json(
+        list(messages),
+        keep_last=keep,
+        state_root=state_root,
+    )
+    if (
+        prune_only_if_sufficient
+        and pruned_first != messages
+        and not should_compact(
+            pruned_first,
+            ctx_window=ctx_window,
+            used_tokens=None,
+            threshold=threshold,
+            system_prompt=system_prompt,
+        )
+    ):
+        return pruned_first
+
     pinned: list[dict[str, Any]] = []
+    prior_digests: list[str] = []
     rest: list[dict[str, Any]] = []
-    for message in messages:
+    for message in pruned_first:
         role = str(message.get("role") or "")
-        if role == "system" or _is_ledger(message) or _is_digest(message):
+        if _is_digest(message):
+            prior_digests.append(str(message.get("content") or ""))
+            continue
+        if role == "system" or _is_ledger(message):
             pinned.append(message)
         else:
             rest.append(message)
 
     groups = _turn_groups(rest)
-    keep = max(0, int(keep_turns))
     if len(groups) <= keep:
         compacted = pinned + [item for group in groups for item in group]
         return _truncate_old_tool_json(
@@ -283,7 +393,12 @@ def compact_messages(
         )
 
     old_groups, recent = groups[:-keep], groups[-keep:]
-    digest = _progress_digest(old_groups, ledger_text or _default_ledger_text())
+    digest = _progress_digest(
+        old_groups,
+        ledger_text or _default_ledger_text(),
+        prior_digest=prior_digests[-1] if prior_digests else "",
+        summarizer=summarizer,
+    )
     rebuilt: list[dict[str, Any]] = list(pinned)
     rebuilt.append({"role": "user", "content": digest})
     rebuilt.append({
