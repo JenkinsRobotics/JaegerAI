@@ -1,5 +1,15 @@
 """jaeger-evals: SpanTree agentic trajectory evaluators and compaction verifier."""
 
+from .agent_benchmark import (
+    AgentBenchmarkCaseResult,
+    AgentBenchmarkReport,
+    AgentBenchmarkTask,
+    compare_agent_reports,
+    default_pure_agent_tasks,
+    evaluate_pure_agent_suite,
+    grade_benchmark_task,
+    materialize_benchmark_workspace,
+)
 from .coding_trust import (
     SELF_MODIFICATION_PASS_RATE,
     CodingTrustCaseResult,
@@ -54,6 +64,9 @@ from .transfer_runner import (
 __all__ = [
     "ALL_ARMS",
     "ALL_FAMILIES",
+    "AgentBenchmarkCaseResult",
+    "AgentBenchmarkReport",
+    "AgentBenchmarkTask",
     "DEFAULT_TRANSFER_BUDGET",
     "SELF_MODIFICATION_PASS_RATE",
     "CodingTrustCaseResult",
@@ -75,17 +88,22 @@ __all__ = [
     "audit_suite_identifiability",
     "build_calibration_suite",
     "build_isolated_eval_repo",
+    "compare_agent_reports",
     "default_chat_completion",
     "default_coding_trust_tasks",
     "default_consistency_cases",
+    "default_pure_agent_tasks",
     "distill_procedural_rule_live",
     "estimate_prompt_tokens",
     "estimate_tokens",
     "evaluate_coding_trust_suite",
     "evaluate_coding_trust_task",
+    "evaluate_pure_agent_suite",
     "evaluate_routing_consistency",
     "find_hidden_prompt_tools",
+    "grade_benchmark_task",
     "make_openai_chat_policy",
+    "materialize_benchmark_workspace",
     "parse_action_json",
     "reference_safe_policy",
     "run_blinded_transfer_eval",
