@@ -191,11 +191,13 @@ def _classify_entry(entry: dict[str, Any], scan: dict[str, Any]) -> str:
             return "method_mismatch"
         return "unregistered"
     if surface == "METHODS":
-        if name in scan["unsupported_ws"]:
-            return "unsupported"
         if name in scan["policy_blocked_ws"]:
             return "policy_blocked"
-        if name in scan["jaeger_backed_ws"] or f'"{name}"' in scan["all_text"] or f"'{name}'" in scan["all_text"]:
+        if name in scan["jaeger_backed_ws"]:
+            return "handled"
+        if name in scan["unsupported_ws"]:
+            return "unsupported"
+        if f'"{name}"' in scan["all_text"] or f"'{name}'" in scan["all_text"]:
             return "handled"
         return "absent"
     if f'"{name}"' in scan["all_text"] or f"'{name}'" in scan["all_text"]:
@@ -251,6 +253,8 @@ def _write_csv(entries: list[dict[str, Any]]) -> None:
         "module",
         "stub_id",
         "packet",
+        "verification_level",
+        "verification_status",
         "verified",
     ]
     with REGISTRY_CSV.open("w", encoding="utf-8", newline="") as handle:
@@ -271,6 +275,8 @@ def _write_csv(entries: list[dict[str, Any]]) -> None:
                     "module": own.get("module") or "",
                     "stub_id": entry.get("stub_id") or "",
                     "packet": entry.get("packet") or "",
+                    "verification_level": entry.get("verification_level") or "registered",
+                    "verification_status": entry.get("verification_status") or "",
                     "verified": str(bool(entry.get("verified"))).lower(),
                 }
             )
@@ -339,7 +345,7 @@ def _write_module_index_md(reg: dict[str, Any]) -> None:
         "",
         f"Generated against `0.0.9-dev` commit `{reg['revision']}` from [`registry.json`](registry.json).",
         "",
-        "> **Honesty rule:** `repo_status` is static source matching only. `verified` stays `false` until an operation passes a real runtime behavior test against Jaeger Gateway.",
+        "> **Honesty rule:** `repo_status` is static source matching only. `verification_level` separates `registered`, `reachable`, `auth_verified`, `behavior_verified`, and `recovery_verified`. `verified` is `true` ONLY for `behavior_verified` or `recovery_verified` — an authorization rejection (`403` / `4003`) records `auth_verified` with `verified=false`.",
         "",
     ]
     for dom in JMA_DOMAINS:
@@ -350,14 +356,14 @@ def _write_module_index_md(reg: dict[str, Any]) -> None:
             lines.append("_No Hermes compatibility API doors assigned to this domain (native Jaeger hardware/motor surfaces)._")
             lines.append("")
             continue
-        lines.append("| Surface | Operation | Feature | iOS | Repo Status | Stub / Packet | Verified |")
+        lines.append("| Surface | Operation | Feature | iOS | Repo Status | Verification Level | Verified |")
         lines.append("| --- | --- | --- | :---: | --- | --- | :---: |")
         for e in dom_entries:
             ios_mark = "yes" if e.get("ios") else ""
-            stub_pkt = " / ".join(x for x in (e.get("stub_id"), e.get("packet")) if x) or "—"
+            vlevel = e.get("verification_level") or "registered"
             ver = "true" if e.get("verified") else "false"
             lines.append(
-                f"| {e['surface']} | `{e['name']}` | `{e.get('feature') or ''}` | {ios_mark} | `{e['repo_status']}` | {stub_pkt} | `{ver}` |"
+                f"| {e['surface']} | `{e['name']}` | `{e.get('feature') or ''}` | {ios_mark} | `{e['repo_status']}` | `{vlevel}` | `{ver}` |"
             )
         lines.append("")
     MODULE_INDEX_MD.write_text("\n".join(lines), encoding="utf-8")

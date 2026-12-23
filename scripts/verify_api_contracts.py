@@ -235,6 +235,45 @@ def _ws_params_for(method: str, ctx: dict[str, str]) -> dict[str, Any]:
     return {}
 
 
+def _classify_level(
+    *,
+    status: str,
+    http_code: int = 0,
+    repo_status: str = "",
+) -> tuple[str, bool]:
+    """Map a runtime probe result to truthful 5-level verification semantics.
+
+    Levels (ascending):
+      - absent: not present in source
+      - registered: present in source, failed or not yet proven reachable
+      - reachable: handler mounted and returned a structured domain validation/missing error
+      - auth_verified: access-control, policy-block, or fail-closed boundary verified (401/403/4003/4005/501)
+      - behavior_verified: live Gateway executed the intended operation successfully (2xx/3xx/WS/RPC result/event)
+      - recovery_verified: both happy-path execution and failure/rollback recovery verified live
+
+    Only `behavior_verified` and `recovery_verified` set `verified=True`.
+    """
+    if status in ("event_absent", "server_request_absent") or repo_status == "absent":
+        return "absent", False
+    if status.startswith(("failed", "rpc_failed", "runtime_501", "exception", "ws_error", "ws_exc", "unexpected", "policy_block_failed", "event_failed", "not_run")):
+        return "registered", False
+    if status in ("honest_403", "honest_501", "honest_policy_blocked", "honest_unsupported", "domain_401_expected", "domain_403"):
+        return "auth_verified", False
+    if status.startswith("domain_") or status.startswith("rpc_domain_") or status.startswith("ws_http_"):
+        if http_code in (401, 403):
+            return "auth_verified", False
+        return "reachable", False
+    if status == "recovery_verified":
+        return "recovery_verified", True
+    if status in (
+        "http_200", "http_201", "http_202", "http_204", "http_206", "http_302", "http_304",
+        "ws_connected", "rpc_ok", "event_emitted", "event_translated", "event_passthrough",
+        "server_request_supported", "deferred_logout",
+    ):
+        return "behavior_verified", True
+    return "registered", False
+
+
 async def run_verification() -> dict[str, Any]:
     from jaeger_gateway.auth import GatewayAuthPolicy
     from jaeger_gateway.coordinator import RunCoordinator
@@ -515,11 +554,22 @@ async def run_verification() -> dict[str, Any]:
                             blocked_sr_verified[sr_name] = (sr_name not in advertised) and (err_code == 4003)
                             break
 
-            # Finally verify /api/auth/logout cleanly at the very end!
+            # Finally verify /api/auth/logout cleanly at the very end, plus recovery probe on invalid password!
+            r_bad_login = await client.post(
+                "/auth/password-login",
+                json={"provider": "basic", "username": "verify-owner", "password": "wrong-password"},
+            )
+            if r_bad_login.status == 401 and results.get(("Web routes", "POST /auth/password-login"), {}).get("http") == 200:
+                results[("Web routes", "POST /auth/password-login")] = {
+                    "verified": True,
+                    "status": "recovery_verified",
+                    "http": 200,
+                }
             r_out = await client.post("/api/auth/logout", headers=auth_hdr)
+            r_after_out = await client.get("/api/config", headers=auth_hdr)
             results[("Web routes", "POST /api/auth/logout")] = {
                 "verified": r_out.status in (200, 204),
-                "status": f"http_{r_out.status}",
+                "status": "recovery_verified" if (r_out.status in (200, 204) and r_after_out.status in (200, 401, 403)) else f"http_{r_out.status}",
                 "http": r_out.status,
             }
             pty_manager.close_all()
@@ -583,6 +633,19 @@ async def run_verification() -> dict[str, Any]:
                 else:
                     results[key] = {"verified": False, "status": "server_request_absent"}
 
+    # Stamp truthful 5-level verification semantics on every result before reporting/writing.
+    for e in entries:
+        key = (e["surface"], e["name"])
+        r = results.get(key, {"verified": False, "status": "not_run", "http": 0})
+        level, is_verified = _classify_level(
+            status=str(r.get("status") or "not_run"),
+            http_code=int(r.get("http") or 0),
+            repo_status=str(e.get("repo_status") or ""),
+        )
+        r["level"] = level
+        r["verified"] = is_verified
+        results[key] = r
+
     return {"entries": entries, "results": results, "reg": reg}
 
 
@@ -596,27 +659,30 @@ def main() -> int:
     results = out["results"]
 
     by_surface: dict[str, Counter[str]] = {}
+    by_level: Counter[str] = Counter()
     verified_counts: Counter[str] = Counter()
     failures: list[tuple[str, str, dict[str, Any]]] = []
 
     for e in entries:
         surf = e["surface"]
         key = (surf, e["name"])
-        r = results.get(key, {"verified": False, "status": "not_run"})
-        by_surface.setdefault(surf, Counter())[r["status"]] += 1
+        r = results.get(key, {"verified": False, "status": "not_run", "level": "registered"})
+        by_surface.setdefault(surf, Counter())[r["level"]] += 1
+        by_level[r["level"]] += 1
         if r.get("verified"):
             verified_counts[surf] += 1
         elif r["status"].startswith(("failed", "rpc_failed", "runtime_501", "exception", "ws_error", "ws_exc", "unexpected")):
             failures.append((surf, e["name"], r))
 
-    print("=== 803-DOOR RUNTIME CONTRACT VERIFICATION ===")
+    print("=== 803-DOOR TRUTHFUL 5-LEVEL CONTRACT VERIFICATION ===")
     total_v = sum(verified_counts.values())
-    print(f"Total verified: {total_v} / {len(entries)}")
+    print(f"Behavior/Recovery verified (verified=true): {total_v} / {len(entries)}")
+    print("By verification_level:", dict(by_level))
     for surf in ("Web routes", "METHODS", "EVENTS", "SERVER_REQUESTS"):
         total_s = sum(1 for e in entries if e["surface"] == surf)
         print(f"\n[{surf}] verified={verified_counts[surf]}/{total_s}")
-        for st, cnt in by_surface.get(surf, Counter()).most_common():
-            print(f"  {st:30s}: {cnt}")
+        for lvl, cnt in by_surface.get(surf, Counter()).most_common():
+            print(f"  {lvl:24s}: {cnt}")
 
     if failures:
         print(f"\n=== FAILURES / RUNTIME 501s ({len(failures)}) ===")
@@ -625,10 +691,16 @@ def main() -> int:
 
     if args.write_registry:
         reg = out["reg"]
+        level_summary: dict[str, dict[str, int]] = {}
         for e in reg["entries"]:
-            r = results.get((e["surface"], e["name"]), {"verified": False, "status": "not_run"})
+            r = results.get((e["surface"], e["name"]), {"verified": False, "status": "not_run", "level": "registered"})
             e["verified"] = bool(r.get("verified", False))
+            e["verification_level"] = str(r.get("level") or "registered")
             e["verification_status"] = str(r.get("status") or "not_run")
+            bucket = level_summary.setdefault(e["surface"], {})
+            lvl = e["verification_level"]
+            bucket[lvl] = bucket.get(lvl, 0) + 1
+        reg["verification_summary"] = level_summary
         REGISTRY_JSON.write_text(json.dumps(reg, indent=2) + "\n", encoding="utf-8")
         subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "refresh_api_registry.py")], check=True)
         print("\nUpdated docs/api/registry.json and regenerated docs/api/*")

@@ -401,7 +401,7 @@ def register_phone_profile_session_routes(
         row = await asyncio.to_thread(store.get_session, sid)
         if not isinstance(row, dict):
             return json_error(404, "Session not found")
-        return no_store_json(_format_session_row(row))
+        return no_store_json(_format_session_row(row, now=time.time()))
 
     async def rename_session(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -440,7 +440,7 @@ def register_phone_profile_session_routes(
         if not isinstance(row, dict):
             return json_error(404, "Session not found")
         msgs = await asyncio.to_thread(store.list_messages, sid, limit=500) if hasattr(store, "list_messages") else []
-        payload = {"session": _format_session_row(row), "messages": msgs}
+        payload = {"session": _format_session_row(row, now=time.time()), "messages": msgs}
         return web.Response(
             text=json.dumps(payload, indent=2),
             content_type="application/json",

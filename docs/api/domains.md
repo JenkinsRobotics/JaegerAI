@@ -1,8 +1,8 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
 
-Generated against `0.0.9-dev` commit `89d9c9a01`. Single source of truth: [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `b65557fc6`. Single source of truth: [`registry.json`](registry.json).
 Total packages: **35** (**33** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
-Total tracked API doors: **803** (**789** runtime-verified).
+Total tracked API doors: **803** (**506** runtime-verified).
 
 | Domain | Primary Packages | Doors | Registered / Handled / Referenced | Stubs |
 | --- | --- | ---: | ---: | ---: |
@@ -14,10 +14,10 @@ Total tracked API doors: **803** (**789** runtime-verified).
 | **Personality** | `jaeger-avatar`, `jaeger-kokoro-tts` | 46 | 28 | 1 |
 | **Decision-making** | `jaeger-orchestration` | 53 | 53 | 42 |
 | **Skills & Tools** | `jaeger-mcp`, `jaeger-skills`, `jaeger-tools` | 62 | 62 | 12 |
-| **Automation** | `jaeger-reliability` | 21 | 20 | 1 |
+| **Automation** | `jaeger-reliability` | 21 | 21 | 1 |
 | **Motor control** | `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft` | 0 | 0 | 0 |
 | **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 4 | 0 |
-| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 236 | 8 |
+| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 241 | 8 |
 | **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 16 | 9 |
 | **Storage** | `jaeger-contracts` | 71 | 71 | 5 |
 | **Security** | `jaeger-authority` | 35 | 21 | 11 |
@@ -60,7 +60,7 @@ Total tracked API doors: **803** (**789** runtime-verified).
 
 ### Automation
 - **Packages:** `jaeger-reliability`
-- **Doors (21):** handled: 3, referenced_in_source: 1, registered: 16, unsupported: 1
+- **Doors (21):** handled: 4, referenced_in_source: 1, registered: 16
 
 ### Motor control
 - **Packages:** `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft`
@@ -72,7 +72,7 @@ Total tracked API doors: **803** (**789** runtime-verified).
 
 ### Interfaces
 - **Packages:** `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`
-- **Doors (307):** absent: 10, handled: 85, honest_error: 16, policy_blocked: 12, referenced_in_source: 58, registered: 93, unsupported: 33
+- **Doors (307):** absent: 10, handled: 90, honest_error: 16, policy_blocked: 12, referenced_in_source: 58, registered: 93, unsupported: 28
 
 ### Connectivity
 - **Packages:** `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube`
