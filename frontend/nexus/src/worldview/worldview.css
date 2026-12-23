@@ -1,6 +1,7 @@
 /* Worldview modular workbench pane — styled strictly with Jaeger design tokens */
 
 .wv-root {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -100,6 +101,17 @@
   display: grid;
   grid-template-columns: minmax(220px, 1.15fr) minmax(220px, 1fr);
   overflow: hidden;
+}
+
+@container (max-width: 560px) {
+  .wv-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(210px, 44%) minmax(0, 1fr);
+  }
+  .wv-globe-stage {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.2));
+  }
 }
 
 @media (max-width: 720px) {

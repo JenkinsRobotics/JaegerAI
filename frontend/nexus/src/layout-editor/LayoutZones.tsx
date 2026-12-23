@@ -66,9 +66,12 @@ export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routine
   function toggleWorldview(){
     const location=Object.keys(zones).find(k=>zones[k as ZoneId]==='worldview') as ZoneId|undefined;
     if(location){onRemove(location);return;}
-    const next:Layout['zones']={...zones};
-    next.right='worldview';
-    change({...layout,mode:'advanced',shape:shape==='simple'?'terminal-deck':shape,zones:next});
+    const next:Layout['zones']={...zones,right:'worldview'};
+    if(pair && next.bottom2 && next.bottom2!=='worldview') {
+      if(!next.bottom) next.bottom=next.bottom2;
+      delete next.bottom2;
+    }
+    change({...layout,mode:'advanced',shape:'terminal-deck',zones:next});
   }
   function sidebar(){
     if(focus||quad){select(tab==='chat'?'files':'chat');return;}
@@ -83,7 +86,8 @@ export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routine
   const side=tools && !narrow;
   const rows=hasBottom?(shape==='default' && side?'1.6fr 1fr':'3fr 1fr'):'1fr';
   const railW=rail?(dockedOverview?'clamp(248px, 21%, 300px)':quad?'clamp(260px, 25%, 340px)':'clamp(280px, 24%, 340px)'):'0px';
-  const end=side?(pair?'minmax(108px,1fr) minmax(112px,1.2fr)':'0px 26%'):dockedOverview?'0px clamp(316px, 31%, 430px)':'0px 0px';
+  const hasWorldviewRight=zones.right==='worldview';
+  const end=side?(pair?'minmax(108px,1fr) minmax(112px,1.2fr)':hasWorldviewRight?'0px clamp(360px, 38%, 540px)':'0px 26%'):dockedOverview?'0px clamp(316px, 31%, 430px)':'0px 0px';
   const columns=railW+' minmax(0,'+(side&&pair?'6fr':'1fr')+') '+end;
   const stacked=tools&&narrow;
   const area=(column:string,row:string)=>({gridColumn:column,gridRow:row,minHeight:0,minWidth:0,marginLeft:"0px",marginRight:"0px",height:'auto',alignSelf:'stretch'});
