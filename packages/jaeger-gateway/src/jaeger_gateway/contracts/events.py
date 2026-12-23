@@ -122,6 +122,7 @@ class SessionUpdatedPayload(Payload):
 
 class WorldviewEventSelectedPayload(Payload):
     session_id: str
+    request_id: str | None = None
     event_id: str | None = None
     event: dict[str, JsonValue] | None = None
     camera: dict[str, JsonValue] | None = None
@@ -129,6 +130,7 @@ class WorldviewEventSelectedPayload(Payload):
 
 class WorldviewCommandPayload(Payload):
     session_id: str
+    request_id: str | None = None
     command_id: str
     command: str
     event_id: str | None = None

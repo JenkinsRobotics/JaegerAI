@@ -419,6 +419,7 @@ export interface TurnStatePayload {
 
 export interface WorldviewCommandPayload {
   session_id: string;
+  request_id?: string | null;
   command_id: string;
   command: string;
   event_id?: string | null;
@@ -430,6 +431,7 @@ export interface WorldviewCommandPayload {
 
 export interface WorldviewEventSelectedPayload {
   session_id: string;
+  request_id?: string | null;
   event_id?: string | null;
   event?: Record<string, unknown> | null;
   camera?: Record<string, unknown> | null;

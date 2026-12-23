@@ -106,7 +106,7 @@ def test_worldview_hub_event_translation_and_scoped_tools(tmp_path: Path) -> Non
     assert tr2 is not None and tr2[0] == "worldview.command" and tr2[1]["command"] == "worldview.focusEvent"
 
     ev_frame = session_event(
-        {"seq": 42, "event": "worldview.command", "session_id": "s1", "payload": {"command": "worldview.focusEvent", "command_id": "wvcmd_1", "event_id": "wv-eq-alaska-02"}, "generation": 1},
+        {"seq": 42, "event": "worldview.command", "session_id": "s1", "payload": {"request_id": "req_99", "command": "worldview.focusEvent", "command_id": "wvcmd_1", "event_id": "wv-eq-alaska-02"}, "generation": 1},
         session_id="s1",
         authority_epoch=1,
         caller=CallerContext(),
