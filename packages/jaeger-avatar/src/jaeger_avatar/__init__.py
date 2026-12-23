@@ -1,5 +1,12 @@
 """jaeger-avatar: 2D/3D VR Avatar backend (VRM 0.x/1.0, GLB, Rive, 2D) + Kokoro viseme timelines."""
 
+from .expression import (
+    BLENDABLE_VOWEL_SHAPES,
+    HARD_CLOSURE_SHAPES,
+    RHUBARB_SHAPES,
+    build_audio_envelope_track,
+    build_coarticulated_rhubarb_track,
+)
 from .living_link import (
     DEFAULT_AVATAR_PORT,
     DEFAULT_FACE,
@@ -13,6 +20,19 @@ from .packs import (
     default_pack_search_dirs,
     discover_avatar_packs,
     inspect_avatar_pack,
+)
+from .performer import (
+    MAX_CUE_TEXT,
+    VALID_MODES,
+    VALID_SIGNAL_SOURCES,
+    VALID_TRACKING_CHANNELS,
+    PerformerMode,
+    SafeAvatarGate,
+    SignalProvenance,
+    SignalSource,
+    StaleGenerationError,
+    TrackingChannel,
+    VirtualPerformer,
 )
 from .store import (
     BUDGETS,
@@ -28,18 +48,34 @@ from .store import (
 )
 
 __all__ = [
-    "AvatarError",
-    "AvatarLink",
-    "AvatarPackInfo",
-    "AvatarStore",
+    "BLENDABLE_VOWEL_SHAPES",
     "BUDGETS",
     "DEFAULT_AVATAR_PORT",
     "DEFAULT_FACE",
     "EMOTIONS",
     "FORMATS",
+    "HARD_CLOSURE_SHAPES",
+    "MAX_CUE_TEXT",
+    "RHUBARB_SHAPES",
     "SCHEMA",
+    "VALID_MODES",
+    "VALID_SIGNAL_SOURCES",
+    "VALID_TRACKING_CHANNELS",
+    "AvatarError",
+    "AvatarLink",
+    "AvatarPackInfo",
+    "AvatarStore",
+    "PerformerMode",
+    "SafeAvatarGate",
+    "SignalProvenance",
+    "SignalSource",
+    "StaleGenerationError",
+    "TrackingChannel",
+    "VirtualPerformer",
     "avatar_app_serving",
     "budget_report",
+    "build_audio_envelope_track",
+    "build_coarticulated_rhubarb_track",
     "build_viseme_timeline",
     "default_pack_search_dirs",
     "discover_avatar_packs",

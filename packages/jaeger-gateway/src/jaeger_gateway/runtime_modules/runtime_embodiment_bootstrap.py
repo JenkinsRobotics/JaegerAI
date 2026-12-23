@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from jaeger_avatar import AvatarLink, AvatarStore
+from jaeger_avatar import AvatarLink, AvatarStore, SafeAvatarGate, VirtualPerformer
 from jaeger_channels import ChannelConfigStore, ChannelHub, ChannelIngressSupervisor
 from jaeger_cognition import CharacterStore
 from jaeger_contracts import DroidPowerTier
@@ -58,8 +58,8 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     try:
         if sibling_ja.is_dir():
             pack_dirs.append(sibling_ja)
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.debug("Sibling JaegerAvatar directory check skipped: %s", exc)
     asset_candidates: list[Path] = []
     for cand in (
         getattr(rt, "static_ui_dir", None),
@@ -73,6 +73,8 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     )
     rt.avatars = AvatarStore(rt.state_dir)
     rt.avatar_link = AvatarLink(state_dir=rt.state_dir)
+    rt.avatar_performer = VirtualPerformer()
+    rt.avatar_gate = SafeAvatarGate(rt.avatar_link, rt.avatar_performer)
     rt.youtube = YouTubeStudioStore(rt.state_dir)
     rt.youtube_refs = YouTubeReferenceLibrary(rt.state_dir)
     rt.feed = FeedStore(rt.state_dir)

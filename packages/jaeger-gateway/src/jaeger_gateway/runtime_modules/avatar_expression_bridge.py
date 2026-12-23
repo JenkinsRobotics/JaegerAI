@@ -6,7 +6,13 @@ from datetime import datetime
 import time
 from typing import Any, Mapping
 
-from jaeger_avatar import discover_avatar_packs
+from jaeger_avatar import (
+    SafeAvatarGate,
+    StaleGenerationError,
+    VirtualPerformer,
+    build_coarticulated_rhubarb_track,
+    discover_avatar_packs,
+)
 from jaeger_cognition import AVATAR_EMOTIONS, AVATAR_GESTURES, AVATAR_MOVES
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
@@ -99,6 +105,7 @@ def publish_session_ui_event(rt: Any, event_name: str, payload: dict[str, Any], 
             sess = rt.store.main_chat_session()
             sid = str(sess.get("session_id") or "")
         except Exception:
+            logger.debug("Unable to resolve main chat session for avatar event %s", event_name, exc_info=True)
             sid = ""
     if sid and hub is not None:
         try:
@@ -107,11 +114,127 @@ def publish_session_ui_event(rt: Any, event_name: str, payload: dict[str, Any], 
             else:
                 hub.publish(sid, event_name, payload)
         except Exception:
-            pass
+            logger.debug("Failed to publish session UI event %s for %s", event_name, sid, exc_info=True)
     return sid
 
 
+def _ensure_avatar_performer(rt: Any) -> tuple[VirtualPerformer, SafeAvatarGate]:
+    performer = getattr(rt, "avatar_performer", None)
+    if performer is None:
+        performer = VirtualPerformer()
+        try:
+            rt.avatar_performer = performer
+        except (AttributeError, TypeError) as exc:
+            logger.debug("Could not cache avatar_performer on runtime: %s", exc)
+    gate = getattr(rt, "avatar_gate", None)
+    if gate is None:
+        gate = SafeAvatarGate(getattr(rt, "avatar_link", None), performer)
+        try:
+            rt.avatar_gate = gate
+        except (AttributeError, TypeError) as exc:
+            logger.debug("Could not cache avatar_gate on runtime: %s", exc)
+    return performer, gate
+
+
+def _handle_performer_op(rt: Any, op: str, args: Mapping[str, Any]) -> dict[str, Any]:
+    performer, gate = _ensure_avatar_performer(rt)
+    session_id = str(args.get("session_id") or "")
+    try:
+        if op == "state":
+            return {"ok": True, "performer": performer.state()}
+        if op == "set_mode":
+            st = performer.set_mode(str(args.get("mode") or ""))
+            publish_session_ui_event(rt, "avatar.performer", {"op": "set_mode", **st}, session_id=session_id)
+            return {"ok": True, "performer": st}
+        if op == "set_tracking":
+            sig = performer.update_tracking_signal(
+                str(args.get("channel") or ""),
+                source=str(args.get("source") or ""),
+                confidence=float(args.get("confidence", 0.0)),
+                device=str(args.get("device") or ""),
+            )
+            return {"ok": True, "signal": sig, "performer": performer.state()}
+        if op == "override":
+            res = gate.stop(reason=str(args.get("reason") or "human_override"))
+            publish_session_ui_event(rt, "avatar.override", res, session_id=session_id)
+            return {"ok": True, **res}
+        if op == "resume":
+            res = gate.resume(human_confirmed=bool(args.get("human_confirmed") is True))
+            publish_session_ui_event(rt, "avatar.performer", res, session_id=session_id)
+            return {"ok": True, **res}
+        if op == "propose":
+            started_gen = int(args.get("generation", performer.generation))
+            res = performer.propose_speech(
+                str(args.get("text") or ""),
+                started_generation=started_gen,
+                expression=str(args.get("expression") or "neutral"),
+                gesture=str(args.get("gesture") or "none"),
+                source=str(args.get("source") or "ai_proposal"),
+            )
+            return {"ok": True, **res}
+        if op == "approve":
+            pid = int(args.get("proposal_id", -1))
+            exp = args.get("generation")
+            res = performer.approve_proposal(pid, expected_generation=int(exp) if exp is not None else None)
+            return {"ok": True, **res}
+        if op == "enqueue":
+            exp = args.get("generation")
+            res = performer.enqueue_speech(
+                str(args.get("text") or ""),
+                expected_generation=int(exp) if exp is not None else None,
+                expression=str(args.get("expression") or "neutral"),
+                gesture=str(args.get("gesture") or "none"),
+                approved=bool(args.get("approved", True)),
+            )
+            return {"ok": True, **res}
+        if op == "next":
+            return {"ok": True, **performer.next_cue()}
+        if op == "plan_episode":
+            return {"ok": True, **performer.plan_episode(str(args.get("title") or ""), str(args.get("script") or ""))}
+        if op == "rhubarb_track":
+            cues = args.get("cues")
+            if not isinstance(cues, list):
+                raise ValueError("cues must be a list of {start, end, value} objects")
+            gen = int(args.get("generation", performer.generation))
+            cue_id = int(args.get("cue_id", 0))
+            track = build_coarticulated_rhubarb_track(
+                cues,
+                generation=gen,
+                cue_id=cue_id,
+                fps=int(args.get("fps", 30)),
+                max_blend_ms=int(args.get("max_blend_ms", 80)),
+            )
+            attached = performer.attach_expression_track(track)
+            return {"ok": True, "attached": attached, "track": track}
+        if op == "batch":
+            cmds = args.get("commands")
+            if not isinstance(cmds, list):
+                raise ValueError("commands must be a list of command objects")
+            outcome = gate.apply_state_update(cmds)
+            if outcome.get("stop_won"):
+                publish_session_ui_event(rt, "avatar.override", outcome["result"], session_id=session_id)
+            return {"ok": True, **outcome}
+        return {"ok": False, "status_code": 400, "error": f"Unknown avatar performer op: {op}"}
+    except StaleGenerationError as exc:
+        return {
+            "ok": False,
+            "status_code": 409,
+            "error": str(exc),
+            "expected_generation": exc.expected_generation,
+            "actual_generation": exc.actual_generation,
+        }
+    except PermissionError as exc:
+        return {"ok": False, "status_code": 403, "error": str(exc)}
+    except KeyError as exc:
+        return {"ok": False, "status_code": 404, "error": str(exc)}
+    except (ValueError, TypeError) as exc:
+        return {"ok": False, "status_code": 400, "error": str(exc)}
+
+
 def avatar_perform_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    raw_op = str(args.get("op") or "").strip().lower()
+    if raw_op:
+        return _handle_performer_op(rt, raw_op, args)
     action = normalize_avatar_action(args)
     if not action:
         return {
@@ -120,6 +243,15 @@ def avatar_perform_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
                 f"Specify at least one valid move ({', '.join(AVATAR_MOVES)}), "
                 f"gesture ({', '.join(AVATAR_GESTURES)}), or emotion ({', '.join(AVATAR_EMOTIONS)})."
             ),
+        }
+    performer = getattr(rt, "avatar_performer", None)
+    if performer is not None and performer.muted:
+        return {
+            "ok": False,
+            "status_code": 409,
+            "error": "Avatar performance muted by human override latch; call op='resume' with human_confirmed=true.",
+            "generation": performer.generation,
+            "muted": True,
         }
     run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = str(args.get("session_id") or run_ctx.get("session_id") or "").strip()
@@ -130,6 +262,7 @@ def avatar_perform_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             sess = rt.store.main_chat_session()
             sid = str(sess.get("session_id") or "")
         except Exception:
+            logger.debug("Unable to resolve main chat session for avatar_perform_tool", exc_info=True)
             sid = ""
     payload = {**action, "ts": time.time()}
     if sid and hub is not None:
@@ -139,7 +272,7 @@ def avatar_perform_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 hub.publish(sid, "avatar.action", payload)
         except Exception:
-            pass
+            logger.debug("Failed to publish avatar.action event for %s", sid, exc_info=True)
     return {
         "ok": True,
         "performed": action,
@@ -182,8 +315,8 @@ def avatar_hud_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(accent, list) and len(accent) >= 3:
         try:
             payload["accent"] = [max(0, min(255, int(accent[i]))) for i in range(3)]
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as exc:
+            logger.debug("Ignoring invalid avatar_hud accent %r: %s", accent, exc)
     sid = publish_session_ui_event(
         rt,
         "avatar.hud",
@@ -202,10 +335,13 @@ def mirror_living_avatar(rt: Any, emotion: str | None) -> None:
     """Best-effort mirror to sibling JaegerAvatar stage when configured; never raises."""
     if not emotion or not rt.avatar_link.token:
         return
+    performer = getattr(rt, "avatar_performer", None)
+    if performer is not None and (performer.muted or performer.mode == "human_pilot"):
+        return
     try:
         rt.avatar_link.feel(str(emotion))
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Best-effort avatar_link.feel(%r) skipped", emotion, exc_info=True)
 
 
 def on_cognition_state_change(rt: Any, st: Mapping[str, Any]) -> None:
