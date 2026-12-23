@@ -137,21 +137,81 @@ def register_phone_agent_history_routes(
         return json_error(404, "Message not found")
 
     async def get_session_messages_around(request: web.Request) -> web.Response:
+        from .phone_protocol import transcript
+
         await require_auth(request)
         sid = request.match_info["session_id"]
-        target = str(request.query.get("message_id") or request.query.get("id") or "").strip()
-        radius = min(max(int(request.query.get("radius") or request.query.get("limit") or 20), 1), 100)
-        msgs = await _load_messages(sid)
+        target = str(
+            request.query.get("row_id")
+            or request.query.get("message_id")
+            or request.query.get("id")
+            or ""
+        ).strip()
+        try:
+            limit = min(max(int(request.query.get("limit") or request.query.get("radius") or 60), 1), 120)
+            raw_preview = request.query.get("tool_preview_chars")
+            tool_preview_chars = max(0, min(100_000, int(raw_preview))) if raw_preview not in (None, "") else None
+        except ValueError:
+            return json_error(400, "Invalid numeric query parameter.")
+        if store is None or not hasattr(store, "get_session"):
+            return json_error(404, "Session not found")
+        row = await asyncio.to_thread(store.get_session, sid)
+        if not isinstance(row, dict):
+            return json_error(404, "Session not found")
+        if target and hasattr(store, "history_page"):
+            try:
+                anchor = int(target)
+                page = await asyncio.to_thread(
+                    store.history_page,
+                    sid,
+                    limit=limit,
+                    offset=0,
+                    order="oldest",
+                    before_id=None,
+                    around_id=anchor,
+                )
+            except ValueError:
+                return json_error(400, "Invalid row_id")
+            except KeyError:
+                return json_error(404, "Message not found")
+            rows = [dict(r, session_id=sid, observed=0, active=1, compacted=0) for r in transcript(page["messages"])]
+            if tool_preview_chars and tool_preview_chars > 0:
+                for r in rows:
+                    if r.get("role") == "tool" and isinstance(r.get("content"), str) and len(r["content"]) > tool_preview_chars:
+                        r["content"] = r["content"][:tool_preview_chars] + "…"
+                        r["text"] = r["content"]
+            anchor_idx = next((i for i, r in enumerate(rows) if r.get("id") == anchor), 0)
+            return no_store_json({
+                "session_id": sid,
+                "messages": rows,
+                "anchor_index": anchor_idx,
+                "total": page["total"],
+                "pagination": {
+                    "limit": limit,
+                    "offset": page["offset"],
+                    "returned": len(rows),
+                    "has_older": bool(page["has_older"]),
+                    "has_newer": bool(page["has_newer"]),
+                    "total": page["total"],
+                },
+            })
+        msgs = await _load_messages(sid, limit=limit)
         if msgs is None:
             return json_error(404, "Session not found")
-        if not target:
-            return no_store_json({"session_id": sid, "messages": msgs[-radius:], "total": len(msgs)})
-        idx = next((i for i, m in enumerate(msgs) if str(m.get("id") or m.get("message_id") or "") == target), None)
-        if idx is None:
-            return json_error(404, "Message not found")
-        lo = max(0, idx - radius)
-        hi = min(len(msgs), idx + radius + 1)
-        return no_store_json({"session_id": sid, "messages": msgs[lo:hi], "anchor_index": idx - lo, "total": len(msgs)})
+        rows = [dict(r, session_id=sid, observed=0, active=1, compacted=0) for r in transcript(msgs[-limit:])]
+        return no_store_json({
+            "session_id": sid,
+            "messages": rows,
+            "total": len(msgs),
+            "pagination": {
+                "limit": limit,
+                "offset": max(0, len(msgs) - len(rows)),
+                "returned": len(rows),
+                "has_older": len(msgs) > len(rows),
+                "has_newer": False,
+                "total": len(msgs),
+            },
+        })
 
     async def get_session_timeline(request: web.Request) -> web.Response:
         await require_auth(request)

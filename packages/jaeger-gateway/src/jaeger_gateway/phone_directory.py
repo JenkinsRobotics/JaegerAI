@@ -49,11 +49,43 @@ class PhoneDirectory:
             raise ContractValidationError(4004, f"invalid {key}")
         return n
 
+    def _decode_cursor(self, params) -> int:
+        raw_cursor = (params or {}).get("cursor")
+        if raw_cursor not in (None, ""):
+            if isinstance(raw_cursor, str):
+                text = raw_cursor.strip()
+                if text.startswith("off:"):
+                    text = text[4:]
+                try:
+                    val = int(text)
+                except ValueError as exc:
+                    raise ContractValidationError(4004, "invalid cursor") from exc
+                if 0 <= val <= 1_000_000:
+                    return val
+                raise ContractValidationError(4004, "invalid cursor")
+            return self._bound({"cursor": raw_cursor}, "cursor", 0, 0, 1_000_000)
+        return self._bound(params, "offset", 0, 0, 1_000_000)
+
+    @staticmethod
+    def _is_group_room_session(row: dict) -> bool:
+        md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        if md.get("source") == "bot_room" or md.get("room_id"):
+            return True
+        return "· group only" in str(row.get("title") or "").lower()
+
     def listing(self, caller, profile, params):
         params = params or {}
         limit = self._bound(params, "limit", 50, 1, 500)
-        cursor = self._bound(params, "cursor", params.get("offset", 0) or 0, 0, 1_000_000)
-        search = params.get("search", params.get("q"))
+        cursor = self._decode_cursor(params)
+        scope = str(params.get("scope") or "stored").strip().lower()
+        if scope not in ("stored", "live"):
+            scope = "stored"
+        include_hidden = bool(params.get("include_hidden"))
+        search = params.get("search")
+        if search is None:
+            search = params.get("q")
+        if search is None:
+            search = params.get("query")
         title = params.get("title", params.get("exact_title"))
         if search is not None and not isinstance(search, str):
             raise ContractValidationError(4004, "invalid search")
@@ -61,7 +93,7 @@ class PhoneDirectory:
             raise ContractValidationError(4004, "invalid title")
         filtered = []
         start = 0
-        while len(filtered) <= cursor + limit:
+        while True:
             raw = self.store.list_sessions_with_counts(
                 limit=200, offset=start, search=search or "", include_archived=False,
                 include_external=False, visibility=caller.approvals.sessions)
@@ -74,18 +106,40 @@ class PhoneDirectory:
                     row = {**row, "title": "Bot Chat"}
                 elif title and row.get("title") != title:
                     continue
+                if not include_hidden and not title and self._is_group_room_session(row):
+                    continue
                 filtered.append(row)
-            if len(raw) < 200:
+            if len(raw) < 200 or start >= 2000:
                 break
             start += len(raw)
+        if scope == "live":
+            live_sessions = []
+            for row in filtered:
+                handle = self.authority._session_handle(row, caller=caller)
+                if not isinstance(handle, dict):
+                    handle = dict(handle)
+                if handle.get("execution_state", "idle") == "idle":
+                    continue
+                handle["profile"] = profile
+                handle["source"] = "bot_room" if self._is_group_room_session(row) else str((row.get("metadata") or {}).get("source") or "local")
+                live_sessions.append(handle)
+            return {"sessions": live_sessions[:limit], "scope": "live", "next_offset": None, "next_cursor": None, "total": len(live_sessions)}
         sessions = []
         for row in filtered[cursor:cursor + limit]:
             handle = self.authority._session_handle(row, caller=caller)
             if not isinstance(handle, dict):
                 handle = dict(handle)
             handle["profile"] = profile
+            handle["source"] = "bot_room" if self._is_group_room_session(row) else str((row.get("metadata") or {}).get("source") or "local")
             sessions.append(handle)
-        return {"sessions": sessions, "next_offset": cursor + limit if len(filtered) > cursor + limit else None}
+        next_offset = cursor + limit if len(filtered) > cursor + limit else None
+        return {
+            "sessions": sessions,
+            "scope": "stored",
+            "next_offset": next_offset,
+            "next_cursor": f"off:{next_offset}" if next_offset is not None else None,
+            "total": len(filtered),
+        }
 
     async def enrich(self, base_listing, device_id, session_list, include_sessions):
         profiles = list((base_listing or {}).get("profiles") or [])
@@ -104,6 +158,7 @@ class PhoneDirectory:
             if chat:
                 sid = chat.get("session_id")
                 title = chat.get("title")
+                msg_cnt = chat.get("message_count") or 0
                 item["canonical_session"] = {
                     "id": sid,
                     "resolved_id": sid,
@@ -111,7 +166,8 @@ class PhoneDirectory:
                     "root_title": title,
                     "started_at": chat.get("created_at"),
                     "last_active": chat.get("updated_at"),
-                    "message_count": chat.get("message_count"),
+                    "message_count": msg_cnt,
+                    "live_message_count": msg_cnt,
                     "preview": "",
                 }
                 item["canonical_session"] = with_session_usage(item["canonical_session"])

@@ -102,3 +102,171 @@ async def test_hermes_sidebar_and_sessions_exact_schema_and_filtering(tmp_path: 
         assert list_b.status == 200
         boards_data = await list_b.json()
         assert any(b["name"] == "Release 0.0.9" for b in boards_data["boards"])
+
+
+def test_hermes_ws_session_list_resume_and_transcript_parity(tmp_path: Path) -> None:
+    """Verify iOS/Hermes WS session.list, session.resume fast-path, and session.transcript paging."""
+    from jaeger_gateway.phone_binding import prepare
+    from jaeger_gateway.phone_directory import PhoneDirectory
+    from jaeger_gateway.phone_protocol import phone_params, phone_result
+    from jaeger_gateway.phone_ws_rpc_sessions import handle_session_ws_rpc
+    from jaeger_gateway.routes_canonical_ws import CallerContext
+
+    store = GatewayStore(tmp_path / "ws_parity.db")
+    state = PhoneBridgeState(tmp_path)
+
+    s1 = store.create_session(title="Project Alpha")
+    for idx in range(6):
+        store.append_message(s1["session_id"], "user" if idx % 2 == 0 else "assistant", f"msg-{idx}")
+    s2 = store.create_session(title="Project Beta")
+    store.append_message(s2["session_id"], "user", "beta-1")
+    s_grp = store.create_session(title="Hermes + Jaeger · group only")
+    store.append_message(s_grp["session_id"], "user", "room-turn")
+
+    class _StubAuthority:
+        def _check_session_visible(self, _caller: Any, _sid: str) -> bool:
+            return True
+
+        def _session_handle(self, row: dict[str, Any], *, caller: Any = None) -> dict[str, Any]:
+            return {
+                "session_id": row["session_id"],
+                "title": row["title"],
+                "created_at": row["created_at"],
+                "updated_at": row["updated_at"],
+                "execution_state": "idle",
+                "archived": False,
+                "pinned": False,
+                "unread": False,
+                "message_count": row.get("message_count") or 0,
+            }
+
+    caller = CallerContext("owner:phone:dev1", frozenset({"chat", "phone:approve"}), True, False)
+    directory = PhoneDirectory(store, _StubAuthority(), lambda: {"model": "gpt-6-sol", "provider": "codex"})
+
+    # 1. session.list MUST accept Hermes CanonicalListParams (scope, picker, query, cursor, workspace)
+    prof, clean = prepare(
+        directory,
+        caller,
+        "session.list",
+        {"scope": "stored", "limit": 1, "picker": True, "query": "Project", "workspace": "/tmp"},
+        "dev1",
+    )
+    assert prof == "default"
+    page1 = directory.listing(caller, prof, clean)
+    assert page1["scope"] == "stored"
+    assert len(page1["sessions"]) == 1
+    assert page1["next_cursor"] == "off:1"
+    assert page1["total"] == 2  # excludes group-only room session
+
+    wire1 = phone_result("session.list", page1, hermes_wire=True)
+    assert wire1["scope"] == "stored"
+    assert wire1["next_cursor"] == "off:1"
+    assert isinstance(wire1["sessions"][0]["started_at"], float)
+    assert isinstance(wire1["sessions"][0]["last_active_at"], float)
+
+    # Cursor page 2
+    _, clean2 = prepare(
+        directory,
+        caller,
+        "session.list",
+        {"scope": "stored", "limit": 1, "query": "Project", "cursor": wire1["next_cursor"]},
+        "dev1",
+    )
+    page2 = directory.listing(caller, prof, clean2)
+    assert len(page2["sessions"]) == 1
+    assert page2["next_cursor"] is None
+
+    # Live scope returns valid Literal['live'] without raising -32602
+    _, clean_live = prepare(directory, caller, "session.list", {"scope": "live", "limit": 5}, "dev1")
+    live_res = phone_result("session.list", directory.listing(caller, prof, clean_live), hermes_wire=True)
+    assert live_res["scope"] == "live"
+    assert live_res["sessions"] == []
+
+    # 2. session.resume honors lazy=True fast-path AND bounds default inline history to 50 msgs
+    lazy_params = phone_params("session.resume", {"session_id": s1["session_id"], "lazy": True})
+    assert lazy_params["include_messages"] is False
+    bounded_params = phone_params("session.resume", {"session_id": s1["session_id"]})
+    assert bounded_params["message_limit"] == 50
+
+    # 3. session.transcript WS RPC pages stored rows with opaque cursor
+    t1 = handle_session_ws_rpc(
+        "session.transcript",
+        {"session_id": s1["session_id"], "limit": 2, "order": "latest"},
+        store=store, authority=_StubAuthority(), caller=caller, state=state, workspace_root=tmp_path,
+    )
+    assert t1 is not None
+    assert [r["content"] for r in t1["rows"]] == ["msg-4", "msg-5"]
+    assert t1["next_cursor"] is not None and t1["next_cursor"].startswith("b:")
+    assert t1["reset"] is True
+
+    t2 = handle_session_ws_rpc(
+        "session.transcript",
+        {"session_id": s1["session_id"], "limit": 2, "order": "latest", "cursor": t1["next_cursor"]},
+        store=store, authority=_StubAuthority(), caller=caller, state=state, workspace_root=tmp_path,
+    )
+    assert t2 is not None
+    assert [r["content"] for r in t2["rows"]] == ["msg-2", "msg-3"]
+    assert t2["reset"] is False
+
+
+@pytest.mark.asyncio
+async def test_hermes_messages_cursor_and_around_pagination(tmp_path: Path) -> None:
+    """Verify REST /api/sessions/{id}/messages before_cursor/next_cursor and /messages/around row_id."""
+    from jaeger_gateway.phone_api_agents_history import register_phone_agent_history_routes
+    from jaeger_gateway.phone_transport import PhoneListener
+
+    store = GatewayStore(tmp_path / "hist_parity.db")
+    state = PhoneBridgeState(tmp_path)
+    s = store.create_session(title="Long Feed")
+    sid = s["session_id"]
+    msg_ids = []
+    for i in range(6):
+        m = store.append_message(sid, "user" if i % 2 == 0 else "assistant", f"turn-{i}")
+        msg_ids.append(m["id"] if isinstance(m, dict) else int(m))
+
+    def fake_session_list(_did: str, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        assert method == "session.history"
+        page = store.history_page(
+            params["session_id"],
+            limit=params["limit"],
+            offset=params.get("offset", 0),
+            order=params.get("order", "latest"),
+            before_id=params.get("before_id"),
+            around_id=None,
+        )
+        return {**page, "profile": "default"}
+
+    class _AllowListener(PhoneListener):
+        async def authenticated(self, _token: str) -> str:
+            return "dev1"
+
+    listener = _AllowListener(store=store, handler=None, session_list=fake_session_list)
+    app = web.Application()
+    app.router.add_get("/api/sessions/{session_id}/messages", listener.messages)
+    register_phone_agent_history_routes(app, require_auth=_allow_auth, state=state, store=store)
+
+    async with TestClient(TestServer(app)) as client:
+        # Latest page returns newest 2 rows + next_cursor
+        r1 = await client.get(f"/api/sessions/{sid}/messages?limit=2")
+        assert r1.status == 200
+        d1 = await r1.json()
+        assert [m["content"] for m in d1["messages"]] == ["turn-4", "turn-5"]
+        assert d1["pagination"]["order"] == "latest"
+        assert d1["pagination"]["has_more"] is True
+        cursor1 = d1["pagination"]["next_cursor"]
+        assert isinstance(cursor1, str) and cursor1.startswith("b:")
+
+        # Second page via before_cursor returns turns 2 & 3
+        r2 = await client.get(f"/api/sessions/{sid}/messages?limit=2&before_cursor={cursor1}")
+        assert r2.status == 200
+        d2 = await r2.json()
+        assert [m["content"] for m in d2["messages"]] == ["turn-2", "turn-3"]
+        assert d2["pagination"]["has_more"] is True
+
+        # /messages/around?row_id=... returns Hermes pagination block
+        ra = await client.get(f"/api/sessions/{sid}/messages/around?row_id={msg_ids[3]}&limit=3")
+        assert ra.status == 200
+        da = await ra.json()
+        assert da["pagination"]["returned"] == 3
+        assert da["pagination"]["has_older"] is True
+        assert da["pagination"]["has_newer"] is True

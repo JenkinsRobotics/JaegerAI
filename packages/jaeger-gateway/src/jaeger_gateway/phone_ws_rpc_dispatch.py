@@ -34,8 +34,9 @@ PHONE_REQUIRE_AUTH_KEY = web.AppKey("phone_require_auth", object)
 PHONE_INSTALL_ID_KEY = web.AppKey("phone_install_id", str)
 
 JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
-    # Sessions extended (17)
+    # Sessions extended (19)
     "session.status", "session.most_recent", "session.save", "session.set_hidden",
+    "session.transcript",
     "session.cwd.set", "session.workspace.move", "session.events.stats",
     "session.context_breakdown", "session.branch", "session.branch_stored",
     "session.branch_whole", "session.interrupt", "session.control", "session.compress",

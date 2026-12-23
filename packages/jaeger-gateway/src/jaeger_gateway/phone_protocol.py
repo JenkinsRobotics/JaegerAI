@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import logging
 import os
 from pathlib import Path
 import re
@@ -12,6 +13,8 @@ import secrets
 from .canonical_ws_events import SocketSubscriptions
 from .contracts import ContractValidationError
 from .phone_session_usage import with_session_usage
+
+_LOG = logging.getLogger(__name__)
 
 
 _EVENT_PASSTHROUGH_MAP = {
@@ -295,8 +298,13 @@ def phone_params(method, params, *, device_id=""):
                 raise ContractValidationError(-32602, "Invalid chat creation key.")
             digest = hashlib.sha256(f"{device_id}\0{key}".encode()).hexdigest()
             params["session_id"] = "sess_phone_" + digest[:32]
-    if method == "session.resume" and (params.get("omit_messages") or params.get("defer_history")):
-        params = {**params, "include_messages": False}
+    if method == "session.resume":
+        if params.get("omit_messages") or params.get("defer_history") or params.get("lazy"):
+            params = {**params, "include_messages": False}
+        elif "message_limit" not in params:
+            # Cap inline resume transcript to 50 recent messages so long chats mount instantaneously
+            # and never delay the iOS composer / Send button; older rows page via REST / session.transcript.
+            params = {**params, "message_limit": 50}
     if method == "session.events.since" and "last_seen" in params:
         params = {**params, "after_seq": params.get("last_seen") or 0}
     if method == "prompt.submit" and ("text" in params or "images" in params or "hosted_images" in params or "attachments" in params):
@@ -332,6 +340,19 @@ def phone_params(method, params, *, device_id=""):
     return {k: v for k, v in params.items() if k not in ignore.get(method, ())}
 
 
+def _epoch_ts(val) -> float:
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str) and val.strip():
+        from datetime import datetime
+        try:
+            return datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
+        except ValueError as exc:
+            _LOG.debug("Ignoring non-ISO session timestamp %r: %s", val, exc)
+            return 0.0
+    return 0.0
+
+
 def phone_result(method, result, *, model="", hermes_wire=False):
     if method in ("session.create", "session.resume"):
         handle = result["handle"]
@@ -343,8 +364,12 @@ def phone_result(method, result, *, model="", hermes_wire=False):
         last_seq = int(result.get("last_sequence") or result.get("latest_seq") or 0)
         rev = int(handle.get("revision") or 1)
         exec_gen = int(handle.get("execution_generation") or 0)
+        started_ts = _epoch_ts(handle.get("created_at"))
+        updated_ts = _epoch_ts(handle.get("updated_at") or handle.get("created_at"))
         info = dict(model=options["model"], provider=options["provider"], profile="default",
-                    desktop_protocol="2", stored_session_id=sid, title=handle["title"], running=busy)
+                    profile_id="default", profile_name="default",
+                    desktop_protocol="2", stored_session_id=sid, title=handle["title"], running=busy,
+                    archived=bool(handle.get("archived")), started_at=started_ts, last_active_at=updated_ts)
         snapshot = dict(
             session_id=sid, stored_session_id=sid, messages=messages, info=info,
             message_count=handle.get("message_count") or len(messages),
@@ -355,7 +380,7 @@ def phone_result(method, result, *, model="", hermes_wire=False):
         )
         if hermes_wire and method == "session.create":
             return snapshot
-        snapshot.update(status="working" if busy else "idle", started_at=handle["created_at"])
+        snapshot.update(status="working" if busy else "idle", started_at=started_ts)
         queued = result.get("queued") or []
         queued_prompt = {"user": queued[0]["text"]} if queued else None
         if not hermes_wire:
@@ -371,22 +396,45 @@ def phone_result(method, result, *, model="", hermes_wire=False):
         # remain pending on their original authority, never resolved by projection.
         return snapshot
     if method == "session.list":
+        scope = result.get("scope") if result.get("scope") in ("stored", "live") else "stored"
         if hermes_wire:
-            return dict(
-                scope="default",
+            out = dict(
+                scope=scope,
                 sessions=[with_session_usage(dict(
-                    id=row["session_id"], session_id=row["session_id"], title=row["title"], source="jaeger",
+                    id=row["session_id"], session_id=row["session_id"], resolved_id=row["session_id"],
+                    _lineage_root_id=row["session_id"],
+                    title=row["title"], root_title=row["title"],
+                    profile=row.get("profile") or "default",
+                    is_default_profile=(row.get("profile") or "default") == "default",
+                    source=row.get("source") or "local",
+                    model=row.get("model") or "",
                     running=row.get("execution_state", "idle") != "idle",
-                    started_at=row["created_at"], message_count=row["message_count"] or 0))
+                    pinned=bool(row.get("pinned")), archived=bool(row.get("archived")),
+                    unread=bool(row.get("unread")),
+                    preview=str(row.get("preview") or ""),
+                    started_at=_epoch_ts(row.get("created_at")),
+                    last_active=_epoch_ts(row.get("updated_at") or row.get("created_at")),
+                    last_active_at=_epoch_ts(row.get("updated_at") or row.get("created_at")),
+                    message_count=row.get("message_count") or 0))
                     for row in result["sessions"]],
             )
+            if scope == "stored":
+                out["next_cursor"] = result.get("next_cursor")
+            return out
         return dict(
             result,
-            scope="default",
+            scope=scope,
+            next_cursor=result.get("next_cursor") if scope == "stored" else None,
             sessions=[with_session_usage(dict(
-                row, id=row["session_id"], session_id=row["session_id"],
+                row, id=row["session_id"], session_id=row["session_id"], resolved_id=row["session_id"],
+                _lineage_root_id=row["session_id"], root_title=row["title"],
+                profile=row.get("profile") or "default",
+                is_default_profile=(row.get("profile") or "default") == "default",
                 running=row.get("execution_state", "idle") != "idle",
-                started_at=row["created_at"], message_count=row["message_count"] or 0))
+                started_at=_epoch_ts(row.get("created_at")),
+                last_active=_epoch_ts(row.get("updated_at") or row.get("created_at")),
+                last_active_at=_epoch_ts(row.get("updated_at") or row.get("created_at")),
+                message_count=row.get("message_count") or 0))
                 for row in result["sessions"]],
         )
     if method == "session.history":

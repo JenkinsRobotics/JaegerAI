@@ -211,30 +211,67 @@ class PhoneListener:
         if self.session_list is None:
             raise web.HTTPServiceUnavailable()
         try:
-            limit = min(100, max(1, int(request.query.get("limit", "50"))))
+            limit = min(100, max(0, int(request.query.get("limit", "20"))))
             offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
             min_messages = max(0, int(request.query.get("min_messages", "0")))
         except ValueError:
             raise web.HTTPBadRequest() from None
+        archived_mode = (request.query.get("archived") or "exclude").strip().lower()
+        if archived_mode not in ("exclude", "only", "include"):
+            raise web.HTTPBadRequest()
+        order = (request.query.get("order") or "recent").strip().lower()
+        if order not in ("recent", "created"):
+            raise web.HTTPBadRequest()
+        source_filter = (request.query.get("source") or "").strip()
+        sources_filter = {s.strip() for s in (request.query.get("sources") or "").split(",") if s.strip()}
+        if source_filter:
+            sources_filter.add(source_filter)
+        exclude_sources = {s.strip() for s in (request.query.get("exclude_sources") or "").split(",") if s.strip()}
         try:
             profile = self.request_profile(request)
             listing = await asyncio.to_thread(self.session_list, did, "session.list", dict(
-                limit=limit, offset=offset, profile=profile, search=request.query.get("search", "")))
+                limit=500, offset=0, profile=profile, search=request.query.get("search", "")))
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
-        rows = [dict(id=s["session_id"], session_id=s["session_id"], title=s["title"],
-                     created_at=self._as_epoch(s["created_at"]), started_at=self._as_epoch(s["created_at"]),
-                     last_active=self._as_epoch(s["updated_at"]),
-                     profile=profile, source="web", is_default_profile=profile == "default", preview="",
-                     is_active=s["execution_state"] != "idle", archived=bool(s["archived"]),
-                     pinned=bool(s["pinned"]), unread=bool(s.get("unread", False)),
-                     message_count=s.get("message_count") or 0)
-                for s in listing["sessions"]
-                if (s.get("message_count") or 0) >= min_messages]
-        rows = [with_session_usage(row) for row in rows]
-        more = listing["next_offset"] is not None
+        now = time.time()
+        all_rows = []
+        for s in listing["sessions"]:
+            archived = bool(s.get("archived"))
+            if archived_mode == "exclude" and archived:
+                continue
+            if archived_mode == "only" and not archived:
+                continue
+            msg_count = int(s.get("message_count") or 0)
+            if msg_count < min_messages:
+                continue
+            src = str(s.get("source") or "local")
+            if sources_filter and src not in sources_filter:
+                continue
+            if exclude_sources and src in exclude_sources:
+                continue
+            started = self._as_epoch(s.get("created_at"))
+            last_active = self._as_epoch(s.get("updated_at") or s.get("created_at"))
+            is_active = s.get("execution_state", "idle") != "idle" or (not archived and last_active > 0 and (now - last_active) < 300)
+            sid = s["session_id"]
+            row = dict(
+                id=sid, session_id=sid, resolved_id=sid, _lineage_root_id=sid,
+                title=s.get("title") or "", root_title=s.get("title") or "",
+                created_at=started, started_at=started, last_active=last_active, last_active_at=last_active,
+                ended_at=None, profile=profile, source=src,
+                is_default_profile=profile == "default", model=str(s.get("model") or ""),
+                preview=str(s.get("preview") or ""),
+                is_active=is_active, archived=archived,
+                pinned=bool(s.get("pinned")), unread=bool(s.get("unread", False)),
+                message_count=msg_count,
+            )
+            all_rows.append(with_session_usage(row))
+        sort_key = "started_at" if order == "created" else "last_active"
+        all_rows.sort(key=lambda r: float(r.get(sort_key) or 0.0), reverse=True)
+        total = len(all_rows)
+        rows = all_rows[offset:offset + limit] if limit > 0 else []
+        more = (offset + len(rows)) < total
         return web.json_response(dict(sessions=rows, storage={}, limit=limit, offset=offset,
-                                      total=offset + len(rows) + int(more), has_more=more))
+                                      total=total, has_more=more))
 
     async def snapshot(self, request):
         did = await self.authenticated(self.bearer(request))
@@ -254,28 +291,73 @@ class PhoneListener:
                                       runtime_generation=row.get("execution_generation")),
                                  headers={"Cache-Control": "no-store"})
 
+    @staticmethod
+    def _parse_before_cursor(raw: str | None) -> int | None:
+        if not raw:
+            return None
+        text = raw.strip()
+        if text.startswith("b:"):
+            text = text[2:]
+        try:
+            val = int(text)
+        except ValueError as exc:
+            raise web.HTTPBadRequest() from exc
+        if val <= 0:
+            raise web.HTTPBadRequest()
+        return val
+
     async def messages(self, request):
         did = await self.authenticated(self.bearer(request))
         if self.session_list is None:
             raise web.HTTPServiceUnavailable()
         sid = request.match_info["session_id"]
         try:
-            limit = min(500, max(1, int(request.query.get("limit", "200"))))
+            raw_limit = request.query.get("limit")
+            limit = min(500, max(1, int(raw_limit if raw_limit is not None else "50")))
             offset = max(0, min(1000000, int(request.query.get("offset", "0"))))
-            order = request.query.get("order", "latest" if not {"limit", "offset"}.intersection(request.query) else "oldest")
-            if order not in ("latest", "oldest"):
+            before_cursor = self._parse_before_cursor(request.query.get("before_cursor") or request.query.get("before_id"))
+            raw_order = request.query.get("order")
+            if raw_order is not None and raw_order not in ("latest", "oldest"):
                 raise web.HTTPBadRequest()
-            page = await asyncio.to_thread(self.session_list, did, "session.history",
-                                           dict(session_id=sid, profile=self.request_profile(request), limit=limit, offset=offset, order=order))
+            latest_page = (
+                raw_order == "latest"
+                or before_cursor is not None
+                or (raw_order is None and offset == 0)
+            )
+            order = raw_order or ("latest" if latest_page else "oldest")
+            raw_preview = request.query.get("tool_preview_chars")
+            tool_preview_chars = max(0, min(100_000, int(raw_preview))) if raw_preview not in (None, "") else None
+            hist_params: dict = dict(
+                session_id=sid, profile=self.request_profile(request),
+                limit=limit, offset=0 if before_cursor is not None else offset, order=order,
+            )
+            if before_cursor is not None:
+                hist_params["before_id"] = before_cursor
+            page = await asyncio.to_thread(self.session_list, did, "session.history", hist_params)
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
         except ValueError:
             raise web.HTTPBadRequest() from None
         rows = [dict(row, session_id=sid, observed=0, active=1, compacted=0)
                 for row in transcript(page["messages"])]
+        if tool_preview_chars is not None and tool_preview_chars > 0:
+            for row in rows:
+                if row.get("role") == "tool" and isinstance(row.get("content"), str) and len(row["content"]) > tool_preview_chars:
+                    truncated = row["content"][:tool_preview_chars] + "…"
+                    row["content"] = truncated
+                    row["text"] = truncated
+        pagination: dict = dict(
+            limit=limit, order=order, offset=page.get("offset", offset), returned=len(rows), total=page["total"],
+        )
+        if latest_page:
+            has_more = bool(page.get("has_older"))
+            first_id = rows[0].get("id") if rows else None
+            pagination["has_more"] = has_more
+            pagination["next_cursor"] = f"b:{first_id}" if (has_more and first_id is not None) else None
+        else:
+            pagination["has_more"] = bool(page.get("has_newer"))
         return web.json_response(dict(session_id=sid, profile=page.get("profile", "default"), messages=rows,
-                                      pagination=dict(limit=limit, order=order, offset=offset, returned=len(rows),
-                                                      has_more=page["has_older"], total=page["total"])),
+                                      pagination=pagination),
                                  headers={"Cache-Control": "no-store"})
 
     async def projects(self, request):
@@ -317,11 +399,12 @@ class PhoneListener:
             profile.update(model=home["model"], provider=home["provider"])
             if home["chat"]:
                 chat = home["chat"]
+                msg_count = chat.get("message_count") or 0
                 profile["canonical_session"] = dict(
                     id=chat["session_id"], resolved_id=chat["session_id"], root_title=chat["title"],
                     title=chat["title"], started_at=self._as_epoch(chat["created_at"]),
                     last_active=self._as_epoch(chat["updated_at"]),
-                    message_count=chat.get("message_count") or 0, preview="")
+                    message_count=msg_count, live_message_count=msg_count, preview="")
                 profile["canonical_session"] = with_session_usage(profile["canonical_session"])
             listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=1))
             if listing["sessions"]:

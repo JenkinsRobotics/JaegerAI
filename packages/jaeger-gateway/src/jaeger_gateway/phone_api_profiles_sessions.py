@@ -60,22 +60,30 @@ def _format_session_row(row: dict[str, Any], *, now: float) -> dict[str, Any] | 
     unread = bool(row.get("unread") or md.get("unread"))
     exec_state = str(row.get("execution_state") or row.get("status") or "idle")
     is_active = exec_state not in ("idle", "archived", "closed") or (not archived and last_active > 0 and (now - last_active) < 300)
+    title_str = str(row.get("title") or "Untitled")
+    is_room = md.get("source") == "bot_room" or bool(md.get("room_id")) or ("· group only" in title_str.lower())
+    source = "bot_room" if is_room else str(md.get("source") or "local")
     return {
         "id": sid,
         "session_id": sid,
-        "title": str(row.get("title") or "Untitled"),
+        "resolved_id": sid,
+        "_lineage_root_id": sid,
+        "title": title_str,
+        "root_title": title_str,
         "profile": prof,
         "is_default_profile": prof == "default",
         "model": str(row.get("model") or md.get("model") or ""),
         "message_count": int(row.get("message_count") or 0),
         "started_at": started,
         "last_active": last_active,
+        "last_active_at": last_active,
+        "ended_at": None,
         "is_active": is_active,
         "archived": archived,
         "pinned": pinned,
         "unread": unread,
         "preview": str(row.get("preview") or ""),
-        "source": str(md.get("source") or "web"),
+        "source": source,
         "input_tokens": int(row.get("input_tokens") or 0),
         "output_tokens": int(row.get("output_tokens") or 0),
         "estimated_cost_usd": float(row.get("estimated_cost_usd") or 0.0),
@@ -190,6 +198,7 @@ def _register_profile_session_listing_routes(
             recents_limit = 20
         recents_profile = str(request.query.get("recents_profile") or request.query.get("profile") or "all").strip() or "all"
         exclude_sources = {s.strip() for s in str(request.query.get("recents_exclude") or "").split(",") if s.strip()}
+        exclude_sources.add("bot_room")
         rows, profile_totals, profile_usage = await asyncio.to_thread(
             _load_filtered_session_rows,
             store,

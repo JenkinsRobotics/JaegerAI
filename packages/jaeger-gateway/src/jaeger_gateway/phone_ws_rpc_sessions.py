@@ -108,6 +108,61 @@ def _handle_foreign_session_ws_rpc(
     return None
 
 
+def _handle_session_transcript_rpc(params: Mapping[str, Any], *, store: Any) -> dict[str, Any]:
+    from .phone_protocol import transcript
+
+    sid = _sid(params)
+    row = store.get_session(sid) if store is not None else None
+    if row is None:
+        raise ContractValidationError(4004, f"Session '{sid}' not found")
+    order = str(params.get("order") or "oldest").strip().lower()
+    if order not in ("oldest", "latest"):
+        raise ContractValidationError(-32602, "order must be 'oldest' or 'latest'")
+    try:
+        limit = min(500, max(1, int(params.get("limit") or 100)))
+    except (TypeError, ValueError) as exc:
+        raise ContractValidationError(-32602, "invalid limit") from exc
+    raw_cursor = params.get("cursor")
+    before_id: int | None = None
+    offset = 0
+    if isinstance(raw_cursor, str) and raw_cursor.strip():
+        ctext = raw_cursor.strip()
+        if ctext.startswith("b:"):
+            try:
+                before_id = int(ctext[2:])
+            except ValueError as exc:
+                raise ContractValidationError(-32602, "invalid cursor") from exc
+        elif ctext.startswith("o:"):
+            try:
+                offset = max(0, int(ctext[2:]))
+            except ValueError as exc:
+                raise ContractValidationError(-32602, "invalid cursor") from exc
+    if hasattr(store, "history_page"):
+        page = store.history_page(
+            sid,
+            limit=limit,
+            offset=offset if before_id is None else 0,
+            order=order,
+            before_id=before_id,
+            around_id=None,
+        )
+        wire_rows = [dict(r, row_kind="message") for r in transcript(page["messages"])]
+        if order == "latest":
+            has_more = bool(page.get("has_older"))
+            first_id = wire_rows[0].get("id") if wire_rows else None
+            next_cursor = f"b:{first_id}" if (has_more and first_id is not None) else None
+        else:
+            next_off = int(page.get("offset", 0)) + len(wire_rows)
+            next_cursor = f"o:{next_off}"
+        return {
+            "session_id": sid,
+            "rows": wire_rows,
+            "next_cursor": next_cursor,
+            "reset": raw_cursor in (None, ""),
+        }
+    return {"session_id": sid, "rows": [], "next_cursor": None, "reset": True}
+
+
 def handle_session_ws_rpc(
     method: str,
     params: Mapping[str, Any],
@@ -119,6 +174,9 @@ def handle_session_ws_rpc(
     workspace_root: Path,
 ) -> dict[str, Any] | None:
     """Handle extended session.* WS RPC methods backed by Jaeger store + PhoneBridgeState."""
+    if method == "session.transcript":
+        return _handle_session_transcript_rpc(params, store=store)
+
     if method == "session.status":
         sid = _sid(params)
         row = store.get_session(sid) if store is not None else None

@@ -7,7 +7,10 @@ from .phone_protocol import phone_params
 
 _log = logging.getLogger(__name__)
 
-_LIST_SAFE = frozenset({"limit", "offset", "title", "search", "include_hidden", "exact_title", "q"})
+_LIST_SAFE = frozenset({
+    "limit", "offset", "title", "search", "include_hidden", "exact_title", "q",
+    "scope", "picker", "query", "cursor", "workspace",
+})
 
 
 def prepare(directory, caller, method, params, device_id, default="default"):
