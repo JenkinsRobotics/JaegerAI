@@ -37,6 +37,7 @@ from .evaluators import (
     TraceSpan,
     verify_compaction_integrity,
 )
+from .maintenance_suite import build_multi_session_maintenance_scenario
 from .pressure_benchmark import (
     METHODOLOGY_VERSION,
     AgentExecutionOutput,
@@ -45,6 +46,7 @@ from .pressure_benchmark import (
     PressureTrialResult,
     RunTelemetry,
     aggregate_pressure_summary,
+    balanced_execution_order,
     load_pressure_scenarios_from_file,
     normalize_provider_tokens,
     run_randomized_pressure_trials,
@@ -116,8 +118,10 @@ __all__ = [
     "audit_suite_identifiability",
     "audit_web_accessibility_live",
     "audit_workspace_quality",
+    "balanced_execution_order",
     "build_calibration_suite",
     "build_isolated_eval_repo",
+    "build_multi_session_maintenance_scenario",
     "compare_agent_reports",
     "compare_multi_agent_reports",
     "default_chat_completion",

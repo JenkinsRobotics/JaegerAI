@@ -148,6 +148,42 @@ def _read_hermes_session_telemetry(session_id: str) -> dict[str, Any]:
         return {}
 
 
+def compute_hermes_turn_delta(
+    before: dict[str, Any],
+    after: dict[str, Any],
+) -> dict[str, Any]:
+    """Compute honest per-turn Hermes token/tool/compaction deltas from state.db snapshots.
+
+    Uses exclusive-style normalization and preserves explicit `None` when counters are unavailable
+    instead of fabricating zeros.
+    """
+    def _delta(key: str) -> int | None:
+        a = after.get(key)
+        if a is None:
+            return None
+        b = before.get(key)
+        b_val = int(b) if b is not None else 0
+        return max(0, int(a) - b_val)
+
+    raw_in = _delta("input_tokens")
+    raw_cache = _delta("cached_tokens")
+    tot_in, unc_in, norm_cache = normalize_provider_tokens(
+        provider_style="exclusive",
+        reported_input=raw_in,
+        reported_cached=raw_cache,
+    )
+    return {
+        "model_id": str(after.get("model") or before.get("model") or "") or None,
+        "total_input_tokens": tot_in,
+        "uncached_input_tokens": unc_in,
+        "cached_tokens": norm_cache,
+        "output_tokens": _delta("output_tokens"),
+        "tool_calls": _delta("tool_calls"),
+        "retries": _delta("retries"),
+        "context_compactions": _delta("context_compactions"),
+    }
+
+
 def make_jaeger_pressure_runner(
     *,
     gateway: str = DEFAULT_JAEGER_GATEWAY,
@@ -357,6 +393,7 @@ def make_hermes_pressure_runner(
 
         for turn_idx, turn_prompt in enumerate(turns, start=1):
             turn_t0 = time.monotonic()
+            stats_before = _read_hermes_session_telemetry(session_id) if session_id else {}
             cmd = [
                 resolved_bin,
                 "chat",
@@ -406,15 +443,28 @@ def make_hermes_pressure_runner(
             m = _HERMES_SID_RE.search(combined)
             if m:
                 session_id = m.group(1)
+            elif not session_id:
+                new_sids = sorted(_hermes_session_ids_snapshot() - known_sids_before)
+                if len(new_sids) == 1:
+                    session_id = new_sids[0]
+            stats_after = _read_hermes_session_telemetry(session_id) if session_id else {}
+            turn_delta = compute_hermes_turn_delta(stats_before, stats_after) if stats_after else {}
             turn_elapsed = round(time.monotonic() - turn_t0, 2)
             if timed_out:
                 exec_status = "timeout"
                 error_msg = f"Hermes turn {turn_idx} timed out after {per_turn_timeout_s:.0f}s"
-                per_turn.append({"turn": turn_idx, "status": "timeout", "wall_clock_s": turn_elapsed})
+                per_turn.append({"turn": turn_idx, "status": "timeout", "wall_clock_s": turn_elapsed, **turn_delta})
                 break
             turns_done += 1
             replies.append((stdout or stderr or "").strip())
-            per_turn.append({"turn": turn_idx, "status": "completed" if proc.returncode == 0 else "failed", "wall_clock_s": turn_elapsed})
+            per_turn.append(
+                {
+                    "turn": turn_idx,
+                    "status": "completed" if proc.returncode == 0 else "failed",
+                    "wall_clock_s": turn_elapsed,
+                    **turn_delta,
+                }
+            )
             if proc.returncode != 0:
                 exec_status = "failed"
                 error_msg = f"Hermes exited {proc.returncode} on turn {turn_idx}: {(stderr or stdout or '').strip()[-240:]}"
@@ -520,6 +570,14 @@ def _render_pressure_markdown(run_id: str, suite_name: str, data: dict[str, Any]
             f"{_fmt_pct(c.get('normalized_cache_hit_ratio'))} | {_fmt(c.get('mean_tool_calls'))} | "
             f"{_fmt(c.get('total_compactions'))} | {_fmt(c.get('peak_rss_mb'))} |"
         )
+
+    order_balance = data.get("order_balance") or {}
+    if order_balance:
+        lines.extend(["", f"## Execution Order Balance (`{data.get('order_strategy', 'balanced')}`)", ""])
+        lines.append("| Agent | Ran First | Total Slots |")
+        lines.append("|---|---:|---:|")
+        for ag, ob in sorted(order_balance.items()):
+            lines.append(f"| {ag} | {ob.get('first_count', 0)} | {ob.get('total_slots', 0)} |")
 
     lines.extend(["", "## Scenario Consistency Matrix", ""])
     agent_names = sorted(agents.keys())

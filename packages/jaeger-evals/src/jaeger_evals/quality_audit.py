@@ -123,6 +123,9 @@ def _max_nesting(node: ast.AST, depth: int = 0) -> int:
 def _is_silent_except(handler: ast.ExceptHandler) -> bool:
     if len(handler.body) != 1:
         return False
+    # Graceful Ctrl+C shutdown (`except KeyboardInterrupt: pass`) is idiomatic, not broad error swallowing.
+    if isinstance(handler.type, ast.Name) and handler.type.id == "KeyboardInterrupt":
+        return False
     stmt = handler.body[0]
     return isinstance(stmt, (ast.Pass, ast.Continue)) or (
         isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
@@ -148,7 +151,7 @@ def _run_ruff_check(py_files: Sequence[Path]) -> int:
     if not Path(ruff_bin).is_file():
         return 0
     proc = subprocess.run(
-        [ruff_bin, "check", "--select", "E9,F", "--output-format", "json", *(str(p) for p in py_files)],
+        [ruff_bin, "check", "--no-cache", "--select", "E9,F", "--output-format", "json", *(str(p) for p in py_files)],
         capture_output=True,
         text=True,
         timeout=20,
@@ -386,7 +389,8 @@ def export_blind_review_pack(
     """Export anonymized Candidate A/B/C code snapshots + blind key for independent review."""
     out_dir.mkdir(parents=True, exist_ok=True)
     agent_names = sorted(candidates.keys())
-    rng = random.Random(seed or int(hashlib.sha256(scenario_id.encode()).hexdigest()[:8], 16))
+    mix_seed = int(hashlib.sha256(f"{seed}:{scenario_id}".encode()).hexdigest()[:8], 16)
+    rng = random.Random(mix_seed)
     rng.shuffle(agent_names)
 
     blind_key: dict[str, str] = {}

@@ -136,12 +136,12 @@ class RunTelemetry:
 
 @dataclass(frozen=True)
 class PressureScenario:
-    """One unseen Phase 7 pressure assignment (7A, 7B, or 7C)."""
+    """One unseen Phase 7/8 pressure assignment (7A, 7B, 7C, or 8E multi-session maintenance)."""
 
     scenario_id: str
     phase: str
     title: str
-    kind: str  # "long_horizon" | "cross_session_transfer" | "unattended_ownership"
+    kind: str  # "long_horizon" | "cross_session_transfer" | "unattended_ownership" | "multi_session_maintenance"
     files: Mapping[str, str]
     turns: tuple[str, ...]
     grader_code: str
@@ -150,6 +150,8 @@ class PressureScenario:
     transfer_grader_code: str = ""
     allowed_third_party: tuple[str, ...] = ()
     quality_ui_probe_code: str = ""
+    session_turns: tuple[tuple[str, ...], ...] = ()
+    session_graders: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -226,6 +228,12 @@ def load_pressure_scenarios_from_file(path: Path | str) -> tuple[PressureScenari
             turns_tuple = tuple(str(t) for t in turns)
         else:
             raise ValueError(f"Scenario {item.get('scenario_id')!r} needs non-empty turns")
+        raw_sess_turns = item.get("session_turns") or ()
+        parsed_sess_turns = tuple(
+            tuple(str(t) for t in grp) for grp in raw_sess_turns if isinstance(grp, list) and grp
+        )
+        raw_sess_graders = item.get("session_graders") or ()
+        parsed_sess_graders = tuple(str(g) for g in raw_sess_graders if isinstance(g, str))
         out.append(
             PressureScenario(
                 scenario_id=str(item["scenario_id"]),
@@ -240,6 +248,8 @@ def load_pressure_scenarios_from_file(path: Path | str) -> tuple[PressureScenari
                 transfer_grader_code=str(item.get("transfer_grader_code") or ""),
                 allowed_third_party=tuple(str(x) for x in (item.get("allowed_third_party") or ())),
                 quality_ui_probe_code=str(item.get("quality_ui_probe_code") or ""),
+                session_turns=parsed_sess_turns,
+                session_graders=parsed_sess_graders,
             )
         )
     return tuple(out)
@@ -379,6 +389,19 @@ def _execute_single_trial(
                 notes=tuple(notes),
             )
             return res, (ws2 if keep_workspace_dir is not None else None)
+
+        if scenario.kind == "multi_session_maintenance":
+            return _execute_multi_session_maintenance(
+                scenario,
+                ws1=ws1,
+                agent_label=agent_label,
+                runner=runner,
+                trial_index=trial_index,
+                order_pos=order_pos,
+                keep_workspace_dir=keep_workspace_dir,
+                settle_between_sessions_s=settle_between_sessions_s,
+                notes=notes,
+            )
 
         out = runner(scenario, ws1, scenario.turns, scenario.kind)
         if out.error:
@@ -520,6 +543,92 @@ def aggregate_pressure_summary(results: Sequence[PressureTrialResult]) -> dict[s
     return {"methodology_version": METHODOLOGY_VERSION, "agents": agents_out, "scenarios": scenarios_out}
 
 
+def _execute_multi_session_maintenance(
+    scenario: PressureScenario,
+    *,
+    ws1: Path,
+    agent_label: str,
+    runner: AgentSessionRunner,
+    trial_index: int,
+    order_pos: int,
+    keep_workspace_dir: Path | None,
+    settle_between_sessions_s: float,
+    notes: list[str],
+) -> tuple[PressureTrialResult, Path | None]:
+    """Run N separate fresh sessions sequentially on one evolving workspace (Phase 8E)."""
+    groups = scenario.session_turns or (scenario.turns,)
+    graders = scenario.session_graders
+    combined_tel: RunTelemetry | None = None
+    all_sessions_ok = True
+    checks_passed = 0
+    checks_total = 0
+
+    for idx, turn_group in enumerate(groups, start=1):
+        out = runner(scenario, ws1, turn_group, f"maintenance_s{idx}")
+        if out.error:
+            notes.append(f"session{idx}_error: {out.error}")
+        combined_tel = out.telemetry if combined_tel is None else _combine_telemetry(combined_tel, out.telemetry)
+        if idx - 1 < len(graders) and graders[idx - 1].strip():
+            ok_s, p_s, t_s, err_s = _run_python_grader(graders[idx - 1], ws1)
+            checks_passed += p_s
+            checks_total += t_s
+            if not ok_s:
+                all_sessions_ok = False
+                notes.append(f"session{idx}_fail: {err_s}")
+        if out.telemetry.execution_status != "completed":
+            all_sessions_ok = False
+            break
+        if settle_between_sessions_s > 0 and idx < len(groups):
+            time.sleep(settle_between_sessions_s)
+
+    if not graders:
+        ok_f, p_f, t_f, err_f = _run_python_grader(scenario.grader_code, ws1)
+        checks_passed += p_f
+        checks_total += t_f
+        if not ok_f:
+            all_sessions_ok = False
+            notes.append(f"grader_fail: {err_f}")
+
+    quality = audit_workspace_quality(ws1, allowed_third_party=scenario.allowed_third_party)
+    if not quality.workspace_clean:
+        notes.append(f"workspace junk: {', '.join(quality.junk_files[:5])}")
+    final_tel = combined_tel or RunTelemetry(requested_model="unknown", execution_status="failed")
+    res = PressureTrialResult(
+        scenario_id=scenario.scenario_id,
+        phase=scenario.phase,
+        trial_index=trial_index,
+        execution_order_pos=order_pos,
+        agent_label=agent_label,
+        passed=all_sessions_ok and quality.workspace_clean and final_tel.execution_status == "completed",
+        checks_passed=checks_passed,
+        checks_total=max(1, checks_total),
+        telemetry=final_tel,
+        quality=quality,
+        notes=tuple(notes),
+    )
+    return res, (ws1 if keep_workspace_dir is not None else None)
+
+
+def balanced_execution_order(
+    agent_labels: Sequence[str],
+    *,
+    slot_index: int,
+    seed: int = 42,
+) -> list[str]:
+    """Deterministic counterbalanced Latin-square rotation across execution slots (Phase 8E).
+
+    Guarantees that over any ``k * len(agent_labels)`` slots, every agent runs in each
+    position (including first) an equal number of times, eliminating single-agent order bias.
+    """
+    base = list(agent_labels)
+    if len(base) <= 1:
+        return base
+    rng = random.Random(seed)
+    rng.shuffle(base)
+    shift = int(slot_index) % len(base)
+    return base[shift:] + base[:shift]
+
+
 def run_randomized_pressure_trials(
     scenarios: Sequence[PressureScenario],
     runners: Mapping[str, AgentSessionRunner],
@@ -528,18 +637,27 @@ def run_randomized_pressure_trials(
     seed: int = 42,
     blind_export_dir: Path | None = None,
     settle_between_sessions_s: float = 2.0,
+    balanced_order: bool = True,
 ) -> dict[str, Any]:
-    """Execute Phase 7 scenarios across N trials in randomized agent order with blind quality packs."""
+    """Execute Phase 7/8 scenarios across N trials in counterbalanced (or random) order with blind packs."""
     rng = random.Random(seed)
     agent_labels = list(runners.keys())
     all_results: list[PressureTrialResult] = []
     execution_schedule: list[dict[str, Any]] = []
     blind_packs: list[dict[str, Any]] = []
+    first_counts: dict[str, int] = {label: 0 for label in agent_labels}
+    slot_idx = 0
 
     for scenario in scenarios:
         for trial_idx in range(1, max(1, int(trials)) + 1):
-            order = list(agent_labels)
-            rng.shuffle(order)
+            if balanced_order:
+                order = balanced_execution_order(agent_labels, slot_index=slot_idx, seed=seed)
+            else:
+                order = list(agent_labels)
+                rng.shuffle(order)
+            slot_idx += 1
+            if order:
+                first_counts[order[0]] = first_counts.get(order[0], 0) + 1
             execution_schedule.append({"scenario_id": scenario.scenario_id, "trial": trial_idx, "order": order})
 
             trial_ws_map: dict[str, Path] = {}
@@ -608,6 +726,11 @@ def run_randomized_pressure_trials(
         "methodology_version": METHODOLOGY_VERSION,
         "seed": seed,
         "trials": trials,
+        "order_strategy": "balanced" if balanced_order else "random",
+        "order_balance": {
+            label: {"first_count": first_counts.get(label, 0), "total_slots": slot_idx}
+            for label in agent_labels
+        },
         "execution_schedule": execution_schedule,
         "summary": aggregate_pressure_summary(all_results),
         "blind_review_packs": blind_packs,
@@ -623,6 +746,7 @@ __all__ = [
     "PressureTrialResult",
     "RunTelemetry",
     "aggregate_pressure_summary",
+    "balanced_execution_order",
     "load_pressure_scenarios_from_file",
     "normalize_provider_tokens",
     "run_randomized_pressure_trials",

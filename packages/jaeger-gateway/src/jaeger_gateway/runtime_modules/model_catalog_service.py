@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
 import sys
@@ -184,16 +185,43 @@ def models_info(rt: Any) -> dict[str, Any]:
     # Only suggest a model as on-device when both its routes are local.
     local_omlx = local_model_endpoint(resolve_omlx_base_url())
     local_ollama = local_model_endpoint(os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"))
-    if isinstance(base, OllamaModel) or hasattr(base, "model_id"):
+    # Run independent model-discovery probes concurrently to keep cold inventory latency low.
+    def _probe_ollama() -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+        loc = local_ollama
+        if not (isinstance(base, OllamaModel) or hasattr(base, "model_id")):
+            return [], [], loc
         om = ollama_client(rt)
         if isinstance(om, OllamaModel):
-            local_ollama = local_ollama and local_model_endpoint(om._base_url)
-        ollama_models = om.list_models()
-        running_models = om.list_running()
+            loc = loc and local_model_endpoint(om._base_url)
+        listed = om.list_models()
+        running = om.list_running()
         if resolve_ollama_cloud_key():
-            # With a saved key, cloud entries must not disappear with the Ollama app: the hosted catalog lists without credentials.
-            known_ids = {str(m.get("id") or "") for m in ollama_models}
-            ollama_models = [*ollama_models, *(m for m in list_hosted_ollama_cloud_models() if m["id"] not in known_ids)]
+            known_ids = {str(m.get("id") or "") for m in listed}
+            listed = [*listed, *(m for m in list_hosted_ollama_cloud_models() if m["id"] not in known_ids)]
+        return listed, running, loc
+
+    def _probe_xai() -> list[dict[str, Any]]:
+        return rt.xai_access.list_models() if hasattr(rt, "xai_access") else []
+
+    def _probe_omlx_running() -> list[dict[str, Any]]:
+        try:
+            return list_resident_omlx_models()
+        except ResidencyProbeError as exc:
+            logging.getLogger(__name__).debug("oMLX running-model probe skipped in catalog: %s", exc)
+            return []
+
+    with ThreadPoolExecutor(max_workers=5, thread_name_prefix="jaeger-models-probe") as pool:
+        f_ollama = pool.submit(_probe_ollama)
+        f_sub = pool.submit(discover_cli_subscription_models)
+        f_xai = pool.submit(_probe_xai)
+        f_omlx = pool.submit(list_omlx_models)
+        f_omlx_run = pool.submit(_probe_omlx_running)
+        ollama_models, running_models, local_ollama = f_ollama.result()
+        sub_entries = f_sub.result()
+        xai_entries = f_xai.result()
+        omlx_entries = f_omlx.result()
+        omlx_running = f_omlx_run.result()
+
     routing_cfg = rt.routing.load()
     active = _canonical_active_model_id(rt, routing_cfg)
 
@@ -252,31 +280,21 @@ def models_info(rt: Any) -> dict[str, Any]:
             }
         )
 
-    sub_entries = discover_cli_subscription_models()
-    if hasattr(rt, "xai_access"):
-        xai_entries = rt.xai_access.list_models()
-        if xai_entries:
-            # Place direct xAI OAuth right after Codex/OpenAI ahead of CLI fallback.
-            codex_first = [e for e in sub_entries if e.get("provider") in ("codex", "chatgpt")]
-            rest_sub = [e for e in sub_entries if e.get("provider") not in ("codex", "chatgpt")]
-            sub_entries = [*codex_first, *xai_entries, *rest_sub]
+    if xai_entries:
+        # Place direct xAI OAuth right after Codex/OpenAI ahead of CLI fallback.
+        codex_first = [e for e in sub_entries if e.get("provider") in ("codex", "chatgpt")]
+        rest_sub = [e for e in sub_entries if e.get("provider") not in ("codex", "chatgpt")]
+        sub_entries = [*codex_first, *xai_entries, *rest_sub]
     for sub_entry in sub_entries:
         _append(sub_entry)
     for nm in discover_local_models(rt.state_dir):
         _append(nm)
-    omlx_entries = list_omlx_models()
     for om_entry in omlx_entries:
         _append(om_entry)
     sync_subscription_connections(rt, [*sub_entries, *omlx_entries], is_chat_capable=is_chat_capable_model_id)
     for m in ollama_models:
         _append(m)
 
-    omlx_running: list[dict[str, Any]] = []
-    try:
-        omlx_running = list_resident_omlx_models()
-    except ResidencyProbeError as exc:
-        logging.getLogger(__name__).debug("oMLX running-model probe skipped in catalog: %s", exc)
-        omlx_running = []
     running_models = [*list_resident_local_models(), *omlx_running, *running_models]
 
     for item in rt.provider_config.cloud_catalog(installed_ids=seen):

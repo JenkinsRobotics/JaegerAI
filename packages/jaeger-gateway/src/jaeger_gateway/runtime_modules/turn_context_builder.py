@@ -233,6 +233,14 @@ def volatile_turn_tail(
                 parts.append(wv_note)
         except Exception:  # noqa: BLE001
             logger.debug("Worldview volatile selection note unavailable for %s", session_id, exc_info=True)
+    wi = getattr(rt, "workspace_intelligence", None)
+    if wi is not None and "workspace:intelligence" not in disabled_ctx and hasattr(wi, "format_volatile_workspace_note"):
+        try:
+            wi_note = wi.format_volatile_workspace_note(session_id)
+            if wi_note:
+                parts.append(wi_note)
+        except Exception:  # noqa: BLE001
+            logger.debug("Workspace intelligence volatile note unavailable for %s", session_id, exc_info=True)
     return "".join(parts)
 
 

@@ -18,6 +18,11 @@ from typing import Any, Mapping
 from aiohttp import web
 
 from .routes_helpers import has_owner_access
+from .workspace_intelligence import (
+    WorkspaceSafetyBlockedError,
+    WorkspaceValidationError,
+    ensure_workspace_intelligence,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +177,24 @@ def build_session_context_snapshot(
             "removable": True,
         })
 
+    # 5b. Active Workspace Intelligence context (Phase 8D — toggleable per session)
+    if runtime is not None or state_dir is not None:
+        try:
+            wi_svc = ensure_workspace_intelligence(runtime, state_dir=state_dir, workspace=workspace)
+            wi_note = wi_svc.format_volatile_workspace_note(session_id)
+            if wi_note:
+                wi_id = "workspace:intelligence"
+                items.append({
+                    "id": wi_id,
+                    "kind": "workspace",
+                    "label": "Active Nexus Workspace Context",
+                    "est_tokens": _est_tokens(wi_note),
+                    "enabled": wi_id not in disabled_ids,
+                    "removable": True,
+                })
+        except Exception:  # noqa: BLE001
+            logger.debug("Workspace intelligence snapshot skipped for %s", session_id, exc_info=True)
+
     # 6. History summary
     msg_count = 0
     hist_tokens = 0
@@ -261,3 +284,62 @@ def register_session_context_routes(
 
     app.router.add_get("/v1/sessions/{session_id}/context", get_context)
     app.router.add_put("/v1/sessions/{session_id}/context", put_context)
+
+    wi_svc = ensure_workspace_intelligence(runtime, state_dir=state_dir, workspace=workspace)
+    hub = getattr(runtime, "hub", None) if runtime is not None else None
+
+    async def get_workspace_context(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
+        sid = request.match_info["session_id"].strip()
+        state = await asyncio.to_thread(wi_svc.get_state, sid)
+        return web.json_response({"ok": True, **state}, headers={"Cache-Control": "no-store"})
+
+    async def put_workspace_context(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
+        sid = request.match_info["session_id"].strip()
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+        if not isinstance(body, Mapping):
+            return web.json_response({"ok": False, "error": "JSON object required."}, status=400)
+        try:
+            state = await asyncio.to_thread(wi_svc.update_state, sid, body)
+        except WorkspaceValidationError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        if hub is not None:
+            hub.publish(sid, "workspace.contextUpdated", state)
+        return web.json_response({"ok": True, **state}, headers={"Cache-Control": "no-store"})
+
+    async def post_workspace_command(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            raise web.HTTPForbidden()
+        sid = request.match_info["session_id"].strip()
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+        if not isinstance(body, Mapping):
+            return web.json_response({"ok": False, "error": "JSON object required."}, status=400)
+        kind = str(body.get("command") or body.get("kind") or "").strip()
+        payload = body.get("payload") if isinstance(body.get("payload"), Mapping) else {}
+        try:
+            receipt, event_payload = await asyncio.to_thread(
+                wi_svc.dispatch_command, sid, kind=kind, payload=payload
+            )
+        except WorkspaceSafetyBlockedError as exc:
+            return web.json_response({"ok": False, "error": str(exc), "code": "estop_blocked"}, status=423)
+        except WorkspaceValidationError as exc:
+            return web.json_response({"ok": False, "error": str(exc), "code": "invalid_request"}, status=400)
+        if hub is not None:
+            hub.publish(sid, "workspace.command", event_payload)
+        return web.json_response(
+            {"ok": True, "receipt": receipt.to_dict(), "event": event_payload},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    app.router.add_get("/v1/sessions/{session_id}/workspace-context", get_workspace_context)
+    app.router.add_put("/v1/sessions/{session_id}/workspace-context", put_workspace_context)
+    app.router.add_post("/v1/sessions/{session_id}/workspace-command", post_workspace_command)

@@ -109,6 +109,69 @@
           "module": "jaeger_gateway.worldview_tools"
         }
       ]
+    },
+    {
+      "id": "workspace_intelligence",
+      "package": "jaeger-gateway",
+      "domain": "Interfaces",
+      "contracts": [
+        {
+          "surface": "Web routes",
+          "name": "GET /v1/sessions/{session_id}/workspace-context",
+          "auth": "owner",
+          "cache_control": "no-store",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.routes_session_context"
+        },
+        {
+          "surface": "Web routes",
+          "name": "PUT /v1/sessions/{session_id}/workspace-context",
+          "auth": "owner",
+          "cache_control": "no-store",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.routes_session_context"
+        },
+        {
+          "surface": "Web routes",
+          "name": "POST /v1/sessions/{session_id}/workspace-command",
+          "auth": "owner",
+          "cache_control": "no-store",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.routes_session_context"
+        },
+        {
+          "surface": "EVENTS",
+          "name": "workspace.contextUpdated",
+          "transport": "/v1/rpc/ws",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.routes_session_context"
+        },
+        {
+          "surface": "EVENTS",
+          "name": "workspace.command",
+          "transport": "/v1/rpc/ws",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.routes_session_context"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "workspace_get_ui_context",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.tools.tools_workspace_intelligence"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "workspace_focus_pane",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.tools.tools_workspace_intelligence"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "workspace_open_file",
+          "verification_level": "behavior_verified",
+          "module": "jaeger_gateway.tools.tools_workspace_intelligence"
+        }
+      ]
     }
   ]
 }
