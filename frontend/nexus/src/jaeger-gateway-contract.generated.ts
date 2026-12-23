@@ -417,6 +417,24 @@ export interface TurnStatePayload {
   queued_count?: number;
 }
 
+export interface WorldviewCommandPayload {
+  session_id: string;
+  command_id: string;
+  command: string;
+  event_id?: string | null;
+  event?: Record<string, unknown> | null;
+  camera?: Record<string, unknown> | null;
+  layer_id?: string | null;
+  visible?: boolean | null;
+}
+
+export interface WorldviewEventSelectedPayload {
+  session_id: string;
+  event_id?: string | null;
+  event?: Record<string, unknown> | null;
+  camera?: Record<string, unknown> | null;
+}
+
 export interface RpcMethods {
   "client.hello": { params: ClientHelloParams; result: ClientHelloResult };
   "prompt.queue_replace": { params: PromptQueueReplaceParams; result: PromptControlResult };
@@ -451,6 +469,8 @@ export interface GatewayEventMap {
   "tool.start": ToolStartPayload;
   "turn.recovery_wait": TurnRecoveryWaitPayload;
   "turn.state": TurnStatePayload;
+  "worldview.command": WorldviewCommandPayload;
+  "worldview.eventSelected": WorldviewEventSelectedPayload;
 }
 
 export interface JsonRpcErrorObject {

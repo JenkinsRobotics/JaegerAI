@@ -130,7 +130,7 @@ export function LayoutZones({chatToggle,reveal,layout,chat,overview,logs,routine
         if(split&&zone!=='right')Object.assign(style,zone==='bottom'?{marginRight:'41.667%'}:{marginLeft:'58.333%'});
         return <div className="nx-zone nx-dock" style={style} key={pane} data-zone={zone} data-pane={pane}>
           <div className="nx-zone-head">
-            {deck&&zone==='right'?(['files','review'] as const).map(t=><button aria-pressed={pane===t} key={t} onClick={()=>update({...zones,right:t})}>{PANE_NAMES[t]}</button>):<span>{PANE_NAMES[pane]}</span>}
+            {deck&&zone==='right'&&(pane==='files'||pane==='review')?(['files','review'] as const).map(t=><button aria-pressed={pane===t} key={t} onClick={()=>update({...zones,right:t})}>{PANE_NAMES[t]}</button>):<span>{PANE_NAMES[pane]}</span>}
             <PanelActions label="More panel actions"/>
             <button type="button" aria-label={`Close ${PANE_NAMES[pane]} pane`} onClick={()=>onRemove(zone)}>×</button>
           </div>

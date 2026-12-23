@@ -120,6 +120,24 @@ class SessionUpdatedPayload(Payload):
     execution_state: ExecutionState | None = None
 
 
+class WorldviewEventSelectedPayload(Payload):
+    session_id: str
+    event_id: str | None = None
+    event: dict[str, JsonValue] | None = None
+    camera: dict[str, JsonValue] | None = None
+
+
+class WorldviewCommandPayload(Payload):
+    session_id: str
+    command_id: str
+    command: str
+    event_id: str | None = None
+    event: dict[str, JsonValue] | None = None
+    camera: dict[str, JsonValue] | None = None
+    layer_id: str | None = None
+    visible: bool | None = None
+
+
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
@@ -131,6 +149,8 @@ gateway_event("turn.recovery_wait", payload=TurnRecoveryWaitPayload, doc="Visibl
 gateway_event("request.open", payload=RequestOpenPayload, doc="A new interactive approval or clarification prompt is open.")
 gateway_event("request.cancel", payload=RequestCancelPayload, doc="An open interactive prompt was resolved, timed out, or cancelled.")
 gateway_event("session.updated", payload=SessionUpdatedPayload, doc="Session metadata or revision changed on the authority.")
+gateway_event("worldview.eventSelected", payload=WorldviewEventSelectedPayload, doc="Worldview geographic event selection changed for a session.")
+gateway_event("worldview.command", payload=WorldviewCommandPayload, doc="Gateway-validated Worldview UI command (focusEvent or setLayerVisibility).")
 
 __all__ = [
     "ExecutionState",
@@ -145,4 +165,6 @@ __all__ = [
     "ToolStartPayload",
     "TurnRecoveryWaitPayload",
     "TurnStatePayload",
+    "WorldviewCommandPayload",
+    "WorldviewEventSelectedPayload",
 ]

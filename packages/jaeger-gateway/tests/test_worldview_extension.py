@@ -9,7 +9,8 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from jaeger_gateway.auth import GatewayAuthPolicy
-from jaeger_gateway.canonical_ws_helpers import translate_hub_event
+from jaeger_gateway.canonical_ws_events import session_event
+from jaeger_gateway.canonical_ws_helpers import CallerContext, translate_hub_event
 from jaeger_gateway.coordinator import RunCoordinator
 from jaeger_gateway.server import create_gateway_app
 from jaeger_gateway.store import GatewayStore
@@ -101,8 +102,16 @@ def test_worldview_hub_event_translation_and_scoped_tools(tmp_path: Path) -> Non
     tr1 = translate_hub_event({"event": "worldview.eventSelected", "session_id": "s1", "payload": {"event_id": "wv-eq-tokyo-01"}, "generation": 1})
     assert tr1 is not None and tr1[0] == "worldview.eventSelected" and tr1[1]["event_id"] == "wv-eq-tokyo-01"
 
-    tr2 = translate_hub_event({"event": "worldview.command", "session_id": "s1", "payload": {"command": "worldview.focusEvent", "event_id": "wv-eq-alaska-02"}, "generation": 1})
+    tr2 = translate_hub_event({"event": "worldview.command", "session_id": "s1", "payload": {"command": "worldview.focusEvent", "command_id": "wvcmd_1", "event_id": "wv-eq-alaska-02"}, "generation": 1})
     assert tr2 is not None and tr2[0] == "worldview.command" and tr2[1]["command"] == "worldview.focusEvent"
+
+    ev_frame = session_event(
+        {"seq": 42, "event": "worldview.command", "session_id": "s1", "payload": {"command": "worldview.focusEvent", "command_id": "wvcmd_1", "event_id": "wv-eq-alaska-02"}, "generation": 1},
+        session_id="s1",
+        authority_epoch=1,
+        caller=CallerContext(),
+    )
+    assert ev_frame is not None and ev_frame["event"] == "worldview.command" and ev_frame["payload"]["event_id"] == "wv-eq-alaska-02"
 
     hub = SessionEventHub()
     svc = WorldviewService(enabled=True)

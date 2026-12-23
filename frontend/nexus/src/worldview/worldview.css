@@ -161,6 +161,12 @@
   color: var(--text-muted, #94a3b8);
 }
 
+.wv-overlay-float {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 .wv-status-pill {
   position: absolute;
   left: 8px;

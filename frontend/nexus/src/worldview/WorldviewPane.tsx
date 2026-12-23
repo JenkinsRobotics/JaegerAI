@@ -272,9 +272,10 @@ export function WorldviewPane({ gateway, sessionId }: WorldviewPaneProps) {
       <div className="wv-body">
         <div className="wv-globe-stage">
           {webglReady ? (
-            <div ref={canvasHostRef} className="wv-canvas-host" data-testid="worldview-globe-host">
-              {loading ? <div className="wv-overlay-msg">Loading offline globe…</div> : null}
-            </div>
+            <>
+              <div ref={canvasHostRef} className="wv-canvas-host" data-testid="worldview-globe-host" />
+              {loading && !state ? <div className="wv-overlay-msg wv-overlay-float">Loading offline globe…</div> : null}
+            </>
           ) : (
             <div className="wv-fallback" role="status">
               <Globe size={20} aria-hidden="true" />
