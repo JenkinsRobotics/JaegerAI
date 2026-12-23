@@ -154,13 +154,8 @@ document.body.textContent="Signed in to Jaeger";
 """
 
 def revision(config_path):
-    path = Path(config_path)
-    try:
-        st = path.stat()
-    except OSError:
-        _log.debug("Login config revision unavailable (missing or unreadable config)")
-        return None
-    return st.st_ino, st.st_mtime_ns, st.st_size
+    from .phone_login import credential_revision
+    return credential_revision(config_path, _load_basic_auth_config)
 
 
 def _opaque_device_id(user_id):

@@ -10,7 +10,7 @@ import time
 
 from aiohttp import web
 
-from .routes_hermes_iphone_bridge import _load_basic_auth_config, verify_scrypt_password
+from .routes_hermes_iphone_bridge import _load_basic_auth_config, revision, verify_scrypt_password
 from .contracts import ContractValidationError
 from .phone_protocol import CHAT_READS, transcript
 from .phone_session_usage import with_session_usage
@@ -111,12 +111,7 @@ class PhoneListener:
     def _config_revision(self):
         if self.config is None:
             return None
-        try:
-            stat = self.config.stat()
-            return stat.st_ino, stat.st_mtime_ns, stat.st_size
-        except OSError:
-            logging.getLogger(__name__).debug('Linked login configuration is unavailable')
-            return None
+        return revision(self.config)
 
     def _check_login(self, name, password):
         if self.config:

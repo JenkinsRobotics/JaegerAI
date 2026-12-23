@@ -270,3 +270,31 @@ async def test_hermes_messages_cursor_and_around_pagination(tmp_path: Path) -> N
         assert da["pagination"]["returned"] == 3
         assert da["pagination"]["has_older"] is True
         assert da["pagination"]["has_newer"] is True
+
+
+def test_phone_credential_revision_ignores_non_auth_config_edits(tmp_path: Path) -> None:
+    """Editing unrelated config.yaml keys must not invalidate paired iPhone tokens; rotating password must."""
+    from jaeger_gateway.routes_hermes_iphone_bridge import revision
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        "dashboard:\n  basic_auth:\n    username: matthew\n    password_hash: scrypt$1$2$3$a$b\n    secret: sec1\n",
+        encoding="utf-8",
+    )
+    rev1 = revision(cfg)
+    assert isinstance(rev1, str) and len(rev1) == 64
+
+    # Non-auth edit changes mtime & size but MUST keep identical credential revision
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8") + "hosted_rooms:\n  discussion:\n    max_rounds: 6\n",
+        encoding="utf-8",
+    )
+    assert revision(cfg) == rev1
+
+    # Rotating password_hash or secret MUST immediately invalidate old tokens
+    cfg.write_text(
+        "dashboard:\n  basic_auth:\n    username: matthew\n    password_hash: scrypt$1$2$3$c$d\n    secret: sec1\n",
+        encoding="utf-8",
+    )
+    rev2 = revision(cfg)
+    assert rev2 is not None and rev2 != rev1
