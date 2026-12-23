@@ -38,6 +38,8 @@ from .providers import _emit_delta, _to_openai_tools, check_cancelled
 logger = logging.getLogger(__name__)
 
 CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses"
+CODEX_OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token"
+CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 CODEX_AUTH_PATH = Path("~/.codex/auth.json")
 
 
@@ -45,8 +47,7 @@ class CodexOAuthFallbackError(RuntimeError):
     """Raised when direct ChatGPT/Codex OAuth fails and caller should fall back to CLI."""
 
 
-def load_codex_oauth_credentials(auth_path: Path | None = None) -> tuple[str, str]:
-    """Read `(access_token, account_id)` from local Codex CLI OAuth file (never logs secrets)."""
+def _read_codex_auth_file(auth_path: Path | None = None) -> tuple[Path, dict[str, Any]]:
     path = (auth_path or CODEX_AUTH_PATH).expanduser()
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -54,6 +55,12 @@ def load_codex_oauth_credentials(auth_path: Path | None = None) -> tuple[str, st
         raise CodexOAuthFallbackError("Local Codex OAuth credentials are unavailable.") from exc
     if not isinstance(raw, Mapping):
         raise CodexOAuthFallbackError("Invalid Codex OAuth credential format.")
+    return path, dict(raw)
+
+
+def load_codex_oauth_credentials(auth_path: Path | None = None) -> tuple[str, str]:
+    """Read `(access_token, account_id)` from local Codex CLI OAuth file (never logs secrets)."""
+    _path, raw = _read_codex_auth_file(auth_path)
     tokens = raw.get("tokens")
     if not isinstance(tokens, Mapping):
         raise CodexOAuthFallbackError("Codex auth.json does not contain OAuth tokens.")
@@ -62,6 +69,58 @@ def load_codex_oauth_credentials(auth_path: Path | None = None) -> tuple[str, st
     if not access_token:
         raise CodexOAuthFallbackError("Codex OAuth access_token is missing.")
     return access_token, account_id
+
+
+def refresh_codex_oauth_credentials(auth_path: Path | None = None, *, timeout_s: float = 20.0) -> tuple[str, str]:
+    """Refresh ChatGPT/Codex OAuth access_token using stored refresh_token and persist atomically."""
+    path, raw = _read_codex_auth_file(auth_path)
+    tokens = raw.get("tokens")
+    if not isinstance(tokens, Mapping):
+        raise CodexOAuthFallbackError("Codex auth.json does not contain OAuth tokens.")
+    refresh_token = str(tokens.get("refresh_token") or "").strip()
+    account_id = str(tokens.get("account_id") or "").strip()
+    if not refresh_token:
+        raise CodexOAuthFallbackError("Codex OAuth refresh_token is unavailable.")
+    token_url = os.environ.get("JAEGER_CODEX_TOKEN_URL", "").strip() or CODEX_OAUTH_TOKEN_URL
+    try:
+        client = _get_codex_http_client()
+        resp = client.post(
+            token_url,
+            data={
+                "grant_type": "refresh_token",
+                "client_id": CODEX_OAUTH_CLIENT_ID,
+                "refresh_token": refresh_token,
+            },
+            headers={"Accept": "application/json", "User-Agent": "JaegerAI/0.0.9"},
+            timeout=httpx.Timeout(connect=10.0, read=timeout_s, write=10.0, pool=10.0),
+        )
+    except httpx.HTTPError as exc:
+        raise CodexOAuthFallbackError(f"Codex OAuth token refresh transport error: {exc}") from exc
+    if resp.status_code != 200:
+        raise CodexOAuthFallbackError(f"Codex OAuth token refresh failed (HTTP {resp.status_code}).")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise CodexOAuthFallbackError("Codex OAuth token refresh returned invalid JSON.") from exc
+    new_access = str(payload.get("access_token") or "").strip() if isinstance(payload, Mapping) else ""
+    if not new_access:
+        raise CodexOAuthFallbackError("Codex OAuth token refresh missing access_token.")
+    updated_tokens = dict(tokens)
+    updated_tokens["access_token"] = new_access
+    if isinstance(payload, Mapping) and str(payload.get("refresh_token") or "").strip():
+        updated_tokens["refresh_token"] = str(payload["refresh_token"]).strip()
+    if isinstance(payload, Mapping) and str(payload.get("id_token") or "").strip():
+        updated_tokens["id_token"] = str(payload["id_token"]).strip()
+    raw["tokens"] = updated_tokens
+    raw["last_refresh"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    tmp_path = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
+    try:
+        tmp_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+        os.chmod(tmp_path, 0o600)
+        os.replace(tmp_path, path)
+    except OSError:
+        logger.debug("Could not persist refreshed Codex OAuth tokens to %s", path, exc_info=True)
+    return new_access, account_id
 
 
 def build_codex_responses_body(
@@ -260,38 +319,48 @@ def complete_codex_oauth(
         tools=tools,
         prompt_cache_key=prompt_cache_key,
     )
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "OpenAI-Beta": "responses=experimental",
-        "Accept": "text/event-stream",
-        "Content-Type": "application/json",
-        "User-Agent": "JaegerAI/0.0.9",
-    }
-    if account_id:
-        headers["chatgpt-account-id"] = account_id
-
     endpoint = os.environ.get("JAEGER_CODEX_RESPONSES_URL", "").strip() or CODEX_RESPONSES_URL
     streamed_text: list[str] = []
     streamed_thinking: list[str] = []
     completed: Mapping[str, Any] | None = None
 
-    try:
+    def _stream_once(tok: str, acct: str) -> tuple[int, str, Mapping[str, Any] | None]:
+        req_headers = {
+            "Authorization": f"Bearer {tok}",
+            "OpenAI-Beta": "responses=experimental",
+            "Accept": "text/event-stream",
+            "Content-Type": "application/json",
+            "User-Agent": "JaegerAI/0.0.9",
+        }
+        if acct:
+            req_headers["chatgpt-account-id"] = acct
+        done_resp: Mapping[str, Any] | None = None
         client = _get_codex_http_client()
         with client.stream(
             "POST",
             endpoint,
-            headers=headers,
+            headers=req_headers,
             json=body,
             timeout=httpx.Timeout(connect=15.0, read=timeout_s, write=30.0, pool=15.0),
         ) as resp:
             if resp.status_code != 200:
-                detail = resp.read().decode("utf-8", errors="ignore")[:240]
-                raise CodexOAuthFallbackError(f"Codex OAuth HTTP {resp.status_code}: {detail}")
+                return resp.status_code, resp.read().decode("utf-8", errors="ignore")[:240], None
             for line in resp.iter_lines():
                 check_cancelled(cancel_event)
                 done = _consume_codex_sse_line(line, streamed_text, streamed_thinking)
                 if done is not None:
-                    completed = done
+                    done_resp = done
+        return 200, "", done_resp
+
+    try:
+        status_code, detail, completed = _stream_once(access_token, account_id)
+        if status_code == 401:
+            access_token, account_id = refresh_codex_oauth_credentials(auth_path)
+            streamed_text.clear()
+            streamed_thinking.clear()
+            status_code, detail, completed = _stream_once(access_token, account_id)
+        if status_code != 200:
+            raise CodexOAuthFallbackError(f"Codex OAuth HTTP {status_code}: {detail}")
     except CodexOAuthFallbackError:
         raise
     except httpx.HTTPError as exc:

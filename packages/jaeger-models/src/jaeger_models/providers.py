@@ -735,7 +735,7 @@ class OpenAICompatModel:
                 except (ImportError, AttributeError, KeyError, TypeError, ValueError) as exc:
                     logger.debug("Optional tool schema normalization failed (%s)", type(exc).__name__)
             payload["tools"] = oai_tools
-        if "api.openai.com" in self._base_url:
+        if "api.openai.com" in self._base_url or "api.x.ai" in self._base_url:
             sys_prefix = "".join(str(m.get("content") or "") for m in messages if m.get("role") == "system")
             if sys_prefix:
                 payload["prompt_cache_key"] = "jaeger_" + hashlib.sha256(sys_prefix.encode("utf-8")).hexdigest()[:24]

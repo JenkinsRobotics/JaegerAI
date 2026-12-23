@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -94,24 +97,30 @@ def _check_python(path: Path, timeout_s: float) -> DiagnosticReport:
                 )
                 has_err = any(d.severity == "error" for d in diags)
                 return DiagnosticReport(ok=not has_err, path=str(path), language="python", checker="ruff", diagnostics=diags)
-        except Exception:
-            pass
+        except (OSError, subprocess.SubprocessError, ValueError):
+            logger.debug("Optional ruff check skipped for %s", path, exc_info=True)
     return DiagnosticReport(ok=True, path=str(path), language="python", checker="python-ast")
+
+
+from .syntax_gates import check_syntax_text
 
 
 def _check_json(path: Path) -> DiagnosticReport:
     text = path.read_text(encoding="utf-8", errors="replace")
-    try:
-        json.loads(text)
-    except json.JSONDecodeError as exc:
-        return DiagnosticReport(
-            ok=False,
-            path=str(path),
-            language="json",
-            checker="json",
-            diagnostics=(Diagnostic(str(path), exc.lineno, exc.colno, "error", exc.msg, "json"),),
-        )
-    return DiagnosticReport(ok=True, path=str(path), language="json", checker="json")
+    diags = tuple(
+        Diagnostic(d.file, d.line, d.col, d.severity, d.message, d.source)
+        for d in check_syntax_text(path, text)
+    )
+    return DiagnosticReport(ok=not diags, path=str(path), language="json", checker="json", diagnostics=diags)
+
+
+def _check_structured_config(path: Path, language: str, checker: str) -> DiagnosticReport:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    diags = tuple(
+        Diagnostic(d.file, d.line, d.col, d.severity, d.message, d.source)
+        for d in check_syntax_text(path, text)
+    )
+    return DiagnosticReport(ok=not diags, path=str(path), language=language, checker=checker, diagnostics=diags)
 
 
 def _check_js(path: Path, timeout_s: float) -> DiagnosticReport:
@@ -156,6 +165,10 @@ def check_file_diagnostics(path: str | Path, *, timeout_s: float = 8.0) -> Diagn
         return _check_python(p, timeout_s)
     if suffix == ".json":
         return _check_json(p)
+    if suffix == ".toml":
+        return _check_structured_config(p, "toml", "tomllib")
+    if suffix in (".yaml", ".yml"):
+        return _check_structured_config(p, "yaml", "pyyaml")
     if suffix in (".js", ".mjs", ".cjs"):
         return _check_js(p, timeout_s)
     if suffix == ".swift":

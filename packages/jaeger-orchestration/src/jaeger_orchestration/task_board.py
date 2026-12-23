@@ -1076,7 +1076,7 @@ class TaskBoard:
                     """UPDATE board_items
                        SET state = ?, holder = '', holder_since = 0.0, attempts = 0,
                            later_at = NULL, later_note = '', later_count = 0, question = '',
-                           result = '', updated_at = ?
+                           result = '', verification_json = '{}', updated_at = ?
                        WHERE item_id = ?""",
                     (new_state, now, item_id),
                 )

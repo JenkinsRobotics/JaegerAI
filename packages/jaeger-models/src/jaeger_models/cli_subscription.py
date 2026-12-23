@@ -38,6 +38,7 @@ from .grok_cli import (
 )
 from .providers import _emit_delta, check_cancelled
 from .structured_tools import (
+    ToolTagStreamFilter,
     extract_structured_tool_calls,
     format_assistant_tool_calls,
     render_tools_protocol_block,
@@ -494,7 +495,10 @@ class CliSubscriptionModel:
             binary = _find_binary("claude")
             if not binary:
                 raise RuntimeError("Claude CLI (`claude`) is not installed.")
-            cmd = [binary, "-p", prompt, "--output-format", "json"]
+            cmd = [
+                binary, "-p", prompt, "--output-format", "json",
+                "--tools", "", "--permission-mode", "plan", "--no-session-persistence",
+            ]
             if self._slug and self._slug != "default":
                 cmd.extend(["--model", self._slug])
             return cmd
@@ -513,8 +517,15 @@ class CliSubscriptionModel:
         raw_line: str,
         chunks: list[str],
         usage: dict[str, int],
+        *,
+        stream_filter: ToolTagStreamFilter | None = None,
     ) -> tuple[bool, str]:
         """Parse one NDJSON line from codex/agy/grok and emit live deltas. Returns (emitted_text, error_msg)."""
+        def _emit_filtered(text: str) -> None:
+            visible = stream_filter.feed(text) if stream_filter is not None else text
+            if visible:
+                _emit_delta("text", visible)
+
         line = raw_line.strip()
         if not line.startswith("{"):
             return False, ""
@@ -524,7 +535,7 @@ class CliSubscriptionModel:
                 return False, ""
             if parsed["kind"] == "text":
                 chunks.append(parsed["text"])
-                _emit_delta("text", parsed["text"])
+                _emit_filtered(parsed["text"])
                 return True, ""
             if parsed["kind"] == "thinking":
                 _emit_delta("thinking", parsed["text"])
@@ -534,7 +545,7 @@ class CliSubscriptionModel:
                     usage.update(parsed["usage"])
                 if not chunks and parsed.get("text"):
                     chunks.append(parsed["text"])
-                    _emit_delta("text", parsed["text"])
+                    _emit_filtered(parsed["text"])
                     return True, ""
             return False, ""
         try:
@@ -552,7 +563,7 @@ class CliSubscriptionModel:
                     txt = str(item.get("text") or "").strip()
                     if txt:
                         chunks.append(txt)
-                        _emit_delta("text", txt)
+                        _emit_filtered(txt)
                         return True, ""
             elif etype == "turn.completed" and isinstance(ev.get("usage"), Mapping):
                 u = ev["usage"]
@@ -588,7 +599,7 @@ class CliSubscriptionModel:
                             txt = str(part.get("text") or "")
                             if txt:
                                 chunks.append(txt)
-                                _emit_delta("text", txt)
+                                _emit_filtered(txt)
                                 emitted = True
                 return emitted, ""
             if etype == "result":
@@ -603,12 +614,26 @@ class CliSubscriptionModel:
                     })
                 if not chunks and isinstance(ev.get("result"), str) and ev["result"].strip():
                     chunks.append(ev["result"].strip())
-                    _emit_delta("text", ev["result"].strip())
+                    _emit_filtered(ev["result"].strip())
                     return True, ""
                 return False, ""
             if etype == "error":
                 return False, str(ev.get("message") or ev.get("error") or "grok error")
         return False, ""
+
+    def _parse_buffered_output(self, stdout: str, *, has_tools: bool) -> tuple[str, dict[str, int]]:
+        if self._provider == "codex":
+            content, usage = _parse_codex_ndjson(stdout)
+        elif self._provider in ("agy", "agy-gemini", "agy-claude"):
+            content, usage = parse_agy_json_output(stdout)
+        else:
+            content, usage = _parse_json_cli_output(stdout, self._provider)
+        if content:
+            vis = ToolTagStreamFilter(enabled=has_tools)
+            safe_text = vis.feed(content) + vis.flush()
+            if safe_text:
+                _emit_delta("text", safe_text)
+        return content, usage
 
     def complete(
         self,
@@ -622,6 +647,7 @@ class CliSubscriptionModel:
     ) -> dict[str, Any]:
         _ = (temperature, max_tokens)
         check_cancelled(cancel_event)
+        cache_key = str(_kwargs.get("prompt_cache_key") or _kwargs.get("session_id") or "").strip() or None
         if self._provider == "codex" and os.environ.get("JAEGER_CODEX_TRANSPORT", "").strip().lower() != "cli":
             try:
                 res = complete_codex_oauth(
@@ -631,6 +657,7 @@ class CliSubscriptionModel:
                     tools=tools,
                     cancel_event=cancel_event,
                     timeout_s=self.timeout_s,
+                    prompt_cache_key=cache_key,
                 )
                 res.setdefault("provider", "codex")
                 res.setdefault("finish_reason", "tool_calls" if res.get("tool_calls") else "stop")
@@ -642,7 +669,7 @@ class CliSubscriptionModel:
 
             try:
                 return AntigravityAcpModel(self.model_id, timeout_s=self.timeout_s).complete(
-                    messages, tools=tools, cancel_event=cancel_event,
+                    messages, tools=tools, cancel_event=cancel_event, session_id=cache_key,
                 )
             except RuntimeError:
                 logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)
@@ -705,6 +732,7 @@ class CliSubscriptionModel:
                         proc.kill()
                         return
 
+            stream_filter = ToolTagStreamFilter(enabled=bool(tools))
             stderr_t = threading.Thread(target=_drain_stderr, daemon=True)
             watch_t = threading.Thread(target=_watchdog, daemon=True)
             stderr_t.start()
@@ -713,9 +741,12 @@ class CliSubscriptionModel:
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
                     raw_lines.append(raw_line)
-                    _, maybe_err = self._consume_stream_line(raw_line, chunks, usage)
+                    _, maybe_err = self._consume_stream_line(raw_line, chunks, usage, stream_filter=stream_filter)
                     if maybe_err:
                         err_msg = maybe_err
+                tail = stream_filter.flush()
+                if tail:
+                    _emit_delta("text", tail)
                 proc.wait(timeout=5.0)
             finally:
                 done_evt.set()
@@ -730,14 +761,7 @@ class CliSubscriptionModel:
             if not content and err_msg:
                 raise RuntimeError(f"{self._provider} subscription error: {err_msg}")
             if not content and stdout.strip():
-                if self._provider == "codex":
-                    content, usage = _parse_codex_ndjson(stdout)
-                elif self._provider in ("agy", "agy-gemini", "agy-claude"):
-                    content, usage = parse_agy_json_output(stdout)
-                else:
-                    content, usage = _parse_json_cli_output(stdout, self._provider)
-                if content:
-                    _emit_delta("text", content)
+                content, usage = self._parse_buffered_output(stdout, has_tools=bool(tools))
         else:
             try:
                 stdout, stderr = proc.communicate(timeout=self.timeout_s)
@@ -746,14 +770,7 @@ class CliSubscriptionModel:
                 proc.communicate()
                 raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s") from None
             check_cancelled(cancel_event)
-            if self._provider == "codex":
-                content, usage = _parse_codex_ndjson(stdout)
-            elif self._provider in ("agy", "agy-gemini", "agy-claude"):
-                content, usage = parse_agy_json_output(stdout)
-            else:
-                content, usage = _parse_json_cli_output(stdout, self._provider)
-            if content:
-                _emit_delta("text", content)
+            content, usage = self._parse_buffered_output(stdout, has_tools=bool(tools))
         if proc.returncode != 0 and not content:
             detail = (stderr or stdout or "").strip().splitlines()
             tail = detail[-1] if detail else f"exit code {proc.returncode}"

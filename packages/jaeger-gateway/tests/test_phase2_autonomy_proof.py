@@ -256,3 +256,25 @@ def test_autonomous_background_model_prefers_cloud_coding_model_over_local_4b(mo
     primary = getattr(chosen, "primary", chosen)
     assert primary.model_id == "codex:gpt-6-sol"
     assert built[0] == "codex:gpt-6-sol"
+
+
+def test_task_board_reopen_clears_stale_verification(tmp_path: Path) -> None:
+    """Reopening a failed board item clears stale verification_json so the next attempt sees clean state."""
+    board = TaskBoard(tmp_path / "state")
+    item = board.add_batch([{
+        "title": "Retryable Deliverable",
+        "brief": "Write out/file.md",
+        "completion": {"artifacts": ["out/file.md"]},
+    }])[0]
+    board.move(item.item_id, "take", actor_kind="dispatcher", bot_id="codex")
+    board.move(
+        item.item_id,
+        "failed",
+        actor_kind="dispatcher",
+        text="Missing artifact",
+        verification={"status": "failed", "error": "Missing artifact"},
+    )
+    assert board.get(item.item_id).verification.get("status") == "failed"
+    reopened = board.move(item.item_id, "reopen", actor_kind="owner")
+    assert reopened.state == "ready"
+    assert reopened.verification == {}

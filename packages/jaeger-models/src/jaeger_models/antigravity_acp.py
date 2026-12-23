@@ -12,6 +12,7 @@ Layering invariant: lives in `jaeger-models` and imports only stdlib + sibling
 from __future__ import annotations
 
 import atexit
+import hashlib
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from jaeger_contracts import ModelProfile
 
 from .antigravity_cli import find_agy_binary
 from .providers import _emit_delta, check_cancelled
+from .structured_tools import ToolTagStreamFilter
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +74,14 @@ class AntigravityAcpClient:
         self._inbox: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._req_id = 0
         self._stderr_lines: list[str] = []
+        self._warm_sessions: dict[tuple[str, str], tuple[str, list[str]]] = {}
 
     def _alive(self) -> bool:
         return self._proc is not None and self._proc.poll() is None
 
     def close(self) -> None:
         with self._lock:
+            self._warm_sessions.clear()
             proc, self._proc = self._proc, None
             if proc is not None:
                 _kill_process_group(proc)
@@ -202,6 +206,36 @@ class AntigravityAcpClient:
                 if isinstance(params, Mapping):
                     on_update(params)
 
+    def _open_session(self, *, model_slug: str, timeout_s: float, cancel_event: threading.Event | None) -> str:
+        new_id = self._next_id()
+        self._send(
+            {
+                "jsonrpc": "2.0",
+                "id": new_id,
+                "method": "session/new",
+                "params": {"cwd": self._cwd, "mcpServers": []},
+            }
+        )
+        created = self._wait_response(new_id, timeout_s=min(25.0, timeout_s), cancel_event=cancel_event)
+        sid = str(created.get("sessionId") or "").strip()
+        if not sid:
+            raise RuntimeError("`agy acp` session/new did not return a sessionId.")
+        if model_slug and model_slug != "default":
+            set_id = self._next_id()
+            self._send(
+                {
+                    "jsonrpc": "2.0",
+                    "id": set_id,
+                    "method": "session/set_model",
+                    "params": {"sessionId": sid, "modelId": model_slug},
+                }
+            )
+            try:
+                self._wait_response(set_id, timeout_s=10.0, cancel_event=cancel_event, session_id=sid)
+            except RuntimeError:
+                logger.debug("`agy acp` session/set_model(%s) rejected; continuing with active session model", model_slug, exc_info=True)
+        return sid
+
     def prompt(
         self,
         prompt_text: str,
@@ -209,41 +243,31 @@ class AntigravityAcpClient:
         model_slug: str = "",
         timeout_s: float = 180.0,
         cancel_event: threading.Event | None = None,
+        suppress_tool_tags: bool = False,
+        session_key: str | None = None,
+        message_digests: Sequence[str] | None = None,
+        delta_prompt_text: str | None = None,
     ) -> tuple[str, dict[str, int]]:
-        """Run one prompt turn over the warm `agy acp` process with live delta streaming."""
+        """Run one prompt turn over the warm `agy acp` process with live delta streaming & optional session reuse."""
         with self._lock:
             check_cancelled(cancel_event)
             self._ensure_started(timeout_s=min(25.0, timeout_s))
-            new_id = self._next_id()
-            self._send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": new_id,
-                    "method": "session/new",
-                    "params": {"cwd": self._cwd, "mcpServers": []},
-                }
-            )
-            created = self._wait_response(new_id, timeout_s=min(25.0, timeout_s), cancel_event=cancel_event)
-            sid = str(created.get("sessionId") or "").strip()
+            cache_slot = (str(session_key).strip(), model_slug or "default") if session_key else None
+            digests = list(message_digests) if message_digests else []
+            sid = ""
+            effective_prompt = prompt_text
+            if cache_slot is not None and digests and delta_prompt_text:
+                cached = self._warm_sessions.get(cache_slot)
+                if cached is not None:
+                    cached_sid, prev_digests = cached
+                    if prev_digests and len(digests) > len(prev_digests) and digests[: len(prev_digests)] == prev_digests:
+                        sid = cached_sid
+                        effective_prompt = delta_prompt_text
             if not sid:
-                raise RuntimeError("`agy acp` session/new did not return a sessionId.")
-
-            if model_slug and model_slug != "default":
-                set_id = self._next_id()
-                self._send(
-                    {
-                        "jsonrpc": "2.0",
-                        "id": set_id,
-                        "method": "session/set_model",
-                        "params": {"sessionId": sid, "modelId": model_slug},
-                    }
-                )
-                try:
-                    self._wait_response(set_id, timeout_s=10.0, cancel_event=cancel_event, session_id=sid)
-                except RuntimeError:
-                    logger.debug("`agy acp` session/set_model(%s) rejected; continuing with active session model", model_slug, exc_info=True)
+                sid = self._open_session(model_slug=model_slug, timeout_s=timeout_s, cancel_event=cancel_event)
 
             chunks: list[str] = []
+            stream_filter = ToolTagStreamFilter(enabled=suppress_tool_tags)
 
             def _handle_update(params: Mapping[str, Any]) -> None:
                 upd = params.get("update")
@@ -256,7 +280,9 @@ class AntigravityAcpClient:
                     return
                 if kind == "agent_message_chunk":
                     chunks.append(text)
-                    _emit_delta("text", text)
+                    visible = stream_filter.feed(text)
+                    if visible:
+                        _emit_delta("text", visible)
                 elif kind == "agent_thought_chunk":
                     _emit_delta("thinking", text)
 
@@ -266,7 +292,7 @@ class AntigravityAcpClient:
                     "jsonrpc": "2.0",
                     "id": prompt_id,
                     "method": "session/prompt",
-                    "params": {"sessionId": sid, "prompt": [{"type": "text", "text": prompt_text}]},
+                    "params": {"sessionId": sid, "prompt": [{"type": "text", "text": effective_prompt}]},
                 }
             )
             result = self._wait_response(
@@ -276,6 +302,13 @@ class AntigravityAcpClient:
                 session_id=sid,
                 on_update=_handle_update,
             )
+            tail = stream_filter.flush()
+            if tail:
+                _emit_delta("text", tail)
+            if cache_slot is not None and digests:
+                self._warm_sessions[cache_slot] = (sid, digests)
+                if len(self._warm_sessions) > 32:
+                    self._warm_sessions.pop(next(iter(self._warm_sessions)))
             raw_usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
             usage = {
                 "prompt_tokens": int(raw_usage.get("inputTokens") or raw_usage.get("input_tokens") or 0),
@@ -347,12 +380,29 @@ class AntigravityAcpModel:
         _ = (temperature, max_tokens)
         check_cancelled(cancel_event)
         prompt_text = _render_transcript_prompt(messages, tools=tools)
+        session_key = str(_kwargs.get("session_id") or _kwargs.get("prompt_cache_key") or "").strip() or None
         acp = self.client or get_shared_agy_acp_client()
+        msg_digests: list[str] = []
+        delta_text: str | None = None
+        if session_key:
+            msg_digests = [
+                hashlib.sha256(json.dumps(dict(m), sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
+                for m in messages
+            ]
+            cached = acp._warm_sessions.get((session_key, self._slug or "default"))
+            if cached is not None:
+                prev_len = len(cached[1])
+                if prev_len and len(messages) > prev_len and msg_digests[:prev_len] == cached[1]:
+                    delta_text = _render_transcript_prompt(messages[prev_len:], tools=None)
         content, usage = acp.prompt(
             prompt_text,
             model_slug=self._slug,
             timeout_s=self.timeout_s,
             cancel_event=cancel_event,
+            suppress_tool_tags=bool(tools),
+            session_key=session_key,
+            message_digests=msg_digests,
+            delta_prompt_text=delta_text,
         )
         allowed_tools = tool_schema_names(tools) if tools else None
         cleaned_content, parsed_tool_calls = (

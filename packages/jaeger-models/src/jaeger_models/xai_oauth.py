@@ -348,6 +348,8 @@ class XaiOAuthModel:
             raise ValueError("xai-oauth model slug is required")
         self.base_url = validate_xai_https_url(self.base_url, field="base_url").rstrip("/")
         self.model_id = f"{XAI_OAUTH_PREFIX}{self.slug}"
+        self._cached_token: str = ""
+        self._cached_client: OpenAICompatModel | None = None
 
     @property
     def name(self) -> str:
@@ -356,16 +358,9 @@ class XaiOAuthModel:
     def profile(self, model_id: str) -> ModelProfile:
         return ModelProfile(model_id=model_id, provider="xai-oauth", context_window=256_000)
 
-    def complete(
-        self,
-        messages: Sequence[Mapping[str, Any]],
-        *,
-        tools: Sequence[Mapping[str, Any]] | None = None,
-        temperature: float = 0.2,
-        max_tokens: int = 2048,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        token = self.token_provider()
+    def _get_client(self, token: str) -> OpenAICompatModel:
+        if self._cached_client is not None and self._cached_token == token:
+            return self._cached_client
         client = OpenAICompatModel(
             self.slug,
             api_key=token,
@@ -373,6 +368,21 @@ class XaiOAuthModel:
             require_api_key=True,
             timeout_s=self.timeout_s,
         )
+        self._cached_token = token
+        self._cached_client = client
+        return client
+
+    def complete(
+        self,
+        messages: Sequence[Mapping[str, Any]],
+        *,
+        tools: Sequence[Mapping[str, Any]] | None = None,
+        temperature: float = 0.2,
+        max_tokens: int = 16384,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        token = self.token_provider()
+        client = self._get_client(token)
         result = client.complete(messages, tools=tools, temperature=temperature, max_tokens=max_tokens, **kwargs)
         result.setdefault("served_model", self.slug)
         result["model"] = self.model_id

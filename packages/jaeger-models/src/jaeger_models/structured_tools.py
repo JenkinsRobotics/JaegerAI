@@ -180,7 +180,84 @@ def extract_structured_tool_calls(
     return cleaned, calls
 
 
+_OPEN_TAG = "<jaeger_tool_calls>"
+_CLOSE_TAG = "</jaeger_tool_calls>"
+
+
+class ToolTagStreamFilter:
+    """Streaming prose filter that suppresses `<jaeger_tool_calls>...</jaeger_tool_calls>` from live UI deltas.
+
+    Normal prose chunks emit immediately with zero added latency; only a trailing prefix that could
+    begin `<jaeger_tool_calls>` (case-insensitive) is buffered until resolved, and everything inside
+    a tool-call block is held silently so raw XML/JSON never flashes in chat.
+    """
+
+    def __init__(self, *, enabled: bool = True) -> None:
+        self._enabled = bool(enabled)
+        self._in_tag = False
+        self._buf = ""
+
+    @staticmethod
+    def _partial_tag_suffix_len(text: str, tag: str) -> int:
+        low = text.lower()
+        max_check = min(len(low), len(tag) - 1)
+        for length in range(max_check, 0, -1):
+            if low.endswith(tag[:length]):
+                return length
+        return 0
+
+    def feed(self, chunk: str) -> str:
+        """Consume a streamed text delta and return only safe user-visible prose."""
+        if not chunk:
+            return ""
+        if not self._enabled:
+            return chunk
+        data = self._buf + chunk
+        self._buf = ""
+        out: list[str] = []
+        while data:
+            low = data.lower()
+            if not self._in_tag:
+                idx = low.find(_OPEN_TAG)
+                if idx != -1:
+                    if idx > 0:
+                        out.append(data[:idx])
+                    self._in_tag = True
+                    data = data[idx + len(_OPEN_TAG) :]
+                    continue
+                hold = self._partial_tag_suffix_len(data, _OPEN_TAG)
+                if hold:
+                    if hold < len(data):
+                        out.append(data[:-hold])
+                    self._buf = data[-hold:]
+                else:
+                    out.append(data)
+                break
+            close_idx = low.find(_CLOSE_TAG)
+            if close_idx != -1:
+                self._in_tag = False
+                data = data[close_idx + len(_CLOSE_TAG) :]
+                continue
+            hold = self._partial_tag_suffix_len(data, _CLOSE_TAG)
+            self._buf = data[-hold:] if hold else ""
+            break
+        return "".join(out)
+
+    def flush(self) -> str:
+        """Flush any non-tag trailing prose at stream end."""
+        if not self._enabled or not self._buf:
+            self._buf = ""
+            return ""
+        if self._in_tag:
+            self._buf = ""
+            return ""
+        rem = self._buf
+        self._buf = ""
+        return rem
+
+
 __all__ = [
+    "ToolTagStreamFilter",
     "extract_structured_tool_calls",
     "format_assistant_tool_calls",
     "render_tools_protocol_block",

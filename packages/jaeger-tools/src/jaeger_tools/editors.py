@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import difflib
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from typing import Protocol, runtime_checkable
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -327,12 +330,15 @@ def lint_guarded_edit(
     payload: dict,
     *,
     workspace: Path | None = None,
+    owner: str | None = None,
+    use_persistent_lsp: bool = True,
 ) -> EditOutcome:
-    """Apply an edit with fast fail-closed syntax gating and non-reverting semantic diagnostics.
+    """Apply an edit with <1ms fail-closed syntax gating and 80ms-grace persistent LSP diagnostics.
 
-    Hard parse/syntax errors roll back atomically so files are never left syntactically corrupted;
-    semantic/lint diagnostics (e.g., temporary undefined names during multi-step refactors) are
-    reported in the outcome message without rolling back the edit or double-spawning slow linters.
+    Hard parse/syntax errors (.py/.json/.toml/.yaml/.yml) roll back atomically before touching any
+    external server so files are never left syntactically corrupted. Semantic/lint diagnostics run
+    through `jaeger_lsp`'s persistent 80ms-grace manager (reporting only newly introduced issues
+    inline, or queueing slower verdicts for deferred delivery) and never revert valid multi-step edits.
     """
     from .diagnostics import diagnose_file
 
@@ -345,13 +351,63 @@ def lint_guarded_edit(
     if not outcome.ok:
         return outcome
 
-    # Verify UTF-8 persistence integrity on disk.
+    # 1. Verify UTF-8 persistence integrity on disk.
     try:
-        target.read_text(encoding="utf-8")
+        after_text = target.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         target.write_text(before_text, encoding="utf-8")
         return EditOutcome(False, f"{outcome.strategy}_rolled_back", str(target), f"Post-write readback failed: {exc}")
 
+    # 2. Fast (<1ms) fail-closed in-process syntax gate for Python/JSON/TOML/YAML.
+    try:
+        from jaeger_lsp.syntax_gates import check_syntax_text
+
+        after_syntax = check_syntax_text(target, after_text)
+        if after_syntax:
+            before_syntax = check_syntax_text(target, before_text)
+            if len(after_syntax) > len(before_syntax):
+                target.write_text(before_text, encoding="utf-8")
+                details = "; ".join(f"L{d.line}: {d.message}" for d in after_syntax[:5])
+                return EditOutcome(
+                    ok=False,
+                    strategy=f"{outcome.strategy}_rolled_back",
+                    path=str(target),
+                    message=f"Edit rolled back due to syntax error(s): {details}",
+                    replacements=0,
+                )
+    except ImportError:
+        logger.debug("Optional jaeger_lsp syntax gate unavailable for %s", target)
+
+    # 3. Persistent 80ms-grace LSP semantic delta check (never blocks writes on cold start).
+    if use_persistent_lsp:
+        try:
+            from jaeger_lsp import get_lsp_manager
+
+            lsp_out = get_lsp_manager().check_edit(
+                target,
+                pre_text=before_text,
+                post_text=after_text,
+                workspace=workspace,
+                owner=owner,
+            )
+            if lsp_out.available and lsp_out.inline:
+                lsp_errs = [d for d in lsp_out.diagnostics if d.severity == "error"]
+                if not lsp_errs:
+                    return outcome
+                advisory = "; ".join(f"L{d.line}: {d.message}" for d in lsp_errs[:5])
+                return EditOutcome(
+                    ok=True,
+                    strategy=outcome.strategy,
+                    path=outcome.path,
+                    message=f"{outcome.message} (LSP diagnostics [{lsp_out.server_id}]: {advisory})",
+                    replacements=outcome.replacements,
+                )
+            if lsp_out.available and lsp_out.deferred:
+                return outcome
+        except ImportError:
+            logger.debug("Optional persistent jaeger_lsp manager unavailable for %s", target)
+
+    # 4. Graceful fallback when no LSP server is installed for this language.
     after_report = diagnose_file(target, workspace=workspace)
     after_errors = [d for d in after_report.diagnostics if d.severity == "error"]
     if not after_errors:
@@ -359,7 +415,6 @@ def lint_guarded_edit(
 
     syntax_errors = [d for d in after_errors if _is_hard_syntax_error(d)]
     if syntax_errors:
-        # Confirm syntax error was newly introduced by comparing fast syntax parse on before_text.
         target.write_text(before_text, encoding="utf-8")
         before_report = diagnose_file(target, workspace=workspace)
         before_syntax_count = sum(1 for d in before_report.diagnostics if d.severity == "error" and _is_hard_syntax_error(d))
@@ -372,12 +427,10 @@ def lint_guarded_edit(
                 message=f"Edit rolled back due to syntax error(s): {details}",
                 replacements=0,
             )
-        # Re-apply edit if file already had those syntax errors before.
         outcome = editor.apply(target, payload)
         if not outcome.ok:
             return outcome
 
-    # Report non-syntax diagnostics directly to the model without reverting valid multi-step edits.
     advisory = "; ".join(f"L{d.line}: {d.message}" for d in after_errors[:5])
     return EditOutcome(
         ok=True,
