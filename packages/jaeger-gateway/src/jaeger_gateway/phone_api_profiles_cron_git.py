@@ -138,7 +138,40 @@ def register_phone_profiles_cron_git_routes(
 
     async def cron_blueprints_instantiate(request: web.Request) -> web.Response:
         await require_auth(request)
-        return json_error(404, "No cron blueprint matches the requested id on Jaeger.")
+        body = await read_json_object(request)
+        bp_id = str(body.get("blueprint_id") or body.get("id") or "").strip()
+        catalog = {
+            "daily-summary": {
+                "name": "Daily Summary",
+                "interval_seconds": 86400,
+                "prompt": "Provide a concise daily summary of active tasks and recent updates.",
+            },
+            "weekly-maintenance": {
+                "name": "Weekly Maintenance Check",
+                "interval_seconds": 604800,
+                "prompt": "Check repository status, health checks, and open maintenance items.",
+            },
+        }
+        bp = catalog.get(bp_id)
+        if bp is None:
+            return json_error(404, f"Cron blueprint '{bp_id}' not found on Jaeger.")
+        if store is None or not hasattr(store, "create_scheduled_job"):
+            return no_store_json(
+                {"detail": "Jaeger scheduler store is unavailable to instantiate cron blueprints.", "reason": "not_supported", "backend": "jaeger"},
+                status=501,
+            )
+        now = time.time()
+        interval = int(body.get("interval_seconds") or bp["interval_seconds"])
+        created = await asyncio.to_thread(
+            store.create_scheduled_job,
+            session_id=str(body.get("session_id") or "sess_jaeger_chat"),
+            prompt=str(body.get("prompt") or bp["prompt"]),
+            due_at=now + interval,
+            recurrence={"interval_s": interval},
+            metadata={"blueprint_id": bp_id, "name": str(body.get("name") or bp["name"]), "source": "phone_cron_blueprint"},
+        )
+        jid = str(created.get("job_id") or created.get("id") or "")
+        return no_store_json({"ok": True, "blueprint_id": bp_id, "job_id": jid, "job": created, "backend": "jaeger"}, status=201)
 
     async def cron_fire(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -395,18 +428,36 @@ def _register_webhooks_git_routes(
 
     async def messaging_platform_test(request: web.Request) -> web.Response:
         await require_auth(request)
-        pid = request.match_info["platform_id"]
+        pid = request.match_info["platform_id"].strip().lower()
         connected = False
+        configured = False
         if channel_hub is not None and hasattr(channel_hub, "status"):
             raw = await asyncio.to_thread(channel_hub.status)
-            if isinstance(raw, dict) and isinstance(raw.get(pid), dict):
-                connected = bool(raw[pid].get("connected", False))
+            if isinstance(raw, dict):
+                if isinstance(raw.get(pid), dict):
+                    connected = bool(raw[pid].get("connected", False))
+                    configured = True
+                adapters = raw.get("adapters")
+                if isinstance(adapters, dict) and isinstance(adapters.get(pid), dict):
+                    connected = connected or bool(adapters[pid].get("connected", False))
+                    configured = True
+                elif isinstance(adapters, (list, tuple)) and pid in {str(x).lower() for x in adapters}:
+                    configured = True
+                cfg_list = raw.get("configured_adapters")
+                if isinstance(cfg_list, (list, tuple)) and pid in {str(x).lower() for x in cfg_list}:
+                    configured = True
         if not connected:
             return no_store_json(
-                {"ok": False, "platform_id": pid, "reachable": False, "detail": "Platform is not configured or connected on Jaeger."},
+                {
+                    "ok": False,
+                    "platform_id": pid,
+                    "configured": configured,
+                    "reachable": False,
+                    "detail": "Platform is configured but not currently live-connected on Jaeger." if configured else "Platform is not configured or connected on Jaeger.",
+                },
                 status=503,
             )
-        return no_store_json({"ok": True, "platform_id": pid, "reachable": True})
+        return no_store_json({"ok": True, "platform_id": pid, "configured": True, "reachable": True})
 
     async def git_readonly_info(request: web.Request) -> web.Response:
         await require_auth(request)

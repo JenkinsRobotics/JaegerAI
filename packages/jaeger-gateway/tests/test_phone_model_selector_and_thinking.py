@@ -195,7 +195,7 @@ def test_switch_local_wires_thinking_slider_toggle_approval_and_model(tmp_path: 
         inv, state=state, execution_mode_setter=lambda mode: exec_modes.append(mode),
     )
     assert r_app["value"] == "smart"
-    assert exec_modes == ["bounded"]
+    assert exec_modes == ["workspace_sandbox"]
     assert chat_read("config.get", {"key": "approvals.mode", "session_id": s1["session_id"]}, "codex:gpt-6.3-astra", state=state) == {"value": "smart"}
 
     # 4. Global model switch without session_id works and updates model_selector

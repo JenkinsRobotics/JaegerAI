@@ -198,8 +198,8 @@ def test_hermes_openrpc_contract_bugfixes(tmp_path: Path) -> None:
     # 6. session.interrupt returns status="interrupted", phone_result session.resume sets queued=None (not [])
     s_int = dispatch_extended_phone_ws_rpc("session.interrupt", {"session_id": sid}, store=store, authority=None, caller=None, state=state, workspace_root=tmp_path)
     assert s_int is not None and s_int["status"] == "interrupted"
-    resumed = phone_result("session.resume", {"handle": {"session_id": sid, "title": "T", "execution_state": "idle", "created_at": "2026-01-01T00:00:00Z"}, "messages": [], "queued": []})
-    assert resumed["queued"] is None and resumed["info"]["desktop_protocol"] == "2"
+    resumed = phone_result("session.resume", {"handle": {"session_id": sid, "title": "T", "execution_state": "idle", "created_at": "2026-01-01T00:00:00Z"}, "messages": [], "queued": []}, hermes_wire=True)
+    assert resumed.get("queued") is None and resumed["info"]["desktop_protocol"] == "2"
 
     # 7. PhoneListener._as_epoch converts ISO timestamps to float epoch seconds
     assert PhoneListener._as_epoch("2026-12-22T00:00:00Z") > 1_700_000_000.0

@@ -447,10 +447,16 @@ def _handle_interaction_ws_rpc(
 
     if method in ("prompt.background", "prompt.btw"):
         sid = str(params.get("session_id") or "").strip()
-        text = str(params.get("text") or params.get("prompt") or "").strip()
+        text = str(params.get("text") or params.get("prompt") or params.get("content") or "").strip()
         if not sid or not text:
             raise ContractValidationError(4001, "session_id and text are required")
-        res = authority.dispatch("prompt.submit", {"session_id": sid, "text": text}, lambda _s, _c: None, caller=caller)
+        input_id = str(params.get("input_id") or f"{method.replace('.', '_')}_{uuid.uuid4().hex[:10]}")
+        res = authority.dispatch(
+            "prompt.submit",
+            {"session_id": sid, "prompt": text, "input_id": input_id},
+            lambda _s, _c: None,
+            caller=caller,
+        )
         return {"ok": True, "mode": method.split(".", 1)[1], "result": res}
 
     if method == "message.react":

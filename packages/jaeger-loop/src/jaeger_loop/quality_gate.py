@@ -13,7 +13,10 @@ introduced or worsened debt and never rewrites unrelated existing code.
 from __future__ import annotations
 
 import ast
+import logging
 import os
+
+_LOG = logging.getLogger(__name__)
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -115,7 +118,8 @@ def inspect_python_file_quality(
     try:
         src = path.read_text(encoding="utf-8", errors="replace")
         tree = ast.parse(src, filename=str(path))
-    except (OSError, SyntaxError):
+    except (OSError, SyntaxError) as exc:
+        _LOG.debug("Skipping quality gate AST inspection for %s: %s", path, exc)
         return []
 
     findings: list[QualityFinding] = []

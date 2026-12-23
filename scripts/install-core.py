@@ -30,7 +30,7 @@ def main() -> None:
     # same-named packages from an index. Third-party dependencies use pip.
     pip = [str(python), "-I", "-m", "pip"]
     artifacts = [str(p) for p in wheels]
-    subprocess.run([*pip, "install", *artifacts], check=True)
+    subprocess.run([*pip, "install", "--prefer-binary", *artifacts], check=True)
     if upgrading:
         # A new source revision can keep the same versions. Refresh just the
         # bundled wheels after dependency resolution, without fetching anything.

@@ -55,8 +55,9 @@ def _handle_live_probes(
         servers = [_norm_mcp_server(s) for s in raw.values() if isinstance(s, Mapping)]
         return {"servers": servers}
     if method == "connectors.accounts":
-        raw = state.get_section("connector_accounts") or {}
-        accounts = [dict(a) for a in raw.values() if isinstance(a, Mapping)]
+        merged = dict(state.get_section("connectors") or {})
+        merged.update(state.get_section("connector_accounts") or {})
+        accounts = [dict(a) for a in merged.values() if isinstance(a, Mapping)]
         return {"accounts": accounts}
     if method == "delegation.status":
         subs = state.get_section("subagents") or {}

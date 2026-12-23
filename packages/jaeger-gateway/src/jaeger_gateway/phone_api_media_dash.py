@@ -242,7 +242,23 @@ def _register_git_cron_local_routes(
 
     async def cron_blueprints(request: web.Request) -> web.Response:
         await require_auth(request)
-        return no_store_json({"blueprints": [], "backend": "jaeger"})
+        blueprints = [
+            {
+                "id": "daily-summary",
+                "name": "Daily Summary",
+                "description": "Summarize active workspace tasks, open items, and recent session activity once per day.",
+                "interval_seconds": 86400,
+                "prompt": "Provide a concise daily summary of active tasks and recent updates.",
+            },
+            {
+                "id": "weekly-maintenance",
+                "name": "Weekly Maintenance Check",
+                "description": "Run a non-destructive weekly workspace health and hygiene check.",
+                "interval_seconds": 604800,
+                "prompt": "Check repository status, health checks, and open maintenance items.",
+            },
+        ]
+        return no_store_json({"blueprints": blueprints, "count": len(blueprints), "backend": "jaeger"})
 
     async def cron_trigger(request: web.Request) -> web.Response:
         await require_auth(request)

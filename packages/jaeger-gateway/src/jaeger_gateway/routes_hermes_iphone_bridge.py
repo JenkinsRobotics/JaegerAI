@@ -517,6 +517,12 @@ async def _handle_standalone_fallback(
             return None
         return info
 
+    if path == "/auth/callback" and method == "GET":
+        code = (request.query.get("code") or "").strip()
+        if code and code in native_codes:
+            raise web.HTTPFound("/")
+        raise web.HTTPFound("/" if _auth_user() is not None else "/login")
+
     native_resp = await _standalone_native_auth(
         request, path=path, method=method, rev=rev, basic=basic, has_basic=has_basic,
         native_pending=native_pending, native_codes=native_codes, fallback_tokens=fallback_tokens,
@@ -720,6 +726,7 @@ def register_hermes_iphone_bridge_routes(
         require_auth=require_auth,
         state=bridge_state,
         mcp_provider=mcp_provider,
+        tools_provider=tools_provider,
         store=store,
     )
     register_phone_profiles_cron_git_routes(

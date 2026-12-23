@@ -359,6 +359,7 @@ def _register_kanban_ops_routes(
     ks: _KanbanStore,
     require_auth: Callable[[web.Request], Awaitable[Any]],
     models_provider: Callable[[], dict[str, Any]] | None = None,
+    plugins_dir: Path | None = None,
 ) -> None:
     """Register Kanban workflow, orchestration, dispatch, runs, profiles, WS, and plugin asset routes."""
 
@@ -492,7 +493,28 @@ def _register_kanban_ops_routes(
 
     async def dashboard_plugin_asset(req: web.Request) -> web.Response:
         await require_auth(req)
-        return _ok({"ok": False, "error": "Dashboard plugin asset not installed"}, status=404)
+        plugin_name = str(req.match_info.get("plugin_name") or "").strip()
+        rel_path = str(req.match_info.get("file_path") or "").strip().lstrip("/")
+        if (
+            plugins_dir is None
+            or not plugin_name
+            or "/" in plugin_name
+            or "\\" in plugin_name
+            or plugin_name.startswith(".")
+            or not rel_path
+        ):
+            return _ok({"ok": False, "error": "Dashboard plugin asset not found"}, status=404)
+        base = (plugins_dir / plugin_name).resolve()
+        plugins_root = plugins_dir.resolve()
+        target = (base / rel_path).resolve()
+        if plugins_root not in base.parents or (target != base and base not in target.parents):
+            return _ok({"ok": False, "error": "Invalid plugin asset path"}, status=403)
+        if not target.is_file():
+            return _ok({"ok": False, "error": "Dashboard plugin asset not installed"}, status=404)
+        import mimetypes
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        data = await asyncio.to_thread(target.read_bytes)
+        return web.Response(body=data, content_type=ctype, headers={"Cache-Control": "no-store"})
 
     app.router.add_post("/api/plugins/kanban/tasks/bulk", bulk_tasks)
     app.router.add_post("/api/plugins/kanban/tasks/{task_id}/reclaim", task_action)
@@ -533,8 +555,10 @@ def register_phone_kanban_routes(
     require_auth: Callable[[web.Request], Awaitable[Any]],
     state_dir: Path | None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
+    plugins_dir: Path | None = None,
 ) -> None:
     """Register all 46 `/api/plugins/kanban/*` routes + `/dashboard-plugins/*` safely."""
     ks = _KanbanStore((state_dir / "kanban_boards.json") if state_dir is not None else None)
     _register_kanban_board_and_task_routes(app, ks, require_auth)
-    _register_kanban_ops_routes(app, ks, require_auth, models_provider)
+    resolved_plugins = plugins_dir if plugins_dir is not None else ((state_dir / "plugins") if state_dir is not None else None)
+    _register_kanban_ops_routes(app, ks, require_auth, models_provider, plugins_dir=resolved_plugins)

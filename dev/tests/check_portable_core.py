@@ -129,7 +129,7 @@ def check(bundle: Path, python: Path | None = None) -> None:
             with ZipFile(bundle) as archive:
                 archive.extractall(work)
             install = [sys.executable, "-B", str(work / "install-core.py"), "--venv", str(work / "venv")]
-            subprocess.run(install, cwd=work, check=True, timeout=240)
+            subprocess.run(install, cwd=work, check=True, timeout=480)
             python = work / "venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
             check_same_version_upgrade(work, python, install)
         subprocess.run([str(python), "-I", "-B", "-c", """

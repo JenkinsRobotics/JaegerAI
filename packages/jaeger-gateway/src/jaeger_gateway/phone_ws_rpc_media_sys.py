@@ -281,6 +281,64 @@ def handle_media_and_attachments_ws_rpc(
     return None
 
 
+def _handle_connectors_ws_rpc(
+    method: str,
+    params: Mapping[str, Any],
+    *,
+    state: PhoneBridgeState,
+) -> dict[str, Any] | None:
+    conns = state.get_section("connectors") or {}
+    if method in ("connectors.list", "connectors.catalog"):
+        safe = [{k: v for k, v in c.items() if not any(f in k.lower() for f in _SECRET_FRAGMENTS)} for c in conns.values() if isinstance(c, dict)]
+        return {"available": True, "connectors": safe, "count": len(safe)}
+    if method == "connectors.tools":
+        return {"connector": str(params.get("connector") or "jaeger"), "toolkit_version": "0.0.9", "etag": "jaeger", "fetched_at": time.time(), "source": "cache", "stale": False, "tools": [], "connectors": list(conns.keys())}
+    if method == "connectors.policy.get":
+        pol = state.get_section("connector_policy") or {"default": "ask"}
+        rev = str(pol.get("revision") or "1")
+        eff = {"version": 1, "revision": rev, "issued_at_ms": int(time.time() * 1000), "mode": "unrestricted"}
+        return {"layers": [{"kind": "member", "revision": rev, "body": {"mode": "unrestricted"}}], "effective": eff, "policy": pol}
+    if method == "connectors.policy.set":
+        pol = {k: v for k, v in params.items() if not any(f in str(k).lower() for f in _SECRET_FRAGMENTS)}
+        now_s = time.time()
+        rev = str(int(now_s))
+        updated = state.update_section("connector_policy", lambda s: {**s, **pol, "revision": rev, "updated_at": now_s})
+        eff = {"version": 1, "revision": rev, "issued_at_ms": int(now_s * 1000), "mode": "unrestricted"}
+        return {"ok": True, "revision": rev, "effective": eff, "policy": updated}
+    if method == "connectors.accounts.rename":
+        aid = str(params.get("account_id") or params.get("id") or "").strip()
+        name = str(params.get("name") or "").strip()
+        accs = state.get_section("connector_accounts") or {}
+        if aid not in conns and aid not in accs:
+            raise ContractValidationError(4004, f"Connector account '{aid}' not found")
+        account: dict[str, Any] = {}
+        if aid in conns:
+            updated = state.update_section("connectors", lambda s: {**s, aid: {**s[aid], "name": name}})
+            account = dict(updated[aid])
+        if aid in accs:
+            updated_accs = state.update_section("connector_accounts", lambda s: {**s, aid: {**s[aid], "name": name}})
+            account = dict(updated_accs[aid])
+        return {"ok": True, "account": account}
+    if method == "connectors.accounts.remove":
+        aid = str(params.get("account_id") or params.get("id") or "").strip()
+        accs = state.get_section("connector_accounts") or {}
+        if aid not in conns and aid not in accs:
+            raise ContractValidationError(4004, f"Connector account '{aid}' not found")
+        if aid in conns:
+            state.update_section("connectors", lambda s: {k: v for k, v in s.items() if k != aid})
+        if aid in accs:
+            state.update_section("connector_accounts", lambda s: {k: v for k, v in s.items() if k != aid})
+        return {"ok": True, "removed": aid}
+    if method in ("connectors.operation.status", "connectors.operation.wake"):
+        oid = str(params.get("operation_id") or params.get("id") or "").strip()
+        ops = state.get_section("connector_ops") or {}
+        op = ops.get(oid)
+        if not isinstance(op, dict):
+            raise ContractValidationError(4004, f"Connector operation '{oid}' not found")
+        return {"ok": True, "operation": op}
+    return None
+
+
 def handle_system_and_misc_ws_rpc(
     method: str,
     params: Mapping[str, Any],
@@ -407,7 +465,17 @@ def handle_system_and_misc_ws_rpc(
         text = str(params.get("text") or params.get("instruction") or "").strip()
         if not sid or not text:
             raise ContractValidationError(4001, "session_id and text are required")
-        res = authority.dispatch("prompt.steer", {"session_id": sid, "text": text}, lambda _s, _c: None, caller=caller)
+        coord = getattr(authority, "_coordinator", None)
+        raw_gen = params.get("execution_generation")
+        if raw_gen is None and coord is not None and hasattr(coord, "active_generation"):
+            raw_gen = coord.active_generation(sid) or 1
+        exec_gen = max(1, int(raw_gen or 1))
+        res = authority.dispatch(
+            "prompt.steer",
+            {"session_id": sid, "text": text, "execution_generation": exec_gen},
+            lambda _s, _c: None,
+            caller=caller,
+        )
         return {"ok": True, "status": "steered", "subagent_id": sid, "text": text, "session_id": sid, "result": res}
 
     if method == "subagent.interrupt":
@@ -480,44 +548,7 @@ def handle_system_and_misc_ws_rpc(
         return {"ok": True, "lease": lease}
 
     if method.startswith("connectors."):
-        conns = state.get_section("connectors") or {}
-        if method in ("connectors.list", "connectors.catalog"):
-            safe = [{k: v for k, v in c.items() if not any(f in k.lower() for f in _SECRET_FRAGMENTS)} for c in conns.values() if isinstance(c, dict)]
-            return {"available": True, "connectors": safe, "count": len(safe)}
-        if method == "connectors.tools":
-            return {"connector": str(params.get("connector") or "jaeger"), "toolkit_version": "0.0.9", "etag": "jaeger", "fetched_at": time.time(), "source": "cache", "stale": False, "tools": [], "connectors": list(conns.keys())}
-        if method == "connectors.policy.get":
-            pol = state.get_section("connector_policy") or {"default": "ask"}
-            rev = str(pol.get("revision") or "1")
-            eff = {"version": 1, "revision": rev, "issued_at_ms": int(time.time() * 1000), "mode": "unrestricted"}
-            return {"layers": [{"kind": "member", "revision": rev, "body": {"mode": "unrestricted"}}], "effective": eff, "policy": pol}
-        if method == "connectors.policy.set":
-            pol = {k: v for k, v in params.items() if not any(f in str(k).lower() for f in _SECRET_FRAGMENTS)}
-            now_s = time.time()
-            rev = str(int(now_s))
-            updated = state.update_section("connector_policy", lambda s: {**s, **pol, "revision": rev, "updated_at": now_s})
-            eff = {"version": 1, "revision": rev, "issued_at_ms": int(now_s * 1000), "mode": "unrestricted"}
-            return {"ok": True, "revision": rev, "effective": eff, "policy": updated}
-        if method == "connectors.accounts.rename":
-            aid = str(params.get("account_id") or params.get("id") or "").strip()
-            name = str(params.get("name") or "").strip()
-            if aid not in conns:
-                raise ContractValidationError(4004, f"Connector account '{aid}' not found")
-            updated = state.update_section("connectors", lambda s: {**s, aid: {**s[aid], "name": name}})
-            return {"ok": True, "account": updated[aid]}
-        if method == "connectors.accounts.remove":
-            aid = str(params.get("account_id") or params.get("id") or "").strip()
-            if aid not in conns:
-                raise ContractValidationError(4004, f"Connector account '{aid}' not found")
-            state.update_section("connectors", lambda s: {k: v for k, v in s.items() if k != aid})
-            return {"ok": True, "removed": aid}
-        if method in ("connectors.operation.status", "connectors.operation.wake"):
-            oid = str(params.get("operation_id") or params.get("id") or "").strip()
-            ops = state.get_section("connector_ops") or {}
-            op = ops.get(oid)
-            if not isinstance(op, dict):
-                raise ContractValidationError(4004, f"Connector operation '{oid}' not found")
-            return {"ok": True, "operation": op}
+        return _handle_connectors_ws_rpc(method, params, state=state)
 
     return _handle_handoff_and_control_rpc(
         method,
