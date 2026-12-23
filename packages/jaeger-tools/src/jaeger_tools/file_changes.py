@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import stat
+import uuid
 from difflib import unified_diff
 from pathlib import Path
 from typing import Any
 
 from jaeger_authority import redact_text
 from jaeger_contracts import ToolResult
+
+from .editors import _resolve_lsp_owner, newly_introduced_syntax_errors
 
 logger = logging.getLogger(__name__)
 _PREVIEW_LIMIT = 65_536
@@ -101,20 +104,55 @@ def _diff(path, workspace, baseline, current) -> dict[str, Any]:
     }}
 
 
-def write_text_file(target: Path, workspace: Path, content: str) -> ToolResult:
-    """Write the authorized target. A byte match alone says nothing about behavior."""
+def write_text_file(
+    target: Path,
+    workspace: Path,
+    content: str,
+    *,
+    owner: str | None = None,
+) -> ToolResult:
+    """Atomically write the authorized target with pre-commit fail-closed syntax validation and LSP feedback."""
     if _identical_write(target, content):
         return ToolResult(
             "write_file", True, output="Unchanged. File already contains the requested text.",
             metadata={"changed": False},
         )
     before = change_snapshot(target, workspace)
+    before_text = before[1] if (before is not None and before[0]) else None
+    new_syntax = newly_introduced_syntax_errors(target, before_text=before_text, after_text=content)
+    if new_syntax:
+        details = "; ".join(f"L{ln}: {msg}" for _code, ln, msg in new_syntax[:5])
+        return ToolResult(
+            "write_file",
+            False,
+            error=f"Write rejected before commit due to syntax error(s): {details}",
+        )
+    orig_mode: int | None = None
+    try:
+        if target.exists() and not target.is_symlink():
+            orig_mode = target.stat().st_mode & 0o7777
+    except OSError:
+        orig_mode = None
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    stage_path = target.parent / f".jaeger_write_{os.getpid()}_{uuid.uuid4().hex[:8]}{target.suffix}"
+    try:
+        stage_path.write_text(content, encoding="utf-8")
+        if orig_mode is not None:
+            try:
+                os.chmod(stage_path, orig_mode)
+            except OSError:
+                logger.debug("Could not preserve mode on staged write %s", stage_path, exc_info=True)
+        os.replace(stage_path, target)
+    finally:
+        if stage_path.exists():
+            try:
+                stage_path.unlink()
+            except OSError:
+                logger.debug("Could not unlink staged write %s", stage_path, exc_info=True)
     display = target.relative_to(workspace) if target.is_relative_to(workspace) else target
     output = f"Wrote {len(content)} chars to {display}"
     current = change_snapshot(target, workspace)
-    metadata = {}
+    metadata: dict[str, Any] = {}
     # Reuse the exact bounded read already needed for the change preview.
     # Files outside the workspace or preview budget get no verification claim.
     local_text = target.is_relative_to(workspace) and len(content) <= _PREVIEW_LIMIT and "\0" not in content
@@ -128,4 +166,22 @@ def write_text_file(target: Path, workspace: Path, content: str) -> ToolResult:
         output += ". Saved bytes verified."
         metadata["write_verified"] = True
     metadata.update(_diff(target, workspace, before, current))
+    effective_owner = _resolve_lsp_owner(owner)
+    try:
+        from jaeger_lsp import get_lsp_manager
+
+        lsp_out = get_lsp_manager().check_edit(
+            target,
+            pre_text=before_text,
+            post_text=content,
+            workspace=workspace if target.is_relative_to(workspace) else target.parent,
+            owner=effective_owner,
+        )
+        if lsp_out.available and lsp_out.inline:
+            lsp_errs = [d for d in lsp_out.diagnostics if d.severity == "error"]
+            if lsp_errs:
+                advisory = "; ".join(f"L{d.line}: {d.message}" for d in lsp_errs[:5])
+                output += f" (LSP diagnostics [{lsp_out.server_id}]: {advisory})"
+    except ImportError:
+        logger.debug("Optional persistent jaeger_lsp manager unavailable for write_file %s", target)
     return ToolResult("write_file", True, output=output, metadata=metadata)

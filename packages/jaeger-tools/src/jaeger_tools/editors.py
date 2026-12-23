@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import difflib
+import json
 import logging
+import os
 import re
+import tomllib
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -324,6 +329,124 @@ def _is_hard_syntax_error(diag: Any) -> bool:
     )
 
 
+def _stdlib_syntax_errors(path: Path, text: str) -> list[tuple[str, int, str]]:
+    """Built-in stdlib syntax gate fallback so missing optional packages can never bypass fail-closed checks."""
+    suffix = path.suffix.lower()
+    if suffix == ".py":
+        try:
+            ast.parse(text, filename=str(path))
+        except SyntaxError as exc:
+            offender = (exc.text or "").strip()
+            msg = f"{exc.msg}: {offender!r}" if offender else (exc.msg or "invalid syntax")
+            return [("syntax-error", int(exc.lineno or 1), msg)]
+        return []
+    if suffix == ".json":
+        def _reject(token: str) -> Any:
+            raise ValueError(f"Invalid strict JSON constant: {token!r}")
+
+        try:
+            json.loads(text, parse_constant=_reject)
+        except json.JSONDecodeError as exc:
+            return [("json-decode-error", int(exc.lineno or 1), exc.msg or "JSON syntax error")]
+        except ValueError as exc:
+            return [("json-decode-error", 1, str(exc))]
+        return []
+    if suffix == ".toml":
+        try:
+            tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            return [("toml-decode-error", 1, str(exc))]
+        return []
+    return []
+
+
+def _syntax_signatures(path: Path, text: str) -> list[tuple[str, int, str]]:
+    """Return deterministic `(code, 1-based line, message)` syntax diagnostics (never bypasses on ImportError)."""
+    try:
+        from jaeger_lsp.syntax_gates import check_syntax_text
+
+        return [(d.code, int(d.line), d.message) for d in check_syntax_text(path, text)]
+    except ImportError:
+        logger.debug("jaeger_lsp.syntax_gates unavailable; using built-in stdlib syntax gate for %s", path)
+        return _stdlib_syntax_errors(path, text)
+
+
+def _line_shift_1based(before_text: str, after_text: str):
+    pre_lines = before_text.splitlines() if before_text else []
+    post_lines = after_text.splitlines() if after_text else []
+    if pre_lines == post_lines:
+        return lambda ln: ln
+    opcodes = difflib.SequenceMatcher(a=pre_lines, b=post_lines, autojunk=False).get_opcodes()
+
+    def _shift(line_1: int) -> int | None:
+        idx = max(0, line_1 - 1)
+        for tag, i1, i2, j1, _j2 in opcodes:
+            if i1 <= idx < i2:
+                return (idx - i1 + j1 + 1) if tag == "equal" else None
+            if idx < i1:
+                break
+        return len(post_lines) if post_lines else None
+
+    return _shift
+
+
+def newly_introduced_syntax_errors(
+    path: Path,
+    *,
+    before_text: str | None,
+    after_text: str,
+) -> list[tuple[str, int, str]]:
+    """Return syntax errors in `after_text` that were not already the same error in `before_text`.
+
+    Compares diff-shifted `(code, line, message)` signatures rather than raw error counts, so
+    replacing one syntax error with a different syntax error is caught fail-closed.
+    """
+    after_sigs = _syntax_signatures(path, after_text)
+    if not after_sigs:
+        return []
+    if before_text is None:
+        return after_sigs
+    before_sigs = _syntax_signatures(path, before_text)
+    if not before_sigs:
+        return after_sigs
+    shift = _line_shift_1based(before_text, after_text)
+    prior_keys: set[tuple[str, int, str]] = set()
+    for code, line, msg in before_sigs:
+        new_ln = shift(line)
+        if new_ln is not None:
+            prior_keys.add((code, new_ln, msg))
+    return [sig for sig in after_sigs if sig not in prior_keys]
+
+
+def _resolve_lsp_owner(explicit_owner: str | None) -> str | None:
+    if explicit_owner and str(explicit_owner).strip():
+        return str(explicit_owner).strip()
+    try:
+        from .registry import current_tool_session
+
+        sess = current_tool_session()
+        if sess:
+            return sess
+    except ImportError:
+        logger.debug("registry.current_tool_session unavailable during owner lookup")
+    try:
+        from jaeger_lsp import current_lsp_owner
+
+        return current_lsp_owner()
+    except ImportError:
+        logger.debug("jaeger_lsp.current_lsp_owner unavailable during owner lookup")
+        return None
+
+
+def _atomic_commit_file(stage_path: Path, target: Path, *, preserve_mode: int | None) -> None:
+    if preserve_mode is not None:
+        try:
+            os.chmod(stage_path, preserve_mode)
+        except OSError:
+            logger.debug("Could not preserve mode on staged file %s", stage_path, exc_info=True)
+    os.replace(stage_path, target)
+
+
 def lint_guarded_edit(
     path: Path,
     editor: EditEngine,
@@ -333,52 +456,69 @@ def lint_guarded_edit(
     owner: str | None = None,
     use_persistent_lsp: bool = True,
 ) -> EditOutcome:
-    """Apply an edit with <1ms fail-closed syntax gating and 80ms-grace persistent LSP diagnostics.
+    """Apply an edit via pre-commit staged validation, atomic `os.replace`, and 80ms persistent LSP.
 
-    Hard parse/syntax errors (.py/.json/.toml/.yaml/.yml) roll back atomically before touching any
-    external server so files are never left syntactically corrupted. Semantic/lint diagnostics run
-    through `jaeger_lsp`'s persistent 80ms-grace manager (reporting only newly introduced issues
-    inline, or queueing slower verdicts for deferred delivery) and never revert valid multi-step edits.
+    Candidate edits are applied to a sibling temporary file and validated against fail-closed
+    syntax gates BEFORE touching `path` on disk. Newly introduced syntax errors (detected by
+    diff-shifted `(code, line, message)` signatures, not just counts) are rejected without ever
+    modifying `path`. Semantic/lint diagnostics run post-commit through `jaeger_lsp`'s 80ms-grace
+    persistent manager with owner-isolated deferred delivery.
     """
     from .diagnostics import diagnose_file
 
     target = Path(path)
-    if not target.is_file():
-        return editor.apply(target, payload)
+    existed = target.is_file()
+    before_text: str | None = target.read_text(encoding="utf-8") if existed else None
+    orig_mode: int | None = None
+    if existed:
+        try:
+            orig_mode = target.stat().st_mode & 0o7777
+        except OSError:
+            orig_mode = None
 
-    before_text = target.read_text(encoding="utf-8")
-    outcome = editor.apply(target, payload)
-    if not outcome.ok:
-        return outcome
-
-    # 1. Verify UTF-8 persistence integrity on disk.
+    target.parent.mkdir(parents=True, exist_ok=True)
+    stage_path = target.parent / f".jaeger_stage_{os.getpid()}_{uuid.uuid4().hex[:8]}{target.suffix}"
     try:
-        after_text = target.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        target.write_text(before_text, encoding="utf-8")
-        return EditOutcome(False, f"{outcome.strategy}_rolled_back", str(target), f"Post-write readback failed: {exc}")
+        if before_text is not None:
+            stage_path.write_text(before_text, encoding="utf-8")
+        outcome = editor.apply(stage_path, payload)
+        if not outcome.ok:
+            msg = outcome.message.replace(str(stage_path), str(target))
+            return EditOutcome(False, outcome.strategy, str(target), msg, 0)
+        if not stage_path.is_file():
+            return EditOutcome(False, outcome.strategy, str(target), f"Editor produced no output for {target}", 0)
 
-    # 2. Fast (<1ms) fail-closed in-process syntax gate for Python/JSON/TOML/YAML.
-    try:
-        from jaeger_lsp.syntax_gates import check_syntax_text
+        # 1. Pre-commit UTF-8 verification on the staged candidate before touching target on disk.
+        try:
+            after_text = stage_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return EditOutcome(False, f"{outcome.strategy}_rolled_back", str(target), f"Candidate readback failed: {exc}")
 
-        after_syntax = check_syntax_text(target, after_text)
-        if after_syntax:
-            before_syntax = check_syntax_text(target, before_text)
-            if len(after_syntax) > len(before_syntax):
-                target.write_text(before_text, encoding="utf-8")
-                details = "; ".join(f"L{d.line}: {d.message}" for d in after_syntax[:5])
-                return EditOutcome(
-                    ok=False,
-                    strategy=f"{outcome.strategy}_rolled_back",
-                    path=str(target),
-                    message=f"Edit rolled back due to syntax error(s): {details}",
-                    replacements=0,
-                )
-    except ImportError:
-        logger.debug("Optional jaeger_lsp syntax gate unavailable for %s", target)
+        # 2. Pre-commit fail-closed syntax gate (never touches target on disk when invalid).
+        new_syntax = newly_introduced_syntax_errors(target, before_text=before_text, after_text=after_text)
+        if new_syntax:
+            details = "; ".join(f"L{ln}: {msg}" for _code, ln, msg in new_syntax[:5])
+            return EditOutcome(
+                ok=False,
+                strategy=f"{outcome.strategy}_rolled_back",
+                path=str(target),
+                message=f"Edit rolled back (rejected before commit) due to syntax error(s): {details}",
+                replacements=0,
+            )
 
-    # 3. Persistent 80ms-grace LSP semantic delta check (never blocks writes on cold start).
+        # 3. Atomic commit to disk via os.replace (preserving POSIX permissions).
+        _atomic_commit_file(stage_path, target, preserve_mode=orig_mode)
+    finally:
+        if stage_path.exists():
+            try:
+                stage_path.unlink()
+            except OSError:
+                logger.debug("Could not unlink staged file %s", stage_path, exc_info=True)
+
+    committed = EditOutcome(True, outcome.strategy, str(target), outcome.message.replace(str(stage_path), str(target)), outcome.replacements)
+    effective_owner = _resolve_lsp_owner(owner)
+
+    # 4. Persistent 80ms-grace LSP semantic delta check (never blocks writes on cold start).
     if use_persistent_lsp:
         try:
             from jaeger_lsp import get_lsp_manager
@@ -388,54 +528,35 @@ def lint_guarded_edit(
                 pre_text=before_text,
                 post_text=after_text,
                 workspace=workspace,
-                owner=owner,
+                owner=effective_owner,
             )
             if lsp_out.available and lsp_out.inline:
                 lsp_errs = [d for d in lsp_out.diagnostics if d.severity == "error"]
                 if not lsp_errs:
-                    return outcome
+                    return committed
                 advisory = "; ".join(f"L{d.line}: {d.message}" for d in lsp_errs[:5])
                 return EditOutcome(
                     ok=True,
-                    strategy=outcome.strategy,
-                    path=outcome.path,
-                    message=f"{outcome.message} (LSP diagnostics [{lsp_out.server_id}]: {advisory})",
-                    replacements=outcome.replacements,
+                    strategy=committed.strategy,
+                    path=committed.path,
+                    message=f"{committed.message} (LSP diagnostics [{lsp_out.server_id}]: {advisory})",
+                    replacements=committed.replacements,
                 )
             if lsp_out.available and lsp_out.deferred:
-                return outcome
+                return committed
         except ImportError:
             logger.debug("Optional persistent jaeger_lsp manager unavailable for %s", target)
 
-    # 4. Graceful fallback when no LSP server is installed for this language.
+    # 5. Graceful fallback when no LSP server is installed for this language.
     after_report = diagnose_file(target, workspace=workspace)
     after_errors = [d for d in after_report.diagnostics if d.severity == "error"]
     if not after_errors:
-        return outcome
-
-    syntax_errors = [d for d in after_errors if _is_hard_syntax_error(d)]
-    if syntax_errors:
-        target.write_text(before_text, encoding="utf-8")
-        before_report = diagnose_file(target, workspace=workspace)
-        before_syntax_count = sum(1 for d in before_report.diagnostics if d.severity == "error" and _is_hard_syntax_error(d))
-        if len(syntax_errors) > before_syntax_count:
-            details = "; ".join(f"L{d.line}: {d.message}" for d in syntax_errors[:5])
-            return EditOutcome(
-                ok=False,
-                strategy=f"{outcome.strategy}_rolled_back",
-                path=str(target),
-                message=f"Edit rolled back due to syntax error(s): {details}",
-                replacements=0,
-            )
-        outcome = editor.apply(target, payload)
-        if not outcome.ok:
-            return outcome
-
+        return committed
     advisory = "; ".join(f"L{d.line}: {d.message}" for d in after_errors[:5])
     return EditOutcome(
         ok=True,
-        strategy=outcome.strategy,
-        path=outcome.path,
-        message=f"{outcome.message} (post-edit diagnostics: {advisory})",
-        replacements=outcome.replacements,
+        strategy=committed.strategy,
+        path=committed.path,
+        message=f"{committed.message} (post-edit diagnostics: {advisory})",
+        replacements=committed.replacements,
     )

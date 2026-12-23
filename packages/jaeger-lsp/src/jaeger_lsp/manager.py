@@ -23,7 +23,8 @@ import sys
 import threading
 import time
 from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,22 @@ _VERDICT_CAP = 256
 _MAX_DEFERRED_OWNERS = 64
 _MAX_DEFERRED_PER_OWNER = 32
 _SEVERITY_MAP = {1: "error", 2: "warning", 3: "info", 4: "hint"}
+_LSP_OWNER: ContextVar[str | None] = ContextVar("jaeger_lsp_owner", default=None)
+
+
+@contextlib.contextmanager
+def bind_lsp_owner(owner: str | None) -> Iterator[None]:
+    """Bind the active session/worker owner ID for deferred LSP diagnostic isolation."""
+    token = _LSP_OWNER.set(str(owner).strip() if owner else None)
+    try:
+        yield
+    finally:
+        _LSP_OWNER.reset(token)
+
+
+def current_lsp_owner() -> str | None:
+    """Return the currently bound session/worker owner ID, if any."""
+    return _LSP_OWNER.get()
 
 
 @dataclass(frozen=True)
@@ -352,6 +369,8 @@ class LSPManager:
             lang_id = spec.language_ids.get(Path(abs_path).suffix.lower(), "plaintext")
             uri, _ver, seq_before = await client.sync_document(abs_path, post_text, language_id=lang_id)
             post_diags = await client.diagnose_synced(uri, seq_before=seq_before, wait_budget_s=self._wait_budget_s)
+            if me.superseded:
+                return None, baseline_text, spec.server_id
             if post_diags is None:
                 return None, baseline_text, spec.server_id
 
@@ -363,6 +382,8 @@ class LSPManager:
                     baseline = await client.diagnose_synced(b_uri, seq_before=b_seq, wait_budget_s=self._wait_budget_s) or []
                     # Restore server document state back to post_text after baseline check.
                     await client.sync_document(abs_path, post_text, language_id=lang_id)
+                if me.superseded:
+                    return None, baseline_text, spec.server_id
                 introduced = diff_introduced_diagnostics(
                     baseline,
                     post_diags,
@@ -370,6 +391,8 @@ class LSPManager:
                     post_text=post_text,
                 )
             self._remember_verdict(abs_path, post_text, post_diags)
+            if owner and not introduced:
+                self._take_deferred(owner, abs_path)
             return introduced, baseline_text, spec.server_id
         finally:
             if self._tail.get(abs_path) is me:
@@ -480,6 +503,13 @@ class LSPManager:
                 with contextlib.suppress(Exception):
                     await client.close()
             self._clients.clear()
+            current = asyncio.current_task()
+            pending = [t for t in asyncio.all_tasks() if t is not current and not t.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                with contextlib.suppress(Exception):
+                    await asyncio.gather(*pending, return_exceptions=True)
 
         with contextlib.suppress(Exception):
             asyncio.run_coroutine_threadsafe(_close_all(), loop).result(timeout=4.0)
@@ -516,6 +546,8 @@ __all__ = [
     "EditCheckOutcome",
     "LSPManager",
     "ServerSpec",
+    "bind_lsp_owner",
+    "current_lsp_owner",
     "discover_default_servers",
     "get_lsp_manager",
     "shutdown_lsp_manager",

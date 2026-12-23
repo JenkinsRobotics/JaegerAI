@@ -317,12 +317,16 @@ class ToolRegistry:
             if verdict.decision == DecisionKind.MODIFY and verdict.authorized_arguments is not None:
                 args = dict(verdict.authorized_arguments)
 
-        token = self._caller.set((actor, session_id))
+        effective_sess = session_id if session_id != "default" else (current_tool_session() or session_id)
+        token = self._caller.set((actor, effective_sess))
+        sess_token = _tool_session.set(effective_sess) if effective_sess and effective_sess != "default" else None
         try:
             return spec.handler(args)
         except Exception as exc:
             return ToolResult(tool_name=tool_name, ok=False, error=f"{type(exc).__name__}: {exc}")
         finally:
+            if sess_token is not None:
+                _tool_session.reset(sess_token)
             self._caller.reset(token)
 
     def execute_nested(self, name: str, arguments: Mapping[str, Any]) -> ToolResult:

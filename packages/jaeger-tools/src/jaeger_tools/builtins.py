@@ -149,7 +149,7 @@ def register_builtin_tools(
             return ToolResult("write_file", False, error="content is required")
         content = str(supplied)
         target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
-        return write_text_file(target, ws, content)
+        return write_text_file(target, ws, content, owner=_tool_session.get())
 
     _add(ToolSpec(
         name="write_file",
@@ -178,6 +178,7 @@ def register_builtin_tools(
             SearchReplaceEditor(),
             edit_payload,
             workspace=ws if ws in target.parents or target == ws else target.parent,
+            owner=_tool_session.get(),
         )
         return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "",
                           error=None if outcome.ok else outcome.message,
@@ -205,6 +206,7 @@ def register_builtin_tools(
             ApplyPatchEditor(),
             {"patch": str(args.get("patch") or "")},
             workspace=ws if ws in target.parents or target == ws else target.parent,
+            owner=_tool_session.get(),
         )
         return ToolResult("apply_patch", outcome.ok, output=outcome.message if outcome.ok else "",
                           error=None if outcome.ok else outcome.message,

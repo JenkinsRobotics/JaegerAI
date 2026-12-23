@@ -404,12 +404,103 @@ def _initial_context(loop: AgentLoop, prompt: str, history) -> tuple[TurnContext
     return ctx, used_call_ids
 
 
+def _drain_deferred_lsp_notes(session_id: str, *, wait_s: float = 0.0, errors_only: bool = False) -> str | None:
+    """Drain (or boundedly settle) owner-isolated deferred LSP diagnostics for ``session_id``."""
+    owner = str(session_id or "").strip()
+    if not owner:
+        return None
+    try:
+        from jaeger_lsp import get_lsp_manager
+    except ImportError:
+        logger.debug("Optional jaeger_lsp unavailable while draining deferred notes")
+        return None
+    mgr = get_lsp_manager()
+    notes = mgr.wait_deferred(owner, timeout_s=wait_s) if wait_s > 0 else mgr.drain_deferred(owner)
+    if not notes:
+        return None
+    lines: list[str] = []
+    for note in notes:
+        diags = [d for d in note.diagnostics if (d.severity == "error" if errors_only else True)]
+        if not diags:
+            continue
+        summary = "; ".join(f"L{d.line}: {d.message}" for d in diags[:6])
+        lines.append(f"- {note.path} [{note.server_id}]: {summary}")
+    if not lines:
+        return None
+    return (
+        "[LSP deferred diagnostics] Newly introduced diagnostics arrived from the persistent language server:\n"
+        + "\n".join(lines)
+        + "\nInspect and fix any real errors before finishing."
+    )
+
+
+def _maybe_turn_end_nudge(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    convergence: TaskConvergenceController,
+    *,
+    step: int,
+    has_edit_tool: bool,
+    has_verify_tool: bool,
+    lsp_checked: list[bool],
+) -> str | None:
+    if not lsp_checked[0]:
+        lsp_checked[0] = True
+        if lsp_msg := _drain_deferred_lsp_notes(ctx.session_id, wait_s=1.5, errors_only=True):
+            loop._emit("turn.lsp_deferred_nudge", {"step": step, "session_id": ctx.session_id})
+            return lsp_msg
+    nudge = convergence.maybe_finish_nudge(
+        workspace=loop._workspace,
+        has_edit_tool=has_edit_tool,
+        has_verify_tool=has_verify_tool,
+        verify_edits=loop._verify_after_edit,
+    )
+    if nudge:
+        loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
+    return nudge
+
+
+def _check_step_interrupts(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    state: _TurnState,
+    *,
+    step: int,
+    cancel_scope: Any,
+    mailbox: Any,
+    abort_priority: Any,
+) -> dict[str, Any] | None:
+    if cancel_scope is not None and getattr(cancel_scope, "is_cancelled", False):
+        loop._emit("turn.cancelled", {"step": step})
+        return {
+            "verdict": TurnVerdict.LOOP_HALTED.value,
+            "content": "Cancelled by CancelScope.",
+            "steps": step - 1,
+            "messages": ctx.messages,
+            "usage": dict(state.usage),
+        }
+    if mailbox is not None:
+        for m in mailbox.drain():
+            if m.priority == abort_priority:
+                loop._emit("turn.aborted", {"step": step, "reason": m.content})
+                return {
+                    "verdict": TurnVerdict.LOOP_HALTED.value,
+                    "content": f"Aborted: {m.content}",
+                    "steps": step - 1,
+                    "messages": ctx.messages,
+                    "usage": dict(state.usage),
+                }
+            state.apply_steer(m.content)
+            m.acknowledge()
+    return None
+
+
 def _attach_proof_hints(loop: AgentLoop, ctx: TurnContext, proof: Any, available_tool_names: set[str]) -> None:
     if not (proof.root and (proof.names or proof.command or proof.reads)):
         return
     # Only buffer live streaming on strict single-value extraction or exact-artifact write checks,
     # never on ordinary read/inspect/test coding turns.
-    if proof.answer or proof.names:
+    if proof.answer or proof.names or proof.reads:
         ctx.metadata["_pending_verification"] = True
     loop._middlewares.append(proof)
     if hint := proof.read_hint(available="read_file" in available_tool_names):
@@ -465,6 +556,7 @@ def execute_turn(
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
         tool_calls_made = 0
         tool_budget_warned = False
+        lsp_checked = [False]
         state = _TurnState(
             loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
             receipt=TurnVerificationReceipt(workspace=loop._workspace),
@@ -481,29 +573,10 @@ def execute_turn(
         slice_steps = max(1, max_steps)
         total_steps = slice_steps * (1 + min(2, max(0, extra_slices)))
         for step in range(1, total_steps + 1):
-            if cancel_scope is not None and getattr(cancel_scope, "is_cancelled", False):
-                loop._emit("turn.cancelled", {"step": step})
-                return {
-                    "verdict": TurnVerdict.LOOP_HALTED.value,
-                    "content": "Cancelled by CancelScope.",
-                    "steps": step - 1,
-                    "messages": ctx.messages,
-                    "usage": dict(state.usage),
-                }
-            if mailbox is not None:
-                incoming = mailbox.drain()
-                for m in incoming:
-                    if m.priority == MailPriority.ABORT:
-                        loop._emit("turn.aborted", {"step": step, "reason": m.content})
-                        return {
-                            "verdict": TurnVerdict.LOOP_HALTED.value,
-                            "content": f"Aborted: {m.content}",
-                            "steps": step - 1,
-                            "messages": ctx.messages,
-                            "usage": dict(state.usage),
-                        }
-                    state.apply_steer(m.content)
-                    m.acknowledge()
+            if halted := _check_step_interrupts(
+                loop, ctx, state, step=step, cancel_scope=cancel_scope, mailbox=mailbox, abort_priority=MailPriority.ABORT,
+            ):
+                return halted
 
             # Drain Stop and Steer before projecting a verified, single-field read.
             if literal := state.literal_reply():
@@ -583,16 +656,25 @@ def execute_turn(
                     ctx.messages.append({"role": "assistant", "content": content})
                     return state.finish(content, step, checkpoint=True)
                 if step < total_steps:
-                    nudge = convergence.maybe_finish_nudge(workspace=loop._workspace, has_edit_tool=has_edit_tool, has_verify_tool=has_verify_tool, verify_edits=loop._verify_after_edit)
-                    if nudge:
+                    if nudge := _maybe_turn_end_nudge(
+                        loop,
+                        ctx,
+                        convergence,
+                        step=step,
+                        has_edit_tool=has_edit_tool,
+                        has_verify_tool=has_verify_tool,
+                        lsp_checked=lsp_checked,
+                    ):
                         ctx.messages.append({"role": "user", "content": nudge})
-                        loop._emit("turn.verify_nudge", {"step": step, "files": list(convergence.mutated_files)})
                         continue
                 return state.finish(content, step, checkpoint=True)
 
             batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox)
             tool_calls_made += len(batch_results)
             strategy_hint = state.record_batch(batch_results)
+            if lsp_note := _drain_deferred_lsp_notes(ctx.session_id, wait_s=0.0):
+                loop._emit("turn.lsp_deferred_delivered", {"step": step, "session_id": ctx.session_id})
+                strategy_hint = f"{strategy_hint}\n\n{lsp_note}" if strategy_hint else lsp_note
             if proof.awaiting_run and proof.rejected >= 3:
                 ctx.messages.append({"role": "assistant", "content": ""})
                 return state.finish("", step)
