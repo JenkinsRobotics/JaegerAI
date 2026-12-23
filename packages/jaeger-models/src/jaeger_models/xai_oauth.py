@@ -319,6 +319,12 @@ def list_xai_oauth_models(
     except XaiOAuthError:
         logger.debug("Could not query live xAI /models list; using fallback catalog", exc_info=True)
     if entries:
+        from .grok_cli import _format_grok_display_name, _grok_sort_key
+
+        entries.sort(key=lambda item: _grok_sort_key(str(item["id"]).removeprefix(XAI_OAUTH_PREFIX)))
+        for item in entries:
+            bare = str(item["id"]).removeprefix(XAI_OAUTH_PREFIX)
+            item["label"] = _format_grok_display_name(bare)
         return entries
     return [
         {

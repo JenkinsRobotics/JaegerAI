@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import sys
-import tempfile
 import threading
 import time
-from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_models import (
@@ -36,6 +33,7 @@ from jaeger_models import (
     list_omlx_models,
     list_resident_local_models,
     list_resident_omlx_models,
+    model_capabilities,
     on_device_runtime_info,
     recommend_models,
     resolve_ollama_cloud_key,
@@ -73,26 +71,27 @@ _PROVIDER_LABELS: dict[str, str] = {
     "ollama": "Ollama (Local)",
     "ollama_local": "Ollama (Local)",
     "omlx_local": "oMLX (Local)",
+    "omlx": "oMLX (Local)",
     "omlx_remote": "oMLX (Remote)",
     "ollama_remote": "Ollama (Remote)",
     "local_gguf": "On-Device GGUF",
     "local_mlx": "On-Device MLX",
     "ollama_cloud": "Ollama Cloud",
-    "codex": "ChatGPT (Subscription)",
-    "chatgpt": "ChatGPT (Subscription)",
-    "xai-oauth": "Grok (xAI OAuth)",
-    "agy": "Antigravity (Subscription)",
-    "agy-gemini": "Gemini (Antigravity)",
-    "agy-claude": "Claude (Antigravity)",
-    "agy-acp": "Antigravity ACP (Warm)",
-    "grok": "Grok (Subscription)",
-    "claude": "Claude (Subscription)",
-    "gemini-cli": "Gemini (Subscription)",
+    "codex": "OpenAI (ChatGPT OAuth)",
+    "chatgpt": "OpenAI (ChatGPT OAuth)",
+    "xai-oauth": "xAI Grok OAuth (SuperGrok / Premium+)",
+    "agy": "Antigravity",
+    "agy-gemini": "Google Gemini (Antigravity)",
+    "agy-claude": "Anthropic Claude (Antigravity)",
+    "agy-acp": "Antigravity Warm (ACP)",
+    "grok": "xAI Grok (SuperGrok CLI)",
+    "claude": "Anthropic Claude (CLI)",
+    "gemini-cli": "Google Gemini (CLI)",
     "gemini": "Google Gemini",
     "anthropic": "Anthropic",
     "openai": "OpenAI",
     "openrouter": "OpenRouter",
-    "xai": "xAI",
+    "xai": "xAI Grok",
     "deepseek": "DeepSeek",
 }
 
@@ -226,6 +225,17 @@ def models_info(rt: Any) -> dict[str, Any]:
         norm_provider = str(pricing["provider"] or prov or "ollama")
         is_cloud = pricing["data_residency"] != "local_on_device"
         chat_capable = is_chat_capable_model_id(mid)
+        caps = model_capabilities(mid, provider=norm_provider)
+        raw_efforts = entry.get("supported_efforts")
+        if isinstance(raw_efforts, list) and raw_efforts:
+            caps["reasoning_efforts"] = list(raw_efforts)
+            caps["reasoning"] = True
+        if isinstance(entry.get("context_window"), int) and entry["context_window"] > 0:
+            caps["context_tokens"] = int(entry["context_window"])
+        if not chat_capable:
+            caps["reasoning"] = False
+            caps["can_disable_reasoning"] = False
+            caps["reasoning_efforts"] = []
         models.append(
             {
                 **dict(entry),
@@ -235,6 +245,7 @@ def models_info(rt: Any) -> dict[str, Any]:
                 "is_cloud": is_cloud,
                 "residency": "cloud" if is_cloud else "local",
                 "chat_capable": chat_capable,
+                "capabilities": caps,
                 "recommended": mid == preferred and not is_cloud and chat_capable and entry.get("available", True) is True,
                 "size_gb": round(size_b / (1024**3), 2) if (size_b and size_b > 50_000) else None,
                 "pricing": pricing,
@@ -243,7 +254,12 @@ def models_info(rt: Any) -> dict[str, Any]:
 
     sub_entries = discover_cli_subscription_models()
     if hasattr(rt, "xai_access"):
-        sub_entries.extend(rt.xai_access.list_models())
+        xai_entries = rt.xai_access.list_models()
+        if xai_entries:
+            # Place direct xAI OAuth right after Codex/OpenAI ahead of CLI fallback.
+            codex_first = [e for e in sub_entries if e.get("provider") in ("codex", "chatgpt")]
+            rest_sub = [e for e in sub_entries if e.get("provider") not in ("codex", "chatgpt")]
+            sub_entries = [*codex_first, *xai_entries, *rest_sub]
     for sub_entry in sub_entries:
         _append(sub_entry)
     for nm in discover_local_models(rt.state_dir):

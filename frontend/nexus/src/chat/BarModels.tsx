@@ -9,7 +9,7 @@ function useList(key:string){
 }
 import type {ModelInfo,ModelOptions,Gateway} from '../gateway/index.ts';
 import type {ComposerProps} from './Composer.tsx';
-import {type Effort,EFFORTS} from './composer-model.ts';
+import {type Effort,EFFORTS,effortFromValue,effortLabel} from './composer-model.ts';
 
 // Adapted from the Hermes desktop model-catalog-menu and model-edit-submenu.
 function usage(model?:ModelInfo){
@@ -19,11 +19,11 @@ function usage(model?:ModelInfo){
   return `${Math.round(u.remaining_percent)}% left`+(reset&&Number.isFinite(reset.valueOf())?' · resets '+reset.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'');
 }
 const providerName=(m:ModelInfo)=>m.providerLabel||m.provider||'Other';
-const effortName=(e:string)=>e==='medium'?'Med':e.charAt(0).toUpperCase()+e.slice(1);
+const effortName=(e:string)=>EFFORTS.includes(e as Effort)?effortLabel(e as Effort):(e==='medium'?'Med':e.charAt(0).toUpperCase()+e.slice(1));
 type Props={state:ChatState;api?:Gateway['composer'];pick:ComposerProps['onPickModel'];follow?:ComposerProps['onDefault'];refresh:ComposerProps['onRefresh'];close:()=>void;effort:Effort;setEffort:ComposerProps['onSetEffort']};
 export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}:Props){
   const [q,search]=useState(''),[provider,filter]=useState(()=>saved('provider')||''),[panel,show]=useState(''),[custom,change]=useState('');
-  const [order,sort]=useState<Order>((saved('order') as Order)||'alpha'),[only,favs]=useState(saved('only')==='true'),[busy,wait]=useState(false),[error,fail]=useState('');
+  const [order,sort]=useState<Order>((saved('order') as Order)||'curated'),[only,favs]=useState(saved('only')==='true'),[busy,wait]=useState(false),[error,fail]=useState('');
   const [favorites,star]=useList('favorites'),[recent,remember]=useList('recent'),[hidden,hide]=useList('hidden'),[added,add]=useList('custom');
   const [detail,inspect]=useState('');
   const [highlighted,highlight]=useState('');
@@ -68,7 +68,7 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
   }
   function options(m:ModelInfo,patch:ModelOptions){
     void action(async()=>{
-      if(m.id===active&&patch.effort&&EFFORTS.includes(patch.effort as Effort)&&!m.capabilities?.reasoning_efforts){
+      if(m.id===active&&patch.effort&&EFFORTS.includes(patch.effort as Effort)){
         if(!setEffort||await setEffort(patch.effort as Effort)===false)throw Error();
       }else{
         if(!api?.modelOptions)throw Error();
@@ -78,15 +78,17 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
   }
   function details(m:ModelInfo){
     const caps=m.capabilities,opts=m.options;
-    const levels=caps?.reasoning_efforts??(m.id===active?EFFORTS:[]);
+    const levels=caps?.reasoning_efforts?.length?caps.reasoning_efforts:(m.id===active?EFFORTS:[]);
     const current=opts?.effort||(m.id===active?effort:'');
+    const thinkingOn=effortFromValue(current||'medium')!=='none';
     return <div className="mp-detail">
       <button autoFocus onClick={()=>{inspect('');fail('');}}>‹　{m.label}</button>
       <small>Options</small>
+      {!!levels.length&&<button role="switch" aria-checked={thinkingOn} disabled={busy} onClick={()=>options(m,{effort:thinkingOn?'none':'medium'})}>Thinking · {thinkingOn?'On':'Off'}<i/></button>}
       {caps?.fast&&<button role="switch" aria-checked={!!opts?.fast} disabled={busy} onClick={()=>options(m,{fast:!opts?.fast})}>Fast<i/></button>}
       {caps?.service_tiers?.map(t=><button key={t} disabled={busy} onClick={()=>options(m,{service_tier:t})}>{effortName(t)}{opts?.service_tier===t&&<Check/>}</button>)}
       {!!caps?.context_tokens&&<button role="switch" disabled={busy} aria-checked={!!opts?.extended_context} onClick={()=>options(m,{extended_context:!opts?.extended_context})}>Extended context ({caps.context_tokens.toLocaleString()})<i/></button>}
-      {!!levels.length&&<small>Reasoning effort</small>}
+      {!!levels.length&&<small>Thinking effort</small>}
       {levels.map(e=><button key={e} disabled={busy} aria-pressed={current===e} onClick={()=>options(m,{effort:e})}>{effortName(e)}{current===e&&<Check/>}</button>)}
       {!caps&&<small>{m.id===active?'Speed and context options unavailable.':'No per-model options reported by Jaeger.'}</small>}
     </div>;
@@ -115,12 +117,12 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
           e.preventDefault();e.stopPropagation();
         }
       }}/></div>
-      <button aria-label="Filter" aria-expanded={panel==='filter'} data-applied={only||order!=='alpha'} onClick={()=>section('filter')}><ListFilter/>Filter</button>
+      <button aria-label="Filter" aria-expanded={panel==='filter'} data-applied={only||order!=='curated'} onClick={()=>section('filter')}><ListFilter/>Filter</button>
       <div className="mp-provider"><select aria-label="Filter provider" value={provider} onChange={e=>{filter(e.target.value);show('');inspect('');}}><option value="">All providers</option>{[...providers].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select><ChevronDown/></div>
     </div>
     <div className="mp-list" ref={list} data-slot="model-catalog-menu">
     {panel==='filter'&&<fieldset><label><input type="checkbox" checked={only} onChange={()=>favs(!only)}/> Favorites only</label>
-      {([['recent','Most recently used'],['alpha','Alphabetical order'],['coding','Coding tasks'],['everyday','Everyday tasks']] as const).map(([id,label])=><label key={id}><input type="radio" name="nx-order" checked={order===id} onChange={()=>sort(id)}/> {label}</label>)}
+      {([['curated','Newest & best first'],['recent','Most recently used'],['alpha','Alphabetical order'],['coding','Coding tasks'],['everyday','Everyday tasks']] as const).map(([id,label])=><label key={id}><input type="radio" name="nx-order" checked={order===id} onChange={()=>sort(id)}/> {label}</label>)}
       <small>Uses task scores when available, otherwise Jaeger’s configured model.</small></fieldset>}
     {panel==='add'&&<form onSubmit={e=>{e.preventDefault();const id=custom.trim();if(!id||all.some(m=>m.id===id))return fail('Enter a new model ID.');add([...added,id]);filter('');search(id);favs(false);change('');section('');}}><small>Add an existing provider model by ID. This does not install it.</small><div className="mp-add"><input autoFocus required aria-label="Model ID" placeholder="Model ID" maxLength={160} value={custom} onChange={e=>change(e.target.value)}/><button>Add</button></div></form>}
     {editing&&<small>Checked models appear in this picker.</small>}

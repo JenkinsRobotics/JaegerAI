@@ -1,6 +1,6 @@
 # JaegerAI 803-API Complete Surface Index
 
-Generated against `0.0.9-dev` commit `67e9e7e98` from [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `fe412aa8e` from [`registry.json`](registry.json).
 
 > **Honesty rule:** `repo_status` is static source matching only. `verification_level` separates `registered`, `reachable`, `auth_verified`, `behavior_verified`, and `recovery_verified`. `verified` is `true` ONLY for `behavior_verified` or `recovery_verified` — an authorization rejection (`403` / `4003`) records `auth_verified` with `verified=false`.
 

@@ -343,8 +343,13 @@ def register_models_routes(
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body
-        if "reasoning_effort" in body and body["reasoning_effort"] not in ("low", "medium", "high"):
-            return web.json_response({"ok": False, "error": "Unsupported thinking effort"}, status=400)
+        if "reasoning_effort" in body:
+            from jaeger_models import normalize_reasoning_effort
+
+            norm_effort = normalize_reasoning_effort(body["reasoning_effort"], default=None)
+            if norm_effort is None:
+                return web.json_response({"ok": False, "error": "Unsupported thinking effort"}, status=400)
+            body = {**body, "reasoning_effort": norm_effort}
         if "routing_mode" in body and str(body["routing_mode"]).strip().lower() not in ("primary_fallback", "jev"):
             return web.json_response({"ok": False, "error": "Unsupported routing_mode"}, status=400)
         try:

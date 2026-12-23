@@ -12,17 +12,28 @@ import {
   type EffortSave,
 } from './composer-model.ts';
 
-test('effort label mapping: low / medium / high as Low / Med / High, in the menu order', () => {
-  assert.deepEqual(EFFORTS.map(effortLabel), ['Low', 'Med', 'High']);
+test('effort label mapping: full thinking ladder in menu order', () => {
+  assert.deepEqual(EFFORTS.map(effortLabel), ['Off', 'Min', 'Low', 'Med', 'High', 'XHigh', 'Max', 'Ultra']);
+  assert.equal(effortLabel('none'), 'Off');
+  assert.equal(effortLabel('minimal'), 'Min');
   assert.equal(effortLabel('low'), 'Low');
   assert.equal(effortLabel('medium'), 'Med');
   assert.equal(effortLabel('high'), 'High');
+  assert.equal(effortLabel('xhigh'), 'XHigh');
+  assert.equal(effortLabel('max'), 'Max');
+  assert.equal(effortLabel('ultra'), 'Ultra');
 });
 
 test('the gateway value is read from reasoning_effort, case and spacing ignored; anything else is the default', () => {
+  assert.equal(effortFromValue('off'), 'none');
+  assert.equal(effortFromValue('none'), 'none');
+  assert.equal(effortFromValue('min'), 'minimal');
   assert.equal(effortFromValue('low'), 'low');
   assert.equal(effortFromValue(' Med '), 'medium');
   assert.equal(effortFromValue('HIGH'), 'high');
+  assert.equal(effortFromValue('xhigh'), 'xhigh');
+  assert.equal(effortFromValue('MAX'), 'max');
+  assert.equal(effortFromValue('ultra'), 'ultra');
   assert.equal(effortFromValue('medium'), 'medium');
   assert.equal(effortFromValue('extreme'), DEFAULT_EFFORT);
   assert.equal(effortFromValue(undefined), DEFAULT_EFFORT);

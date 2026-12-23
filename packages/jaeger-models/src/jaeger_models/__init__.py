@@ -74,7 +74,14 @@ from .fallback_chain import (
     extract_error_rest_info,
     is_network_reachable,
 )
-from .hybrid_routing import VALID_ROUTING_MODES, HybridRoutingConfig, HybridRoutingStore
+from .hybrid_routing import VALID_REASONING_EFFORTS, VALID_ROUTING_MODES, HybridRoutingConfig, HybridRoutingStore
+from .reasoning_effort import (
+    EFFORT_LADDER,
+    clamp_reasoning_effort,
+    model_capabilities,
+    normalize_reasoning_effort,
+    supported_efforts_for_model,
+)
 from .hwfit import (
     BUILTIN_COOKBOOK,
     SUPPORTED_MODALITIES,
@@ -293,7 +300,13 @@ __all__ = [
     "SUPPORTED_MODALITIES",
     "StickyFallbackModel",
     "subscription_bucket_fallbacks",
+    "EFFORT_LADDER",
+    "VALID_REASONING_EFFORTS",
     "VALID_ROUTING_MODES",
+    "clamp_reasoning_effort",
+    "model_capabilities",
+    "normalize_reasoning_effort",
+    "supported_efforts_for_model",
     "DEFAULT_XAI_OAUTH_BASE_URL",
     "XAI_OAUTH_PREFIX",
     "XaiOAuthError",

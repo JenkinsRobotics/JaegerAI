@@ -113,7 +113,17 @@ def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, d
     if method == "cron.manage":
         return ("cron.changed", {"action": params.get("action") or "update"})
     if method == "config.set":
-        return ("model_catalog.changed", {"key": params.get("key") or "", "updated": True})
+        key = str(params.get("key") or "")
+        sid = str(params.get("session_id") or "")
+        if sid and key in ("model", "reasoning", "reasoning_effort", "thinking", "fast", "service_tier", "approval", "approval_mode", "approvals.mode", "yolo"):
+            info_patch = {
+                k: result[k]
+                for k in ("model", "provider", "reasoning_effort", "reasoning_effort_wire", "service_tier", "fast", "approval_mode", "yolo")
+                if k in result
+            }
+            if info_patch:
+                return ("session.info", {"session_id": sid, **info_patch})
+        return ("model_catalog.changed", {"key": key, "updated": True})
     if method == "message.react":
         return ("message.reaction", {"message_id": params.get("message_id") or "", "reaction": params.get("reaction") or params.get("emoji") or ""})
     if method in ("bot_relay.deliver", "bot_relay.reply"):
@@ -353,7 +363,7 @@ def _epoch_ts(val) -> float:
     return 0.0
 
 
-def phone_result(method, result, *, model="", hermes_wire=False):
+def phone_result(method, result, *, model="", hermes_wire=False, effort_info=None):
     if method in ("session.create", "session.resume"):
         handle = result["handle"]
         sid = handle["session_id"]
@@ -366,10 +376,12 @@ def phone_result(method, result, *, model="", hermes_wire=False):
         exec_gen = int(handle.get("execution_generation") or 0)
         started_ts = _epoch_ts(handle.get("created_at"))
         updated_ts = _epoch_ts(handle.get("updated_at") or handle.get("created_at"))
+        extra_info = dict(effort_info) if isinstance(effort_info, dict) else {}
         info = dict(model=options["model"], provider=options["provider"], profile="default",
                     profile_id="default", profile_name="default",
                     desktop_protocol="2", stored_session_id=sid, title=handle["title"], running=busy,
-                    archived=bool(handle.get("archived")), started_at=started_ts, last_active_at=updated_ts)
+                    archived=bool(handle.get("archived")), started_at=started_ts, last_active_at=updated_ts,
+                    **extra_info)
         snapshot = dict(
             session_id=sid, stored_session_id=sid, messages=messages, info=info,
             message_count=handle.get("message_count") or len(messages),
@@ -523,7 +535,7 @@ def _discover_skills_map(workspace_root=None):
     return skills
 
 
-def chat_read(method, params, model, *, state=None, store=None, workspace_root=None):
+def chat_read(method, params, model, *, state=None, store=None, workspace_root=None, routing_provider=None, execution_mode_getter=None):
     if method == "commands.catalog":
         skills = _discover_skills_map(workspace_root)
         pairs = [[cmd, meta["description"]] for cmd, meta in _SLASH_CATALOG.items()]
@@ -553,8 +565,55 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
                 for k, v in (state.get_section(sec_name) or {}).items():
                     if k != "_rev" and not any(b in str(k).lower() for b in secret_bits):
                         cfg[k] = v
+        sid = str(params.get("session_id") or "").strip()
+        live_effort = None
+        if state is not None and sid:
+            live_effort = (state.get_section("session_reasoning") or {}).get(sid)
+        if not live_effort and callable(routing_provider):
+            try:
+                snap = routing_provider() or {}
+                routing = snap.get("routing") if isinstance(snap.get("routing"), dict) else snap
+                if isinstance(routing, dict):
+                    live_effort = routing.get("reasoning_effort")
+            except Exception:  # noqa: BLE001
+                _LOG.debug("Could not read reasoning_effort from routing_provider", exc_info=True)
+                live_effort = None
+        effort_val = str(live_effort or cfg.get("reasoning_effort") or "medium").strip().lower() or "medium"
+        shown = bool(cfg.get("show_reasoning", True))
+        if key in ("reasoning", "reasoning_effort", "thinking"):
+            return {"value": effort_val, "display": "show" if shown else "hide"}
+        if key == "show_reasoning":
+            return {"value": "1" if shown else "0"}
+        if key in ("fast", "service_tier"):
+            tier = None
+            if state is not None and sid:
+                tier = (state.get_section("session_service_tier") or {}).get(sid)
+            tier_val = str(tier or cfg.get("service_tier") or cfg.get("fast") or "normal").strip().lower()
+            out_tier = {"priority": "fast", "on": "fast", "off": "normal"}.get(tier_val, tier_val or "normal")
+            if key == "service_tier":
+                return {"value": out_tier, "options": ["normal", "fast"]}
+            return {"value": out_tier}
+        if key in ("approvals.mode", "approval_mode", "approval", "yolo"):
+            mode = None
+            if state is not None and sid:
+                mode = (state.get_section("session_approval_mode") or {}).get(sid)
+            if not mode:
+                mode = cfg.get("approval_mode") or cfg.get("approvals.mode")
+            if not mode and callable(execution_mode_getter):
+                try:
+                    raw_exec = execution_mode_getter()
+                    em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
+                    mode = "off" if em == "full_access" else ("manual" if em == "supervised" else "smart")
+                except Exception:  # noqa: BLE001
+                    _LOG.debug("Could not read approval mode from execution_mode_getter", exc_info=True)
+                    mode = "smart"
+            mode_val = str(mode or "smart").strip().lower()
+            if key == "yolo":
+                return {"value": "1" if mode_val == "off" or bool(cfg.get("yolo")) else "0"}
+            return {"value": mode_val}
         defaults = {"theme": "auto", "skin": "default", "details_mode": "collapsed",
-                    "density": "off", "busy": "queue"}
+                    "density": "off", "busy": "queue", "reasoning_effort": effort_val,
+                    "approval_mode": str(cfg.get("approval_mode") or "smart")}
         merged = {**defaults, **cfg}
         if key == "full":
             return {"config": merged}

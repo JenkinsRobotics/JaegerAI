@@ -1,27 +1,88 @@
 import logging
 import re
 
+from jaeger_models import model_capabilities
+
 _log = logging.getLogger(__name__)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
+_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/+-]{0,126}$")
+_SMART_DASH_FLAG_RE = re.compile(r"[\u2012\u2013\u2014\u2015](provider|reasoning|global|session|refresh|once|fast)")
+
+_PROVIDER_PRIORITY: tuple[str, ...] = (
+    "codex",
+    "chatgpt",
+    "xai-oauth",
+    "grok",
+    "agy-gemini",
+    "agy-claude",
+    "agy-acp",
+    "omlx",
+    "gguf",
+    "ollama_cloud",
+    "ollama",
+    "openai",
+    "anthropic",
+    "gemini",
+    "openrouter",
+    "xai",
+)
+
+_PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
+    "openai-codex": ("codex", "chatgpt", "openai"),
+    "openai": ("codex", "openai", "chatgpt"),
+    "chatgpt": ("codex", "chatgpt"),
+    "chatgpt-codex": ("codex", "chatgpt"),
+    "xai": ("xai-oauth", "grok", "xai"),
+    "x-ai": ("xai-oauth", "grok", "xai"),
+    "grok-oauth": ("xai-oauth", "grok"),
+    "xai-grok-oauth": ("xai-oauth", "grok"),
+    "omlx_local": ("omlx",),
+    "ollama_local": ("ollama",),
+    "ollama-cloud": ("ollama_cloud",),
+    "antigravity": ("agy-gemini", "agy-acp", "agy-claude", "agy"),
+    "google": ("agy-gemini", "gemini", "gemini-cli"),
+    "anthropic": ("agy-claude", "claude", "anthropic"),
+}
+
 
 def _ok(s):
     return isinstance(s, str) and _ID.fullmatch(s) is not None and ".." not in s and "//" not in s
+
+
+def _ok_model(s):
+    return (
+        isinstance(s, str)
+        and _MODEL_ID.fullmatch(s) is not None
+        and ".." not in s
+        and "//" not in s
+        and not s.startswith("/")
+        and not s.endswith("/")
+    )
+
 
 def _parts(mid):
     if not isinstance(mid, str) or mid.count(":") != 1:
         return None
     a, b = mid.split(":")
-    return (a, b) if _ok(a) and _ok(b) else None
+    return (a, b) if _ok(a) and _ok_model(b) else None
+
 
 def _label(v):
     if not isinstance(v, str) or not v or len(v) > 80:
         return None
-    if any(c in v for c in "/\\:\n\r\t") or ".." in v or "://" in v:
+    if any(c in v for c in "\\:\n\r\t") or ".." in v or "://" in v or "//" in v:
         return None
     if not v.isascii() or any(ord(c) < 32 for c in v):
         return None
     return v
+
+
+def _provider_sort_key(slug: str) -> tuple[int, str]:
+    try:
+        return (_PROVIDER_PRIORITY.index(slug), slug)
+    except ValueError:
+        return (len(_PROVIDER_PRIORITY), slug)
 
 def skills(rows):
     seen, names = set(), []
@@ -62,8 +123,9 @@ def options(data, selected):
         if cur_m not in bucket:
             bucket.append(cur_m)
     providers = []
-    for slug in sorted(groups):
-        mods = sorted(groups[slug])
+    for slug in sorted(groups, key=_provider_sort_key):
+        # Preserve curated newest-first catalog ordering instead of alphabetical scrambling.
+        mods = list(groups[slug])
         providers.append({"slug": slug, "name": labels.get(slug, slug), "is_current": slug == cur_p, "models": mods, "total_models": len(mods)})
     return {"model": cur_m, "provider": cur_p, "providers": providers}
 
@@ -88,7 +150,7 @@ _CLOUD_PROVIDERS = frozenset({
 
 
 def local_choice(data, provider, model):
-    if not _ok(provider) or not _ok(model) or provider not in ("omlx", "gguf"):
+    if not _ok(provider) or not _ok_model(model) or provider not in ("omlx", "gguf"):
         raise ValueError("invalid")
     want = "%s:%s" % (provider, model)
     for m in (data or {}).get("models") or ():
@@ -99,8 +161,37 @@ def local_choice(data, provider, model):
     raise ValueError("unmatched")
 
 
+def _resolve_provider_slug(data, slug: str, model: str = "") -> str:
+    """Resolve provider aliases (`openai-codex` -> `codex`, `xai` -> `xai-oauth`/`grok`, `omlx_local` -> `omlx`)."""
+    clean = str(slug or "").strip()
+    if not clean:
+        return clean
+    present_slugs: set[str] = set()
+    models_by_slug: dict[str, set[str]] = {}
+    for m in (data or {}).get("models") or ():
+        if not isinstance(m, dict) or m.get("chat_capable") is not True:
+            continue
+        p = _parts(m.get("id"))
+        if not p:
+            continue
+        row_slug = "ollama_cloud" if m.get("provider") == "ollama_cloud" else p[0]
+        row_bare = m["id"] if row_slug == "ollama_cloud" else p[1]
+        present_slugs.add(row_slug)
+        models_by_slug.setdefault(row_slug, set()).add(row_bare)
+    if clean in present_slugs and (not model or model in models_by_slug.get(clean, ())):
+        return clean
+    for candidate in _PROVIDER_ALIASES.get(clean.lower(), ()):
+        if candidate in present_slugs and (not model or model in models_by_slug.get(candidate, ())):
+            return candidate
+    for candidate in _PROVIDER_ALIASES.get(clean.lower(), ()):
+        if candidate in present_slugs:
+            return candidate
+    return clean
+
+
 def selectable_choice(data, provider, model):
     """Validate a chat-capable model choice across local runtimes and configured cloud providers."""
+    provider = _resolve_provider_slug(data, provider, model)
     if not _ok(provider):
         raise ValueError("invalid")
     if provider in ("omlx", "gguf"):
@@ -120,6 +211,28 @@ def selectable_choice(data, provider, model):
         if mid in candidates and (provider == mprov or mid.startswith(f"{provider}:")):
             return mid
     raise ValueError("unmatched")
+
+
+def _model_caps_for_phone(data, slug: str, name: str) -> dict:
+    """Return Hermes iOS model capabilities (`fast`, `reasoning`, `can_disable_reasoning`)."""
+    target_ids = {name} if slug == "ollama_cloud" else {f"{slug}:{name}", name}
+    raw_caps = None
+    for m in (data or {}).get("models") or ():
+        if not isinstance(m, dict):
+            continue
+        if str(m.get("id") or "") in target_ids and isinstance(m.get("capabilities"), dict):
+            raw_caps = m["capabilities"]
+            break
+    if raw_caps is None:
+        raw_caps = model_capabilities(f"{slug}:{name}" if slug and ":" not in name else name, provider=slug)
+    reasoning = bool(raw_caps.get("reasoning", True))
+    entry = {
+        "fast": bool(raw_caps.get("fast", False)),
+        "reasoning": reasoning,
+    }
+    if reasoning:
+        entry["can_disable_reasoning"] = bool(raw_caps.get("can_disable_reasoning", True))
+    return entry
 
 
 def picker(data, selected):
@@ -154,7 +267,7 @@ def picker(data, selected):
         if slug in usage_by_slug:
             item["usage"] = usage_by_slug[slug]
         item["capabilities"] = {
-            name: {"fast": False, "reasoning": False} for name in models
+            name: _model_caps_for_phone(data, slug, name) for name in models
         }
         rows.append(item)
     result["providers"] = rows
@@ -181,9 +294,10 @@ def _preferred_provider_slug(model: str, candidates: list[str]) -> str:
 
 def _parse_choice_tokens(raw: str) -> tuple[str | None, list[str]]:
     """Tokenize a Hermes model-switch string into (flag_provider, positional_tokens)."""
+    normalized = _SMART_DASH_FLAG_RE.sub(r"--\1", raw or "")
     flag_provider: str | None = None
     positionals: list[str] = []
-    tokens = raw.split()
+    tokens = normalized.split()
     i = 0
     while i < len(tokens):
         token = tokens[i]
@@ -203,7 +317,7 @@ def _parse_choice_tokens(raw: str) -> tuple[str | None, list[str]]:
         if token.startswith("--reasoning="):
             i += 1
             continue
-        if token == "--provider":
+        if token in ("--provider", "-p"):
             i += 1
             if i >= len(tokens) or tokens[i].startswith("-"):
                 raise ValueError("missing --provider value")
@@ -259,7 +373,7 @@ def parse_choice(data, params):
         else:
             prefix, model = left, right
 
-    sources = [p for p in (declared, flag_provider, prefix) if p]
+    sources = [_resolve_provider_slug(data, p, model) for p in (declared, flag_provider, prefix) if p]
     if sources and any(p != sources[0] for p in sources):
         raise ValueError("conflicting providers")
     slug = sources[0] if sources else None

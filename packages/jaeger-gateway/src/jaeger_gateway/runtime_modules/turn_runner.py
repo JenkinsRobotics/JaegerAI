@@ -176,12 +176,22 @@ def turn_budget_profile(rt: Any) -> dict[str, int]:
     """Scale the bounded agent loop with the owner-selected reasoning effort."""
     effort = str(rt.routing.load().reasoning_effort or "medium").strip().lower()
     profiles = {
-        "low": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+        "none": {"max_steps": 10, "extra_slices": 0, "max_tool_calls": 10, "max_read_stall": 4,
+                 "max_mutating_calls_per_step": 2},
+        "minimal": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+                    "max_mutating_calls_per_step": 2},
+        "low": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 4,
                 "max_mutating_calls_per_step": 2},
         "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
                    "max_mutating_calls_per_step": 4},
         "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
                  "max_mutating_calls_per_step": 8},
+        "xhigh": {"max_steps": 56, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
+                  "max_mutating_calls_per_step": 8},
+        "max": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
+                "max_mutating_calls_per_step": 8},
+        "ultra": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
+                  "max_mutating_calls_per_step": 8},
     }
     profile = dict(profiles.get(effort, profiles["medium"]))
     if os.environ.get("JAEGER_MAX_STEPS", "").strip():
@@ -639,9 +649,16 @@ def _execute_turn_inner(
                 layered_identity_prompt
                 + (guest_system_prompt_addendum() if guest else "")
                 + ("\nOwner conversation instructions:\n" + client_controls.system_prompt if client_controls.system_prompt else "")
-                + {"low": "\nReasoning effort: low. Use a direct approach to the task.",
-                   "medium": "",
-                   "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering."}[rt.routing.load().reasoning_effort]
+                + {
+                    "none": "\nReasoning effort: off. Answer directly and concisely without extended deliberation.",
+                    "minimal": "\nReasoning effort: minimal. Use the shortest direct approach to the task.",
+                    "low": "\nReasoning effort: low. Use a direct approach to the task.",
+                    "medium": "",
+                    "high": "\nReasoning effort: high. Examine alternatives and verify important assumptions before answering.",
+                    "xhigh": "\nReasoning effort: extra high. Think thoroughly, examine edge cases, and verify every assumption before answering.",
+                    "max": "\nReasoning effort: max. Apply deep systematic analysis and verify every assumption and edge case.",
+                    "ultra": "\nReasoning effort: ultra. Apply maximum-depth analysis, double-check all edge cases, and verify rigorously.",
+                }.get(str(rt.routing.load().reasoning_effort or "medium").strip().lower(), "")
                 + static_rules
                 + (("\n" + project_context_block) if project_context_block else "")
                 + skills_index_block

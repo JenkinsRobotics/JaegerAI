@@ -2,6 +2,7 @@
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
 import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionCompressResult, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
+import type { Effort } from './composer-model.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
@@ -401,7 +402,7 @@ export class ChatController {
     return this.state.models;
   }
   /** Change the thinking effort through the gateway and report whether it saved. */
-  async setEffort(effort: 'low' | 'medium' | 'high'): Promise<boolean> {
+  async setEffort(effort: Effort): Promise<boolean> {
     try {
       const routing = await this.gateway.setRouting({ reasoning_effort: effort });
       // Count it as saved only when the gateway echoes the chosen value back.

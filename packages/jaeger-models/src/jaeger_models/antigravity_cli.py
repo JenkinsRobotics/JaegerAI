@@ -220,6 +220,35 @@ def _run_agy_subcommand(binary: str, subcommand: str, timeout_s: float = 12.0) -
     return (proc.stdout or "") + "\n" + (proc.stderr or "")
 
 
+def _agy_model_sort_key(item: tuple[str, str]) -> tuple[int, int, int, str]:
+    """Order Antigravity models newest/highest-tier first (`Neon -> Carbon -> Hydrogen -> Helium`, `Opus -> Sonnet`)."""
+    slug = str(item[0] or "").strip().lower()
+    if slug.startswith("claude-"):
+        family_rank = 0 if "opus" in slug else (1 if "sonnet" in slug else (2 if "haiku" in slug else 3))
+    else:
+        family_rank = (
+            0 if "neon" in slug else
+            1 if "carbon" in slug else
+            2 if "hydrogen" in slug else
+            3 if "helium" in slug else
+            4 if "orchestrator" in slug else 5
+        )
+    tier_rank = (
+        0 if slug.endswith("-xhigh") else
+        1 if slug.endswith("-high") else
+        2 if slug.endswith("-medium") else
+        3 if slug.endswith("-low") else 4
+    )
+    # Extract version major/minor inverted so newer versions sort first.
+    m = re.search(r"(\d+)[.-](\d+)", slug)
+    if m:
+        ver_rank = -(int(m.group(1)) * 100 + int(m.group(2)))
+    else:
+        m1 = re.search(r"-(\d+)-", slug)
+        ver_rank = -(int(m1.group(1)) * 100) if m1 else 0
+    return (family_rank, ver_rank, tier_rank, slug)
+
+
 def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh: bool = False) -> list[dict[str, Any]]:
     """Discover live Antigravity CLI models and quota buckets with a 60s cache."""
     global _CACHE_TS, _CACHE_ENTRIES
@@ -240,15 +269,18 @@ def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh
     usage_out = _run_agy_subcommand(binary, "usage")
     usage_by_pool = parse_agy_usage_output(usage_out)
 
+    gemini_models = sorted([(s, lbl) for s, lbl in parsed_models if not s.startswith("claude-")], key=_agy_model_sort_key)
+    claude_models = sorted([(s, lbl) for s, lbl in parsed_models if s.startswith("claude-")], key=_agy_model_sort_key)
+
     entries: list[dict[str, Any]] = []
-    for slug, label in parsed_models:
+    for slug, label in [*gemini_models, *claude_models]:
         is_claude = slug.startswith("claude-")
         provider = "agy-claude" if is_claude else "agy-gemini"
         pool_usage = usage_by_pool.get("claude" if is_claude else "gemini")
         row: dict[str, Any] = {
             "id": f"{provider}:{slug}",
             "provider": provider,
-            "label": f"{label} (Antigravity)",
+            "label": label,
             "available": True,
             "billing_mode": "included",
             "auth_method": "subscription_cli",
@@ -261,10 +293,10 @@ def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh
     # `agy` stream-json CLI and warm `agy acp` JSON-RPC routing are selectable directly.
     acp_featured = (
         "gemini-4-neon-high",
-        "gemini-4-carbon-high",
-        "gemini-4-hydrogen-medium",
         "claude-opus-5-5-high",
+        "gemini-4-carbon-high",
         "claude-sonnet-5-5-high",
+        "gemini-4-hydrogen-medium",
     )
     by_slug = dict(parsed_models)
     for slug in acp_featured:
@@ -275,7 +307,7 @@ def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh
         acp_row: dict[str, Any] = {
             "id": f"agy-acp:{slug}",
             "provider": "agy-acp",
-            "label": f"{by_slug[slug]} (Antigravity ACP)",
+            "label": by_slug[slug],
             "available": True,
             "billing_mode": "included",
             "auth_method": "acp_oauth",

@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "67e9e7e98",
+  "revision": "fe412aa8e",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -262,6 +262,13 @@
       "domain": "Perception",
       "ownership": "established",
       "path": "packages/jaeger-whisper-stt",
+      "kind": "python_manifest"
+    },
+    {
+      "package": "jaeger-worldview",
+      "domain": "Interfaces",
+      "ownership": "established",
+      "path": "packages/jaeger-worldview",
       "kind": "python_manifest"
     },
     {
@@ -19820,5 +19827,13 @@
       "behavior_verified": 16,
       "auth_verified": 5
     }
-  }
+  },
+  "extension_registries": [
+    {
+      "id": "worldview",
+      "package": "jaeger-worldview",
+      "path": "docs/api/extensions.json",
+      "contracts_count": 11
+    }
+  ]
 }

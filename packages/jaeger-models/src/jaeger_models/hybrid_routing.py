@@ -17,7 +17,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
-__all__ = ["HybridRoutingConfig", "HybridRoutingStore", "VALID_ROUTING_MODES"]
+from .reasoning_effort import VALID_REASONING_EFFORTS, normalize_reasoning_effort
+
+__all__ = ["HybridRoutingConfig", "HybridRoutingStore", "VALID_REASONING_EFFORTS", "VALID_ROUTING_MODES"]
 
 VALID_ROUTING_MODES: tuple[str, ...] = ("primary_fallback", "jev")
 
@@ -81,7 +83,7 @@ class HybridRoutingStore:
         raw_mode = str(raw.get("routing_mode") or os.environ.get("JAEGER_ROUTING_MODE") or "primary_fallback").strip().lower()
         routing_mode = raw_mode if raw_mode in VALID_ROUTING_MODES else "primary_fallback"
         return HybridRoutingConfig(
-            reasoning_effort=raw.get("reasoning_effort") if raw.get("reasoning_effort") in ("low", "medium", "high") else "medium",
+            reasoning_effort=normalize_reasoning_effort(raw.get("reasoning_effort"), default="medium") or "medium",
             primary=str(raw.get("primary") or os.environ.get("JAEGER_MODEL") or "").strip(),
             background=str(raw.get("background") or os.environ.get("JAEGER_BACKGROUND_MODEL") or "").strip(),
             vision=str(raw.get("vision") or os.environ.get("JAEGER_VISION_MODEL") or "qwen3-vl:8b-instruct").strip(),
@@ -143,6 +145,13 @@ class HybridRoutingStore:
             primary_pinned = cur.primary_pinned and primary is None and routing_mode is None
         if primary_pinned and not (cur.primary if primary is None else str(primary).strip()):
             raise ValueError("Select a model before pinning it.")
+        if reasoning_effort is not None:
+            norm_effort = normalize_reasoning_effort(reasoning_effort, default=None)
+            if norm_effort is None or norm_effort not in VALID_REASONING_EFFORTS:
+                raise ValueError(
+                    f"Unsupported reasoning_effort {reasoning_effort!r}; expected one of {VALID_REASONING_EFFORTS}"
+                )
+            reasoning_effort = norm_effort
         nxt = HybridRoutingConfig(
             primary_pinned=primary_pinned,
             reasoning_effort=cur.reasoning_effort if reasoning_effort is None else reasoning_effort,

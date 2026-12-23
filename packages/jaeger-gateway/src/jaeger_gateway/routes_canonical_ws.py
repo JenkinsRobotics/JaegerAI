@@ -78,8 +78,13 @@ from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_dispatch import (
     EXTENDED_PHONE_WS_METHODS,
     PHONE_BRIDGE_STATE_KEY,
+    PHONE_EXECUTION_MODE_GETTER_KEY,
+    PHONE_EXECUTION_MODE_SETTER_KEY,
     PHONE_INSTALL_ID_KEY,
+    PHONE_MODEL_SELECTOR_KEY,
     PHONE_MODELS_PROVIDER_KEY,
+    PHONE_ROUTING_PROVIDER_KEY,
+    PHONE_ROUTING_UPDATER_KEY,
     PHONE_TOOLS_PROVIDER_KEY,
     PHONE_WORKSPACE_ROOT_KEY,
     dispatch_extended_phone_ws_rpc,
@@ -767,6 +772,69 @@ async def _resolve_phone_prompt_media_and_links(app: web.Application, params: di
     return out
 
 
+def _session_effort_info(app: web.Application, session_id: str, active_model: str) -> dict[str, Any]:
+    """Build Hermes-compatible reasoning/fast/approval fields for `session.resume` / `session.create`."""
+    from jaeger_models import clamp_reasoning_effort, normalize_reasoning_effort
+
+    state = app.get(PHONE_BRIDGE_STATE_KEY)
+    rprov = app.get(PHONE_ROUTING_PROVIDER_KEY)
+    em_get = app.get(PHONE_EXECUTION_MODE_GETTER_KEY)
+
+    effort = None
+    if state is not None and session_id:
+        effort = (state.get_section("session_reasoning") or {}).get(session_id)
+    if not effort and callable(rprov):
+        try:
+            snap = rprov() or {}
+            routing = snap.get("routing") if isinstance(snap.get("routing"), dict) else snap
+            if isinstance(routing, dict):
+                effort = routing.get("reasoning_effort")
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read routing_effort in _session_effort_info", exc_info=True)
+            effort = None
+    if not effort and state is not None:
+        effort = (state.get_section("config_overrides") or {}).get("reasoning_effort")
+    norm_effort = normalize_reasoning_effort(effort, default="medium") or "medium"
+
+    prov_slug, _, bare_model = str(active_model or "").partition(":")
+    if not bare_model:
+        prov_slug, bare_model = "", str(active_model or "")
+    wire = "" if norm_effort == "none" else (clamp_reasoning_effort(norm_effort, provider=prov_slug, model=bare_model) or norm_effort)
+
+    tier = None
+    if state is not None and session_id:
+        tier = (state.get_section("session_service_tier") or {}).get(session_id)
+    if not tier and state is not None:
+        tier = (state.get_section("config_overrides") or {}).get("service_tier")
+    tier_val = str(tier or "").strip().lower()
+    if tier_val == "normal":
+        tier_val = ""
+    is_fast = tier_val in ("fast", "priority", "ultrafast")
+
+    approval_mode = None
+    if state is not None and session_id:
+        approval_mode = (state.get_section("session_approval_mode") or {}).get(session_id)
+    if not approval_mode and state is not None:
+        approval_mode = (state.get_section("config_overrides") or {}).get("approval_mode")
+    if not approval_mode and callable(em_get):
+        try:
+            raw_exec = em_get()
+            em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
+            approval_mode = "off" if em == "full_access" else ("manual" if em == "supervised" else "smart")
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read execution mode in _session_effort_info", exc_info=True)
+            approval_mode = "smart"
+    approval_val = str(approval_mode or "smart").strip().lower()
+    return {
+        "reasoning_effort": norm_effort,
+        "reasoning_effort_wire": wire,
+        "service_tier": tier_val,
+        "fast": is_fast,
+        "approval_mode": approval_val,
+        "yolo": approval_val == "off",
+    }
+
+
 async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile):
     directory = ctx.directory
     authority = ctx.authority
@@ -787,7 +855,14 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             lambda s, c: pending.append((s, c)),
             caller=caller,
         )
-        resp = phone_result("session.resume", act, model=phone_model(), hermes_wire=subscriptions.hermes_wire)
+        act_model = (act.get("handle") or {}).get("model") or phone_model()
+        resp = phone_result(
+            "session.resume",
+            act,
+            model=phone_model(),
+            hermes_wire=subscriptions.hermes_wire,
+            effort_info=_session_effort_info(app, str((act.get("handle") or {}).get("session_id") or ""), act_model),
+        )
         resp["info"]["profile"] = profile
         return resp
     if method == "approval.respond":
@@ -853,13 +928,42 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             state=app.get(PHONE_BRIDGE_STATE_KEY),
             store=store,
             workspace_root=app.get(PHONE_WORKSPACE_ROOT_KEY),
+            routing_provider=app.get(PHONE_ROUTING_PROVIDER_KEY),
+            execution_mode_getter=app.get(PHONE_EXECUTION_MODE_GETTER_KEY),
         )
     if method in ("session.title", "session.archive"):
         from .phone_mutations import mutate
         return mutate(directory, caller, method, params, profile)
     if method == "config.set":
         from .phone_switch import switch_local
-        return switch_local(directory, caller, profile, params, await listener.model_inventory())
+        res = switch_local(
+            directory,
+            caller,
+            profile,
+            params,
+            await listener.model_inventory(),
+            state=app.get(PHONE_BRIDGE_STATE_KEY),
+            routing_provider=app.get(PHONE_ROUTING_PROVIDER_KEY),
+            routing_updater=app.get(PHONE_ROUTING_UPDATER_KEY),
+            model_selector=app.get(PHONE_MODEL_SELECTOR_KEY),
+            execution_mode_getter=app.get(PHONE_EXECUTION_MODE_GETTER_KEY),
+            execution_mode_setter=app.get(PHONE_EXECUTION_MODE_SETTER_KEY),
+        )
+        push = post_rpc_push_event(method, res, params if isinstance(params, dict) else {})
+        if push is not None:
+            ev_name, ev_payload = push
+            await subscriptions.send({
+                "jsonrpc": "2.0",
+                "method": "event",
+                "params": {
+                    "event": ev_name,
+                    "type": ev_name,
+                    "authority_epoch": authority.authority_epoch,
+                    "timestamp_ms": _now_ms(),
+                    "payload": ev_payload,
+                },
+            })
+        return res
     if method == "model.options":
         if "phone:specialist" not in caller.scopes:
             return model_options(phone_model())
@@ -948,7 +1052,15 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
         handle["message_count"] = phone_message_count(caller, handle["session_id"])
         result["messages_omitted"] = True
     model = phone_model() if method in ("session.create", "session.resume") else ""
-    response = phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire)
+    effort_info = None
+    if method in ("session.create", "session.resume"):
+        handle = result.get("handle") or {}
+        effort_info = _session_effort_info(
+            app,
+            str(handle.get("session_id") or ""),
+            str(handle.get("model") or model),
+        )
+    response = phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire, effort_info=effort_info)
     if method in ("session.create", "session.resume"):
         response["info"]["profile"] = profile
     return response
@@ -1125,8 +1237,23 @@ def register_canonical_ws_routes(
     extensions_provider: Callable[[], list[dict]] | None = None,
     agent_available: Callable[[str], bool] | None = None,
     tool_workspace: ToolWorkspace | None = None,
+    routing_provider: Callable[[], Mapping[str, Any]] | None = None,
+    routing_updater: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None,
+    model_selector: Callable[[str], Any] | None = None,
+    execution_mode_getter: Callable[[], Any] | None = None,
+    execution_mode_setter: Callable[..., Any] | None = None,
 ) -> CanonicalRpcAuthority:
     """Mount `/v1/rpc/ws` canonical JSON-RPC WebSocket transport onto ``app``."""
+    if routing_provider is not None:
+        app[PHONE_ROUTING_PROVIDER_KEY] = routing_provider
+    if routing_updater is not None:
+        app[PHONE_ROUTING_UPDATER_KEY] = routing_updater
+    if model_selector is not None:
+        app[PHONE_MODEL_SELECTOR_KEY] = model_selector
+    if execution_mode_getter is not None:
+        app[PHONE_EXECUTION_MODE_GETTER_KEY] = execution_mode_getter
+    if execution_mode_setter is not None:
+        app[PHONE_EXECUTION_MODE_SETTER_KEY] = execution_mode_setter
     authority = CanonicalRpcAuthority(
         store=store,
         coordinator=coordinator,

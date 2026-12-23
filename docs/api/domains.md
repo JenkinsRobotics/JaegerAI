@@ -1,7 +1,7 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
 
-Generated against `0.0.9-dev` commit `67e9e7e98`. Single source of truth: [`registry.json`](registry.json).
-Total packages: **35** (**33** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
+Generated against `0.0.9-dev` commit `fe412aa8e`. Single source of truth: [`registry.json`](registry.json).
+Total packages: **36** (**34** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
 Total tracked API doors: **803** (**520** runtime-verified).
 
 | Domain | Primary Packages | Doors | Registered / Handled / Referenced | Stubs |
@@ -17,7 +17,7 @@ Total tracked API doors: **803** (**520** runtime-verified).
 | **Automation** | `jaeger-reliability` | 21 | 21 | 1 |
 | **Motor control** | `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft` | 0 | 0 | 0 |
 | **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 4 | 0 |
-| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp` | 307 | 241 | 8 |
+| **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`, `jaeger-worldview` | 307 | 241 | 8 |
 | **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 16 | 9 |
 | **Storage** | `jaeger-contracts` | 71 | 71 | 5 |
 | **Security** | `jaeger-authority` | 35 | 21 | 11 |
@@ -71,7 +71,7 @@ Total tracked API doors: **803** (**520** runtime-verified).
 - **Doors (4):** referenced_in_source: 4
 
 ### Interfaces
-- **Packages:** `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`
+- **Packages:** `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`, `jaeger-worldview`
 - **Doors (307):** absent: 10, handled: 90, honest_error: 16, policy_blocked: 12, referenced_in_source: 58, registered: 93, unsupported: 28
 
 ### Connectivity

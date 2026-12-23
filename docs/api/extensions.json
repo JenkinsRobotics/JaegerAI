@@ -1,0 +1,114 @@
+{
+  "schema_version": "1.0",
+  "description": "Explicitly linked JaegerAI extension contract registry (separate from the 803-door Hermes parity core in docs/api/registry.json).",
+  "extensions": [
+    {
+      "id": "worldview",
+      "package": "jaeger-worldview",
+      "domain": "Interfaces",
+      "manifest": "extensions/worldview/manifest.json",
+      "provenance": "extensions/worldview/PROVENANCE.md",
+      "renderer_backend": "three.js (behind swappable GlobeRenderer interface)",
+      "contracts": [
+        {
+          "surface": "Web routes",
+          "name": "GET /v1/worldview/state",
+          "auth": "owner",
+          "cache_control": "no-store",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.routes_worldview"
+        },
+        {
+          "surface": "Web routes",
+          "name": "POST /v1/worldview/select",
+          "auth": "owner",
+          "cache_control": "no-store",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.routes_worldview"
+        },
+        {
+          "surface": "Web routes",
+          "name": "POST /v1/worldview/command",
+          "auth": "owner",
+          "cache_control": "no-store",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.routes_worldview"
+        },
+        {
+          "surface": "EVENTS",
+          "name": "worldview.eventSelected",
+          "transport": "/v1/rpc/ws",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.routes_worldview"
+        },
+        {
+          "surface": "EVENTS",
+          "name": "worldview.command",
+          "transport": "/v1/rpc/ws",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.routes_worldview"
+        },
+        {
+          "surface": "COMMANDS",
+          "name": "worldview.focusEvent",
+          "transport": "/v1/worldview/command",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_worldview.service"
+        },
+        {
+          "surface": "COMMANDS",
+          "name": "worldview.setLayerVisibility",
+          "transport": "/v1/worldview/command",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_worldview.service"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "worldview_get_selected_event",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.worldview_tools"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "worldview_list_events",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.worldview_tools"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "worldview_focus_event",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.worldview_tools"
+        },
+        {
+          "surface": "AGENT_TOOLS",
+          "name": "worldview_set_layer_visibility",
+          "verification_level": "behavior_verified",
+          "fixture_verified": true,
+          "live_feed_verified": false,
+          "module": "jaeger_gateway.worldview_tools"
+        }
+      ]
+    }
+  ]
+}

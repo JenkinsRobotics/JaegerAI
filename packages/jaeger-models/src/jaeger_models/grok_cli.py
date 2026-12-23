@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "discover_grok_subscription_models",
+    "filter_and_sort_grok_models",
     "find_grok_binary",
     "grok_cli_authenticated",
     "parse_grok_models_output",
@@ -32,6 +33,7 @@ __all__ = [
 ]
 
 _MODEL_BULLET_RE = re.compile(r"^\s*[-*]\s+([A-Za-z0-9][A-Za-z0-9._-]{0,62})(?:\s+\(([^)]+)\))?\s*$")
+_GROK_VERSION_RE = re.compile(r"^grok-(\d+)(?:\.(\d+))?(?:[._-](\d+))?", re.IGNORECASE)
 
 _CACHE_LOCK = threading.Lock()
 _CACHE_TS: float = 0.0
@@ -85,6 +87,55 @@ def parse_grok_models_output(stdout: str) -> list[tuple[str, str]]:
             label = f"{slug} (Grok CLI)"
         out.append((slug, label))
     return out
+
+
+def _format_grok_display_name(slug: str) -> str:
+    """Format crisp Grok display names (`grok-4.7` -> `Grok 4.7`)."""
+    parts = str(slug or "").strip().split("-")
+    if not parts or parts[0].lower() != "grok":
+        return slug
+    pretty: list[str] = ["Grok"]
+    for tok in parts[1:]:
+        if not tok:
+            continue
+        if tok[0].isdigit():
+            pretty.append(tok)
+        else:
+            pretty.append(tok.capitalize())
+    return " ".join(pretty)
+
+
+def _grok_sort_key(slug: str) -> tuple[int, int, int, int, int, str]:
+    """Sort Grok slugs newest-version-first (e.g. `grok-4.7` > `grok-4.6` > `grok-4.5` > `grok-4.3` > `grok-4.20-*`)."""
+    low = str(slug or "").strip().lower()
+    m = _GROK_VERSION_RE.match(low)
+    if not m:
+        return (1, 0, 0, 0, 1, low)
+    major = int(m.group(1))
+    minor_raw = m.group(2) or "0"
+    minor = int(minor_raw)
+    # Treat `4.20` (2-digit legacy release tag before 4.3/4.5/4.6/4.7) as `4.2.0` so 4.7/4.6/4.5/4.3 rank above 4.20.
+    is_two_digit_legacy = len(minor_raw) >= 2 and minor >= 20
+    norm_minor = minor // 10 if is_two_digit_legacy else minor
+    patch = int(m.group(3) or (minor % 10 if is_two_digit_legacy else 0))
+    non_reasoning_penalty = 1 if "non-reasoning" in low else 0
+    return (0, -major, -norm_minor, -patch, non_reasoning_penalty, low)
+
+
+def filter_and_sort_grok_models(parsed: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Keep real `grok-*` models (dropping `default` alias and non-Grok third-party slugs) newest-first."""
+    grok_slugs: list[str] = []
+    seen: set[str] = set()
+    for slug, _label in parsed:
+        clean = str(slug or "").strip()
+        if not clean or clean in seen:
+            continue
+        if not clean.lower().startswith("grok-"):
+            continue
+        seen.add(clean)
+        grok_slugs.append(clean)
+    grok_slugs.sort(key=_grok_sort_key)
+    return [(slug, _format_grok_display_name(slug)) for slug in grok_slugs]
 
 
 def parse_grok_usage_json(stdout: str) -> dict[str, Any] | None:
@@ -163,9 +214,9 @@ def discover_grok_subscription_models(
             return [dict(item) for item in _CACHE_ENTRIES]
 
     models_out = _run_grok_subcommand(binary, ["models"])
-    parsed_models = parse_grok_models_output(models_out)
+    parsed_models = filter_and_sort_grok_models(parse_grok_models_output(models_out))
     if not parsed_models:
-        parsed_models = [("default", "Grok Default (Subscription CLI)"), ("grok-4.7", "grok-4.7 (Grok CLI)")]
+        parsed_models = [("grok-4.7", "Grok 4.7"), ("grok-4.6", "Grok 4.6"), ("grok-4.5", "Grok 4.5")]
 
     usage_out = _run_grok_subcommand(binary, ["usage", "--json"])
     usage_info = parse_grok_usage_json(usage_out)

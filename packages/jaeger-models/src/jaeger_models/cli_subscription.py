@@ -19,7 +19,6 @@ import tempfile
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -31,7 +30,12 @@ from .antigravity_cli import (
     parse_agy_json_output,
     parse_agy_stream_line,
 )
-from .codex_oauth import CodexOAuthFallbackError, complete_codex_oauth
+from .codex_oauth import (
+    CodexOAuthFallbackError,
+    complete_codex_oauth,
+    fetch_codex_oauth_models,
+    read_codex_rate_limits,
+)
 from .grok_cli import discover_grok_subscription_models
 from .providers import _emit_delta, check_cancelled
 from .structured_tools import (
@@ -71,12 +75,20 @@ _EXTRA_BIN_DIRS: tuple[str, ...] = (
     "~/.bun/bin",
 )
 
-# Verified ChatGPT-account models exposed by Codex CLI (`codex exec -m ...`).
+# Curated offline fallback for ChatGPT/Codex OAuth (newest-first). Live discovery
+# (`fetch_codex_oauth_models`) replaces this whenever `~/.codex/auth.json` reaches the API.
 _DEFAULT_CODEX_MODELS: tuple[tuple[str, str], ...] = (
-    ("gpt-6-sol", "ChatGPT · GPT-6 Sol (Codex Subscription)"),
-    ("gpt-5.6-sol", "ChatGPT · GPT-5.6 Sol (Codex Subscription)"),
-    ("gpt-5.6-terra", "ChatGPT · GPT-5.6 Terra (Codex Subscription)"),
-    ("gpt-5.6-luna", "ChatGPT · GPT-5.6 Luna (Codex Subscription)"),
+    ("gpt-6.3-astra", "GPT-6.3 Astra"),
+    ("gpt-6.2-astra", "GPT-6.2 Astra"),
+    ("gpt-6.2-sol", "GPT-6.2 Sol"),
+    ("gpt-6.1-terra", "GPT-6.1 Terra"),
+    ("gpt-6.1-sol", "GPT-6.1 Sol"),
+    ("gpt-6-astra", "GPT-6 Astra"),
+    ("gpt-6-sol", "GPT-6 Sol"),
+    ("gpt-6-luna", "GPT-6 Luna"),
+    ("gpt-5.6-sol", "GPT-5.6 Sol"),
+    ("gpt-5.6-terra", "GPT-5.6 Terra"),
+    ("gpt-5.6-luna", "GPT-5.6 Luna"),
 )
 
 
@@ -102,80 +114,6 @@ def _has_file(rel: str) -> bool:
 
 def _codex_authenticated() -> bool:
     return _has_file("~/.codex/auth.json")
-
-
-def _parse_codex_rate_limits_payload(rate_limits: Mapping[str, Any], *, now: float | None = None) -> dict[str, Any] | None:
-    """Convert Codex rollout `rate_limits` payload into Jaeger's `provider_usage` schema."""
-    ts = time.time() if now is None else float(now)
-    windows: list[tuple[float, float | None, int | None]] = []
-    for key in ("primary", "secondary"):
-        win = rate_limits.get(key)
-        if not isinstance(win, Mapping):
-            continue
-        used = win.get("used_percent")
-        if not isinstance(used, (int, float)):
-            continue
-        reset_raw = win.get("resets_at")
-        reset_ep = float(reset_raw) if isinstance(reset_raw, (int, float)) and reset_raw > 0 else None
-        # If a recorded window already reset in the past, its remaining quota is back to 100%.
-        if reset_ep is not None and reset_ep <= ts:
-            rem = 100.0
-            reset_ep = None
-        else:
-            rem = round(max(0.0, min(100.0, 100.0 - float(used))), 1)
-        win_min = int(win["window_minutes"]) if isinstance(win.get("window_minutes"), (int, float)) else None
-        windows.append((rem, reset_ep, win_min))
-    if not windows:
-        return None
-    # Surface the tightest (lowest remaining %) window.
-    rem, reset_ep, win_min = min(windows, key=lambda item: item[0])
-    out: dict[str, Any] = {
-        "remaining_percent": rem,
-        "used_percent": round(max(0.0, min(100.0, 100.0 - rem)), 1),
-        "plan": str(rate_limits.get("plan_type") or ""),
-        "source": "codex_rollout_live",
-    }
-    if win_min is not None:
-        out["window_minutes"] = win_min
-    if reset_ep is not None:
-        out["resets_at"] = datetime.fromtimestamp(reset_ep, tz=timezone.utc).isoformat()
-        out["resets_at_epoch"] = reset_ep
-    return out
-
-
-def read_codex_rate_limits(*, sessions_dir: Path | None = None, now: float | None = None) -> dict[str, Any] | None:
-    """Read the latest ChatGPT/Codex rate-limit snapshot from local Codex session rollouts."""
-    root = sessions_dir or Path("~/.codex/sessions").expanduser()
-    try:
-        if not root.is_dir():
-            return None
-        files = sorted(root.rglob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    except OSError:
-        logger.debug("Could not scan Codex sessions directory %s", root, exc_info=True)
-        return None
-    for path in files[:5]:
-        try:
-            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-        except OSError:
-            logger.debug("Could not read Codex rollout file %s", path, exc_info=True)
-            continue
-        for raw in reversed(lines):
-            if "rate_limits" not in raw:
-                continue
-            try:
-                obj = json.loads(raw)
-            except ValueError:
-                logger.debug("Skipping malformed Codex rollout line in %s", path, exc_info=True)
-                continue
-            if not isinstance(obj, Mapping):
-                continue
-            payload = obj.get("payload") if isinstance(obj.get("payload"), Mapping) else obj
-            rl = payload.get("rate_limits")
-            if isinstance(rl, Mapping):
-                parsed = _parse_codex_rate_limits_payload(rl, now=now)
-                if parsed is not None:
-                    return parsed
-    return None
 
 
 def _claude_authenticated() -> bool:
@@ -207,25 +145,46 @@ def _gemini_cli_authenticated() -> bool:
 def discover_cli_subscription_models() -> list[dict[str, Any]]:
     """Return catalog entries for installed subscription CLIs on this machine."""
     out: list[dict[str, Any]] = []
-    if _find_binary("codex") and _codex_authenticated():
+    codex_ready = _codex_authenticated()
+    if codex_ready or (_find_binary("codex") and codex_ready):
         codex_usage = read_codex_rate_limits()
-        for slug, label in _DEFAULT_CODEX_MODELS:
-            row: dict[str, Any] = {
-                "id": f"codex:{slug}",
-                "provider": "codex",
-                "label": label,
-                "available": True,
-                "billing_mode": "included",
-                "auth_method": "subscription_cli",
-            }
-            if codex_usage:
-                row["provider_usage"] = dict(codex_usage)
-            out.append(row)
+        live_codex = fetch_codex_oauth_models() if codex_ready else []
+        if live_codex:
+            for item in live_codex:
+                slug = str(item["slug"])
+                row: dict[str, Any] = {
+                    "id": f"codex:{slug}",
+                    "provider": "codex",
+                    "label": str(item.get("label") or slug),
+                    "available": True,
+                    "billing_mode": "included",
+                    "auth_method": "oauth_subscription",
+                }
+                if item.get("context_window"):
+                    row["context_window"] = int(item["context_window"])
+                if item.get("supported_efforts"):
+                    row["supported_efforts"] = list(item["supported_efforts"])
+                if codex_usage:
+                    row["provider_usage"] = dict(codex_usage)
+                out.append(row)
+        else:
+            for slug, label in _DEFAULT_CODEX_MODELS:
+                row = {
+                    "id": f"codex:{slug}",
+                    "provider": "codex",
+                    "label": label,
+                    "available": True,
+                    "billing_mode": "included",
+                    "auth_method": "subscription_cli",
+                }
+                if codex_usage:
+                    row["provider_usage"] = dict(codex_usage)
+                out.append(row)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        f_agy = pool.submit(discover_agy_subscription_models)
         f_grok = pool.submit(discover_grok_subscription_models)
-        out.extend(f_agy.result())
+        f_agy = pool.submit(discover_agy_subscription_models)
         out.extend(f_grok.result())
+        out.extend(f_agy.result())
     if _find_binary("claude") and _claude_authenticated():
         out.append(
             {

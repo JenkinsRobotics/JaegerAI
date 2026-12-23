@@ -18,7 +18,7 @@ export function modelSearchKey(key:string,shift:boolean,visible:ModelInfo[],high
   else return false;
   return true;
 }
-export type Order='alpha'|'recent'|'coding'|'everyday';
+export type Order='curated'|'alpha'|'recent'|'coding'|'everyday';
 export function rankModels(models:ModelInfo[],query:string,provider:string,recent:string[],favorites:string[]|null,order:Order,routing:Record<string,unknown>|null){
   const first=order==='coding'?routing?.coding_model:order==='everyday'?routing?.primary:null;
   function rank(id:string){
@@ -26,7 +26,8 @@ export function rankModels(models:ModelInfo[],query:string,provider:string,recen
     return first===id?-1:0;
   }
   const score=(m:ModelInfo)=>order==='coding'||order==='everyday'?m.scores?.[order]??-Infinity:0;
-  return models.filter(m=>(!provider||m.provider===provider)&&(!favorites||favorites.includes(m.id))&&
-    `${m.label} ${m.id} ${m.provider??''} ${m.providerLabel??''}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a,b)=>score(b)-score(a)||rank(a.id)-rank(b.id)||a.label.localeCompare(b.label));
+  const filtered=models.filter(m=>(!provider||m.provider===provider)&&(!favorites||favorites.includes(m.id))&&
+    `${m.label} ${m.id} ${m.provider??''} ${m.providerLabel??''}`.toLowerCase().includes(query.trim().toLowerCase()));
+  if(order==='curated')return filtered;
+  return filtered.sort((a,b)=>score(b)-score(a)||rank(a.id)-rank(b.id)||a.label.localeCompare(b.label));
 }

@@ -499,6 +499,11 @@ def create_gateway_app(
         extensions_provider=extensions.snapshot,
         agent_available=agent_available,
         tool_workspace=tool_workspace,
+        routing_provider=routing_provider,
+        routing_updater=routing_updater,
+        model_selector=model_selector,
+        execution_mode_getter=execution_mode_getter,
+        execution_mode_setter=execution_mode_setter,
     )
     register_jobs_routines_routes(app, store=store, workspace=str(tool_workspace.root) if tool_workspace else "")
     register_grokbot_routes(app, grokbot_team=grokbot_team, global_bus=global_bus, governor=governor)

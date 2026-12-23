@@ -14,6 +14,7 @@ import os
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -35,14 +36,19 @@ def _get_codex_http_client() -> httpx.Client:
 
 from .cache_health import compute_prefix_fingerprint, get_prefix_divergence_tracker
 from .providers import _emit_delta, _to_openai_tools, check_cancelled
+from .reasoning_effort import clamp_reasoning_effort, normalize_reasoning_effort
 
 logger = logging.getLogger(__name__)
 
 CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses"
+CODEX_MODELS_URL = "https://chatgpt.com/backend-api/codex/models"
 CODEX_OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token"
 CODEX_OAUTH_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 CODEX_AUTH_PATH = Path("~/.codex/auth.json")
-_VALID_CODEX_EFFORTS = frozenset({"low", "medium", "high", "xhigh"})
+_VALID_CODEX_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
+_MODELS_CACHE_LOCK = threading.Lock()
+_MODELS_CACHE_TS: float = 0.0
+_MODELS_CACHE: list[dict[str, Any]] = []
 
 
 class CodexOAuthFallbackError(RuntimeError):
@@ -123,6 +129,196 @@ def refresh_codex_oauth_credentials(auth_path: Path | None = None, *, timeout_s:
     except OSError:
         logger.debug("Could not persist refreshed Codex OAuth tokens to %s", path, exc_info=True)
     return new_access, account_id
+
+
+def _format_codex_display_name(slug: str, raw_display: str = "") -> str:
+    """Format clean display labels like `GPT-6.3 Astra` from Codex catalog metadata."""
+    cleaned = str(raw_display or "").strip()
+    if cleaned:
+        # Normalize `GPT-6.3-Astra` -> `GPT-6.3 Astra` for crisp picker readability.
+        parts = cleaned.split("-")
+        if len(parts) >= 3 and parts[0].upper() == "GPT":
+            return f"{parts[0]}-{parts[1]} " + " ".join(parts[2:])
+        return cleaned
+    tokens = str(slug or "").strip().split("-")
+    if len(tokens) >= 2 and tokens[0].lower() == "gpt":
+        head = f"GPT-{tokens[1]}"
+        tail = " ".join(t.upper() if t.lower().endswith("k") and t[:-1].isdigit() else t.capitalize() for t in tokens[2:])
+        return f"{head} {tail}".strip()
+    return slug
+
+
+def parse_codex_models_payload(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Parse ChatGPT Codex `/models` response into priority-sorted visible model entries."""
+    raw_models = payload.get("models")
+    if not isinstance(raw_models, list):
+        return []
+    sortable: list[tuple[int, str, dict[str, Any]]] = []
+    seen: set[str] = set()
+    for item in raw_models:
+        if not isinstance(item, Mapping):
+            continue
+        slug = str(item.get("slug") or "").strip()
+        if not slug or slug in seen:
+            continue
+        vis = str(item.get("visibility") or "list").strip().lower()
+        if vis in {"hide", "hidden"}:
+            continue
+        seen.add(slug)
+        prio = item.get("priority")
+        rank = int(prio) if isinstance(prio, (int, float)) else 10_000
+        efforts: list[str] = []
+        for lvl in item.get("supported_reasoning_levels") or ():
+            val = lvl.get("effort") if isinstance(lvl, Mapping) else lvl
+            norm = normalize_reasoning_effort(val, default=None)
+            if norm and norm not in efforts:
+                efforts.append(norm)
+        ctx_raw = item.get("context_window")
+        entry: dict[str, Any] = {
+            "slug": slug,
+            "label": _format_codex_display_name(slug, str(item.get("display_name") or "")),
+            "priority": rank,
+        }
+        if isinstance(ctx_raw, int) and ctx_raw > 0:
+            entry["context_window"] = ctx_raw
+        if efforts:
+            entry["supported_efforts"] = efforts
+        sortable.append((rank, slug, entry))
+    sortable.sort(key=lambda row: (row[0], row[1]))
+    return [row[2] for row in sortable]
+
+
+def fetch_codex_oauth_models(
+    *,
+    auth_path: Path | None = None,
+    cache_ttl_s: float = 60.0,
+    force_refresh: bool = False,
+    timeout_s: float = 8.0,
+) -> list[dict[str, Any]]:
+    """Fetch live ChatGPT/Codex account models sorted by priority (newest-first)."""
+    global _MODELS_CACHE_TS, _MODELS_CACHE
+    now = time.monotonic()
+    with _MODELS_CACHE_LOCK:
+        if not force_refresh and _MODELS_CACHE and (now - _MODELS_CACHE_TS) < cache_ttl_s:
+            return [dict(item) for item in _MODELS_CACHE]
+    try:
+        access_token, account_id = load_codex_oauth_credentials(auth_path)
+    except CodexOAuthFallbackError:
+        logger.debug("Codex OAuth credentials unavailable for /models discovery", exc_info=True)
+        return []
+    models_url = os.environ.get("JAEGER_CODEX_MODELS_URL", "").strip() or CODEX_MODELS_URL
+    client = _get_codex_http_client()
+    for attempt in range(2):
+        headers = {
+            "Authorization": f"Bearer {access_token}",
+            "Accept": "application/json",
+            "User-Agent": "JaegerAI/0.0.9",
+        }
+        if account_id:
+            headers["ChatGPT-Account-ID"] = account_id
+        for cv in ("99.0.0", "0.0.0"):
+            try:
+                resp = client.get(
+                    f"{models_url}?client_version={cv}",
+                    headers=headers,
+                    timeout=httpx.Timeout(connect=5.0, read=timeout_s, write=5.0, pool=5.0),
+                )
+            except httpx.HTTPError:
+                logger.debug("Codex OAuth /models probe failed for client_version=%s", cv, exc_info=True)
+                break
+            if resp.status_code == 401 and attempt == 0:
+                try:
+                    access_token, account_id = refresh_codex_oauth_credentials(auth_path)
+                except CodexOAuthFallbackError:
+                    logger.debug("Codex OAuth token refresh failed during /models discovery", exc_info=True)
+                    return []
+                break
+            if resp.status_code != 200:
+                continue
+            try:
+                parsed = parse_codex_models_payload(resp.json())
+            except ValueError:
+                logger.debug("Invalid JSON from Codex OAuth /models for client_version=%s", cv, exc_info=True)
+                continue
+            if parsed:
+                with _MODELS_CACHE_LOCK:
+                    _MODELS_CACHE_TS = time.monotonic()
+                    _MODELS_CACHE = [dict(item) for item in parsed]
+                return parsed
+    with _MODELS_CACHE_LOCK:
+        return [dict(item) for item in _MODELS_CACHE]
+
+
+def _parse_codex_rate_limits_payload(rate_limits: Mapping[str, Any], *, now: float | None = None) -> dict[str, Any] | None:
+    """Convert Codex rollout `rate_limits` payload into Jaeger's `provider_usage` schema."""
+    ts = time.time() if now is None else float(now)
+    windows: list[tuple[float, float | None, int | None]] = []
+    for key in ("primary", "secondary"):
+        win = rate_limits.get(key)
+        if not isinstance(win, Mapping):
+            continue
+        used = win.get("used_percent")
+        if not isinstance(used, (int, float)):
+            continue
+        reset_raw = win.get("resets_at")
+        reset_ep = float(reset_raw) if isinstance(reset_raw, (int, float)) and reset_raw > 0 else None
+        if reset_ep is not None and reset_ep <= ts:
+            rem = 100.0
+            reset_ep = None
+        else:
+            rem = round(max(0.0, min(100.0, 100.0 - float(used))), 1)
+        win_min = int(win["window_minutes"]) if isinstance(win.get("window_minutes"), (int, float)) else None
+        windows.append((rem, reset_ep, win_min))
+    if not windows:
+        return None
+    rem, reset_ep, win_min = min(windows, key=lambda item: item[0])
+    out: dict[str, Any] = {
+        "remaining_percent": rem,
+        "used_percent": round(max(0.0, min(100.0, 100.0 - rem)), 1),
+        "plan": str(rate_limits.get("plan_type") or ""),
+        "source": "codex_rollout_live",
+    }
+    if win_min is not None:
+        out["window_minutes"] = win_min
+    if reset_ep is not None:
+        out["resets_at"] = datetime.fromtimestamp(reset_ep, tz=timezone.utc).isoformat()
+        out["resets_at_epoch"] = reset_ep
+    return out
+
+
+def read_codex_rate_limits(*, sessions_dir: Path | None = None, now: float | None = None) -> dict[str, Any] | None:
+    """Read the latest ChatGPT/Codex rate-limit snapshot from local Codex session rollouts."""
+    root = sessions_dir or Path("~/.codex/sessions").expanduser()
+    try:
+        if not root.is_dir():
+            return None
+        files = sorted(root.rglob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        logger.debug("Could not scan Codex sessions directory %s", root, exc_info=True)
+        return None
+    for path in files[:5]:
+        try:
+            lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+        except OSError:
+            logger.debug("Could not read Codex rollout file %s", path, exc_info=True)
+            continue
+        for raw in reversed(lines):
+            if "rate_limits" not in raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except ValueError:
+                logger.debug("Skipping malformed Codex rollout line in %s", path, exc_info=True)
+                continue
+            if not isinstance(obj, Mapping):
+                continue
+            payload = obj.get("payload") if isinstance(obj.get("payload"), Mapping) else obj
+            rl = payload.get("rate_limits")
+            if isinstance(rl, Mapping):
+                parsed = _parse_codex_rate_limits_payload(rl, now=now)
+                if parsed is not None:
+                    return parsed
+    return None
 
 
 def _canonical_tools_json(flat_tools: Sequence[Mapping[str, Any]]) -> str:
@@ -242,7 +438,8 @@ def build_codex_responses_body(
 
     scope = (session_id or "").strip() or model_slug
     cache_key = _bounded_cache_key(prompt_cache_key, scope=scope, instructions=instructions, flat_tools=flat_tools)
-    effort = str(reasoning_effort or "medium").strip().lower()
+    requested_effort = normalize_reasoning_effort(reasoning_effort, default="medium") or "medium"
+    effort = clamp_reasoning_effort(requested_effort, provider="codex", model=model_slug) or "medium"
     if effort not in _VALID_CODEX_EFFORTS:
         effort = "medium"
 

@@ -78,6 +78,7 @@ PACKAGE_DOMAIN_MAP: dict[str, str] = {
     "jaeger-design-tokens": "Interfaces",
     "jaeger-gateway": "Interfaces",
     "jaeger-lsp": "Interfaces",
+    "jaeger-worldview": "Interfaces",
     "jaeger-realtime": "Connectivity",
     "jaeger-satellite": "Connectivity",
     "jaeger-youtube": "Connectivity",
@@ -420,6 +421,19 @@ def main() -> int:
     reg["packages"] = packages
     reg["dependency_edges"] = edges
     reg["stub_artifact"] = "docs/api/jr_stub_manifest.json"
+    ext_json = API_DIR / "extensions.json"
+    if ext_json.is_file():
+        ext_doc = json.loads(ext_json.read_text(encoding="utf-8"))
+        reg["extension_registries"] = [
+            {
+                "id": str(ext.get("id") or ""),
+                "package": str(ext.get("package") or ""),
+                "path": "docs/api/extensions.json",
+                "contracts_count": len(ext.get("contracts") or []),
+            }
+            for ext in ext_doc.get("extensions") or []
+            if isinstance(ext, dict)
+        ]
     reg["regeneration"] = "python3 scripts/refresh_api_registry.py"
 
     summary: dict[str, dict[str, int]] = {}

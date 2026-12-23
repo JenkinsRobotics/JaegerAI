@@ -13,7 +13,8 @@ test('wake listening does not submit ordinary conversation',()=>{
  assert.equal(wakeCommand('I said hey Jaeger earlier'),'');assert.equal(wakeCommand('Hey, Jaeger! Explain this'),'Explain this');
 });
 test('provider, favorites, recent order and task preference',()=>{
- const models=[{id:'x',label:'Alpha',provider:'a'},{id:'y',label:'Beta',provider:'b'}];
+ const models=[{id:'x',label:'Zulu',provider:'a'},{id:'y',label:'Alpha',provider:'b'}];
+ assert.deepEqual(rankModels(models,'','',[],null,'curated',null).map(m=>m.id),['x','y']);
  assert.equal(rankModels(models,'','',['y'],null,'recent',null)[0].id,'y');
  assert.deepEqual(rankModels(models,'be','b',[],['x'],'alpha',null),[]);
  assert.equal(rankModels(models,'','',[],null,'coding',{coding_model:'y'})[0].id,'y');

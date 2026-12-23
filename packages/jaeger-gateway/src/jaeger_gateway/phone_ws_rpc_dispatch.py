@@ -32,6 +32,11 @@ PHONE_TOOLS_PROVIDER_KEY = web.AppKey("phone_tools_provider", object)
 PHONE_MODELS_PROVIDER_KEY = web.AppKey("phone_models_provider", object)
 PHONE_REQUIRE_AUTH_KEY = web.AppKey("phone_require_auth", object)
 PHONE_INSTALL_ID_KEY = web.AppKey("phone_install_id", str)
+PHONE_ROUTING_PROVIDER_KEY = web.AppKey("phone_routing_provider", object)
+PHONE_ROUTING_UPDATER_KEY = web.AppKey("phone_routing_updater", object)
+PHONE_MODEL_SELECTOR_KEY = web.AppKey("phone_model_selector", object)
+PHONE_EXECUTION_MODE_GETTER_KEY = web.AppKey("phone_execution_mode_getter", object)
+PHONE_EXECUTION_MODE_SETTER_KEY = web.AppKey("phone_execution_mode_setter", object)
 
 JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     # Sessions extended (19)
