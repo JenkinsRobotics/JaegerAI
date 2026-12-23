@@ -370,7 +370,8 @@ async def test_agents_history_media_dashboard_and_local_models(tmp_path: Path):
         mp = await (await client.get("/api/memory/provider", headers=headers)).json()
         assert mp["provider"] == "jaeger" and mp["available"] is True
         bp = await (await client.get("/api/cron/blueprints", headers=headers)).json()
-        assert bp["blueprints"] == []
+        assert isinstance(bp["blueprints"], list) and len(bp["blueprints"]) >= 2
+        assert {item["id"] for item in bp["blueprints"]} >= {"daily-summary", "weekly-maintenance"}
 
 
 @pytest.mark.asyncio

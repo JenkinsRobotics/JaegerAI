@@ -1162,12 +1162,12 @@ async def test_execution_mode_3way_picker_remote_exec_aliases_and_safe_restart(t
             rt._gateway_restart(reason="unit_test", dry_run=True)
         rt.governor.release_estop()
 
-        # 3. GET/PUT /v1/execution-mode defaults safely to ask_on_write & switches cleanly across all 4 modes
+        # 3. GET/PUT /v1/execution-mode defaults safely to workspace_sandbox & switches cleanly across all 4 modes
         app = rt.build_app(serve_ui=False)
         async with TestClient(TestServer(app)) as client:
             r_get = await client.get("/v1/execution-mode")
             assert r_get.status == 200
-            assert (await r_get.json())["autonomy_mode"] == "ask_on_write"
+            assert (await r_get.json())["autonomy_mode"] == "workspace_sandbox"
 
             for mode_id, expected_elev in (
                 ("ask_on_write", False),

@@ -469,6 +469,14 @@ class MailStewardNativeAuth:
                     403,
                     {"ok": False, "error": "Peer process code-signature verification failed"},
                 )
+                # RFC 7230 §6.6: half-close and drain unread request bytes so Linux AF_UNIX
+                # delivers the 403 payload cleanly instead of resetting the peer with ECONNRESET.
+                if writer.can_write_eof():
+                    writer.write_eof()
+                try:
+                    await asyncio.wait_for(reader.read(MAX_NATIVE_PROXY_HEADER_BYTES), timeout=0.05)
+                except (TimeoutError, OSError):
+                    logger.debug("Unverified Mail Steward AF_UNIX peer drain timed out or closed", exc_info=True)
                 return
 
             status, payload = await self._read_and_dispatch(reader)
