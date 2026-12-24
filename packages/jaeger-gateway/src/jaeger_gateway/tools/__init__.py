@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import json as _json
-from collections.abc import Callable
-from typing import Any, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from jaeger_contracts import ToolResult
 from jaeger_tools import ToolSpec
@@ -60,20 +60,22 @@ def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
 
 def register_all_platform_tools(runtime: Any) -> None:
     """Register all 8 domain tool packs + orchestration/schedule tools onto runtime.tools."""
+    from ..clarifications import register_clarification_tool
+    from ..runtime_modules.intake_runtime_service import register_intake_tools
     from .tools_apple_pim import register_apple_pim_tools
-    from .tools_mail_steward import register_mail_steward_tools
     from .tools_coding_workspace import register_coding_workspace_tools
     from .tools_core_chat import register_core_chat_tools
     from .tools_droid_vision import register_droid_vision_tools
     from .tools_grokbot_team import register_grokbot_team_tools
     from .tools_home_control import register_home_control_tools
+    from .tools_mail_steward import register_mail_steward_tools
     from .tools_media_browser import register_media_browser_tools
     from .tools_memory_goals import register_memory_goals_tools
     from .tools_orchestration_schedule import register_orchestration_schedule_tools
+    from .tools_personal_life import register_personal_life_tools
     from .tools_remote_nodes import register_remote_nodes_tools
-    from .tools_worldview import register_worldview_tools
     from .tools_workspace_intelligence import register_workspace_intelligence_tools
-    from ..clarifications import register_clarification_tool
+    from .tools_worldview import register_worldview_tools
 
     reg = make_tool_registrar(runtime)
     register_droid_vision_tools(runtime, reg)
@@ -86,6 +88,8 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_mail_steward_tools(runtime, reg)
     register_remote_nodes_tools(runtime, reg)
     register_memory_goals_tools(runtime, reg)
+    register_intake_tools(runtime, reg)
+    register_personal_life_tools(runtime, reg)
     register_orchestration_schedule_tools(runtime, reg)
     register_grokbot_team_tools(runtime, reg)
     register_worldview_tools(runtime, reg)

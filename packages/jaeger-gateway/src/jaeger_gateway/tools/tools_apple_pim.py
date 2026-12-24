@@ -84,6 +84,7 @@ def register_apple_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
         source="jaeger-macos",
     )
     _register_apple_mail_tools(runtime, reg)
+    _register_apple_media_pim_tools(runtime, reg)
 
 
 def _register_apple_mail_tools(runtime: Any, reg: ToolRegFn) -> None:
@@ -314,5 +315,147 @@ def _register_apple_mail_tools(runtime: Any, reg: ToolRegFn) -> None:
         },
         _mark_mail_tool,
         read_only=False,
+        source="jaeger-macos",
+    )
+
+
+def _load_media_pim() -> Any | None:
+    """Lazy/guarded loader for `jaeger_macos.media_pim` (optional on non-macOS hosts)."""
+    try:
+        from jaeger_macos import media_pim
+
+        return media_pim
+    except ImportError:
+        logger.debug("Optional jaeger_macos.media_pim module is unavailable.")
+        return None
+
+
+def _media_pim_guard(runtime: Any, feature: str) -> tuple[Any | None, dict[str, Any] | None]:
+    if getattr(runtime, "portable_core", False):
+        return None, {
+            "ok": False,
+            "unavailable": True,
+            "error": "portable_core_disabled",
+            "hint": f"{feature} is disabled when portable_core is enabled.",
+        }
+    if sys.platform != "darwin":
+        return None, {
+            "ok": False,
+            "unavailable": True,
+            "error": "macos_required",
+            "hint": f"{feature} requires macOS (Darwin).",
+        }
+    mod = _load_media_pim()
+    if mod is None:
+        return None, {
+            "ok": False,
+            "unavailable": True,
+            "error": "media_pim_unavailable",
+            "hint": "Install jaeger-macos to enable native Apple Contacts, Photos, Music, and Find My tools.",
+        }
+    return mod, None
+
+
+def _register_apple_media_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
+    """Wire native macOS Contacts, Photos, Music, and Find My handlers via guarded imports."""
+
+    def _contacts_tool(args: dict[str, Any]) -> dict[str, Any]:
+        mod, err = _media_pim_guard(runtime, "Apple Contacts")
+        if err is not None:
+            return err
+        return dict(
+            mod.search_contacts(
+                str(args.get("query") or ""),
+                limit=int(args.get("limit") or 10),
+            )
+        )
+
+    def _photos_tool(args: dict[str, Any]) -> dict[str, Any]:
+        mod, err = _media_pim_guard(runtime, "Apple Photos")
+        if err is not None:
+            return err
+        action = str(args.get("action") or "recent").strip().lower()
+        limit = int(args.get("limit") or (25 if action == "list_albums" else 10))
+        if action == "list_albums":
+            return dict(mod.list_photo_albums(limit=limit))
+        if action == "recent":
+            return dict(mod.recent_photos(limit=limit))
+        return {"ok": False, "error": f"unsupported_photos_action:{action}", "hint": "Use 'list_albums' or 'recent'."}
+
+    def _music_tool(args: dict[str, Any]) -> dict[str, Any]:
+        mod, err = _media_pim_guard(runtime, "Apple Music")
+        if err is not None:
+            return err
+        action = str(args.get("action") or "now_playing").strip().lower()
+        if action == "now_playing":
+            return dict(mod.music_now_playing())
+        return dict(mod.music_control(action))
+
+    def _find_my_tool(args: dict[str, Any]) -> dict[str, Any]:
+        mod, err = _media_pim_guard(runtime, "Find My Shortcut")
+        if err is not None:
+            return err
+        shortcut_name = str(args.get("shortcut_name") or "Find My Location").strip() or "Find My Location"
+        return dict(mod.check_find_my_shortcut(shortcut_name))
+
+    reg(
+        "apple_contacts",
+        "Read-only native Apple Contacts search by name, email, or phone fragment (macOS only).",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 1},
+                "limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 30},
+            },
+            "required": ["query"],
+        },
+        _contacts_tool,
+        read_only=True,
+        source="jaeger-macos",
+    )
+    reg(
+        "apple_photos",
+        "Read-only native Apple Photos inspection: list album names (`list_albums`) or latest media metadata (`recent`).",
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list_albums", "recent"], "default": "recent"},
+                "limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50},
+            },
+            "required": ["action"],
+        },
+        _photos_tool,
+        read_only=True,
+        source="jaeger-macos",
+    )
+    reg(
+        "apple_music",
+        "Native Apple Music playback state (`now_playing`) and transport control (`play`, `pause`, `playpause`, `next`, `previous`).",
+        {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["now_playing", "play", "pause", "playpause", "toggle", "next", "previous"],
+                    "default": "now_playing",
+                },
+            },
+            "required": ["action"],
+        },
+        _music_tool,
+        read_only=False,
+        source="jaeger-macos",
+    )
+    reg(
+        "apple_find_my",
+        "Run an owner-configured macOS Shortcut for Find My / location checks without private Apple APIs.",
+        {
+            "type": "object",
+            "properties": {
+                "shortcut_name": {"type": "string", "default": "Find My Location"},
+            },
+        },
+        _find_my_tool,
+        read_only=True,
         source="jaeger-macos",
     )
