@@ -14,6 +14,11 @@ from aiohttp import web
 
 from .web_login import WebLogin
 from .auth import GatewayAuthPolicy, _is_valid_local_host, _is_valid_ts_net_host
+from .diagnostics_token import (
+    DIAGNOSTICS_ACTOR,
+    DIAGNOSTICS_SCOPE,
+    ensure_diagnostics_token,
+)
 from .contracts import CANONICAL_WS_PATH
 from .coordinator import RunCoordinator
 from .droid_voice import transcribe_clip
@@ -303,6 +308,7 @@ def create_gateway_app(
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
+    ensure_diagnostics_token(store.db_path.parent)
     login = WebLogin(store.db_path.parent, policy)
     started_at = time.time()
     extra_hosts = frozenset(h.strip().lower() for h in (os.environ.get("JAEGER_ALLOWED_HOSTS") or "").split(",") if h.strip())
@@ -338,6 +344,10 @@ def create_gateway_app(
             rl_resp = await dispatch_roomlink_request(request)
             if rl_resp is not None:
                 return rl_resp
+            return await handler(request)
+        if login.is_diagnostics_reader(request):
+            request[ACTOR_KEY] = DIAGNOSTICS_ACTOR
+            request[SCOPES_KEY] = frozenset({DIAGNOSTICS_SCOPE})
             return await handler(request)
         if request.path in ("/v1/ws", CANONICAL_WS_PATH, TERMINAL_PATH) and "websocket" in (request.headers.get("Upgrade") or "").lower():
             ws_headers = dict(request.headers)
@@ -600,6 +610,7 @@ def create_gateway_app(
         efficiency_getter=efficiency_getter, onboarding_provider=onboarding_provider, onboarding_completer=onboarding_completer,
         subsystem_supervisor=active_supervisor,
         model_ledger=model_ledger,
+        models_provider=models_provider,
     )
     register_identity_routes(
         app, identity_store=identity_store, owner_forecast_provider=owner_forecast_provider,

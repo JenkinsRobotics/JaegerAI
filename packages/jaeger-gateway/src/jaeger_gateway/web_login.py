@@ -19,6 +19,7 @@ from urllib.parse import urlencode, urlsplit
 from aiohttp import web
 
 from .auth import GatewayAuthPolicy
+from .diagnostics_token import is_diagnostics_read_request, verify_diagnostics_token
 from .web_login_page import login_page
 
 logger = logging.getLogger(__name__)
@@ -292,8 +293,18 @@ class WebLogin:
         return bool(self.policy._extract_token(request.headers)) and self.policy.verify_http(
             request.headers, remote_addr=request.remote or "").allowed
 
+    def is_diagnostics_reader(self, request: web.Request) -> bool:
+        if not is_diagnostics_read_request(request.method, request.path):
+            return False
+        token = self.policy._extract_token(request.headers)
+        if not token:
+            return False
+        return verify_diagnostics_token(self.state_dir, token)
+
     def require_document(self, request: web.Request) -> None:
         if self.is_machine(request):
+            return
+        if self.is_diagnostics_reader(request):
             return
         if self._trusted_transport(request) and self._session(request):
             return
@@ -364,6 +375,8 @@ class WebLogin:
         ):
             return
         if self.is_machine(request):
+            return
+        if self.is_diagnostics_reader(request):
             return
         if request.path.startswith("/api/audio/") and request.headers.get("Authorization"):
             return  # audio routes independently validate paired phone bearers
