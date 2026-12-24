@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AudioLines, ChevronDown, Mic, Plus, ArrowUp, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import type { Gateway } from '../gateway/index.ts';
@@ -31,6 +31,8 @@ export type ComposerProps = {
    * cannot be saved and the control reports that it could not change the effort.
    */
   onSetEffort?: (effort: Effort) => Promise<boolean> | boolean | void;
+  /** Optional pinned delegative plan/steering bar docked cleanly above the floating lens. */
+  planBar?: ReactNode;
 };
 
 const MAX_IMAGES = 4;
@@ -54,7 +56,7 @@ const CONTEXT_MENTIONS: ReadonlyArray<{ token: string; label: string; hint: stri
   { token: '@terminal ', label: '@terminal', hint: 'Reference recent terminal output' },
 ];
 
-export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort }: ComposerProps) {
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort, planBar }: ComposerProps) {
   const sid = state.sessionId;
   const draft = useSyncExternalStore(
     composerDraftStore.subscribe,
@@ -317,7 +319,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       onDrop={(e) => { e.preventDefault(); if (!lock) void add(Array.from(e.dataTransfer.files)); }}
     >
       {menu && createPortal(
-        <div ref={popup} className="nb-popup" role="dialog" aria-label={menu} data-kind={menu}>
+        <div ref={popup} className="nb-popup jg-glass-popover" role="dialog" aria-label={menu} data-kind={menu}>
           {menu === 'attach' && <>
             <small>ATTACH &amp; OPTIONS</small>
             <button onClick={() => chooseFiles(file.current)}><FileText />Files and photos</button>
@@ -380,8 +382,9 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           <button disabled={lock} onClick={() => void submit()}><ListPlus size={14} />Queue message</button>
         </div>
       )}
+      {planBar}
       {/(?:^|\s)@[a-z]*$/i.test(text) && !offline && (
-        <div className="nx-mention-bar" role="listbox" aria-label="Context mentions">
+        <div className="nx-mention-bar jg-glass-popover" role="listbox" aria-label="Context mentions">
           {CONTEXT_MENTIONS.filter((m) => {
             const match = text.match(/(?:^|\s)@([a-z]*)$/i);
             const q = (match?.[1] ?? '').toLowerCase();
@@ -405,8 +408,13 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
         </div>
       )}
 
-      {/* Hermes-style unified composer bar: + | Ask Jaeger anything | Model | Effort v | Mic v | Voice/Send circle */}
-      <div className="nx-chat-composer-row" data-slot="composer-surface">
+      {/* Layer 1 Floating Liquid Glass Composer Lens */}
+      <div
+        className="nx-chat-composer-row composer-lens jg-glass-material jg-optical-lens"
+        data-slot="composer-surface"
+        data-voice={voice.mode ? 'true' : undefined}
+        data-streaming={streaming ? 'true' : undefined}
+      >
         <button
           className="nx-chat-icon-button nx-chat-composer-add"
           aria-label="Add files or options"
@@ -424,7 +432,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           value={text}
           readOnly={sending}
           disabled={offline}
-          placeholder={offline ? 'Gateway offline' : streaming ? 'Queue a message…' : `Give ${agentName} a task`}
+          placeholder={offline ? 'Gateway offline' : streaming ? 'Queue or steer…' : `Ask ${agentName}…`}
           onChange={(e) => { setText(e.target.value); recordCaret(e.target); }}
           onSelect={(e) => recordCaret(e.currentTarget)}
           onKeyUp={(e) => recordCaret(e.currentTarget)}

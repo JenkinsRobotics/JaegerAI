@@ -1,4 +1,4 @@
-/* Light Theme contrast bridge for retained unlayered component stylesheets */
+/* Light Theme contrast bridge for retained unlayered component & destination stylesheets */
 :root[data-theme="light"] .nx-chat,
 :root[data-theme="light"] .nx-chat-main,
 :root[data-theme="light"] .nx-chat-welcome,
@@ -8,17 +8,16 @@
   color: var(--ink-primary);
 }
 
-:root[data-theme="light"] .nx-chat-composer .nx-chat-composer-row {
-  background: #f4f5f9;
-  border-color: rgba(15, 23, 42, 0.16);
-}
-
 :root[data-theme="light"] .nx-chat-composer textarea,
-:root[data-theme="light"] .nx-chat-composer button,
+:root[data-theme="light"] .nx-chat-composer button:not(.nx-chat-send),
 :root[data-theme="light"] .nx-chat-bar button,
 :root[data-theme="light"] .nx-status-bar button,
 :root[data-theme="light"] .nx-status-bar span {
   color: var(--ink-primary);
+}
+
+:root[data-theme="light"] .nx-chat-composer .nx-chat-send:not(.nx-chat-send-voice):not(:disabled) {
+  color: var(--jg-on-accent);
 }
 
 :root[data-theme="light"] .nx-chat-composer textarea::placeholder {
@@ -26,8 +25,8 @@
 }
 
 :root[data-theme="light"] .nx-chat-welcome-card {
-  background: #f8f9fc;
-  border-color: rgba(15, 23, 42, 0.12);
+  background: var(--inspector-background);
+  border-color: var(--border-subtle);
 }
 
 :root[data-theme="light"] .nx-chat-welcome-sub,
@@ -35,20 +34,53 @@
   color: var(--ink-secondary);
 }
 
+:root[data-theme="light"] .nx-chat-codeblock {
+  background: var(--recessed-background);
+  border-color: var(--border-subtle);
+}
+
+:root[data-theme="light"] .nx-chat-codeblock-pre {
+  color: var(--ink-primary);
+}
+
 :root[data-theme="light"] .nx-status-bar .nx-sb-chip,
 :root[data-theme="light"] .nx-status-bar .nx-sb-toggle {
-  background: rgba(15, 23, 42, 0.06);
-  border-color: rgba(15, 23, 42, 0.14);
+  background: var(--control-background);
+  border-color: var(--border-subtle);
   color: var(--ink-primary);
 }
 
 :root[data-theme="light"] .nx-status-bar .nx-sb-chip:hover,
 :root[data-theme="light"] .nx-status-bar .nx-sb-toggle:hover {
-  background: rgba(15, 23, 42, 0.11);
+  background: var(--control-hover);
 }
 
 :root[data-theme="light"] .nd-view,
 :root[data-theme="light"] .ns {
   color: var(--ink-primary);
   background: var(--workspace-background);
+}
+
+:root[data-theme="light"] .nd-view :is(p, small, .conn-app-desc, .nd-routines p, .nd-routines small) {
+  color: var(--ink-secondary);
+}
+
+:root[data-theme="light"] .nd-view :is(.nd-routines button:not(.primary), .nd-routines select, .nd-routines textarea, .nd-routines input) {
+  border-color: var(--border-subtle);
+  background: var(--control-background);
+  color: var(--ink-primary);
+}
+
+:root[data-theme="light"] .nd-view .nd-agents {
+  color-scheme: light;
+}
+
+:root[data-theme="light"] .nd-view .nd-market .nm-bar {
+  background: var(--workspace-background);
+}
+
+:root[data-theme="light"] .nd-view .nd-market button:hover:not(:disabled),
+:root[data-theme="light"] .nd-view .nd-market button[aria-pressed="true"] {
+  background: var(--control-hover);
+  color: var(--ink-primary);
 }

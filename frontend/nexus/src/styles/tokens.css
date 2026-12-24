@@ -1,89 +1,115 @@
-/* Jaeger AI Semantic Design Tokens (Dark Deep-Navy Default + Full Light Theme) */
+/* Jaeger AI Semantic Design Tokens — Machined Obsidian & Optical Glass (Dark Default + Full Light Theme) */
 @layer tokens {
   :root {
     color-scheme: dark;
 
-    /* Approved deep-navy surface hierarchy */
-    --navigation-background: #0b0b18;
-    --workspace-background: #0d0d20;
-    --inspector-background: #08081c;
-    --elevated-background: #141429;
-    --control-background: rgba(242, 242, 242, 0.06);
-    --control-hover: rgba(242, 242, 242, 0.1);
-    --control-active: rgba(242, 242, 242, 0.14);
+    /* Layer 0: Solid Machined Obsidian surface hierarchy (OKLCH, zero blur haze) */
+    --navigation-background: oklch(0.155 0.024 268);
+    --workspace-background: oklch(0.174 0.026 268);
+    --inspector-background: oklch(0.140 0.024 268);
+    --recessed-background: oklch(0.125 0.022 268);
+    --elevated-background: oklch(0.210 0.028 268);
+    --control-background: oklch(1 0 0 / 0.055);
+    --control-hover: oklch(1 0 0 / 0.095);
+    --control-active: oklch(1 0 0 / 0.145);
 
     /* Borders */
-    --border-hairline: rgba(242, 242, 242, 0.08);
-    --border-subtle: rgba(242, 242, 242, 0.12);
-    --border-strong: rgba(242, 242, 242, 0.22);
-    --border-focus: #7b80ff;
+    --border-hairline: oklch(1 0 0 / 0.075);
+    --border-subtle: oklch(1 0 0 / 0.12);
+    --border-strong: oklch(1 0 0 / 0.22);
+    --border-focus: oklch(0.67 0.19 266);
 
-    /* Ink (WCAG AA compliant on all dark surfaces) */
-    --ink-primary: rgba(242, 242, 242, 0.94);
-    --ink-secondary: rgba(242, 242, 242, 0.74);
-    --ink-muted: rgba(242, 242, 242, 0.62);
+    /* Ink (4-tier hierarchy, WCAG AA compliant on all dark surfaces) */
+    --ink-primary: oklch(0.955 0.006 264);
+    --ink-secondary: oklch(0.79 0.012 264);
+    --ink-tertiary: oklch(0.65 0.014 264);
+    --ink-muted: oklch(0.60 0.014 264);
 
-    /* Semantic accents */
-    --accent-primary: #3b4dff;
-    --accent-soft: rgba(59, 77, 255, 0.18);
-    --accent-text: #8f99ff;
-    --avatar-ring-gradient: radial-gradient(circle at 30% 30%, #7c7cff, #1d1df2 70%, #0d0d40);
-    --status-ok: #3fcf86;
-    --status-warn: #e8a940;
-    --status-danger: #ff6b6b;
+    /* Semantic accents — ONE Cobalt Signal accent; status colors only for real state */
+    --accent-primary: oklch(0.57 0.22 266);
+    --accent-hover: oklch(0.62 0.22 266);
+    --accent-soft: oklch(0.57 0.22 266 / 0.18);
+    --accent-border: oklch(0.57 0.22 266 / 0.38);
+    --accent-text: oklch(0.77 0.16 266);
+    --brand-mark-gradient: linear-gradient(155deg, oklch(0.64 0.22 266), oklch(0.46 0.22 266));
+    --brand-mark-shadow: inset 0 1px 0 oklch(1 0 0 / 0.35), 0 4px 12px oklch(0.45 0.22 266 / 0.38);
+    --avatar-ring-gradient: radial-gradient(circle at 30% 30%, oklch(0.68 0.22 266), oklch(0.46 0.24 266) 70%, oklch(0.20 0.08 268));
+    --status-ok: oklch(0.74 0.16 155);
+    --status-ok-soft: oklch(0.74 0.16 155 / 0.14);
+    --status-warn: oklch(0.78 0.14 78);
+    --status-warn-soft: oklch(0.78 0.14 78 / 0.15);
+    --status-danger: oklch(0.68 0.19 22);
+    --status-danger-soft: oklch(0.68 0.19 22 / 0.16);
+    --backdrop-scrim: oklch(0.05 0.02 268 / 0.50);
 
     /* Typography */
     --font-sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
-    --font-display: "Oswald", "Mona Sans", sans-serif;
+    --font-display: "Oswald", "SF Pro Display", "Mona Sans", sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 
-    /* Geometry & Safe Areas */
+    /* Geometry & Concentric Radii (outer = inner + padding) */
     --sidebar-expanded-w: 200px;
     --sidebar-collapsed-w: 64px;
     --panel-bar-h: 44px;
-    --status-bar-h: 26px;
+    --status-bar-h: 28px;
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 12px;
-    --radius-frame: 14px;
+    --radius-frame: 16px;
+    --radius-lens-outer: 22px;
+    --radius-lens-inner: 16px;
+    --radius-plan-outer: 14px;
+    --radius-plan-inner: 9px;
+    --radius-pop-outer: 14px;
+    --radius-pop-inner: 8px;
+    --radius-card-outer: 14px;
+    --radius-card-inner: 8px;
+    --radius-pill: 999px;
     --safe-top: env(safe-area-inset-top, 0px);
     --safe-right: env(safe-area-inset-right, 0px);
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --safe-left: env(safe-area-inset-left, 0px);
 
-    /* Motion */
-    --motion-fast: 120ms;
+    /* Frequency-Gated Motion */
+    --motion-fast: 110ms;
     --motion-base: 180ms;
-    --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --motion-ease: cubic-bezier(0.23, 1, 0.32, 1);
+    --motion-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
     /* Elevation & Layer 1 Liquid Glass Optics (strict contrast floors >= 76% dark / >= 82% light) */
-    --shadow-popover: 0 16px 40px -8px rgba(4, 4, 18, 0.72), 0 2px 8px rgba(4, 4, 18, 0.36);
-    --glass-fill: rgba(20, 20, 44, 0.78);
-    --glass-fill-strong: rgba(18, 18, 40, 0.88);
+    --shadow-popover: 0 16px 40px -8px oklch(0.04 0.02 268 / 0.72), 0 2px 8px oklch(0.04 0.02 268 / 0.36);
+    --glass-fill: oklch(0.205 0.030 268 / 0.80);
+    --glass-fill-strong: oklch(0.195 0.030 268 / 0.90);
     --glass-blur: 24px;
     --glass-sat: 185%;
-    --glass-rim-top: inset 0 1px 1px rgba(255, 255, 255, 0.2);
-    --glass-rim-bottom: inset 0 -1px 1px rgba(4, 4, 18, 0.58);
-    --glass-rim-outer: 0 0 0 1px rgba(255, 255, 255, 0.1);
-    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, transparent 40%, rgba(0, 0, 0, 0.1) 100%);
+    --glass-rim-top: inset 0 1px 1px oklch(1 0 0 / 0.22);
+    --glass-rim-bottom: inset 0 -1px 1px oklch(0.04 0.02 268 / 0.58);
+    --glass-rim-outer: 0 0 0 1px oklch(1 0 0 / 0.10);
+    --glass-focus-ring: inset 0 1px 1px oklch(0.78 0.18 266 / 0.48), var(--glass-rim-bottom), 0 0 0 1.5px oklch(0.57 0.22 266 / 0.58), var(--shadow-popover);
+    --glass-sheen: linear-gradient(180deg, oklch(1 0 0 / 0.08) 0%, transparent 40%, oklch(0 0 0 / 0.10) 100%);
+    --glass-refract-rim:
+      inset 0 1.5px 0 oklch(1 0 0 / 0.24),
+      inset 1px 0 1px oklch(0.82 0.14 240 / 0.14),
+      inset -1px 0 1px oklch(0.82 0.14 285 / 0.14),
+      inset 0 -1.5px 1px oklch(0.03 0.02 268 / 0.45);
+    --nav-active-rim: inset 0 1px 0 oklch(1 0 0 / 0.09);
+    --bubble-rim: inset 0 1px 0 oklch(1 0 0 / 0.22);
     --agent-card-sheen:
-      repeating-linear-gradient(-38deg, rgba(59, 77, 255, 0.05) 0 1px, transparent 1px 10px),
-      linear-gradient(135deg, rgba(30, 34, 72, 0.55), rgba(14, 14, 34, 0.92));
-    --radius-lens-outer: 22px;
-    --radius-lens-inner: 16px;
-    --radius-pop-outer: 14px;
-    --radius-pop-inner: 8px;
+      repeating-linear-gradient(-38deg, oklch(0.57 0.22 266 / 0.05) 0 1px, transparent 1px 10px),
+      linear-gradient(135deg, oklch(0.24 0.055 268 / 0.65), oklch(0.175 0.028 268 / 0.92));
 
     /* Compatibility bridges for retained destinations, settings & chat components */
     --jg-bg: var(--workspace-background);
     --jg-bg-elevated: var(--elevated-background);
     --jg-surface: var(--workspace-background);
+    --jg-surface-elevated: var(--elevated-background);
     --jg-surface-sunken: var(--inspector-background);
     --jg-surface-subtle: var(--control-background);
     --jg-surface-overlay: var(--control-hover);
     --jg-raised: var(--elevated-background);
-    --jg-material-thick: rgba(11, 11, 24, 0.92);
+    --jg-material-thick: oklch(0.155 0.024 268 / 0.92);
     --jg-border: var(--border-subtle);
+    --jg-border-default: var(--border-subtle);
     --jg-border-focus: var(--border-focus);
     --jg-text: var(--ink-primary);
     --jg-text-primary: var(--ink-primary);
@@ -94,12 +120,13 @@
     --jg-accent: var(--accent-primary);
     --jg-accent-subtle: var(--accent-soft);
     --jg-accent-text: var(--accent-text);
-    --jg-on-accent: #ffffff;
+    --jg-on-accent: oklch(0.99 0.003 264);
     --jg-success-text: var(--status-ok);
     --jg-warning-text: var(--status-warn);
     --jg-danger-text: var(--status-danger);
     --jg-font-mono: var(--font-mono);
-    --jg-radius-pill: 999px;
+    --jg-radius-md: var(--radius-lg);
+    --jg-radius-pill: var(--radius-pill);
     --jg-radius-xl: 18px;
     --jg-header-h: 52px;
 
@@ -111,6 +138,7 @@
     --aether-color-bg-bar: var(--navigation-background);
     --aether-color-bg-control: var(--control-background);
     --aether-color-bg-hover: var(--control-hover);
+    --aether-color-bg-selected: var(--accent-primary);
     --aether-color-border: var(--border-subtle);
     --aether-color-border-subtle: var(--border-hairline);
     --aether-color-border-control: var(--border-subtle);
@@ -119,7 +147,11 @@
     --aether-color-text: var(--ink-primary);
     --aether-color-text-soft: var(--ink-secondary);
     --aether-color-text-dim: var(--ink-muted);
+    --aether-color-text-faint: var(--ink-tertiary);
+    --aether-color-text-on-selected: var(--jg-on-accent);
     --aether-color-accent: var(--accent-primary);
+    --aether-color-accent-icon: var(--accent-text);
+    --aether-color-accent-strong: var(--accent-primary);
     --aether-color-ok: var(--status-ok);
     --aether-color-warn: var(--status-warn);
     --aether-color-error: var(--status-danger);
@@ -132,37 +164,52 @@
 
   :root[data-theme="light"] {
     color-scheme: light;
-    --navigation-background: #f4f5f9;
-    --workspace-background: #ffffff;
-    --inspector-background: #f8f9fc;
-    --elevated-background: #ffffff;
-    --control-background: rgba(15, 23, 42, 0.05);
-    --control-hover: rgba(15, 23, 42, 0.09);
-    --control-active: rgba(15, 23, 42, 0.14);
-    --border-hairline: rgba(15, 23, 42, 0.08);
-    --border-subtle: rgba(15, 23, 42, 0.14);
-    --border-strong: rgba(15, 23, 42, 0.26);
-    --border-focus: #2b45e6;
-    --ink-primary: #0f172a;
-    --ink-secondary: #334155;
-    --ink-muted: #526071;
-    --accent-primary: #2b45e6;
-    --accent-soft: rgba(43, 69, 230, 0.12);
-    --accent-text: #1d36c4;
-    --status-ok: #15803d;
-    --status-warn: #b45309;
-    --status-danger: #dc2626;
-    --jg-material-thick: rgba(248, 249, 252, 0.94);
-    --shadow-popover: 0 14px 34px -6px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.07);
-    --glass-fill: rgba(250, 251, 255, 0.82);
-    --glass-fill-strong: rgba(252, 253, 255, 0.92);
-    --glass-rim-top: inset 0 1px 1px rgba(255, 255, 255, 0.95);
-    --glass-rim-bottom: inset 0 -1px 1px rgba(15, 23, 42, 0.12);
-    --glass-rim-outer: 0 0 0 1px rgba(15, 23, 42, 0.11);
-    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, transparent 42%, rgba(15, 23, 42, 0.03) 100%);
+    --navigation-background: oklch(0.956 0.007 264);
+    --workspace-background: oklch(0.992 0.002 264);
+    --inspector-background: oklch(0.974 0.005 264);
+    --recessed-background: oklch(0.946 0.008 264);
+    --elevated-background: oklch(0.998 0.002 264);
+    --control-background: oklch(0.18 0.02 264 / 0.048);
+    --control-hover: oklch(0.18 0.02 264 / 0.088);
+    --control-active: oklch(0.18 0.02 264 / 0.135);
+    --border-hairline: oklch(0.18 0.02 264 / 0.085);
+    --border-subtle: oklch(0.18 0.02 264 / 0.14);
+    --border-strong: oklch(0.18 0.02 264 / 0.25);
+    --border-focus: oklch(0.50 0.22 266);
+    --ink-primary: oklch(0.18 0.02 264);
+    --ink-secondary: oklch(0.36 0.02 264);
+    --ink-tertiary: oklch(0.46 0.02 264);
+    --ink-muted: oklch(0.50 0.02 264);
+    --accent-primary: oklch(0.50 0.22 266);
+    --accent-hover: oklch(0.45 0.22 266);
+    --accent-soft: oklch(0.50 0.22 266 / 0.12);
+    --accent-border: oklch(0.50 0.22 266 / 0.34);
+    --accent-text: oklch(0.42 0.21 266);
+    --status-ok: oklch(0.50 0.15 152);
+    --status-ok-soft: oklch(0.50 0.15 152 / 0.12);
+    --status-warn: oklch(0.54 0.15 72);
+    --status-warn-soft: oklch(0.54 0.15 72 / 0.14);
+    --status-danger: oklch(0.52 0.20 22);
+    --status-danger-soft: oklch(0.52 0.20 22 / 0.12);
+    --backdrop-scrim: oklch(0.14 0.02 264 / 0.36);
+    --jg-material-thick: oklch(0.974 0.005 264 / 0.94);
+    --shadow-popover: 0 14px 34px -6px oklch(0.18 0.03 264 / 0.16), 0 2px 6px oklch(0.18 0.03 264 / 0.07);
+    --glass-fill: oklch(0.992 0.004 264 / 0.84);
+    --glass-fill-strong: oklch(0.994 0.004 264 / 0.93);
+    --glass-rim-top: inset 0 1px 1px oklch(1 0 0 / 0.96);
+    --glass-rim-bottom: inset 0 -1px 1px oklch(0.18 0.02 264 / 0.13);
+    --glass-rim-outer: 0 0 0 1px oklch(0.18 0.02 264 / 0.12);
+    --glass-focus-ring: inset 0 1px 1px oklch(1 0 0 / 0.96), var(--glass-rim-bottom), 0 0 0 1.5px oklch(0.50 0.22 266 / 0.50), var(--shadow-popover);
+    --glass-sheen: linear-gradient(180deg, oklch(1 0 0 / 0.55) 0%, transparent 42%, oklch(0.18 0.02 264 / 0.04) 100%);
+    --glass-refract-rim:
+      inset 0 1.5px 0 oklch(1 0 0 / 0.96),
+      inset 1px 0 1px oklch(0.62 0.14 240 / 0.12),
+      inset -1px 0 1px oklch(0.62 0.14 285 / 0.12),
+      inset 0 -1.5px 1px oklch(0.18 0.02 264 / 0.14);
+    --nav-active-rim: inset 0 1px 0 oklch(1 0 0 / 0.80);
     --agent-card-sheen:
-      repeating-linear-gradient(-38deg, rgba(43, 69, 230, 0.04) 0 1px, transparent 1px 10px),
-      linear-gradient(135deg, rgba(238, 241, 255, 0.72), rgba(248, 249, 252, 0.95));
+      repeating-linear-gradient(-38deg, oklch(0.50 0.22 266 / 0.04) 0 1px, transparent 1px 10px),
+      linear-gradient(135deg, oklch(0.96 0.015 266), oklch(0.99 0.003 264));
   }
 
   :root[data-glass="thermal"] {
@@ -192,12 +239,12 @@
 
   @media (prefers-contrast: more) {
     :root {
-      --border-hairline: rgba(242, 242, 242, 0.24);
-      --border-subtle: rgba(242, 242, 242, 0.36);
+      --border-hairline: oklch(1 0 0 / 0.24);
+      --border-subtle: oklch(1 0 0 / 0.36);
     }
     :root[data-theme="light"] {
-      --border-hairline: rgba(15, 23, 42, 0.24);
-      --border-subtle: rgba(15, 23, 42, 0.36);
+      --border-hairline: oklch(0.18 0.02 264 / 0.24);
+      --border-subtle: oklch(0.18 0.02 264 / 0.36);
     }
   }
 
@@ -234,6 +281,70 @@
     from { opacity: 0; transform: scale(0.96) translateY(-4px); }
     to { opacity: 1; transform: scale(1) translateY(0); }
   }
+
+  @keyframes plan-pulse {
+    0%, 100% { opacity: 0.65; transform: scale(0.92); }
+    50% { opacity: 1; transform: scale(1.08); }
+  }
+
+  @keyframes voice-breath {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+  }
+
+  /* Layer 1: Floating Liquid Glass Optics (Controls & Transient Chrome ONLY) */
+  .jg-glass-material {
+    background: var(--glass-fill);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+  }
+
+  .jg-glass-popover {
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+  }
+
+  .jg-optical-lens {
+    position: relative;
+    isolation: isolate;
+  }
+
+  .jg-optical-lens::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: -1;
+    opacity: 0;
+    transition: opacity var(--motion-base) var(--motion-ease);
+    box-shadow: var(--glass-refract-rim);
+  }
+
+  :root[data-glass="liquid"][data-refract="on"] .jg-optical-lens::after {
+    opacity: 1;
+    backdrop-filter: url(#jg-edge-refract) blur(calc(var(--glass-blur) * 0.4)) saturate(var(--glass-sat));
+  }
+
+  :root[data-glass="thermal"] .jg-optical-lens::after,
+  :root[data-glass="opaque"] .jg-optical-lens::after,
+  :root[data-nexus-reduce] .jg-optical-lens::after {
+    opacity: 0;
+    backdrop-filter: none;
+  }
+
+  @media (prefers-reduced-motion: reduce), (prefers-reduced-transparency: reduce) {
+    .jg-optical-lens::after {
+      opacity: 0;
+      backdrop-filter: none;
+    }
+  }
+
   html,
   body,
   #root {
