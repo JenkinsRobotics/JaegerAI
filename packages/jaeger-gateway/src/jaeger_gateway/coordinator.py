@@ -45,6 +45,7 @@ class _QueuedRun:
     enqueued_at: float = field(default_factory=time.time)
     start_guard: Callable[[], bool] | None = None
     owner_schedule_proposal_allowed: bool = False
+    owner_authenticated: bool = False
     images: list[str] = field(default_factory=list)   # base64 JPEG/PNG for the vision model
     image_attachments: list[dict[str, Any]] = field(default_factory=list)  # persisted upload metadata
     character_id: str | None = None
@@ -327,6 +328,7 @@ class RunCoordinator:
         multitask_strategy: str = "enqueue",
         start_guard: Callable[[], bool] | None = None,
         owner_schedule_proposal_allowed: bool = False,
+        owner_authenticated: bool | None = None,
         images: list[str] | None = None,
         image_attachments: list[dict[str, Any]] | None = None,
         character_id: str | None = None,
@@ -422,6 +424,11 @@ class RunCoordinator:
                 future=fut,
                 start_guard=start_guard,
                 owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
+                owner_authenticated=(
+                    bool(owner_authenticated)
+                    if owner_authenticated is not None
+                    else bool(owner_schedule_proposal_allowed)
+                ),
                 images=list(images or []),
                 image_attachments=[dict(img) for img in (image_attachments or []) if isinstance(img, Mapping)],
                 character_id=character_id,
@@ -452,6 +459,7 @@ class RunCoordinator:
         multitask_strategy: str = "enqueue",
         start_guard: Callable[[], bool] | None = None,
         owner_schedule_proposal_allowed: bool = False,
+        owner_authenticated: bool | None = None,
         images: list[str] | None = None,
         image_attachments: list[dict[str, Any]] | None = None,
         character_id: str | None = None,
@@ -471,6 +479,7 @@ class RunCoordinator:
             multitask_strategy=multitask_strategy,
             start_guard=start_guard,
             owner_schedule_proposal_allowed=owner_schedule_proposal_allowed,
+            owner_authenticated=owner_authenticated,
             images=images,
             image_attachments=image_attachments,
             character_id=character_id,
@@ -564,6 +573,7 @@ class RunCoordinator:
                 "request_id": item.request_id,
                 "message_id": message_id,
                 "owner_local": item.owner_schedule_proposal_allowed,
+                "owner_authenticated": item.owner_authenticated,
                 "owner_prompt": item.prompt,
                 "generation": gen,
                 "hub": self._hub,
@@ -751,26 +761,16 @@ class RunCoordinator:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
             try:
-                self._hub.publish(
-                    item.session_id,
-                    "run.failed",
-                    {
-                        "request_id": item.request_id,
-                        "error": error,
-                        "content": content,
-                        **({"verdict": review["verdict"]} if review else {}),
-                        "queue_remaining": len(next_q),
-                        "queue": next_q,
-                    },
-                    generation=gen,
-                )
+                failed_evt = {
+                    "request_id": item.request_id, "error": error, "content": content,
+                    **({"verdict": review["verdict"]} if review else {}),
+                    "queue_remaining": len(next_q), "queue": next_q,
+                }
+                self._hub.publish(item.session_id, "run.failed", failed_evt, generation=gen)
             except Exception:  # noqa: BLE001
                 pass
             self._release_run(item)
-            if review:
-                item.future.set_result(review)
-            else:
-                item.future.set_exception(exc)
+            item.future.set_result(review) if review else item.future.set_exception(exc)
 
     def _loop(self) -> None:
         while True:
@@ -782,8 +782,7 @@ class RunCoordinator:
                     self._doorbell.wait(timeout=0.5)
                 else:
                     return
-            worker = threading.Thread(target=self._run_item, args=(item,), daemon=True)
-            worker.start()
+            threading.Thread(target=self._run_item, args=(item,), daemon=True).start()
 
     def close(self) -> None:
         with self._doorbell:
@@ -792,9 +791,4 @@ class RunCoordinator:
         self._fiber.join(timeout=2.0)
 
 
-__all__ = [
-    "OWNER_SCHEDULE_PROPOSAL_ALLOWED",
-    "RunCoordinator",
-    "RunExecutor",
-    "SubmissionMaterializationError",
-]
+__all__ = ["OWNER_SCHEDULE_PROPOSAL_ALLOWED", "RunCoordinator", "RunExecutor", "SubmissionMaterializationError"]
