@@ -178,6 +178,8 @@ export function toModelInfo(entry: unknown): ModelInfo | null {
   const scores=entry.scores;
   if(isRecord(scores))model.scores={coding:typeof scores.coding==='number'?scores.coding:undefined,everyday:typeof scores.everyday==='number'?scores.everyday:undefined};
   if (typeof entry.is_cloud === 'boolean') model.isCloud = entry.is_cloud;
+  if (entry.available === false) model.available = false;
+  if (entry.chat_capable === false) model.chatCapable = false;
   return model;
 }
 

@@ -11,10 +11,10 @@ import type {ModelInfo,ModelOptions,Gateway} from '../gateway/index.ts';
 import type {ComposerProps} from './Composer.tsx';
 import {type Effort,EFFORTS,effortFromValue,effortLabel} from './composer-model.ts';
 
-// Adapted from the Hermes desktop model-catalog-menu and model-edit-submenu.
-function usage(model?:ModelInfo){
+// Adapted from the Hermes desktop model-catalog-menu (v0e collapsible providers, JK quota meter, oq options submenu).
+function usageText(model?:ModelInfo){
   const u=model?.usage;
-  if(!u)return model?.isCloud?'Usage unavailable':'';
+  if(!u)return '';
   const reset=u.resets_at?new Date(u.resets_at):null;
   return `${Math.round(u.remaining_percent)}% left`+(reset&&Number.isFinite(reset.valueOf())?' · resets '+reset.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'');
 }
@@ -24,7 +24,7 @@ type Props={state:ChatState;api?:Gateway['composer'];pick:ComposerProps['onPickM
 export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}:Props){
   const [q,search]=useState(''),[provider,filter]=useState(()=>saved('provider')||''),[panel,show]=useState(''),[custom,change]=useState('');
   const [order,sort]=useState<Order>((saved('order') as Order)||'curated'),[only,favs]=useState(saved('only')==='true'),[busy,wait]=useState(false),[error,fail]=useState('');
-  const [favorites,star]=useList('favorites'),[recent,remember]=useList('recent'),[hidden,hide]=useList('hidden'),[added,add]=useList('custom');
+  const [favorites,star]=useList('favorites'),[recent,remember]=useList('recent'),[hidden,hide]=useList('hidden'),[added,add]=useList('custom'),[collapsed,setCollapsed]=useList('collapsed');
   const [detail,inspect]=useState('');
   const [highlighted,highlight]=useState('');
   const list=useRef<HTMLDivElement>(null);
@@ -33,10 +33,14 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
   useEffect(()=>{
     if(highlighted)list.current?.querySelector('[data-highlighted="true"]')?.scrollIntoView({block:'nearest'});
   },[highlighted,favorites]);
-  const all:ModelInfo[]=[...state.models,...added.filter(id=>!state.models.some(m=>m.id===id)).map(id=>({id,label:id,provider:'Custom'}))];
   const active=state.routing?.primary;
-  const providers=new Map(all.map(m=>[m.provider||'Other',providerName(m)]));
-  const selected=all.find(m=>m.id===detail);
+  const allRaw:ModelInfo[]=[...state.models,...added.filter(id=>!state.models.some(m=>m.id===id)).map(id=>({id,label:id,provider:'Custom',available:true,chatCapable:true}))];
+  // Match Hermes explicit_only behavior: hide non-chat and unconfigured/unavailable entries unless active or in Edit mode.
+  const editing=panel==='edit';
+  const eligible=allRaw.filter(m=>editing||m.id===active||(m.chatCapable!==false&&m.available!==false));
+  const providers=new Map(eligible.map(m=>[m.provider||'Other',providerName(m)]));
+  const effectiveProvider=provider&&providers.has(provider)?provider:'';
+  const selected=allRaw.find(m=>m.id===detail);
   useEffect(()=>{
     if(!detail)return;
     function back(e:KeyboardEvent){
@@ -45,8 +49,7 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
     }
     window.addEventListener('keydown',back,true);return()=>window.removeEventListener('keydown',back,true);
   },[detail]);
-  const editing=panel==='edit';
-  const rows=rankModels(all.filter(m=>editing||!hidden.includes(m.id)),q,editing?'':provider,recent,only&&!editing?favorites:null,order,state.routing);
+  const rows=rankModels(eligible.filter(m=>editing||!hidden.includes(m.id)),q,editing?'':effectiveProvider,recent,only&&!editing?favorites:null,order,state.routing);
   const groups=new Map<string,ModelInfo[]>();
   for(const m of rows){
     const name=!editing&&favorites.includes(m.id)?'Favorites':providerName(m);
@@ -55,7 +58,9 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
     else groups.get(name)!.push(m);
   }
   const names=[...groups.keys()].sort((a,b)=>Number(b==='Favorites')-Number(a==='Favorites')||Number(groups.get(b)!.some(m=>m.id===active))-Number(groups.get(a)!.some(m=>m.id===active)));
-  const visible=names.flatMap(name=>groups.get(name)!);
+  const isSearching=q.trim().length>0;
+  const isCollapsed=(name:string)=>!isSearching&&!editing&&name!=='Favorites'&&collapsed.includes(name);
+  const visible=names.flatMap(name=>isCollapsed(name)?[]:groups.get(name)!);
   const toggle=(ls:string[],id:string)=>ls.includes(id)?ls.filter(i=>i!==id):[...ls,id];
   async function choose(id:string){
     wait(true);fail('');
@@ -118,18 +123,33 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
         }
       }}/></div>
       <button aria-label="Filter" aria-expanded={panel==='filter'} data-applied={only||order!=='curated'} onClick={()=>section('filter')}><ListFilter/>Filter</button>
-      <div className="mp-provider"><select aria-label="Filter provider" value={provider} onChange={e=>{filter(e.target.value);show('');inspect('');}}><option value="">All providers</option>{[...providers].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select><ChevronDown/></div>
+      <div className="mp-provider"><select aria-label="Filter provider" value={effectiveProvider} onChange={e=>{filter(e.target.value);show('');inspect('');}}><option value="">All providers</option>{[...providers].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select><ChevronDown/></div>
     </div>
     <div className="mp-list" ref={list} data-slot="model-catalog-menu">
     {panel==='filter'&&<fieldset><label><input type="checkbox" checked={only} onChange={()=>favs(!only)}/> Favorites only</label>
       {([['curated','Newest & best first'],['recent','Most recently used'],['alpha','Alphabetical order'],['coding','Coding tasks'],['everyday','Everyday tasks']] as const).map(([id,label])=><label key={id}><input type="radio" name="nx-order" checked={order===id} onChange={()=>sort(id)}/> {label}</label>)}
       <small>Uses task scores when available, otherwise Jaeger’s configured model.</small></fieldset>}
-    {panel==='add'&&<form onSubmit={e=>{e.preventDefault();const id=custom.trim();if(!id||all.some(m=>m.id===id))return fail('Enter a new model ID.');add([...added,id]);filter('');search(id);favs(false);change('');section('');}}><small>Add an existing provider model by ID. This does not install it.</small><div className="mp-add"><input autoFocus required aria-label="Model ID" placeholder="Model ID" maxLength={160} value={custom} onChange={e=>change(e.target.value)}/><button>Add</button></div></form>}
+    {panel==='add'&&<form onSubmit={e=>{e.preventDefault();const id=custom.trim();if(!id||allRaw.some(m=>m.id===id))return fail('Enter a new model ID.');add([...added,id]);filter('');search(id);favs(false);change('');section('');}}><small>Add an existing provider model by ID. This does not install it.</small><div className="mp-add"><input autoFocus required aria-label="Model ID" placeholder="Model ID" maxLength={160} value={custom} onChange={e=>change(e.target.value)}/><button>Add</button></div></form>}
     {editing&&<small>Checked models appear in this picker.</small>}
     {selected?details(selected):names.map(name=>{
       const models=groups.get(name)!;
-      const meter=name==='Favorites'?'':usage(models.find(m=>m.usage)??models[0]);
-      return <section key={name}><div className="mp-title"><span title={name}>{name}</span>{meter&&<small data-meter={!!models.find(m=>m.usage)}>{meter}</small>}</div>{models.map(row)}</section>;
+      const usageModel=name==='Favorites'?undefined:models.find(m=>m.usage);
+      const meter=usageModel?usageText(usageModel):'';
+      const pct=usageModel?.usage?.remaining_percent;
+      const groupCollapsed=isCollapsed(name);
+      const collapsible=!isSearching&&!editing&&name!=='Favorites';
+      return <section key={name} className="mp-group" data-collapsed={groupCollapsed||undefined}>
+        {collapsible?<button type="button" className="mp-title mp-title-btn" aria-expanded={!groupCollapsed} onClick={()=>setCollapsed(toggle(collapsed,name))}>
+          {groupCollapsed?<ChevronRight className="mp-chev"/>:<ChevronDown className="mp-chev"/>}
+          <span title={name}>{name}</span>
+          <em className="mp-count">{models.length}</em>
+        </button>:<div className="mp-title"><span title={name}>{name}</span><em className="mp-count">{models.length}</em></div>}
+        {!groupCollapsed&&meter&&<div className="mp-quota" data-low={typeof pct==='number'&&pct<=15?true:undefined}>
+          <div className="mp-quota-track"><div className="mp-quota-fill" style={{width:`${Math.max(0,Math.min(100,pct??0))}%`}}/></div>
+          <small>{meter}</small>
+        </div>}
+        {!groupCollapsed&&models.map(row)}
+      </section>;
     })}
     {!selected&&!rows.length&&<small>No models found</small>}
     </div>

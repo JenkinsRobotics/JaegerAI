@@ -28,12 +28,14 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "AGY_PREFIXES",
+    "collapse_agy_model_families",
     "discover_agy_subscription_models",
     "find_agy_binary",
     "parse_agy_json_output",
     "parse_agy_models_output",
     "parse_agy_stream_line",
     "parse_agy_usage_output",
+    "resolve_agy_effort_slug",
 ]
 
 AGY_PREFIXES: tuple[str, ...] = ("agy:", "agy-gemini:", "agy-claude:", "agy-acp:")
@@ -249,6 +251,82 @@ def _agy_model_sort_key(item: tuple[str, str]) -> tuple[int, int, int, str]:
     return (family_rank, ver_rank, tier_rank, slug)
 
 
+_AGY_EFFORT_ORDER: tuple[str, ...] = ("low", "medium", "high", "xhigh")
+_AGY_EFFORT_SUFFIX_RE = re.compile(r"^(?P<base>.+)-(?P<effort>xhigh|high|medium|low)$", re.IGNORECASE)
+_AGY_LABEL_EFFORT_RE = re.compile(r"\s*\((?:xhigh|high|medium|low)\)\s*$", re.IGNORECASE)
+
+
+def resolve_agy_effort_slug(slug: str, effort: str | None) -> str:
+    """Rewrite an effort-suffixed Antigravity slug (e.g. `gemini-4-neon-high`) for a requested effort."""
+    clean_slug = str(slug or "").strip()
+    raw_effort = str(effort or "").strip().lower()
+    if not clean_slug or not raw_effort or raw_effort in ("none", "off"):
+        return clean_slug
+    m = _AGY_EFFORT_SUFFIX_RE.match(clean_slug)
+    if not m:
+        return clean_slug
+    mapped = {
+        "minimal": "low",
+        "min": "low",
+        "low": "low",
+        "med": "medium",
+        "medium": "medium",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "xhigh",
+        "ultra": "xhigh",
+    }.get(raw_effort)
+    if not mapped:
+        return clean_slug
+    base = m.group("base")
+    # Claude Antigravity models expose low/medium/high (no xhigh suffix).
+    if base.lower().startswith("claude-") and mapped == "xhigh":
+        mapped = "high"
+    return f"{base}-{mapped}"
+
+
+def collapse_agy_model_families(parsed_models: list[tuple[str, str]]) -> list[dict[str, Any]]:
+    """Collapse `-low/-medium/-high/-xhigh` Antigravity rows into one family entry with `supported_efforts`."""
+    grouped: dict[str, list[tuple[str, str, str | None]]] = {}
+    order: list[str] = []
+    for slug, label in parsed_models:
+        m = _AGY_EFFORT_SUFFIX_RE.match(slug)
+        if m:
+            base = m.group("base")
+            effort = m.group("effort").lower()
+        else:
+            base = slug
+            effort = None
+        if base not in grouped:
+            grouped[base] = []
+            order.append(base)
+        grouped[base].append((slug, label, effort))
+
+    families: list[dict[str, Any]] = []
+    for base in order:
+        variants = grouped[base]
+        effort_map = {eff: s for s, _lbl, eff in variants if eff is not None}
+        if effort_map:
+            preferred = next((e for e in ("high", "medium", "xhigh", "low") if e in effort_map), next(iter(effort_map)))
+            canonical_slug = effort_map[preferred]
+            raw_label = next((lbl for s, lbl, _ in variants if s == canonical_slug), variants[0][1])
+            clean_label = _AGY_LABEL_EFFORT_RE.sub("", raw_label).strip() or raw_label
+            efforts = [e for e in _AGY_EFFORT_ORDER if e in effort_map]
+            families.append(
+                {
+                    "slug": canonical_slug,
+                    "family": base,
+                    "label": clean_label,
+                    "supported_efforts": efforts,
+                    "effort_slugs": {e: effort_map[e] for e in efforts},
+                }
+            )
+        else:
+            slug, label, _ = variants[0]
+            families.append({"slug": slug, "family": base, "label": label})
+    return families
+
+
 def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh: bool = False) -> list[dict[str, Any]]:
     """Discover live Antigravity CLI models and quota buckets with a 60s cache."""
     global _CACHE_TS, _CACHE_ENTRIES
@@ -273,48 +351,26 @@ def discover_agy_subscription_models(*, cache_ttl_s: float = 60.0, force_refresh
     claude_models = sorted([(s, lbl) for s, lbl in parsed_models if s.startswith("claude-")], key=_agy_model_sort_key)
 
     entries: list[dict[str, Any]] = []
-    for slug, label in [*gemini_models, *claude_models]:
+    for fam in [*collapse_agy_model_families(gemini_models), *collapse_agy_model_families(claude_models)]:
+        slug = str(fam["slug"])
         is_claude = slug.startswith("claude-")
         provider = "agy-claude" if is_claude else "agy-gemini"
         pool_usage = usage_by_pool.get("claude" if is_claude else "gemini")
         row: dict[str, Any] = {
             "id": f"{provider}:{slug}",
             "provider": provider,
-            "label": label,
+            "label": str(fam["label"]),
             "available": True,
             "billing_mode": "included",
             "auth_method": "subscription_cli",
         }
+        if fam.get("supported_efforts"):
+            row["supported_efforts"] = list(fam["supported_efforts"])
+        if fam.get("effort_slugs"):
+            row["effort_slugs"] = dict(fam["effort_slugs"])
         if pool_usage:
             row["provider_usage"] = dict(pool_usage)
         entries.append(row)
-
-    # Also expose warm ACP fast-path entries for the primary Antigravity models so both
-    # `agy` stream-json CLI and warm `agy acp` JSON-RPC routing are selectable directly.
-    acp_featured = (
-        "gemini-4-neon-high",
-        "claude-opus-5-5-high",
-        "gemini-4-carbon-high",
-        "claude-sonnet-5-5-high",
-        "gemini-4-hydrogen-medium",
-    )
-    by_slug = dict(parsed_models)
-    for slug in acp_featured:
-        if slug not in by_slug:
-            continue
-        is_claude = slug.startswith("claude-")
-        pool_usage = usage_by_pool.get("claude" if is_claude else "gemini")
-        acp_row: dict[str, Any] = {
-            "id": f"agy-acp:{slug}",
-            "provider": "agy-acp",
-            "label": by_slug[slug],
-            "available": True,
-            "billing_mode": "included",
-            "auth_method": "acp_oauth",
-        }
-        if pool_usage:
-            acp_row["provider_usage"] = dict(pool_usage)
-        entries.append(acp_row)
 
     with _CACHE_LOCK:
         _CACHE_TS = time.monotonic()

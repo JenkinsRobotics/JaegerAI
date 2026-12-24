@@ -3,7 +3,11 @@ from __future__ import annotations
 
 import pytest
 
-from jaeger_models.antigravity_cli import _agy_model_sort_key
+from jaeger_models.antigravity_cli import (
+    _agy_model_sort_key,
+    collapse_agy_model_families,
+    resolve_agy_effort_slug,
+)
 from jaeger_models.codex_oauth import build_codex_responses_body, parse_codex_models_payload
 from jaeger_models.grok_cli import filter_and_sort_grok_models, parse_grok_models_output
 from jaeger_models.hybrid_routing import HybridRoutingStore
@@ -137,3 +141,32 @@ def test_model_capabilities_exposes_reasoning_controls() -> None:
     caps_non_r = model_capabilities("grok:grok-4.20-0309-non-reasoning")
     assert caps_non_r["reasoning"] is False
     assert caps_non_r["can_disable_reasoning"] is False
+
+
+def test_collapse_agy_model_families_deduplicates_efforts_and_rewrites_slug() -> None:
+    parsed = [
+        ("gemini-4-neon-xhigh", "Gemini 4 Neon (XHigh)"),
+        ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+        ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
+        ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+        ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
+        ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+        ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
+        ("claude-opus-5-5-low", "Claude Opus 5.5 (Low)"),
+    ]
+    families = collapse_agy_model_families(parsed)
+    assert [f["slug"] for f in families] == [
+        "gemini-4-neon-high",
+        "gemini-pro-orchestrator-neon",
+        "claude-opus-5-5-high",
+    ]
+    assert families[0]["label"] == "Gemini 4 Neon"
+    assert families[0]["supported_efforts"] == ["low", "medium", "high", "xhigh"]
+    assert families[2]["label"] == "Claude Opus 5.5"
+    assert families[2]["supported_efforts"] == ["low", "medium", "high"]
+
+    assert resolve_agy_effort_slug("gemini-4-neon-high", "xhigh") == "gemini-4-neon-xhigh"
+    assert resolve_agy_effort_slug("gemini-4-neon-high", "low") == "gemini-4-neon-low"
+    assert resolve_agy_effort_slug("claude-opus-5-5-high", "xhigh") == "claude-opus-5-5-high"
+    assert resolve_agy_effort_slug("claude-opus-5-5-high", "medium") == "claude-opus-5-5-medium"
+    assert resolve_agy_effort_slug("gemini-pro-orchestrator-neon", "high") == "gemini-pro-orchestrator-neon"

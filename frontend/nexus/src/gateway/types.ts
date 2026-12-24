@@ -99,6 +99,8 @@ export type ModelInfo = {
   capabilities?:{fast?:boolean;reasoning_efforts?:string[];service_tiers?:string[];context_tokens?:number};
   options?:ModelOptions;
   scores?:{coding?:number;everyday?:number};
+  available?:boolean;
+  chatCapable?:boolean;
   id: string; label: string; provider?: string; isCloud?: boolean };
 
 export type RoutingInfo = { primary: string; fallback: string; primaryPinned: boolean; [k: string]: unknown };

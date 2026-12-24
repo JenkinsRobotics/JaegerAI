@@ -18,7 +18,7 @@ def load_model_visibility(state_dir: Path | None) -> dict[str, Any]:
         "hidden_models": [],
         "hidden_providers": [],
         "allowed_models": [],
-        "hide_non_chat": False,
+        "hide_non_chat": True,
     }
     if state_dir is None:
         return out

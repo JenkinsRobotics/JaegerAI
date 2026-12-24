@@ -281,16 +281,20 @@ def models_info(rt: Any) -> dict[str, Any]:
         )
 
     if xai_entries:
-        # Place direct xAI OAuth right after Codex/OpenAI ahead of CLI fallback.
+        # Prefer native xAI OAuth over the Grok CLI fallback so Grok never appears twice.
         codex_first = [e for e in sub_entries if e.get("provider") in ("codex", "chatgpt")]
-        rest_sub = [e for e in sub_entries if e.get("provider") not in ("codex", "chatgpt")]
+        rest_sub = [e for e in sub_entries if e.get("provider") not in ("codex", "chatgpt", "grok")]
         sub_entries = [*codex_first, *xai_entries, *rest_sub]
+    else:
+        # Keep OpenAI (ChatGPT OAuth) -> xAI Grok -> Antigravity -> other subscriptions in Hermes order.
+        order_rank = {"codex": 0, "chatgpt": 0, "xai-oauth": 1, "grok": 2, "agy-gemini": 3, "agy-claude": 4, "claude": 5}
+        sub_entries = sorted(sub_entries, key=lambda e: order_rank.get(str(e.get("provider") or ""), 50))
     for sub_entry in sub_entries:
         _append(sub_entry)
-    for nm in discover_local_models(rt.state_dir):
-        _append(nm)
     for om_entry in omlx_entries:
         _append(om_entry)
+    for nm in discover_local_models(rt.state_dir):
+        _append(nm)
     sync_subscription_connections(rt, [*sub_entries, *omlx_entries], is_chat_capable=is_chat_capable_model_id)
     for m in ollama_models:
         _append(m)
@@ -310,8 +314,10 @@ def models_info(rt: Any) -> dict[str, Any]:
             )
 
     if active and active not in seen:
-        # Preserve the display identity even if the default is absent on a fresh install.
-        _append({"id": active, "provider": "active", "available": False})
+        # Preserve the display identity under its real provider prefix instead of a synthetic "active" bucket.
+        active_prov = active.split(":", 1)[0].strip().lower() if ":" in active else "active"
+        known_prov = active_prov if active_prov in _PROVIDER_LABELS else "active"
+        _append({"id": active, "provider": known_prov, "available": known_prov in {"agy-acp", "agy", "codex", "xai-oauth", "grok"}})
 
     if not models:
         # Fresh CI and first-run machines can have no discovered local or Ollama models.

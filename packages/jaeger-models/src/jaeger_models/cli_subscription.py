@@ -29,6 +29,7 @@ from .antigravity_cli import (
     find_agy_binary,
     parse_agy_json_output,
     parse_agy_stream_line,
+    resolve_agy_effort_slug,
 )
 from .codex_oauth import (
     CodexOAuthFallbackError,
@@ -411,7 +412,7 @@ class CliSubscriptionModel:
     def profile(self, model_id: str) -> ModelProfile:
         return ModelProfile(model_id=model_id, provider=self._provider, context_window=200_000)
 
-    def _build_command(self, prompt: str, *, system_prompt: str = "") -> list[str]:
+    def _build_command(self, prompt: str, *, system_prompt: str = "", effort: str | None = None) -> list[str]:
         if self._provider == "codex":
             binary = _find_binary("codex")
             if not binary:
@@ -429,7 +430,7 @@ class CliSubscriptionModel:
                 raise RuntimeError("Antigravity CLI (`agy`) is not installed.")
             cmd = [binary, "-p", prompt, "--output-format", "stream-json", "--disable-slash-commands"]
             if self._slug and self._slug != "default":
-                cmd.extend(["--model", self._slug])
+                cmd.extend(["--model", resolve_agy_effort_slug(self._slug, effort)])
             return cmd
         if self._provider == "grok":
             binary = _find_binary("grok")
@@ -648,7 +649,7 @@ class CliSubscriptionModel:
             non_sys = [m for m in messages if str(m.get("role") or "").strip().lower() not in ("system", "developer")]
             prompt = _render_transcript_prompt(non_sys)
             dev_sys = "\n\n".join(p for p in (*sys_parts, tool_block) if p)
-            cmd = self._build_command(prompt, system_prompt=dev_sys)
+            cmd = self._build_command(prompt, system_prompt=dev_sys, effort=effort)
         else:
             prompt = _render_transcript_prompt(messages, tools=tools)
             cmd = self._build_command(prompt)
