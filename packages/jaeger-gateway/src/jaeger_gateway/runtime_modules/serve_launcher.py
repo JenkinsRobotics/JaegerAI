@@ -508,15 +508,16 @@ async def run_serve_modular_gateway(
         if indicator is not None:
             indicator.start()
 
-        async def _hourly_auto_archive() -> None:
-            while not stop_event.is_set():
-                try:
-                    await rt_asyncio.wait_for(stop_event.wait(), timeout=3600.0)
-                    break
-                except asyncio.TimeoutError:
-                    await asyncio.to_thread(runtime.store.auto_archive_sessions)
+        if getattr(runtime, "store", None) is not None and hasattr(runtime.store, "auto_archive_sessions"):
+            async def _hourly_auto_archive() -> None:
+                while not (hasattr(stop_event, "is_set") and stop_event.is_set()):
+                    try:
+                        await asyncio.wait_for(stop_event.wait(), timeout=3600.0)
+                        break
+                    except asyncio.TimeoutError:
+                        await asyncio.to_thread(runtime.store.auto_archive_sessions)
 
-        archive_task = rt_asyncio.create_task(_hourly_auto_archive())
+            archive_task = asyncio.create_task(_hourly_auto_archive())
         await stop_event.wait()
     finally:
         if startup_watchdog is not None:

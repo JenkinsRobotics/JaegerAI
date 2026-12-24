@@ -81,9 +81,9 @@ def test_legacy_generated_skill_is_preserved_for_owner_but_not_suggested(tmp_pat
 
 def test_old_entries_do_not_reach_prompt_or_dream_proposals(tmp_path):
     store = PersistentLearningStore(tmp_path)
-    for _ in range(2):
-        store.record(kind="workflow_reflection", summary=f"read_file {SECRET}", tags=["reflection", "read_file"])
-        store.record(kind="failure_reflection", summary=f"Error {SECRET}", tags=["reflexion", "shell"])
+    for idx in range(2):
+        store.record(kind="workflow_reflection", summary=f"read_file step {idx} {SECRET}", tags=["reflection", "read_file"])
+        store.record(kind="failure_reflection", summary=f"Error step {idx} {SECRET}", tags=["reflexion", "shell"])
     rt = SimpleNamespace(learning=store)
     assert SECRET not in learned_lessons_block(rt, "read_file")
     assert all(e.recall_count == 0 for e in store.list_entries())

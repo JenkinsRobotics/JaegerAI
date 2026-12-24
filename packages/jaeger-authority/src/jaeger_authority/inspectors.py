@@ -288,7 +288,9 @@ class BoundaryAndSecretsInspector:
 
         if tool in SHELL_TOOL_IDS:
             cmd = str(proposal.arguments.get("command") or proposal.arguments.get("cmd") or "")
-            if _SENSITIVE_SHELL_RE.search(cmd):
+            if _SENSITIVE_SHELL_RE.search(cmd) or any(
+                str(denied) in cmd for denied in self._extra_denied_paths
+            ):
                 return PolicyVerdict(
                     DecisionKind.DENY,
                     "Shell command references protected secret store or governance path.",

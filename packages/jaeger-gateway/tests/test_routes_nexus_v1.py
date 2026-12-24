@@ -72,14 +72,24 @@ async def test_nexus_v1_routes_roundtrip(tmp_path: Path) -> None:
         assert resp.status == 201
         assert (await resp.json())["session"]["agent_id"] == "coder"
 
-        # 4. Composer model selection, options, follow-default
+        # 4. Composer model selection (session-scoped preserves global primary; global updates primary)
         resp = await client.put(
             "/v1/models/selection",
             json={"session_id": sid, "provider": "grok", "model": "grok:grok-4.20"},
         )
         assert resp.status == 200
         body = await resp.json()
-        assert body["routing"]["primary"] == "grok:grok-4.20"
+        assert body["session_model"] == "grok:grok-4.20"
+        assert body["active"] == "grok:grok-4.20"
+        assert body["routing"]["primary"] == "codex:gpt-6-sol"
+
+        resp_global = await client.put(
+            "/v1/models/selection",
+            json={"session_id": None, "provider": "grok", "model": "grok:grok-4.20"},
+        )
+        assert resp_global.status == 200
+        gbody = await resp_global.json()
+        assert gbody["routing"]["primary"] == "grok:grok-4.20"
         assert selected[-1] == "grok:grok-4.20"
 
         resp = await client.put(

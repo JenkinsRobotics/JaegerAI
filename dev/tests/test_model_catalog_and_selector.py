@@ -125,13 +125,16 @@ def test_models_info_adds_provider_label_residency_and_chat_capable(monkeypatch,
     )
 
     info = models_info(rt)
-    by_id = {row["id"]: row for row in info["models"]}
+    by_id = {row["id"]: row for row in info["all_models"]}
+    visible_ids = {row["id"] for row in info["models"]}
 
     assert by_id["mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"]["residency"] == "local"
     assert by_id["mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"]["chat_capable"] is False
+    assert "mlx:mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit" not in visible_ids
 
     assert by_id["nomic-embed-text:latest"]["residency"] == "local"
     assert by_id["nomic-embed-text:latest"]["chat_capable"] is False
+    assert "nomic-embed-text:latest" not in visible_ids
 
     assert by_id["gguf:gemma-4-E4B-it-Q4_K_M"]["residency"] == "local"
     assert by_id["gguf:gemma-4-E4B-it-Q4_K_M"]["provider_label"] == "On-Device GGUF"

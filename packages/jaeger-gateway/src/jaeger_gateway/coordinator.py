@@ -25,7 +25,7 @@ from .visuals import extract_reply_visuals, merge_reply_media
 
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
-ACTIVE_RUN_CONTEXT: ContextVar[dict[str, Any]] = ContextVar("active_run_context", default={})
+ACTIVE_RUN_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("active_run_context", default=None)
 
 
 class SubmissionMaterializationError(RuntimeError):

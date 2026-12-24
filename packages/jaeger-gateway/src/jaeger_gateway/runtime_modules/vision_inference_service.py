@@ -148,7 +148,7 @@ def inspect_saved_image(rt: Any, *, path: str, prompt: str) -> dict[str, Any]:
         raise ValueError("Image exceeds 10 MiB limit.")
 
     model = vision_model_candidates(rt)[0]
-    active_sid = str(ACTIVE_RUN_CONTEXT.get().get("session_id") or "")
+    active_sid = str((ACTIVE_RUN_CONTEXT.get() or {}).get("session_id") or "")
     with rt._video_model_lock:
         paused_lease: dict[str, Any] | None = None
         cur_active = rt.governor.snapshot().get("active_heavy_model")

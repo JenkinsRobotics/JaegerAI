@@ -326,7 +326,8 @@ def handle_session_ws_rpc(
         sid = _sid(params)
         if authority is not None:
             try:
-                active_gen = int(authority._coordinator.active_generation(sid) or 0)  # noqa: SLF001
+                coord = getattr(authority, "_coordinator", None)
+                active_gen = int(coord.active_generation(sid) or 0) if coord is not None else 1
                 if active_gen > 0:
                     authority.dispatch(
                         "prompt.stop",
