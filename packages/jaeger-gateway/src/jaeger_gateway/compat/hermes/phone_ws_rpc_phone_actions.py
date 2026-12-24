@@ -76,30 +76,24 @@ def _handle_slash_exec(
     params: Mapping[str, Any],
     *,
     store: Any,
+    state: PhoneBridgeState | None = None,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     raw_cmd = str(params.get("command") or params.get("text") or "").strip()
     if not raw_cmd:
         raise ContractValidationError(4001, "command is required")
-    verb = raw_cmd.split()[0].lower()
-    if verb == "/help":
-        out = "Available commands: /status, /models, /sessions, /tools, /skills, /clear, /help"
-    elif verb == "/status":
-        out = "JaegerAI Gateway is online (modular-standalone, 0.0.9)."
-    elif verb == "/tools":
-        raw_tools = tools_provider() if callable(tools_provider) else {}
-        names = [str(t.get("name")) for t in (raw_tools.get("tools") or []) if isinstance(t, Mapping) and t.get("name")]
-        out = f"{len(names)} tools available: " + ", ".join(names[:20]) + ("..." if len(names) > 20 else "")
-    elif verb == "/sessions":
-        count = len(store.list_sessions(limit=50)) if store is not None and hasattr(store, "list_sessions") else 0
-        out = f"{count} recent sessions stored."
-    elif verb == "/models":
-        out = "Use model.options or /v1/models to switch between ChatGPT OAuth, Grok, Antigravity Gemini/Claude, and local oMLX."
-    elif verb == "/clear":
-        out = "Cleared local view marker."
-    else:
-        out = f"Executed slash command: {verb}"
-    return {"ok": True, "command": raw_cmd, "output": out}
+    from ...runtime_modules.slash_commands import execute_phone_slash_command
+
+    session_id = str(params.get("session_id") or "").strip() or "sess_jaeger_chat"
+    return execute_phone_slash_command(
+        raw_cmd,
+        store=store,
+        state=state,
+        tools_provider=tools_provider,
+        models_provider=models_provider,
+        session_id=session_id,
+    )
 
 
 def _handle_slash_and_oneshot(
@@ -107,10 +101,18 @@ def _handle_slash_and_oneshot(
     params: Mapping[str, Any],
     *,
     store: Any,
+    state: PhoneBridgeState | None = None,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     if method == "slash.exec":
-        return _handle_slash_exec(params, store=store, tools_provider=tools_provider)
+        return _handle_slash_exec(
+            params,
+            store=store,
+            state=state,
+            tools_provider=tools_provider,
+            models_provider=models_provider,
+        )
     if method != "llm.oneshot":
         return None
     prompt = str(params.get("prompt") or params.get("text") or "").strip()
@@ -212,6 +214,7 @@ def handle_phone_actions_and_probes_ws_rpc(
     store: Any,
     state: PhoneBridgeState,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
     """Dispatch live probes, slash commands, one-shot LLM, voice, and wake phone WS RPCs."""
     if method not in LIVE_PROBE_AND_ACTION_WS_METHODS:
@@ -219,7 +222,14 @@ def handle_phone_actions_and_probes_ws_rpc(
     res = _handle_live_probes(method, state)
     if res is not None:
         return res
-    res = _handle_slash_and_oneshot(method, params, store=store, tools_provider=tools_provider)
+    res = _handle_slash_and_oneshot(
+        method,
+        params,
+        store=store,
+        state=state,
+        tools_provider=tools_provider,
+        models_provider=models_provider,
+    )
     if res is not None:
         return res
     return _handle_voice_and_wake(method, params, state=state)

@@ -8,9 +8,10 @@ import sqlite3
 from aiohttp import web
 
 from .routes_helpers import SCOPES_KEY, is_owner_actor
-from typing import Any
+from typing import Any, Callable
 
 from .monitoring_insights import build_usage_insights
+from .settings_providers import handle_providers_action, read_providers_settings
 from .store import GatewayStore
 
 # First allowed value is the default. Exact type checks keep bool distinct from int.
@@ -68,7 +69,14 @@ def _unique(pairs):
     return obj
 
 
-def register_settings_routes(app: web.Application, store: GatewayStore, *, model_ledger: Any = None, plugin_runtime: Any = None) -> None:
+def register_settings_routes(
+    app: web.Application,
+    store: GatewayStore,
+    *,
+    model_ledger: Any = None,
+    plugin_runtime: Any = None,
+    model_providers_getter: Callable[[], dict[str, Any]] | None = None,
+) -> None:
     # health: allow JH008 -- pre-existing structure on master; split tracked separately
     async def settings(request: web.Request) -> web.Response:
         if not is_owner_actor(request) or "*" not in request.get(SCOPES_KEY, ()):
@@ -170,6 +178,39 @@ def register_settings_routes(app: web.Application, store: GatewayStore, *, model
                     return _error(str(exc), 400)
                 return web.json_response({"ok": True, "result": {"plugin": updated}}, headers={"Cache-Control": "no-store"})
             return _error("Unsupported plugins action")
+        elif tab == "providers" and op == "read":
+            if set(body) != {"tab"}:
+                return _error("Invalid providers read")
+            try:
+                snap = await asyncio.to_thread(
+                    read_providers_settings,
+                    store,
+                    model_providers_getter=model_providers_getter,
+                )
+            except (sqlite3.Error, ValueError):
+                return _error("Provider settings unavailable", 503)
+            return web.json_response({"ok": True, "result": snap}, headers={"Cache-Control": "no-store"})
+        elif tab == "providers" and op == "action":
+            if set(body) != {"tab", "action", "input"}:
+                return _error("Unsupported providers action")
+            data = body["input"]
+            if not isinstance(data, dict) or not isinstance(body.get("action"), str):
+                return _error("Invalid providers action input")
+            try:
+                res = await asyncio.to_thread(
+                    handle_providers_action,
+                    store,
+                    body["action"],
+                    data,
+                    model_providers_getter=model_providers_getter,
+                )
+            except KeyError:
+                return _error("Endpoint not found", 404)
+            except ValueError as exc:
+                return _error(str(exc), 400)
+            except sqlite3.Error:
+                return _error("Provider settings storage unavailable", 503)
+            return web.json_response({"ok": True, "result": res}, headers={"Cache-Control": "no-store"})
         elif tab == "backup" and op == "action":
             if set(body) != {"tab", "action", "input"}:
                 return _error("Unsupported backup request")

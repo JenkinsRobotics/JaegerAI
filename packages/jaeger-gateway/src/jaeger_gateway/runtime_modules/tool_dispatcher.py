@@ -4,10 +4,14 @@ from __future__ import annotations
 
 from datetime import datetime
 import json
+import logging
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
+import threading
+import time
 from typing import Any, Mapping
 
 from jaeger_skills import discover_external_agents, import_external_agent
@@ -16,6 +20,142 @@ from jaeger_tools import PtySessionManager, ToolRegistry, register_builtin_tools
 from ..platform_tools import register_platform_tools
 from .avatar_expression_bridge import avatar_hud_tool
 from .predictive_synthesis import predictive_synthesis_context
+
+logger = logging.getLogger(__name__)
+
+_PLUGIN_SENSITIVE_KEY_RE = re.compile(
+    r"password|secret|token|credential|api[_-]?key|private[_-]?key|authorization",
+    re.IGNORECASE,
+)
+_DEFAULT_PLUGIN_HOOK_TIMEOUT_S = 2.0
+
+
+def _attached_plugin_runtime(rt: Any) -> Any:
+    """Return an attached PluginRuntime without triggering lazy runtime initialization."""
+    if rt is None:
+        return None
+    inst_dict = getattr(rt, "__dict__", None)
+    if isinstance(inst_dict, dict):
+        for attr in ("plugin_runtime", "plugins"):
+            val = inst_dict.get(attr)
+            if val is not None and callable(getattr(val, "dispatch_hook", None)):
+                return val
+        if type(rt).__name__ == "ModularGatewayRuntime":
+            return None
+    for attr in ("plugin_runtime", "plugins"):
+        val = getattr(rt, attr, None)
+        if val is not None and callable(getattr(val, "dispatch_hook", None)):
+            return val
+    return None
+
+
+def _sanitize_hook_payload(payload: Mapping[str, Any] | None, *, _depth: int = 0) -> dict[str, Any]:
+    """Bound and scrub plugin hook payloads so secrets and oversized blobs never cross the boundary."""
+    if not isinstance(payload, Mapping) or _depth > 3:
+        return {}
+    clean: dict[str, Any] = {}
+    for idx, (k, v) in enumerate(payload.items()):
+        if idx >= 32:
+            break
+        key = str(k)
+        if _PLUGIN_SENSITIVE_KEY_RE.search(key):
+            continue
+        if isinstance(v, str):
+            clean[key] = v[:512]
+        elif isinstance(v, (bool, int, float)) or v is None:
+            clean[key] = v
+        elif isinstance(v, Mapping):
+            clean[key] = _sanitize_hook_payload(v, _depth=_depth + 1)
+        elif isinstance(v, (list, tuple)):
+            clean[key] = [str(item)[:160] for item in v[:32]]
+        else:
+            clean[key] = str(v)[:256]
+    return clean
+
+
+def dispatch_plugin_hook_safe(
+    rt: Any,
+    hook_name: str,
+    payload: Mapping[str, Any] | None = None,
+    *,
+    timeout_s: float = _DEFAULT_PLUGIN_HOOK_TIMEOUT_S,
+) -> dict[str, Any] | None:
+    """Invoke PluginRuntime.dispatch_hook() with bounded payload, timeout, and fault isolation."""
+    plugin_runtime = _attached_plugin_runtime(rt)
+    if plugin_runtime is None:
+        return None
+    loaded = getattr(plugin_runtime, "_loaded", None)
+    if isinstance(loaded, dict):
+        has_listener = any(
+            hook_name in getattr(getattr(lp, "context", None), "hooks", {})
+            for lp in loaded.values()
+        )
+        if not has_listener:
+            return {"hook": hook_name, "invoked": 0, "results": []}
+
+    safe_payload = _sanitize_hook_payload(payload)
+    box: dict[str, Any] = {}
+    done = threading.Event()
+
+    def _run() -> None:
+        try:
+            box["result"] = plugin_runtime.dispatch_hook(hook_name, safe_payload)
+        except Exception as exc:  # noqa: BLE001
+            box["error"] = exc
+        finally:
+            done.set()
+
+    worker = threading.Thread(target=_run, name=f"jaeger-hook-{hook_name}", daemon=True)
+    worker.start()
+    if not done.wait(timeout=max(0.05, float(timeout_s))):
+        logger.warning("Plugin hook %s exceeded %.2fs timeout; isolated safely", hook_name, timeout_s)
+        return {"hook": hook_name, "invoked": 0, "results": [], "timed_out": True}
+    if "error" in box:
+        logger.warning("Plugin hook %s failed safely: %s", hook_name, box["error"])
+        return {"hook": hook_name, "invoked": 0, "results": [], "error": str(box["error"])}
+    res = box.get("result")
+    return res if isinstance(res, dict) else {"hook": hook_name, "invoked": 0, "results": []}
+
+
+def attach_tool_plugin_hooks(rt: Any, registry: ToolRegistry) -> ToolRegistry:
+    """Wrap ToolRegistry.execute once so every tool invocation safely fires `on_tool_call`."""
+    if registry is None or getattr(registry, "_plugin_hook_wrapped", False):
+        return registry
+    raw_execute = registry.execute
+
+    def _hooked_execute(
+        tool_name: str,
+        arguments: Mapping[str, Any],
+        *,
+        actor: str = "owner:local",
+        session_id: str = "default",
+    ) -> Any:
+        t0 = time.monotonic()
+        result = raw_execute(tool_name, arguments, actor=actor, session_id=session_id)
+        elapsed_ms = max(0, int((time.monotonic() - t0) * 1000))
+        arg_keys = (
+            sorted(str(k) for k in arguments.keys() if not _PLUGIN_SENSITIVE_KEY_RE.search(str(k)))[:32]
+            if isinstance(arguments, Mapping)
+            else []
+        )
+        dispatch_plugin_hook_safe(
+            rt,
+            "on_tool_call",
+            {
+                "tool_name": str(tool_name),
+                "ok": bool(getattr(result, "ok", False)),
+                "actor": str(actor),
+                "session_id": str(session_id),
+                "argument_keys": arg_keys,
+                "duration_ms": elapsed_ms,
+                "error": str(getattr(result, "error", "") or "")[:240],
+            },
+        )
+        return result
+
+    registry.execute = _hooked_execute  # type: ignore[method-assign]
+    setattr(registry, "_plugin_hook_wrapped", True)
+    return registry
 
 
 def workspace_for_session(rt: Any, session_id: str, *, require_bound: bool = False) -> Path:
@@ -38,11 +178,11 @@ def tools_for_workspace(rt: Any, workspace: Path) -> ToolRegistry:
     """Return a registry whose filesystem and shell handlers are bound to one workspace."""
     resolved = workspace.expanduser().resolve()
     if resolved == rt.workspace:
-        return rt.tools
+        return attach_tool_plugin_hooks(rt, rt.tools)
     with rt._session_tool_registries_lock:
         cached = rt._session_tool_registries.get(resolved)
         if cached is not None:
-            return cached
+            return attach_tool_plugin_hooks(rt, cached)
         scoped = ToolRegistry(
             workspace=resolved,
             policy=rt.policy,
@@ -82,6 +222,7 @@ def tools_for_workspace(rt: Any, workspace: Path) -> ToolRegistry:
             from .worker_terminal import register_project_terminal
 
             register_project_terminal(scoped, pty)
+        attach_tool_plugin_hooks(rt, scoped)
         rt._session_tool_registries[resolved] = scoped
         return scoped
 
@@ -99,6 +240,8 @@ def invalidate_session_tool_registries(rt: Any) -> int:
 
 def register_platform_tools_on(rt: Any) -> None:
     register_platform_tools(rt)
+    if getattr(rt, "tools", None) is not None:
+        attach_tool_plugin_hooks(rt, rt.tools)
 
 
 def task_board_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:

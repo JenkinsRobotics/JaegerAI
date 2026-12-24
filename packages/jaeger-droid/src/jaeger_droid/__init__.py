@@ -33,6 +33,13 @@ from .expression_sync import (
 )
 from .host_droid import HostDroidEmbodiment, discover_host_peripherals
 from .people import DetectedFace, PeopleRegistry, RoomPeopleScan
+from .real_duplex_adapter import (
+    KokoroTTSAdapter,
+    RealDuplexAdapter,
+    WakeTriggerAdapter,
+    float32_samples_to_pcm16,
+    room_service,
+)
 from .reflex import DroidReflexController
 from .supervisor import (
     BargeInFrame,
@@ -76,12 +83,14 @@ __all__ = [
     "HeadlessVoiceService",
     "HostDroidEmbodiment",
     "InterruptionCoordinator",
+    "KokoroTTSAdapter",
     "LayeredMotionBlender",
     "MacPlaybackTapCapture",
     "NativeFullDuplexAudio",
     "OwnVoiceGuard",
     "PeopleRegistry",
     "PrimaryMove",
+    "RealDuplexAdapter",
     "RoomPeopleScan",
     "SenseHealth",
     "SimulatedAudioDuplex",
@@ -92,11 +101,14 @@ __all__ = [
     "VETO",
     "WakeDecision",
     "WakeOnChangeGate",
+    "WakeTriggerAdapter",
     "avaudio_available",
     "find_internal_speaker_device",
+    "float32_samples_to_pcm16",
     "list_coreaudio_devices",
     "minimum_jerk",
     "render_launchd_plist",
+    "room_service",
     "set_default_coreaudio_output",
     "default_audio_tap_bin",
     "default_audio_tap_source",

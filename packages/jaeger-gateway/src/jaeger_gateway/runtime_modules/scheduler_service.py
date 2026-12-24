@@ -21,8 +21,36 @@ from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import MAIN_CHAT_SESSION_ID, _is_complete_result
 from ..work_completion import verify_workspace_completion
 from .scheduled_delivery import CHECK_INTERVAL_S, check_claims, settle
+from .tool_dispatcher import dispatch_plugin_hook_safe
 
 logger = logging.getLogger(__name__)
+
+
+def _notify_routine_plugin_hook(
+    rt: Any,
+    *,
+    job: Mapping[str, Any],
+    status: str,
+    result: Mapping[str, Any] | None,
+    kind: str,
+) -> None:
+    """Safely fire `on_routine_run` for settled scheduled jobs/routines."""
+    res = result if isinstance(result, Mapping) else {}
+    dispatch_plugin_hook_safe(
+        rt,
+        "on_routine_run",
+        {
+            "job_id": str(job.get("job_id") or ""),
+            "series_id": str(job.get("series_id") or ""),
+            "session_id": str(job.get("session_id") or ""),
+            "kind": kind,
+            "status": str(status),
+            "ok": bool(res.get("ok", status == "done")),
+            "verdict": str(res.get("verdict") or ""),
+            "prompt_preview": str(job.get("prompt") or "")[:240],
+            "error": str(res.get("error") or "")[:240],
+        },
+    )
 
 
 def scan_scheduled_prompt(prompt: str) -> str | None:
@@ -209,11 +237,13 @@ def run_script_scheduled_job(
     def _worker() -> None:
         try:
             if rt.governor.snapshot().get("estop_active") or not rt.store.is_scheduled_start_allowed(job_id, run_id):
+                cancel_res = {"ok": False, "verdict": "cancelled", "error": "cancelled_before_start"}
                 settle(
                     rt, job_id, status="cancelled",
-                    result={"ok": False, "verdict": "cancelled", "error": "cancelled_before_start"},
+                    result=cancel_res,
                     on_delivery=publish_delivery,
                 )
+                _notify_routine_plugin_hook(rt, job=job, status="cancelled", result=cancel_res, kind="script")
                 return
             proc = subprocess.run(
                 argv,
@@ -239,35 +269,39 @@ def run_script_scheduled_job(
             if not triggered:
                 if proc.returncode != 0:
                     body = clipped or f"(no output; exit code {proc.returncode})"
-                    settle(
-                        rt, job_id,
-                        status="failed",
-                        result={
-                            "ok": False,
-                            "verdict": "failed",
-                            "tokens_used": 0,
-                            "script_exit": int(proc.returncode),
-                            "script_hash": digest,
-                            "error": f"Zero-token script exited with code {proc.returncode}",
-                            "content": f"**Zero-token check `{job['prompt'][:120]}` failed** (exit `{proc.returncode}`):\n```\n{body[:1400]}\n```",
-                        },
-                        on_delivery=publish_delivery,
-                    )
-                    return
-                settle(
-                    rt, job_id,
-                    status="done",
-                    result={
-                        "ok": True,
-                        "verdict": "complete",
-                        "silent": True,
+                    fail_res = {
+                        "ok": False,
+                        "verdict": "failed",
                         "tokens_used": 0,
                         "script_exit": int(proc.returncode),
                         "script_hash": digest,
-                        "content": f"Zero-token check passed (exit={proc.returncode}, wake_on={wake_on}).",
-                    },
+                        "error": f"Zero-token script exited with code {proc.returncode}",
+                        "content": f"**Zero-token check `{job['prompt'][:120]}` failed** (exit `{proc.returncode}`):\n```\n{body[:1400]}\n```",
+                    }
+                    settle(
+                        rt, job_id,
+                        status="failed",
+                        result=fail_res,
+                        on_delivery=publish_delivery,
+                    )
+                    _notify_routine_plugin_hook(rt, job=job, status="failed", result=fail_res, kind="script")
+                    return
+                ok_res = {
+                    "ok": True,
+                    "verdict": "complete",
+                    "silent": True,
+                    "tokens_used": 0,
+                    "script_exit": int(proc.returncode),
+                    "script_hash": digest,
+                    "content": f"Zero-token check passed (exit={proc.returncode}, wake_on={wake_on}).",
+                }
+                settle(
+                    rt, job_id,
+                    status="done",
+                    result=ok_res,
                     on_delivery=publish_delivery,
                 )
+                _notify_routine_plugin_hook(rt, job=job, status="done", result=ok_res, kind="script")
                 return
             if escalate_prompt:
                 parent_sid = str(job.get("session_id") or "")
@@ -304,40 +338,47 @@ def run_script_scheduled_job(
                     res["script_hash"] = digest
                     res["script_exit"] = int(proc.returncode)
                     complete = _is_complete_result(res)
+                    esc_status = "done" if complete else "failed"
                     settle(
                         rt, job_id,
-                        status="done" if complete else "failed",
+                        status=esc_status,
                         result=res,
                         completion_checker=rt._verify_workspace_completion,
                         on_delivery=publish_delivery,
                     )
+                    _notify_routine_plugin_hook(rt, job=job, status=esc_status, result=res, kind="script_escalated")
 
                 future.add_done_callback(_settle_escalated)
                 return
             body = clipped or f"(no output; exit code {proc.returncode})"
             nonzero = int(proc.returncode) != 0
+            script_status = "failed" if nonzero else "done"
+            script_res = {
+                "ok": not nonzero,
+                "verdict": "failed" if nonzero else "complete",
+                "tokens_used": 0,
+                "script_exit": int(proc.returncode),
+                "script_hash": digest,
+                **({"error": f"Zero-token script exited with code {proc.returncode}"} if nonzero else {}),
+                "content": f"**Zero-token check `{job['prompt'][:120]}`** (exit `{proc.returncode}`):\n```\n{body[:1400]}\n```",
+            }
             settle(
                 rt, job_id,
-                status="failed" if nonzero else "done",
-                result={
-                    "ok": not nonzero,
-                    "verdict": "failed" if nonzero else "complete",
-                    "tokens_used": 0,
-                    "script_exit": int(proc.returncode),
-                    "script_hash": digest,
-                    **({"error": f"Zero-token script exited with code {proc.returncode}"} if nonzero else {}),
-                    "content": f"**Zero-token check `{job['prompt'][:120]}`** (exit `{proc.returncode}`):\n```\n{body[:1400]}\n```",
-                },
+                status=script_status,
+                result=script_res,
                 on_delivery=publish_delivery,
             )
+            _notify_routine_plugin_hook(rt, job=job, status=script_status, result=script_res, kind="script")
         except Exception as exc:  # noqa: BLE001
             logger.debug("Scheduled script failed", exc_info=True)
+            err_res = {"ok": False, "tokens_used": 0, "error": f"{type(exc).__name__}: {exc}"}
             settle(
                 rt, job_id,
                 status="failed",
-                result={"ok": False, "tokens_used": 0, "error": f"{type(exc).__name__}: {exc}"},
+                result=err_res,
                 on_delivery=publish_delivery,
             )
+            _notify_routine_plugin_hook(rt, job=job, status="failed", result=err_res, kind="script")
 
     threading.Thread(target=_worker, name=f"jaeger-script-cron-{job_id[:8]}", daemon=True).start()
 
@@ -431,6 +472,7 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
                 completion_checker=rt._verify_workspace_completion,
                 on_delivery=publish_delivery,
             )
+            _notify_routine_plugin_hook(rt, job=job, status=settled_status, result=result, kind="scheduled_job")
             if result.get("verdict") == "loop_halted":
                 rt.initiative.record_action(
                     kind="scheduled_job_halted", status="escalated", reason=f"job:{job_id}",

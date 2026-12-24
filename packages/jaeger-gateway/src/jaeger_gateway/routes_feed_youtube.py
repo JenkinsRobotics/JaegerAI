@@ -11,6 +11,8 @@ from typing import Any
 
 from aiohttp import web
 
+from .routes_youtube_kb import register_youtube_kb_routes
+
 
 def _read_playlist_kb_status() -> dict[str, Any]:
     """Read local YouTube Playlist KB card counts and staged removal queue."""
@@ -262,6 +264,7 @@ def register_feed_youtube_routes(
 
     app.router.add_get("/v1/youtube/tools", youtube_tools)
     app.router.add_get("/v1/youtube/playlist-kb/status", youtube_playlist_kb_status)
+    register_youtube_kb_routes(app)
     app.router.add_get("/v1/youtube/episodes", youtube_list_episodes)
     app.router.add_post("/v1/youtube/episodes", youtube_create_episode)
     app.router.add_post("/v1/youtube/episodes/{episode_id}/advance", youtube_advance_episode)

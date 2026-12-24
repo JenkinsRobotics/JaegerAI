@@ -1,6 +1,17 @@
 """jaeger-memory: SQLite WAL checkpoints+writes, history invariants, context guard, compaction, offloading."""
 
-from . import backup, compactor, context_guard, history, history_processors, learning, markdown_sync, statusbar, transparency
+from . import (
+    backup,
+    compactor,
+    context_guard,
+    history,
+    history_processors,
+    learning,
+    markdown_sync,
+    statusbar,
+    transparency,
+    unified_knowledge,
+)
 from .backup import (
     BackupError,
     BackupManifest,
@@ -82,6 +93,15 @@ from .transparency import (
     make_learning_record_id,
     make_wiki_record_id,
 )
+from .unified_knowledge import (
+    KnowledgeHit,
+    KnowledgeIndexProtocol,
+    LearningStoreProtocol,
+    MemoryStoreProtocol,
+    UnifiedKnowledgeFacade,
+    WikiStoreProtocol,
+    YouTubeKBProtocol,
+)
 
 __all__ = [
     "BackupError",
@@ -141,4 +161,12 @@ __all__ = [
     "make_learning_record_id",
     "make_wiki_record_id",
     "transparency",
+    "KnowledgeHit",
+    "KnowledgeIndexProtocol",
+    "LearningStoreProtocol",
+    "MemoryStoreProtocol",
+    "UnifiedKnowledgeFacade",
+    "WikiStoreProtocol",
+    "YouTubeKBProtocol",
+    "unified_knowledge",
 ]

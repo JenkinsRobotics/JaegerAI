@@ -78,6 +78,7 @@ from .routes_subagent_resume import register_subagent_resume_routes
 from .routes_vault import VAULT_KEY, register_vault_routes
 from .vault import VaultService
 from .routes_settings import register_settings_routes
+from .routes_projects import register_projects_routes
 from .mail_steward_auth import MailStewardNativeAuth
 from .routes_mail_steward import register_mail_steward_routes
 from .routes_navigation import register_navigation_routes
@@ -390,7 +391,14 @@ def create_gateway_app(
     plugins = plugin_runtime or PluginRuntime(store)
     register_extension_routes(app, extensions)
     register_plugin_routes(app, plugins)
-    register_settings_routes(app, store, model_ledger=model_ledger, plugin_runtime=plugins)
+    register_settings_routes(
+        app,
+        store,
+        model_ledger=model_ledger,
+        plugin_runtime=plugins,
+        model_providers_getter=model_providers_getter,
+    )
+    register_projects_routes(app, store)
     register_mail_steward_routes(
         app,
         service=mail_steward_service,

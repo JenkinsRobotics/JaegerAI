@@ -2,6 +2,14 @@
 
 from .affect import AffectCue, analyze_assistant_affect, analyze_user_affect
 from .autodream import AutoDreamEngine, parse_heartbeat_agenda, validate_skill_proposal
+from .capability_gap import (
+    DEFAULT_MCP_CATALOG,
+    PROPOSAL_TYPES,
+    CapabilityGapDetector,
+    CapabilityProposal,
+    FailureRecord,
+    GapEvidence,
+)
 from .characters import (
     AVATAR_EMOTIONS,
     AVATAR_GESTURES,
@@ -27,6 +35,13 @@ from .project_context import (
     compile_project_context_block,
     discover_project_instructions,
 )
+from .recurring_workflow import (
+    RecurringWorkflowMiner,
+    RoutineProposal,
+    SessionToolTrace,
+    ToolCallEvent,
+    infer_cron_schedule,
+)
 from .reflection import PostTaskReflector, ReflectionOutcome
 from .routine_learning import RoutineLearningStore
 from .spatial import SpatialWorldStore
@@ -40,12 +55,17 @@ __all__ = [
     "AffectCue",
     "AutoDreamEngine",
     "BUILTIN_SPECIALIST_AGENTS",
+    "CapabilityGapDetector",
+    "CapabilityProposal",
     "CharacterCard",
     "CharacterOverlay",
     "CharacterStore",
     "CognitiveGraphEngine",
     "CognitiveLifeLoop",
     "CognitiveState",
+    "DEFAULT_MCP_CATALOG",
+    "FailureRecord",
+    "GapEvidence",
     "GoalDossier",
     "GoalDossierStore",
     "IdentityProfile",
@@ -53,14 +73,19 @@ __all__ = [
     "INSTRUCTION_FILENAMES",
     "InitiativeEngine",
     "OwnerModel",
+    "PROPOSAL_TYPES",
     "PerceptionEvent",
     "PostTaskReflector",
     "ProactiveHandler",
     "ProjectInstructionFile",
+    "RecurringWorkflowMiner",
     "ReflectionOutcome",
     "RoutineLearningStore",
+    "RoutineProposal",
+    "SessionToolTrace",
     "SpatialWorldStore",
     "SpecialistAgent",
+    "ToolCallEvent",
     "WorldFact",
     "WorldModelStore",
     "analyze_assistant_affect",
@@ -69,6 +94,7 @@ __all__ = [
     "compile_project_context_block",
     "discover_project_instructions",
     "export_character_card_v3",
+    "infer_cron_schedule",
     "parse_character_card_json",
     "parse_character_card_png",
     "parse_dossier_updates",

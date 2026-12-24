@@ -142,7 +142,7 @@ def dispatch_extended_phone_ws_rpc(
     if res is not None:
         return res
     res = handle_phone_actions_and_probes_ws_rpc(
-        method, p, store=store, state=state, tools_provider=tools_provider,
+        method, p, store=store, state=state, tools_provider=tools_provider, models_provider=models_provider,
     )
     if res is not None:
         return res

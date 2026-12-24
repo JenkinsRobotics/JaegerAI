@@ -19,6 +19,7 @@ jaeger-droid = { workspace = true }
 jaeger-embodiment-minecraft = { workspace = true }
 jaeger-evals = { workspace = true }
 jaeger-events = { workspace = true }
+jaeger-finance = { workspace = true }
 jaeger-gateway = { workspace = true }
 jaeger-hardware = { workspace = true }
 jaeger-kokoro-tts = { workspace = true }
@@ -33,8 +34,10 @@ jaeger-protocols = { workspace = true }
 jaeger-realtime = { workspace = true }
 jaeger-reliability = { workspace = true }
 jaeger-satellite = { workspace = true }
+jaeger-shopping = { workspace = true }
 jaeger-skills = { workspace = true }
 jaeger-tools = { workspace = true }
+jaeger-travel = { workspace = true }
 jaeger-vision = { workspace = true }
 jaeger-wake = { workspace = true }
 jaeger-whisper-stt = { workspace = true }

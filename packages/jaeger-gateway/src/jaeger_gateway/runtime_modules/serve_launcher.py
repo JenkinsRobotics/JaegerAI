@@ -19,6 +19,7 @@ from ..auth import GatewayAuthPolicy
 from ..capture_indicator import HeadlightsController
 from ..extensions import ExtensionRegistry
 from ..native_deck import NATIVE_DECK
+from ..plugin_runtime import PluginRuntime
 from ..server import create_gateway_app
 from .approval_coordinator import approval_problem, dry_run_auto_review, note_ui_approval_poll, notify_approval_resolved
 from .artifacts_research_service import list_artifacts, list_reports, resolve_artifact_file, run_deep_research
@@ -128,17 +129,23 @@ from .turn_model_router import (
 from .vision_camera_service import identify_droid_objects, live_vision_start, live_vision_stop, look_at_droid
 
 
+def _ensure_runtime_registries(rt: Any) -> None:
+    if not hasattr(rt, "extensions"):
+        probes: dict[str, Any] = {"kanban": lambda: rt.board.summary()}
+        if getattr(rt, "worldview", None) is not None:
+            probes["worldview"] = lambda: rt.worldview.health()
+        rt.extensions = ExtensionRegistry(rt.store, probes=probes)
+    if "plugin_runtime" not in getattr(rt, "__dict__", {}):
+        rt.plugin_runtime = PluginRuntime(rt.store)
+
+
 def build_runtime_app(
     rt: Any,
     *,
     serve_ui: bool = False,
     auth: GatewayAuthPolicy | None = None,
 ) -> web.Application:
-    if not hasattr(rt, "extensions"):
-        probes: dict[str, Any] = {"kanban": lambda: rt.board.summary()}
-        if getattr(rt, "worldview", None) is not None:
-            probes["worldview"] = lambda: rt.worldview.health()
-        rt.extensions = ExtensionRegistry(rt.store, probes=probes)
+    _ensure_runtime_registries(rt)
     return create_gateway_app(
         store=rt.store,
         navigation_runtime=rt,
@@ -174,6 +181,7 @@ def build_runtime_app(
         agent_importer=lambda args: import_external_agent_tool(rt, args),
         kanban_board_provider=lambda: rt.board,
         extension_registry=rt.extensions,
+        plugin_runtime=rt.plugin_runtime,
         reminder_store=rt.reminders,
         avatar_packs_provider=lambda: avatar_packs_info(rt),
         characters_getter=lambda: list_characters_info(rt),
