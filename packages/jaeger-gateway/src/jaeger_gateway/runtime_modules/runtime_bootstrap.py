@@ -309,12 +309,15 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         event_publisher=rt.global_bus.publish,
         is_estop=lambda: bool(rt.governor.snapshot().get("estop_active")),
     )
+    from jaeger_skills.skill_sandbox_probe import sandbox_probe_skill
+
     rt.autodream = AutoDreamEngine(
         rt.state_dir,
         learning_store=rt.learning,
         cognition_graph=rt.cognition_graph,
         world_model=rt.world,
         skill_saver=lambda name, md: save_auto_skill(rt, name, md),
+        skill_probe_fn=sandbox_probe_skill,
         board_card_creator=lambda *args, **kwargs: rt.board.create_card(*args, **kwargs),
     )
     rt._last_proactive_chat_at = 0.0

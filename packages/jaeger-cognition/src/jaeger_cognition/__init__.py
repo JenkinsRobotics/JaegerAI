@@ -1,7 +1,7 @@
 """jaeger-cognition: persistent world model, temporal awareness & 24/7 autonomous life loop."""
 
 from .affect import AffectCue, analyze_assistant_affect, analyze_user_affect
-from .autodream import AutoDreamEngine, parse_heartbeat_agenda, validate_skill_proposal
+from .autodream import AutoDreamEngine, SkillProbeProtocol, parse_heartbeat_agenda, validate_skill_proposal
 from .capability_gap import (
     DEFAULT_MCP_CATALOG,
     PROPOSAL_TYPES,
@@ -83,6 +83,7 @@ __all__ = [
     "RoutineLearningStore",
     "RoutineProposal",
     "SessionToolTrace",
+    "SkillProbeProtocol",
     "SpatialWorldStore",
     "SpecialistAgent",
     "ToolCallEvent",

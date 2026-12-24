@@ -24,7 +24,14 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-__all__ = ["AutoDreamEngine", "parse_heartbeat_agenda", "validate_skill_proposal"]
+from .autodream_sandbox_gate import SkillProbeProtocol, run_sandbox_probe_gate
+
+__all__ = [
+    "AutoDreamEngine",
+    "SkillProbeProtocol",
+    "parse_heartbeat_agenda",
+    "validate_skill_proposal",
+]
 
 _CHECKLIST_RE = re.compile(r"^\s*[-*]\s*\[\s*([ xX])\s*\]\s*(.+?)\s*$")
 _CADENCE_RE = re.compile(r"@(hourly|daily|weekly|every:\d+[mh])\b", re.IGNORECASE)
@@ -100,6 +107,7 @@ class AutoDreamEngine:
         cognition_graph: Any = None,
         world_model: Any = None,
         skill_saver: Callable[[str, str], Any] | None = None,
+        skill_probe_fn: SkillProbeProtocol | Callable[[Path], Any] | None = None,
         board_card_creator: Callable[..., Any] | None = None,
         heartbeat_path: Path | None = None,
     ) -> None:
@@ -111,6 +119,7 @@ class AutoDreamEngine:
         self._graph = cognition_graph
         self._world = world_model
         self._skill_saver = skill_saver
+        self._skill_probe_fn = skill_probe_fn
         self._board_card_creator = board_card_creator
         self._lock = threading.RLock()
         self._activity_lock = threading.Lock()
@@ -153,6 +162,9 @@ class AutoDreamEngine:
                     status TEXT NOT NULL DEFAULT 'pending',
                     evidence_count INTEGER NOT NULL DEFAULT 1,
                     dry_run_status TEXT NOT NULL DEFAULT 'verified_dry_run',
+                    promotion_status TEXT NOT NULL DEFAULT 'unverified',
+                    sandbox_verdict TEXT NOT NULL DEFAULT 'unverified',
+                    sandbox_report_json TEXT NOT NULL DEFAULT '{}',
                     created_at REAL NOT NULL,
                     decided_at REAL NOT NULL DEFAULT 0.0
                 );
@@ -160,6 +172,19 @@ class AutoDreamEngine:
                     ON autodream_proposals(status, created_at DESC);
                 """
             )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(autodream_proposals)").fetchall()}
+            if "promotion_status" not in cols:
+                conn.execute(
+                    "ALTER TABLE autodream_proposals ADD COLUMN promotion_status TEXT NOT NULL DEFAULT 'unverified'"
+                )
+            if "sandbox_verdict" not in cols:
+                conn.execute(
+                    "ALTER TABLE autodream_proposals ADD COLUMN sandbox_verdict TEXT NOT NULL DEFAULT 'unverified'"
+                )
+            if "sandbox_report_json" not in cols:
+                conn.execute(
+                    "ALTER TABLE autodream_proposals ADD COLUMN sandbox_report_json TEXT NOT NULL DEFAULT '{}'"
+                )
 
     def list_proposals(self, *, status: str | None = None, limit: int = 25) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -331,6 +356,10 @@ class AutoDreamEngine:
                        VALUES (?, ?, 'skill_upgrade', ?, ?, ?, 'pending', ?, ?, ?)""",
                     (pid, slug, title, rationale, content_md, count, dry_status, now),
                 )
+            if self._skill_probe_fn is not None:
+                probe_res = self.verify_proposal_for_promotion(pid)
+                if not probe_res["ok"]:
+                    continue
             created += 1
             if self._board_card_creator is not None:
                 try:
@@ -438,6 +467,10 @@ class AutoDreamEngine:
                        VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)""",
                     (pid, prop_slug, kind, title, rationale, content_md, count, dry_status, now),
                 )
+            if self._skill_probe_fn is not None:
+                probe_res = self.verify_proposal_for_promotion(pid)
+                if not probe_res["ok"]:
+                    continue
             created += 1
         return created
 
@@ -522,7 +555,158 @@ class AutoDreamEngine:
             "summary": summary,
         }
 
-    def approve_proposal(self, proposal_id: str) -> dict[str, Any]:
+    def submit_skill_proposal(
+        self,
+        *,
+        slug: str,
+        title: str,
+        content_md: str,
+        rationale: str = "Synthesized skill draft",
+        kind: str = "skill_upgrade",
+        evidence_count: int = 1,
+        scripts: Mapping[str, str] | None = None,
+        verify: bool = True,
+    ) -> dict[str, Any]:
+        """Insert a synthesized skill proposal and optionally run the mandatory pre-promotion sandbox probe."""
+        prop_slug = _slugify(slug)
+        ok, dry_status = validate_skill_proposal(content_md)
+        pid = f"prop_{uuid.uuid4().hex[:10]}"
+        now = time.time()
+        initial_status = "pending" if ok else "blocked"
+        initial_promo = "unverified" if ok else "blocked_sandbox"
+        initial_verdict = "unverified" if ok else "BLOCK"
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO autodream_proposals
+                   (proposal_id, slug, kind, title, rationale, content_md, status,
+                    evidence_count, dry_run_status, promotion_status, sandbox_verdict,
+                    sandbox_report_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    pid,
+                    prop_slug,
+                    kind,
+                    title,
+                    rationale,
+                    content_md,
+                    initial_status,
+                    max(1, int(evidence_count)),
+                    dry_status,
+                    initial_promo,
+                    initial_verdict,
+                    json.dumps({"dry_run_ok": ok, "reason": dry_status}),
+                    now,
+                ),
+            )
+        if not ok:
+            return {
+                "ok": False,
+                "proposal_id": pid,
+                "slug": prop_slug,
+                "promotion_status": "blocked_sandbox",
+                "sandbox_verdict": "BLOCK",
+                "error": f"Dry-run validation failed: {dry_status}",
+            }
+        if verify:
+            return self.verify_proposal_for_promotion(pid, scripts=scripts)
+        return {
+            "ok": True,
+            "proposal_id": pid,
+            "slug": prop_slug,
+            "promotion_status": "unverified",
+            "sandbox_verdict": "unverified",
+        }
+
+    def verify_proposal_for_promotion(
+        self,
+        proposal_id: str,
+        *,
+        scripts: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Mandatory fail-closed sandbox pre-promotion gate.
+
+        No proposal can transition to `ready_for_promotion` unless both deterministic
+        dry-run validation AND `skill_probe_fn(skill_dir)` succeed.
+        """
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM autodream_proposals WHERE proposal_id = ?",
+                (proposal_id,),
+            ).fetchone()
+        if row is None:
+            return {"ok": False, "error": f"Proposal not found: {proposal_id}"}
+        prop = dict(row)
+
+        ok_dry, dry_reason = validate_skill_proposal(prop["content_md"])
+        if not ok_dry:
+            report = {"verdict": "BLOCK", "safe": False, "reason": dry_reason}
+            self._record_probe_outcome(proposal_id, status="blocked", promotion_status="blocked_sandbox", verdict="BLOCK", report=report)
+            return {
+                "ok": False,
+                "proposal_id": proposal_id,
+                "slug": prop["slug"],
+                "promotion_status": "blocked_sandbox",
+                "sandbox_verdict": "BLOCK",
+                "sandbox_report": report,
+                "error": f"Dry-run validation failed: {dry_reason}",
+            }
+
+        safe, verdict, report, err = run_sandbox_probe_gate(
+            proposal_id=proposal_id,
+            slug=prop["slug"],
+            content_md=prop["content_md"],
+            skill_probe_fn=self._skill_probe_fn,
+            scripts=scripts,
+        )
+        if not safe:
+            self._record_probe_outcome(
+                proposal_id, status="blocked", promotion_status="blocked_sandbox", verdict=verdict, report=report
+            )
+            return {
+                "ok": False,
+                "proposal_id": proposal_id,
+                "slug": prop["slug"],
+                "promotion_status": "blocked_sandbox",
+                "sandbox_verdict": verdict,
+                "sandbox_report": report,
+                "error": err,
+            }
+
+        self._record_probe_outcome(
+            proposal_id, status="pending", promotion_status="ready_for_promotion", verdict=verdict, report=report
+        )
+        return {
+            "ok": True,
+            "proposal_id": proposal_id,
+            "slug": prop["slug"],
+            "promotion_status": "ready_for_promotion",
+            "sandbox_verdict": verdict,
+            "sandbox_report": report,
+        }
+
+    def _record_probe_outcome(
+        self,
+        proposal_id: str,
+        *,
+        status: str,
+        promotion_status: str,
+        verdict: str,
+        report: Mapping[str, Any],
+    ) -> None:
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """UPDATE autodream_proposals
+                   SET status = ?, promotion_status = ?, sandbox_verdict = ?, sandbox_report_json = ?
+                   WHERE proposal_id = ?""",
+                (status, promotion_status, verdict, json.dumps(dict(report), default=str), proposal_id),
+            )
+
+    def approve_proposal(
+        self,
+        proposal_id: str,
+        *,
+        require_sandbox_probe: bool | None = None,
+    ) -> dict[str, Any]:
         """Owner-approved activation of a verified AutoDream skill proposal (fail-closed)."""
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -532,9 +716,25 @@ class AutoDreamEngine:
             if row is None:
                 return {"ok": False, "error": f"Proposal not found: {proposal_id}"}
             prop = dict(row)
+
+        if prop.get("promotion_status") == "blocked_sandbox" or prop.get("status") == "blocked":
+            return {
+                "ok": False,
+                "proposal_id": proposal_id,
+                "promotion_status": "blocked_sandbox",
+                "error": "Proposal is blocked by sandbox verification and cannot be approved.",
+            }
+
         ok, reason = validate_skill_proposal(prop["content_md"])
         if not ok:
             return {"ok": False, "error": f"Dry-run validation failed: {reason}"}
+
+        enforce_probe = self._skill_probe_fn is not None if require_sandbox_probe is None else bool(require_sandbox_probe)
+        if enforce_probe and prop.get("promotion_status") != "ready_for_promotion":
+            probe_res = self.verify_proposal_for_promotion(proposal_id)
+            if not probe_res["ok"]:
+                return probe_res
+
         saved_path = ""
         if self._skill_saver is not None:
             res = self._skill_saver(prop["slug"], prop["content_md"])
@@ -542,7 +742,7 @@ class AutoDreamEngine:
         now = time.time()
         with self._lock, self._connect() as conn:
             conn.execute(
-                "UPDATE autodream_proposals SET status = 'approved', decided_at = ? WHERE proposal_id = ?",
+                "UPDATE autodream_proposals SET status = 'approved', promotion_status = 'approved', decided_at = ? WHERE proposal_id = ?",
                 (now, proposal_id),
             )
         return {"ok": True, "proposal_id": proposal_id, "slug": prop["slug"], "status": "approved", "saved": saved_path}

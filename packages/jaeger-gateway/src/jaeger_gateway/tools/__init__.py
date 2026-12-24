@@ -68,6 +68,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     from .tools_droid_vision import register_droid_vision_tools
     from .tools_grokbot_team import register_grokbot_team_tools
     from .tools_home_control import register_home_control_tools
+    from .tools_knowledge_unified import register_knowledge_unified_tools
     from .tools_mail_steward import register_mail_steward_tools
     from .tools_media_browser import register_media_browser_tools
     from .tools_memory_goals import register_memory_goals_tools
@@ -89,6 +90,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_remote_nodes_tools(runtime, reg)
     register_memory_goals_tools(runtime, reg)
     register_intake_tools(runtime, reg)
+    register_knowledge_unified_tools(runtime, reg)
     register_personal_life_tools(runtime, reg)
     register_orchestration_schedule_tools(runtime, reg)
     register_grokbot_team_tools(runtime, reg)
