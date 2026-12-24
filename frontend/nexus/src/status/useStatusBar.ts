@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Gateway } from '../gateway/index.ts';
+import type { ExecutionModeState, Gateway } from '../gateway/index.ts';
 import { approvalsLabel, emptyStatusBarFacts, statusBarConnection, statusBarText, type StatusBarFacts } from './model.ts';
 
 const REFRESH_MS = 5000;
@@ -10,11 +10,26 @@ function effortFrom(routing: unknown): import('./model.ts').Effort | null {
 }
 
 /** Reads the bar's facts from the one gateway client and keeps them fresh while mounted. */
-export function useStatusBar(gateway: Gateway): { connection: 'connected' | 'offline' | 'local'; message: string; facts: StatusBarFacts; pending: number; cwd:string; unread:number; metrics:Record<string,string>; account:string; refresh:()=>void; setEstop:(active:boolean,reason?:string)=>Promise<void> } {
+export function useStatusBar(gateway: Gateway): {
+  connection: 'connected' | 'offline' | 'local';
+  message: string;
+  facts: StatusBarFacts;
+  pending: number;
+  cwd: string;
+  unread: number;
+  metrics: Record<string, string>;
+  account: string;
+  executionMode: ExecutionModeState | null;
+  canSetExecutionMode: boolean;
+  refresh: () => void;
+  setEstop: (active: boolean, reason?: string) => Promise<void>;
+  setExecutionMode: (autonomyMode: string) => Promise<void>;
+} {
   const [rev,reload]=useState(0),[metrics,setMetrics]=useState<Record<string,string>>({}),[account,setAccount]=useState('');
   const [cwd,setCwd]=useState(''),[unread,setUnread]=useState(0);
   const [pending, setPending] = useState(0);
   const [facts, setFacts] = useState<StatusBarFacts>(emptyStatusBarFacts);
+  const [executionMode, setExecutionModeState] = useState<ExecutionModeState | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -24,16 +39,18 @@ export function useStatusBar(gateway: Gateway): { connection: 'connected' | 'off
     let liveCwd='';
     void fallback.then(path=>{if(alive&&!liveCwd)setCwd(path);});
     const refresh = async () => {
-      const [health, routing, monitor, waiting, estop] = await Promise.all([
+      const [health, routing, monitor, waiting, estop, execMode] = await Promise.all([
         gateway.health().catch(() => null),
         gateway.getRouting().catch(() => null),
         gateway.systemMonitor().catch(() => null),
         gateway.pendingApprovals().catch(() => 0),
         gateway.getEstop ? gateway.getEstop().catch(() => null) : Promise.resolve(null),
+        gateway.getExecutionMode ? gateway.getExecutionMode().catch(() => null) : Promise.resolve(null),
       ]);
       if (!alive) return;
       setPending(waiting);setMetrics(health?.statusMetrics??{});setAccount(health?.accountName??'');
       setUnread(health?.unreadNotifications??0);
+      if (execMode) setExecutionModeState(execMode);
       if(health?.workspaceCwd){liveCwd=health.workspaceCwd;setCwd(liveCwd);}
       setFacts((prev) => ({
         healthy: Boolean(health?.ok),
@@ -62,5 +79,26 @@ export function useStatusBar(gateway: Gateway): { connection: 'connected' | 'off
     reload((n) => n + 1);
   };
 
-  return { connection: statusBarConnection(facts), message: statusBarText(facts), facts, pending, cwd, unread,metrics,account,refresh:()=>reload(n=>n+1),setEstop };
+  const setExecutionMode = async (autonomyMode: string) => {
+    if (!gateway.updateExecutionMode) throw new Error('Execution mode control is not connected to Jaeger.');
+    const next = await gateway.updateExecutionMode({ autonomyMode });
+    setExecutionModeState(next);
+    reload((n) => n + 1);
+  };
+
+  return {
+    connection: statusBarConnection(facts),
+    message: statusBarText(facts),
+    facts,
+    pending,
+    cwd,
+    unread,
+    metrics,
+    account,
+    executionMode,
+    canSetExecutionMode: Boolean(gateway.updateExecutionMode),
+    refresh: () => reload((n) => n + 1),
+    setEstop,
+    setExecutionMode,
+  };
 }

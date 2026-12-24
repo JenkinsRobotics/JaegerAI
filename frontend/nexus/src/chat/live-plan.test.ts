@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildLivePlan,
+  extractSafeCodePath,
+  inferPopOutTarget,
+  isFullAccessMode,
+  isWorkspaceFileTool,
+  resolveTurnCheckpointBadge,
+} from './live-plan.ts';
+import type { ChatRow, ReplyDraft } from './state.ts';
+import type { SessionDiffInfo } from '../gateway/index.ts';
+
+test('buildLivePlan returns null when idle with no active subagents', () => {
+  assert.equal(buildLivePlan({ pending: null, turnState: null }, []), null);
+});
+
+test('buildLivePlan builds checklist from real streaming tool calls', () => {
+  const pending: ReplyDraft = {
+    requestId: 'req_1',
+    kind: 'chat',
+    answer: '',
+    reasoning: '',
+    tools: [
+      { callId: 'c1', tool: 'read_file', status: 'complete', args: { path: 'src/main.tsx' }, output: 'ok' },
+      { callId: 'c2', tool: 'edit_file', status: 'running', args: { path: 'src/styles/tokens.css' } },
+      { callId: 'c3', tool: 'run_tests', status: 'error', error: '1 failure' },
+    ],
+  };
+  const plan = buildLivePlan({ pending, turnState: 'tool_use' }, []);
+  assert.ok(plan);
+  assert.equal(plan.completed, 1);
+  assert.equal(plan.total, 3);
+  assert.equal(plan.steps[0].state, 'done');
+  assert.equal(plan.steps[1].state, 'active');
+  assert.equal(plan.steps[1].steerable, true);
+  assert.equal(plan.steps[2].state, 'failed');
+  assert.ok(plan.headline.includes('edit_file'));
+});
+
+test('buildLivePlan emits active thinking phase before first tool call', () => {
+  const pending: ReplyDraft = {
+    requestId: 'req_2',
+    kind: 'chat',
+    answer: '',
+    reasoning: 'Checking layout...',
+    tools: [],
+  };
+  const plan = buildLivePlan({ pending, turnState: 'thinking' }, []);
+  assert.ok(plan);
+  assert.equal(plan.total, 1);
+  assert.equal(plan.completed, 0);
+  assert.equal(plan.headline, 'Reasoning through task');
+});
+
+test('inferPopOutTarget routes diff, shell, and file blocks to the right Workbench panel', () => {
+  assert.deepEqual(inferPopOutTarget('diff', '+added'), { panel: 'review' });
+  assert.deepEqual(inferPopOutTarget('patch', '--- a/x'), { panel: 'review' });
+  assert.deepEqual(inferPopOutTarget('bash', 'npm test'), { panel: 'terminal' });
+  assert.deepEqual(inferPopOutTarget('zsh', './jaeger verify'), { panel: 'terminal' });
+  assert.deepEqual(inferPopOutTarget('ts:src/main.tsx', 'export const x = 1;'), {
+    panel: 'files',
+    revealPath: 'src/main.tsx',
+  });
+  assert.deepEqual(inferPopOutTarget('css', '/* src/styles/tokens.css */\n:root {}'), {
+    panel: 'files',
+    revealPath: 'src/styles/tokens.css',
+  });
+  assert.equal(extractSafeCodePath('ts', '// ../../etc/passwd'), undefined);
+});
+
+test('isWorkspaceFileTool identifies workspace file tools accurately', () => {
+  assert.equal(isWorkspaceFileTool('edit_file'), true);
+  assert.equal(isWorkspaceFileTool('read_file'), true);
+  assert.equal(isWorkspaceFileTool('web_search'), false);
+});
+
+test('resolveTurnCheckpointBadge only returns real diff or checkpoint evidence on latest assistant row', () => {
+  const assistantRow: ChatRow = { kind: 'message', id: 'm2', role: 'assistant', content: 'Done', createdAt: 2 };
+  const userRow: ChatRow = { kind: 'message', id: 'm1', role: 'user', content: 'Fix it', createdAt: 1 };
+  const emptyDiff: SessionDiffInfo = { sessionId: 's1', workspace: '/tmp/ws', changedFiles: [], checkpoints: [], unifiedDiff: '', shadowDiff: '' };
+  const realDiff: SessionDiffInfo = {
+    sessionId: 's1',
+    workspace: '/tmp/ws',
+    changedFiles: ['src/main.tsx'],
+    checkpoints: [{ checkpointId: 'ckpt_14', workspace: '/tmp/ws', label: 'Before edit', timestamp: 1700000000 }],
+    unifiedDiff: '',
+    shadowDiff: '',
+  };
+
+  assert.equal(resolveTurnCheckpointBadge(assistantRow, true, emptyDiff), null);
+  assert.equal(resolveTurnCheckpointBadge(assistantRow, false, realDiff), null);
+  assert.equal(resolveTurnCheckpointBadge(userRow, true, realDiff), null);
+  assert.deepEqual(resolveTurnCheckpointBadge(assistantRow, true, realDiff), {
+    checkpointId: 'ckpt_14',
+    changedFilesCount: 1,
+  });
+});
+
+test('isFullAccessMode identifies elevated host access states', () => {
+  assert.equal(isFullAccessMode('full_access'), true);
+  assert.equal(isFullAccessMode('yolo'), true);
+  assert.equal(isFullAccessMode('ask_on_write'), false);
+  assert.equal(isFullAccessMode('workspace_sandbox'), false);
+});

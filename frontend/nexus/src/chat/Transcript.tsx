@@ -1,14 +1,15 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { memo, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { Check, ChevronDown, Copy, RotateCw, Wrench, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
 import { summarize } from './format.ts';
-import type { RequestDecision, SubagentRun } from '../gateway/index.ts';
+import type { RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import { summarizeAlertPill } from './routine-filter.ts';
 import { groupTranscriptRows } from './handoffs.ts';
 import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './HandoffIndicators.tsx';
+import { isWorkspaceFileTool, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
 import type { ChatRow, ChatState, MessageRow, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
 
 const NEAR_BOTTOM = 80;
@@ -23,6 +24,10 @@ export function Transcript({
   activeSubagents = [],
   onStopSubagent,
   onOpenAgents,
+  sessionDiff,
+  onOpenReview,
+  onOpenRewind,
+  onPopOutCode,
 }: {
   agentName?: string;
   state: ChatState;
@@ -32,6 +37,10 @@ export function Transcript({
   activeSubagents?: readonly SubagentRun[];
   onStopSubagent?: (agentId: string) => void;
   onOpenAgents?: () => void;
+  sessionDiff?: SessionDiffInfo | null;
+  onOpenReview?: () => void;
+  onOpenRewind?: () => void;
+  onPopOutCode?: (lang: string, code: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true); // true while the view follows the newest content
@@ -170,28 +179,56 @@ export function Transcript({
   };
 
   const thinking = state.pending && !state.pending.answer && !state.pending.reasoning && state.pending.tools.length === 0;
+  const segments = groupTranscriptRows(state.rows);
+  let latestAssistantRowId: string | null = null;
+  if (!state.pending) {
+    for (let i = state.rows.length - 1; i >= 0; i--) {
+      const r = state.rows[i];
+      if (r.kind === 'reply' || (r.kind === 'message' && r.role === 'assistant' && r.classification !== 'alert')) {
+        latestAssistantRowId = r.id;
+        break;
+      }
+    }
+  }
 
   return (
     <div className="nx-chat-transcript-wrap">
       <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} onWheel={onWheel} role="log" aria-live="polite" aria-label="Conversation">
         {state.rows.length === 0 && !state.pending && activeSubagents.length === 0 ? <EmptyTranscript /> : null}
-        {groupTranscriptRows(state.rows).map((seg) => {
+        {segments.map((seg) => {
           if (seg.kind === 'handoff-single') {
             return <SingleHandoffPill key={seg.id} entry={seg.entry} onOpenAgents={onOpenAgents} />;
           }
           if (seg.kind === 'handoff-group') {
             return <GroupedHandoffPill key={seg.id} id={seg.id} label={seg.label} entries={seg.entries} onOpenAgents={onOpenAgents} />;
           }
-          return <RowView agentName={agentName} key={seg.row.id} row={seg.row} onRetry={onRetry} onOpenActivity={onOpenActivity} />;
+          const checkpoint = resolveTurnCheckpointBadge(
+            seg.row,
+            seg.row.id === latestAssistantRowId,
+            sessionDiff,
+          );
+          return (
+            <RowView
+              agentName={agentName}
+              key={seg.row.id}
+              row={seg.row}
+              onRetry={onRetry}
+              onOpenActivity={onOpenActivity}
+              checkpoint={checkpoint}
+              onOpenReview={onOpenReview}
+              onOpenRewind={onOpenRewind}
+              onPopOutCode={onPopOutCode}
+            />
+          );
         })}
-        {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} /> : null}
+        {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}
         {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
         {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
         {thinking ? <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div> : null}
       </div>
       {!pinned ? (
-        <button type="button" className="nx-chat-jump" onClick={jump}>
-          <ChevronDown size={16} /> Jump to latest
+        <button type="button" className="nx-chat-jump jg-glass-material" onClick={jump}>
+          <ChevronDown size={15} /> Jump to latest
         </button>
       ) : null}
     </div>
@@ -260,7 +297,58 @@ function AlertPillRow({ row, onOpenActivity }: { row: MessageRow; onOpenActivity
 
 /* handoffs rendered via HandoffIndicators */
 
-const RowView = memo(function RowView({ agentName, row, onRetry, onOpenActivity }: { agentName: string; row: ChatRow; onRetry: (rowId: string) => void; onOpenActivity?: () => void }) {
+function CheckpointPill({
+  badge,
+  onOpenReview,
+  onOpenRewind,
+}: {
+  badge: TurnCheckpointBadge;
+  onOpenReview?: () => void;
+  onOpenRewind?: () => void;
+}) {
+  const shortId = badge.checkpointId ? badge.checkpointId.slice(0, 10) : null;
+  const diffLabel =
+    badge.changedFilesCount > 0
+      ? `View diff (${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'})`
+      : 'View diff';
+  return (
+    <div className="jg-checkpoint-bar" role="group" aria-label="Turn checkpoint actions">
+      {shortId ? <span className="jg-checkpoint-id">ckpt {shortId}</span> : null}
+      {onOpenReview ? (
+        <button type="button" className="jg-ckpt-btn" onClick={onOpenReview}>
+          <FileDiff size={12} aria-hidden="true" />
+          <span>{diffLabel}</span>
+        </button>
+      ) : null}
+      {onOpenRewind ? (
+        <button type="button" className="jg-ckpt-btn jg-ckpt-warn" onClick={onOpenRewind}>
+          <RotateCcw size={12} aria-hidden="true" />
+          <span>Revert changes</span>
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const RowView = memo(function RowView({
+  agentName,
+  row,
+  onRetry,
+  onOpenActivity,
+  checkpoint,
+  onOpenReview,
+  onOpenRewind,
+  onPopOutCode,
+}: {
+  agentName: string;
+  row: ChatRow;
+  onRetry: (rowId: string) => void;
+  onOpenActivity?: () => void;
+  checkpoint?: TurnCheckpointBadge | null;
+  onOpenReview?: () => void;
+  onOpenRewind?: () => void;
+  onPopOutCode?: (lang: string, code: string) => void;
+}) {
   if (row.kind === 'failed') {
     return (
       <div className="nx-chat-row nx-chat-failed" data-message-id={row.id} role="alert">
@@ -290,12 +378,23 @@ const RowView = memo(function RowView({ agentName, row, onRetry, onOpenActivity 
         </div>
         {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}
-        {row.content ? <Markdown text={row.content} /> : null}
+        {row.content ? <Markdown text={row.content} onPopOut={onPopOutCode} /> : null}
+        {checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
         <CopyMeta text={row.content} createdAt={row.createdAt} />
       </div>
     );
   }
-  return <ReplyView agentName={agentName} reply={row} onRetry={onRetry} />;
+  return (
+    <ReplyView
+      agentName={agentName}
+      reply={row}
+      onRetry={onRetry}
+      checkpoint={checkpoint}
+      onOpenReview={onOpenReview}
+      onOpenRewind={onOpenRewind}
+      onPopOutCode={onPopOutCode}
+    />
+  );
 });
 
 function retryable(row: ChatRow): boolean {
@@ -311,7 +410,25 @@ function Reasoning({ text, open }: { text: string; open?: boolean }) {
   );
 }
 
-function ReplyView({ agentName, reply, streaming, onRetry }: { agentName: string; reply: ReplyRow; streaming?: boolean; onRetry: (rowId: string) => void }) {
+function ReplyView({
+  agentName,
+  reply,
+  streaming,
+  onRetry,
+  checkpoint,
+  onOpenReview,
+  onOpenRewind,
+  onPopOutCode,
+}: {
+  agentName: string;
+  reply: ReplyRow;
+  streaming?: boolean;
+  onRetry: (rowId: string) => void;
+  checkpoint?: TurnCheckpointBadge | null;
+  onOpenReview?: () => void;
+  onOpenRewind?: () => void;
+  onPopOutCode?: (lang: string, code: string) => void;
+}) {
   return (
     <div
       className={`nx-chat-row nx-chat-row-assistant nx-chat-reply nx-chat-reply-${reply.status}${streaming ? ' nx-chat-reply-streaming' : ''}`}
@@ -324,11 +441,12 @@ function ReplyView({ agentName, reply, streaming, onRetry }: { agentName: string
       {reply.reasoning ? <Reasoning text={reply.reasoning} open={streaming && !reply.answer} /> : null}
       {reply.tools.length ? (
         <div className="nx-chat-tools">
-          {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} />)}
+          {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
         </div>
       ) : null}
-      {reply.answer ? <Markdown text={reply.answer} /> : null}
+      {reply.answer ? <Markdown text={reply.answer} onPopOut={onPopOutCode} /> : null}
       {streaming ? <span className="nx-chat-caret" aria-hidden="true" /> : null}
+      {!streaming && checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
       {!streaming && reply.answer ? <CopyMeta text={reply.answer} /> : null}
       {reply.error ? (
         <div className="nx-chat-reply-error" role="alert">
@@ -341,8 +459,9 @@ function ReplyView({ agentName, reply, streaming, onRetry }: { agentName: string
 }
 
 
-function ToolCard({ tool }: { tool: ToolCall }) {
+function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
+  const showPopOut = Boolean(onOpenReview && isWorkspaceFileTool(tool.tool));
   return (
     <div className={`nx-chat-tool nx-chat-tool-${tool.status}`}>
       <span className="nx-chat-tool-icon"><Wrench size={13} /></span>
@@ -350,6 +469,12 @@ function ToolCard({ tool }: { tool: ToolCall }) {
       <span className="nx-chat-tool-status">{tool.status === 'running' ? <span className="nx-chat-spinner" /> : null}{label}</span>
       {tool.args !== undefined && tool.status === 'running' ? <span className="nx-chat-tool-detail">{summarize(tool.args)}</span> : null}
       {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
+      {showPopOut ? (
+        <button type="button" className="jg-popout-btn" onClick={onOpenReview} aria-label={`Inspect ${tool.tool} in right panel`}>
+          <PanelRight size={11} aria-hidden="true" />
+          <span>Open in right panel</span>
+        </button>
+      ) : null}
       {tool.error ? <span className="nx-chat-tool-error">{tool.error}</span> : null}
     </div>
   );

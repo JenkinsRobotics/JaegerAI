@@ -6,6 +6,7 @@ import { FooterMenu, type Target } from './FooterMenu.tsx';
 import { OctagonAlert } from 'lucide-react';
 import { estopChipLabel, loadStatusCollapsed, saveStatusCollapsed, workspaceLabel, versionChipLabel } from './model.ts';
 import { loadChips } from './model.ts';
+import { isFullAccessMode, TRUST_TIERS } from '../chat/live-plan.ts';
 import './status.css';
 
 const browserStorage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
@@ -23,13 +24,13 @@ const labels = {
   workspace: 'Workspace', 'running-timer': 'Running timer', 'context-usage': 'Context usage',
   'cache-hit-rate': 'Cache hit rate', 'prompt-cache': 'Prompt cache', 'tokens-per-second': 'Tokens per second',
   'session-timer': 'Session timer', 'plan-usage': 'Plan usage', 'system-resources': 'System resources',
-  approvals: 'Approvals', estop: 'E-Stop', client: 'Client version', backend: 'Backend version',
+  trust: 'Trust tier', estop: 'E-Stop', approvals: 'Approvals', client: 'Client version', backend: 'Backend version',
 };
 type Id = keyof typeof labels;
 const ids = Object.keys(labels) as Id[];
 const fixed = (id:Id) => id==='client'||id==='backend';
-const defaults = {order:ids, visible:['workspace','approvals','client','backend'] as Id[]};
-const prefKey = 'nexus.status.items.v2';
+const defaults = {order:ids, visible:['workspace','trust','estop','approvals','client','backend'] as Id[]};
+const prefKey = 'nexus.status.items.v3';
 function preferences(){
   try {
     const stored=JSON.parse(browserStorage()?.getItem(prefKey)??'null');
@@ -45,9 +46,10 @@ export type StatusBarProps = {
   target:Target|null; open:(target:Target|null)=>void; intro:()=>void; files:()=>void;
 };
 export function StatusBar({bar,sid,api,target,open,intro,files}:StatusBarProps){
-  const {facts,pending,cwd}=bar;
+  const {facts,pending,cwd,executionMode,canSetExecutionMode,setExecutionMode}=bar;
   const [collapsed,setCollapsed]=useState(()=>loadStatusCollapsed(browserStorage()));
   const [prefs,setPrefs]=useState(preferences);
+  const [trustBusy,setTrustBusy]=useState(false);
   const visible=prefs.order.filter(id=>prefs.visible.includes(id)||(id==='estop'&&Boolean(facts.estop?.active)));
   function save(next:typeof defaults){
     setPrefs(next);
@@ -72,6 +74,35 @@ export function StatusBar({bar,sid,api,target,open,intro,files}:StatusBarProps){
         }
       }
     };
+    if(id==='trust'){
+      if(!executionMode||!canSetExecutionMode)return null;
+      const currentMode=String(executionMode.autonomyMode||'').trim().toLowerCase();
+      const full=isFullAccessMode(currentMode);
+      return (
+        <div key={key} className="jg-trust-seg" data-chip="trust" role="group" aria-label="Execution trust tier">
+          <span className="jg-trust-label">Trust</span>
+          {TRUST_TIERS.map((tier)=>(
+            <button
+              key={tier.id}
+              type="button"
+              className="jg-trust-btn"
+              data-tier={tier.id}
+              title={tier.hint}
+              disabled={trustBusy}
+              aria-pressed={currentMode===tier.id}
+              onClick={()=>{
+                if(trustBusy||currentMode===tier.id)return;
+                setTrustBusy(true);
+                void setExecutionMode(tier.id).catch(()=>{}).finally(()=>setTrustBusy(false));
+              }}
+            >
+              {tier.label}
+            </button>
+          ))}
+          {full&&<span className="jg-trust-full" title="Full host access active — click Ask, Edits, or Auto to step down">Full</span>}
+        </div>
+      );
+    }
     if(id!=='workspace'&&id!=='approvals'&&id!=='estop'&&id!=='client'&&id!=='backend'){
       const value=id==='system-resources'?loadChips(facts.monitor).map(pair=>pair.join(' ')).join(' · '):bar.metrics[id];
       return <span key={key} {...attrs} {...drag} tabIndex={0} title={value||'Not reported by Jaeger'}>{labels[id]} {value||'—'}</span>;

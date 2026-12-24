@@ -99,7 +99,8 @@ const CORE_VIEWS = {
 
 function applyDocumentTheme(): void {
   const root = document.documentElement;
-  const queryTheme = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('theme') : null;
+  const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+  const queryTheme = params?.get('theme');
   const pref = queryTheme === 'light' || queryTheme === 'dark' ? queryTheme : (root.dataset.nexusTheme || 'dark');
   const resolved =
     pref === 'light'
@@ -108,6 +109,19 @@ function applyDocumentTheme(): void {
         ? 'light'
         : 'dark';
   root.dataset.theme = resolved;
+
+  const queryGlass = params?.get('glass');
+  if (queryGlass === 'liquid' || queryGlass === 'thermal' || queryGlass === 'opaque') {
+    root.dataset.glass = queryGlass;
+  } else if (!root.dataset.glass) {
+    root.dataset.glass = 'liquid';
+  }
+  const queryRefract = params?.get('refract');
+  if (queryRefract === 'on' || queryRefract === 'off') {
+    root.dataset.refract = queryRefract;
+  } else if (!root.dataset.refract) {
+    root.dataset.refract = 'on';
+  }
 }
 
 function App() {
@@ -206,6 +220,16 @@ function App() {
       });
     }
   }, [bar.facts.estop]);
+
+  // Apple Silicon 32 GB Thermal Guard: step down glass blur under high/critical memory pressure
+  useEffect(() => {
+    const params = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+    const pinned = params?.get('glass');
+    if (pinned === 'liquid' || pinned === 'thermal' || pinned === 'opaque') return;
+    const pressure = String(bar.facts.monitor?.pressure || '').toLowerCase();
+    const elevated = pressure === 'high' || pressure === 'critical' || pressure === 'serious';
+    document.documentElement.dataset.glass = elevated ? 'thermal' : 'liquid';
+  }, [bar.facts.monitor?.pressure]);
 
   // Global keyboard shortcuts driven by src/registry/commands.ts
   useEffect(() => {
@@ -392,6 +416,19 @@ function App() {
 
   return (
     <ErrorBoundary scope="Jaeger AI">
+      {/* Subtle optical edge refraction filter for Layer 1 Liquid Glass lenses (auto-disabled under thermal/reduced-motion) */}
+      <svg width="0" height="0" style={{ position: 'absolute', pointerEvents: 'none' }} aria-hidden="true">
+        <defs>
+          <filter id="jg-edge-refract" x="-5%" y="-5%" width="110%" height="110%" colorInterpolationFilters="sRGB">
+            <feImage
+              result="edgeMap"
+              preserveAspectRatio="none"
+              href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0%25' stop-color='rgb(128,175,128)'/%3E%3Cstop offset='14%25' stop-color='rgb(128,128,128)'/%3E%3Cstop offset='86%25' stop-color='rgb(128,128,128)'/%3E%3Cstop offset='100%25' stop-color='rgb(128,82,128)'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E"
+            />
+            <feDisplacementMap in="SourceGraphic" in2="edgeMap" scale="8" xChannelSelector="R" yChannelSelector="G" />
+          </filter>
+        </defs>
+      </svg>
       <BesideChat.Provider value={openBrowserUrl}>
         <AppShell
           brandName="Jaeger"
@@ -452,6 +489,7 @@ function App() {
               onOpenSettings={() => navigate('settings')}
               chatToggle={chatToggleSeq}
               reveal={snap.revealPath ?? undefined}
+              onRevealPath={(path) => runtime.revealWorkspacePath(path)}
               onRevealConsumed={handleRevealConsumed}
               gateway={gateway}
               sid={snap.activeSessionId}

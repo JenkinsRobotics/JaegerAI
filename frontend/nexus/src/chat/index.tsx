@@ -21,6 +21,8 @@ import { ShortcutHelp } from './ShortcutHelp.tsx';
 import type { SubagentRun } from '../gateway/types.ts';
 import { selectActiveSubagents } from './handoffs.ts';
 import { ContextMeter } from './ContextMeter.tsx';
+import { LivePlanBar } from './LivePlanBar.tsx';
+import { buildLivePlan, inferPopOutTarget } from './live-plan.ts';
 import { RewindDialog } from './RewindDialog.tsx';
 import { ReviewPane } from './ReviewPane.tsx';
 import { TaskRoster } from './TaskRoster.tsx';
@@ -41,7 +43,7 @@ import {
   shouldShowSetupChecklist,
   type ObservedSetupSignals,
 } from './setup-checklist-model.ts';
-import type { OnboardingStatus } from '../gateway/index.ts';
+import type { OnboardingStatus, SessionDiffInfo } from '../gateway/index.ts';
 import type { ChatState } from './state.ts';
 import './chat.css';
 
@@ -106,6 +108,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [sessionDiff, setSessionDiff] = useState<SessionDiffInfo | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const openSetup = () => setDrawer('setup');
   function suggest(text: string) {
@@ -315,6 +318,42 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     setSetupDismissed(true);
   };
 
+  // Refresh real workspace diff / checkpoint evidence for the active session when settled
+  useEffect(() => {
+    const sid = state.sessionId;
+    if (!sid || state.pending) return;
+    let alive = true;
+    void controller.getSessionDiff(sid).then((info) => {
+      if (alive) setSessionDiff(info);
+    }).catch(() => {
+      if (alive) setSessionDiff(null);
+    });
+    return () => { alive = false; };
+  }, [controller, state.sessionId, state.pending, state.rows.length]);
+
+  const livePlan = useMemo(
+    () => buildLivePlan(state, activeSubagents),
+    [state.pending, state.turnState, activeSubagents],
+  );
+
+  const handleOpenReview = () => {
+    if (view?.openPanel && view.wide) {
+      view.openPanel('review');
+    } else {
+      setReviewOpen(true);
+    }
+  };
+
+  const handlePopOutCode = (lang: string, code: string) => {
+    const target = inferPopOutTarget(lang, code);
+    if (view?.openPanel) {
+      view.openPanel(target.panel, target.revealPath);
+      return;
+    }
+    if (target.panel === 'review') setReviewOpen(true);
+    else setDrawer('files');
+  };
+
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
   return (
     <div className="nx-chat" data-simple={!!simple} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
@@ -377,16 +416,46 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
         {showWelcome ? <Welcome name={name} /> : (
-          <Transcript agentName={name} state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
+          <Transcript
+            agentName={name}
+            state={state}
+            activeSubagents={activeSubagents}
+            onStopSubagent={stopSubagent}
+            onRetry={(rowId) => void controller.retry(rowId)}
+            onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)}
+            sessionDiff={sessionDiff}
+            onOpenReview={handleOpenReview}
+            onOpenRewind={() => setRewindOpen(true)}
+            onPopOutCode={handlePopOutCode}
+          />
         )}
-        <Composer agentName={name} focusRef={composer} simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}
+        <div className="nx-composer-fade" aria-hidden="true" />
+        <Composer
+          agentName={name}
+          focusRef={composer}
+          simple={simple}
+          api={controller.gateway.composer}
+          onRefresh={() => controller.refreshModels(true)}
+          onDefault={() => controller.followDefault()}
           state={state}
           disabled={offline}
           onSend={(text, images) => controller.send(text, images)}
           onStop={() => void controller.stop()}
-          onPickModel={(id) => controller.setPrimary(id).then(r=>!!r&&(r.primary===id||(id==='auto'&&!r.primaryPinned)))}
+          onPickModel={(id) => controller.setPrimary(id).then((r) => !!r && (r.primary === id || (id === 'auto' && !r.primaryPinned)))}
           onOpenModels={() => controller.models()}
-                  onSetEffort={(effort) => controller.setEffort(effort)}
+          onSetEffort={(effort) => controller.setEffort(effort)}
+          planBar={
+            <LivePlanBar
+              plan={livePlan}
+              canDirectSteer={Boolean(state.pending && state.sessionId && controller.gateway.composer?.steer)}
+              onSteer={async (note) => {
+                if (!state.sessionId || !controller.gateway.composer?.steer) return false;
+                await controller.gateway.composer.steer(state.sessionId, note);
+                return true;
+              }}
+              onPrefillSteer={(prefix) => suggest(prefix)}
+            />
+          }
         />
       </main>
       {rewindOpen && <RewindDialog state={state} controller={controller} onClose={() => setRewindOpen(false)} />}

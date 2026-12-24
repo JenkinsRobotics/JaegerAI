@@ -2,7 +2,9 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
 import { createPortal } from 'react-dom';
 import { ListChecks, ChevronDown, FileDiff, Layers, Database, Ellipsis, Globe, PanelRight, SquareTerminal, PanelsTopLeft, Settings } from 'lucide-react';
 
-export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;worldviewOpen?:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;toggleWorldview?:()=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
+import type { PanelId } from '../registry/panels.ts';
+
+export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;worldviewOpen?:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;toggleWorldview?:()=>void;openPanel?:(panelId:PanelId,revealPath?:string)=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
 export function PanelActions({label='More options',sidebar,sideOpen,setup,context,review,tasks,pending,attention}:{
   context?:()=>void;review?:()=>void;tasks?:()=>void;pending?:boolean;attention?:boolean;setup?:()=>void;label?:string;sidebar?:()=>void;sideOpen?:boolean}) {
   const view = useContext(View);

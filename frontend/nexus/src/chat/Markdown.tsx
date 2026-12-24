@@ -1,15 +1,15 @@
 // Renders the parser's tree from markdown.ts with plain React elements. There is no HTML string anywhere in this
 // module, so nothing from a reply can become markup. Code blocks get a language label and a Copy button.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, PanelRight } from 'lucide-react';
 import { parseMarkdown, type MdBlock, type MdInline } from './markdown.ts';
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function Markdown({ text, className, onPopOut }: { text: string; className?: string; onPopOut?: (lang: string, code: string) => void }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
-  return <div className={className ?? 'nx-chat-markdown'}>{blocks.map((block, i) => <BlockView key={i} block={block} />)}</div>;
+  return <div className={className ?? 'nx-chat-markdown'}>{blocks.map((block, i) => <BlockView key={i} block={block} onPopOut={onPopOut} />)}</div>;
 }
 
-function BlockView({ block }: { block: MdBlock }) {
+function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: string, code: string) => void }) {
   switch (block.type) {
     case 'heading': {
       const Tag = (`h${Math.min(6, Math.max(1, block.level))}`) as 'h1';
@@ -22,7 +22,7 @@ function BlockView({ block }: { block: MdBlock }) {
         : <ul className="nx-chat-list">{items}</ul>;
     }
     case 'code':
-      return <CodeBlock lang={block.lang} code={block.code} />;
+      return <CodeBlock lang={block.lang} code={block.code} onPopOut={onPopOut} />;
     case 'image':
       return <figure className="nx-chat-figure"><img src={block.src} alt={block.alt || 'image'} loading="lazy" referrerPolicy="no-referrer" /><figcaption>{block.alt}</figcaption></figure>;
     default:
@@ -76,7 +76,7 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function CodeBlock({ lang, code }: { lang: string; code: string }) {
+export function CodeBlock({ lang, code, onPopOut }: { lang: string; code: string; onPopOut?: (lang: string, code: string) => void }) {
   const [copied, setCopied] = useState<'idle' | 'ok' | 'failed'>('idle');
   useEffect(() => {
     if (copied === 'idle') return;
@@ -90,10 +90,23 @@ export function CodeBlock({ lang, code }: { lang: string; code: string }) {
     <div className="nx-chat-codeblock">
       <div className="nx-chat-codeblock-bar">
         <span className="nx-chat-codeblock-lang">{lang || 'text'}</span>
-        <button type="button" className="nx-chat-codeblock-copy" onClick={onCopy} aria-label="Copy code">
-          {copied === 'ok' ? <Check size={14} /> : <Copy size={14} />}
-          <span>{copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Press ⌘C' : 'Copy'}</span>
-        </button>
+        <div className="nx-chat-codeblock-actions">
+          {onPopOut && (
+            <button
+              type="button"
+              className="jg-popout-btn"
+              onClick={() => onPopOut(lang, code)}
+              aria-label="Open in right panel"
+            >
+              <PanelRight size={12} aria-hidden="true" />
+              <span>Open in right panel</span>
+            </button>
+          )}
+          <button type="button" className="nx-chat-codeblock-copy" onClick={onCopy} aria-label="Copy code">
+            {copied === 'ok' ? <Check size={14} /> : <Copy size={14} />}
+            <span>{copied === 'ok' ? 'Copied' : copied === 'failed' ? 'Press ⌘C' : 'Copy'}</span>
+          </button>
+        </div>
       </div>
       <pre className="nx-chat-codeblock-pre"><code>{code}</code></pre>
     </div>

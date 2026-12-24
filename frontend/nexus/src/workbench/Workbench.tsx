@@ -34,6 +34,7 @@ export type WorkbenchProps = {
   onOpenSettings: () => void;
   chatToggle: number;
   reveal?: { path: string; seq?: number };
+  onRevealPath?: (path: string) => void;
   onRevealConsumed?: () => void;
   gateway: Gateway;
   sid: string | null;
@@ -163,6 +164,7 @@ export function Workbench({
   onOpenSettings,
   chatToggle,
   reveal,
+  onRevealPath,
   onRevealConsumed,
   gateway,
   sid,
@@ -230,6 +232,13 @@ export function Workbench({
       onChange(closeTab(cur, existing.id, inst.instanceId));
     } else {
       onChange(openPanelInSideGroup(cur, 'worldview'));
+    }
+  };
+
+  const handleOpenSidePanel = (panelId: PanelId, revealPath?: string) => {
+    onChange(openPanelInSideGroup(stateRef.current, panelId));
+    if (revealPath && panelId === 'files') {
+      onRevealPath?.(revealPath);
     }
   };
 
@@ -303,6 +312,7 @@ export function Workbench({
         toggleRail,
         toggleOverview: handleToggleRight,
         toggleWorldview: handleToggleWorldview,
+        openPanel: handleOpenSidePanel,
         worldviewOpen: state.mode === 'advanced' && containsPanel(state.root, 'worldview'),
         overviewOpen: sideOpen,
         chatToggle,
