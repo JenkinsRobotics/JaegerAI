@@ -45,8 +45,8 @@ AGY_ACP_PREFIX = "agy-acp:"
 
 def _kill_process_group(proc: subprocess.Popen[str]) -> None:
     try:
-        if os.name == "posix" and proc.pid:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+        if os.name == "posix" and proc.pid and (pgid := os.getpgid(proc.pid)) != os.getpgrp():
+            os.killpg(pgid, signal.SIGTERM)
         else:
             proc.terminate()
     except OSError:
@@ -55,8 +55,8 @@ def _kill_process_group(proc: subprocess.Popen[str]) -> None:
         proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
         try:
-            if os.name == "posix" and proc.pid:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            if os.name == "posix" and proc.pid and (pgid := os.getpgid(proc.pid)) != os.getpgrp():
+                os.killpg(pgid, signal.SIGKILL)
             else:
                 proc.kill()
         except OSError:

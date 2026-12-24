@@ -635,7 +635,10 @@ class AcpSession:
         if proc.poll() is None:
             try:
                 pgid = os.getpgid(proc.pid)
-                os.killpg(pgid, signal.SIGTERM)
+                if pgid != os.getpgrp():
+                    os.killpg(pgid, signal.SIGTERM)
+                else:
+                    proc.terminate()
             except OSError:
                 with contextlib.suppress(OSError):
                     proc.terminate()
@@ -643,7 +646,11 @@ class AcpSession:
                 proc.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
                 try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    pgid = os.getpgid(proc.pid)
+                    if pgid != os.getpgrp():
+                        os.killpg(pgid, signal.SIGKILL)
+                    else:
+                        proc.kill()
                 except OSError:
                     with contextlib.suppress(OSError):
                         proc.kill()

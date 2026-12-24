@@ -332,16 +332,16 @@ class PersistentLSPClient:
                 await asyncio.wait_for(proc.wait(), timeout=1.0)
             except TimeoutError:
                 with contextlib.suppress(OSError):
-                    if os.name == "posix" and proc.pid:
-                        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                    if os.name == "posix" and proc.pid and (pgid := os.getpgid(proc.pid)) != os.getpgrp():
+                        os.killpg(pgid, signal.SIGTERM)
                     else:
                         proc.terminate()
                 try:
                     await asyncio.wait_for(proc.wait(), timeout=1.0)
                 except TimeoutError:
                     with contextlib.suppress(OSError):
-                        if os.name == "posix" and proc.pid:
-                            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                        if os.name == "posix" and proc.pid and (pgid := os.getpgid(proc.pid)) != os.getpgrp():
+                            os.killpg(pgid, signal.SIGKILL)
                         else:
                             proc.kill()
                     with contextlib.suppress(Exception):

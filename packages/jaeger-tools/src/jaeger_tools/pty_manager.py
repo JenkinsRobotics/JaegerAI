@@ -190,9 +190,13 @@ class PtySessionManager:
     @staticmethod
     def _terminate_record(rec: _PtyRecord) -> None:
         rec.closed = True
+        own_pgrp = os.getpgrp() if hasattr(os, "getpgrp") else -1
         if rec.proc.poll() is None:
             try:
-                os.killpg(rec.proc.pid, signal.SIGTERM)
+                if rec.proc.pid and rec.proc.pid != own_pgrp:
+                    os.killpg(rec.proc.pid, signal.SIGTERM)
+                else:
+                    rec.proc.terminate()
             except OSError:
                 with contextlib.suppress(ProcessLookupError):
                     rec.proc.terminate()
@@ -200,7 +204,10 @@ class PtySessionManager:
                 rec.proc.wait(timeout=1.5)
             except subprocess.TimeoutExpired:
                 try:
-                    os.killpg(rec.proc.pid, signal.SIGKILL)
+                    if rec.proc.pid and rec.proc.pid != own_pgrp:
+                        os.killpg(rec.proc.pid, signal.SIGKILL)
+                    else:
+                        rec.proc.kill()
                 except OSError:
                     with contextlib.suppress(ProcessLookupError):
                         rec.proc.kill()
@@ -208,7 +215,7 @@ class PtySessionManager:
                     rec.proc.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
                     _log.warning("Timed out waiting for terminal process teardown", exc_info=True)
-        if rec.owner is not None:
+        if rec.owner is not None and rec.proc.pid and rec.proc.pid != own_pgrp:
             # An interactive shell may have exited with jobs still in its own group.
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(rec.proc.pid, signal.SIGKILL)
