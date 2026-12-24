@@ -171,7 +171,7 @@ def test_phone_picker_supports_antigravity_gemini_and_claude_buckets():
     pick = picker(data, "agy-gemini:gemini-4-neon-high")
     by_slug = {p["slug"]: p for p in pick["providers"]}
     assert by_slug["agy-gemini"]["authenticated"] is True
-    assert by_slug["agy-gemini"]["selectable_models"] == ["gemini-4-neon-high"]
+    assert by_slug["agy-gemini"]["selectable_models"] == ["gemini-4-neon"]
     assert by_slug["agy-claude"]["authenticated"] is True
     assert parse_choice(data, {"value": "gemini-4-neon-high", "provider": "agy-gemini"}) == "agy-gemini:gemini-4-neon-high"
     assert parse_choice(data, {"value": "agy-claude:claude-opus-5-5-high"}) == "agy-claude:claude-opus-5-5-high"

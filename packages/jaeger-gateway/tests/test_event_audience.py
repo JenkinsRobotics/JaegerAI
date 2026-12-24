@@ -46,14 +46,6 @@ async def test_prompt_audience_is_consistent_during_live_replay_and_resolution(
     store, hub = GatewayStore(tmp_path / "state"), SessionEventHub()
     sid = store.create_session()["session_id"]
     generation = hub.open_generation(sid)
-    tool = store.create_approval(
-        sid, "fixture", "Ordinary approval", execution_generation=generation
-    )
-    schedule = store.create_approval(
-        sid, "schedule-proposal", "Schedule approval", execution_generation=generation
-    )
-    regular, proposal = tool["approval_id"], schedule["approval_id"]
-    visible = {regular, proposal} if local else {regular} if owner else set()
     coordinator = RunCoordinator(
         store=store, hub=hub, executor=lambda *_: pytest.fail("No turns expected")
     )
@@ -68,6 +60,15 @@ async def test_prompt_audience_is_consistent_during_live_replay_and_resolution(
                 latest_seq=lambda: hub.latest_seq(sid),
             ),
         )
+        # Create live approvals AFTER gateway startup recovery runs.
+        tool = store.create_approval(
+            sid, "fixture", "Ordinary approval", execution_generation=generation
+        )
+        schedule = store.create_approval(
+            sid, "schedule-proposal", "Schedule approval", execution_generation=generation
+        )
+        regular, proposal = tool["approval_id"], schedule["approval_id"]
+        visible = {regular, proposal} if local else {regular} if owner else set()
         async with (
             TestClient(TestServer(app)) as client,
             client.ws_connect(CANONICAL_WS_PATH, headers=headers) as socket,
