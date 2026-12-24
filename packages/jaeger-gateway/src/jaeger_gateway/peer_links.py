@@ -550,20 +550,34 @@ class PeerLinkService:
         sender = str(from_bot or raw["local_bot_id"] or "jaeger").strip()
         recipient = str(to_bot or raw["remote_bot_id"] or "jaeger").strip()
         url = f"{str(raw['base_url']).rstrip('/')}/v1/peers/inbound"
+        row_remote_peer = raw["remote_peer_id"] if "remote_peer_id" in raw.keys() else None
+        remote_peer_id = str((metadata or {}).get("remote_peer_id") or row_remote_peer or peer_id).strip()
+        raw_hop = (metadata or {}).get("hop_count")
+        try:
+            prev_hop = int(raw_hop) if raw_hop is not None else 0
+        except (TypeError, ValueError) as exc:
+            raise ValueError("hop_count must be a non-negative integer") from exc
+        if prev_hop < 0:
+            raise ValueError("hop_count must be a non-negative integer")
+        hop_count = prev_hop + 1
+        if hop_count > 6:
+            raise PermissionError(f"peer_loop_detected: outbound hop_count {hop_count} exceeded max_hops=6")
         headers: dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "application/json",
-            "X-Jaeger-Peer-Id": peer_id,
+            "X-Jaeger-Peer-Id": remote_peer_id,
+            "X-Jaeger-Peer-Hops": str(hop_count),
         }
         outbound_token = str(raw["outbound_token"] or "").strip()
         if outbound_token:
             headers["Authorization"] = f"Bearer {outbound_token}"
         payload = {
-            "peer_id": peer_id,
+            "peer_id": remote_peer_id,
             "from_bot": sender,
             "to_bot": recipient,
             "content": clean_content,
             "dispatch": bool(dispatch),
+            "hop_count": hop_count,
             "metadata": dict(metadata or {}),
         }
         t0 = time.monotonic()

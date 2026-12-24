@@ -236,6 +236,33 @@ def register_peer_routes(
         dispatch = bool(body.get("dispatch", False))
         meta = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
 
+        # Fail-closed loop guard on external peer ingress (prevents unbounded ping-pong echoes)
+        max_hops = 6
+        hop_candidates: list[int] = []
+        raw_hdr_hops = request.headers.get("X-Jaeger-Peer-Hops")
+        for src_name, raw_val in (
+            ("X-Jaeger-Peer-Hops", raw_hdr_hops),
+            ("body.hop_count", body.get("hop_count")),
+            ("metadata.hop_count", meta.get("hop_count")),
+        ):
+            if raw_val is None or raw_val == "":
+                continue
+            if isinstance(raw_val, bool):
+                return web.json_response({"ok": False, "error": f"Invalid {src_name}."}, status=400)
+            try:
+                parsed_hop = int(raw_val)
+            except (TypeError, ValueError):
+                return web.json_response({"ok": False, "error": f"Invalid {src_name}."}, status=400)
+            if parsed_hop < 0:
+                return web.json_response({"ok": False, "error": f"Negative {src_name} is not allowed."}, status=400)
+            hop_candidates.append(parsed_hop)
+        hop_count = max(hop_candidates) if hop_candidates else 0
+        if hop_count > max_hops:
+            return web.json_response(
+                {"ok": False, "error": "peer_loop_detected", "detail": f"Peer hop count {hop_count} exceeded max_hops={max_hops}."},
+                status=409,
+            )
+
         if dispatch and governor_estop_active(governor):
             return web.json_response(
                 {"ok": False, "error": "estop_active", "detail": "Peer turn dispatch is paused while Emergency Stop is active."},
@@ -270,7 +297,7 @@ def register_peer_routes(
             try:
                 if store.get_session(target_sid) is None:
                     store.create_session(title=f"Peer · {peer['name']}", session_id=target_sid)
-                prompt = f"[LAN Peer message from {peer['name']} ({from_bot} -> {to_bot})]\n\n{content}"
+                prompt = f"[LAN Peer message from {peer['name']} ({from_bot} -> {to_bot}) | hop={hop_count}/{max_hops}]\n\n{content}"
                 sub = coordinator.submit(target_sid, prompt)
                 session_id = target_sid
                 if isinstance(sub, tuple) and sub:

@@ -65,6 +65,8 @@ BOT_RELAY_WS_METHODS: frozenset[str] = frozenset({
     "bot_relay.outbox.drain",
     "bot_relay.reply",
     "bot_relay.roster.sync",
+    "bot_relay.settle",
+    "bot_relay.cancel",
 })
 
 _GRANT_PERMISSIONS: tuple[str, ...] = ("approve", "dispatch", "status", "stop")
@@ -201,9 +203,12 @@ def mint_room_invite_grant(
     profile: str = "default",
     ttl_seconds: float = 3600.0,
     status_ttl_seconds: float | None = None,
+    status_expires_at_override: float | None = None,
     endpoint_url: str | None = None,
 ) -> dict[str, Any]:
     """Mint a Hermes-compatible base64url HMAC-SHA256 room-member grant token."""
+    import math
+
     target_id = normalize_authority_gateway_id(str(target_install_id or authority_gateway_id or "jaeger-local"))
     auth_id = str(authority_gateway_id or target_id).strip() or target_id
     home_id = str(home_install_id or auth_id).strip() or auth_id
@@ -211,10 +216,25 @@ def mint_room_invite_grant(
     rid = str(room_id or f"room_{uuid.uuid4().hex[:8]}").strip()
     mid = str(member_id or profile or "jaeger").strip()
     epoch = max(1, int(authority_epoch or 1))
-    ttl = max(60.0, min(86400.0, float(ttl_seconds or 3600.0)))
-    st_ttl = max(ttl, min(30 * 86400.0, float(status_ttl_seconds if status_ttl_seconds is not None else ttl)))
-    catalog = build_room_link_catalog(target_id, profile, endpoint_url=endpoint_url)
+    raw_ttl = float(ttl_seconds if ttl_seconds is not None else 3600.0)
+    if not math.isfinite(raw_ttl) or raw_ttl <= 0:
+        raise ValueError("ttl_seconds must be a positive finite number")
     now = time.time()
+    ttl = max(1.0, min(86400.0, raw_ttl))
+    if status_expires_at_override is not None:
+        if not math.isfinite(status_expires_at_override) or status_expires_at_override <= now:
+            raise ValueError("room grant renewal horizon has expired")
+        status_exp = float(status_expires_at_override)
+        exp = min(now + ttl, status_exp)
+    else:
+        ttl = max(60.0, ttl)
+        raw_st = float(status_ttl_seconds if status_ttl_seconds is not None else ttl)
+        if not math.isfinite(raw_st) or raw_st <= 0:
+            raise ValueError("status_ttl_seconds must be a positive finite number")
+        st_ttl = max(ttl, min(30 * 86400.0, raw_st))
+        exp = now + ttl
+        status_exp = now + st_ttl
+    catalog = build_room_link_catalog(target_id, profile, endpoint_url=endpoint_url)
     payload = {
         "version": 2,
         "grant_id": gid,
@@ -228,8 +248,8 @@ def mint_room_invite_grant(
         "execution_policy_digest": catalog["execution_policy"]["policy_digest"],
         "permissions": list(_GRANT_PERMISSIONS),
         "issued_at": now,
-        "expires_at": now + ttl,
-        "status_expires_at": now + st_ttl,
+        "expires_at": exp,
+        "status_expires_at": status_exp,
     }
     encoded = _compact_json(payload)
     secret = _room_grant_secret_bytes(state)
@@ -250,6 +270,8 @@ def verify_room_invite_grant(
     token: str,
     *,
     permission: str = "status",
+    check_revoked: bool = True,
+    check_expiry: bool = True,
 ) -> dict[str, Any]:
     """Verify a HermesRoom base64url HMAC grant against secret, revocation list, and expiry."""
     raw = str(token or "").strip()
@@ -271,24 +293,27 @@ def verify_room_invite_grant(
         raise ValueError("room grant payload is invalid") from exc
     if not isinstance(claims, dict):
         raise ValueError("room grant payload is invalid")
-    revoked = state.get_section("revoked_room_grants") or {}
-    if str(claims.get("grant_id") or "") in revoked:
-        raise ValueError("room grant has been revoked")
-    now = time.time()
-    exp_key = "status_expires_at" if permission in ("status", "stop", "approve") else "expires_at"
-    exp = float(claims.get(exp_key) or claims.get("expires_at") or 0.0)
-    if now >= exp:
-        raise ValueError("room grant is expired")
+    if check_revoked:
+        revoked = state.get_section("revoked_room_grants") or {}
+        if str(claims.get("grant_id") or "") in revoked:
+            raise ValueError("room grant has been revoked")
+    if check_expiry:
+        now = time.time()
+        exp_key = "status_expires_at" if permission in ("status", "stop", "approve") else "expires_at"
+        exp = float(claims.get(exp_key) or claims.get("expires_at") or 0.0)
+        if now >= exp:
+            raise ValueError("room grant is expired")
     if permission not in (claims.get("permissions") or ()):
         raise ValueError("room grant does not allow this operation")
     return claims
 
 
 def revoke_room_invite_grant(state: PhoneBridgeState, token: str) -> dict[str, Any]:
-    claims = verify_room_invite_grant(state, token, permission="status")
+    """Idempotently revoke a room grant (retries and expired tokens succeed)."""
+    claims = verify_room_invite_grant(state, token, permission="status", check_revoked=False, check_expiry=False)
     gid = str(claims.get("grant_id") or "")
     if gid:
-        state.update_section("revoked_room_grants", lambda s: {**s, gid: time.time()})
+        state.update_section("revoked_room_grants", lambda s: {**s, gid: s.get(gid) or time.time()})
     return claims
 
 
@@ -371,50 +396,128 @@ def handle_bot_relay_ws_rpc(
         }
         state.update_section("bot_relay_replies", lambda s: {**s, env_id: rec})
         return {"ok": True}
+    if method == "bot_relay.settle":
+        did = str(params.get("id") or params.get("delivery_id") or "").strip()
+        if not did:
+            raise ContractValidationError(4001, "delivery id is required")
+        reply = str(params.get("reply") or "").strip() or None
+        err = str(params.get("error") or "").strip() or None
+        status = "failed" if err else "settled"
+        state.update_section(
+            "bot_relay_deliveries",
+            lambda s: {**s, did: {**(s.get(did) or {"delivery_id": did}), "status": status, "reply": reply, "error": err, "settled_at": time.time()}},
+        )
+        return {"ok": True, "delivery_id": did, "status": status, "reply": reply, "error": err}
+    if method == "bot_relay.cancel":
+        did = str(params.get("id") or params.get("delivery_id") or "").strip()
+        if not did:
+            raise ContractValidationError(4001, "delivery id is required")
+        state.update_section(
+            "bot_relay_deliveries",
+            lambda s: {**s, did: {**(s.get(did) or {"delivery_id": did}), "status": "failed", "reason": "cancelled", "cancelled_at": time.time()}},
+        )
+        return {"ok": True, "delivery_id": did, "status": "failed", "reason": "cancelled"}
     if method == "bot_relay.deliver":
         did = str(params.get("id") or f"dlv_{uuid.uuid4().hex[:10]}").strip()
-        profile = str(params.get("profile") or "default").strip()
+        profile = str(params.get("profile") or "default").strip() or "default"
         message = str(params.get("message") or "").strip()
         if not message:
             raise ContractValidationError(4001, "message is required")
         from_handle = str(params.get("from_handle") or params.get("from_profile") or "peer").strip()
-        session_id = (
-            str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
-            if store is not None and hasattr(store, "main_chat_session")
-            else f"sess_relay_{profile}"
-        )
+        payload_hash = hashlib.sha256(f"{profile}\0{from_handle}\0{message}".encode("utf-8")).hexdigest()
+        existing = (state.get_section("bot_relay_deliveries") or {}).get(did)
+        if isinstance(existing, Mapping):
+            prev_hash = str(existing.get("payload_hash") or "")
+            if prev_hash and prev_hash != payload_hash:
+                raise ContractValidationError(4009, "idempotency_key_conflict: delivery id already used for a different payload")
+            prev_status = str(existing.get("status") or "unknown")
+            if prev_status in ("settled", "failed", "admitted", "unknown"):
+                return {
+                    "status": prev_status,
+                    "delivery_id": did,
+                    "profile_home": str(workspace_root),
+                    "session_id": str(existing.get("session_id") or f"sess_relay_{profile}"),
+                    "admission_id": str(existing.get("admission_id") or ""),
+                    "reply": existing.get("reply"),
+                    "error": existing.get("error"),
+                    "replayed": True,
+                    "target_state": "running" if prev_status == "admitted" else "idle",
+                }
+        safe_peer = "".join(c if (c.isalnum() or c in "-_") else "_" for c in from_handle.lower()).strip("_") or "peer"
+        safe_prof = "".join(c if (c.isalnum() or c in "-_") else "_" for c in profile.lower()).strip("_") or "default"
+        # Use non-internal prefix `sess_relay_` (not `sess_bot_`) so paired phone callers pass SessionVisibility!
+        session_id = f"sess_relay_{safe_prof}_{safe_peer}" if safe_prof not in ("default", "jaeger") else f"sess_relay_{safe_peer}"
+        if store is not None and hasattr(store, "get_session") and hasattr(store, "create_session"):
+            try:
+                if store.get_session(session_id) is None:
+                    meta: dict[str, Any] = {"kind": "peer_relay", "from_handle": from_handle}
+                    if safe_prof not in ("default", "jaeger"):
+                        meta = {"kind": "agent_chat", "bot_id": profile, "from_handle": from_handle}
+                    try:
+                        store.create_session(title=f"Peer DM · {from_handle}", session_id=session_id, metadata=meta)
+                    except TypeError:
+                        store.create_session(title=f"Peer DM · {from_handle}", session_id=session_id)
+            except Exception:
+                logging.getLogger(__name__).debug("Could not ensure dedicated peer relay session %s", session_id, exc_info=True)
         admission_id = f"adm_{uuid.uuid4().hex[:10]}"
+        status = "admitted"
+        reply_text: str | None = None
+        error_text: str | None = None
         if authority is not None and hasattr(authority, "dispatch") and caller is not None:
             try:
                 sub = authority.dispatch(
                     "prompt.submit",
-                    {"session_id": session_id, "text": f"[Peer DM from {from_handle}] {message}"},
+                    {
+                        "input_id": admission_id,
+                        "session_id": session_id,
+                        "prompt": f"[Peer DM from {from_handle}] {message}",
+                    },
                     lambda *_: None,
                     caller=caller,
                 )
-                if isinstance(sub, Mapping) and sub.get("input_id"):
-                    admission_id = str(sub["input_id"])
-            except Exception:
-                logging.getLogger(__name__).debug("bot_relay.deliver prompt.submit dispatch failed", exc_info=True)
-                admission_id = f"adm_{uuid.uuid4().hex[:10]}"
+                if isinstance(sub, Mapping):
+                    if sub.get("input_id"):
+                        admission_id = str(sub["input_id"])
+                    if sub.get("admitted") is False:
+                        status = "failed"
+                        error_text = str(sub.get("refusal_reason") or "prompt_refused")
+                    else:
+                        raw_reply = str(sub.get("reply") or sub.get("content") or sub.get("output") or "").strip()
+                        if raw_reply:
+                            reply_text = raw_reply
+                            status = "settled"
+                        else:
+                            status = "admitted"
+            except Exception as exc:
+                logging.getLogger(__name__).warning("bot_relay.deliver prompt.submit dispatch failed: %s", exc, exc_info=True)
+                status = "failed"
+                error_text = str(exc)
         rec = {
             "delivery_id": did,
+            "payload_hash": payload_hash,
             "profile": profile,
             "from_handle": from_handle,
             "message": message[:16384],
             "session_id": session_id,
             "admission_id": admission_id,
-            "status": "admitted",
+            "status": status,
+            "reply": reply_text,
+            "error": error_text,
             "ts": time.time(),
         }
         state.update_section("bot_relay_deliveries", lambda s: {**s, did: rec})
-        return {
-            "status": "admitted",
+        resp: dict[str, Any] = {
+            "status": status,
             "delivery_id": did,
             "profile_home": str(workspace_root),
             "session_id": session_id,
             "admission_id": admission_id,
             "message": message,
-            "target_state": "idle",
+            "target_state": "running" if status == "admitted" else "idle",
         }
+        if reply_text is not None:
+            resp["reply"] = reply_text
+        if error_text is not None:
+            resp["error"] = error_text
+        return resp
     return None

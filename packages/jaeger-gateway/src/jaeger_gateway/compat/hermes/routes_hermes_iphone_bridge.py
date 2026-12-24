@@ -750,7 +750,7 @@ def register_hermes_iphone_bridge_routes(
         models_provider=models_provider,
         install_id=install_id,
     )
-    register_phone_roomlink_routes(app, state=bridge_state, install_id=install_id, require_auth=require_auth)
+    register_phone_roomlink_routes(app, state=bridge_state, install_id=install_id, require_auth=require_auth, governor=governor)
 
     attempts: list[float] = []
 

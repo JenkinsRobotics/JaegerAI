@@ -835,6 +835,49 @@ def _session_effort_info(app: web.Application, session_id: str, active_model: st
     }
 
 
+def _dispatch_group_send_turn(
+    ext: Mapping[str, Any],
+    params: Mapping[str, Any],
+    *,
+    store: Any,
+    authority: Any,
+    caller: Any,
+    pending: list[tuple[str, int]],
+) -> None:
+    """Dispatch a `groups.send` message into its dedicated sanitized `sess_group_*` session."""
+    if ext.get("replayed") or params.get("no_reply") or store is None:
+        return
+    gid = str(ext.get("room_id") or ext.get("group_id") or "").strip()
+    user_text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
+    if not gid or not user_text:
+        return
+    safe_gid = "".join(c if (c.isalnum() or c in "-_") else "_" for c in gid).strip("_") or "default"
+    group_sid = f"sess_group_{safe_gid}"
+    idem = str(params.get("idempotency_key") or "").strip()
+    input_id = f"grp_{safe_gid}_{idem[:32]}" if idem else f"grp_{uuid.uuid4().hex[:10]}"
+    try:
+        if hasattr(store, "get_session") and hasattr(store, "create_session") and store.get_session(group_sid) is None:
+            store.create_session(title=f"Group · {gid}", session_id=group_sid)
+        sub = authority.dispatch(
+            "prompt.submit",
+            {
+                "input_id": input_id,
+                "session_id": group_sid,
+                "prompt": f"[Group {gid}] {user_text}",
+            },
+            lambda s, c: pending.append((s, c)),
+            caller=caller,
+        )
+        if isinstance(sub, Mapping) and sub.get("admitted") is False:
+            logging.getLogger(__name__).warning(
+                "groups.send prompt.submit refused for %s: %s",
+                gid,
+                sub.get("refusal_reason"),
+            )
+    except Exception:
+        logging.getLogger(__name__).warning("Could not dispatch group turn for %s", gid, exc_info=True)
+
+
 async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile):
     directory = ctx.directory
     authority = ctx.authority
@@ -998,20 +1041,15 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             install_id=str(app.get(PHONE_INSTALL_ID_KEY) or getattr(listener, "install_id", "") or ""),
         )
         if ext is not None:
-            if method == "groups.send" and not params.get("no_reply") and store is not None:
-                gid = str(ext.get("room_id") or ext.get("group_id") or "")
-                user_text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
-                if gid and user_text:
-                    try:
-                        main_sid = str(store.main_chat_session().get("session_id") or "sess_jaeger_chat")
-                        authority.dispatch(
-                            "prompt.submit",
-                            {"session_id": main_sid, "text": f"[Group {gid}] {user_text}"},
-                            lambda s, c: pending.append((s, c)),
-                            caller=caller,
-                        )
-                    except Exception:
-                        logging.getLogger(__name__).debug("Could not dispatch group turn for %s", gid, exc_info=True)
+            if method == "groups.send" and isinstance(params, Mapping):
+                _dispatch_group_send_turn(
+                    ext,
+                    params,
+                    store=store,
+                    authority=authority,
+                    caller=caller,
+                    pending=pending,
+                )
             push = post_rpc_push_event(method, ext, params if isinstance(params, dict) else {})
             if push is not None:
                 ev_name, ev_payload = push
@@ -1182,6 +1220,15 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                             models_provider=_mprov if callable(_mprov) else None,
                             install_id=str(app.get(PHONE_INSTALL_ID_KEY) or ""),
                         )
+                        if method == "groups.send" and isinstance(result, Mapping) and isinstance(params, Mapping):
+                            _dispatch_group_send_turn(
+                                result,
+                                params,
+                                store=store,
+                                authority=authority,
+                                caller=caller,
+                                pending=pending_subs,
+                            )
                     else:
                         result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
                 await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})

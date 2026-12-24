@@ -7,7 +7,9 @@ idempotent group-chat turns, poll run completion, and stop/revoke grants cleanly
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
+import math
 import threading
 import time
 import uuid
@@ -20,6 +22,7 @@ from .phone_api_state import PhoneBridgeState
 from .phone_roomlink_runtime import (
     build_room_prompt_with_history,
     extract_artifact_text_links,
+    is_roomlink_estop_active,
     record_room_turn,
     run_jaeger_peer_turn,
 )
@@ -45,34 +48,99 @@ def _err(status: int, code: str, message: str) -> web.Response:
     return web.json_response({"error": {"code": code, "message": message}}, status=status)
 
 
-def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None) -> str:
+def _run_jaeger_peer_turn(prompt: str, state_dir: Path | None, *, governor: Any = None) -> str:
     """Backward-compatible wrapper around `run_jaeger_peer_turn`."""
-    return run_jaeger_peer_turn(prompt, state_dir)
+    return run_jaeger_peer_turn(prompt, state_dir, governor=governor)
 
 
-def register_phone_roomlink_routes(
-    app: web.Application,
-    *,
-    state: PhoneBridgeState,
-    install_id: str,
-    require_auth: Callable[[web.Request], Awaitable[Any]],
-    turn_runner: Callable[[str], str] | None = None,
-) -> None:
-    """Register `/v1/room-members/*` and `/v1/runs*` for Hermes cross-gateway Group Chats."""
-    runs_lock = threading.RLock()
-    runs: dict[str, dict[str, Any]] = {}
-    idem_to_run: dict[str, str] = {}
-    closed_keys: set[str] = set()
-    active_tasks: dict[str, asyncio.Task[Any]] = {}
-    runner_fn = turn_runner or (lambda prompt: _run_jaeger_peer_turn(prompt, state.state_dir))
+def _parse_int(value: Any, default: int, *, name: str) -> int:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be an integer")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be an integer") from exc
 
-    def _check_grant(req: web.Request, permission: str) -> dict[str, Any]:
+
+def _parse_pos_float(value: Any, default: float, *, name: str) -> float:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a positive finite number")
+    try:
+        num = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a positive finite number") from exc
+    if not math.isfinite(num) or num <= 0:
+        raise ValueError(f"{name} must be a positive finite number")
+    return num
+
+
+def _req_fingerprint(room_id: str, member_id: str, exec_gen: int, prompt: str, artifact_links: list[str]) -> str:
+    body = f"{room_id}\0{member_id}\0{exec_gen}\0{prompt}\0{'|'.join(artifact_links)}"
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+class _RoomLinkController:
+    """Cohesive RoomLink v2 HTTP handler controller backed by durable `PhoneBridgeState`."""
+
+    def __init__(
+        self,
+        *,
+        state: PhoneBridgeState,
+        install_id: str,
+        require_auth: Callable[[web.Request], Awaitable[Any]],
+        turn_runner: Callable[[str], str] | None = None,
+        governor: Any = None,
+    ) -> None:
+        self.state = state
+        self.install_id = install_id
+        self.require_auth = require_auth
+        self.governor = governor
+        self.runs_lock = threading.RLock()
+        self.active_tasks: dict[str, asyncio.Task[Any]] = {}
+        self.runner_fn = turn_runner or (lambda prompt: _run_jaeger_peer_turn(prompt, state.state_dir, governor=governor))
+
+        persisted_runs = state.get_section("roomlink_runs") or {}
+        self.runs: dict[str, dict[str, Any]] = {}
+        recovered_unknown = False
+        for rid, raw_rec in persisted_runs.items():
+            if isinstance(raw_rec, dict):
+                rec = dict(raw_rec)
+                if rec.get("status") == "running":
+                    rec["status"] = "unknown"
+                    recovered_unknown = True
+                self.runs[str(rid)] = rec
+        if recovered_unknown:
+            state.update_section("roomlink_runs", lambda s: {**s, **{k: dict(v) for k, v in self.runs.items()}})
+
+        raw_idem = state.get_section("roomlink_idem") or {}
+        self.idem_to_run: dict[str, dict[str, str]] = {}
+        for k, v in raw_idem.items():
+            if isinstance(v, Mapping):
+                self.idem_to_run[str(k)] = {"run_id": str(v.get("run_id") or ""), "fingerprint": str(v.get("fingerprint") or "")}
+            else:
+                self.idem_to_run[str(k)] = {"run_id": str(v), "fingerprint": ""}
+        self.closed_keys: set[str] = set((state.get_section("roomlink_closed") or {}).keys())
+
+    def _persist_run(self, rid: str, rec: dict[str, Any]) -> None:
+        self.state.update_section("roomlink_runs", lambda s: {**s, rid: dict(rec)})
+
+    def _persist_idem(self, idem_key: str, rid: str, fingerprint: str) -> None:
+        self.state.update_section("roomlink_idem", lambda s: {**s, idem_key: {"run_id": rid, "fingerprint": fingerprint}})
+
+    def _persist_closed(self, idem_key: str) -> None:
+        self.state.update_section("roomlink_closed", lambda s: {**s, idem_key: time.time()})
+
+    def _check_grant(self, req: web.Request, permission: str) -> dict[str, Any]:
         token = _extract_room_grant(req)
         if not token:
             raise ValueError("a scoped room grant is required")
-        return verify_room_invite_grant(state, token, permission=permission)
+        return verify_room_invite_grant(self.state, token, permission=permission)
 
-    async def _json_body(req: web.Request) -> dict[str, Any]:
+    async def _json_body(self, req: web.Request) -> dict[str, Any]:
         if not req.can_read_body:
             return {}
         try:
@@ -82,13 +150,28 @@ def register_phone_roomlink_routes(
             logger.debug("Invalid JSON body on RoomLink endpoint", exc_info=True)
             return {}
 
-    async def room_capabilities(req: web.Request) -> web.Response:
+    def _check_idempotency(self, scoped_idem: str, raw_idem: str, fp: str) -> web.Response | None:
+        if scoped_idem in self.closed_keys or raw_idem in self.closed_keys:
+            return _err(409, "idempotency_key_conflict", "admission key was closed")
+        existing = self.idem_to_run.get(scoped_idem) or self.idem_to_run.get(raw_idem)
+        if existing is None:
+            return None
+        prev_fp = existing.get("fingerprint") or ""
+        if prev_fp and prev_fp != fp:
+            return _err(409, "idempotency_key_conflict", "idempotency key reused with a different request payload")
+        rid = existing.get("run_id") or ""
+        rec = self.runs.get(rid)
+        if rec is None:
+            return _err(409, "idempotency_key_conflict", "idempotency key references an unavailable run")
+        return web.json_response({"run_id": rid, "status": rec["status"], "replayed": True, "execution_generation": rec["execution_generation"]})
+
+    async def room_capabilities(self, req: web.Request) -> web.Response:
         try:
-            claims = _check_grant(req, "status")
+            claims = self._check_grant(req, "status")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
         profile = str(claims.get("target_profile") or "default")
-        target_id = str(claims.get("target_install_id") or install_id or "jaeger-local")
+        target_id = str(claims.get("target_install_id") or self.install_id or "jaeger-local")
         catalog = build_room_link_catalog(target_id, profile)
         return web.json_response({
             "catalog": catalog,
@@ -101,23 +184,33 @@ def register_phone_roomlink_routes(
             "target_profile": profile,
         }, headers={"Cache-Control": "no-store"})
 
-    async def room_invitations(req: web.Request) -> web.Response:
-        await require_auth(req)
-        body = await _json_body(req)
+    async def room_invitations(self, req: web.Request) -> web.Response:
+        await self.require_auth(req)
+        body = await self._json_body(req)
         profile = str(body.get("profile") or body.get("target_profile") or "default").strip() or "default"
-        info = mint_room_invite_grant(
-            state,
-            room_id=str(body.get("room_id") or ""),
-            authority_gateway_id=str(body.get("authority_gateway_id") or install_id),
-            target_install_id=install_id,
-            home_install_id=str(body.get("home_install_id") or ""),
-            authority_epoch=int(body.get("authority_epoch") or 1),
-            member_id=str(body.get("member_id") or "jaeger"),
-            grant_id=str(body.get("grant_id") or ""),
-            profile=profile,
-            ttl_seconds=float(body.get("ttl_seconds") or 3600.0),
-            status_ttl_seconds=float(body["status_ttl_seconds"]) if body.get("status_ttl_seconds") is not None else None,
-        )
+        try:
+            epoch = _parse_int(body.get("authority_epoch"), 1, name="authority_epoch")
+            ttl = _parse_pos_float(body.get("ttl_seconds"), 3600.0, name="ttl_seconds")
+            st_ttl = (
+                _parse_pos_float(body["status_ttl_seconds"], ttl, name="status_ttl_seconds")
+                if body.get("status_ttl_seconds") is not None
+                else None
+            )
+            info = mint_room_invite_grant(
+                self.state,
+                room_id=str(body.get("room_id") or ""),
+                authority_gateway_id=str(body.get("authority_gateway_id") or self.install_id),
+                target_install_id=self.install_id,
+                home_install_id=str(body.get("home_install_id") or ""),
+                authority_epoch=epoch,
+                member_id=str(body.get("member_id") or "jaeger"),
+                grant_id=str(body.get("grant_id") or ""),
+                profile=profile,
+                ttl_seconds=ttl,
+                status_ttl_seconds=st_ttl,
+            )
+        except ValueError as exc:
+            return _err(400, "invalid_room_invitation", str(exc))
         return web.json_response({
             "grant": info["grant"],
             "target_profile": info["target_profile"],
@@ -125,80 +218,147 @@ def register_phone_roomlink_routes(
             "endpoint": info["endpoint"],
         }, headers={"Cache-Control": "no-store"})
 
-    async def grant_refresh(req: web.Request) -> web.Response:
+    async def grant_refresh(self, req: web.Request) -> web.Response:
         try:
-            claims = _check_grant(req, "status")
+            claims = self._check_grant(req, "dispatch")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
-        body = await _json_body(req)
-        info = mint_room_invite_grant(
-            state,
-            room_id=str(claims.get("room_id") or ""),
-            authority_gateway_id=str(claims.get("authority_gateway_id") or install_id),
-            target_install_id=str(claims.get("target_install_id") or install_id),
-            home_install_id=str(claims.get("home_install_id") or ""),
-            authority_epoch=int(claims.get("authority_epoch") or 1),
-            member_id=str(claims.get("member_id") or "jaeger"),
-            profile=str(claims.get("target_profile") or "default"),
-            ttl_seconds=float(body.get("ttl_seconds") or 86400.0),
-        )
-        return web.json_response({"grant": info["grant"], "catalog": info["catalog"]}, headers={"Cache-Control": "no-store"})
+        body = await self._json_body(req)
+        now = time.time()
+        orig_status_exp = float(claims.get("status_expires_at") or claims.get("expires_at") or 0.0)
+        if orig_status_exp <= now:
+            return _err(401, "invalid_room_grant", "room grant renewal horizon has expired")
+        try:
+            req_ttl = _parse_pos_float(body.get("ttl_seconds"), 86400.0, name="ttl_seconds")
+            info = mint_room_invite_grant(
+                self.state,
+                room_id=str(claims.get("room_id") or ""),
+                authority_gateway_id=str(claims.get("authority_gateway_id") or self.install_id),
+                target_install_id=str(claims.get("target_install_id") or self.install_id),
+                home_install_id=str(claims.get("home_install_id") or ""),
+                authority_epoch=int(claims.get("authority_epoch") or 1),
+                member_id=str(claims.get("member_id") or "jaeger"),
+                grant_id=str(claims.get("grant_id") or ""),
+                profile=str(claims.get("target_profile") or "default"),
+                ttl_seconds=req_ttl,
+                status_expires_at_override=orig_status_exp,
+            )
+        except ValueError as exc:
+            return _err(400, "invalid_refresh_request", str(exc))
+        new_claims = info["claims"]
+        return web.json_response({
+            "grant": info["grant"],
+            "catalog": info["catalog"],
+            "expires_at": new_claims["expires_at"],
+            "status_expires_at": new_claims["status_expires_at"],
+            "execution_policy": info["catalog"]["execution_policy"],
+        }, headers={"Cache-Control": "no-store"})
 
-    async def grant_revoke(req: web.Request) -> web.Response:
+    async def grant_revoke(self, req: web.Request) -> web.Response:
         token = _extract_room_grant(req)
         try:
-            revoke_room_invite_grant(state, token)
+            revoke_room_invite_grant(self.state, token)
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
         return web.json_response({"ok": True, "revoked": True}, headers={"Cache-Control": "no-store"})
 
-    async def runs_close(req: web.Request) -> web.Response:
+    async def runs_close(self, req: web.Request) -> web.Response:
         try:
-            _check_grant(req, "stop")
+            claims = self._check_grant(req, "stop")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
-        body = await _json_body(req)
-        key = f"room:{body.get('task_id')}:{body.get('execution_generation')}"
-        with runs_lock:
-            existing_id = idem_to_run.get(key)
-            if existing_id:
-                return web.json_response({"closed": False, "run_id": existing_id})
-            closed_keys.add(key)
+        body = await self._json_body(req)
+        room_id = str(claims.get("room_id") or "default")
+        raw_key = f"room:{body.get('task_id')}:{body.get('execution_generation')}"
+        scoped_key = f"{room_id}:{raw_key}"
+        with self.runs_lock:
+            existing = self.idem_to_run.get(scoped_key) or self.idem_to_run.get(raw_key)
+            if existing and existing.get("run_id"):
+                return web.json_response({"closed": False, "run_id": existing["run_id"]})
+            self.closed_keys.add(scoped_key)
+        await asyncio.to_thread(self._persist_closed, scoped_key)
         return web.json_response({"closed": True})
 
-    async def create_run(req: web.Request) -> web.Response:
+    async def _run_background_turn(self, rid: str, room_id: str, full_prompt: str, artifact_links: list[str]) -> None:
+        async def _heartbeat() -> None:
+            while True:
+                await asyncio.sleep(5.0)
+                with self.runs_lock:
+                    cur = self.runs.get(rid)
+                    if cur is None or cur["status"] != "running":
+                        return
+                    cur["progress_at"] = time.time()
+
+        hb = asyncio.create_task(_heartbeat())
         try:
-            claims = _check_grant(req, "dispatch")
+            reply = await asyncio.to_thread(self.runner_fn, full_prompt)
+            if artifact_links and not any(lnk in reply for lnk in artifact_links):
+                reply = reply + "\n\n_Referenced artifacts:_ " + " · ".join(artifact_links)
+            await asyncio.to_thread(record_room_turn, self.state, room_id, "jaeger", reply)
+            snap: dict[str, Any] | None = None
+            with self.runs_lock:
+                if self.runs[rid]["status"] == "running":
+                    self.runs[rid].update(status="completed", output=reply, progress_at=time.time())
+                    snap = dict(self.runs[rid])
+            if snap is not None:
+                await asyncio.to_thread(self._persist_run, rid, snap)
+        except asyncio.CancelledError:
+            with self.runs_lock:
+                self.runs[rid].update(status="interrupted", error="stopped", progress_at=time.time())
+                snap = dict(self.runs[rid])
+            await asyncio.to_thread(self._persist_run, rid, snap)
+        except Exception as exc:
+            logger.warning("RoomLink peer turn %s failed: %s", rid, exc, exc_info=True)
+            with self.runs_lock:
+                self.runs[rid].update(status="failed", error=str(exc), progress_at=time.time())
+                snap = dict(self.runs[rid])
+            await asyncio.to_thread(self._persist_run, rid, snap)
+        finally:
+            hb.cancel()
+            self.active_tasks.pop(rid, None)
+
+    async def create_run(self, req: web.Request) -> web.Response:
+        try:
+            claims = self._check_grant(req, "dispatch")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
-        body = await _json_body(req)
+        if is_roomlink_estop_active(self.state.state_dir, governor=self.governor):
+            return _err(409, "estop_active", "Emergency Stop is active; external RoomLink execution is blocked.")
+        body = await self._json_body(req)
         prompt = str(body.get("input") or "").strip()
         dispatch = body.get("hosted_room_dispatch") if isinstance(body.get("hosted_room_dispatch"), Mapping) else {}
         room_id = str(claims.get("room_id") or dispatch.get("room_id") or "default")
-        sdir = state.state_dir or (Path.home() / ".jaeger")
+        member_id = str(claims.get("member_id") or dispatch.get("member_id") or "jaeger")
+        if dispatch.get("room_id") and str(dispatch["room_id"]) != str(claims.get("room_id") or ""):
+            return _err(403, "room_scope_mismatch", "hosted_room_dispatch.room_id does not match grant scope")
+        if dispatch.get("member_id") and str(dispatch["member_id"]) != str(claims.get("member_id") or ""):
+            return _err(403, "room_scope_mismatch", "hosted_room_dispatch.member_id does not match grant scope")
+        try:
+            exec_gen = _parse_int(dispatch.get("execution_generation"), 1, name="execution_generation")
+        except ValueError as exc:
+            return _err(400, "invalid_room_dispatch", str(exc))
+        raw_idem = (req.headers.get("Idempotency-Key") or "").strip() or f"room:{dispatch.get('task_id') or uuid.uuid4().hex[:8]}:{exec_gen}"
+        scoped_idem = f"{room_id}:{raw_idem}"
+        pre_fp = _req_fingerprint(room_id, member_id, exec_gen, prompt, [])
+        with self.runs_lock:
+            early = self._check_idempotency(scoped_idem, raw_idem, pre_fp)
+            if early is not None:
+                return early
+
+        sdir = self.state.state_dir or (Path.home() / ".jaeger")
         artifact_links = await asyncio.to_thread(extract_artifact_text_links, body, state_dir=sdir, room_id=room_id)
         if not prompt and artifact_links:
             prompt = "Shared artifact(s): " + " · ".join(artifact_links)
         if not prompt:
             return _err(400, "invalid_room_dispatch", "input prompt is required")
+        fp = _req_fingerprint(room_id, member_id, exec_gen, prompt, [])
         full_prompt = await asyncio.to_thread(
-            build_room_prompt_with_history,
-            state,
-            room_id,
-            prompt,
-            body=body,
-            artifact_links=artifact_links,
+            build_room_prompt_with_history, self.state, room_id, prompt, body=body, artifact_links=artifact_links
         )
-        await asyncio.to_thread(record_room_turn, state, room_id, "room", prompt, artifact_links=artifact_links)
-        exec_gen = int(dispatch.get("execution_generation") or 1)
-        idem = (req.headers.get("Idempotency-Key") or "").strip() or f"room:{dispatch.get('task_id') or uuid.uuid4().hex[:8]}:{exec_gen}"
-        with runs_lock:
-            if idem in closed_keys:
-                return _err(409, "admission_conflict", "admission key was closed")
-            if idem in idem_to_run:
-                rid = idem_to_run[idem]
-                rec = runs[rid]
-                return web.json_response({"run_id": rid, "status": rec["status"], "replayed": True, "execution_generation": rec["execution_generation"]})
+        with self.runs_lock:
+            early = self._check_idempotency(scoped_idem, raw_idem, fp)
+            if early is not None:
+                return early
             rid = f"run_{uuid.uuid4().hex[:12]}"
             rec = {
                 "run_id": rid,
@@ -209,94 +369,112 @@ def register_phone_roomlink_routes(
                 "progress_at": time.time(),
                 "pending_controls": [],
                 "room_id": room_id,
+                "member_id": member_id,
                 "artifact_links": artifact_links,
             }
-            runs[rid] = rec
-            idem_to_run[idem] = rid
-
-        async def _heartbeat(run_id: str) -> None:
-            while True:
-                await asyncio.sleep(5.0)
-                with runs_lock:
-                    cur = runs.get(run_id)
-                    if cur is None or cur["status"] != "running":
-                        return
-                    cur["progress_at"] = time.time()
-
-        async def _execute() -> None:
-            hb = asyncio.create_task(_heartbeat(rid))
-            try:
-                reply = await asyncio.to_thread(runner_fn, full_prompt)
-                if artifact_links and not any(lnk in reply for lnk in artifact_links):
-                    reply = reply + "\n\n_Referenced artifacts:_ " + " · ".join(artifact_links)
-                await asyncio.to_thread(record_room_turn, state, room_id, "jaeger", reply)
-                with runs_lock:
-                    if runs[rid]["status"] == "running":
-                        runs[rid].update(status="completed", output=reply, progress_at=time.time())
-            except asyncio.CancelledError:
-                with runs_lock:
-                    runs[rid].update(status="interrupted", error="stopped", progress_at=time.time())
-            except Exception as exc:
-                logger.warning("RoomLink peer turn %s failed: %s", rid, exc, exc_info=True)
-                with runs_lock:
-                    runs[rid].update(status="failed", error=str(exc), progress_at=time.time())
-            finally:
-                hb.cancel()
-                active_tasks.pop(rid, None)
-
-        active_tasks[rid] = asyncio.create_task(_execute())
+            self.runs[rid] = rec
+            self.idem_to_run[scoped_idem] = {"run_id": rid, "fingerprint": fp}
+        await asyncio.to_thread(self._persist_run, rid, dict(rec))
+        await asyncio.to_thread(self._persist_idem, scoped_idem, rid, fp)
+        await asyncio.to_thread(record_room_turn, self.state, room_id, "room", prompt, artifact_links=artifact_links)
+        self.active_tasks[rid] = asyncio.create_task(self._run_background_turn(rid, room_id, full_prompt, artifact_links))
         return web.json_response({"run_id": rid, "status": "running", "replayed": False, "execution_generation": exec_gen}, status=202)
 
-    async def get_run(req: web.Request) -> web.Response:
+    async def get_run(self, req: web.Request) -> web.Response:
         try:
-            _check_grant(req, "status")
+            claims = self._check_grant(req, "status")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
         rid = req.match_info.get("run_id") or req.path.removeprefix("/v1/runs/").split("/", 1)[0]
-        with runs_lock:
-            rec = runs.get(rid)
+        with self.runs_lock:
+            rec = self.runs.get(rid)
             if rec is None:
                 return _err(404, "run_not_found", f"Run '{rid}' not found")
+            if rec.get("room_id") and claims.get("room_id") and str(rec["room_id"]) != str(claims["room_id"]):
+                return _err(403, "room_scope_mismatch", "Grant does not belong to this run's room")
             return web.json_response(dict(rec), headers={"Cache-Control": "no-store"})
 
-    async def stop_run(req: web.Request) -> web.Response:
+    async def stop_run(self, req: web.Request) -> web.Response:
         try:
-            _check_grant(req, "stop")
+            claims = self._check_grant(req, "stop")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
         rid = req.match_info["run_id"]
-        with runs_lock:
-            rec = runs.get(rid)
+        snap: dict[str, Any] | None = None
+        with self.runs_lock:
+            rec = self.runs.get(rid)
             if rec is None:
                 return _err(404, "run_not_found", f"Run '{rid}' not found")
-            task = active_tasks.get(rid)
-            if task is not None and not task.done():
-                task.cancel()
-            rec.update(status="interrupted", error="stopped by room home", progress_at=time.time())
-            return web.json_response(dict(rec))
+            if rec.get("room_id") and claims.get("room_id") and str(rec["room_id"]) != str(claims["room_id"]):
+                return _err(403, "room_scope_mismatch", "Grant does not belong to this run's room")
+            if rec.get("status") == "running":
+                task = self.active_tasks.get(rid)
+                if task is not None and not task.done():
+                    task.cancel()
+                rec.update(status="interrupted", error="stopped by room home", progress_at=time.time())
+                snap = dict(rec)
+            out = dict(rec)
+        if snap is not None:
+            await asyncio.to_thread(self._persist_run, rid, snap)
+        return web.json_response(out)
 
-    async def run_approval(req: web.Request) -> web.Response:
+    async def run_approval(self, req: web.Request) -> web.Response:
         try:
-            _check_grant(req, "approve")
+            claims = self._check_grant(req, "approve")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
+        rid = req.match_info.get("run_id") or ""
+        with self.runs_lock:
+            rec = self.runs.get(rid)
+            if rec is not None and rec.get("room_id") and claims.get("room_id") and str(rec["room_id"]) != str(claims["room_id"]):
+                return _err(403, "room_scope_mismatch", "Grant does not belong to this run's room")
         return web.json_response({"ok": True, "resolved": True})
 
-    async def resolve_unknown(req: web.Request) -> web.Response:
+    async def resolve_unknown(self, req: web.Request) -> web.Response:
         try:
-            _check_grant(req, "stop")
+            claims = self._check_grant(req, "stop")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
-        return web.json_response({"ok": True, "status": "interrupted"})
+        rid = req.match_info.get("run_id") or ""
+        with self.runs_lock:
+            rec = self.runs.get(rid)
+            if rec is None:
+                return _err(404, "run_not_found", f"Run '{rid}' not found")
+            if rec.get("room_id") and claims.get("room_id") and str(rec["room_id"]) != str(claims["room_id"]):
+                return _err(403, "room_scope_mismatch", "Grant does not belong to this run's room")
+            if rec.get("status") != "unknown":
+                return _err(409, "run_not_unknown", f"Run '{rid}' is in status '{rec.get('status')}', not 'unknown'")
+            rec.update(status="interrupted", error="resolved_unknown", progress_at=time.time())
+            snap = dict(rec)
+        await asyncio.to_thread(self._persist_run, rid, snap)
+        return web.json_response({"ok": True, "status": "interrupted", "run_id": rid})
 
-    app[ROOMLINK_RUNS_KEY] = {"create": create_run, "get": get_run}
-    app.router.add_get("/v1/room-members/capabilities", room_capabilities)
-    app.router.add_post("/v1/room-members/invitations", room_invitations)
-    app.router.add_post("/v1/room-members/grants/refresh", grant_refresh)
-    app.router.add_post("/v1/room-members/grants/revoke", grant_revoke)
-    app.router.add_post("/v1/room-members/runs/close", runs_close)
-    app.router.add_post("/v1/runs", create_run)
-    app.router.add_get("/v1/runs/{run_id}", get_run)
-    app.router.add_post("/v1/runs/{run_id}/stop", stop_run)
-    app.router.add_post("/v1/runs/{run_id}/approval", run_approval)
-    app.router.add_post("/v1/runs/{run_id}/resolve-unknown", resolve_unknown)
+
+def register_phone_roomlink_routes(
+    app: web.Application,
+    *,
+    state: PhoneBridgeState,
+    install_id: str,
+    require_auth: Callable[[web.Request], Awaitable[Any]],
+    turn_runner: Callable[[str], str] | None = None,
+    governor: Any = None,
+) -> None:
+    """Register `/v1/room-members/*` and `/v1/runs*` for Hermes cross-gateway Group Chats."""
+    ctrl = _RoomLinkController(
+        state=state,
+        install_id=install_id,
+        require_auth=require_auth,
+        turn_runner=turn_runner,
+        governor=governor,
+    )
+    app[ROOMLINK_RUNS_KEY] = {"create": ctrl.create_run, "get": ctrl.get_run}
+    app.router.add_get("/v1/room-members/capabilities", ctrl.room_capabilities)
+    app.router.add_post("/v1/room-members/invitations", ctrl.room_invitations)
+    app.router.add_post("/v1/room-members/grants/refresh", ctrl.grant_refresh)
+    app.router.add_post("/v1/room-members/grants/revoke", ctrl.grant_revoke)
+    app.router.add_post("/v1/room-members/runs/close", ctrl.runs_close)
+    app.router.add_post("/v1/runs", ctrl.create_run)
+    app.router.add_get("/v1/runs/{run_id}", ctrl.get_run)
+    app.router.add_post("/v1/runs/{run_id}/stop", ctrl.stop_run)
+    app.router.add_post("/v1/runs/{run_id}/approval", ctrl.run_approval)
+    app.router.add_post("/v1/runs/{run_id}/resolve-unknown", ctrl.resolve_unknown)

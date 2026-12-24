@@ -246,7 +246,7 @@ def register_phone_import_proxy_routes(
                 continue
             sid = str(row.get("session_id") or row.get("id") or "").strip()
             if sid and sid not in owners:
-                owners[sid] = {"owner": "matthew", "backfilled_at": time.time()}
+                owners[sid] = {"owner": "local_owner", "backfilled_at": time.time()}
                 updated += 1
         if updated:
             state.set_section("session_owners", owners)

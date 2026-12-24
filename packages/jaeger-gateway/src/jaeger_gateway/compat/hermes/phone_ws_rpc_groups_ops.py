@@ -63,19 +63,23 @@ def _handle_group_peer_ws_rpc(
 ) -> dict[str, Any] | None:
     if method == "groups.peer.invite":
         profile = str(params.get("profile") or "default").strip() or "default"
-        ttl = float(params.get("ttl_seconds") or 3600.0)
-        grant_info = mint_room_invite_grant(
-            state,
-            room_id=gid or str(params.get("room_id") or ""),
-            authority_gateway_id=str(params.get("authority_gateway_id") or authority_gateway_id),
-            target_install_id=authority_gateway_id,
-            home_install_id=str(params.get("home_install_id") or ""),
-            authority_epoch=int(params.get("authority_epoch") or 1),
-            member_id=str(params.get("member_id") or profile),
-            grant_id=str(params.get("grant_id") or ""),
-            profile=profile,
-            ttl_seconds=ttl,
-        )
+        try:
+            ttl = float(params.get("ttl_seconds") or 3600.0)
+            epoch = int(params.get("authority_epoch") or 1)
+            grant_info = mint_room_invite_grant(
+                state,
+                room_id=gid or str(params.get("room_id") or ""),
+                authority_gateway_id=str(params.get("authority_gateway_id") or authority_gateway_id),
+                target_install_id=authority_gateway_id,
+                home_install_id=str(params.get("home_install_id") or ""),
+                authority_epoch=epoch,
+                member_id=str(params.get("member_id") or profile),
+                grant_id=str(params.get("grant_id") or ""),
+                profile=profile,
+                ttl_seconds=ttl,
+            )
+        except (TypeError, ValueError) as exc:
+            raise ContractValidationError(4001, str(exc)) from exc
         invite_id = grant_info["grant_id"]
         rec = {
             "invite_id": invite_id,
@@ -106,19 +110,31 @@ def _handle_group_peer_ws_rpc(
             return {"ok": True, "peer": updated[invite_id]}
         # Hermes cross-gateway registration with grant + catalog + target_url
         if params.get("grant") and params.get("target_url"):
+            if not gid:
+                raise ContractValidationError(4001, "room_id is required")
+            from ...peer_links import validate_peer_base_url
+
+            try:
+                safe_target_url = validate_peer_base_url(str(params.get("target_url") or ""))
+            except ValueError as exc:
+                raise ContractValidationError(4001, f"Invalid target_url: {exc}") from exc
             catalog = params.get("catalog") if isinstance(params.get("catalog"), Mapping) else {}
             target_install_id = str(catalog.get("installation_id") or params.get("target_install_id") or "")
+            raw_grant = str(params.get("grant") or "").strip()
             rec = {
                 "room_id": gid,
                 "member_id": str(params.get("member_id") or peer_name),
                 "target_profile": str(params.get("target_profile") or "default"),
-                "target_url": str(params.get("target_url")),
+                "target_url": safe_target_url,
                 "target_install_id": target_install_id,
+                "catalog": dict(catalog),
+                "has_grant": bool(raw_grant),
                 "status": "ready",
                 "registered_at": time.time(),
             }
             key = f"{gid}:{rec['member_id']}"
             state.update_section("group_peers", lambda s: {**s, key: rec})
+            state.update_section("group_peer_grants", lambda s: {**s, key: {"grant": raw_grant, "updated_at": time.time()}})
             return {
                 "ok": True,
                 "registered": True,
@@ -144,6 +160,8 @@ def _handle_group_peer_ws_rpc(
         if invite_id not in peers:
             raise ContractValidationError(4004, f"Peer/invite '{invite_id}' not found")
         updated = state.update_section("group_peers", lambda s: {**s, invite_id: {**s[invite_id], "revoked": True, "revoked_at": time.time()}})
+        state.update_section("revoked_room_grants", lambda s: {**s, invite_id: s.get(invite_id) or time.time()})
+        state.update_section("group_peer_grants", lambda s: {k: v for k, v in s.items() if k != invite_id})
         return {"ok": True, "revoked": True, "peer": updated[invite_id]}
 
     return None
@@ -248,9 +266,25 @@ def handle_groups_ws_rpc(
         text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
         if not text:
             raise ContractValidationError(4001, "Message text is required")
+        idem_key = str(params.get("idempotency_key") or "").strip()
+        if idem_key:
+            for existing_msg in grp.get("messages") or []:
+                if isinstance(existing_msg, Mapping) and str(existing_msg.get("idempotency_key") or "") == idem_key:
+                    return {
+                        "ok": True,
+                        "replayed": True,
+                        "room_id": gid,
+                        "group_id": gid,
+                        "seq": int(existing_msg.get("seq") or 0),
+                        "message": dict(existing_msg),
+                        "message_count": len(grp.get("messages") or []),
+                        "room": format_hermes_room(grp, authority_gateway_id=authority_gateway_id),
+                    }
         now = time.time()
         next_seq = int(grp.get("latest_seq") or len(grp.get("messages") or [])) + 1
-        msg = {"id": f"gmsg_{uuid.uuid4().hex[:8]}", "seq": next_seq, "sender": str(params.get("sender") or "user"), "text": text[:16384], "ts": now}
+        msg: dict[str, Any] = {"id": f"gmsg_{uuid.uuid4().hex[:8]}", "seq": next_seq, "sender": str(params.get("sender") or "user"), "text": text[:16384], "ts": now}
+        if idem_key:
+            msg["idempotency_key"] = idem_key
         ev = _room_event(gid, next_seq, "message.user", {"text": msg["text"], "message_id": msg["id"]}, actor_id=msg["sender"])
         updated = state.update_section(
             "groups",

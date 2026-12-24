@@ -86,7 +86,7 @@ JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     "connectors.policy.get", "connectors.policy.set",
     "connectors.accounts.rename", "connectors.accounts.remove",
     "connectors.operation.status", "connectors.operation.wake",
-}) | PARITY_JAEGER_WS_METHODS | LIVE_PROBE_AND_ACTION_WS_METHODS
+}) | BOT_RELAY_WS_METHODS | PARITY_JAEGER_WS_METHODS | LIVE_PROBE_AND_ACTION_WS_METHODS
 
 EXTENDED_PHONE_WS_METHODS: frozenset[str] = (
     JAEGER_BACKED_WS_METHODS

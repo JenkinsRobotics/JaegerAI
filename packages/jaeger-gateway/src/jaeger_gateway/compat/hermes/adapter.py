@@ -48,16 +48,27 @@ class HermesCompatAdapter:
         }
 
 
+def _is_roomlink_run_path(path: str, method: str) -> bool:
+    """Match only the exact RoomLink `/v1/runs*` routes (never `GET /v1/runs` or `/cancel`)."""
+    if path == "/v1/runs":
+        return method == "POST"
+    if not path.startswith("/v1/runs/"):
+        return False
+    tail = path.removeprefix("/v1/runs/").strip("/")
+    parts = [p for p in tail.split("/") if p]
+    if len(parts) == 1:
+        return method == "GET"
+    if len(parts) == 2 and parts[1] in ("stop", "approval", "resolve-unknown"):
+        return method == "POST"
+    return False
+
+
 async def dispatch_roomlink_request(request: web.Request) -> web.StreamResponse | None:
     """Delegate authenticated `HermesRoom ` `/v1/runs*` requests to the mounted RoomLink adapter."""
     auth_header = request.headers.get("Authorization") or ""
     if not auth_header.startswith("HermesRoom "):
         return None
-    if not (
-        request.path.startswith("/v1/room-members/")
-        or request.path == "/v1/runs"
-        or request.path.startswith("/v1/runs/")
-    ):
+    if not (request.path.startswith("/v1/room-members/") or _is_roomlink_run_path(request.path, request.method)):
         return None
     from .phone_api_roomlink import ROOMLINK_RUNS_KEY
 
@@ -76,8 +87,7 @@ def is_roomlink_passthrough(request: web.Request) -> bool:
         (request.headers.get("Authorization") or "").startswith("HermesRoom ")
         and (
             request.path.startswith("/v1/room-members/")
-            or request.path == "/v1/runs"
-            or request.path.startswith("/v1/runs/")
+            or _is_roomlink_run_path(request.path, request.method)
         )
     )
 

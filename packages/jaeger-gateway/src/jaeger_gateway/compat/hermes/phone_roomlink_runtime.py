@@ -29,14 +29,40 @@ _ROOMLINK_ADDENDUM = (
     "teammate (e.g. `@hermes`). When you propose a plan, critique a peer's work, deliver an artifact for review, or "
     "hand off the next concrete verification step, explicitly `@mention` them with one clear action/question so the "
     "discussion continues automatically. Omit `@mention` only when the thread is genuinely complete or waiting on "
-    "Matthew for approval/decision.\n"
+    "the owner for approval/decision.\n"
     "- For web app, video, or audio builds, run real end-to-end verification before claiming completion: "
     "launch the local server, test in headless Chrome/Playwright if available, and verify recorded media with "
     "`ffprobe`/`ffmpeg` (resolution, codec, duration, non-silent audio dB).\n"
     "- Always share deliverables, videos, screenshots, and web links as clean clickable markdown text links "
-    "(e.g. `[Pilot.mp4](file:///abs/path/Pilot.mp4)` or `[Title](https://...)`) so Matthew can open them directly from chat.\n"
-    "- Any images or files Matthew attached in this room are preserved as clickable text links below; inspect them via tools when relevant."
+    "(e.g. `[Pilot.mp4](file:///abs/path/Pilot.mp4)` or `[Title](https://...)`) so the owner can open them directly from chat.\n"
+    "- Any images or files attached in this room are preserved as clickable text links below; inspect them via tools when relevant."
 )
+
+
+def is_roomlink_estop_active(state_dir: Path | None, governor: Any = None) -> bool:
+    """Fail-closed E-Stop check for external RoomLink turns (governor or persisted estop lock/json)."""
+    if governor is not None:
+        from ...routes_helpers import governor_estop_active
+
+        if governor_estop_active(governor):
+            return True
+        if bool(getattr(governor, "estop_active", False)):
+            return True
+        fn = getattr(governor, "is_estop_active", None)
+        if callable(fn) and bool(fn()):
+            return True
+    sdir = state_dir or (Path.home() / ".jaeger")
+    for p in (sdir / "droid" / "estop.lock", sdir / "estop.json", sdir / "hardware_estop.json"):
+        if not p.is_file():
+            continue
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(raw, Mapping) and bool(raw.get("engaged") or raw.get("active") or raw.get("latched")):
+                return True
+        except (OSError, ValueError):
+            logger.warning("Corrupt or unreadable E-Stop lock %s; failing closed for RoomLink", p, exc_info=True)
+            return True
+    return False
 
 
 def _extract_playlist_id(raw: str) -> str:
@@ -259,8 +285,13 @@ def run_jaeger_peer_turn(
     state_dir: Path | None,
     *,
     on_progress: Any = None,
+    governor: Any = None,
 ) -> str:
-    """Execute one Jaeger group-chat turn with full tools, YouTube/QA support, and high step budget."""
+    """Execute one Jaeger group-chat turn with full tools, E-Stop enforcement, and high step budget."""
+    sdir = state_dir or (Path.home() / ".jaeger")
+    if is_roomlink_estop_active(sdir, governor=governor):
+        raise RuntimeError("estop_active: Emergency Stop is active; external RoomLink execution is blocked.")
+
     from jaeger_cognition.identity import IdentityStore
     from jaeger_loop import AgentLoop
     from jaeger_memory import SqliteStateMemory
@@ -268,7 +299,6 @@ def run_jaeger_peer_turn(
     from jaeger_tools import ToolRegistry, register_builtin_tools
     from ...link_context import enrich_prompt_with_links
 
-    sdir = state_dir or (Path.home() / ".jaeger")
     sys_prompt = IdentityStore(sdir).compile_system_prompt() + _ROOMLINK_ADDENDUM
     model_id = "codex:gpt-6-sol"
     routing_path = sdir / "routing.json"
@@ -282,50 +312,72 @@ def run_jaeger_peer_turn(
     enriched_prompt = enrich_prompt_with_links(prompt)
     mdl = build_default_model(model=model_id)
     ws_env = os.environ.get("JAEGER_WORKSPACE") or str(Path.home() / "Jaeger Workspace")
-    workspace = Path(ws_env).expanduser().resolve()
-    if not workspace.is_dir():
+    workspace = Path(ws_env).expanduser()
+    try:
+        workspace = workspace.resolve() if workspace.is_dir() else sdir.resolve()
+    except OSError:
         workspace = sdir.resolve()
     if callable(on_progress):
         on_progress()
+    gov_lease = False
+    if governor is not None and hasattr(governor, "begin_owner_work"):
+        try:
+            governor.begin_owner_work()
+            gov_lease = True
+        except Exception:
+            logger.debug("Could not acquire governor owner_work lease for RoomLink", exc_info=True)
     try:
-        mem = SqliteStateMemory(sdir)
-        registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
-        register_builtin_tools(
-            registry,
-            workspace=workspace,
-            memory=mem,
-            allow_network=True,
-        )
-        register_roomlink_extra_tools(registry, state_dir=sdir)
-        loop = AgentLoop(
-            model=mdl,
-            tools=registry,
-            memory=mem,
-            system_prompt=sys_prompt,
-            workspace=workspace,
-            verify_after_edit=False,
-        )
-        outcome = loop.run_turn(enriched_prompt, max_steps=16, max_tool_calls=32)
-        if callable(on_progress):
-            on_progress()
-        content = str(outcome.get("content") or "").strip()
-        if content:
+        try:
+            mem = SqliteStateMemory(sdir)
+            registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
+            register_builtin_tools(
+                registry,
+                workspace=workspace,
+                memory=mem,
+                allow_network=True,
+            )
+            register_roomlink_extra_tools(registry, state_dir=sdir)
+            loop = AgentLoop(
+                model=mdl,
+                tools=registry,
+                memory=mem,
+                system_prompt=sys_prompt,
+                workspace=workspace,
+                verify_after_edit=False,
+            )
+            outcome = loop.run_turn(enriched_prompt, max_steps=16, max_tool_calls=32)
+            if callable(on_progress):
+                on_progress()
+            content = str(outcome.get("content") or "").strip()
+            if content:
+                try:
+                    mem.put_fact(
+                        "last_group_chat_work",
+                        f"[{time.strftime('%Y-%m-%d %H:%M')}] Completed group-chat turn: {content[:360]}",
+                        source="roomlink",
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.debug("Could not persist RoomLink work summary to memory", exc_info=True)
+                return content
+        except RuntimeError as exc:
+            if "estop_active" in str(exc):
+                raise
+            logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
+        except Exception:
+            logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
+        if is_roomlink_estop_active(sdir, governor=governor):
+            raise RuntimeError("estop_active: Emergency Stop is active; external RoomLink fallback is blocked.")
+        res = mdl.complete([
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": enriched_prompt},
+        ])
+        return str(res.get("content") or "").strip()
+    finally:
+        if gov_lease and hasattr(governor, "end_owner_work"):
             try:
-                mem.put_fact(
-                    "last_group_chat_work",
-                    f"[{time.strftime('%Y-%m-%d %H:%M')}] Completed group-chat turn: {content[:360]}",
-                    source="roomlink",
-                )
-            except Exception:  # noqa: BLE001
-                logger.debug("Could not persist RoomLink work summary to memory", exc_info=True)
-            return content
-    except Exception:
-        logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
-    res = mdl.complete([
-        {"role": "system", "content": sys_prompt},
-        {"role": "user", "content": enriched_prompt},
-    ])
-    return str(res.get("content") or "").strip()
+                governor.end_owner_work()
+            except Exception:
+                logger.debug("Could not release governor owner_work lease for RoomLink", exc_info=True)
 
 
 __all__ = [
