@@ -86,6 +86,8 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   if (!isRecord(row)) return null;
   const sessionId = text(row.session_id);
   if (!sessionId) return null;
+  const meta = isRecord(row.metadata) ? row.metadata : null;
+  if (meta?.internal === true || meta?.hidden === true) return null;
   const summary: SessionSummary = {
     sessionId,
     title: text(row.title) || 'Untitled',
@@ -93,9 +95,21 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   };
   const status = text(row.status);
   if (status) summary.status = status;
-  if(typeof row.pinned==='boolean')summary.pinned=row.pinned;
-  const meta = isRecord(row.metadata) ? row.metadata : null;
-  if (sessionId.startsWith('group') || meta?.kind === 'group' || typeof meta?.group_id === 'string') {
+  const pinned = typeof row.pinned === 'boolean' ? row.pinned : meta?.pinned === true;
+  if (pinned) summary.pinned = true;
+  if (row.archived === true || status === 'archived' || meta?.archived === true) {
+    summary.archived = true;
+  }
+  if (
+    sessionId.startsWith('group') ||
+    sessionId.startsWith('sess_group_') ||
+    meta?.kind === 'group' ||
+    typeof meta?.group_id === 'string' ||
+    typeof meta?.room_id === 'string' ||
+    typeof meta?.hermes_room === 'string' ||
+    meta?.source === 'bot_room' ||
+    summary.title.toLowerCase().includes('· group only')
+  ) {
     summary.isGroup = true;
   }
   return summary;
@@ -279,8 +293,10 @@ export class RestClient {
     return out;
   }
 
-  async listSessions(): Promise<SessionSummary[]> {
-    const data = await this.call<Json>('GET', '/v1/sessions?limit=100');
+  async listSessions(opts?: { archived?: 'exclude' | 'only' | 'include'; limit?: number }): Promise<SessionSummary[]> {
+    const limit = opts?.limit ?? 100;
+    const suffix = opts?.archived && opts.archived !== 'exclude' ? `&archived=${encodeURIComponent(opts.archived)}` : '';
+    const data = await this.call<Json>('GET', `/v1/sessions?limit=${limit}${suffix}`);
     const rows = Array.isArray(data.sessions) ? data.sessions : [];
     return rows.map(toSessionSummary).filter((s): s is SessionSummary => s !== null);
   }

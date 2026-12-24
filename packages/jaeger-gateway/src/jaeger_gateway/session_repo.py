@@ -279,17 +279,27 @@ class SessionRepository:
                 (session_id, role, content, json.dumps(dict(metadata or {}), default=str), now),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
-            # Auto-title generic focus sessions from the first real user prompt so "New chat" rows never pile up
+            # Auto-title generic focus sessions from the first real user prompt and restore auto-archived chats on resume
             if role == "user" and session_id not in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"} and not session_id.startswith(("sess_bot_", "sess_job_")):
-                srow = conn.execute("SELECT title FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
-                cur_title = str(srow["title"] or "").strip().lower() if srow is not None else ""
-                if cur_title in {"", "new session", "new chat", "new conversation"}:
-                    clean_line = " ".join(str(content or "").strip().split())
-                    if clean_line.startswith("[In character:") and "]" in clean_line:
-                        clean_line = clean_line.split("]", 1)[1].strip()
-                    auto_title = clean_line[:52].rstrip(" ,;:-")
-                    if auto_title:
-                        conn.execute("UPDATE sessions SET title = ? WHERE session_id = ?", (auto_title, session_id))
+                srow = conn.execute("SELECT title, status, metadata_json FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
+                if srow is not None:
+                    cur_title = str(srow["title"] or "").strip().lower()
+                    if cur_title in {"", "new session", "new chat", "new conversation"}:
+                        clean_line = " ".join(str(content or "").strip().split())
+                        if clean_line.startswith("[In character:") and "]" in clean_line:
+                            clean_line = clean_line.split("]", 1)[1].strip()
+                        auto_title = clean_line[:52].rstrip(" ,;:-")
+                        if auto_title:
+                            conn.execute("UPDATE sessions SET title = ? WHERE session_id = ?", (auto_title, session_id))
+                    smeta = json.loads(srow["metadata_json"] or "{}")
+                    if str(srow["status"] or "") == "archived" and smeta.get("auto_archived") is True:
+                        smeta.pop("archived", None)
+                        smeta.pop("auto_archived", None)
+                        smeta.pop("auto_archive_reason", None)
+                        conn.execute(
+                            "UPDATE sessions SET status = 'idle', metadata_json = ? WHERE session_id = ?",
+                            (json.dumps(smeta), session_id),
+                        )
             return int(cur.lastrowid or 0)
 
     def list_chat_topics(

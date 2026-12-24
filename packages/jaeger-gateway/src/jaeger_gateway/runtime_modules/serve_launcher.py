@@ -422,6 +422,7 @@ async def run_serve_modular_gateway(
     runtime: Any = None
     native_deck = None
     indicator = None
+    archive_task: asyncio.Task[None] | None = None
     api_runner: Any = None
     ui_runner: Any = None
     try:
@@ -506,10 +507,23 @@ async def run_serve_modular_gateway(
                 await native_deck.start()
         if indicator is not None:
             indicator.start()
+
+        async def _hourly_auto_archive() -> None:
+            while not stop_event.is_set():
+                try:
+                    await rt_asyncio.wait_for(stop_event.wait(), timeout=3600.0)
+                    break
+                except asyncio.TimeoutError:
+                    await asyncio.to_thread(runtime.store.auto_archive_sessions)
+
+        archive_task = rt_asyncio.create_task(_hourly_auto_archive())
         await stop_event.wait()
     finally:
         if startup_watchdog is not None:
             startup_watchdog.disarm(reason="shutdown")
+        if archive_task is not None:
+            archive_task.cancel()
+            await asyncio.gather(archive_task, return_exceptions=True)
         cleanup = []
         if indicator is not None:
             cleanup.append(asyncio.to_thread(indicator.stop))

@@ -227,7 +227,7 @@ class PhoneListener:
         try:
             profile = self.request_profile(request)
             listing = await asyncio.to_thread(self.session_list, did, "session.list", dict(
-                limit=500, offset=0, profile=profile, search=request.query.get("search", "")))
+                limit=500, offset=0, profile=profile, archived=archived_mode, search=request.query.get("search", "")))
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
         now = time.time()

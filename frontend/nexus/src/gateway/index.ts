@@ -327,7 +327,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (!result.ok) throw new Error(`The gateway could not apply the decision (${result.status}).`);
     },
 
-    listSessions: () => rest.listSessions(),
+    listSessions: (opts) => rest.listSessions(opts),
 
     async createSession(title?: string): Promise<SessionSummary> {
       const session = await rest.createSession(title);

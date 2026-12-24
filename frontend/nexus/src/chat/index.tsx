@@ -234,6 +234,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         onDelete={(id) => void controller.deleteSession(id)}
         onPin={(id, pinned) => void controller.pinChat(id, pinned)}
         onBranch={(id) => void controller.branchSession(id)}
+        onLoadArchived={() => controller.listArchivedSessions()}
       />
   );
   // P2-3: load onboarding status and re-check when connection opens or routing/sessions update.

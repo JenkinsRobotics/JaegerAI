@@ -25,6 +25,8 @@ export type ConversationRailProps = {
   onDelete: (sessionId: string) => void;
   onPin?: (sessionId: string, pinned: boolean) => void;
   onBranch?: (sessionId: string) => void;
+  /** Lazy-load auto-archived/archived conversations (`GET /v1/sessions?archived=only`). */
+  onLoadArchived?: () => Promise<SessionSummary[]>;
   /** Full-text message search across chats (GET /v1/chat/search); null means unavailable. */
   onSearchMessages?: (query: string) => Promise<ChatSearchHit[] | null>;
   /** Session IDs with a genuinely active run/turn (never faked for idle selections). */
@@ -37,7 +39,7 @@ export type ConversationRailProps = {
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
-export function ConversationRail({ api,onStart,onDetails,sessions, runningSessionIds, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
+export function ConversationRail({ api,onStart,onDetails,sessions, runningSessionIds, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onLoadArchived, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
   // The latest callback, so an inline prop does not restart the debounced search on every render.
   const searchMessages = useRef(onSearchMessages);
   searchMessages.current = onSearchMessages;
@@ -88,6 +90,14 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
   const [peerOpenMap, setPeerOpenMap] = useState<Record<string, boolean>>({});
   const [showAllSessions, setShowAllSessions] = useState(false);
   const [runningOnly, setRunningOnly] = useState(false);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const [archivedSessions, setArchivedSessions] = useState<SessionSummary[] | null>(null);
+  useEffect(() => {
+    if (!archivedOpen || !onLoadArchived) return;
+    let live = true;
+    void onLoadArchived().then((rows) => { if (live) setArchivedSessions(rows); }).catch(() => { if (live) setArchivedSessions([]); });
+    return () => { live = false; };
+  }, [archivedOpen, onLoadArchived, sessions.length]);
 
   // Agent Context Menu state & persisted preferences (pin, order, hidden)
   const [agentMenuPos, setAgentMenuPos] = useState<{ agentId: string; agentName: string; top: number; left: number; index: number; total: number; trigger?: HTMLButtonElement | null } | null>(null);
@@ -147,12 +157,16 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const machine = connection === 'open' ? 'Connected' : 'Offline';
+  const directSessions = useMemo(
+    () => sessions.filter((s) => !s.isGroup && !s.sessionId.startsWith('group')),
+    [sessions],
+  );
   const visible = useMemo(() => {
     if (!loaded) return [];
-    const list = filterSessions(sessions, filter);
+    const list = filterSessions(directSessions, filter);
     // Keep pinned sessions cleanly grouped at the top (preserving relative order within pinned/unpinned).
     return [...list].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
-  }, [loaded, sessions, filter]);
+  }, [loaded, directSessions, filter]);
 
   useEffect(() => {
     if (renaming) input.current?.focus();
@@ -263,7 +277,10 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
     return hasPrimary ? agents : [{ id: 'jaeger', name: agentName }, ...agents];
   }, [agents, agentName]);
   const totalAgentCount = 1 + visibleOtherAgents.length;
-  const sessionGroups = visible.filter((s) => s.isGroup || s.sessionId.startsWith('group'));
+  const sessionGroups = useMemo(
+    () => (loaded ? filterSessions(sessions.filter((s) => s.isGroup || s.sessionId.startsWith('group')), filter) : []),
+    [loaded, sessions, filter],
+  );
   const groupSessions = useMemo(() => {
     const byId = new Map<string, { sessionId: string; title: string; updatedAt: number; memberCount?: number }>();
     for (const s of sessionGroups) byId.set(s.sessionId, s);
@@ -415,7 +432,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                       <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={18} /></span>
                       <button type="button" className="nx-rail-agent-text" aria-label={`Agent actions: ${agentName}`} onClick={()=>pick(panel==='agent'?null:'agent')}>
                         <span className="nx-rail-agent-name">{agentName}</span>
-                        <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>{chatCountLabel(sessions.length)} · {connection === 'open' ? 'Ready' : 'Offline'}</span>
+                        <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>{chatCountLabel(directSessions.length)} · {connection === 'open' ? 'Ready' : 'Offline'}</span>
                       </button>
                       <span className="nx-rail-hover-tools">
                         <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agentName} actions`} aria-label={`More actions for ${agentName}`} aria-haspopup="menu" aria-expanded={agentMenuPos?.agentId === 'jaeger'} onClick={(e) => openAgentCtxMenu(e, 'jaeger', agentName, 0, totalAgentCount)}>
@@ -432,8 +449,8 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                     {agentOpen ? (
                       <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${agentName}`}>
                         {!loaded ? <div className="nx-chat-rail-empty">Loading conversations…</div> : null}
-                        {loaded && sessions.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
-                        {loaded && sessions.length > 0 && visible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
+                        {loaded && directSessions.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
+                        {loaded && directSessions.length > 0 && visible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
                         {(() => {
                           const isRunningSession = (s: SessionSummary) => {
                             if (runningSessionIds?.has(s.sessionId)) return true;
@@ -442,7 +459,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                           };
                           const runningList = visible.filter(isRunningSession);
                           const idleList = visible.filter((s) => !isRunningSession(s));
-                          const idlePreviewCap = Math.max(0, 6 - runningList.length);
+                          const idlePreviewCap = Math.max(0, 25 - runningList.length);
                           const shownIdle = showAllSessions || isFiltering(filter) ? idleList : idleList.slice(0, idlePreviewCap);
                           const hiddenIdleCount = idleList.length - shownIdle.length;
 
@@ -532,6 +549,25 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                                   Show fewer chats
                                 </button>
                               ) : null}
+                              {!runningOnly && onLoadArchived ? (
+                                <>
+                                  <button type="button" className="nx-rail-show-more" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((v) => !v)}>
+                                    {archivedOpen ? 'Hide archived chats' : 'Archived chats'}
+                                  </button>
+                                  {archivedOpen ? (
+                                    <>
+                                      <div className="nx-rail-group-caption"><span>Archived</span></div>
+                                      {archivedSessions === null ? (
+                                        <div className="nx-chat-rail-empty">Loading archived chats…</div>
+                                      ) : filterSessions(archivedSessions, filter).length === 0 ? (
+                                        <div className="nx-chat-rail-empty">No archived chats.</div>
+                                      ) : (
+                                        filterSessions(archivedSessions, filter).map((s) => renderRow(s, false))
+                                      )}
+                                    </>
+                                  ) : null}
+                                </>
+                              ) : null}
                             </>
                           );
                         })()}
@@ -600,7 +636,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
         {agentMenuPos && typeof document !== 'undefined' ? createPortal((() => {
           const isPrimary = agentMenuPos.agentId === 'jaeger';
           const pref = agentPrefs[agentMenuPos.agentId] || {};
-          const recentSession = isPrimary ? sessions[0] : undefined;
+          const recentSession = isPrimary ? directSessions[0] : undefined;
           const close = () => {
             const trig = agentMenuPos.trigger;
             setAgentMenuPos(null);

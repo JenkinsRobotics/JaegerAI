@@ -48,6 +48,8 @@ def register_session_routes(
     """Register `/v1/sessions*`, `/v1/chat/*`, `/v1/artifacts*`, and `/v1/media*` routes."""
 
     async def list_sessions(request: web.Request) -> web.Response:
+        from .session_listing_policy import list_aligned_web_sessions
+
         raw_limit = request.query.get("limit", "50")
         try:
             limit = int(raw_limit)
@@ -56,13 +58,19 @@ def register_session_routes(
         if limit < 1:
             return web.json_response({"ok": False, "error": "'limit' must be >= 1."}, status=400)
         limit = min(limit, 5000)
-        sessions = store.list_sessions(limit=limit, visibility=ApprovalAudience.from_request(request).sessions)
-        if not owner_local_only(request):
-            sessions = [
-                s for s in sessions
-                if not (isinstance(s.get("metadata"), dict)
-                        and s["metadata"].get("source") == "external_channel")
-            ]
+        archived_mode = (request.query.get("archived") or "exclude").strip().lower()
+        if archived_mode not in ("exclude", "only", "include"):
+            return web.json_response({"ok": False, "error": "archived must be exclude, only, or include."}, status=400)
+        include_internal = request.query.get("include_internal", "").strip().lower() in ("1", "true", "yes")
+        sessions = await asyncio.to_thread(
+            list_aligned_web_sessions,
+            store,
+            limit=limit,
+            visibility=ApprovalAudience.from_request(request).sessions,
+            archived_mode=archived_mode,
+            include_internal=include_internal,
+            include_external=owner_local_only(request),
+        )
         return web.json_response({"ok": True, "sessions": sessions})
 
     async def create_session(request: web.Request) -> web.Response:

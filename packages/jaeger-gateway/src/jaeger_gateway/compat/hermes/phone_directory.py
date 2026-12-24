@@ -68,10 +68,15 @@ class PhoneDirectory:
 
     @staticmethod
     def _is_group_room_session(row: dict) -> bool:
-        md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-        if md.get("source") == "bot_room" or md.get("room_id"):
-            return True
-        return "· group only" in str(row.get("title") or "").lower()
+        from ...session_listing_policy import is_group_room_carrier
+
+        return is_group_room_carrier(row)
+
+    @staticmethod
+    def _is_automated_probe(row: dict) -> bool:
+        from ...session_listing_policy import is_automated_probe_session
+
+        return is_automated_probe_session(row)
 
     def listing(self, caller, profile, params):
         params = params or {}
@@ -137,7 +142,7 @@ class PhoneDirectory:
                     row = {**row, "title": "Bot Chat"}
                 elif title and row.get("title") != title:
                     continue
-                if not include_hidden and not title and self._is_group_room_session(row):
+                if not include_hidden and not title and (self._is_group_room_session(row) or self._is_automated_probe(row)):
                     continue
                 filtered.append(row)
             if len(raw) < 200 or start >= 2000:

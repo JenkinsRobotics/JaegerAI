@@ -185,6 +185,14 @@ export class ChatController {
     }
   }
 
+  async listArchivedSessions(): Promise<SessionSummary[]> {
+    try {
+      return await this.gateway.listSessions({ archived: 'only' });
+    } catch {
+      return [];
+    }
+  }
+
   async refreshModels(strict=false): Promise<void> {
     try {
       this.dispatch({ type: 'models.loaded', models: await this.gateway.listModels(strict) });

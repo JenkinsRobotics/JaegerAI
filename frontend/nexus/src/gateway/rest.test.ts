@@ -60,10 +60,12 @@ test('listSessions, createSession, renameSession and deleteSession use the /v1/s
       { sessionId: 'sess_b', title: 'Untitled', updatedAt: 1700000200000, status: 'running' },
     ]);
     assert.equal(fake.requests[0].url, '/v1/sessions?limit=100');
+    await gateway.listSessions({ archived: 'only' });
+    assert.equal(fake.requests[1].url, '/v1/sessions?limit=100&archived=only');
 
     const created = await gateway.createSession('  Planning  ');
     assert.deepEqual(created, { sessionId: 'sess_new', title: 'Planning', updatedAt: 1700000100250, status: 'idle' });
-    assert.deepEqual(fake.requests[1], { method: 'POST', url: '/v1/sessions', body: { title: 'Planning' } });
+    assert.deepEqual(fake.requests[2], { method: 'POST', url: '/v1/sessions', body: { title: 'Planning' } });
     assert.deepEqual(await createGateway({ url: fake.origin }).createSession(), { sessionId: 'sess_new', title: 'New Session', updatedAt: 1700000100250, status: 'idle' });
 
     await gateway.renameSession('sess_a', 'Renamed');
@@ -133,6 +135,12 @@ test('HTTP failures carry the gateway error text and status', async () => {
 
 test('the pure mappers fill the contract fields from gateway rows', () => {
   assert.deepEqual(toSessionSummary({ session_id: 's', title: 't', updated_at: 1.5, status: 'idle' }), { sessionId: 's', title: 't', updatedAt: 1500, status: 'idle' });
+  assert.deepEqual(toSessionSummary({ session_id: 's', title: 't', updated_at: 1.5, status: 'idle', pinned: false, archived: false }), { sessionId: 's', title: 't', updatedAt: 1500, status: 'idle' });
+  assert.deepEqual(toSessionSummary({ session_id: 's', title: 'Pinned', updated_at: 2, metadata: { pinned: true } }), { sessionId: 's', title: 'Pinned', updatedAt: 2000, pinned: true });
+  assert.deepEqual(toSessionSummary({ session_id: 's_arch', title: 'Old', updated_at: 2, status: 'archived', metadata: { archived: true } }), { sessionId: 's_arch', title: 'Old', updatedAt: 2000, status: 'archived', archived: true });
+  assert.deepEqual(toSessionSummary({ session_id: 's_grp', title: 'Hermes + Jaeger · group only', updated_at: 2, metadata: { hermes_room: 'r1' } }), { sessionId: 's_grp', title: 'Hermes + Jaeger · group only', updatedAt: 2000, isGroup: true });
+  assert.equal(toSessionSummary({ session_id: 's_int', title: 'Internal', updated_at: 2, metadata: { internal: true } }), null);
+  assert.equal(toSessionSummary({ session_id: 's_hid', title: 'Hidden', updated_at: 2, metadata: { hidden: true } }), null);
   assert.equal(toSessionSummary({ title: 'no id' }), null);
   assert.deepEqual(toModelInfo({ id: 'm', name: 'Name', provider: 'ollama' }), { id: 'm', label: 'Name', provider: 'ollama' });
   assert.deepEqual(toRoutingInfo({ routing: { primary: 'p', fallback: 'f', primary_pinned: true, extra: 1 } }), { primary: 'p', fallback: 'f', primaryPinned: true, extra: 1 });

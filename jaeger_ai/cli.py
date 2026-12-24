@@ -888,7 +888,11 @@ def main(argv: list[str] | None = None) -> int:
         if not prompt:
             print("Usage: ./jaeger ask \"<prompt>\"", file=sys.stderr)
             return 2
-        sess = _api_json("POST", "/v1/sessions", {"title": prompt[:48]})["session"]
+        sess = _api_json(
+            "POST",
+            "/v1/sessions",
+            {"title": prompt[:48], "metadata": {"source": "oneshot", "hidden": True}},
+        )["session"]
         return _stream_turn(sess["session_id"], prompt)
     if cmd in ("start", "core"):
         from jaeger_gateway import serve_modular_gateway

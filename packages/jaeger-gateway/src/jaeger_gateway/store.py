@@ -432,6 +432,13 @@ class GatewayStore:
             max_empty_age_s=max_empty_age_s, max_oneshot_job_age_s=max_oneshot_job_age_s,
         )
 
+    def auto_archive_sessions(
+        self, *, idle_days: float | None = None, now: float | None = None,
+    ) -> list[str]:
+        from .session_listing_policy import auto_archive_sessions as _run_auto_archive
+
+        return _run_auto_archive(self, idle_days=idle_days, now=now)
+
     def set_session_status(self, session_id: str, status: str) -> None:
         self._sessions.set_session_status(session_id, status)
 

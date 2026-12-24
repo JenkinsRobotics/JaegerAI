@@ -49,10 +49,20 @@ def select_profile(params, available, *, fallback="default"):
     raise ValueError("invalid profile")
 
 def session_profile(row):
+    from ...session_listing_policy import (
+        INTERNAL_LISTING_SOURCES,
+        _INTERNAL_EXACT_IDS,
+        _INTERNAL_ID_PREFIXES,
+    )
+
     if not isinstance(row, dict) or not isinstance(row.get("metadata", {}), dict):
         return None
+    sid = str(row.get("session_id") or "")
+    if sid in _INTERNAL_EXACT_IDS or sid.startswith(_INTERNAL_ID_PREFIXES):
+        return None
     md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    if md.get("internal") or md.get("hidden") or md.get("source") == "external_channel":
+    src = str(md.get("source") or "").strip().lower()
+    if md.get("internal") or md.get("hidden") or src == "external_channel" or src in INTERNAL_LISTING_SOURCES:
         return None
     kind = row.get("kind") or md.get("kind")
     if kind == "agent_chat":

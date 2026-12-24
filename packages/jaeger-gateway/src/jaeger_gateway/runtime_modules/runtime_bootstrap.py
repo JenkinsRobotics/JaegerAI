@@ -288,8 +288,9 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.store.awake.on_change = rt.cognition.signal_wake
     try:
         rt.store.prune_abandoned_sessions()
+        rt.store.auto_archive_sessions()
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Session startup housekeeping skipped", exc_info=True)
     rt._drain_state = {
         "draining": False, "requested_by": "", "reason": "",
         "requested_at": 0.0, "message_id": "", "ready_ack": False, "ack_note": "",

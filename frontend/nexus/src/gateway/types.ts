@@ -31,7 +31,8 @@ export type HistoryMessage = {
   metadata?: Record<string, unknown>;
 };
 
-export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?:boolean; status?: string; isGroup?: boolean };
+export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?: boolean; archived?: boolean; status?: string; isGroup?: boolean };
+export type SessionListOptions = { archived?: 'exclude' | 'only' | 'include'; limit?: number };
 export type SessionExportFormat = 'md' | 'jsonl';
 export type SessionExportFile = { filename: string; mime: string; text: string };
 /** One message match from GET /v1/chat/search. The excerpt marks matched words with [brackets]. */
@@ -485,7 +486,7 @@ export interface Gateway {
   send(sessionId: string, prompt: string, images?: string[]): Promise<string>; // returns requestId
   stop(sessionId: string): Promise<void>;
   respond(requestId: string, decision: RequestDecision, value?: string): Promise<void>;
-  listSessions(): Promise<SessionSummary[]>;
+  listSessions(opts?: SessionListOptions): Promise<SessionSummary[]>;
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(sessionId: string, title: string): Promise<void>;
   deleteSession(sessionId: string): Promise<void>;
