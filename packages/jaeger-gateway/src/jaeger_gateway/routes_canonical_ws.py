@@ -1068,7 +1068,24 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
     result = phone_probe(method)
     if result is not None:
         return result
+    if method in ("prompt.stop", "prompt.steer") and isinstance(params, Mapping) and not params.get("execution_generation"):
+        from .compat.hermes.phone_prompt_truncation import dispatch_phone_prompt_control
+
+        return dispatch_phone_prompt_control(authority, caller, method, params, pending)
+    trunc_fields: dict[str, Any] = {}
     if method == "prompt.submit" and isinstance(params, dict):
+        params = dict(params)
+        trunc_spec = params.pop("_phone_truncation", None)
+        if isinstance(trunc_spec, Mapping):
+            from .compat.hermes.phone_prompt_truncation import apply_phone_prompt_truncation
+
+            trunc_fields = await asyncio.to_thread(
+                apply_phone_prompt_truncation,
+                store,
+                authority._coordinator,  # noqa: SLF001
+                str(params.get("session_id") or ""),
+                trunc_spec,
+            )
         params = await _resolve_phone_prompt_media_and_links(app, params)
     result = authority.dispatch(method, params, lambda s, c: pending.append((s, c)), caller=caller)
     if method == "runtime.describe":
@@ -1099,6 +1116,8 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             str(handle.get("model") or model),
         )
     response = phone_result(method, result, model=model, hermes_wire=subscriptions.hermes_wire, effort_info=effort_info)
+    if trunc_fields and isinstance(response, dict):
+        response = {**response, **trunc_fields}
     if method in ("session.create", "session.resume"):
         response["info"]["profile"] = profile
     return response

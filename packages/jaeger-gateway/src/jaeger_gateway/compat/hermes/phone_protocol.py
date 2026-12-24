@@ -317,11 +317,13 @@ def phone_params(method, params, *, device_id=""):
             params = {**params, "message_limit": 50}
     if method == "session.events.since" and "last_seen" in params:
         params = {**params, "after_seq": params.get("last_seen") or 0}
-    if method == "prompt.submit" and ("text" in params or "images" in params or "hosted_images" in params or "attachments" in params):
-        raw_text = params.get("text", "")
-        if not isinstance(raw_text, str) or any(params.get(k) for k in
-                ("truncate_before_row_id", "truncate_before_user_ordinal",
-                 "truncate_before_message_id", "prompt", "hosted_task", "voice_turn")):
+    if method == "prompt.submit" and (
+        "text" in params or "prompt" in params or "images" in params or "hosted_images" in params or "attachments" in params
+    ):
+        from .phone_prompt_truncation import FORBIDDEN_INTERNAL_PROMPT_KEYS, extract_phone_truncation
+
+        raw_text = params.get("text") if "text" in params else params.get("prompt", "")
+        if not isinstance(raw_text, str) or any(params.get(k) is not None for k in FORBIDDEN_INTERNAL_PROMPT_KEYS):
             raise ContractValidationError(4000, "Unsupported prompt option on phone pairing.")
         images, attachments = _normalize_phone_media(params)
         prompt_text = raw_text.strip()
@@ -336,7 +338,12 @@ def phone_params(method, params, *, device_id=""):
             out_params["images"] = images
         if attachments:
             out_params["attachments"] = attachments
+        trunc_spec = extract_phone_truncation(params)
+        if trunc_spec is not None:
+            out_params["_phone_truncation"] = trunc_spec
         params = out_params
+    if method == "prompt.steer" and "text" not in params and "prompt" in params:
+        params = {**params, "text": params.get("prompt")}
     ignore = {
         "session.create": {"profile", "cols", "cwd", "cwd_explicit", "close_on_disconnect",
                            "follow_profile_config", "hidden", "provider", "messages", "parent_session_id",
@@ -346,6 +353,8 @@ def phone_params(method, params, *, device_id=""):
         "session.list": {"profile", "include_hidden"},
         "session.history": {"profile"},
         "session.events.since": {"profile", "last_seen", "replay_epoch"},
+        "prompt.stop": {"profile"},
+        "prompt.steer": {"profile", "prompt"},
     }
     return {k: v for k, v in params.items() if k not in ignore.get(method, ())}
 

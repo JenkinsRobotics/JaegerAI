@@ -326,7 +326,14 @@ def handle_session_ws_rpc(
         sid = _sid(params)
         if authority is not None:
             try:
-                authority.dispatch("prompt.stop", {"session_id": sid}, lambda _s, _c: None, caller=caller)
+                active_gen = int(authority._coordinator.active_generation(sid) or 0)  # noqa: SLF001
+                if active_gen > 0:
+                    authority.dispatch(
+                        "prompt.stop",
+                        {"session_id": sid, "execution_generation": active_gen},
+                        lambda _s, _c: None,
+                        caller=caller,
+                    )
             except Exception:
                 _LOG.debug('session.interrupt prompt.stop fallback', exc_info=True)
         epoch = int(getattr(authority, "authority_epoch", 1) or 1)

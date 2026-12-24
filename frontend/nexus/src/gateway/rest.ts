@@ -228,6 +228,9 @@ export class RestClient {
       }
     }
     if (!response.ok) {
+      if (response.status === 401 && data.error === 'sign_in_required' && typeof window !== 'undefined' && (!this.base || this.base === location.origin)) {
+        window.location.replace('/web/login');
+      }
       throw new GatewayHttpError(text(data.error, `Gateway HTTP ${response.status}`) || `Gateway HTTP ${response.status}`, response.status);
     }
     if (data.ok === false) {

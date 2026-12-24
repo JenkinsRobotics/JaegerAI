@@ -53,9 +53,11 @@ def test_phone_params_accepts_ios_images_and_attachments() -> None:
     )
     assert out_att["images"] == [_TINY_WEBP]
 
-    # Unsupported options still fail closed
+    # Voice turns are supported on phone pairing; forged internal hosted_task options still fail closed
+    out_voice = phone_params("prompt.submit", {"session_id": "sess_1", "text": "hi", "voice_turn": True})
+    assert out_voice["prompt"] == "hi"
     with pytest.raises(ContractValidationError):
-        phone_params("prompt.submit", {"session_id": "sess_1", "text": "hi", "voice_turn": True})
+        phone_params("prompt.submit", {"session_id": "sess_1", "text": "hi", "hosted_task": {"room_id": "r1"}})
 
 
 def test_decode_validated_image_supports_png_and_webp() -> None:

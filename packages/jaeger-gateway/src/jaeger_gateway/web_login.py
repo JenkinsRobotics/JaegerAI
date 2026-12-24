@@ -26,11 +26,20 @@ logger = logging.getLogger(__name__)
 
 _COOKIE = "jaeger_web_session"
 _PASSWORD = "web-login.key"
+_SESSIONS_FILE = "web_sessions.json"
+_SESSION_TTL_S = 7 * 86400
+_SESSION_REFRESH_AFTER_S = 3600
 _PORTAL_LOGIN_FILE = "phone-login.yaml"
 _PORTAL_ENV = "JAEGER_WEB_PORTAL_CONFIG"
 LOCAL_KEY = Path("run/gateway-client.key")
 _NO_STORE = {"Cache-Control": "no-store"}
 WEB_USER = web.RequestKey("jaeger_web_user", str) if hasattr(web, "RequestKey") else "jaeger_web_user"
+
+
+def _token_digest(raw_token: str) -> str:
+    if len(raw_token) == 64 and all(c in "0123456789abcdef" for c in raw_token):
+        return raw_token
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
 def _private_write(path: Path, value: str) -> None:
@@ -39,6 +48,7 @@ def _private_write(path: Path, value: str) -> None:
         temp = Path(out.name)
         out.write(value)
     try:
+        os.chmod(temp, 0o600)
         os.replace(temp, path)
     finally:
         temp.unlink(missing_ok=True)
@@ -187,11 +197,13 @@ class WebLogin:
     def __init__(self, state: Path, policy: GatewayAuthPolicy):
         self.state_dir = Path(state)
         self.password_file = self.state_dir / _PASSWORD
+        self.sessions_file = self.state_dir / _SESSIONS_FILE
         self.policy = policy
         self.serves_ui = bool(policy.local_client_token or os.environ.get("JAEGER_WEBUI_DIR"))
         self.sessions: dict[str, _Session] = {}
         self.attempts: list[float] = []
         self.verifier = asyncio.Lock()
+        self._load_sessions()
 
     def _portal_config_candidates(self) -> list[Path]:
         candidates: list[Path] = []
@@ -228,21 +240,83 @@ class WebLogin:
                 return creds, rev
         return {}, b""
 
-    def _revoke(self, token: str) -> None:
-        session = self.sessions.pop(token, None)
+    def _load_sessions(self) -> None:
+        if not self.sessions_file.is_file():
+            return
+        try:
+            raw = json.loads(self.sessions_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            logger.debug("Could not read persisted web_sessions.json", exc_info=True)
+            return
+        if not isinstance(raw, dict):
+            return
+        now = time.time()
+        current_rev = self._credentials()[1]
+        for digest, rec in raw.items():
+            if not isinstance(digest, str) or len(digest) != 64 or not isinstance(rec, dict):
+                continue
+            username = rec.get("username")
+            rev_hex = rec.get("revision")
+            origin = rec.get("origin")
+            expires_at = rec.get("expires_at")
+            if not (isinstance(username, str) and isinstance(rev_hex, str) and isinstance(origin, str) and isinstance(expires_at, (int, float))):
+                continue
+            try:
+                rev_bytes = bytes.fromhex(rev_hex)
+            except ValueError:
+                logger.debug("Skipping malformed revision hex in web_sessions.json", exc_info=True)
+                continue
+            if float(expires_at) <= now or (current_rev and rev_bytes != current_rev):
+                continue
+            self.sessions[digest] = _Session(username, rev_bytes, origin, float(expires_at))
+
+    def _save_sessions(self) -> None:
+        now = time.time()
+        payload = {
+            digest: {
+                "username": sess.username,
+                "revision": sess.revision.hex(),
+                "origin": sess.origin,
+                "expires_at": sess.expires,
+            }
+            for digest, sess in self.sessions.items()
+            if sess.expires > now
+        }
+        try:
+            _private_write(self.sessions_file, json.dumps(payload, indent=2) + "\n")
+        except OSError:
+            logger.debug("Failed persisting web_sessions.json", exc_info=True)
+
+    @staticmethod
+    def _close_runtime_session(session: _Session) -> None:
+        if session.expiry:
+            session.expiry.cancel()
+            session.expiry = None
+        for stream in list(session.streams):
+            stream.close()
+        session.streams.clear()
+
+    def _revoke(self, token: str, *, persist: bool = True) -> None:
+        if not token:
+            return
+        session = self.sessions.pop(_token_digest(token), None)
         if session:
-            if session.expiry:
-                session.expiry.cancel()
-            for stream in session.streams:
-                stream.close()
+            self._close_runtime_session(session)
+            if persist:
+                self._save_sessions()
 
     def _prune(self) -> None:
         if not self.sessions:
             return
+        now = time.time()
         revision = self._credentials()[1]
-        for token, session in list(self.sessions.items()):
-            if time.monotonic() >= session.expires or session.revision != revision:
-                self._revoke(token)
+        changed = False
+        for digest, session in list(self.sessions.items()):
+            if now >= session.expires or session.revision != revision:
+                self._revoke(digest, persist=False)
+                changed = True
+        if changed:
+            self._save_sessions()
 
     @staticmethod
     def _is_local_https_proxy(request: web.Request) -> bool:
@@ -268,8 +342,16 @@ class WebLogin:
         if not token:
             return None
         self._prune()
-        session = self.sessions.get(token)
+        digest = _token_digest(token)
+        session = self.sessions.get(digest)
         if session and session.origin == self._origin(request):
+            now = time.time()
+            if (session.expires - now) < (_SESSION_TTL_S - _SESSION_REFRESH_AFTER_S):
+                session.expires = now + _SESSION_TTL_S
+                if session.expiry:
+                    session.expiry.cancel()
+                session.expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke, digest)
+                self._save_sessions()
             return session
         return None
 
@@ -339,14 +421,24 @@ class WebLogin:
                         and hmac.compare_digest(username.encode(), credentials["username"].encode())
                         and revision == self._credentials()[1]):
                     self._prune()
-                    self._revoke(request.cookies.get(_COOKIE, ""))
+                    self._revoke(request.cookies.get(_COOKIE, ""), persist=False)
                     if len(self.sessions) >= 64:
-                        self._revoke(next(iter(self.sessions)))
+                        self._revoke(next(iter(self.sessions)), persist=False)
                     token = secrets.token_urlsafe(32)
-                    self.sessions[token] = _Session(username, revision, self._origin(request), time.monotonic() + 12 * 3600)
-                    self.sessions[token].expiry = asyncio.get_running_loop().call_later(12 * 3600, self._revoke, token)
+                    digest = _token_digest(token)
+                    self.sessions[digest] = _Session(username, revision, self._origin(request), time.time() + _SESSION_TTL_S)
+                    self.sessions[digest].expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke, digest)
+                    await asyncio.to_thread(self._save_sessions)
                     response = web.HTTPSeeOther(target, headers=_NO_STORE)
-                    response.set_cookie(_COOKIE, token, httponly=True, samesite="Strict", secure=self._is_https(request), path="/")
+                    response.set_cookie(
+                        _COOKIE,
+                        token,
+                        httponly=True,
+                        samesite="Strict",
+                        secure=self._is_https(request),
+                        path="/",
+                        max_age=_SESSION_TTL_S,
+                    )
                     raise response
             error, status = "Check your username and password and try again.", 401
         return web.Response(text=login_page(html.escape(target, quote=True), bool(credentials), error),
@@ -360,7 +452,8 @@ class WebLogin:
         if not self._same_origin(request):
             raise web.HTTPForbidden(headers=_NO_STORE)
         if self._session(request):
-            self._revoke(request.cookies[_COOKIE])
+            self._revoke(request.cookies[_COOKIE], persist=False)
+            await asyncio.to_thread(self._save_sessions)
         response = web.HTTPSeeOther("/web/login", headers=_NO_STORE)
         response.del_cookie(_COOKIE, path="/")
         raise response
@@ -417,8 +510,9 @@ class WebLogin:
         app.on_shutdown.append(self.shutdown)
 
     async def shutdown(self, _app: web.Application) -> None:
-        for token in list(self.sessions):
-            self._revoke(token)
+        # Close live socket/SSE transports cleanly while preserving persisted sessions on disk across restarts.
+        for session in list(self.sessions.values()):
+            self._close_runtime_session(session)
 
 
 WEB_LOGIN = web.AppKey("jaeger_web_login", WebLogin)

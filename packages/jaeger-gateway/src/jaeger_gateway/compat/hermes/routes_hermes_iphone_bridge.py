@@ -158,6 +158,11 @@ def revision(config_path):
     return credential_revision(config_path, _load_basic_auth_config)
 
 
+def _rev_ok(tokens, token, info, config_path, *, rev=None):
+    from .phone_login import verify_token_revision
+    return verify_token_revision(tokens, token, info, config_path, _load_basic_auth_config, current_rev=rev)
+
+
 def _opaque_device_id(user_id):
     return hashlib.sha256(f"jaeger-device:{user_id}".encode()).hexdigest()
 
@@ -210,11 +215,9 @@ def register_local_chat(app, tokens, config_path, *, models_provider=None, skill
                 raise _hermes_unauthorized()
             expires_at = info.get("expires_at")
             user_id = info.get("user_id")
-            if expires_at is None or not user_id:
+            if expires_at is None or not user_id or float(expires_at) < time.time():
                 raise _hermes_unauthorized()
-            if float(expires_at) < time.time():
-                raise _hermes_unauthorized()
-            if info.get("revision") != revision(self._config_path):
+            if not _rev_ok(self._tokens, token, info, self._config_path):
                 raise _hermes_unauthorized()
             return _opaque_device_id(user_id)
 
@@ -342,8 +345,9 @@ async def _standalone_native_auth(
             return web.json_response({"detail": "Invalid JSON"}, status=400)
         if not isinstance(body, dict):
             raise web.HTTPBadRequest()
-        current = fallback_tokens.get(str(body.get("refresh_token") or ""))
-        if not current or current.get("revision") != rev or "refresh_for" not in current or current["expires_at"] < time.time():
+        raw_refresh = str(body.get("refresh_token") or "")
+        current = fallback_tokens.get(raw_refresh)
+        if not current or not has_basic or "refresh_for" not in current or current["expires_at"] < time.time() or current.get("user_id") != f"basic:{basic.get('username', '').strip()}" or (current.get("revision") != rev and not (isinstance(current.get("revision"), (list, tuple)) and len(current["revision"]) == 3)):
             return web.json_response({"error": "session_expired", "detail": "Refresh token expired or invalid; start a new sign-in."}, status=401)
         username = str(current["display_name"])
         access = secrets.token_urlsafe(32)
@@ -510,7 +514,7 @@ async def _handle_standalone_fallback(
         if not token:
             return None
         info = fallback_tokens.get(token)
-        if not info or "refresh_for" in info or info["revision"] != rev:
+        if not info or "refresh_for" in info or not _rev_ok(fallback_tokens, token, info, hermes_config_path, rev=rev):
             return None
         if info["expires_at"] < time.time():
             fallback_tokens.pop(token, None)
@@ -683,7 +687,7 @@ def register_hermes_iphone_bridge_routes(
         if expires_at is None or not user_id or float(expires_at) < time.time():
             tokens.pop(token, None)
             raise _hermes_unauthorized()
-        if info.get("revision") != revision(config):
+        if not _rev_ok(tokens, token, info, config):
             raise _hermes_unauthorized()
         return _opaque_device_id(user_id)
 
