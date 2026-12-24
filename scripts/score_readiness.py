@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Reproducible objective readiness scorer & reconciler for JaegerAI.
 
-Reads ``docs/requirements/master_registry.json``, enforces strict anti-inflation
-rules (requiring on-disk SHA-256-verified structured JSON receipts under
-``docs/evidence/receipts/*.json`` before awarding ``live_verified`` or
-``sustained_proven`` credit in either ``maturity_impl`` or ``maturity_ops``),
-computes exact weighted Implementation and Operational Readiness scores by
-Category (A-E + M) and by Qualification Track (``software_hermes``,
-``physical_droid``, ``public_distribution``), and optionally updates
+Reads ``docs/requirements/master_registry.json``, enforces strict 7-level
+evidence-tier anti-inflation rules (requiring on-disk SHA-256-verified
+structured JSON receipts under ``docs/evidence/receipts/*.json`` whose declared
+``evidence_tier`` qualifies for the claimed maturity level and track), computes
+exact weighted Implementation and Operational Readiness scores by Category
+(A-E + M) and Qualification Track, and optionally updates
 ``docs/vision-recovery/DASHBOARD.md``.
 """
 
@@ -25,8 +24,12 @@ if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
 from readiness_receipts import (  # noqa: E402
+    EVIDENCE_TIER_MAX_OPS,
+    EVIDENCE_TIER_ORDER,
+    EVIDENCE_TIER_RANK,
     REPO_ROOT,
     VALID_OWNER_ACCEPTANCE,
+    load_and_validate_receipt_file,
     validate_requirement_receipts,
 )
 
@@ -171,10 +174,78 @@ def load_and_validate_registry(path: Path, *, repo_root: Path | None = None) -> 
 
     if errors:
         raise ValueError("Master requirements registry validation failed:\n  - " + "\n  - ".join(errors))
+
+    data["_loaded_receipts"] = {
+        rel: parsed for rel, (parsed, rcpt_errs) in receipt_cache.items() if parsed is not None and not rcpt_errs
+    }
     return data
 
 
-def compute_scores(data: dict[str, Any]) -> dict[str, Any]:
+def _resolve_receipt_map(data: dict[str, Any], repo_root: Path | None) -> dict[str, dict[str, Any]]:
+    cached = data.get("_loaded_receipts")
+    if isinstance(cached, dict):
+        return cached
+    root = repo_root.resolve() if repo_root is not None else REPO_ROOT
+    resolved: dict[str, dict[str, Any]] = {}
+    for req in data["requirements"]:
+        for rel in req.get("verification_receipts") or []:
+            if rel not in resolved:
+                parsed, errs = load_and_validate_receipt_file(rel, repo_root=root)
+                if parsed is not None and not errs:
+                    resolved[rel] = parsed
+    return resolved
+
+
+def _compute_evidence_tier_breakdown(
+    requirements: list[dict[str, Any]],
+    receipt_map: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    receipts_by_tier = {t: 0 for t in EVIDENCE_TIER_ORDER}
+    passing_receipts_by_tier = {t: 0 for t in EVIDENCE_TIER_ORDER}
+    reqs_by_highest_tier: dict[str, int] = {"none": 0, **{t: 0 for t in EVIDENCE_TIER_ORDER}}
+
+    unique_paths = sorted({rel for r in requirements for rel in (r.get("verification_receipts") or [])})
+    for rel in unique_paths:
+        parsed = receipt_map.get(rel)
+        if not parsed:
+            continue
+        tier = str(parsed.get("evidence_tier") or "")
+        if tier in receipts_by_tier:
+            receipts_by_tier[tier] += 1
+            if parsed.get("outcome") == "pass":
+                passing_receipts_by_tier[tier] += 1
+
+    for req in requirements:
+        passing_tiers = [
+            str(receipt_map[rel]["evidence_tier"])
+            for rel in (req.get("verification_receipts") or [])
+            if rel in receipt_map
+            and receipt_map[rel].get("outcome") == "pass"
+            and receipt_map[rel].get("evidence_tier") in EVIDENCE_TIER_RANK
+        ]
+        if not passing_tiers:
+            reqs_by_highest_tier["none"] += 1
+        else:
+            best = max(passing_tiers, key=lambda t: EVIDENCE_TIER_RANK[t])
+            reqs_by_highest_tier[best] += 1
+
+    tier_caps = {
+        t: {
+            "max_ops_maturity": EVIDENCE_TIER_MAX_OPS[t][0],
+            "max_ops_score": EVIDENCE_TIER_MAX_OPS[t][1],
+            **({"scope": "software_only"} if t == "conversational_model_execution" else {}),
+        }
+        for t in EVIDENCE_TIER_ORDER
+    }
+    return {
+        "receipts_by_tier": receipts_by_tier,
+        "passing_receipts_by_tier": passing_receipts_by_tier,
+        "requirements_by_highest_passing_tier": reqs_by_highest_tier,
+        "tier_max_ops_credit": tier_caps,
+    }
+
+
+def compute_scores(data: dict[str, Any], *, repo_root: Path | None = None) -> dict[str, Any]:
     by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
     by_track: dict[str, list[dict[str, Any]]] = defaultdict(list)
     unique_receipts: set[str] = set()
@@ -207,6 +278,8 @@ def compute_scores(data: dict[str, Any]) -> dict[str, Any]:
     core_five = [categories[c] for c in ("A", "B", "C", "D", "E") if c in categories]
     all_five_pass = bool(core_five) and all(c["passes_80_gate"] for c in core_five)
     sw_ready = tracks.get("software_hermes", {}).get("passes_80_gate", False)
+    receipt_map = _resolve_receipt_map(data, repo_root)
+    tier_breakdown = _compute_evidence_tier_breakdown(data["requirements"], receipt_map)
 
     return {
         "schema": data["schema"],
@@ -218,6 +291,7 @@ def compute_scores(data: dict[str, Any]) -> dict[str, Any]:
             "unique_verified_receipts": len(unique_receipts),
             "requirements_with_receipts": reqs_with_receipts,
         },
+        "evidence_tier_breakdown": tier_breakdown,
         "all_five_categories_above_80": all_five_pass,
         "software_hermes_track_above_80": sw_ready,
     }
@@ -225,12 +299,13 @@ def compute_scores(data: dict[str, Any]) -> dict[str, Any]:
 
 def render_dashboard_markdown(data: dict[str, Any], scores: dict[str, Any]) -> str:
     rs = scores["receipt_summary"]
+    etb = scores["evidence_tier_breakdown"]
     lines = [
         "# JaegerAI — Master Requirements & Objective Readiness Dashboard",
         "",
         f"> **Auto-generated from** `docs/requirements/master_registry.json` via `scripts/score_readiness.py` (`{scores['updated_utc']}`).",
         "> **Acceptance Bar:** Every core category (A–E) must independently exceed **80.0%** in both Implementation and Operational Readiness with reproducible evidence.",
-        f"> **Receipt Integrity Gate:** `live_verified` (85) and `sustained_proven` (100) require SHA-256-verified structured JSON receipts under `docs/evidence/receipts/*.json` ({rs['unique_verified_receipts']} unique receipts linked across {rs['requirements_with_receipts']} requirements).",
+        f"> **7-Tier Receipt Integrity Gate:** `live_verified` (85) and `sustained_proven` (100) require SHA-256-verified structured JSON receipts under `docs/evidence/receipts/*.json` with qualifying `evidence_tier` ({rs['unique_verified_receipts']} unique receipts linked across {rs['requirements_with_receipts']} requirements). Checksums verify artifact integrity, not independent proof across tiers.",
         "",
         "## 1. Core Category Readiness (A–E + M)",
         "",
@@ -244,15 +319,13 @@ def render_dashboard_markdown(data: dict[str, Any], scores: dict[str, Any]) -> s
             f"| **{cid}. {name}** | {stats['count']} | **{stats['impl_pct']:.2f}%** | **{stats['ops_pct']:.2f}%** | {gate} |"
         )
 
-    lines.extend(
-        [
-            "",
-            "## 2. Separate Qualification Tracks (Amendment F)",
-            "",
-            "| Qualification Track | Reqs | Implementation % | Operational Readiness % | >80% Gate |",
-            "|---|---:|---:|---:|---|",
-        ]
-    )
+    lines.extend([
+        "",
+        "## 2. Separate Qualification Tracks (Amendment F)",
+        "",
+        "| Qualification Track | Reqs | Implementation % | Operational Readiness % | >80% Gate |",
+        "|---|---:|---:|---:|---|",
+    ])
     for tid, stats in scores["qualification_tracks"].items():
         name = TRACK_NAMES.get(tid, tid)
         gate = "PASS" if stats["passes_80_gate"] else "OPEN"
@@ -260,15 +333,30 @@ def render_dashboard_markdown(data: dict[str, Any], scores: dict[str, Any]) -> s
             f"| **{name}** (`{tid}`) | {stats['count']} | **{stats['impl_pct']:.2f}%** | **{stats['ops_pct']:.2f}%** | {gate} |"
         )
 
-    lines.extend(
-        [
-            "",
-            "## 3. Active Unfinished Requirements Carry-Forward Ledger",
-            "",
-            "| ID | Initiative | Track | Impl | Ops | Receipts | Workstream | Top Remaining Blocker |",
-            "|---|---|---|---|---|---:|---|---|",
-        ]
-    )
+    lines.extend([
+        "",
+        "## 3. Evidence-Tier Breakdown (7-Level Anti-Inflation Gate)",
+        "",
+        "| Evidence Tier | Max Ops Credit | Total Linked Receipts | Passing Receipts | Reqs Backed (Highest Passing Tier) |",
+        "|---|---|---:|---:|---:|",
+        f"| `none` *(no passing receipt)* | `integration_tested` (70) | 0 | 0 | {etb['requirements_by_highest_passing_tier']['none']} |",
+    ])
+    for tier in EVIDENCE_TIER_ORDER:
+        cap = etb["tier_max_ops_credit"][tier]
+        scope_note = " *(software only)*" if cap.get("scope") == "software_only" else ""
+        lines.append(
+            f"| `{tier}` | `{cap['max_ops_maturity']}` ({cap['max_ops_score']}){scope_note} | "
+            f"{etb['receipts_by_tier'][tier]} | {etb['passing_receipts_by_tier'][tier]} | "
+            f"{etb['requirements_by_highest_passing_tier'][tier]} |"
+        )
+
+    lines.extend([
+        "",
+        "## 4. Active Unfinished Requirements Carry-Forward Ledger",
+        "",
+        "| ID | Initiative | Track | Impl | Ops | Receipts | Workstream | Top Remaining Blocker |",
+        "|---|---|---|---|---|---:|---|---|",
+    ])
     for r in data["requirements"]:
         if r["owner_acceptance"] == "accepted" and not r["remaining_blockers"]:
             continue

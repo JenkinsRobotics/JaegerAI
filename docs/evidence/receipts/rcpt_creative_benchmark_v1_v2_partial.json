@@ -22,9 +22,10 @@
     }
   ],
   "environment_class": "live_production",
+  "evidence_tier": "conversational_model_execution",
   "executed_utc": "2026-12-24T21:32:08Z",
   "git_commit": "2d988a69ad4b374c027af419318309639887bd53",
-  "integrity_sha256": "3e1e64a072d8cde5838c86374f8d8ca5e68e3fb14822bd4f943adcaf944f24e8",
+  "integrity_sha256": "8e027df8db979412ae715c101636d3bbf66b1a1b2fc20deae8448ee96e9600aa",
   "methodology": "Live creative engineering benchmark on included subscription codex:gpt-6.3-astra ($0 metered): baseline-v1 (commit 99f06e343) passed 9/12 (75.0%), post-upgrade-v2 (commit 2d988a69a) regressed to 7/12 (58.3%), unseen holdout-v2 passed 4/6 (66.7%), and evidence-bundle-v1 exported 14 sanitized passing receipts. Marked outcome=partial honestly because v2 regressed vs v1 and --extended-duration --verify-skill-context live runs remain pending Wave 3.",
   "outcome": "partial",
   "owner_acceptance": "pending",

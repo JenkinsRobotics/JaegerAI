@@ -14,6 +14,7 @@ REQUIRED_RECEIPT_FIELDS = (
     "receipt_id",
     "requirement_ids",
     "outcome",
+    "evidence_tier",
     "test_identity",
     "methodology",
     "git_commit",
@@ -65,6 +66,7 @@ def test_wave3_isolated_qualification_runs_all_10_probes_and_emits_valid_receipt
     assert receipt["schema"] == "jaeger-verification-receipt/v1"
     assert receipt["receipt_id"] == receipt_path.stem
     assert receipt["outcome"] == "pass"
+    assert receipt["evidence_tier"] == "gateway_api_integration"
     assert receipt["environment_class"] == "isolated_runtime"
     assert receipt["owner_acceptance"] == "pending"
     assert len(receipt["remaining_limitations"]) >= 2
@@ -102,6 +104,7 @@ def test_committed_wave3_evidence_and_receipt_integrity() -> None:
     assert receipt["schema"] == "jaeger-verification-receipt/v1"
     assert receipt["receipt_id"] == "rcpt_wave3_isolated_runtime_qualification"
     assert receipt["outcome"] == "pass"
+    assert receipt["evidence_tier"] == "gateway_api_integration"
     assert receipt["environment_class"] == "isolated_runtime"
     assert receipt["owner_acceptance"] == "pending"
     assert receipt["integrity_sha256"] == mod.compute_receipt_integrity_sha256(receipt)

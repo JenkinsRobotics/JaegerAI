@@ -12,9 +12,10 @@
     }
   ],
   "environment_class": "live_production",
+  "evidence_tier": "production_verification",
   "executed_utc": "2026-12-23T06:26:21Z",
   "git_commit": "b3b27e9667dc9b2be2b4dc650b12b27cb1da0577",
-  "integrity_sha256": "f78e34c2bd55fa328520b0488180eac44e920fe0cf300b31cbb4042ae1bd5a63",
+  "integrity_sha256": "d174a1f6bebb3b68346ff0bc52ec96f865b9676b97d3798f6a9693c0fd129500",
   "methodology": "Live Gateway qualification on 127.0.0.1:33418 (pid=33865): Stage 5C measured cold (34.93 ms) and warm (13.68 ms) /v1/models startup latency (93 models) and live multi-provider switches (codex:gpt-6-sol -> grok:grok-4.7 -> agy-gemini:gemini-4-neon-high -> codex:gpt-6-sol); Stage 5D ran soak_20261222_222621_b9f55c across 3 unattended engineering tasks with SHA-256 verified artifacts plus 1 fail-closed negative canary (4/4 expected outcomes, 0 false completions, RSS 188.11->193.36 MB, 0 orphan child PIDs, all_green=true).",
   "outcome": "pass",
   "owner_acceptance": "pending",

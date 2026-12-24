@@ -141,6 +141,7 @@ def _build_signed_receipt(
         "receipt_id": receipt_path.stem,
         "requirement_ids": requirement_ids,
         "outcome": outcome,
+        "evidence_tier": "gateway_api_integration",
         "test_identity": "scripts/qualify_wave3_isolated.py::wave3_isolated_runtime_qualification",
         "methodology": (
             "Booted an isolated ModularGatewayRuntime and aiohttp HTTP server on an ephemeral loopback "

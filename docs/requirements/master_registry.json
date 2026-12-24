@@ -1,6 +1,6 @@
 {
   "schema": "jaeger-master-requirements/v1",
-  "updated_utc": "2026-12-24T22:50:30Z",
+  "updated_utc": "2026-12-24T23:45:00Z",
   "acceptance_rules": {
     "category_threshold_pct": 80.0,
     "maturity_ladder": {
@@ -20,7 +20,38 @@
     "no_mock_ops_credit": true,
     "structured_receipt_required_for_live_or_sustained": true,
     "receipt_schema": "jaeger-verification-receipt/v1",
-    "preserve_unfinished_across_waves": true
+    "preserve_unfinished_across_waves": true,
+    "evidence_tier_enforcement": true,
+    "evidence_tiers": {
+      "synthetic_fixture": {
+        "max_ops_maturity": "unit_tested",
+        "max_ops_score": 55
+      },
+      "direct_module": {
+        "max_ops_maturity": "unit_tested",
+        "max_ops_score": 55
+      },
+      "gateway_api_integration": {
+        "max_ops_maturity": "integration_tested",
+        "max_ops_score": 70
+      },
+      "conversational_model_execution": {
+        "max_ops_maturity": "live_verified",
+        "max_ops_score": 85
+      },
+      "real_external_integration": {
+        "max_ops_maturity": "live_verified",
+        "max_ops_score": 85
+      },
+      "production_verification": {
+        "max_ops_maturity": "live_verified",
+        "max_ops_score": 85
+      },
+      "owner_acceptance": {
+        "max_ops_maturity": "sustained_proven",
+        "max_ops_score": 100
+      }
+    }
   },
   "initiatives": [
     "original_vision_recovery",
@@ -226,12 +257,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_e2e_runtime_autonomy_ws_parity.py",
         "packages/jaeger-gateway/tests/test_core_agent_reliability_contract.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -287,12 +318,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_conversational_settings.py",
         "packages/jaeger-gateway/tests/test_core_agent_reliability_contract.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -431,11 +462,11 @@
       "implementation_status": "partial",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_projects_crud.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -491,11 +522,11 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_plugin_hook_wiring.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -546,11 +577,11 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_settings_providers_tab.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -770,12 +801,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-finance/tests/test_jaeger_finance.py",
         "packages/jaeger-gateway/tests/test_personal_life_e2e.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -800,12 +831,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-shopping/tests/test_jaeger_shopping.py",
         "packages/jaeger-gateway/tests/test_personal_life_e2e.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -830,12 +861,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-travel/tests/test_jaeger_travel.py",
         "packages/jaeger-gateway/tests/test_personal_life_e2e.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -860,13 +891,13 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_intake_routes.py",
         "packages/jaeger-memory/tests/test_intake_store.py",
         "packages/jaeger-gateway/tests/test_intake_scheduler_wiring.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -893,11 +924,11 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-gateway/tests/test_life_briefing.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -976,12 +1007,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-memory/tests/test_unified_knowledge.py",
         "packages/jaeger-gateway/tests/test_knowledge_unified_tool.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -1034,12 +1065,12 @@
       "implementation_status": "done",
       "integration_status": "partial",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-cognition/tests/test_capability_gap.py",
         "packages/jaeger-cognition/tests/test_recurring_workflow.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -1064,12 +1095,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-skills/tests/test_skill_sandbox_probe.py",
         "packages/jaeger-cognition/tests/test_autodream_sandbox_gate.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
@@ -1094,12 +1125,12 @@
       "implementation_status": "done",
       "integration_status": "integrated",
       "maturity_impl": "live_verified",
-      "maturity_ops": "live_verified",
+      "maturity_ops": "integration_tested",
       "test_evidence": [
         "packages/jaeger-orchestration/tests/test_self_improvement_pipeline.py",
         "packages/jaeger-orchestration/tests/test_roadmap_planner.py"
       ],
-      "runtime_verification": "Wave 3 isolated_runtime Gateway qualification passed (10/10 probes, real HTTP + SQLite WAL read-back, receipt rcpt_wave3_isolated_runtime_qualification.json)",
+      "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],

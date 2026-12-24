@@ -27,9 +27,10 @@
     }
   ],
   "environment_class": "live_production",
+  "evidence_tier": "conversational_model_execution",
   "executed_utc": "2026-12-24T02:53:00Z",
   "git_commit": "55630e78c83fcdf023f6827da527657cd80f4afe",
-  "integrity_sha256": "604b6386b4e417a7d132cb998cc3ca0992de027e392837d8616ea92c65052d70",
+  "integrity_sha256": "ce65263835acfd458113e4f70b09c14fbf4b3d08ce618dd778b3f54d5aa3b99d",
   "methodology": "10 counterbalanced 50/50 AB/BA live benchmark pairs (20 executions) comparing JaegerAI (55630e78c, deployed Gateway pid=92221) vs unmodified Hermes Agent v1.1.0 on identical codex:gpt-6-sol (medium reasoning), 0 model fallbacks, fresh workspaces/memory per trial: Jaeger achieved 9/10 (90.0%) functional completion vs Hermes 4/10 raw (6/10 adjusted), 193/225 strictly blind code quality (4-1 pack wins), 0 timeouts, 2/2 real automatic context compactions survived on 7A_compaction_pressure_ledgerflow, and 2/2 unattended passes on 7C_unattended_monitord_v2.",
   "outcome": "pass",
   "owner_acceptance": "pending",

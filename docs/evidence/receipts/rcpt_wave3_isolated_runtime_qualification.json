@@ -7,9 +7,10 @@
     }
   ],
   "environment_class": "isolated_runtime",
+  "evidence_tier": "gateway_api_integration",
   "executed_utc": "2026-12-24T22:50:05.111593Z",
   "git_commit": "8ac9755c5232fec5ff1306159436503d17e0f63c",
-  "integrity_sha256": "d1340ee59d16251cf65ede099fd8fe69df989664b370823e0e5dd06bea3ed583",
+  "integrity_sha256": "99b7bbbfd407409cf49d94895cc14fe39997920ae5e633ffdb19ebdf9893c922",
   "methodology": "Booted an isolated ModularGatewayRuntime and aiohttp HTTP server on an ephemeral loopback port (127.0.0.1:0) backed by a disposable tmp JAEGER_STATE_DIR and tmp workspace, then executed 10 real end-to-end operational probes with fresh SQLite WAL read-backs and zero touches to ~/.jaeger, ~/.hermes, live servers, physical hardware, or metered LLM endpoints.",
   "outcome": "pass",
   "owner_acceptance": "pending",
