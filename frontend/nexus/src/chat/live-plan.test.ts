@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TRUST_TIERS,
   buildLivePlan,
   extractSafeCodePath,
   inferPopOutTarget,
@@ -102,4 +103,40 @@ test('isFullAccessMode identifies elevated host access states', () => {
   assert.equal(isFullAccessMode('yolo'), true);
   assert.equal(isFullAccessMode('ask_on_write'), false);
   assert.equal(isFullAccessMode('workspace_sandbox'), false);
+});
+
+test('TRUST_TIERS maps strictly to real Gateway execution-mode autonomy policies', () => {
+  assert.deepEqual(
+    TRUST_TIERS.map((t) => t.id),
+    ['ask_on_write', 'auto_accept_edits', 'workspace_sandbox'],
+  );
+  assert.deepEqual(
+    TRUST_TIERS.map((t) => t.label),
+    ['Ask', 'Edits', 'Auto'],
+  );
+});
+
+test('buildLivePlan includes active subagent runs alongside active turn', () => {
+  const plan = buildLivePlan(
+    { pending: null, turnState: 'idle' },
+    [{
+      agentId: 'sub_1',
+      title: 'Audit tokens',
+      role: 'QA',
+      status: 'running',
+      steps: 2,
+      startedAt: 1,
+      finishedAt: null,
+      project: '',
+      controlRevision: 0,
+      controlState: 'running',
+      deliveryIncomplete: false,
+      progress: [],
+    }],
+  );
+  assert.ok(plan);
+  assert.equal(plan.total, 1);
+  assert.equal(plan.steps[0].state, 'active');
+  assert.equal(plan.steps[0].steerable, false);
+  assert.ok(plan.headline.includes('Audit tokens'));
 });

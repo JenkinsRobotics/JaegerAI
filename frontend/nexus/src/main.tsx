@@ -504,6 +504,7 @@ function App() {
                   shortcuts="root"
                   name="Jaeger"
                   simple={workbench.mode === 'simple'}
+                  estopActive={snap.estop.active}
                   startBlank={new URLSearchParams(location.search).has('welcome')}
                   onRoutines={() => navigate('routines')}
                   onTogglePane={() => setWorkbench(openPanelInSideGroup(workbench, 'browser'))}

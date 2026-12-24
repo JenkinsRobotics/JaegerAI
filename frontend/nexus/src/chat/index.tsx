@@ -60,6 +60,7 @@ export type ChatModuleProps = {
   onReady?: (controller: ChatController) => void;
   name?: string;
   simple?: boolean;
+  estopActive?: boolean;
   startBlank?: boolean;
   onRoutines?: () => void;
   suggestions?: string[];
@@ -74,7 +75,7 @@ export type ChatModuleProps = {
   onOpenSettings?: (tab?: string) => void;
 };
 
-export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings }: ChatModuleProps) {
+export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings }: ChatModuleProps) {
   const initialRequest=useRef(chatRequest);
   const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
   const controller = created;
@@ -105,6 +106,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     }).catch(() => {});
   };
   const [rewindOpen, setRewindOpen] = useState(false);
+  const [rewindCheckpointId, setRewindCheckpointId] = useState<string>('');
   const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
@@ -426,7 +428,10 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
             onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)}
             sessionDiff={sessionDiff}
             onOpenReview={handleOpenReview}
-            onOpenRewind={() => setRewindOpen(true)}
+            onOpenRewind={(checkpointId) => {
+              setRewindCheckpointId(checkpointId || '');
+              setRewindOpen(true);
+            }}
             onPopOutCode={handlePopOutCode}
           />
         )}
@@ -448,6 +453,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           planBar={
             <LivePlanBar
               plan={livePlan}
+              estopActive={estopActive}
               canDirectSteer={Boolean(state.pending && state.sessionId && controller.gateway.composer?.steer)}
               onSteer={async (note) => {
                 if (!state.sessionId || !controller.gateway.composer?.steer) return false;
@@ -459,7 +465,17 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           }
         />
       </main>
-      {rewindOpen && <RewindDialog state={state} controller={controller} onClose={() => setRewindOpen(false)} />}
+      {rewindOpen && (
+        <RewindDialog
+          state={state}
+          controller={controller}
+          initialCheckpointId={rewindCheckpointId}
+          onClose={() => {
+            setRewindOpen(false);
+            setRewindCheckpointId('');
+          }}
+        />
+      )}
       {reviewOpen && (
         <ReviewPane
           state={state}

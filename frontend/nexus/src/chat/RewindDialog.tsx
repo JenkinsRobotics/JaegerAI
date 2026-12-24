@@ -19,17 +19,19 @@ function formatCheckpointTime(ts: number): string {
 export function RewindDialog({
   state,
   controller,
+  initialCheckpointId = '',
   onClose,
 }: {
   state: ChatState;
   controller: ChatController;
+  initialCheckpointId?: string;
   onClose: () => void;
 }) {
   const sessionId = state.sessionId;
   const turns = useMemo(() => rewindableMessages(state.rows), [state.rows]);
   const [diff, setDiff] = useState<SessionDiffInfo | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(true);
-  const [selectedCheckpoint, setSelectedCheckpoint] = useState<string>('');
+  const [selectedCheckpoint, setSelectedCheckpoint] = useState<string>(initialCheckpointId);
   const [selectedMessageId, setSelectedMessageId] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -48,10 +50,13 @@ export function RewindDialog({
     void controller.getSessionDiff(sessionId).then((res) => {
       if (!alive) return;
       setDiff(res);
+      if (initialCheckpointId && res?.checkpoints.some((c) => c.checkpointId === initialCheckpointId)) {
+        setSelectedCheckpoint(initialCheckpointId);
+      }
       setLoadingDiff(false);
     });
     return () => { alive = false; };
-  }, [controller, sessionId]);
+  }, [controller, sessionId, initialCheckpointId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

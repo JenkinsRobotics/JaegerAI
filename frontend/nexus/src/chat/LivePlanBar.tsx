@@ -72,7 +72,7 @@ export function LivePlanBar({
           onClick={() => setCollapsed((c) => !c)}
         >
           <span className="jg-plan-spinner" aria-hidden="true" />
-          <span className="jg-plan-summary">{plan.headline}</span>
+          <span className="jg-plan-summary">{estopActive ? `E-Stop latched · ${plan.headline}` : plan.headline}</span>
           <span className="jg-plan-progress">{plan.completed}/{plan.total}</span>
           <ChevronDown size={14} className="jg-plan-caret" aria-hidden="true" />
         </button>

@@ -39,7 +39,7 @@ export function Transcript({
   onOpenAgents?: () => void;
   sessionDiff?: SessionDiffInfo | null;
   onOpenReview?: () => void;
-  onOpenRewind?: () => void;
+  onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -304,13 +304,17 @@ function CheckpointPill({
 }: {
   badge: TurnCheckpointBadge;
   onOpenReview?: () => void;
-  onOpenRewind?: () => void;
+  onOpenRewind?: (checkpointId?: string) => void;
 }) {
   const shortId = badge.checkpointId ? badge.checkpointId.slice(0, 10) : null;
   const diffLabel =
     badge.changedFilesCount > 0
       ? `View diff (${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'})`
       : 'View diff';
+  const revertLabel =
+    badge.changedFilesCount > 0
+      ? `Revert ${badge.changedFilesCount} ${badge.changedFilesCount === 1 ? 'file' : 'files'}`
+      : 'Revert changes';
   return (
     <div className="jg-checkpoint-bar" role="group" aria-label="Turn checkpoint actions">
       {shortId ? <span className="jg-checkpoint-id">ckpt {shortId}</span> : null}
@@ -321,9 +325,9 @@ function CheckpointPill({
         </button>
       ) : null}
       {onOpenRewind ? (
-        <button type="button" className="jg-ckpt-btn jg-ckpt-warn" onClick={onOpenRewind}>
+        <button type="button" className="jg-ckpt-btn jg-ckpt-warn" onClick={() => onOpenRewind(badge.checkpointId)}>
           <RotateCcw size={12} aria-hidden="true" />
-          <span>Revert changes</span>
+          <span>{revertLabel}</span>
         </button>
       ) : null}
     </div>
@@ -346,7 +350,7 @@ const RowView = memo(function RowView({
   onOpenActivity?: () => void;
   checkpoint?: TurnCheckpointBadge | null;
   onOpenReview?: () => void;
-  onOpenRewind?: () => void;
+  onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
 }) {
   if (row.kind === 'failed') {
@@ -426,7 +430,7 @@ function ReplyView({
   onRetry: (rowId: string) => void;
   checkpoint?: TurnCheckpointBadge | null;
   onOpenReview?: () => void;
-  onOpenRewind?: () => void;
+  onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
 }) {
   return (
