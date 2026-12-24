@@ -21,11 +21,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_DIR = path.resolve(__dirname, '..');
 const DEFAULT_DIFFS = path.join(SKILL_DIR, 'references', 'intentional-diffs.json');
 
+function resolveDefaultJaegerDir() {
+  const local = path.resolve('frontend/nexus/src');
+  if (fs.existsSync(local)) return local;
+  if (process.env.JAEGER_REPO_DIR) {
+    const envDir = path.join(process.env.JAEGER_REPO_DIR, 'frontend', 'nexus', 'src');
+    if (fs.existsSync(envDir)) return envDir;
+  }
+  const homeFallback = path.join(os.homedir(), 'GitHub', 'JaegerAI', 'frontend', 'nexus', 'src');
+  return fs.existsSync(homeFallback) ? homeFallback : local;
+}
+
 function parseArgs(argv) {
   const args = {
     out: path.join(os.tmpdir(), 'jaeger-hermes-ui-parity'),
     hermesDir: undefined,
-    jaegerDir: path.resolve('frontend/nexus/src'),
+    jaegerDir: resolveDefaultJaegerDir(),
     url: null,
     selfTest: false,
     python: path.join(os.homedir(), '.jaeger', 'venv', 'bin', 'python'),

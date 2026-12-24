@@ -178,6 +178,34 @@ def audit_viewport(page, w: int, h: int, out_dir: str, tag: str):
             except Exception:
                 pass
 
+    # 4. Interactive toggle regressions (sidebar collapse width + Chats rail toggle on desktop/laptop)
+    toggle_checks = []
+    if w >= 1024:
+        brand = page.locator("#brand-toggle")
+        nav_sb = page.locator(".nav-sidebar")
+        if brand.count() > 0 and nav_sb.count() > 0 and brand.first.is_visible():
+            brand.first.click()
+            page.wait_for_timeout(120)
+            collapsed_w = nav_sb.first.evaluate("el => Math.round(el.getBoundingClientRect().width)")
+            toggle_checks.append({"check": "sidebar_collapse_width", "width": collapsed_w, "ok": collapsed_w <= 72})
+            if collapsed_w > 72:
+                geom["overflows"].append({"sel": ".nav-sidebar[collapsed]", "scrollW": collapsed_w, "clientW": 64})
+            brand.first.click()
+            page.wait_for_timeout(120)
+
+        chats_nav = page.locator('#nav-registry-root [data-nav-id="chats"]')
+        chats_col = page.locator(".chats-col")
+        if chats_nav.count() > 0 and chats_col.count() > 0 and chats_nav.first.is_visible():
+            before_vis = chats_col.first.is_visible()
+            chats_nav.first.click()
+            page.wait_for_timeout(120)
+            after_vis = chats_col.first.is_visible()
+            toggle_checks.append({"check": "chats_tab_toggles_rail", "before": before_vis, "after": after_vis, "ok": before_vis != after_vis})
+            if before_vis == after_vis:
+                geom["overlaps"].append({"a": "chats_tab_click", "b": "chats_col_toggle_noop", "overlapX": 1, "overlapY": 1})
+            chats_nav.first.click()
+            page.wait_for_timeout(120)
+
     shot_path = None
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
@@ -191,12 +219,14 @@ def audit_viewport(page, w: int, h: int, out_dir: str, tag: str):
         "geometry": geom,
         "hoverReveals": hover_reveals,
         "discoveredMenus": discovered_menus,
+        "toggleChecks": toggle_checks,
         "passed": (
             len(errors) == 0
             and len(geom["overlaps"]) == 0
             and len(geom["overflows"]) == 0
             and len(geom["crushed"]) == 0
             and len(geom["unnamedControls"]) == 0
+            and all(tc["ok"] for tc in toggle_checks)
         ),
     }
 
