@@ -1,0 +1,28 @@
+{
+  "$schema_version": 1,
+  "description": "Explicitly approved product differences between Hermes Agent and Jaeger AI (per docs/release-0.0.9/PRODUCT_SCOPE.md and DESIGN.md). Items here are tracked as intentional_diff instead of missing.",
+  "brandSynonyms": [
+    ["hermes", "jaeger"],
+    ["hermes agent", "jaeger ai"],
+    ["hermes market", "jaeger market"],
+    ["bot", "agent"],
+    ["bots", "agents"]
+  ],
+  "intentionalDiffs": [
+    {
+      "pattern": "group chat|group chats|room|rooms|new agent or group chat|agents and group chats",
+      "category": "menusAndActions",
+      "reason": "Group rooms retired per PRODUCT_SCOPE.md (C2, 0.0.9); bot-to-bot DMs stay."
+    },
+    {
+      "pattern": "hermes cloud|managed sandbox|nous girl",
+      "category": "menusAndActions",
+      "reason": "Hermes Cloud hosted branding is excluded; Jaeger AI runs local-first on user hardware."
+    },
+    {
+      "pattern": "pet-egg-wobble|pet-egg-glow|pet-egg-shadow|pet-reveal-pop|starmap-twinkle",
+      "category": "animations",
+      "reason": "Hermes companion pet egg animations replaced by Jaeger optional VRM Avatar & Worldview extensions."
+    }
+  ]
+}
