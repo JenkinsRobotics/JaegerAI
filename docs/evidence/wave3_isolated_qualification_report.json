@@ -1,8 +1,8 @@
 {
   "environment_class": "isolated_runtime",
-  "executed_utc": "2026-12-24T22:47:39.811543Z",
-  "git_commit": "25dc30f0c26151d7033e6341872907107ab20bc4",
-  "loopback_ephemeral_port": 61766,
+  "executed_utc": "2026-12-24T22:50:05.111593Z",
+  "git_commit": "8ac9755c5232fec5ff1306159436503d17e0f63c",
+  "loopback_ephemeral_port": 62320,
   "outcome": "pass",
   "passed_count": 10,
   "probes": [
@@ -12,7 +12,7 @@
         "models_count": 20,
         "settings_roundtrip_verified": true
       },
-      "elapsed_s": 5.215,
+      "elapsed_s": 4.803,
       "passed": true,
       "probe_id": "probe_01",
       "requirement_ids": [
@@ -32,7 +32,7 @@
           "wiki"
         ]
       },
-      "elapsed_s": 0.098,
+      "elapsed_s": 0.09,
       "passed": true,
       "probe_id": "probe_02",
       "requirement_ids": [
@@ -56,7 +56,7 @@
         "travel_packing_items": 17,
         "weekly_days": 7
       },
-      "elapsed_s": 0.041,
+      "elapsed_s": 0.039,
       "passed": true,
       "probe_id": "probe_03",
       "requirement_ids": [
@@ -74,7 +74,7 @@
         "group_id": "w3-room",
         "wal_message_count": 1
       },
-      "elapsed_s": 0.022,
+      "elapsed_s": 0.021,
       "passed": true,
       "probe_id": "probe_04",
       "requirement_ids": [
@@ -89,7 +89,7 @@
         "hermes_rollback_ok": true,
         "wal_backup_verified_entries": 2
       },
-      "elapsed_s": 0.042,
+      "elapsed_s": 0.041,
       "passed": true,
       "probe_id": "probe_05",
       "requirement_ids": [
@@ -117,7 +117,7 @@
         "roadmap_progress_pct": 33.33,
         "self_improvement_guards_ok": true
       },
-      "elapsed_s": 0.135,
+      "elapsed_s": 0.136,
       "passed": true,
       "probe_id": "probe_07",
       "requirement_ids": [
@@ -133,7 +133,7 @@
         "checkpoint_restore_ok": true,
         "crash_recovery_ok": true
       },
-      "elapsed_s": 0.421,
+      "elapsed_s": 0.384,
       "passed": true,
       "probe_id": "probe_08",
       "requirement_ids": [
@@ -148,7 +148,7 @@
         "projects_wal_crud_ok": true,
         "settings_providers_ok": true
       },
-      "elapsed_s": 0.056,
+      "elapsed_s": 0.048,
       "passed": true,
       "probe_id": "probe_09",
       "requirement_ids": [
@@ -165,7 +165,7 @@
         "privacy_killswitch_lifecycle_ok": true,
         "rep103_projection_ok": true
       },
-      "elapsed_s": 0.012,
+      "elapsed_s": 0.015,
       "passed": true,
       "probe_id": "probe_10",
       "requirement_ids": [
@@ -198,7 +198,7 @@
     "E-02",
     "E-04"
   ],
-  "runtime_build_id": "0.0.9+25dc30f0c261",
+  "runtime_build_id": "0.0.9+8ac9755c5232",
   "schema": "jaeger-wave3-isolated-qualification/v1",
   "total_count": 10
 }
