@@ -183,6 +183,23 @@ class _GovernorGuardedModel:
         base = getattr(self._inner, "active_model", getattr(self._inner, "primary", self._inner))
         return str(getattr(base, "model_id", getattr(base, "name", "local")))
 
+    @property
+    def active_model(self) -> Any:
+        return getattr(self._inner, "active_model", self._inner)
+
+    @property
+    def last_responder(self) -> Any:
+        resp = getattr(self._inner, "last_responder", None)
+        return resp if resp is not None else self._inner
+
+    @property
+    def fallbacks(self) -> Any:
+        return getattr(self._inner, "fallbacks", ())
+
+    @property
+    def last_attempts(self) -> Any:
+        return getattr(self._inner, "last_attempts", [])
+
     def profile(self, model_id: str | None = None) -> Any:
         return self._inner.profile(model_id or self.model_id)
 
@@ -217,6 +234,25 @@ def guard_local_model_port(
     """Ensure every local heavy-model leg (direct, JevRoutedModel, StickyFallbackModel) is governor-guarded."""
     if governor is None or model is None or isinstance(model, _GovernorGuardedModel):
         return model
+    from jaeger_models.preflight import PreflightGuardedModel
+
+    if isinstance(model, PreflightGuardedModel):
+        guarded_inner = guard_local_model_port(
+            model._inner,  # noqa: SLF001
+            governor=governor,
+            owner_tag=owner_tag,
+            is_autonomous=is_autonomous,
+        )
+        if guarded_inner is model._inner:  # noqa: SLF001
+            return model
+        return PreflightGuardedModel(
+            guarded_inner,
+            gate=model._gate,  # noqa: SLF001
+            is_autonomous=model._is_autonomous,  # noqa: SLF001
+            allow_local_fallback=model._allow_local_fallback,  # noqa: SLF001
+            local_fallback_model=model._local_fallback_model,  # noqa: SLF001
+            model_builder=model._model_builder,  # noqa: SLF001
+        )
     if isinstance(model, JevRoutedModel):
         return JevRoutedModel(
             local_model=guard_local_model_port(

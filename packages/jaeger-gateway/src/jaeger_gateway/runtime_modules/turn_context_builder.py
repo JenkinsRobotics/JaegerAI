@@ -30,8 +30,6 @@ def live_runtime_signature(rt: Any) -> dict[str, Any]:
 
 def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
     """Compact, cache-stable runtime truth superseding stale chat history (~180 tokens)."""
-    from .channel_bridge_service import agent_bus_prompt_notice
-
     commit_short = (rt._boot_git_commit or "unknown")[:9]
     version_label = f"v{rt._boot_app_version} · " if rt._boot_app_version else ""
     autonomy_val = getattr(rt._autonomy_mode, "value", str(rt._autonomy_mode))
@@ -84,20 +82,42 @@ def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
         "batch read-only checks; check recent chat messages before falling back to long-term memory; "
         "never claim you ran a search or action unless you called the tool in this turn.\n"
         "</runtime_truth>"
-        + agent_bus_prompt_notice(rt)
     )
 
 
 def learned_lessons_block(rt: Any, prompt: str) -> str:
     """Recall top Reflexion failure/correction/workflow lessons relevant to the current turn."""
+    from .memory_wiki_service import _transparency_service, effective_project_memory_scope
+
+    mode, pid = effective_project_memory_scope(rt)
+    if mode == "off":
+        return ""
     try:
         entries = rt.learning.recall(
             prompt,
             scopes=("user_profile", "decision_log", "learned_knowledge"),
-            limit=3,
+            limit=6 if mode == "project_only" else 3,
             stamp_recall=True,
-            shared_only=True,
+            shared_only=(mode != "project_only"),
         )
+        if mode == "project_only":
+            if not pid:
+                return ""
+            svc = _transparency_service(rt)
+            allowed_ids = {
+                r.id
+                for r in svc.list_records(
+                    scope="project",
+                    project_id=pid,
+                    kind="learning",
+                    respect_project_mode=True,
+                    limit=200,
+                )
+            }
+            entries = [
+                e for e in entries
+                if f"learning:{e.entry_id}" in allowed_ids or e.subject == pid
+            ][:3]
     except Exception:  # noqa: BLE001
         return ""
     if not entries:
@@ -120,13 +140,44 @@ def authorized_mode_prompt_note(rt: Any) -> str:
 
 
 def volatile_turn_tail(
-    rt: Any, session_id: str, prompt: str, *, share_owner_context: bool = False, recall_lessons: bool = False
+    rt: Any,
+    session_id: str,
+    prompt: str,
+    *,
+    share_owner_context: bool = False,
+    recall_lessons: bool = False,
+    active_model_info: Mapping[str, Any] | None = None,
 ) -> str:
     """Volatile per-turn tail placed AFTER the cache-stable system prefix and deferred tool catalog."""
     now_local = datetime.now().astimezone()
     tz_name = now_local.tzname() or "local"
     live_clock = now_local.strftime(f"%A, %B %d, %Y · %I:%M %p {tz_name}").replace(" 0", " ")
     parts = [f"\nCurrent local date/time: {live_clock} (ISO: {now_local.isoformat(timespec='minutes')})."]
+    model_info = active_model_info
+    if model_info is None:
+        run_ctx_model = (ACTIVE_RUN_CONTEXT.get() or {}).get("active_model_info")
+        if isinstance(run_ctx_model, Mapping):
+            model_info = run_ctx_model
+    if isinstance(model_info, Mapping) and model_info.get("model_id"):
+        mid = str(model_info["model_id"])
+        prov = str(model_info.get("provider") or "unknown")
+        route = str(model_info.get("route") or "default")
+        saved_primary = str(model_info.get("saved_primary") or "").strip()
+        effort = str(model_info.get("reasoning_effort") or "medium").strip()
+        diff_note = (
+            f"; saved_primary={saved_primary} (differs from active turn model)"
+            if saved_primary and saved_primary != mid and not saved_primary.endswith(f":{mid}")
+            else (f"; saved_primary={saved_primary}" if saved_primary else "")
+        )
+        parts.append(
+            f"\nActive turn model: {mid} (session={session_id}, provider={prov}, route={route}, reasoning_effort={effort}{diff_note})."
+        )
+    if share_owner_context:
+        from .channel_bridge_service import agent_bus_prompt_notice
+
+        bus_notice = agent_bus_prompt_notice(rt)
+        if bus_notice:
+            parts.append(bus_notice)
     from ..routes_session_context import session_disabled_context_ids
 
     disabled_ctx = session_disabled_context_ids(getattr(rt, "state_dir", None), session_id)

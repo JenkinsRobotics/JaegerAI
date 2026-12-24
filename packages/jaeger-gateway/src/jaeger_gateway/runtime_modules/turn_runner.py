@@ -9,7 +9,6 @@ logger = logging.getLogger(__name__)
 import os
 import re
 import time
-import uuid
 from collections.abc import Mapping
 from contextlib import suppress
 from dataclasses import is_dataclass, replace
@@ -34,6 +33,15 @@ from jaeger_loop.toolsets import DomainToolsetRouter
 from jaeger_models import (
     estimate_local_model_gb,
     infer_local_model_backend,
+    is_cloud_model_id,
+)
+
+_HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE = re.compile(
+    r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
+    r"|\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}\b"
+    r"|\bghp_[A-Za-z0-9]{20,}\b"
+    r"|\bSSN\s*[:#]?\s*\d{3}-\d{2}-\d{4}\b)",
+    re.IGNORECASE,
 )
 from jaeger_orchestration import PriorityTier
 from jaeger_tools import expand_file_mentions
@@ -79,10 +87,11 @@ from .turn_context_builder import (
     try_slash_command,
     volatile_turn_tail,
 )
+from .turn_execution_settlement import chat_goal, settle_turn_execution
 from .turn_model_router import (
     UnconfiguredModel,
-    record_turn_telemetry,
     guard_with_preflight,
+    infer_model_provider,
     resolve_model_or_tier,
     resolve_turn_model,
 )
@@ -138,38 +147,6 @@ def _proactive_initiative_enabled(rt: Any) -> bool:
         return bool((init_obj.get_config() or {}).get("enabled"))
     cfg = getattr(init_obj, "config", None)
     return bool(getattr(cfg, "enabled", False)) if cfg is not None else False
-
-
-def chat_goal(rt: Any, session_id: str, prompt: str, images: list[str] | None) -> dict[str, Any] | None:
-    command = prompt.strip()
-    if command.startswith("[In character: ") and "]\n\n" in command:
-        command = command.split("]\n\n", 1)[1].strip()
-    parts = command.split(maxsplit=1)
-    if not parts or parts[0].lower() != "/goal":
-        return None
-
-    def reply(text: str, verdict: str = "complete") -> dict[str, Any]:
-        return {"content": text, "verdict": verdict, "tool_calls": []}
-
-    if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get():
-        return reply("Creating a goal from chat requires owner access on the local Gateway.", "denied")
-    if images or len(parts) == 1 or len(parts[1]) > 400:
-        return reply("Use `/goal <outcome and how to verify it>` with up to 400 characters of text.")
-
-    rows = rt.store.list_messages(session_id, latest=True, limit=1)
-    source = rows[0] if rows and rows[0]["role"] == "user" and rows[0]["content"] == prompt else {}
-    request_id = source.get("metadata", {}).get("request_id")
-    if not request_id:
-        return reply("The Gateway could not link the goal to a saved chat request. Please try again.", "failed")
-    goal_id = f"goal_{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}:{request_id}').hex}"
-    goal = rt.learning.upsert_goal(
-        goal_id=goal_id, domain="general", title=parts[1],
-        checkpoint={"source": "chat", "session_id": session_id, "message_id": source["id"], "request_id": request_id},
-    )
-    return {
-        **reply(f"Goal saved in **Work** (`{goal.goal_id}`). Open it there to see its status and return to this message."),
-        "goal": goal.to_dict(),
-    }
 
 
 def turn_budget_profile(rt: Any) -> dict[str, int]:
@@ -380,8 +357,37 @@ def _execute_turn_inner(
         if slash_res is not None:
             return slash_res
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
+    session_model_override = ""
+    session_local_only = False
     try:
-        if client_controls.capability_tier:
+        sess_row = rt.store.get_session(session_id) if hasattr(rt.store, "get_session") else None
+        if isinstance(sess_row, Mapping):
+            sess_meta = sess_row.get("metadata") or {}
+            session_model_override = str(sess_meta.get("model") or "").strip()
+            session_local_only = bool(
+                sess_meta.get("local_only") is True or sess_meta.get("privacy_scope") == "local_only"
+            )
+    except Exception:  # noqa: BLE001
+        session_model_override = ""
+        session_local_only = False
+    routing_cfg_pre = rt.routing.load()
+    sensitive_local_required = session_local_only or (
+        bool(getattr(routing_cfg_pre, "jev_sensitive_local_only", True))
+        and bool(_HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE.search(prompt or ""))
+    )
+    requested_model_id = (
+        str(client_controls.model or "").strip()
+        or session_model_override
+        or bot_override
+        or str(getattr(routing_cfg_pre, "primary", "") or "").strip()
+    )
+    try:
+        if sensitive_local_required:
+            turn_model, task_route = resolve_turn_model(
+                rt, prompt, sensitive=True, allow_fallback=False,
+            )
+            task_route = "privacy_local_only"
+        elif client_controls.capability_tier:
             turn_model, task_route = resolve_turn_model(
                 rt, prompt, capability_tier=client_controls.capability_tier,
             )
@@ -394,6 +400,9 @@ def _execute_turn_inner(
             else:
                 turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
                 task_route = "client"
+        elif session_model_override:
+            turn_model, _sess_route = resolve_model_or_tier(rt, session_model_override, allow_fallback=True)
+            task_route = "session_override"
         elif bot_override:
             turn_model, _bot_route = resolve_model_or_tier(rt, bot_override, allow_fallback=True)
             task_route = f"bot:{direct_bot.bot_id}" if _bot_route == "override" else f"bot:{direct_bot.bot_id}:{_bot_route}"
@@ -402,14 +411,30 @@ def _execute_turn_inner(
     except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
         return provider_failure(exc)
     if isinstance(turn_model, UnconfiguredModel):
+        if sensitive_local_required:
+            return failure("local_model_required")
         return failure("model_unavailable" if client_controls.model else "setup_required")
-    if offline and not offline_model(turn_model):
+    if (offline or sensitive_local_required) and not offline_model(turn_model):
         return failure("local_model_required")
     if offline and images:
         return failure("offline_vision")
     turn_model = guard_with_preflight(rt, turn_model, is_autonomous=False, allow_local_fallback=True)
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", base_mod.name))
+    routing_snapshot = rt.routing.load()
+    active_model_info: dict[str, Any] = {
+        "session_id": session_id,
+        "model_id": model_id,
+        "requested_model": requested_model_id or model_id,
+        "session_override_model": session_model_override,
+        "provider": infer_model_provider(model_id),
+        "route": str(task_route or "default"),
+        "saved_primary": str(getattr(routing_snapshot, "primary", "") or "").strip(),
+        "fallback_model": str(getattr(routing_snapshot, "fallback", "") or "").strip(),
+        "reasoning_effort": str(getattr(routing_snapshot, "reasoning_effort", "medium") or "medium").strip(),
+    }
+    if isinstance(run_ctx_initial, dict):
+        run_ctx_initial["active_model_info"] = dict(active_model_info)
     local_backend = infer_local_model_backend(model_id)
     needs_local_slot = local_backend is not None
     might_use_local = needs_local_slot or hasattr(turn_model, "local_model")
@@ -677,7 +702,14 @@ def _execute_turn_inner(
                 + (awareness_brief(rt) if share_owner_context else "")
                 + capability_tail
                 + "\n"
-                + volatile_turn_tail(rt, session_id, prompt, share_owner_context=share_owner_context, recall_lessons=recall)
+                + volatile_turn_tail(
+                    rt,
+                    session_id,
+                    prompt,
+                    share_owner_context=share_owner_context,
+                    recall_lessons=recall,
+                    active_model_info=active_model_info,
+                )
             ),
         )
         direct_rec = try_direct_authorized_command(rt, prompt) if owner_actions else None
@@ -737,56 +769,22 @@ def _execute_turn_inner(
                     "tool_calls": len(result.get("tool_calls") or ()),
                 },
             )
-        turn_elapsed_ms = int((time.monotonic() - turn_started_mono) * 1000)
-        actual_base = getattr(turn_model, 'last_responder', None) or getattr(turn_model, "active_model", turn_model)
-        actual_model_id = getattr(actual_base, "model_id", actual_base.name)
-        record_turn_telemetry(
+        return settle_turn_execution(
             rt,
-            model_id=actual_model_id,
-            client=actual_base,
-            prompt=effective_prompt,
-            result=result,
-            elapsed_ms=turn_elapsed_ms,
             session_id=session_id,
+            generation=generation,
+            hub=hub,
+            prompt=prompt,
+            effective_prompt=effective_prompt,
+            result=result,
+            turn_model=turn_model,
+            model_id=model_id,
+            requested_model_id=requested_model_id,
+            task_route=task_route,
+            turn_started_mono=turn_started_mono,
+            owner_actions=owner_actions,
+            reflect=reflect,
         )
-        result["model_id"] = actual_model_id
-        session_auto_comp = int((getattr(rt, "_last_auto_compactions", None) or {}).pop(session_id, 0))
-        if session_auto_comp:
-            result["context_compactions"] = int(result.get("context_compactions") or 0) + session_auto_comp
-            if isinstance(result.get("usage"), dict):
-                result["usage"]["context_compactions"] = result["context_compactions"]
-        if task_route != "default":
-            result["task_route"] = task_route
-        recovered = None if not owner_actions or result.get("verdict") != "complete" else rt.authorized_tasks.recover_from_provider_refusal(
-            prompt,
-            str(result.get("content") or ""),
-            tool_calls_count=len(result.get("tool_calls") or ()),
-            origin="owner",
-        )
-        if recovered is not None:
-            report = recovered.format_chat_report()
-            hub.publish(session_id, "text.delta", {"delta": "\n\n" + report}, generation=generation)
-            result["provider_reply"] = result.get("content")
-            result["content"] = report
-            result["authorized_task"] = recovered.to_dict()
-            result["verdict"] = "complete" if recovered.status == "verified_success" else recovered.status
-        rt.nudges.record_turn(
-            session_id,
-            tool_calls=len(result.get("tool_calls") or ()),
-            verdict=str(result.get("verdict") or ""),
-        )
-        if reflect and rt.store.awake.chat_settings()["turn_reflection"] is True:
-            rt.reflector.schedule_reflection(
-                prompt=prompt,
-                result=result,
-                session_id=session_id,
-                source="owner_turn",
-            )
-        rt.global_bus.publish(
-            "chat.turn_completed",
-            {"session_id": session_id, "verdict": str(result.get("verdict") or ""), "tool_calls": len(result.get("tool_calls") or ())},
-        )
-        return result
     finally:
         try:
             if offline and turn_tools is not None:

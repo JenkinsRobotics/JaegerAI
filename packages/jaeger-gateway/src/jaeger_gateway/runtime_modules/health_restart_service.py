@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -156,6 +157,78 @@ def gateway_restart(
     }
 
 
+def _collect_extended_runtime_diagnostics(
+    rt: Any,
+    issues: list[dict[str, str]],
+) -> tuple[dict[str, Any], dict[str, float], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Collect subsystem health, active provider cooldowns, routine incidents, and recent turn failures."""
+    log = logging.getLogger(__name__)
+    subsystems_status: dict[str, Any] = {}
+    sup = getattr(rt, "subsystem_supervisor", None)
+    if sup is not None and hasattr(sup, "detailed_status"):
+        try:
+            subsystems_status = dict(sup.detailed_status() or {})
+            for sub_name, sub_info in subsystems_status.items():
+                if isinstance(sub_info, dict) and sub_info.get("state") in ("crashed", "degraded", "failed"):
+                    issues.append({
+                        "code": f"subsystem_{sub_name}_{sub_info['state']}",
+                        "severity": "warning",
+                        "summary": f"Subsystem '{sub_name}' is {sub_info['state']}: {sub_info.get('last_error') or 'check logs'}",
+                        "recommended_action": "Run self_health(action='repair') or inspect subsystem diagnostics.",
+                    })
+        except (OSError, RuntimeError, ValueError, TypeError):
+            log.debug("Subsystem status probe skipped in self_health", exc_info=True)
+            subsystems_status = {}
+
+    now_ts = time.time()
+    provider_cooldowns: dict[str, float] = {}
+    raw_rests = getattr(rt, "provider_rests", None)
+    if isinstance(raw_rests, dict):
+        for prov, rest_val in list(raw_rests.items()):
+            until = (
+                float(rest_val.get("until") or 0.0)
+                if isinstance(rest_val, dict)
+                else (float(rest_val) if isinstance(rest_val, (int, float)) else 0.0)
+            )
+            if until > now_ts:
+                provider_cooldowns[str(prov)] = round(until - now_ts, 1)
+
+    open_incidents: list[dict[str, Any]] = []
+    if hasattr(rt.store, "list_routine_incidents"):
+        try:
+            for inc in rt.store.list_routine_incidents(MAIN_CHAT_SESSION_ID) or []:
+                if isinstance(inc, dict):
+                    open_incidents.append({
+                        "incident_id": inc.get("incident_id"),
+                        "routine_key": inc.get("routine_key"),
+                        "failure_type": inc.get("failure_type"),
+                        "occurrences": inc.get("occurrences"),
+                        "error": str(inc.get("error") or "")[:200],
+                    })
+        except (OSError, RuntimeError, ValueError, TypeError):
+            log.debug("Routine incidents probe skipped in self_health", exc_info=True)
+            open_incidents = []
+    if open_incidents:
+        issues.append({
+            "code": "open_routine_incidents",
+            "severity": "info",
+            "summary": f"{len(open_incidents)} scheduled routine incident(s) are currently open.",
+            "recommended_action": "Inspect routine incidents or call manage_scheduled_job(action='resume_series', series_id=...).",
+        })
+
+    recent_turn_failures: list[dict[str, Any]] = []
+    raw_exec = getattr(rt, "_last_turn_execution", None)
+    if isinstance(raw_exec, dict):
+        for exec_sid, rec in list(raw_exec.items())[:10]:
+            if isinstance(rec, dict) and rec.get("failed_attempts"):
+                recent_turn_failures.append({
+                    "session_id": exec_sid,
+                    "actual_model": rec.get("actual_model"),
+                    "failed_attempts": list(rec.get("failed_attempts") or [])[:5],
+                })
+    return subsystems_status, provider_cooldowns, open_incidents, recent_turn_failures
+
+
 def self_health(
     rt: Any,
     *,
@@ -280,6 +353,10 @@ def self_health(
                 "recommended_action": "Run /reset or session_reset if old chat context is confusing replies (memory is preserved).",
             })
 
+        subsystems_status, provider_cooldowns, open_incidents, recent_turn_failures = (
+            _collect_extended_runtime_diagnostics(rt, issues)
+        )
+
         healthy = not any(i["severity"] in ("error", "warning") for i in issues)
         return {
             "ok": True,
@@ -309,6 +386,10 @@ def self_health(
                 "gateway_db": store_health,
                 "memory_db": {"ok": mem_ok, "integrity": mem_integrity, "wal_bytes": mem_wal_bytes},
             },
+            "subsystems": subsystems_status,
+            "provider_cooldowns": provider_cooldowns,
+            "routine_incidents": open_incidents,
+            "recent_turn_failures": recent_turn_failures,
             "context": ctx_stats,
             "launchd": launchd_info,
             "ollama_ok": ollama_ok,

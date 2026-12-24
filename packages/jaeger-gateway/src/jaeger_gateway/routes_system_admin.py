@@ -552,7 +552,7 @@ def register_system_admin_routes(
         if runtime_info is not None:
             try:
                 extra = runtime_info()
-            except Exception:  # noqa: BLE001
+            except (OSError, RuntimeError, ValueError, TypeError):
                 extra = {"degraded_probe": True}
 
         subsystems_info = (
@@ -611,7 +611,7 @@ def register_system_admin_routes(
                         if usage.get("resets_at"):
                             bucket["resets_at"] = str(usage["resets_at"])
                 provider_summary = list(grouped.values())
-            except Exception:  # noqa: BLE001
+            except (OSError, RuntimeError, ValueError, TypeError):
                 provider_summary = []
 
         # Sanitized job & storage counters (counts & byte sizes only — zero prompts or transcripts).

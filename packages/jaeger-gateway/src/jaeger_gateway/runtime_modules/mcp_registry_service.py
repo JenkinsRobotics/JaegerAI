@@ -4,6 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+import json
+import os
+from pathlib import Path
+import tempfile
 from typing import Any
 
 from jaeger_mcp import (
@@ -284,8 +288,44 @@ def delete_mcp_server(rt: Any, name: str) -> list[dict[str, Any]]:
     return res
 
 
+def is_mcp_globally_enabled(state_dir: Path | None) -> bool:
+    if state_dir is None:
+        return True
+    policy_path = Path(state_dir) / "mcp_policy.json"
+    if not policy_path.is_file():
+        return True
+    try:
+        raw = json.loads(policy_path.read_text(encoding="utf-8"))
+        if isinstance(raw, Mapping) and "enabled" in raw:
+            return bool(raw["enabled"])
+    except (OSError, ValueError):
+        return True
+    return True
+
+
+def set_mcp_globally_enabled(rt: Any, enabled: bool) -> bool:
+    state_dir = Path(getattr(rt, "state_dir", Path.home() / ".jaeger"))
+    policy_path = state_dir / "mcp_policy.json"
+    policy_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=policy_path.parent, delete=False, mode="w", encoding="utf-8") as fp:
+        json.dump({"enabled": bool(enabled)}, fp, indent=2)
+        fp.write("\n")
+        tmp = fp.name
+    os.replace(tmp, policy_path)
+    mcp_mgr = getattr(rt, "mcp", None)
+    mcp_cfg = getattr(rt, "_mcp_config_path", None)
+    if mcp_mgr is not None and hasattr(mcp_mgr, "reload") and mcp_cfg is not None:
+        reload_mcp_servers(rt)
+    return bool(enabled)
+
+
 def reload_mcp_servers(rt: Any) -> list[dict[str, Any]]:
-    configs = load_mcp_server_configs(rt._mcp_config_path)
+    state_dir = getattr(rt, "state_dir", None)
+    configs = (
+        load_mcp_server_configs(rt._mcp_config_path)
+        if is_mcp_globally_enabled(state_dir)
+        else []
+    )
     res = rt.mcp.reload(configs, registry=rt.tools)
     invalidate_session_tool_registries(rt)
     return res

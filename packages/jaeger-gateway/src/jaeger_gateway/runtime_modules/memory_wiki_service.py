@@ -17,8 +17,72 @@ from jaeger_skills import (
 )
 from jaeger_skills.workspace import SkillStoreError, legacy_auto_capture
 
+logger = logging.getLogger(__name__)
 
-def list_memory_facts(rt: Any, *, subject: str | None = None, query: str = "", limit: int = 50) -> dict[str, Any]:
+
+def _transparency_service(rt: Any) -> Any:
+    from jaeger_memory.transparency import MemoryTransparencyService
+
+    svc = getattr(rt, "memory_transparency", None)
+    if svc is not None:
+        return svc
+    return MemoryTransparencyService(
+        memory_store=getattr(rt, "memory", None),
+        learning_store=getattr(rt, "learning", None),
+        wiki_store=getattr(rt, "wiki", None),
+        state_dir=getattr(rt, "state_dir", None),
+    )
+
+
+def effective_project_memory_scope(rt: Any) -> tuple[str, str | None]:
+    """Return ``(mode, project_id)`` where mode is 'default', 'project_only', or 'off'."""
+    ws = getattr(rt, "workspace", None)
+    ws_str = str(ws).strip() if ws is not None else ""
+    candidates: list[str] = []
+    if ws_str:
+        candidates.append(ws_str)
+        name = Path(ws_str).name
+        if name and name != ws_str:
+            candidates.append(name)
+    try:
+        svc = _transparency_service(rt)
+        for cand in candidates:
+            info = svc.get_project_memory_scope(cand)
+            mode = str(info.get("mode") or "default")
+            if mode in ("off", "project_only"):
+                return mode, cand
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        logger.debug("Could not query project memory scope from transparency service", exc_info=True)
+    state_dir = getattr(rt, "state_dir", None)
+    if state_dir is not None:
+        try:
+            import json
+
+            cfg_path = Path(state_dir) / "memory_transparency_config.json"
+            if cfg_path.is_file():
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                mode = str((cfg or {}).get("project_memory_scope") or "default")
+                if mode in ("off", "project_only"):
+                    return mode, (ws_str or None)
+        except (OSError, ValueError, TypeError):
+            logger.debug("Could not read memory_transparency_config.json", exc_info=True)
+    return "default", (ws_str or None)
+
+
+def list_memory_facts(
+    rt: Any,
+    *,
+    subject: str | None = None,
+    query: str = "",
+    limit: int = 50,
+    include_learning: bool = False,
+    explain_id: str | None = None,
+    scope: str | None = None,
+    project_id: str | None = None,
+) -> dict[str, Any]:
+    if explain_id and str(explain_id).strip():
+        svc = _transparency_service(rt)
+        return {"ok": True, "explanation": svc.explain_record(str(explain_id).strip()).to_dict()}
     cap = max(1, min(int(limit or 50), 200))
     q = (query or "").strip().lower()
     with rt.memory._connect() as conn:  # noqa: SLF001
@@ -37,15 +101,42 @@ def list_memory_facts(rt: Any, *, subject: str | None = None, query: str = "", l
         for r in rows
         if not q or q in str(r[1]).lower() or q in str(r[2]).lower() or q in str(r[3] or "").lower()
     ][:cap]
-    return {"facts": facts, "count": len(facts)}
+    out: dict[str, Any] = {"facts": facts, "count": len(facts)}
+    if include_learning or scope or project_id:
+        svc = _transparency_service(rt)
+        recs = svc.list_records(
+            scope=scope or None,
+            project_id=project_id or None,
+            query=query or None,
+            limit=cap,
+            respect_project_mode=bool(project_id),
+        )
+        out["records"] = [r.to_dict() for r in recs]
+        out["records_count"] = len(recs)
+    return out
 
 
 def memory_snapshot_block(rt: Any, *, max_chars: int = 1800) -> str:
     """Frozen, deterministically sorted snapshot of persisted SQLite memory (Hermes MEMORY.md pattern)."""
+    mode, pid = effective_project_memory_scope(rt)
+    if mode == "off":
+        return ""
     try:
-        data = list_memory_facts(rt, limit=40)
-        facts = list(data.get("facts") or [])
-    except Exception:  # noqa: BLE001
+        if mode == "project_only":
+            if not pid:
+                return ""
+            svc = _transparency_service(rt)
+            recs = svc.list_records(scope="project", project_id=pid, respect_project_mode=True, limit=40)
+            facts = []
+            for r in recs:
+                if r.kind in ("fact", "user") and ":" in r.key:
+                    subj, fkey = r.key.split(":", 1)
+                    facts.append({"subject": subj, "key": fkey, "value": r.text, "category": r.category})
+        else:
+            data = list_memory_facts(rt, limit=40)
+            facts = list(data.get("facts") or [])
+    except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
+        logger.debug("Could not assemble memory snapshot block", exc_info=True)
         return ""
     if not facts:
         return ""
@@ -72,8 +163,19 @@ def forget_memory_fact(rt: Any, *, key: str, subject: str = "user") -> dict[str,
     clean_key = (key or "").strip()
     if not clean_key:
         raise ValueError("key is required")
+    if clean_key.startswith(("learning:", "fact:", "wiki:")) or clean_key.startswith("mem_"):
+        record_id = f"learning:{clean_key}" if clean_key.startswith("mem_") else clean_key
+        svc = _transparency_service(rt)
+        res = svc.forget_record(record_id, cascade=True)
+        if record_id.startswith("fact:") and getattr(rt, "identity", None) is not None:
+            export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
+        return {"deleted": record_id, "subject": subject, "removed_rows": res["count"], "removed": res["removed"]}
     with rt.memory._connect() as conn:  # noqa: SLF001
         cur = conn.execute("DELETE FROM facts WHERE subject = ? AND key = ?", (subject, clean_key))
+        try:
+            conn.execute("DELETE FROM memory_record_meta WHERE record_id = ?", (f"fact:{subject}:{clean_key}",))
+        except Exception:  # noqa: BLE001
+            logger.debug("memory_record_meta table absent during forget_memory_fact", exc_info=True)
     export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
     return {"deleted": clean_key, "subject": subject, "removed_rows": cur.rowcount}
 
@@ -315,15 +417,19 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
     skills_dirs = [
         ("state", rt.state_dir / "skills"),
         ("workspace", rt.workspace / "skills"),
+        ("workspace", rt.workspace / ".agents" / "skills"),
         ("shared", shared_root),
     ]
     scan_cache_dir = rt.state_dir / "skill-scan-cache"
     sig_parts: list[tuple[str, float, int]] = []
     md_entries: list[tuple[str, Path]] = []
+    seen_skill_names: set[str] = set()
     for source_label, root in skills_dirs:
         if not root.is_dir():
             continue
         for md in _iter_skill_mds(root, limit=150):
+            if md.parent.name in seen_skill_names:
+                continue
             if md.parent.name.startswith("auto-"):
                 try:
                     text = WorkspaceSkillStore(root.parent).load(name=md.parent.name)
@@ -332,6 +438,7 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
                     continue
                 if is_boilerplate_auto_skill(md.parent.name, text):
                     continue
+            seen_skill_names.add(md.parent.name)
             try:
                 st = md.stat()
                 sig_parts.append((str(md), st.st_mtime, st.st_size))

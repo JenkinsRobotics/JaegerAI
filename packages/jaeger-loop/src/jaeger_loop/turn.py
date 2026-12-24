@@ -94,6 +94,8 @@ class _TurnState:
     mailbox: Any = None
     cancel_scope: Any = None
     receipt: TurnVerificationReceipt = field(default_factory=TurnVerificationReceipt)
+    served_model: str | None = None
+    served_models: list[str] = field(default_factory=list)
     usage: dict[str, int] = field(default_factory=lambda: {
         "prompt_tokens": 0, "completion_tokens": 0, "cache_read_tokens": 0, "model_calls": 0,
     })
@@ -143,6 +145,9 @@ class _TurnState:
             "verdict": verdict, "content": content, "steps": step,
             "messages": ctx.messages, "tool_calls": list(ctx.tool_history),
             "usage": dict(self.usage),
+            "served_model": self.served_model,
+            "served_models": list(self.served_models),
+            "provider_confirmed": bool(self.served_model),
             "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
             "verification_receipt": self.receipt.to_dict(),
             **outcome,
@@ -153,6 +158,11 @@ class _TurnState:
         if not isinstance(resp_obj, Mapping):
             return
         usage_totals["model_calls"] += 1
+        sm = str(resp_obj.get("served_model") or "").strip()
+        if sm:
+            self.served_model = sm
+            if sm not in self.served_models:
+                self.served_models.append(sm)
         u = resp_obj.get("usage")
         if not isinstance(u, Mapping):
             return

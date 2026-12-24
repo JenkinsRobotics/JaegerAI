@@ -12,7 +12,8 @@ from pathlib import Path
 import re
 import time
 from typing import Any, Mapping
-from urllib.request import Request, urlopen
+
+from .turn_telemetry_warmup import record_turn_telemetry, warm_primary_model
 
 from jaeger_models import (
     BUILTIN_JEV_DECIDER_ID,
@@ -256,6 +257,50 @@ class UnconfiguredModel:
         raise RuntimeError("No model selected. Choose a model in setup.")
 
 
+_INCLUDED_SUBSCRIPTION_PREFIXES: tuple[str, ...] = (
+    "chatgpt:",
+    "codex:",
+    "xai-oauth:",
+    "grok:",
+    "claude:",
+    "gemini-cli:",
+    "agy:",
+    "agy-gemini:",
+    "agy-claude:",
+    "agy-acp:",
+    "google-ai-ultra:",
+)
+
+_METERED_API_PREFIXES: tuple[str, ...] = (
+    "openai:",
+    "anthropic:",
+    "gemini:",
+    "google:",
+    "openrouter:",
+    "xai:",
+    "deepseek:",
+)
+
+
+def is_included_subscription_model_id(model_id: str) -> bool:
+    low = str(model_id or "").strip().lower()
+    return low.startswith(_INCLUDED_SUBSCRIPTION_PREFIXES)
+
+
+def is_metered_api_model_id(model_id: str) -> bool:
+    low = str(model_id or "").strip().lower()
+    if not low or low.startswith(_INCLUDED_SUBSCRIPTION_PREFIXES):
+        return False
+    if low.startswith(_METERED_API_PREFIXES):
+        return True
+    if ":" in low:
+        from jaeger_models.optional_providers import OPTIONAL_PROVIDER_BY_ID
+
+        pref = low.split(":", 1)[0]
+        spec = OPTIONAL_PROVIDER_BY_ID.get(pref)
+        if spec is not None and spec.kind != "local":
+            return True
+    return False
 _OMLX_CATALOG_TTL_S = 30.0
 _omlx_catalog_cache: dict[str, Any] = {"at": 0.0, "ids": ()}
 _NON_CHAT_MARKERS = ("embed", "whisper", "tts", "rerank", "stt")
@@ -385,11 +430,16 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
                     fallbacks=fallbacks,
                     rests=getattr(rt, "provider_rests", None),
                 )
-    if pinned or not allow_fallback or primary_id.startswith("chatgpt:"):
+    if pinned or not allow_fallback or is_included_subscription_model_id(primary_id):
+        # Included subscriptions already handle cross-subscription + local fallback above;
+        # never silently fall through to a paid metered API fallback.
         return primary
     fallback_id = (cfg.fallback or "").strip()
     if not is_cloud_model_id(primary_id) and is_cloud_model_id(fallback_id):
         # A fallback may reduce data exposure. Never silently send local work out.
+        return primary
+    if not is_metered_api_model_id(primary_id) and is_metered_api_model_id(fallback_id):
+        # Never silently cross from free/local/included into paid metered API billing.
         return primary
     primary_resolved = getattr(primary, "model_id", primary.name)
     if fallback_id and fallback_id != primary_resolved:
@@ -652,106 +702,18 @@ def infer_model_provider(model_id: str) -> str:
     return "ollama_local"
 
 
-def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:
-    """Pre-warm the active primary Ollama model so turn 1 in live voice mode has zero cold-start lag."""
-    t0 = time.monotonic()
-    try:
-        policy = rt.routing.load()
-        base = base_model(rt)
-        fallback_model = str(getattr(base, "model_id", "") or getattr(base, "name", "") or "")
-        model_name = str(getattr(policy, "primary", "") or getattr(policy, "primary_model", "") or fallback_model).strip()
-    except Exception:  # noqa: BLE001
-        model_name = ""
-    if not model_name:
-        return {"ok": False, "warmed": False, "reason": "no_primary_model"}
-    ollama_model = model_name.split(":", 1)[1] if model_name.startswith("ollama:") else model_name
-    if any(model_name.startswith(p) for p in ("openai:", "anthropic:", "gemini:", "google:", "omlx:", "mlx:", "gguf:")):
-        return {"ok": True, "warmed": False, "model": model_name, "reason": "non_ollama_provider"}
-    ollama_base = (os.environ.get("OLLAMA_HOST") or os.environ.get("JAEGER_OLLAMA_URL") or "http://127.0.0.1:11434").rstrip("/")
-    if not ollama_base.startswith(("http://", "https://")):
-        ollama_base = "http://" + ollama_base
-    ka = str(keep_alive or os.environ.get("JAEGER_OLLAMA_KEEP_ALIVE") or "15m")
-    payload = json.dumps({"model": ollama_model, "messages": [], "keep_alive": ka}).encode("utf-8")
-    req = Request(
-        f"{ollama_base}/api/chat",
-        data=payload,
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urlopen(req, timeout=18.0) as resp:  # noqa: S310
-            _ = resp.read()
-        return {
-            "ok": True,
-            "warmed": True,
-            "model": ollama_model,
-            "keep_alive": ka,
-            "ms": round((time.monotonic() - t0) * 1000.0, 1),
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {
-            "ok": False,
-            "warmed": False,
-            "model": ollama_model,
-            "error": f"{type(exc).__name__}: {exc}",
-            "ms": round((time.monotonic() - t0) * 1000.0, 1),
-        }
-
-
-def record_turn_telemetry(
-    rt: Any,
-    *,
-    model_id: str,
-    prompt: str,
-    result: Mapping[str, Any],
-    elapsed_ms: int,
-    session_id: str = "",
-    client: Any = None,
-) -> None:
-    try:
-        verdict = str(result.get("verdict") or "").strip().lower()
-        content = str(result.get("content") or "")
-        from jaeger_models.provider_telemetry import estimate_model_pricing
-        provider = (estimate_model_pricing(model_id, client=client).provider
-                    if client is not None else infer_model_provider(model_id))
-        http_status = 500 if verdict in ("error", "failed", "loop_halted", "timeout") else 200
-        usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
-        prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(1, len(prompt or "") // 4)
-        cached_tokens = max(0, int(usage.get("cache_read_tokens") or usage.get("cached_tokens") or 0))
-        completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0) or max(1, len(content) // 4)
-        latency = max(1, int(elapsed_ms))
-        tps = round(completion_tokens / max(0.05, latency / 1000.0), 2)
-        rt.model_ledger.record_call(
-            model_id=model_id or "unknown",
-            provider=provider,
-            client=client,
-            prompt_tokens=prompt_tokens,
-            cached_tokens=cached_tokens,
-            completion_tokens=completion_tokens,
-            latency_ms=latency,
-            tps=tps,
-            http_status=http_status,
-        )
-        if session_id:
-            collapse = rt.cache_health.record(
-                conversation_id=session_id,
-                provider=provider,
-                model=model_id or "unknown",
-                cache_read_tokens=cached_tokens,
-                compacted=bool(result.get("compacted")),
-            )
-            if collapse is not None:
-                rt.global_bus.publish(
-                    "cache.collapse",
-                    {
-                        "session_id": session_id,
-                        "provider": collapse.provider,
-                        "model": collapse.model,
-                        "previous_cached_tokens": collapse.previous_cached_tokens,
-                        "current_cached_tokens": collapse.current_cached_tokens,
-                        "missed_tokens": collapse.missed_tokens,
-                        "reason": collapse.reason,
-                    },
-                )
-    except Exception:  # noqa: BLE001
-        pass
+__all__ = [
+    "UnconfiguredModel",
+    "base_model",
+    "efficiency_report",
+    "evaluate_resource_route",
+    "guard_with_preflight",
+    "infer_model_provider",
+    "is_included_subscription_model_id",
+    "is_metered_api_model_id",
+    "record_turn_telemetry",
+    "resolve_jev_scorer",
+    "resolve_model_or_tier",
+    "resolve_turn_model",
+    "warm_primary_model",
+]

@@ -238,6 +238,18 @@ class GatewayStore:
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         return self._sessions.get_session(session_id)
 
+    def patch_session_metadata(self, session_id: str, patch: Mapping[str, Any]) -> bool:
+        """Atomically merge non-secret runtime metadata (e.g. last_turn_execution) into sessions.metadata_json."""
+        if not session_id or not patch:
+            return False
+        payload = json.dumps(dict(patch), default=str)
+        with self._lock, self._db.connect() as conn:
+            cursor = conn.execute(
+                "UPDATE sessions SET metadata_json = json_patch(coalesce(metadata_json, '{}'), ?) WHERE session_id = ?",
+                (payload, session_id),
+            )
+            return cursor.rowcount == 1
+
     def update_session_preferences(
         self, session_id: str, *, model: str | None, workspace: str | None,
         pinned: bool | None = None, unread: bool | None = None,

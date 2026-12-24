@@ -237,6 +237,23 @@ def run_script_scheduled_job(
                 or (wake_on == "changed" and not prev_hash and bool(clipped))
             )
             if not triggered:
+                if proc.returncode != 0:
+                    body = clipped or f"(no output; exit code {proc.returncode})"
+                    settle(
+                        rt, job_id,
+                        status="failed",
+                        result={
+                            "ok": False,
+                            "verdict": "failed",
+                            "tokens_used": 0,
+                            "script_exit": int(proc.returncode),
+                            "script_hash": digest,
+                            "error": f"Zero-token script exited with code {proc.returncode}",
+                            "content": f"**Zero-token check `{job['prompt'][:120]}` failed** (exit `{proc.returncode}`):\n```\n{body[:1400]}\n```",
+                        },
+                        on_delivery=publish_delivery,
+                    )
+                    return
                 settle(
                     rt, job_id,
                     status="done",

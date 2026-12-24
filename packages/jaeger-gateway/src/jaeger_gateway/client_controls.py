@@ -225,7 +225,7 @@ def restrictive_header_controls(raw: str | None) -> dict | None:
 
 def requires_owner_context(name: str) -> bool:
     """Workers and separate identities cannot inherit the owner's history."""
-    return name.startswith(("memory_", "session_", "owner_", "learning_", "character_")) or name in {
+    return name.startswith(("memory_", "session_", "owner_", "learning_", "character_", "jaeger_settings_")) or name in {
         "save_operator_calibration", "switch_character", "persistent_goals", "execute_with_tools",
     }
 

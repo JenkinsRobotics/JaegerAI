@@ -101,13 +101,13 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "message_subagent",
-        "Send a live mid-run steering instruction or abort command to an active background subagent worker.",
+        "Send a live mid-run steering instruction, abort command, or stateful follow-up `resume` instruction to a background subagent worker.",
         {
             "type": "object",
             "properties": {
                 "agent_id": {"type": "string", "description": "Target subagent ID from delegate_task or delegate_status."},
-                "message": {"type": "string", "description": "Instruction, course correction, or new priority for the worker."},
-                "kind": {"type": "string", "enum": ["steer", "instruction", "abort"], "default": "steer"},
+                "message": {"type": "string", "description": "Instruction, course correction, or follow-up prompt when resuming a finished worker."},
+                "kind": {"type": "string", "enum": ["steer", "instruction", "abort", "resume"], "default": "steer"},
             },
             "required": ["agent_id"],
         },

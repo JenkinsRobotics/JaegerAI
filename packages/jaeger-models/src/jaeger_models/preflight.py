@@ -568,6 +568,7 @@ class PreflightGuardedModel:
         self._model_builder = model_builder
         self._fallback_cache: dict[str, Any] = {}
         self.last_decision: PreflightDecision | None = None
+        self._last_responder: Any = None
 
     @property
     def name(self) -> str:
@@ -592,6 +593,12 @@ class PreflightGuardedModel:
     @property
     def fallbacks(self) -> Any:
         return getattr(self._inner, "fallbacks", ())
+
+    @property
+    def last_responder(self) -> Any:
+        if self._last_responder is not None:
+            return self._last_responder
+        return getattr(self._inner, "last_responder", None)
 
     def profile(self, model_id: str | None = None) -> Any:
         return self._inner.profile(model_id or self.model_id)
@@ -618,8 +625,10 @@ class PreflightGuardedModel:
             local_fallback_model=self._local_fallback_model,
         )
         self.last_decision = decision
+        self._last_responder = None
         if decision.action == "force_local":
             local_mod = self._get_fallback_model(decision.effective_model)
+            self._last_responder = local_mod
             t0 = time.monotonic()
             try:
                 res = local_mod.complete(messages, **kwargs)

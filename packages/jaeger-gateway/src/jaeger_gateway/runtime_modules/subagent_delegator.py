@@ -73,6 +73,96 @@ def _worker_result(result: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _update_completed_subagent_meta(
+    rt: Any,
+    aid: str,
+    res: Mapping[str, Any],
+    *,
+    summary: str,
+    status: str,
+    verdict: str,
+    steps: int,
+    target_workspace: Path,
+) -> None:
+    if aid not in rt._subagent_meta:
+        return
+    prior_msgs: list[str] = []
+    for m in list(res.get("messages") or [])[-8:]:
+        if isinstance(m, Mapping) and m.get("role") in ("user", "assistant", "tool"):
+            m_role = str(m["role"])
+            m_txt = str(m.get("content") or "").strip()[:450]
+            if m_txt:
+                prior_msgs.append(f"[{m_role}] {m_txt}")
+    rt._subagent_meta[aid].update({
+        "final_summary": summary[:3500],
+        "verdict": verdict,
+        "steps": steps,
+        "status": status,
+        "prior_transcript": prior_msgs[-6:],
+        "workspace_path": str(target_workspace),
+    })
+
+
+def _append_worktree_diff_summary(
+    wt_manager: WorktreeManager | None,
+    worktree_info: dict[str, Any] | None,
+    target_workspace: Path,
+    summary: str,
+) -> str:
+    if wt_manager is None or worktree_info is None:
+        return summary
+    try:
+        changes = wt_manager.diff(target_workspace, max_chars=4000)
+        wt_diff_text = (changes["status"] + "\n" + changes["diff"]).strip()[:4000]
+        worktree_info["diff_preview"] = wt_diff_text
+        if wt_diff_text:
+            return (
+                f"{summary}\n\nIsolated worktree `{worktree_info['branch']}` (`{worktree_info['path']}`):\n"
+                f"```diff\n{wt_diff_text[:2000]}\n```"
+            ).strip()
+    except (RuntimeError, OSError) as exc:
+        worktree_info["diff_error"] = str(exc)
+    return summary
+
+
+def _deliver_subagent_handoff(
+    rt: Any,
+    *,
+    origin: Any,
+    origin_session: str,
+    handoff_target: tuple[float, str] | None,
+    handoff_id: str,
+    clean_role: str,
+    verdict: str,
+    steps: int,
+    task_title: str,
+    summary: str,
+    status: str,
+    evidence: Mapping[str, Any],
+    aid: str,
+    goal_id: str,
+) -> None:
+    if handoff_target is None:
+        raise RuntimeError("The worker's original chat is unavailable.")
+    handoff_text = f"**@{clean_role} handoff ({verdict} · {steps} steps — {task_title})**\n\n{summary[:3000]}"
+    metadata = {
+        "source": "subagent_handoff", "handoff_id": handoff_id, "status": status, **evidence,
+        "agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps,
+    }
+    for attempt in range(2):
+        if attempt and origin is not None and not origin.matches(rt):
+            raise RuntimeError("The worker's original project changed.")
+        try:
+            rt.store.append_message(
+                origin_session, "assistant", handoff_text, metadata=metadata, handoff_target=handoff_target,
+            )
+            break
+        except sqlite3.OperationalError:
+            if attempt:
+                raise
+            time.sleep(0.05)
+
+
 def delegate_task(
     rt: Any,
     *,
@@ -86,6 +176,7 @@ def delegate_task(
     goal_id: str = "",
     title: str = "",
     isolate_worktree: bool = False,
+    resume_worktree: Path | None = None,
 ) -> dict[str, Any]:
     if rt.governor.snapshot().get("estop_active"):
         raise RuntimeError("Subagent delegation blocked while E-Stop is active.")
@@ -112,8 +203,13 @@ def delegate_task(
     handoff_id = uuid.uuid4().hex
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
-    target_workspace = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
-    project = target_workspace
+    base_project = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
+    target_workspace = (
+        resume_worktree.resolve()
+        if (resume_worktree is not None and resume_worktree.is_dir())
+        else base_project
+    )
+    project = base_project
     worktree_info: dict[str, Any] | None = None
     wt_manager: WorktreeManager | None = None
     if isolate_worktree:
@@ -155,19 +251,17 @@ def delegate_task(
         verdict = str(res.get("verdict") or "complete").strip().lower()
         steps = int(res.get("steps") or 0)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        wt_diff_text = ""
-        if wt_manager is not None and worktree_info is not None:
-            try:
-                changes = wt_manager.diff(target_workspace, max_chars=4000)
-                wt_diff_text = (changes["status"] + "\n" + changes["diff"]).strip()[:4000]
-                worktree_info["diff_preview"] = wt_diff_text
-                if wt_diff_text:
-                    summary = (
-                        f"{summary}\n\nIsolated worktree `{worktree_info['branch']}` (`{worktree_info['path']}`):\n"
-                        f"```diff\n{wt_diff_text[:2000]}\n```"
-                    ).strip()
-            except (RuntimeError, OSError) as exc:
-                worktree_info["diff_error"] = str(exc)
+        _update_completed_subagent_meta(
+            rt,
+            aid,
+            res,
+            summary=summary,
+            status=status,
+            verdict=verdict,
+            steps=steps,
+            target_workspace=target_workspace,
+        )
+        summary = _append_worktree_diff_summary(wt_manager, worktree_info, target_workspace, summary)
         try:
             bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", clean_role)
             record_turn_telemetry(
@@ -207,27 +301,22 @@ def delegate_task(
                 pass
         same_chat = origin is None or origin.matches(rt)
         if not wait and origin_session and same_chat and summary:
-            # Like OpenClaw's detached completion, retry delivery only. The orchestrator
-            # has already settled the work and reports a failed callback in Activity.
-            if handoff_target is None:
-                raise RuntimeError("The worker's original chat is unavailable.")
-            handoff_text = f"**@{clean_role} handoff ({verdict} · {steps} steps — {task_title})**\n\n{summary[:3000]}"
-            metadata = {
-                "source": "subagent_handoff", "handoff_id": handoff_id, "status": status, **evidence,
-                "agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps,
-            }
-            for attempt in range(2):
-                if attempt and origin is not None and not origin.matches(rt):
-                    raise RuntimeError("The worker's original project changed.")
-                try:
-                    rt.store.append_message(
-                        origin_session, "assistant", handoff_text, metadata=metadata, handoff_target=handoff_target,
-                    )
-                    break
-                except sqlite3.OperationalError:
-                    if attempt:
-                        raise
-                    time.sleep(0.05)
+            _deliver_subagent_handoff(
+                rt,
+                origin=origin,
+                origin_session=origin_session,
+                handoff_target=handoff_target,
+                handoff_id=handoff_id,
+                clean_role=clean_role,
+                verdict=verdict,
+                steps=steps,
+                task_title=task_title,
+                summary=summary,
+                status=status,
+                evidence=evidence,
+                aid=aid,
+                goal_id=goal_id,
+            )
         done_payload = {
             "agent_id": aid,
             "role": clean_role,
@@ -259,6 +348,8 @@ def delegate_task(
             **route,
             "implicit_role": not requested,
             "task": clean_task[:240],
+            "full_task": clean_task[:3500],
+            "workspace_path": str(target_workspace),
             "started_at": time.time(),
             **({"worktree": worktree_info} if worktree_info else {}),
         }
@@ -335,6 +426,8 @@ def message_subagent(
     if not aid:
         raise ValueError("agent_id is required")
     clean_kind = str(kind or "steer").strip().lower()
+    if clean_kind == "resume":
+        return resume_subagent(rt, agent_id=aid, prompt=message)
     if clean_kind not in ("steer", "instruction", "abort"):
         raise ValueError("Unknown worker message kind")
     abort = clean_kind == "abort"
@@ -418,13 +511,30 @@ def resume_subagent(
     goal_id = str(meta.get("goal_id") or "")
     read_only = bool(meta.get("read_only", False))
     prior_title = str(worker.get("title") or "").strip()
-    prior_status = str(worker.get("status") or "completed")
+    prior_status = str(worker.get("status") or meta.get("status") or "completed")
+    prior_task = str(meta.get("full_task") or meta.get("task") or worker.get("task") or "").strip()
+    prior_summary = str(meta.get("final_summary") or worker.get("summary") or worker.get("error") or "").strip()
+    prior_transcript = list(meta.get("prior_transcript") or [])
+    wt_info = meta.get("worktree") if isinstance(meta.get("worktree"), Mapping) else None
+    wt_path_str = str((wt_info or {}).get("path") or meta.get("workspace_path") or "").strip()
+    resume_wt = Path(wt_path_str) if wt_path_str and Path(wt_path_str).is_dir() else None
+
     resume_title = f"Resume: {prior_title}"[:140] if prior_title else clean_prompt.splitlines()[0][:140]
-    header = f"Resuming prior subagent {aid} (@{role}, prior status: {prior_status}"
-    if prior_title:
-        header += f", prior task: {prior_title}"
-    header += ")."
-    resume_task = f"{header}\n\nFollow-up instruction:\n{clean_prompt}"
+    sections: list[str] = [
+        f"Resuming prior subagent {aid} (@{role}, prior status: {prior_status}"
+        + (f", prior task: {prior_title}" if prior_title else "")
+        + ")."
+    ]
+    if prior_task:
+        sections.append(f"Original assignment:\n{prior_task[:2000]}")
+    if prior_transcript:
+        sections.append("Prior worker execution trace:\n" + "\n".join(prior_transcript)[:2200])
+    if prior_summary:
+        sections.append(f"Prior worker output / handoff summary:\n{prior_summary[:2500]}")
+    if resume_wt is not None:
+        sections.append(f"Preserved working directory: {resume_wt}")
+    sections.append(f"Follow-up instruction:\n{clean_prompt}")
+    resume_task = "\n\n".join(sections)[:11_800]
     res = delegate_task(
         rt,
         task=resume_task,
@@ -434,11 +544,20 @@ def resume_subagent(
         max_steps=max(4, min(int(max_steps), 40)),
         goal_id=goal_id,
         title=resume_title,
+        resume_worktree=resume_wt,
     )
     new_aid = str(res.get("agent_id") or "")
     if new_aid and new_aid in rt._subagent_meta:
         rt._subagent_meta[new_aid]["resumed_from"] = aid
-    return {"ok": True, "resumed": True, "resumed_from": aid, **res}
+        if wt_info:
+            rt._subagent_meta[new_aid]["worktree"] = dict(wt_info)
+    return {
+        "ok": True,
+        "resumed": True,
+        "resumed_from": aid,
+        "preserved_context": bool(prior_summary or prior_transcript or prior_task),
+        **res,
+    }
 
 
 def dispatch_autonomous_work(

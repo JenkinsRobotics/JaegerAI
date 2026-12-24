@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 TOOL_ALIASES: Mapping[str, str] = {
     # local shell
@@ -86,7 +87,13 @@ PRIVILEGED_TOOL_IDS = frozenset({
     *HARDWARE_TOOL_IDS,
 })
 IDENTITY_TOOL_IDS = frozenset({"set_name", "update_soul", "adjust_trait"})
-OWNER_MANAGEMENT_TOOL_IDS = frozenset({"settings_set", "session_manage", "session_organize"})
+OWNER_MANAGEMENT_TOOL_IDS = frozenset({
+    "settings_set",
+    "jaeger_settings_inspect",
+    "jaeger_settings_update",
+    "session_manage",
+    "session_organize",
+})
 MEMORY_WRITE_TOOL_IDS = frozenset({
     "remember", "forget", "memory", "remember_person",
     "memory_remember", "memory_forget", "memory_sync_markdown",

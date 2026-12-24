@@ -10,9 +10,9 @@ chains, while capping active schemas at `max_active=24`.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-import re
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,22 @@ def _rx(*exprs: str) -> tuple[re.Pattern[str], ...]:
 
 
 DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
+    DomainToolset(
+        name="settings_runtime",
+        description="Live model/provider self-awareness, conversational settings discovery, modification, verification, MCP status, and rollback",
+        exact_tools=(
+            "jaeger_settings_inspect",
+            "jaeger_settings_update",
+            "self_health",
+            "mcp_manage",
+        ),
+        prefixes=("jaeger_settings_",),
+        patterns=_rx(
+            r"\b(?:what\s+(?:llm|model|provider|version|tools|are\s+you\s+capable|can\s+you\s+(?:do|not\s+do))|which\s+(?:llm|model|provider|skills?|mcp|integrations?)|who\s+is\s+your\s+provider|are\s+you\s+running\s+locally|did\s+you\s+fall\s+back|how\s+much\s+context|switch\s+(?:yourself|your\s+model|model|to)|make\s+this\s+my\s+default\s+model|follow\s+default\s+model|reasoning\s+(?:effort|level)|routing\s+mode|local\s+models?\s+for\s+private)\b",
+            r"\b(?:current\s+settings|all\s+(?:your\s+)?settings|show\s+(?:me\s+)?(?:your\s+)?settings|what\s+settings|settings\s+have\s+changed|require\s+a\s+restart|explain\s+this\s+setting|saved\s+and\s+running|configuration|restore\s+(?:your\s+|my\s+)?previous\s+config|rollback\s+(?:settings|config)|compare\s+revisions?|why\s+(?:are\s+you\s+using|did\s+(?:you\s+choose|that\s+fail))|subscription|fallback\s+config|change\s+your\s+theme)\b",
+            r"\b(?:light\s+mode|dark\s+mode|font\s+size|larger\s+font|smaller\s+font|reduced\s+motion|high\s+contrast|cloud\s+budget|daily\s+budget|autonomous\s+budget|keep\s+private\s+tasks?\s+local|pin\s+primary|approval\s+mode|mcp\s+servers?|active\s+integrations?)\b",
+        ),
+    ),
     DomainToolset(
         name="worldview",
         description="Worldview 3D geospatial globe events, provenance inspection, camera focus, and layer controls",

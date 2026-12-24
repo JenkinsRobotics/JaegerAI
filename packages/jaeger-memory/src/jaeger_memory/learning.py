@@ -185,12 +185,61 @@ class PersistentLearningStore:
         generalized: bool = False,
     ) -> LearningEntry:
         clean_scope = scope if scope in VALID_SCOPES else "learned_knowledge"
-        eid = entry_id or f"mem_{uuid.uuid4().hex[:12]}"
+        clean_subject = subject.strip() or "owner"
+        clean_content = content.strip()
+        norm_content = " ".join(clean_content.lower().split())
         now = time.time()
         norm_tags = tuple(dict.fromkeys(str(t).strip().lower() for t in tags if str(t).strip()))
         norm_parents = tuple(dict.fromkeys(str(p).strip() for p in parent_ids if str(p).strip()))
         imp = max(0.0, min(1.0, float(importance)))
         with self._lock, self._connect() as conn:
+            if entry_id is None and norm_content:
+                existing_rows = conn.execute(
+                    "SELECT * FROM learning_entries WHERE scope = ? AND subject = ?",
+                    (clean_scope, clean_subject),
+                ).fetchall()
+                for row in existing_rows:
+                    existing = self._row_to_entry(row)
+                    if " ".join(existing.content.strip().lower().split()) == norm_content:
+                        merged_tags = tuple(dict.fromkeys([*existing.tags, *norm_tags]))
+                        merged_parents = tuple(dict.fromkeys([*existing.parent_ids, *norm_parents]))
+                        merged_imp = max(existing.importance, imp)
+                        merged_shared = bool(existing.share_across_projects or generalized)
+                        merged_gen = bool(existing.generalized or generalized)
+                        conn.execute(
+                            """
+                            UPDATE learning_entries
+                            SET content = ?, importance = ?, tags_json = ?, parent_ids_json = ?,
+                                updated_at = ?, share_across_projects = ?, generalized = ?
+                            WHERE entry_id = ?
+                            """,
+                            (
+                                clean_content,
+                                merged_imp,
+                                json.dumps(list(merged_tags)),
+                                json.dumps(list(merged_parents)),
+                                now,
+                                merged_shared,
+                                merged_gen,
+                                existing.entry_id,
+                            ),
+                        )
+                        return LearningEntry(
+                            entry_id=existing.entry_id,
+                            scope=clean_scope,
+                            subject=clean_subject,
+                            content=clean_content,
+                            importance=merged_imp,
+                            tags=merged_tags,
+                            parent_ids=merged_parents,
+                            recall_count=existing.recall_count,
+                            share_across_projects=merged_shared,
+                            generalized=merged_gen,
+                            last_recalled_at=existing.last_recalled_at,
+                            created_at=existing.created_at,
+                            updated_at=now,
+                        )
+            eid = entry_id or f"mem_{uuid.uuid4().hex[:12]}"
             conn.execute(
                 """
                 INSERT OR REPLACE INTO learning_entries
@@ -201,8 +250,8 @@ class PersistentLearningStore:
                 (
                     eid,
                     clean_scope,
-                    subject.strip() or "owner",
-                    content.strip(),
+                    clean_subject,
+                    clean_content,
                     imp,
                     json.dumps(list(norm_tags)),
                     json.dumps(list(norm_parents)),
@@ -215,8 +264,8 @@ class PersistentLearningStore:
         return LearningEntry(
             entry_id=eid,
             scope=clean_scope,
-            subject=subject.strip() or "owner",
-            content=content.strip(),
+            subject=clean_subject,
+            content=clean_content,
             importance=imp,
             tags=norm_tags,
             parent_ids=norm_parents,

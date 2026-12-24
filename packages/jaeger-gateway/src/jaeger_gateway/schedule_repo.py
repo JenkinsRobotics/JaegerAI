@@ -338,7 +338,13 @@ class ScheduleExecutionRepository:
         record_settlement_locked(
             conn, row, status, result, now, complete=status == "done" and _is_complete_result(result),
         )
-        if status == "skipped" or (status == "done" and _is_complete_result(result)):
+        row_meta = json.loads(row["metadata_json"] or "{}")
+        continue_on_failure = (
+            status == "failed"
+            and str(row_meta.get("on_failure") or "").strip().lower() == "continue"
+            and not result.get("estop")
+        )
+        if status == "skipped" or (status == "done" and _is_complete_result(result)) or continue_on_failure:
             spawn_fn = self._owner._spawn_successor_locked if self._owner is not None else self.spawn_successor_locked
             next_row = spawn_fn(
                 conn, row, completed_at=completed_at if completed_at is not None else now

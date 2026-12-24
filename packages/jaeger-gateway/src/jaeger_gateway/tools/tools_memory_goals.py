@@ -188,30 +188,48 @@ def register_memory_goals_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "memory_list",
-        "List saved SQLite memory facts by optional subject or keyword.",
+        "List saved SQLite memory facts, unified learning/wiki records (`include_learning=true`), or explain why a specific memory record exists (`explain_id='fact:user:key'` or `'learning:mem_...'`).",
         {
             "type": "object",
             "properties": {
                 "subject": {"type": "string"},
                 "query": {"type": "string"},
                 "limit": {"type": "integer", "default": 50},
+                "include_learning": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include unified PersistentLearningStore and wiki memory records with provenance.",
+                },
+                "explain_id": {
+                    "type": "string",
+                    "description": "Optional record ID (`fact:<subject>:<key>`, `learning:<entry_id>`, or `wiki:<path>`) to explain why and when it was stored.",
+                },
+                "scope": {"type": "string", "enum": ["global", "project"]},
+                "project_id": {"type": "string"},
             },
         },
         lambda args: runtime._list_memory_facts(
             subject=str(args["subject"]) if args.get("subject") else None,
             query=str(args.get("query") or ""),
             limit=int(args.get("limit") or 50),
+            include_learning=bool(args.get("include_learning", False)),
+            explain_id=str(args["explain_id"]) if args.get("explain_id") else None,
+            scope=str(args["scope"]) if args.get("scope") else None,
+            project_id=str(args["project_id"]) if args.get("project_id") else None,
         ),
         read_only=True,
         source="jaeger-memory",
     )
     reg(
         "memory_forget",
-        "Delete a saved SQLite memory fact and sync MEMORY.md.",
+        "Delete a saved SQLite memory fact (by `key` + `subject`) or cascading-forget a unified memory record (`fact:<subject>:<key>`, `learning:<entry_id>`, `mem_<id>`, or `wiki:<path>`) and sync MEMORY.md.",
         {
             "type": "object",
             "properties": {
-                "key": {"type": "string"},
+                "key": {
+                    "type": "string",
+                    "description": "Fact key (with `subject`) or unified record ID (`learning:mem_...`, `mem_...`, `fact:subject:key`, `wiki:section/page.md`).",
+                },
                 "subject": {"type": "string", "default": "user"},
             },
             "required": ["key"],

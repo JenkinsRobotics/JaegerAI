@@ -207,6 +207,7 @@ class StickyFallbackModel:
     def complete(self, messages: Sequence[Mapping[str, Any]], **kwargs: Any) -> Mapping[str, Any]:
         self.last_responder = None
         self.last_attempts = []
+        self._last_responder = None
         first = self._pinned or self.primary
         candidates: list[ModelPort] = [first]
         for m in (self.primary, *self.fallbacks):
@@ -334,7 +335,12 @@ class JevRoutedModel:
         self.last_decision: RouteDecision | None = None
         self.last_governance: dict[str, Any] | None = None
         self.last_attempts: list[ModelRequestAttempt] = []
+        self._last_responder: ModelPort | None = None
         self._last_route_key: tuple[str, str, bool, bool, bool, str] | None = None
+
+    @property
+    def last_responder(self) -> ModelPort | None:
+        return self._last_responder
 
     @property
     def active_model(self) -> ModelPort:
@@ -472,6 +478,7 @@ class JevRoutedModel:
             self.last_decision = decision
             self._last_route_key = route_key
         self.last_attempts = []
+        self._last_responder = None
 
         effective_target = decision.target
         self.last_governance = None
@@ -550,6 +557,7 @@ class JevRoutedModel:
                 ):
                     call_kwargs["think"] = False
                 res = invoke_model_attempt(lambda: complete_model(model, messages, **call_kwargs), reject_partial_fallback=True)
+                self._last_responder = model
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
                 if self.rests is not None:
                     self.rests.clear_rest(pkey)

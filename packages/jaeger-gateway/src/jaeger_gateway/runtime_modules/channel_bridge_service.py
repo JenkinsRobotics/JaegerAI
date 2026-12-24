@@ -215,9 +215,10 @@ def active_run_sessions(rt: Any) -> list[str]:
 def agent_bus_prompt_notice(rt: Any) -> str:
     """Append a 1-line live coordination notice ONLY when draining or unread peer messages exist."""
     parts: list[str] = []
-    if rt._drain_state.get("draining"):
-        by = rt._drain_state.get("requested_by") or "peer_agent"
-        reason = rt._drain_state.get("reason") or "code update"
+    drain_state = getattr(rt, "_drain_state", None) or {}
+    if drain_state.get("draining"):
+        by = drain_state.get("requested_by") or "peer_agent"
+        reason = drain_state.get("reason") or "code update"
         parts.append(
             f"GRACEFUL RESTART REQUESTED by peer agent `{by}` ({reason}). "
             "Finish/checkpoint your current step cleanly and call `agent_bus(action='ready_for_restart', body='...')`."
