@@ -134,10 +134,19 @@ def _record_provenance(benchmark_revision: str | None = None) -> dict[str, Any] 
         return None
 
 
+def _run_live_alignment_gate(*, skip_browser: bool = False) -> None:
+    cmd = [sys.executable, "-B", str(REPO_ROOT / "scripts" / "live_alignment_gate.py")]
+    if skip_browser:
+        cmd.append("--skip-browser")
+    subprocess.run(cmd, cwd=str(REPO_ROOT), timeout=60, check=True)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--backend-only", action="store_true", help="Skip rebuilding frontend/nexus.")
     parser.add_argument("--verify-ui", action="store_true", help="Run npm test during WebUI build.")
+    parser.add_argument("--skip-live-gate", action="store_true", help="Skip post-deploy cross-surface alignment gate.")
+    parser.add_argument("--skip-browser", action="store_true", help="Skip Playwright check inside the live alignment gate.")
     parser.add_argument("--timeout", type=float, default=30.0, help="Seconds to wait for /health.")
     parser.add_argument("--benchmark-revision", default="", help="Optional benchmark commit SHA to record.")
     args = parser.parse_args()
@@ -145,17 +154,22 @@ def main() -> int:
     head = _git_head()
     old_pid = _current_pid()
     if not args.backend_only:
-        print("1/3 Building Nexus WebUI into ~/.cache/jaeger/web/current ...")
+        print("1/4 Building Nexus WebUI into ~/.cache/jaeger/web/current ...")
         _build_webui(verify=args.verify_ui)
     else:
-        print("1/3 Skipping WebUI build (--backend-only).")
+        print("1/4 Skipping WebUI build (--backend-only).")
 
-    print("2/3 Restarting Jaeger Gateway ...")
+    print("2/4 Restarting Jaeger Gateway ...")
     method = _restart_gateway()
     print(f"    restarted via: {method}")
 
-    print("3/3 Waiting for live /health ...")
+    print("3/4 Waiting for live /health ...")
     health = _wait_health(old_pid, timeout_s=args.timeout)
+    if not args.skip_live_gate:
+        print("4/4 Running live cross-surface alignment & UI gate ...")
+        _run_live_alignment_gate(skip_browser=args.skip_browser)
+    else:
+        print("4/4 Skipping live alignment gate (--skip-live-gate).")
     receipt = _record_provenance(benchmark_revision=args.benchmark_revision.strip() or None)
     prov_tag = f" provenance={receipt['receipt_sha256'][:12]} webui={receipt.get('frontend_artifact_id')}" if receipt else ""
     print(

@@ -95,6 +95,34 @@ POLICY_BLOCKED_SERVER_REQUESTS: frozenset[str] = frozenset({
     "vault.unlock_prompt",
 })
 
+#: Hermes iOS / desktop `prompt.submit` fields explicitly accepted or translated by `phone_params`.
+PHONE_PROMPT_ACCEPTED_PARAMS: frozenset[str] = frozenset({
+    "text",
+    "prompt",
+    "input_id",
+    "submission_id",
+    "images",
+    "hosted_images",
+    "attachments",
+    "truncate_before_row_id",
+    "truncate_before_message_id",
+    "truncate_before_user_ordinal",
+    "confirm_truncate",
+    "confirm_empty_truncate",
+    "rebind_survivor_row_ids",
+    "voice_turn",
+    "voice_aside",
+    "voice_context",
+    "reply_to",
+    "queued",
+    "surface",
+    "title_preview",
+    "turn_author",
+    "unattended",
+    "profile",
+    "model_override",
+})
+
 
 def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, dict] | None:
     """Build a real WS push event after a mutating phone RPC succeeds."""
@@ -298,6 +326,25 @@ def phone_params(method, params, *, device_id=""):
         raise ContractValidationError(-32602, "Expected a parameter object.")
     if params.get("profile") not in (None, "", "default", "jaeger") and not method.startswith("groups."):
         raise ContractValidationError(4004, "Unknown phone profile.")
+    if method == "client.hello":
+        out_hello: dict = {
+            "client_id": str(params.get("client_id") or device_id or "phone-client"),
+            "source": str(params.get("source") or "mobile") if str(params.get("source") or "mobile") in ("desktop", "web", "tui", "cli", "mobile") else "mobile",
+        }
+        if isinstance(params.get("supports_server_requests"), bool):
+            out_hello["supports_server_requests"] = params["supports_server_requests"]
+        raw_epoch = params.get("authority_epoch", params.get("replay_epoch"))
+        if isinstance(raw_epoch, int) and not isinstance(raw_epoch, bool):
+            out_hello["authority_epoch"] = raw_epoch
+        elif isinstance(raw_epoch, str) and raw_epoch.strip().isdigit():
+            out_hello["authority_epoch"] = int(raw_epoch.strip())
+        if isinstance(params.get("watermarks"), dict):
+            out_hello["watermarks"] = {
+                str(k): int(v)
+                for k, v in params["watermarks"].items()
+                if isinstance(v, (int, float)) and not isinstance(v, bool)
+            }
+        return out_hello
     if method == "session.create":
         if any(params.get(k) for k in ("cwd_explicit", "messages", "parent_session_id", "hidden", "room_plumbing")):
             raise ContractValidationError(4003, "Create a new text chat on this phone.")

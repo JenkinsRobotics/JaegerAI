@@ -1,0 +1,45 @@
+{
+  "description": "Explicitly approved product/security differences between Hermes Agent and JaegerAI. Any drift NOT listed here fails scripts/hermes_differential_oracle.py.",
+  "ignored_hermes_method_prefixes": [
+    "cloud.",
+    "pets.",
+    "free_tier.",
+    "hosted.",
+    "billing.",
+    "telemetry.",
+    "referral."
+  ],
+  "ignored_hermes_server_requests": [
+    "sudo",
+    "display.install.sudo",
+    "vault.code",
+    "vault.save_login",
+    "vault.unlock_prompt"
+  ],
+  "ignored_prompt_submit_params": [
+    "hosted_task",
+    "hermes_launched",
+    "observe_computer",
+    "goal_resume",
+    "clarify_batch",
+    "finite",
+    "display_kind",
+    "api_text",
+    "interrupt_admission_id",
+    "interrupted"
+  ],
+  "ignored_api_status_keys": [
+    "bound_host",
+    "auth_provider_details",
+    "auth_providers_detail",
+    "cloud_install",
+    "desktop_app",
+    "edition",
+    "hermes_version",
+    "profile",
+    "profiles_enabled",
+    "remote_url",
+    "tailscale",
+    "update_available"
+  ]
+}
