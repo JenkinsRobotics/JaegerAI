@@ -1,6 +1,6 @@
 // P2-1 + Pillar 4: Transparent Active Context Drawer + manual compact / rewind / new thread.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Layers, Minimize2, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Minimize2, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { SessionContextItem, SessionContextSnapshot } from '../gateway/index.ts';
 import type { ChatController } from './controller.ts';
 import type { ChatState } from './state.ts';
@@ -18,14 +18,15 @@ export function ContextMeter({
   state,
   controller,
   disabled,
-  onOpenRewind,
+  onOpenRewind, open, setOpen,
 }: {
+  open: boolean;
+  setOpen: (open: boolean) => void;
   state: ChatState;
   controller: ChatController;
   disabled?: boolean;
   onOpenRewind: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [ctx, setCtx] = useState<SessionContextSnapshot | null>(null);
@@ -71,21 +72,22 @@ export function ContextMeter({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopImmediatePropagation();
         setOpen(false);
       }
     };
     const onClick = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('mousedown', onClick);
     return () => {
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('mousedown', onClick);
     };
   }, [open]);
 
-  if (!state.sessionId) return null;
+  if (!state.sessionId || !open) return null;
 
   async function handleCompact() {
     if (!state.sessionId || busy || state.pending || disabled) return;
@@ -141,22 +143,6 @@ export function ContextMeter({
 
   return (
     <div className="nx-chat-ctx" ref={wrapRef}>
-      <button
-        type="button"
-        className="nx-chat-ctx-btn"
-        data-level={usage.level}
-        aria-expanded={open}
-        aria-label={`Active context: ${usage.detail}`}
-        title={`Active context · ${usage.detail}`}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Layers size={12} aria-hidden="true" />
-        <span className="nx-chat-ctx-bar" aria-hidden="true">
-          <span className="nx-chat-ctx-fill" style={{ width: `${Math.max(usage.usedTokens > 0 ? 4 : 0, usage.percent)}%` }} />
-        </span>
-        <span className="nx-chat-ctx-label">{usage.label}</span>
-      </button>
-      {open && (
         <div className="nx-chat-ctx-pop nx-chat-ctx-drawer" role="dialog" aria-label="Active session context">
           <div className="nx-chat-ctx-head">
             <strong>Active Context</strong>
@@ -244,7 +230,6 @@ export function ContextMeter({
           </div>
           {status && <p className="nx-chat-ctx-status" role="status">{status}</p>}
         </div>
-      )}
     </div>
   );
 }

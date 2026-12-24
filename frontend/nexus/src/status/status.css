@@ -2,9 +2,9 @@
    collapse control. Measured on Hermes: bar 20 px tall, chips padded 0 6 px with 6 px corners and a faint fill,
    9 px between chips, 13 px toggle glyph. Prefixed nx-sb so the layout/round rules on .nx-chip leave it alone. */
 .nx-status-bar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; width: 100%; min-width: 0; }
-.nx-sb-chips { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; overflow-x:auto; scrollbar-width:none; }
+.nx-sb-chips { display: flex; flex-wrap: nowrap; align-items: center; justify-content: safe flex-end; gap: 8px; min-width: 0; overflow-x:auto; scrollbar-width:none; }
 .nx-sb-chip {
-  display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 22px; padding: 0 8px;
+  display: inline-flex; flex: none; align-items: center; gap: 5px; box-sizing: border-box; height: 20px; padding: 0 6px;
   border-radius: 6px; background: #14142b; border: 1px solid rgba(242, 242, 242, 0.08);
   color: rgba(242, 242, 242, 0.88);
   font: 12px/1 var(--aether-font-mono, "JetBrains Mono", ui-monospace, Menlo, monospace); font-weight: 400;

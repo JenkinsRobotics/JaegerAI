@@ -13,6 +13,7 @@ import { composerDraftStore } from './composer-store.ts';
 import './composer.css';
 
 export type ComposerProps = {
+  agentName?: string;
   state: ChatState;
   simple?: boolean;
   api?: Gateway['composer'];
@@ -53,7 +54,7 @@ const CONTEXT_MENTIONS: ReadonlyArray<{ token: string; label: string; hint: stri
   { token: '@terminal ', label: '@terminal', hint: 'Reference recent terminal output' },
 ];
 
-export function Composer({ state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort }: ComposerProps) {
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort }: ComposerProps) {
   const sid = state.sessionId;
   const draft = useSyncExternalStore(
     composerDraftStore.subscribe,
@@ -418,12 +419,12 @@ export function Composer({ state, simple, api, onDefault, onRefresh, disabled, f
         <textarea
           ref={textarea}
           className="nx-chat-input"
-          aria-label="Message Jaeger"
+          aria-label={`Message ${agentName}`}
           rows={1}
           value={text}
           readOnly={sending}
           disabled={offline}
-          placeholder={offline ? 'Gateway offline' : streaming ? 'Queue a message…' : 'Ask Jaeger anything'}
+          placeholder={offline ? 'Gateway offline' : streaming ? 'Queue a message…' : `Give ${agentName} a task`}
           onChange={(e) => { setText(e.target.value); recordCaret(e.target); }}
           onSelect={(e) => recordCaret(e.currentTarget)}
           onKeyUp={(e) => recordCaret(e.currentTarget)}
@@ -488,7 +489,7 @@ export function Composer({ state, simple, api, onDefault, onRefresh, disabled, f
             <button
               className="nx-chat-send nx-chat-send-voice"
               disabled={lock}
-              aria-label={voice.mode ? 'End voice' : 'Talk to Jaeger'}
+              aria-label={voice.mode ? 'End voice' : `Talk to ${agentName}`}
               title={voice.mode ? 'End voice' : 'Voice'}
               onClick={() => (voice.mode ? voice.stop() : void voice.start('talk'))}
             >

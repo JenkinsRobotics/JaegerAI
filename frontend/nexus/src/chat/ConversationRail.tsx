@@ -3,7 +3,7 @@
 // the agent's conversations listed under it (title, relative time). Create, switch, rename (inline)
 // and delete (a confirm step: the first click asks, the second confirms; anything else cancels).
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Bot, Check, CheckCheck, ChevronDown, ListFilter, MessageSquare, Pencil, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { Bot, Check, CheckCheck, ChevronDown, Ellipsis, GitBranch, ListFilter, MessageSquare, Pencil, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react';
 import { relativeTime } from './format.ts';
 import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
 import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
@@ -22,6 +22,8 @@ export type ConversationRailProps = {
   onSelect: (sessionId: string) => void;
   onRename: (sessionId: string, title: string) => void;
   onDelete: (sessionId: string) => void;
+  onPin?: (sessionId: string, pinned: boolean) => void;
+  onBranch?: (sessionId: string) => void;
   /** Full-text message search across chats (GET /v1/chat/search); null means unavailable. */
   onSearchMessages?: (query: string) => Promise<ChatSearchHit[] | null>;
   /** The gateway socket's state: "Connected" while it is open, "Offline" otherwise. Defaults to "open" when not supplied. */
@@ -32,7 +34,7 @@ export type ConversationRailProps = {
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
-export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, loaded, onNew, onSelect, onRename, onDelete, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
+export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
   // The latest callback, so an inline prop does not restart the debounced search on every render.
   const searchMessages = useRef(onSearchMessages);
   searchMessages.current = onSearchMessages;
@@ -84,7 +86,12 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const machine = connection === 'open' ? 'Connected' : 'Offline';
-  const visible = loaded ? filterSessions(sessions, filter) : [];
+  const visible = useMemo(() => {
+    if (!loaded) return [];
+    const list = filterSessions(sessions, filter);
+    // Keep pinned sessions cleanly grouped at the top (preserving relative order within pinned/unpinned).
+    return [...list].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
+  }, [loaded, sessions, filter]);
 
   useEffect(() => {
     if (renaming) input.current?.focus();
@@ -171,7 +178,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
     const byId = new Map<string, { sessionId: string; title: string; updatedAt: number; memberCount?: number }>();
     for (const s of sessionGroups) byId.set(s.sessionId, s);
     for (const rg of remoteGroups) {
-      if (!byId.has(rg.sessionId)) byId.set(rg.sessionId, rg);
+      byId.set(rg.sessionId, { ...rg, ...byId.get(rg.sessionId), memberCount: rg.memberCount });
     }
     return [...byId.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }, [sessionGroups, remoteGroups]);
@@ -273,32 +280,21 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
               <Plus size={15} />
             </button>
           </div>
-          {groupsOpen && (
+          {groupsOpen && groupSessions.length > 0 && (
             <div className="nx-rail-group-list">
-              {groupSessions.length > 0 ? groupSessions.map((g) => (
+              {groupSessions.map((g) => (
                 <button key={g.sessionId} type="button" className={`nx-rail-group-row${g.sessionId === selectedId ? ' active' : ''}`} onClick={() => onSelect(g.sessionId)}>
                   <span className="nx-rail-group-icon" aria-hidden="true"><Users size={15} /></span>
                   <span className="nx-rail-group-meta">
                     <span className="nx-rail-group-name">{g.title}</span>
                     <span className="nx-rail-group-sub">
                       <span className="nx-rail-group-dots" aria-hidden="true"><i /><i /><i /></span>
-                      <span>{totalAgentCount} agents</span>
+                      <span>{g.memberCount ? `${g.memberCount} ${g.memberCount === 1 ? 'agent' : 'agents'}` : 'Group chat'}</span>
                     </span>
                   </span>
                   <span className="nx-chat-rail-time">{relativeTime(g.updatedAt)}</span>
                 </button>
-              )) : (
-                <button type="button" className="nx-rail-group-row nx-rail-group-empty" onClick={() => pick('group')}>
-                  <span className="nx-rail-group-icon" aria-hidden="true"><Users size={15} /></span>
-                  <span className="nx-rail-group-meta">
-                    <span className="nx-rail-group-name">Start a group chat</span>
-                    <span className="nx-rail-group-sub">
-                      <span className="nx-rail-group-dots" aria-hidden="true"><i /><i /><i /></span>
-                      <span>{totalAgentCount} {totalAgentCount === 1 ? 'agent' : 'agents'} ready</span>
-                    </span>
-                  </span>
-                </button>
-              )}
+              ))}
             </div>
           )}
         </section>
@@ -313,9 +309,12 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
             <div className="nx-rail-section-body">
               <div className="nx-rail-machine">
                 <div className="nx-rail-machine-head" data-tone={connection === 'open' ? 'online' : 'offline'}>
-                  <button className="nx-rail-machine-row" aria-expanded={deviceOpen} aria-label={deviceOpen?'Collapse agents for This device':'Expand agents for This device'} onClick={()=>expand(!deviceOpen)}><i className="nx-rail-dot" /><span className="nx-rail-machine-name">This device</span></button>
-                  <button aria-label="Device details and actions: This device" onClick={()=>pick('device')} className="nx-rail-machine-status" data-machine={machine}><span className="nx-rail-status-value">{machine}</span></button>
-                  <button className="nx-rail-icon-button nx-rail-inline-plus" aria-label="New agent: This device" onClick={()=>pick('create')}><Plus size={14}/></button>
+                  <button type="button" className="nx-rail-machine-row" aria-expanded={deviceOpen} aria-label={deviceOpen?'Collapse agents for This device':'Expand agents for This device'} onClick={()=>expand(!deviceOpen)}><i className="nx-rail-dot" /><span className="nx-rail-machine-name">This device</span></button>
+                  <button type="button" aria-label="Device details and actions: This device" onClick={()=>pick('device')} className="nx-rail-machine-status" data-machine={machine}><span className="nx-rail-status-value">{machine}</span></button>
+                  <span className="nx-rail-hover-tools">
+                    <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" title="New agent" aria-label="New agent: This device" onClick={()=>pick('create')}><Plus size={14}/></button>
+                    <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" title="Device actions" aria-label="More device actions: This device" onClick={()=>pick(panel==='device'?null:'device')}><Ellipsis size={14}/></button>
+                  </span>
                   <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" aria-label={deviceOpen ? 'Collapse device' : 'Expand device'} aria-expanded={deviceOpen} onClick={() => expand(!deviceOpen)}>
                     <ChevronDown size={14} className="nx-rail-chevron" />
                   </button>
@@ -324,10 +323,18 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                   <div className="nx-rail-agent" data-open={agentOpen || undefined}>
                     <div className="nx-rail-agent-head nx-rail-agent-head-primary">
                       <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={18} /></span>
-                      <button className="nx-rail-agent-text" aria-label={`Agent actions: ${agentName}`} onClick={()=>pick('agent')}>
+                      <button type="button" className="nx-rail-agent-text" aria-label={`Agent actions: ${agentName}`} onClick={()=>pick(panel==='agent'?null:'agent')}>
                         <span className="nx-rail-agent-name">{agentName}</span>
                         <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>{chatCountLabel(sessions.length)} · {connection === 'open' ? 'Ready' : 'Offline'}</span>
                       </button>
+                      <span className="nx-rail-hover-tools">
+                        <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`New chat with ${agentName}`} aria-label={`New chat with ${agentName}`} onClick={(e) => { e.stopPropagation(); void newChat(); }}>
+                          <Plus size={14} />
+                        </button>
+                        <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agentName} actions`} aria-label={`More actions for ${agentName}`} aria-expanded={panel === 'agent'} onClick={(e) => { e.stopPropagation(); pick(panel === 'agent' ? null : 'agent'); }}>
+                          <Ellipsis size={14} />
+                        </button>
+                      </span>
                       <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={agentOpen ? `Collapse: ${agentName}` : `Expand: ${agentName}`} aria-expanded={agentOpen} onClick={() => setAgentOpen((o) => !o)}>
                         <ChevronDown size={14} className="nx-rail-chevron" />
                       </button>
@@ -349,8 +356,9 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                             );
                           }
                           return (
-                            <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} role="option" aria-selected={active}>
+                            <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} data-confirming={confirming === s.sessionId || undefined} role="option" aria-selected={active}>
                               <button type="button" className="nx-chat-rail-select" onClick={() => onSelect(s.sessionId)} title={s.title}>
+                                {s.pinned ? <Pin size={12} className="nx-chat-rail-pin-badge" aria-label="Pinned" /> : null}
                                 <span className="nx-chat-rail-title">{s.title || 'Untitled'}</span>
                                 <span className="nx-chat-rail-time">{relativeTime(s.updatedAt)}</span>
                               </button>
@@ -362,8 +370,18 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                                 </span>
                               ) : (
                                 <span className="nx-chat-rail-actions">
-                                  <button type="button" className="nx-chat-icon-button" title="Rename" aria-label="Rename conversation" onClick={() => startRename(s)}><Pencil size={13} /></button>
-                                  <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Delete" aria-label="Delete conversation" onClick={() => setConfirming(s.sessionId)}><Trash2 size={13} /></button>
+                                  {onPin ? (
+                                    <button type="button" className="nx-chat-icon-button" data-pinned={s.pinned || undefined} title={s.pinned ? 'Unpin chat' : 'Pin chat'} aria-label={s.pinned ? 'Unpin conversation' : 'Pin conversation'} aria-pressed={Boolean(s.pinned)} onClick={(e) => { e.stopPropagation(); onPin(s.sessionId, !s.pinned); }}>
+                                      <Pin size={13} />
+                                    </button>
+                                  ) : null}
+                                  {onBranch ? (
+                                    <button type="button" className="nx-chat-icon-button" title="Branch chat" aria-label="Branch conversation" onClick={(e) => { e.stopPropagation(); onBranch(s.sessionId); }}>
+                                      <GitBranch size={13} />
+                                    </button>
+                                  ) : null}
+                                  <button type="button" className="nx-chat-icon-button" title="Rename" aria-label="Rename conversation" onClick={(e) => { e.stopPropagation(); startRename(s); }}><Pencil size={13} /></button>
+                                  <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Delete" aria-label="Delete conversation" onClick={(e) => { e.stopPropagation(); setConfirming(s.sessionId); }}><Trash2 size={13} /></button>
                                 </span>
                               )}
                             </div>
@@ -387,6 +405,11 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                           <span className="nx-rail-agent-name">{agent.name}</span>
                           <span className="nx-rail-agent-sub">This device · Ready</span>
                         </button>
+                        <span className="nx-rail-hover-tools">
+                          <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`New chat with ${agent.name}`} aria-label={`New chat with ${agent.name}`} onClick={(e) => { e.stopPropagation(); void submit([agent.id]); }}>
+                            <Plus size={14} />
+                          </button>
+                        </span>
                         <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={`Start chat with ${agent.name}`} onClick={() => void submit([agent.id])}>
                           <ChevronDown size={14} className="nx-rail-chevron" data-folded="" />
                         </button>

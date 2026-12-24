@@ -1,0 +1,348 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import type { Gateway } from '../gateway/index.ts';
+import type { PanelId } from '../registry/panels.ts';
+import { PanelActions, View } from '../layout-editor/PanelActions.tsx';
+import { Shell, WorkspaceTool } from '../layout-editor/Tools.tsx';
+import { PanelGroup } from './PanelGroup.tsx';
+import { SplitHandle } from './SplitHandle.tsx';
+import {
+  closeTab,
+  containsPanel,
+  findGroupWithPanel,
+  listGroups,
+  moveTabToGroup,
+  openPanelInGroup,
+  openPanelInSideGroup,
+  reorderTabInGroup,
+  resizeSplit,
+  resolveResponsiveTree,
+  selectTab,
+  splitGroupWithPanel,
+  toggleRightPanel,
+  toggleTerminalPanel,
+  type DropZone,
+  type PanelInstance,
+  type WorkbenchNode,
+  type WorkbenchState,
+} from './model.ts';
+
+export type WorkbenchProps = {
+  state: WorkbenchState;
+  onChange: (next: WorkbenchState) => void;
+  onOpenLayouts: () => void;
+  onOpenSettings: () => void;
+  chatToggle: number;
+  reveal?: { path: string; seq?: number };
+  onRevealConsumed?: () => void;
+  gateway: Gateway;
+  sid: string | null;
+  browserUrl: string | null;
+  // Registered panel contents
+  chat: ReactNode;
+  overview?: ReactNode;
+  logs: ReactNode;
+  routines: ReactNode;
+  worldview?: ReactNode;
+  avatar?: ReactNode;
+  office?: ReactNode;
+  work?: ReactNode;
+  machine?: ReactNode;
+  onExtensionError?: (panelId: string, message: string) => void;
+};
+
+/**
+ * Stable DOM host slot that attaches the persistent chatPortalEl so switching
+ * Simple <-> Advanced or splitting/unsplitting the recursive tree NEVER unmounts ChatModule.
+ */
+function ChatPortalSlot({ portalEl }: { portalEl: HTMLDivElement }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    host.appendChild(portalEl);
+    return () => {
+      if (portalEl.parentNode === host) host.removeChild(portalEl);
+    };
+  }, [portalEl]);
+  return <div ref={hostRef} className="nx-live-chat-host" />;
+}
+
+function RecursiveNode({
+  node,
+  renderPanel,
+  onSelectTab,
+  onCloseTab,
+  onOpenPanel,
+  onSplitPanel,
+  onReorderTab,
+  onMoveTab,
+  onResizeSplit,
+  onExtensionError,
+}: {
+  node: WorkbenchNode;
+  renderPanel: (panel: PanelInstance) => ReactNode;
+  onSelectTab: (groupId: string, instanceId: string) => void;
+  onCloseTab: (groupId: string, instanceId: string) => void;
+  onOpenPanel: (groupId: string, panelId: PanelId) => void;
+  onSplitPanel: (groupId: string, panelId: PanelId, direction: 'horizontal' | 'vertical') => void;
+  onReorderTab: (groupId: string, fromIndex: number, toIndex: number) => void;
+  onMoveTab: (srcGroupId: string, instanceId: string, dstGroupId: string, zone: DropZone) => void;
+  onResizeSplit: (splitId: string, ratio: number) => void;
+  onExtensionError?: (panelId: string, message: string) => void;
+}) {
+  const splitRef = useRef<HTMLDivElement>(null);
+
+  if (node.kind === 'group') {
+    const isPrimary = node.tabs.some((t) => t.panelId === 'chat');
+    return (
+      <PanelGroup
+        group={node}
+        isPrimary={isPrimary}
+        renderPanel={renderPanel}
+        onSelectTab={onSelectTab}
+        onCloseTab={onCloseTab}
+        onOpenPanel={onOpenPanel}
+        onSplitPanel={onSplitPanel}
+        onReorderTab={onReorderTab}
+        onMoveTab={onMoveTab}
+        onExtensionError={onExtensionError}
+      />
+    );
+  }
+
+  const firstPct = `${(node.ratio * 100).toFixed(3)}%`;
+  const secondPct = `${((1 - node.ratio) * 100).toFixed(3)}%`;
+
+  return (
+    <div ref={splitRef} className="jg-wb-split" data-direction={node.direction} data-split-id={node.id}>
+      <div className="jg-wb-branch" style={{ flexBasis: firstPct, flexGrow: 0, flexShrink: 0 }}>
+        <RecursiveNode
+          node={node.first}
+          renderPanel={renderPanel}
+          onSelectTab={onSelectTab}
+          onCloseTab={onCloseTab}
+          onOpenPanel={onOpenPanel}
+          onSplitPanel={onSplitPanel}
+          onReorderTab={onReorderTab}
+          onMoveTab={onMoveTab}
+          onResizeSplit={onResizeSplit}
+          onExtensionError={onExtensionError}
+        />
+      </div>
+      <SplitHandle
+        splitId={node.id}
+        direction={node.direction}
+        ratio={node.ratio}
+        containerRef={splitRef}
+        onResize={onResizeSplit}
+        onResetRatio={(id) => onResizeSplit(id, 0.5)}
+      />
+      <div className="jg-wb-branch" style={{ flexBasis: secondPct, flexGrow: 1, flexShrink: 1 }}>
+        <RecursiveNode
+          node={node.second}
+          renderPanel={renderPanel}
+          onSelectTab={onSelectTab}
+          onCloseTab={onCloseTab}
+          onOpenPanel={onOpenPanel}
+          onSplitPanel={onSplitPanel}
+          onReorderTab={onReorderTab}
+          onMoveTab={onMoveTab}
+          onResizeSplit={onResizeSplit}
+          onExtensionError={onExtensionError}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function Workbench({
+  state,
+  onChange,
+  onOpenLayouts,
+  onOpenSettings,
+  chatToggle,
+  reveal,
+  onRevealConsumed,
+  gateway,
+  sid,
+  browserUrl,
+  chat,
+  overview,
+  logs,
+  routines,
+  worldview,
+  avatar,
+  office,
+  work,
+  machine,
+  onExtensionError,
+}: WorkbenchProps) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  const [sessionsHost, setSessionsHost] = useState<HTMLDivElement | null>(null);
+  const [dims, setDims] = useState({ width: 0, height: 0 });
+  const [railFolded, setRailFolded] = useState(false);
+  const [responsiveActiveTabId, setResponsiveActiveTabId] = useState<string | undefined>(undefined);
+  const [responsiveRatio, setResponsiveRatio] = useState<number | undefined>(undefined);
+
+  // Persistent DOM container for ChatModule so tree shape changes NEVER unmount ChatModule.
+  const chatPortalEl = useMemo(() => {
+    const el = document.createElement('div');
+    el.className = 'nx-live-chat';
+    return el;
+  }, []);
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => {
+      setDims({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Reveal workspace file path cleanly once and mark consumed so returning to Chat never re-fires it.
+  useEffect(() => {
+    if (!reveal?.path) return;
+    onChange(openPanelInSideGroup(stateRef.current, 'files'));
+    onRevealConsumed?.();
+  }, [reveal?.path, reveal?.seq, onChange, onRevealConsumed]);
+
+  const effectiveTree = resolveResponsiveTree(state, dims.width, dims.height, responsiveActiveTabId, responsiveRatio);
+  const effectiveGroups = listGroups(effectiveTree);
+  const sideOpen = state.mode === 'advanced' && effectiveGroups.length > 1;
+  const wide = dims.width === 0 ? true : dims.width >= (sideOpen ? 1020 : 840);
+  const railVisible = wide && !railFolded;
+  const api = gateway.workspace;
+
+  const toggleRail = () => setRailFolded((f) => !f);
+  const handleToggleRight = () => onChange(toggleRightPanel(stateRef.current));
+  const handleToggleTerminal = () => onChange(toggleTerminalPanel(stateRef.current));
+  const handleToggleWorldview = () => {
+    const cur = stateRef.current;
+    const existing = findGroupWithPanel(cur.root, 'worldview');
+    if (existing && cur.mode === 'advanced') {
+      const inst = existing.tabs.find((t) => t.panelId === 'worldview')!;
+      onChange(closeTab(cur, existing.id, inst.instanceId));
+    } else {
+      onChange(openPanelInSideGroup(cur, 'worldview'));
+    }
+  };
+
+  function handleSelectTab(groupId: string, instanceId: string) {
+    if (groupId === 'group-responsive-secondary') {
+      setResponsiveActiveTabId(instanceId);
+    }
+    onChange(selectTab(stateRef.current, groupId, instanceId));
+  }
+
+  function handleOpenPanel(groupId: string, panelId: PanelId) {
+    const next = openPanelInGroup(stateRef.current, groupId, panelId);
+    onChange(next);
+    if (groupId === 'group-responsive-secondary') {
+      const found = findGroupWithPanel(next.root, panelId);
+      const inst = found?.tabs.find((t) => t.panelId === panelId);
+      if (inst) setResponsiveActiveTabId(inst.instanceId);
+    }
+  }
+
+  function handleResizeSplit(splitId: string, ratio: number) {
+    if (splitId.startsWith('split-responsive-')) {
+      setResponsiveRatio(Math.max(0.2, Math.min(0.8, ratio)));
+      return;
+    }
+    onChange(resizeSplit(stateRef.current, splitId, ratio));
+  }
+
+  function renderPanel(panel: PanelInstance): ReactNode {
+    switch (panel.panelId) {
+      case 'chat':
+        return <ChatPortalSlot portalEl={chatPortalEl} />;
+      case 'overview':
+        return overview ?? <p className="nx-zone-empty">Overview unavailable.</p>;
+      case 'files':
+        return api ? <WorkspaceTool api={api} sid={sid} review={false} reveal={reveal} /> : <p className="nx-zone-empty">Workspace files unavailable.</p>;
+      case 'review':
+        return api ? <WorkspaceTool api={api} sid={sid} review={true} /> : <p className="nx-zone-empty">Review unavailable.</p>;
+      case 'terminal':
+        return api ? <Shell api={api} key={sid ?? 'default'} sid={sid} /> : <p className="nx-zone-empty">Terminal unavailable.</p>;
+      case 'browser':
+        return browserUrl ? (
+          <iframe src={browserUrl} title="Browser" sandbox="allow-scripts allow-same-origin allow-forms" style={{ width: '100%', height: '100%', border: 0, background: '#fff' }} />
+        ) : (
+          <p className="nx-zone-empty">No page opened. Open a link from a chat to show it here.</p>
+        );
+      case 'logs':
+        return logs;
+      case 'routines':
+        return routines;
+      case 'worldview':
+        return worldview ?? <p className="nx-zone-empty">Worldview extension unavailable.</p>;
+      case 'avatar':
+        return avatar ?? <p className="nx-zone-empty">Avatar stage unavailable.</p>;
+      case 'office':
+        return office ?? <p className="nx-zone-empty">Live Office unavailable.</p>;
+      case 'work':
+        return work ?? <p className="nx-zone-empty">Work &amp; Queue unavailable.</p>;
+      case 'machine':
+        return machine ?? <p className="nx-zone-empty">Machine &amp; Droid controls unavailable.</p>;
+      default:
+        return <p className="nx-zone-empty">Panel &ldquo;{panel.panelId}&rdquo; is unavailable.</p>;
+    }
+  }
+
+  return (
+    <View.Provider
+      value={{
+        rail: railVisible,
+        wide,
+        toggleRail,
+        toggleOverview: handleToggleRight,
+        toggleWorldview: handleToggleWorldview,
+        worldviewOpen: state.mode === 'advanced' && containsPanel(state.root, 'worldview'),
+        overviewOpen: sideOpen,
+        chatToggle,
+        sideOpen,
+        terminalOpen: state.mode === 'advanced' && containsPanel(state.root, 'terminal'),
+        sidebar: handleToggleRight,
+        terminal: handleToggleTerminal,
+        settings: onOpenSettings,
+        layouts: onOpenLayouts,
+        sessions: sessionsHost,
+      }}
+    >
+      <div
+        ref={rootRef}
+        className="jg-wb"
+        data-mode={state.mode}
+        data-template={state.templateId}
+        data-rail={railVisible}
+      >
+        <div className="jg-wb-session-col nx-session-column" data-hidden={!railVisible || undefined}>
+          <div ref={setSessionsHost} className="nx-chat nx-session-host" />
+        </div>
+        <div className="jg-wb-canvas">
+          <RecursiveNode
+            node={effectiveTree}
+            renderPanel={renderPanel}
+            onSelectTab={handleSelectTab}
+            onCloseTab={(gId, instId) => onChange(closeTab(stateRef.current, gId, instId))}
+            onOpenPanel={handleOpenPanel}
+            onSplitPanel={(gId, pId, dir) => onChange(splitGroupWithPanel(stateRef.current, gId, pId, dir))}
+            onReorderTab={(gId, from, to) => onChange(reorderTabInGroup(stateRef.current, gId, from, to))}
+            onMoveTab={(src, inst, dst, zone) => onChange(moveTabToGroup(stateRef.current, src, inst, dst, zone))}
+            onResizeSplit={handleResizeSplit}
+            onExtensionError={onExtensionError}
+          />
+        </div>
+        {createPortal(chat, chatPortalEl)}
+      </div>
+    </View.Provider>
+  );
+}
+
+export { PanelActions };

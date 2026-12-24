@@ -50,7 +50,7 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
   }
   function select(key:string){
     if(key===id){actions();return;}
-    if(key&&!state.pending)void controller.selectSession(key);
+    if(key)void controller.selectSession(key);
   }
   function remove(key:string){
     if(key===id){
@@ -62,14 +62,14 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
   return <div className="nx-session-tabs" data-zone-tabstrip="">
     <div ref={strip} role="tablist" aria-label="Chat tabs">{tabs.map((key,i)=>{
       const session=state.sessions.find(s=>s.sessionId===key);
-      const title=session?.title||'New chat';
+      const title=session?.title || 'Untitled chat';
       return <div key={key} role="tab" title={title} aria-label={title} aria-selected={key===id} tabIndex={key===id?0:-1}
         onClick={()=>select(key)} onContextMenu={e=>{if(key===id){e.preventDefault();actions();}}}
         onKeyDown={e=>{
           if(e.key==='Enter'||e.key===' '){e.preventDefault();select(key);}
           if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)&&tabs.length>1){
             e.preventDefault();const pos=e.key==='Home'?0:e.key==='End'?tabs.length-1:(i+(e.key==='ArrowLeft'?-1:1)+tabs.length)%tabs.length;
-            if(pos!==i&&!state.pending){select(tabs[pos]);requestAnimationFrame(()=>active()?.focus());}
+            if(pos!==i){select(tabs[pos]);requestAnimationFrame(()=>active()?.focus());}
           }
         }}>
         {session?.pinned&&<Pin size={13}/>}<span>{title}</span>

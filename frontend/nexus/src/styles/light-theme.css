@@ -1,0 +1,54 @@
+/* Light Theme contrast bridge for retained unlayered component stylesheets */
+:root[data-theme="light"] .nx-chat,
+:root[data-theme="light"] .nx-chat-main,
+:root[data-theme="light"] .nx-chat-welcome,
+:root[data-theme="light"] .nx-chat-transcript,
+:root[data-theme="light"] .nx-chat-composer,
+:root[data-theme="light"] .nx-status-bar {
+  color: var(--ink-primary);
+}
+
+:root[data-theme="light"] .nx-chat-composer .nx-chat-composer-row {
+  background: #f4f5f9;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+:root[data-theme="light"] .nx-chat-composer textarea,
+:root[data-theme="light"] .nx-chat-composer button,
+:root[data-theme="light"] .nx-chat-bar button,
+:root[data-theme="light"] .nx-status-bar button,
+:root[data-theme="light"] .nx-status-bar span {
+  color: var(--ink-primary);
+}
+
+:root[data-theme="light"] .nx-chat-composer textarea::placeholder {
+  color: var(--ink-muted);
+}
+
+:root[data-theme="light"] .nx-chat-welcome-card {
+  background: #f8f9fc;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="light"] .nx-chat-welcome-sub,
+:root[data-theme="light"] .nx-chat-welcome-line {
+  color: var(--ink-secondary);
+}
+
+:root[data-theme="light"] .nx-status-bar .nx-sb-chip,
+:root[data-theme="light"] .nx-status-bar .nx-sb-toggle {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: var(--ink-primary);
+}
+
+:root[data-theme="light"] .nx-status-bar .nx-sb-chip:hover,
+:root[data-theme="light"] .nx-status-bar .nx-sb-toggle:hover {
+  background: rgba(15, 23, 42, 0.11);
+}
+
+:root[data-theme="light"] .nd-view,
+:root[data-theme="light"] .ns {
+  color: var(--ink-primary);
+  background: var(--workspace-background);
+}

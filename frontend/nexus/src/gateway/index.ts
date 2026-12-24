@@ -169,6 +169,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   const generations = new Map<string, number>();
   let activeSessionId: string | null = null;
   let resuming: Promise<HistoryMessage[]> | null = null;
+  let selection = 0;
 
   const emit = (event: GatewayEvent) => {
     // Keys with an undefined value are dropped so listeners can compare events with deepEqual.
@@ -212,14 +213,19 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       for (const translated of translateEvent(event, drafts)) emit(translated);
     },
     onResumed: () => {
-      if (activeSessionId) void open(activeSessionId, true).catch((error: unknown) => emit({ type: 'error', message: error instanceof Error ? error.message : String(error) }));
+      if (activeSessionId && !resuming) void open(activeSessionId, true).catch((error: unknown) => emit({ type: 'error', message: error instanceof Error ? error.message : String(error) }));
     },
   });
 
   const open = (sessionId: string, isResume: boolean): Promise<HistoryMessage[]> => {
-    if (resuming) return resuming.then(() => open(sessionId, isResume));
+    // Change the event filter before awaiting I/O. A previous tab may still be streaming.
+    activeSessionId = sessionId;
+    const previous = resuming;
+    const ticket = ++selection;
     resuming = (async () => {
+      if (previous) await previous.catch(() => undefined);
       await socket.connect();
+      if (ticket !== selection || sessionId !== activeSessionId) return [];
       drafts.clear();
       openRequests.clear();
       const snapshot = await socket.request('session.resume', {
@@ -229,7 +235,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         include_messages: true,
         message_limit: HISTORY_LIMIT,
       }).then(asSessionSnapshot);
-      activeSessionId = sessionId;
+      if (ticket !== selection || sessionId !== activeSessionId) return [];
       if (typeof snapshot.handle.execution_generation === 'number' && snapshot.handle.execution_generation > 0) {
         generations.set(sessionId, snapshot.handle.execution_generation);
       }
@@ -242,7 +248,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (!isResume && snapshot.handle.execution_state) emit({ type: 'turn.state', state: snapshot.handle.execution_state });
       return messages;
     })().finally(() => {
-      resuming = null;
+      if (ticket === selection) resuming = null;
     });
     return resuming;
   };
@@ -258,6 +264,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     },
 
     async send(sessionId: string, prompt: string, images?: string[]): Promise<string> {
+      activeSessionId = sessionId;
       await socket.connect();
       const inputId = newClientId();
       // `PromptSubmitParams` (`contracts/canonical.py:226-232`); `input_id` is the idempotency key.
@@ -270,11 +277,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
           images: images ?? [],
         })
         .then(asPromptAdmission);
-      activeSessionId = sessionId; // the conversation being sent to is the one whose events we keep
       if (admission.execution_generation > 0) generations.set(sessionId, admission.execution_generation);
       if (!admission.admitted) {
         const reason = admission.refusal_reason || 'The gateway refused the prompt.';
-        emit({ type: 'error', message: reason, requestId: admission.request_id || inputId });
+        if (activeSessionId === sessionId) emit({ type: 'error', message: reason, requestId: admission.request_id || inputId });
         throw new Error(reason);
       }
       return admission.request_id || inputId;
@@ -312,7 +318,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     listSessions: () => rest.listSessions(),
 
     async createSession(title?: string): Promise<SessionSummary> {
-      return rest.createSession(title);
+      const session = await rest.createSession(title);
+      activeSessionId = session.sessionId;
+      drafts.clear();
+      openRequests.clear();
+      return session;
     },
 
     async renameSession(sessionId: string, title: string): Promise<void> {

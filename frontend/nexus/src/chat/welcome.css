@@ -1,68 +1,52 @@
-/* Nexus empty-chat welcome area: Hermes's check-in (discovery.css, measured from its source).
-   Groups 24 apart; the label, heading, answers and Dismiss 32 in from the column's edge; the card
-   15 corners over white at 5%; rows 64 tall with a 16px glyph, a mono line and a mono action
-   with a chevron; answers 36 tall, 6 corners, the first in the accent colour. */
-
-/* Column: anchored above the message bar, as the earlier rounds placed it (round2.css). */
-.nx-chat .nx-chat-main-empty .nx-chat-welcome {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 24px;
-  margin: auto 0 0;
-  padding: 6vh 48px 24px;
-  max-width: 1040px;
-  width: 100%;
-  box-sizing: border-box;
-  text-align: start;
-  color: var(--aether-color-text, #f2f2f2);
+/* Keep the greeting and composer on the same column in every layout. */
+.nx-chat .nx-chat-start {
+  width: min(640px, 100% - 32px);
+  margin: auto auto 16px;
+  color: var(--jg-text-primary);
+  overflow-wrap: anywhere;
 }
-.nx-chat .nx-chat-main-empty .nx-chat-welcome > * { flex-shrink: 0; }
-.nx-chat .nx-chat-main-empty .nx-chat-welcome-dismissed { flex: 1 1 auto; min-height: 0; padding: 0; margin: 0; }
-
-/* "RETURN VISIT / CHECK IN": mono 12, wide tracking, 64% ink. */
-.nx-chat .nx-chat-welcome-eyebrow {
+.nx-chat-start h1 {
+  margin: 0 0 16px;
+  font: 400 clamp(2rem, 8cqw, 2.5rem)/1.15 Oswald, sans-serif;
+  letter-spacing: -.03em;
+}
+.nx-chat-start p {
   margin: 0;
-  padding: 0 32px;
-  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
-  font-size: 12px;
-  font-weight: 400;
-  letter-spacing: 0.06em;
-  line-height: 1.6;
-  text-transform: uppercase;
-  color: rgba(242, 242, 242, 0.64);
+  font: 500 .9rem/1.45 "Mona Sans", sans-serif;
+  color: var(--jg-text-secondary);
+}
+#root .nx-chat .nx-chat-composer button.nx-chat-composer-add { color: var(--jg-text-secondary); }
+#root .nx-chat .nx-chat-composer .nx-chat-composer-add:hover { color: var(--jg-text-primary); }
+@container chat (max-width: 510px) {
+  .nx-chat .nx-chat-start { width: calc(100% - 24px); }
 }
 
-/* Heading and its line, 12 apart: Oswald light 40 on 44, then Mona Sans 14 at 70% ink. */
-.nx-chat .nx-chat-welcome-heading {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 0 32px;
-}
-.nx-chat .nx-chat-welcome-title {
-  margin: 0;
-  font-family: "Oswald", "Mona Sans", ui-sans-serif, sans-serif;
-  font-size: 40px;
-  font-weight: 400;
-  letter-spacing: -0.01em;
-  line-height: 1.1;
-  text-wrap: balance;
+/* Optional setup and check-in live in a modal, away from the message box. */
+.nx-chat dialog.nx-chat-welcome {
+  width: min(38rem, 100% - 24px);
+  max-height: calc(100dvh - 32px);
+  padding: clamp(14px, 4vw, 28px);
+  margin: auto;
+  background: #111124;
   color: #f2f2f2;
+  border-radius: 16px;
+  border: 1px solid #ffffff29;
+  color-scheme: dark;
+  overflow: auto;
+  overscroll-behavior: contain;
 }
-.nx-chat .nx-chat-welcome-sub {
-  margin: 0;
-  font-family: "Mona Sans", ui-sans-serif, sans-serif;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 1.5;
-  color: rgba(242, 242, 242, 0.7);
-}
-
-/* The card: 15 corners, 16 / 32 padding, white at 5%. */
+.nx-chat-welcome::backdrop { background: #05051099; }
+.nx-chat-welcome > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.nx-chat-welcome h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.03em; }
+.nx-chat-welcome > header button { display: grid; place-items: center; width: 44px; min-height: 44px; }
+.nx-chat-welcome > details { padding-block: 12px; }
+.nx-chat-welcome > details summary { cursor: pointer; }
+.nx-chat-welcome > p { margin: 18px 0 10px; color: #c1c1d1; }
+#root .nx-chat .nx-chat-welcome .ja-intelligence > button { margin: 14px 0 0; }
+#root .nx-chat .nx-chat-welcome .nx-chat-welcome-answers { padding: 0; }
 .nx-chat ul.nx-chat-welcome-card {
   margin: 0;
-  padding: 16px 32px;
+  padding: 6px 16px;
   border: 0;
   border-radius: 15px;
   background: rgba(242, 242, 242, 0.05);
@@ -154,7 +138,7 @@
   padding: 0 32px;
 }
 .nx-chat button.nx-chat-welcome-answer {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 12px;
   border: 0;
   border-radius: 6px;
@@ -175,31 +159,72 @@
 }
 .nx-chat .nx-chat-welcome-answer-secondary:hover { background: rgba(242, 242, 242, 0.1); }
 
-/* Dismiss: a quiet mono 12 text action at the left with a small close icon, 4 after it. */
-.nx-chat button.nx-chat-welcome-dismiss {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 0;
-  padding: 4px 32px;
-  border: 0;
-  font-family: "JetBrains Mono", "Cascadia Code", ui-monospace, Menlo, monospace;
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1.2;
-  color: rgba(242, 242, 242, 0.72);
-  cursor: pointer;
+/* Local typefaces shared by the wordmark, Chats rail and message composer. */
+@font-face {
+  font-family: "Oswald";
+  src: url("/fonts/Oswald-Btv4ouYq.ttf") format("truetype");
+  font-weight: 200 700;
+  font-display: swap;
 }
-.nx-chat button.nx-chat-welcome-dismiss:hover { color: #f2f2f2; }
-.nx-chat .nx-chat-welcome-close { width: 12px; height: 12px; }
+@font-face {
+  font-family: "Mona Sans";
+  src: url("/fonts/MonaSans-CXU_jRqF.ttf") format("truetype");
+  font-weight: 200 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/JetBrainsMono-Regular-CA-Os4ii.woff2") format("woff2");
+  font-display: swap;
+}
 
-/* Narrow windows: the column's inset follows the message bar's (round2.css). */
-@media (max-width: 1100px) {
-  .nx-chat .nx-chat-main-empty .nx-chat-welcome { padding-inline: 28px; }
-  .nx-chat .nx-chat-welcome-title { font-size: 32px; }
+:root[data-theme="dark"] #root .nx-chat {
+  color-scheme: dark;
+  --jg-surface-canvas: #0e0e1b;
+  --jg-surface-subtle: #242431;
+  --jg-surface-elevated: #18182d;
+  --jg-surface-overlay: #2b2b42;
+  --jg-border-default: #ffffff18;
+  --jg-border-subtle: #ffffff14;
+  --jg-text-primary: #f2f2f2;
+  --jg-text-secondary: #bdbdc7;
+  --jg-text-muted: #acacbb;
+  --nx-chat-panel: var(--jg-surface-elevated);
+  --nx-chat-inset: var(--jg-surface-overlay);
 }
-@media (max-width: 640px) {
-  .nx-chat .nx-chat-welcome-eyebrow, .nx-chat .nx-chat-welcome-heading, .nx-chat .nx-chat-welcome-answers, .nx-chat button.nx-chat-welcome-dismiss { padding-inline: 16px; }
-  .nx-chat ul.nx-chat-welcome-card { padding-inline: 16px; }
+:root[data-theme="dark"] #root :is(.nx-app, .nx-sidebar, .nx-status) { background: #070709; }
+:root[data-theme="dark"] #root :is(.nx-rail, .nx-session-host) {
+  color-scheme: dark;
+  scrollbar-color: #ffffff30 transparent;
+  background: #14141f;
 }
+#root .nx-chat .nx-chat-main-empty .nx-chat-composer { margin-block: 0 auto !important; }
+#root .nx-chat .nx-chat-main .nx-session-tabs [role=tablist] { flex: 1 1 auto; }
+#root .nx-chat .nx-chat-main .nx-session-tabs [role=tab] {
+  width: min(176px, 100% - 32px);
+  font: 500 14px/20px "Mona Sans", sans-serif;
+  padding-inline: 12px;
+  border-radius: 4px;
+}
+#root .nx-chat .nx-chat-bar .nx-chat-ctx {
+  position: absolute;
+  right: 10px;
+  bottom: 0;
+  color: var(--jg-text-primary);
+}
+#root .nx-chat .nx-chat-ctx-pop {
+  max-height: calc(100dvh - 104px);
+  overflow: auto;
+  box-sizing: border-box;
+}
+#root .nx-chat .nx-chat-bar .nx-chat-more > button { position: relative; }
+
+:root[data-theme="dark"] #root .nx-rail .nx-rail-agent-head {
+  background: #111220;
+  outline-color: #51527b;
+}
+:root[data-theme="dark"] #root .nx-rail .nx-rail-agent-head:is(:hover, :focus-within) {
+  background: #1b1c38;
+  outline-color: #7779ac;
+}
+:root[data-theme="dark"] #root .nx-rail .nx-rail-agent-sub { font-family: "Mona Sans", sans-serif; }

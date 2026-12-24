@@ -17,6 +17,9 @@ export class ChatController {
   private listeners = new Set<ChatListener>();
   private unsubscribe: (() => void) | null = null;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private flushRaf: number | null = null;
+  private pendingNotify = false;
   private sessionSeq = 0; // only the latest openSession result may become the transcript
   private localSeq = 0;
   private started = false;
@@ -35,11 +38,50 @@ export class ChatController {
     return () => { this.listeners.delete(listener); };
   };
 
+  private flushListeners(): void {
+    if (this.flushRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.flushRaf);
+      this.flushRaf = null;
+    }
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (!this.pendingNotify) return;
+    this.pendingNotify = false;
+    const current = this.state;
+    for (const listener of this.listeners) listener(current);
+  }
+
+  /**
+   * Authoritative event ingestion ALWAYS runs synchronously inside reduce() so background-tab
+   * throttling can never lose, reorder, or duplicate events. Presentation notification batches
+   * rapid streaming deltas while flushing immediately for lifecycle/finalization events.
+   */
   private dispatch(action: ChatAction): void {
     const next = reduce(this.state, action);
     if (next === this.state) return;
     this.state = next;
-    for (const listener of this.listeners) listener(next);
+    const isDelta = action.type === 'message.delta';
+    if (!isDelta || typeof window === 'undefined') {
+      this.pendingNotify = true;
+      this.flushListeners();
+      return;
+    }
+    this.pendingNotify = true;
+    if (this.flushRaf !== null || this.flushTimer !== null) return;
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    if (!hidden && typeof requestAnimationFrame === 'function') {
+      this.flushRaf = requestAnimationFrame(() => {
+        this.flushRaf = null;
+        this.flushListeners();
+      });
+    } else {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = null;
+        this.flushListeners();
+      }, 16);
+    }
   }
 
   /** Connect, load sessions, models and routing, and open the selected (or most recent) session. Safe to call twice. */
@@ -81,6 +123,15 @@ export class ChatController {
     this.unsubscribe = null;
     if (this.healthTimer) clearInterval(this.healthTimer);
     this.healthTimer = null;
+    if (this.flushRaf !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.flushRaf);
+      this.flushRaf = null;
+    }
+    if (this.flushTimer !== null) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+    }
+    this.pendingNotify = false;
     this.sessionSeq++;
   }
 

@@ -21,12 +21,12 @@ import { ShortcutHelp } from './ShortcutHelp.tsx';
 import type { SubagentRun } from '../gateway/types.ts';
 import { selectActiveSubagents } from './handoffs.ts';
 import { ContextMeter } from './ContextMeter.tsx';
-import { FileDiff, Layers } from 'lucide-react';
 import { RewindDialog } from './RewindDialog.tsx';
 import { ReviewPane } from './ReviewPane.tsx';
 import { TaskRoster } from './TaskRoster.tsx';
 import { Transcript } from './Transcript.tsx';
-import { Welcome } from './Welcome.tsx';
+import { Welcome, WelcomeOptions } from './Welcome.tsx';
+import { composerDraftStore } from './composer-store.ts';
 import { SetupChecklist } from './SetupChecklist.tsx';
 import {
   SETUP_CHECKLIST_DISMISSED_KEY,
@@ -77,7 +77,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
   const controller = created;
   const state = useSyncExternalStore(controller.subscribe, controller.getState, controller.getState);
-  const [drawer, setDrawer] = useState<'chats'|'agent'|'tour'|'files'|null>(null);
+  const [drawer, setDrawer] = useState<'chats'|'agent'|'tour'|'files'|'setup'|null>(null);
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
   const [help, setHelp] = useState(false);
@@ -103,9 +103,19 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     }).catch(() => {});
   };
   const [rewindOpen, setRewindOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
-  const [welcomeKey, setWelcomeKey] = useState(0);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const openSetup = () => setDrawer('setup');
+  function suggest(text: string) {
+    composerDraftStore.update(state.sessionId, draft => {
+      const next = draft.text ? draft.text + '\n' + text : text;
+      return { ...draft, text: next, selectionStart: next.length, selectionEnd: next.length };
+    });
+    closeDrawer();
+    requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+  }
   const [onboarding, setOnboarding] = useState<OnboardingStatus | null>(null);
   const [setupDismissed, setSetupDismissed] = useState<boolean>(() => isSetupChecklistDismissed());
   const [observedSetup, setObservedSetup] = useState<ObservedSetupSignals>(() => readObservedSetupSignals());
@@ -157,13 +167,14 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   }
   function toggleRight(){
     if(!view){setDrawer(old=>old==='agent'?null:'agent');return;}
-    if(simple){
-      if(view.wide || window.innerWidth >= 960){closeDrawer();view.toggleOverview();}
-      else setDrawer(old=>old==='agent'?null:'agent');
+    if(view.wide || window.innerWidth >= 760){
+      closeDrawer();
+      if(simple) view.toggleOverview();
+      else view.sidebar();
       return;
     }
     if(overlayRight)setDrawer(old=>old==='files'?null:'files');
-    else {closeDrawer();view.sidebar();}
+    else setDrawer(old=>old==='agent'?null:'agent');
   }
   const request=useRef(view?.chatToggle);
   useEffect(()=>{
@@ -176,6 +187,13 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>onSessionChange?.(state.sessionId ?? null),[state.sessionId,onSessionChange]);
   const offline = state.connection !== 'open' || state.healthFailed;
   const empty = state.rows.length === 0 && !state.pending;
+  const showWelcome = empty && activeSubagents.length === 0;
+  useEffect(() => {
+    if (!showWelcome || offline || !state.sessionsLoaded || !matchMedia('(pointer: fine)').matches) return;
+    const focused = document.activeElement;
+    if (focused !== document.body && !focused?.closest('.nx-session-tab-new')) return;
+    composer.current?.focus({ preventScroll: true });
+  }, [showWelcome, offline, state.sessionsLoaded, state.sessionId]);
   const status = state.pending
     ? state.pending.answer || state.pending.reasoning || state.pending.tools.length ? 'Responding' : 'Thinking'
     : offline ? 'Offline' : state.turnState && state.turnState !== 'idle' ? state.turnState : 'Ready';
@@ -195,6 +213,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         onSearchMessages={(query) => controller.searchChats(query)}
         onRename={(id, title) => void controller.renameSession(id, title)}
         onDelete={(id) => void controller.deleteSession(id)}
+        onPin={(id, pinned) => void controller.pinChat(id, pinned)}
+        onBranch={(id) => void controller.branchSession(id)}
       />
   );
   // P2-3: load onboarding status and re-check when connection opens or routing/sessions update.
@@ -223,6 +243,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(() => {
     const onReset = () => {
       setSetupDismissed(false);
+      setDrawer('setup');
       autoCompletedRef.current = false;
       if (gateway.getOnboardingStatus) {
         void gateway.getOnboardingStatus().then((status) => setOnboarding(status)).catch(() => {});
@@ -299,45 +320,36 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         <div className="nx-panel-tools">
           <button onClick={()=>{closeDrawer();onOpenLayouts?.();}}>Layouts</button>
           <button onClick={()=>{closeDrawer();setHelp(true);}}>Keyboard shortcuts</button>
-          {empty && <button onClick={()=>{closeDrawer();setWelcomeKey(k=>k+1);}}>Show welcome suggestions</button>}
+          <button onClick={openSetup}>Setup and suggestions</button>
           {!simple && <button onClick={()=>{closeDrawer();onTogglePane?.();}}>Toggle browser</button>}
         </div>
       </Drawer>}
+      {drawer === 'setup' && (
+        <WelcomeOptions name={name} suggestions={suggestions} onSuggestion={suggest}
+          onTour={() => setDrawer('tour')} onClose={closeDrawer}>
+          <Intelligence gateway={gateway} onStart={text => {
+            if (!offline) { closeDrawer(); void controller.send(text); }
+          }} />
+          {showSetup && <details>
+            <summary>Setup checklist</summary>
+            <SetupChecklist name={name} steps={setupSteps} disabled={offline}
+              onSendPrompt={suggest} onOpenSettings={tab => { closeDrawer(); onOpenSettings?.(tab); }}
+              onComplete={handleCompleteSetup} onDismiss={handleDismissSetup} />
+          </details>}
+        </WelcomeOptions>
+      )}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
-            <ContextMeter state={state} controller={controller} disabled={offline} onOpenRewind={() => setRewindOpen(true)} />
-            {state.sessionId && (
-              <button
-                type="button"
-                className="nx-review-btn"
-                aria-label="Review changes"
-                title="Review session diff (⌘⇧R)"
-                aria-pressed={reviewOpen}
-                onClick={() => setReviewOpen((r) => !r)}
-              >
-                <FileDiff size={14} aria-hidden="true" />
-              </button>
-            )}
-            <button
-              type="button"
-              className="nx-review-btn"
-              aria-label="Background tasks"
-              title="Background task roster (⌘⇧T)"
-              aria-pressed={tasksOpen}
-              onClick={() => setTasksOpen((t) => !t)}
-            >
-              <Layers size={14} aria-hidden="true" />
-              {(state.openRequest || state.pending) && (
-                <span className="nx-roster-trigger-badge" data-needs-you={Boolean(state.openRequest) || undefined}>
-                  {state.openRequest ? '!' : '1'}
-                </span>
-              )}
-            </button>
             {leftControl}{rightControl}
-            <PanelActions sidebar={toggleRight} sideOpen={rightOpen}/>
+            <PanelActions label="View" sidebar={toggleRight} sideOpen={rightOpen} setup={openSetup}
+              context={state.sessionId ? () => setContextOpen(true) : undefined}
+              review={state.sessionId ? () => setReviewOpen(true) : undefined}
+              tasks={() => setTasksOpen(true)} pending={!!state.pending} attention={!!state.openRequest}/>
           </div>
+          <ContextMeter state={state} controller={controller} disabled={offline} open={contextOpen}
+            setOpen={setContextOpen} onOpenRewind={() => setRewindOpen(true)} />
         </header>
         {!empty && (
           <div className="nx-chat-agent-pill-wrap">
@@ -348,10 +360,10 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           </div>
         )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {empty && activeSubagents.length === 0 ? (showSetup ? <SetupChecklist name={name} steps={setupSteps} disabled={offline} onSendPrompt={(text) => { if (!offline) void controller.send(text); }} onOpenSettings={onOpenSettings} onComplete={handleCompleteSetup} onDismiss={handleDismissSetup} /> : <Welcome setup={<Intelligence gateway={gateway} onStart={text => { if (!offline) void controller.send(text); }} />} onTour={()=>setDrawer('tour')} name={name} suggestions={suggestions} onSuggestion={(text) => { if (!offline) void controller.send(text); }} resetKey={welcomeKey} />) : (
-          <Transcript state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
+        {showWelcome ? <Welcome name={name} /> : (
+          <Transcript agentName={name} state={state} activeSubagents={activeSubagents} onStopSubagent={stopSubagent} onRetry={(rowId) => void controller.retry(rowId)} onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)} />
         )}
-        <Composer simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}
+        <Composer agentName={name} focusRef={composer} simple={simple} api={controller.gateway.composer} onRefresh={()=>controller.refreshModels(true)} onDefault={()=>controller.followDefault()}
           state={state}
           disabled={offline}
           onSend={(text, images) => controller.send(text, images)}

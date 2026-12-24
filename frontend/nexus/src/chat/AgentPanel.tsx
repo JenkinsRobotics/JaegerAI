@@ -62,6 +62,7 @@ export function AgentOverviewPane({
   avatarSrc = 'jaeger-mark.svg',
   onOpenRoutines,
   onAddPane,
+  hideHeader = false,
 }: {
   gateway: Gateway;
   name?: string;
@@ -70,23 +71,26 @@ export function AgentOverviewPane({
   avatarSrc?: string;
   onOpenRoutines?: () => void;
   onAddPane?: () => void;
+  hideHeader?: boolean;
 }) {
   return (
     <aside className="nx-overview-pane" aria-label="Agent overview">
-      <header className="nx-overview-bar">
-        <div className="nx-overview-tab" role="tab" aria-selected="true">
-          <LayoutGrid size={14} aria-hidden="true" />
-          <span>Overview</span>
-        </div>
-        <div className="nx-overview-bar-tools">
-          {onAddPane && (
-            <button type="button" className="nx-overview-tool-btn" aria-label="Customize layout" title="Layouts" onClick={onAddPane}>
-              <Plus size={15} aria-hidden="true" />
-            </button>
-          )}
-          <PanelActions label="Overview actions" />
-        </div>
-      </header>
+      {!hideHeader && (
+        <header className="nx-overview-bar">
+          <div className="nx-overview-tab" role="tab" aria-selected="true">
+            <LayoutGrid size={14} aria-hidden="true" />
+            <span>Overview</span>
+          </div>
+          <div className="nx-overview-bar-tools">
+            {onAddPane && (
+              <button type="button" className="nx-overview-tool-btn" aria-label="Customize layout" title="Layouts" onClick={onAddPane}>
+                <Plus size={15} aria-hidden="true" />
+              </button>
+            )}
+            <PanelActions label="Overview actions" />
+          </div>
+        </header>
+      )}
       <div className="nx-overview-scroll">
         <div className="nx-overview-hero">
           <div className="nx-overview-avatar-wrap">

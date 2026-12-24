@@ -433,3 +433,30 @@ test('respond forwards allow_session, allow_always, and deny reason note', async
     assert.deepEqual(frames[2]?.params, { prompt_id: 'ap_scope', session_id: SESSION, execution_generation: 5, payload: { decision: 'deny', note: 'Not on production' } });
   });
 });
+
+test('late text from a streaming tab stays out of the selected chat during resume', async () => {
+  let finishResume: (() => void) | undefined;
+  await withGateway({
+    'session.resume': (frame, client) => {
+      const snapshot = fakeState().snapshot;
+      if ((frame.params as Params).session_id === SESSION) return client.reply(frame.id, snapshot);
+      finishResume = () => client.reply(frame.id, {
+        ...snapshot, handle: {session_id: 'second', execution_state: 'idle'}, messages: [],
+      });
+      client.pushEvent('message.delta', SESSION, {request_id: 'running', delta: 'late text'}, 9, 1);
+      client.pushEvent('worldview.command', undefined, {command: 'ready'}, 10, 1);
+    },
+  }, undefined, async ({gateway, server}) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    const switching = gateway.openSession('second');
+    await waitFor(() => seen.of('worldview.command').length === 1, 'frames during resume');
+    finishResume!();
+    await switching;
+    server.clients()[0].pushEvent('message.delta', 'second', {request_id: 'current', delta: 'new text'}, 11, 1);
+    await waitFor(() => seen.of('message.delta').some(e => e.type === 'message.delta' && e.delta === 'new text'), 'new reply');
+    assert.deepEqual(seen.of('message.delta').map(e => e.type === 'message.delta' && e.delta), ['new text']);
+    assert.equal(server.clients().length, 1);
+  });
+});

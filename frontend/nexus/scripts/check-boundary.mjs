@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
 const src = fileURLToPath(new URL('../src', import.meta.url));
 const ALLOWED = new Set(['gateway']);
 const LEGACY = new Set([
-  'main.tsx', 'agent.ts', 'Work.tsx', 'Shell.tsx', 'WorkReview.tsx', 'RunControls.tsx', 'Logs.tsx', 'LiveOffice.tsx',
-  'LiveChatDock.tsx', 'BrowserPane.tsx', 'Stage.tsx', 'attach.ts', 'mic.ts', 'voice.ts', 'voiceConversation.ts',
+  'agent.ts', 'Work.tsx', 'Shell.tsx', 'WorkReview.tsx', 'RunControls.tsx', 'Logs.tsx', 'LiveOffice.tsx',
+  'LiveChatDock.tsx', 'BrowserPane.tsx', 'attach.ts', 'mic.ts', 'voice.ts', 'voiceConversation.ts',
   'chat.ts', 'Chat.tsx', 'Settings.tsx',
 ]);
 const PATTERN = /\bnew\s+WebSocket\b|\bnew\s+EventSource\b|\bnew\s+XMLHttpRequest\b|(?<![\w.])fetch\s*\(/;

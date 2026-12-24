@@ -1,0 +1,221 @@
+/* Jaeger AI Semantic Design Tokens (Dark Deep-Navy Default + Full Light Theme) */
+@layer tokens {
+  :root {
+    color-scheme: dark;
+
+    /* Approved deep-navy surface hierarchy */
+    --navigation-background: #0b0b18;
+    --workspace-background: #0d0d20;
+    --inspector-background: #08081c;
+    --elevated-background: #141429;
+    --control-background: rgba(242, 242, 242, 0.06);
+    --control-hover: rgba(242, 242, 242, 0.1);
+    --control-active: rgba(242, 242, 242, 0.14);
+
+    /* Borders */
+    --border-hairline: rgba(242, 242, 242, 0.08);
+    --border-subtle: rgba(242, 242, 242, 0.12);
+    --border-strong: rgba(242, 242, 242, 0.22);
+    --border-focus: #7b80ff;
+
+    /* Ink (WCAG AA compliant on all dark surfaces) */
+    --ink-primary: rgba(242, 242, 242, 0.94);
+    --ink-secondary: rgba(242, 242, 242, 0.74);
+    --ink-muted: rgba(242, 242, 242, 0.62);
+
+    /* Semantic accents */
+    --accent-primary: #3b4dff;
+    --accent-soft: rgba(59, 77, 255, 0.18);
+    --accent-text: #8f99ff;
+    --status-ok: #3fcf86;
+    --status-warn: #e8a940;
+    --status-danger: #ff6b6b;
+
+    /* Typography */
+    --font-sans: "Mona Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    --font-display: "Oswald", "Mona Sans", sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    /* Geometry & Safe Areas */
+    --sidebar-expanded-w: 200px;
+    --sidebar-collapsed-w: 64px;
+    --panel-bar-h: 44px;
+    --status-bar-h: 26px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-frame: 14px;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+
+    /* Motion */
+    --motion-fast: 120ms;
+    --motion-base: 180ms;
+    --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+    /* Elevation */
+    --shadow-popover: 0 12px 34px rgba(0, 0, 0, 0.52);
+
+    /* Compatibility bridges for retained destinations, settings & chat components */
+    --jg-bg: var(--workspace-background);
+    --jg-bg-elevated: var(--elevated-background);
+    --jg-surface: var(--workspace-background);
+    --jg-surface-sunken: var(--inspector-background);
+    --jg-surface-subtle: var(--control-background);
+    --jg-surface-overlay: var(--control-hover);
+    --jg-raised: var(--elevated-background);
+    --jg-material-thick: rgba(11, 11, 24, 0.92);
+    --jg-border: var(--border-subtle);
+    --jg-border-focus: var(--border-focus);
+    --jg-text: var(--ink-primary);
+    --jg-text-primary: var(--ink-primary);
+    --jg-text-secondary: var(--ink-secondary);
+    --jg-text-muted: var(--ink-muted);
+    --jg-text-2: var(--ink-secondary);
+    --jg-text-3: var(--ink-muted);
+    --jg-accent: var(--accent-primary);
+    --jg-accent-subtle: var(--accent-soft);
+    --jg-accent-text: var(--accent-text);
+    --jg-on-accent: #ffffff;
+    --jg-success-text: var(--status-ok);
+    --jg-warning-text: var(--status-warn);
+    --jg-danger-text: var(--status-danger);
+    --jg-font-mono: var(--font-mono);
+    --jg-radius-pill: 999px;
+    --jg-radius-xl: 18px;
+    --jg-header-h: 52px;
+
+    /* Bridge legacy --aether-* tokens consumed by retained settings/destinations */
+    --aether-color-bg-app: var(--navigation-background);
+    --aether-color-bg-rail: var(--navigation-background);
+    --aether-color-bg-panel: var(--workspace-background);
+    --aether-color-bg-inset: var(--inspector-background);
+    --aether-color-bg-bar: var(--navigation-background);
+    --aether-color-bg-control: var(--control-background);
+    --aether-color-bg-hover: var(--control-hover);
+    --aether-color-border: var(--border-subtle);
+    --aether-color-border-subtle: var(--border-hairline);
+    --aether-color-border-control: var(--border-subtle);
+    --aether-color-border-control-hover: var(--border-strong);
+    --aether-color-border-focus: var(--border-focus);
+    --aether-color-text: var(--ink-primary);
+    --aether-color-text-soft: var(--ink-secondary);
+    --aether-color-text-dim: var(--ink-muted);
+    --aether-color-accent: var(--accent-primary);
+    --aether-color-ok: var(--status-ok);
+    --aether-color-warn: var(--status-warn);
+    --aether-color-error: var(--status-danger);
+    --aether-font-family: var(--font-sans);
+    --aether-font-display: var(--font-display);
+    --aether-motion-fast: var(--motion-fast);
+    --aether-motion-base: var(--motion-base);
+    --aether-motion-ease: var(--motion-ease);
+  }
+
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --navigation-background: #f4f5f9;
+    --workspace-background: #ffffff;
+    --inspector-background: #f8f9fc;
+    --elevated-background: #ffffff;
+    --control-background: rgba(15, 23, 42, 0.05);
+    --control-hover: rgba(15, 23, 42, 0.09);
+    --control-active: rgba(15, 23, 42, 0.14);
+    --border-hairline: rgba(15, 23, 42, 0.08);
+    --border-subtle: rgba(15, 23, 42, 0.14);
+    --border-strong: rgba(15, 23, 42, 0.26);
+    --border-focus: #2b45e6;
+    --ink-primary: #0f172a;
+    --ink-secondary: #334155;
+    --ink-muted: #526071;
+    --accent-primary: #2b45e6;
+    --accent-soft: rgba(43, 69, 230, 0.12);
+    --accent-text: #1d36c4;
+    --status-ok: #15803d;
+    --status-warn: #b45309;
+    --status-danger: #dc2626;
+    --jg-material-thick: rgba(248, 249, 252, 0.94);
+    --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.14);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --motion-fast: 0ms;
+      --motion-base: 0ms;
+    }
+  }
+
+  :root[data-nexus-reduce] {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+
+  @media (prefers-contrast: more) {
+    :root {
+      --border-hairline: rgba(242, 242, 242, 0.24);
+      --border-subtle: rgba(242, 242, 242, 0.36);
+    }
+    :root[data-theme="light"] {
+      --border-hairline: rgba(15, 23, 42, 0.24);
+      --border-subtle: rgba(15, 23, 42, 0.36);
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    :root {
+      --jg-material-thick: var(--navigation-background);
+    }
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100dvh;
+    margin: 0;
+    padding: 0;
+    max-width: 100vw;
+    overflow: hidden;
+    background: var(--navigation-background);
+    color: var(--ink-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .jg-error-boundary {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin: 16px;
+    padding: 16px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    background: var(--elevated-background);
+    color: var(--ink-primary);
+  }
+
+  .jg-error-boundary p {
+    margin: 0;
+    color: var(--ink-secondary);
+    font-size: 13px;
+  }
+
+  .jg-error-boundary button {
+    padding: 6px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--control-background);
+    color: var(--ink-primary);
+    font: 500 13px var(--font-sans);
+    cursor: pointer;
+  }
+
+  .jg-error-boundary button:hover {
+    background: var(--control-hover);
+  }
+}

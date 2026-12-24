@@ -16,7 +16,8 @@ export type StatusBarFacts = {
   estop?: EstopStatus | null;
 };
 
-export const UI_VERSION = '0.1.0';
+import manifest from '../../package.json' with {type: 'json'};
+export const UI_VERSION = manifest.version;
 
 const pct = (v: number | null | undefined): string | null => (v === null || v === undefined ? null : `${Math.round(v)}%`);
 const gb = (v: number | null | undefined): string | null => (v === null || v === undefined || v < 1 ? null : `${v.toFixed(1)}G`);

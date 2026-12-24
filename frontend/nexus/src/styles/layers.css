@@ -1,0 +1,4 @@
+/* Authoritative CSS Cascade Order — Jaeger AI Nexus WebUI
+ * Imported first in main.tsx so every subsequent stylesheet sits in a deterministic layer.
+ */
+@layer vendor, tokens, base, legacy, shell, workbench, components;

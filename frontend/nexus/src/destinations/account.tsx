@@ -106,6 +106,7 @@ export default function Popup({gateway, back, anchor, account, refresh}: PopupPr
       aria-label={signedIn ? 'Jaeger account' : 'Sign in to Jaeger'} onCancel={e => {e.preventDefault(); back();}}>
       {signedIn ? <>
         <button type="button" onClick={() => {refresh(); back();}}><RefreshCw size={14}/>Refresh</button>
+        <form method="post" action="/web/logout"><button type="submit">Sign out</button></form>
         <p>Signed in as <bdi>{account}</bdi></p>
       </> : <>
         <header>

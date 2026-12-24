@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  approvalsLabel, emptyStatusBarFacts, estopChipLabel, effortLabel, loadChips, loadStatusCollapsed, parseStatusCollapsed, routingChip,
+  UI_VERSION, approvalsLabel, emptyStatusBarFacts, estopChipLabel, effortLabel, loadChips, loadStatusCollapsed, parseStatusCollapsed, routingChip,
   saveStatusCollapsed, statusBarConnection, statusBarText, STATUS_COLLAPSED_KEY, statusCollapsedValue,
   userChipLabel, versionChipLabel,
 } from './model.ts';
@@ -31,12 +31,12 @@ test('routing chip says Smart when the gateway picks the model per task, otherwi
   assert.equal(routingChip({ routingMode: 'primary_fallback', primaryModel: 'qwen' }), 'qwen');
   assert.equal(routingChip({ routingMode: 'primary_fallback', primaryModel: '' }), 'No model');
   const smart = statusBarText({ ...emptyStatusBarFacts(), routingMode: 'jev', primaryModel: 'qwen', monitor: null });
-  assert.equal(smart, 'Smart  ·  qwen  ·  UI v0.1.0  ·  backend vunknown');
+  assert.equal(smart, `Smart  ·  qwen  ·  UI v${UI_VERSION}  ·  backend vunknown`);
 });
 
 test('the bar ends with the UI and backend versions, and connection follows health', () => {
   const text = statusBarText({ ...emptyStatusBarFacts(), healthy: true, version: '0.0.8', monitor });
-  assert.ok(text.endsWith('UI v0.1.0  ·  backend v0.0.8'));
+  assert.ok(text.endsWith(`UI v${UI_VERSION}  ·  backend v0.0.8`));
   assert.equal(statusBarConnection({ healthy: true }), 'connected');
   assert.equal(statusBarConnection({ healthy: false }), 'offline');
 });

@@ -23,8 +23,9 @@
   #root .nx-app[data-sidebar-closed=true]{grid-template-columns:74px minmax(0,1fr)}
   #root .nx-app[data-sidebar-closed=true] .nx-sidebar{display:flex;position:relative;visibility:visible;transform:none;opacity:1;pointer-events:auto;width:68px;align-items:center;gap:12px}
   #root .nx-app[data-sidebar-closed=true] .nx-main{grid-column:2;margin-right:2px}
-  #root [data-sidebar-closed=true] .nx-sidebar :is(.nx-wordmark,.nx-search-toggle,.nx-label){display:none}
+  #root [data-sidebar-closed=true] .nx-sidebar :is(.nx-wordmark,.nx-search-toggle,.nx-search,.nx-label,.nx-profile-text){display:none}
   #root [data-sidebar-closed=true] .nx-sidebar .nx-brand{padding:0;justify-content:center}
+  #root [data-sidebar-closed=true] .nx-sidebar .nx-profile{justify-content:center;padding:8px 0 0}
   #root [data-sidebar-closed=true] .nx-sidebar :is(.nx-section-items,.nx-sidebar-footer,.nx-sidebar-body){align-items:center;gap:8px;width:100%}
   #root [data-sidebar-closed=true] .nx-sidebar .nx-row{height:40px!important;width:40px!important;justify-content:center;border-radius:8px!important;position:relative}
   #root [data-sidebar-closed=true] .nx-sidebar .nx-jaeger{margin-top:10px}
@@ -254,14 +255,28 @@ body .nx-edge-sheet.nx-chat>.nx-chat-rail{flex:1 1 auto!important;padding:0!impo
 #root .nx-chat .nx-chat-welcome-actions button:not(.primary):not([data-primary=true]){background:rgba(242,242,242,.08)!important;color:rgba(242,242,242,.88)!important;border:1px solid rgba(242,242,242,.14)!important}
 #root .nx-chat .nx-chat-welcome-dismiss{color:rgba(242,242,242,.58)!important}
 
-/* Docked right-hand Overview inspector pane (Hermes 4th pane) */
+/* Docked right-hand Overview & Tabbed inspector pane (Hermes / Codex single-column side panel) */
 #root .nx-dock-overview{border-left:1px solid var(--nx-hairline)!important;background:#08081c!important;box-shadow:none!important;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden}
 .nx-overview-pane{display:flex;flex-direction:column;height:100%;min-height:0;background:#08081c;color:#f2f2f2}
-.nx-overview-bar{display:flex;align-items:center;justify-content:space-between;height:44px;min-height:44px;padding:0 10px;border-bottom:1px solid rgba(242,242,242,.08);flex:none}
+.nx-overview-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;height:44px;min-height:44px;padding:0 10px;border-bottom:1px solid rgba(242,242,242,.08);flex:none}
+.nx-right-tabs{display:flex;align-items:center;gap:4px;min-width:0;flex:1 1 auto;overflow-x:auto;scrollbar-width:none}
+.nx-right-tabs::-webkit-scrollbar{display:none}
+.nx-right-tab{display:inline-flex;align-items:center;flex:none;height:30px;border-radius:6px;background:transparent;color:rgba(242,242,242,.62);transition:background-color .12s,color .12s}
+.nx-right-tab:hover{background:rgba(242,242,242,.06);color:rgba(242,242,242,.9)}
+.nx-right-tab[data-selected]{background:rgba(242,242,242,.09);color:rgba(242,242,242,.95)}
+.nx-right-tab-btn{display:inline-flex;align-items:center;gap:6px;height:100%;padding:0 10px;border:0;background:transparent;color:inherit;font:500 13px/1 "Mona Sans",sans-serif;cursor:pointer;white-space:nowrap}
+.nx-right-tab[data-selected] .nx-right-tab-btn{font-weight:600}
+.nx-right-tab-close{display:grid;place-items:center;width:20px;height:20px;margin-right:4px;margin-left:-4px;border:0;border-radius:4px;background:transparent;color:rgba(242,242,242,.5);cursor:pointer}
+.nx-right-tab-close:hover{background:rgba(242,242,242,.12);color:#fff}
 .nx-overview-tab{display:inline-flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:6px;background:rgba(242,242,242,.09);color:rgba(242,242,242,.92);font-size:13px;font-weight:600}
-.nx-overview-bar-tools{display:inline-flex;align-items:center;gap:4px}
+.nx-overview-bar-tools{display:inline-flex;align-items:center;gap:4px;flex:none}
 .nx-overview-tool-btn{display:grid;place-items:center;width:28px;height:28px;border:0;border-radius:6px;background:transparent;color:rgba(242,242,242,.65);cursor:pointer}
-.nx-overview-tool-btn:hover{background:rgba(242,242,242,.08);color:#fff}
+.nx-overview-tool-btn:hover,.nx-overview-tool-btn[aria-expanded=true]{background:rgba(242,242,242,.1);color:#fff}
+.nx-panel-add-menu{position:fixed;z-index:90;min-width:210px;padding:8px 6px;border-radius:10px;border:1px solid rgba(242,242,242,.14);background:#17172b;color:#f2f2f2;box-shadow:0 12px 34px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:2px;font-family:"Mona Sans",sans-serif}
+.nx-panel-add-heading{padding:4px 10px 6px;font-size:10px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:rgba(242,242,242,.48)}
+.nx-panel-add-menu button{display:flex;align-items:center;gap:10px;width:100%;height:34px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:rgba(242,242,242,.88);font:500 13.5px/1 "Mona Sans",sans-serif;text-align:left;cursor:pointer}
+.nx-panel-add-menu button:hover,.nx-panel-add-menu button:focus-visible{background:rgba(242,242,242,.09);color:#fff;outline:none}
+.nx-panel-add-menu button svg{color:rgba(242,242,242,.62);flex:none}
 .nx-overview-scroll{flex:1;min-height:0;overflow-y:auto;padding:24px 18px 20px;scrollbar-width:thin}
 .nx-overview-hero{display:flex;flex-direction:column;align-items:center;text-align:center;margin-bottom:24px}
 .nx-overview-avatar-wrap{width:84px;height:84px;border-radius:50%;padding:3px;background:radial-gradient(circle at 30% 30%, #7c7cff, #1d1df2 70%, #0d0d40);box-shadow:0 8px 26px rgba(35,35,240,.35);display:grid;place-items:center}

@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ellipsis, Globe, PanelRight, SquareTerminal, PanelsTopLeft, Settings } from 'lucide-react';
+import { ListChecks, ChevronDown, FileDiff, Layers, Database, Ellipsis, Globe, PanelRight, SquareTerminal, PanelsTopLeft, Settings } from 'lucide-react';
 
 export const View = createContext<{sideOpen:boolean;overviewOpen:boolean;terminalOpen:boolean;worldviewOpen?:boolean;rail:boolean;wide:boolean;toggleRail:()=>void;toggleOverview:()=>void;toggleWorldview?:()=>void;chatToggle:number;sidebar:()=>void; terminal:()=>void; layouts:()=>void; settings:()=>void; sessions:HTMLDivElement|null} | null>(null);
-export function PanelActions({label='More options',sidebar,sideOpen}:{label?:string;sidebar?:()=>void;sideOpen?:boolean}) {
+export function PanelActions({label='More options',sidebar,sideOpen,setup,context,review,tasks,pending,attention}:{
+  context?:()=>void;review?:()=>void;tasks?:()=>void;pending?:boolean;attention?:boolean;setup?:()=>void;label?:string;sidebar?:()=>void;sideOpen?:boolean}) {
   const view = useContext(View);
   const [open,setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -56,7 +57,8 @@ export function PanelActions({label='More options',sidebar,sideOpen}:{label?:str
   return <div className="nx-chat-more">
     <button ref={trigger} type="button" className="nx-chat-icon-button" title={`${label} · Layout editor`} aria-label={label}
       aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={()=>setOpen(!open)}>
-      <Ellipsis size={17} aria-hidden="true"/>
+      {label === 'View' ? <ChevronDown size={14} aria-hidden="true"/> : <Ellipsis size={17} aria-hidden="true"/>}
+      {(pending || attention) && <span className="nx-roster-trigger-badge" data-needs-you={attention || undefined}>{attention ? '!' : '1'}</span>}
     </button>
     {open && createPortal(<div ref={menu} id={id} className="nx-chat-more-menu nx-panel-menu" role="menu" aria-label={label}>
       <span>VIEW</span>
@@ -66,6 +68,10 @@ export function PanelActions({label='More options',sidebar,sideOpen}:{label?:str
       <hr/>
       <button role="menuitem" data-action="layouts" onClick={()=>choose(view.layouts)}><PanelsTopLeft/>Layout editor</button>
       <hr/>
+      {context && <button role="menuitem" onClick={()=>choose(context)}><Database/>Active context</button>}
+      {review && <button role="menuitem" onClick={()=>choose(review)}><FileDiff/>Review changes</button>}
+      {tasks && <button role="menuitem" onClick={()=>choose(tasks)}><Layers/>Background tasks</button>}
+      {setup && <button role="menuitem" onClick={()=>choose(setup)}><ListChecks/>Setup and suggestions</button>}
       <button role="menuitem" onClick={()=>choose(view.settings)}><Settings/>Open settings</button>
     </div>,document.body)}
   </div>;

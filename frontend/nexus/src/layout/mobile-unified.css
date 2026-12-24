@@ -653,25 +653,58 @@ body,
 }
 
 /* ==========================================================================
- * Medium Breakpoint (600px - 839px): 56px icon rail, single column, NO bottom bar
+ * Medium (600px - 839px) & Regular (840px - 1199px):
+ * Toggleable left sidebar — 56px icon rail when collapsed, 196px full sidebar
+ * when expanded by clicking the app logo (.nx-mark).
  * ========================================================================== */
-@media (min-width: 600px) and (max-width: 839px) {
-  #root .nx-app {
+@media (min-width: 600px) and (max-width: 1199px) {
+  #root .nx-app[data-sidebar-closed="false"] {
+    grid-template-columns: 196px minmax(0, 1fr);
+  }
+  #root .nx-app[data-sidebar-closed="false"] .nx-sidebar {
+    width: 192px;
+    align-items: stretch;
+  }
+  #root .nx-app[data-sidebar-closed="true"] {
     grid-template-columns: 56px minmax(0, 1fr) !important;
   }
-  #root .nx-sidebar {
+  #root .nx-app[data-sidebar-closed="true"] .nx-sidebar {
     width: 56px !important;
     padding: 12px 6px !important;
     align-items: center;
   }
-  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text, .nx-machines) {
+  #root .nx-app[data-sidebar-closed="true"] .nx-sidebar .nx-brand {
+    padding: 0;
+    justify-content: center;
+  }
+  #root .nx-app[data-sidebar-closed="true"] .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-search, .nx-label, .nx-profile-text, .nx-machines) {
     display: none !important;
   }
-  #root .nx-sidebar .nx-row {
+  #root .nx-app[data-sidebar-closed="true"] .nx-sidebar :is(.nx-section-items, .nx-sidebar-footer, .nx-sidebar-body) {
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  #root .nx-app[data-sidebar-closed="true"] .nx-sidebar .nx-row {
     width: 40px !important;
     height: 40px !important;
     justify-content: center;
     padding: 0 !important;
+    position: relative;
+  }
+  #root .nx-app[data-sidebar-closed="true"] .nx-sidebar .nx-profile {
+    justify-content: center;
+    padding: 8px 0 0;
+  }
+  #root .nx-app[data-sidebar-closed="true"] .nx-count {
+    font-size: 0;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #1919ff;
+    position: absolute;
+    right: 5px;
+    top: 5px;
   }
   .nx-bottom-bar {
     display: none !important;
@@ -679,33 +712,13 @@ body,
 }
 
 /* ==========================================================================
- * Regular Breakpoint (840px - 1199px): 56px rail + 224px list column, tablet two-pane
+ * Regular Breakpoint (840px - 1199px): 224px list column, tablet two-pane
  * ========================================================================== */
 @media (min-width: 840px) and (max-width: 1199px) {
-  #root .nx-app {
-    grid-template-columns: 56px minmax(0, 1fr) !important;
-  }
-  #root .nx-sidebar {
-    width: 56px !important;
-    padding: 12px 6px !important;
-    align-items: center;
-  }
-  #root .nx-sidebar :is(.nx-wordmark, .nx-search-toggle, .nx-label, .nx-profile-text, .nx-machines) {
-    display: none !important;
-  }
-  #root .nx-sidebar .nx-row {
-    width: 40px !important;
-    height: 40px !important;
-    justify-content: center;
-    padding: 0 !important;
-  }
   .nx-chat-rail-host {
     width: 224px;
     flex: none;
     border-right: 1px solid var(--jg-border);
-  }
-  .nx-bottom-bar {
-    display: none !important;
   }
 }
 

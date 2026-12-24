@@ -18,7 +18,7 @@ import {
 import { paintProceduralFace, resolveProceduralRenderer } from './face/procedural.ts';
 import { fromPack, styledFace } from './face/styles.js';
 import { drawFx } from './vrm/rig.js';
-import type { Face as Look } from './agent.ts';
+import type { Face as Look } from './runtime/types.ts';
 import type { LiveVowels, Playing } from './voice.ts';
 const Vrm = lazy(() => import('./Vrm.tsx').then(m => ({ default: m.Vrm })));   // three.js loads only when a VRM face is worn
 

@@ -954,7 +954,7 @@ export class RestClient {
         sessionId:text(g.session_id)||text(g.group_id)||text(g.id),
         title:text(g.title)||'Group Chat',
         updatedAt:secondsToMs(g.updated_at),
-        memberCount:Array.isArray(g.members)?g.members.length:2,
+        memberCount:Array.isArray(g.members)?g.members.length:0,
       })).filter(g=>Boolean(g.sessionId));
     },
     chat:async(agentId:string)=>{
@@ -2082,7 +2082,7 @@ export class RestClient {
       version: text(data.version),
       model: text(data.model),
     };
-    // Optional facts are added only when the gateway reports them, so existing callers see the old shape.
+    if (data.sign_in_required === true && typeof window !== 'undefined' && (!this.base || this.base === location.origin)) window.location.replace('/web/login');
     if(text(data.approval_mode))out.approvalMode=text(data.approval_mode);
     if(text(data.account_name))out.accountName=text(data.account_name);
     if(isRecord(data.status_metrics))out.statusMetrics=Object.fromEntries(Object.entries(data.status_metrics).filter((entry):entry is [string,string]=>typeof entry[1]==='string'));
