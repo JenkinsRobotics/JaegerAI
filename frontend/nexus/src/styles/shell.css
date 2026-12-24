@@ -286,12 +286,43 @@
   }
 
   /* Main Framed Workspace Surface */
+  /* Unified 5-tier responsive spacing tokens driven by data-size-class + media fallbacks */
+  :root[data-size-class="compact"] {
+    --jg-pad-page: 16px;
+    --jg-pad-panel: 14px;
+    --jg-shell-inset: 0px;
+  }
+
+  :root[data-size-class="medium"] {
+    --jg-pad-page: 20px;
+    --jg-pad-panel: 16px;
+    --jg-shell-inset: 6px;
+  }
+
+  :root[data-size-class="regular"] {
+    --jg-pad-page: 24px;
+    --jg-pad-panel: 18px;
+    --jg-shell-inset: 8px;
+  }
+
+  :root[data-size-class="expanded"] {
+    --jg-pad-page: 30px;
+    --jg-pad-panel: 20px;
+    --jg-shell-inset: 8px;
+  }
+
+  :root[data-size-class="wide"] {
+    --jg-pad-page: 38px;
+    --jg-pad-panel: 24px;
+    --jg-shell-inset: 10px;
+  }
+
   .jg-main {
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
     min-height: 0;
-    margin: 4px 8px 4px 0;
+    margin: var(--jg-shell-inset) var(--jg-shell-inset) var(--jg-shell-inset) 0;
     border-radius: var(--radius-frame);
     border: 1px solid var(--border-hairline);
     background: var(--workspace-background);

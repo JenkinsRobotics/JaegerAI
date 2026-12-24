@@ -70,6 +70,11 @@
     --safe-bottom: env(safe-area-inset-bottom, 0px);
     --safe-left: env(safe-area-inset-left, 0px);
 
+    /* Unified 5-tier responsive spacing scale (compact -> wide) */
+    --jg-pad-page: 28px;
+    --jg-pad-panel: 18px;
+    --jg-shell-inset: 8px;
+
     /* Frequency-Gated Motion */
     --motion-fast: 110ms;
     --motion-base: 180ms;

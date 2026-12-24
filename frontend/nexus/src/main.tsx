@@ -18,6 +18,7 @@ import { ADDON_DESTINATIONS, resolveDestinationId } from './registry/destination
 import { matchCommand } from './registry/commands.ts';
 import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
+import { installViewportSizeClass } from './shell/sizeClass.ts';
 import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
 import { AvatarPanel } from './workbench/AvatarPanel.tsx';
@@ -162,6 +163,7 @@ function App() {
 
   const applyTheme = useCallback(() => {
     applyDocumentTheme();
+installViewportSizeClass();
   }, []);
 
   useSettingsAppearance(gateway, applyTheme);
@@ -169,6 +171,7 @@ function App() {
   // Boot runtime, apply initial theme & hash route, and react to live OS theme changes + browser postMessage.
   useEffect(() => {
     applyDocumentTheme();
+installViewportSizeClass();
     runtime.start();
     if (location.hash.startsWith('#/settings')) {
       const tab = location.hash.slice('#/settings'.length).replace(/^\//, '');
@@ -177,6 +180,7 @@ function App() {
     }
     const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
     const onThemeChange = () => applyDocumentTheme();
+installViewportSizeClass();
     mq?.addEventListener?.('change', onThemeChange);
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== location.origin) return;

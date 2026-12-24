@@ -1,0 +1,54 @@
+// Single-source viewport size-class detector aligned 1:1 with packages/jaeger-design-tokens.
+// Keeps `document.documentElement.dataset.sizeClass` and `dataset.shortHeight` synced on resize/rotation.
+
+export type ViewportSizeClass = 'compact' | 'medium' | 'regular' | 'expanded' | 'wide';
+
+export function resolveSizeClass(width: number): ViewportSizeClass {
+  if (!Number.isFinite(width) || width <= 599) return 'compact';
+  if (width <= 839) return 'medium';
+  if (width <= 1199) return 'regular';
+  if (width <= 1599) return 'expanded';
+  return 'wide';
+}
+
+export function isShortHeightViewport(width: number, height: number): boolean {
+  return Number.isFinite(width) && Number.isFinite(height) && height > 0 && height <= 499 && width <= 960;
+}
+
+export function applyViewportSizeClass(
+  root: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
+  width: number = typeof window !== 'undefined' ? window.innerWidth : 1440,
+  height: number = typeof window !== 'undefined' ? window.innerHeight : 900,
+): ViewportSizeClass {
+  const sc = resolveSizeClass(width);
+  if (root) {
+    root.dataset.sizeClass = sc;
+    root.dataset.shortHeight = isShortHeightViewport(width, height) ? 'true' : 'false';
+  }
+  return sc;
+}
+
+export function installViewportSizeClass(
+  root: HTMLElement | null = typeof document !== 'undefined' ? document.documentElement : null,
+): () => void {
+  if (typeof window === 'undefined' || !root) return () => {};
+  const sync = () => {
+    const vv = window.visualViewport;
+    const w = Math.round(vv?.width || window.innerWidth);
+    const h = Math.round(vv?.height || window.innerHeight);
+    applyViewportSizeClass(root, w, h);
+  };
+  sync();
+  window.addEventListener('resize', sync, { passive: true });
+  window.visualViewport?.addEventListener('resize', sync, { passive: true });
+  let ro: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(sync);
+    ro.observe(root);
+  }
+  return () => {
+    window.removeEventListener('resize', sync);
+    window.visualViewport?.removeEventListener('resize', sync);
+    ro?.disconnect();
+  };
+}
