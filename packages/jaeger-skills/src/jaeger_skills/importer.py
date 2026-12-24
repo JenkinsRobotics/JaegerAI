@@ -15,6 +15,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .skill_sandbox_probe import sandbox_probe_skill
 from .skills_guard import scan_skill, should_allow_install
 from .store import clean_skill_name
 
@@ -97,6 +98,7 @@ def import_external_agent(
     home_dir: Path | None = None,
     dry_run: bool = True,
     max_skills: int = 50,
+    sandbox_probe: bool = True,
 ) -> AgentImportReport:
     """Preview or import docs and security-scanned skills from an external agent into JaegerAI."""
     src_key = (source or "").strip().lower()
@@ -161,6 +163,12 @@ def import_external_agent(
             seen_skills.add(safe_name)
             scan = scan_skill(skill_folder, source=f"import:{src_key}")
             allowed, reason = should_allow_install(scan)
+            if allowed and sandbox_probe:
+                probe = sandbox_probe_skill(skill_folder)
+                if not probe.safe:
+                    allowed = False
+                    cats = ", ".join(sorted({f.category for f in probe.findings}))
+                    reason = f"sandbox_probe_blocked: {cats}"
             dst_md = skills_dest / safe_name / "SKILL.md"
             item = ImportPlanItem(
                 kind="skill",

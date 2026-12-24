@@ -1,6 +1,6 @@
 """jaeger-skills — Standalone skill frontmatter, security scanner, AST audit, linter & 3-way merge."""
 
-from . import importer, skill_linter, skills_ast_audit, skills_guard
+from . import importer, skill_linter, skill_sandbox_probe, skills_ast_audit, skills_guard
 from .importer import (
     KNOWN_AGENT_SOURCES,
     AgentImportReport,
@@ -17,6 +17,12 @@ from .index import (
 )
 from .merge import MergedText, merge_skill_markdown, merge_text
 from .skill_linter import LintFinding, lint_skill
+from .skill_sandbox_probe import (
+    SandboxFinding,
+    SandboxProbeReport,
+    format_sandbox_report,
+    sandbox_probe_skill,
+)
 from .skills_ast_audit import ast_scan_path, format_ast_report
 from .skills_guard import (
     SCANNER_VERSION,
@@ -47,6 +53,8 @@ __all__ = [
     "MergedText",
     "SCANNER_VERSION",
     "STARTER_SKILLS",
+    "SandboxFinding",
+    "SandboxProbeReport",
     "ScanResult",
     "SkillExistsError",
     "SkillIndexEntry",
@@ -61,6 +69,7 @@ __all__ = [
     "discover_safe_skill_entries",
     "ensure_starter_skills",
     "format_ast_report",
+    "format_sandbox_report",
     "format_scan_report",
     "import_external_agent",
     "importer",
@@ -70,10 +79,12 @@ __all__ = [
     "merge_text",
     "parse_frontmatter",
     "rank_skills",
+    "sandbox_probe_skill",
     "scan_skill",
     "scan_skill_cached",
     "should_allow_install",
     "skill_linter",
+    "skill_sandbox_probe",
     "skills_ast_audit",
     "skills_guard",
     "validate_procedural_skill_draft",
