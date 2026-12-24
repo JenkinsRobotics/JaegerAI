@@ -32,13 +32,14 @@ from .routes_helpers import (
 )
 
 CORE_GROUP_STORE_KEY: web.AppKey[CoreGroupStore] = web.AppKey("core_group_store", CoreGroupStore)
+CORE_GROUPS_CONFIG_KEY: web.AppKey[dict[str, Any]] = web.AppKey("core_groups_config", dict)
 
 
 def _err(status: int, code: str, message: str) -> web.Response:
     return web.json_response({"ok": False, "code": code, "error": message}, status=status)
 
 
-def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: Any) -> None:
+def _register_group_crud_routes(app: web.Application, cfg: dict[str, Any]) -> None:
     async def list_groups(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return _err(403, "forbidden", "Owner access required")
@@ -47,7 +48,7 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
             limit = int(request.query.get("limit", "100"))
         except ValueError:
             return _err(400, "invalid_argument", "limit must be an integer")
-        groups = await asyncio.to_thread(gs.list_groups, include_archived=inc, limit=limit)
+        groups = await asyncio.to_thread(cfg["store"].list_groups, include_archived=inc, limit=limit)
         return web.json_response({"ok": True, "groups": groups, "count": len(groups)})
 
     async def create_group(request: web.Request) -> web.Response:
@@ -58,7 +59,7 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
             return body
         try:
             group = await asyncio.to_thread(
-                gs.create_group,
+                cfg["store"].create_group,
                 name=body.get("name"),
                 description=body.get("description", ""),
                 group_id=body.get("group_id"),
@@ -70,13 +71,13 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
             return _err(409, "already_exists", str(exc))
         except ValueError as exc:
             return _err(400, "invalid_argument", str(exc))
-        emit_global(bus, "groups.created", {"group_id": group["group_id"]})
+        emit_global(cfg["bus"], "groups.created", {"group_id": group["group_id"]})
         return web.json_response({"ok": True, "group": group}, status=201)
 
     async def get_group(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return _err(403, "forbidden", "Owner access required")
-        group = await asyncio.to_thread(gs.get_group, request.match_info["group_id"])
+        group = await asyncio.to_thread(cfg["store"].get_group, request.match_info["group_id"])
         return web.json_response({"ok": True, "group": group}) if group else _err(404, "not_found", "Group not found")
 
     async def patch_group(request: web.Request) -> web.Response:
@@ -86,21 +87,21 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
         if isinstance(body, web.Response):
             return body
         try:
-            group = await asyncio.to_thread(gs.update_group, request.match_info["group_id"], body)
+            group = await asyncio.to_thread(cfg["store"].update_group, request.match_info["group_id"], body)
         except ValueError as exc:
             return _err(400, "invalid_argument", str(exc))
         if group is None:
             return _err(404, "not_found", "Group not found")
-        emit_global(bus, "groups.updated", {"group_id": group["group_id"]})
+        emit_global(cfg["bus"], "groups.updated", {"group_id": group["group_id"]})
         return web.json_response({"ok": True, "group": group})
 
     async def delete_group(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return _err(403, "forbidden", "Owner access required")
         gid = request.match_info["group_id"]
-        if not await asyncio.to_thread(gs.delete_group, gid):
+        if not await asyncio.to_thread(cfg["store"].delete_group, gid):
             return _err(404, "not_found", "Group not found")
-        emit_global(bus, "groups.deleted", {"group_id": gid})
+        emit_global(cfg["bus"], "groups.deleted", {"group_id": gid})
         return web.json_response({"ok": True, "deleted": True, "group_id": gid})
 
     async def upsert_member(request: web.Request) -> web.Response:
@@ -110,7 +111,7 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
         if isinstance(body, web.Response):
             return body
         try:
-            group = await asyncio.to_thread(gs.upsert_member, request.match_info["group_id"], body)
+            group = await asyncio.to_thread(cfg["store"].upsert_member, request.match_info["group_id"], body)
         except ValueError as exc:
             return _err(400, "invalid_argument", str(exc))
         return web.json_response({"ok": True, "group": group}) if group else _err(404, "not_found", "Group not found")
@@ -119,7 +120,7 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
         if not has_owner_access(request):
             return _err(403, "forbidden", "Owner access required")
         group = await asyncio.to_thread(
-            gs.remove_member, request.match_info["group_id"], request.match_info["member_id"]
+            cfg["store"].remove_member, request.match_info["group_id"], request.match_info["member_id"]
         )
         return web.json_response({"ok": True, "group": group}) if group else _err(404, "not_found", "Group not found")
 
@@ -132,15 +133,7 @@ def _register_group_crud_routes(app: web.Application, gs: CoreGroupStore, bus: A
     app.router.add_delete("/v1/groups/{group_id}/members/{member_id}", remove_member)
 
 
-def _register_group_message_routes(
-    app: web.Application,
-    gs: CoreGroupStore,
-    *,
-    governor: Any,
-    state_dir: Path | None,
-    bus: Any,
-    relay_dispatcher: Callable[[dict[str, Any], dict[str, Any]], Any] | None,
-) -> None:
+def _register_group_message_routes(app: web.Application, cfg: dict[str, Any]) -> None:
     async def list_messages(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return _err(403, "forbidden", "Owner access required")
@@ -150,7 +143,7 @@ def _register_group_message_routes(
         except ValueError:
             return _err(400, "invalid_argument", "after_seq and limit must be integers")
         msgs = await asyncio.to_thread(
-            gs.list_messages, request.match_info["group_id"], after_seq=after_seq, limit=limit
+            cfg["store"].list_messages, request.match_info["group_id"], after_seq=after_seq, limit=limit
         )
         if msgs is None:
             return _err(404, "not_found", "Group not found")
@@ -159,7 +152,7 @@ def _register_group_message_routes(
     async def _handle_send(request: web.Request, *, is_relay: bool) -> web.Response:
         if not has_owner_access(request):
             return _err(403, "forbidden", "Owner access required")
-        if is_relay and await asyncio.to_thread(is_group_estop_active, state_dir, governor):
+        if is_relay and await asyncio.to_thread(is_group_estop_active, cfg["state_dir"], cfg["governor"]):
             return _err(423, "estop_active", "Group message relay blocked while E-Stop is active.")
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
@@ -167,7 +160,7 @@ def _register_group_message_routes(
         gid = request.match_info["group_id"]
         try:
             msg, replayed = await asyncio.to_thread(
-                gs.append_message,
+                cfg["store"].append_message,
                 gid,
                 sender_id=body.get("sender_id") or ("" if is_relay else "owner"),
                 content=body.get("content"),
@@ -185,12 +178,13 @@ def _register_group_message_routes(
         except ValueError as exc:
             return _err(400, "invalid_argument", str(exc))
         dispatched: Any = None
+        relay_dispatcher = cfg["relay_dispatcher"]
         if is_relay and not replayed and relay_dispatcher is not None:
-            group = await asyncio.to_thread(gs.get_group, gid)
+            group = await asyncio.to_thread(cfg["store"].get_group, gid)
             maybe = relay_dispatcher(group or {"group_id": gid}, msg)
             dispatched = await maybe if asyncio.iscoroutine(maybe) else maybe
         if not replayed:
-            emit_global(bus, "groups.relay" if is_relay else "groups.message", {"group_id": gid, "message": msg})
+            emit_global(cfg["bus"], "groups.relay" if is_relay else "groups.message", {"group_id": gid, "message": msg})
         payload: dict[str, Any] = {"ok": True, "message": msg, "replayed": replayed}
         if is_relay:
             payload["dispatched"] = dispatched
@@ -207,10 +201,10 @@ def _register_group_message_routes(
             return _err(403, "forbidden", "Owner access required")
         await optional_json_body(request)
         gid = request.match_info["group_id"]
-        group = await asyncio.to_thread(gs.update_group, gid, {"status": "stopped"})
+        group = await asyncio.to_thread(cfg["store"].update_group, gid, {"status": "stopped"})
         if group is None:
             return _err(404, "not_found", "Group not found")
-        emit_global(bus, "groups.stopped", {"group_id": gid})
+        emit_global(cfg["bus"], "groups.stopped", {"group_id": gid})
         return web.json_response({"ok": True, "group": group})
 
     app.router.add_get("/v1/groups/{group_id}/messages", list_messages)
@@ -229,13 +223,30 @@ def register_core_groups_routes(
     global_bus: Any = None,
     relay_dispatcher: Callable[[dict[str, Any], dict[str, Any]], Any] | None = None,
 ) -> CoreGroupStore:
-    """Mount native `/v1/groups*` GroupChat CRUD and guarded relay endpoints."""
+    """Mount (or reconfigure) native `/v1/groups*` GroupChat CRUD and guarded relay endpoints."""
     repo = group_store or CoreGroupStore(store_or_path)
     app[CORE_GROUP_STORE_KEY] = repo
-    _register_group_crud_routes(app, repo, global_bus)
-    _register_group_message_routes(
-        app, repo, governor=governor, state_dir=state_dir, bus=global_bus, relay_dispatcher=relay_dispatcher
-    )
+    if CORE_GROUPS_CONFIG_KEY in app:
+        app[CORE_GROUPS_CONFIG_KEY].update(
+            {
+                "store": repo,
+                "governor": governor,
+                "state_dir": state_dir,
+                "bus": global_bus,
+                "relay_dispatcher": relay_dispatcher,
+            }
+        )
+        return repo
+    cfg: dict[str, Any] = {
+        "store": repo,
+        "governor": governor,
+        "state_dir": state_dir,
+        "bus": global_bus,
+        "relay_dispatcher": relay_dispatcher,
+    }
+    app[CORE_GROUPS_CONFIG_KEY] = cfg
+    _register_group_crud_routes(app, cfg)
+    _register_group_message_routes(app, cfg)
     return repo
 
 

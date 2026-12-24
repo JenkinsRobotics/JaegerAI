@@ -46,6 +46,7 @@ from .routes_droid_os import register_droid_os_routes
 from .routes_embodiment import register_embodiment_routes
 from .routes_feed_youtube import register_feed_youtube_routes
 from .routes_grokbot import register_grokbot_routes
+from .routes_groups_core import register_core_groups_routes
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, external_session_guard, is_owner_actor
 from .routes_identity import register_identity_routes
 from .routes_intake import register_intake_routes
@@ -57,6 +58,7 @@ from .routes_nexus_compat import register_nexus_compat_routes
 from .routes_nexus_v1 import register_nexus_v1_routes
 from .routes_nexus_ui import register_nexus_ui_routes
 from .routes_office_avatar import register_office_avatar_routes
+from .routes_personal_life import register_personal_life_routes
 from .routes_rooms_acp import register_rooms_acp_routes
 from .routes_browser import register_browser_routes
 from .routes_runs_ws import register_runs_ws_routes
@@ -655,6 +657,8 @@ def create_gateway_app(
     register_paperclip_adapter_routes(app)
     register_worldview_routes(app, store=store, hub=hub, worldview_provider=worldview_provider)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
+    register_core_groups_routes(app, store, governor=governor, state_dir=_parity_state_dir, global_bus=global_bus)
+    register_personal_life_routes(app, state_dir=_parity_state_dir)
     register_intelligence_routes(
         app, state_dir=_parity_state_dir,
         access=getattr(navigation_runtime, "plan_access", None),
