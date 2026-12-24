@@ -1,0 +1,50 @@
+{
+  "artifact_refs": [
+    {
+      "kind": "qualification_report",
+      "path": "docs/release-0.0.9/RC1_QUALIFICATION_CHECKLIST.md",
+      "sha256": "b3ab84289aea70d396b867ddb18b1cb91c1fc55dee0c6c11eaaa40c4c7f807c0"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/definitive_p3_scorecard.md",
+      "sha256": "e2cdd01c2f41ef21e2f2b4b5a689d4ad5f5d3e538c3096ddfe3dc4fa5e13f9b7"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/definitive_p3_pressure_core/report.json",
+      "sha256": "b0c1daf721e3c8f30f01a652e810a836ea3e8938f1e9b20b62cc1711015c0142"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/definitive_p3_maintenance/report.json",
+      "sha256": "eb962ae8a2438c66d3714293809165b56768ebe62adedd74761ce855e4bee721"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/definitive_p3_transfer_7b/report.json",
+      "sha256": "ce62c9a77abe61f86d760218ea32cae4b0a3aefa8badf9e114e1feb25785a1b4"
+    }
+  ],
+  "environment_class": "live_production",
+  "executed_utc": "2026-12-24T02:53:00Z",
+  "git_commit": "55630e78c83fcdf023f6827da527657cd80f4afe",
+  "integrity_sha256": "604b6386b4e417a7d132cb998cc3ca0992de027e392837d8616ea92c65052d70",
+  "methodology": "10 counterbalanced 50/50 AB/BA live benchmark pairs (20 executions) comparing JaegerAI (55630e78c, deployed Gateway pid=92221) vs unmodified Hermes Agent v1.1.0 on identical codex:gpt-6-sol (medium reasoning), 0 model fallbacks, fresh workspaces/memory per trial: Jaeger achieved 9/10 (90.0%) functional completion vs Hermes 4/10 raw (6/10 adjusted), 193/225 strictly blind code quality (4-1 pack wins), 0 timeouts, 2/2 real automatic context compactions survived on 7A_compaction_pressure_ledgerflow, and 2/2 unattended passes on 7C_unattended_monitord_v2.",
+  "outcome": "pass",
+  "owner_acceptance": "pending",
+  "receipt_id": "rcpt_definitive_p3_coding_and_compaction",
+  "remaining_limitations": [
+    "2/10 Jaeger trials had single-line ruff=1 lint slips (automated maintainability 80%); pre-settlement lint gate tightening remains open.",
+    "7A proved 2/2 live automatic compactions and controlled mid-run interruption recovery; hard-kill cold-boot recovery proof remains open.",
+    "7B_transfer_vesperadb Trial 2 failed on _apply_where (1/2 on hardest unseen DSL; 9/10 overall functional completion)."
+  ],
+  "requirement_ids": [
+    "A-04",
+    "A-08",
+    "D-06"
+  ],
+  "runtime_build_id": "jaeger-gateway-0.0.9-dev@55630e78c (pid=92221, codex:gpt-6-sol medium)",
+  "schema": "jaeger-verification-receipt/v1",
+  "test_identity": "scripts/run_pressure_benchmark.py (definitive_p3: maintenance + pressure_core + transfer_7b, methodology p7f-v2)"
+}

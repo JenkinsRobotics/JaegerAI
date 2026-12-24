@@ -1,0 +1,43 @@
+{
+  "artifact_refs": [
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/creative/baseline-v1/scores.json",
+      "sha256": "6bb9df2f7008ffed34f62072c7b2bbc491a58326641cb6b37d55ab14d8ddac6e"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/creative/post-upgrade-v2/scores.json",
+      "sha256": "66868b0f32766c080c57ff6f73a3c070bdd376344ce3ec147cb5d6f5a1969899"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/creative/holdout-v2/scores.json",
+      "sha256": "5552aa8231ff2a4bd141d0ec80c9c4060d9afa7b57a980cae6c20ccfd7e328d7"
+    },
+    {
+      "kind": "external_snapshot",
+      "path": "~/.jaeger/benchmarks/creative/evidence-bundle-v1/manifest.json",
+      "sha256": "a9b9228223c18bd2e2a074335854c97c1738d1b75dba7ec5d1c1219c4f385bc8"
+    }
+  ],
+  "environment_class": "live_production",
+  "executed_utc": "2026-12-24T21:32:08Z",
+  "git_commit": "2d988a69ad4b374c027af419318309639887bd53",
+  "integrity_sha256": "3e1e64a072d8cde5838c86374f8d8ca5e68e3fb14822bd4f943adcaf944f24e8",
+  "methodology": "Live creative engineering benchmark on included subscription codex:gpt-6.3-astra ($0 metered): baseline-v1 (commit 99f06e343) passed 9/12 (75.0%), post-upgrade-v2 (commit 2d988a69a) regressed to 7/12 (58.3%), unseen holdout-v2 passed 4/6 (66.7%), and evidence-bundle-v1 exported 14 sanitized passing receipts. Marked outcome=partial honestly because v2 regressed vs v1 and --extended-duration --verify-skill-context live runs remain pending Wave 3.",
+  "outcome": "partial",
+  "owner_acceptance": "pending",
+  "receipt_id": "rcpt_creative_benchmark_v1_v2_partial",
+  "remaining_limitations": [
+    "post-upgrade-v2 regressed to 7/12 (58.3%) vs baseline-v1 9/12 (75.0%); root cause fix and recovery run are queued for Wave 3.",
+    "--extended-duration and --verify-skill-context live qualification runs have not yet executed."
+  ],
+  "requirement_ids": [
+    "D-07",
+    "A-02"
+  ],
+  "runtime_build_id": "jaeger-gateway-0.0.9-dev@2d988a69a (codex:gpt-6.3-astra included subscription)",
+  "schema": "jaeger-verification-receipt/v1",
+  "test_identity": "scripts/run_creative_benchmark.py (baseline-v1 + post-upgrade-v2 + holdout-v2 + evidence-bundle-v1)"
+}

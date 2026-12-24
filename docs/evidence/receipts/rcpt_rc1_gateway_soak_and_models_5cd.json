@@ -1,0 +1,36 @@
+{
+  "artifact_refs": [
+    {
+      "kind": "qualification_report",
+      "path": "docs/release-0.0.9/RC1_QUALIFICATION_CHECKLIST.md",
+      "sha256": "b3ab84289aea70d396b867ddb18b1cb91c1fc55dee0c6c11eaaa40c4c7f807c0"
+    },
+    {
+      "kind": "evidence_ledger",
+      "path": "docs/release-0.0.9/EVIDENCE_LEDGER.md",
+      "sha256": "a8d2a30af47f147b71d097c21937f62019b25e4e758aed925c6a07f8b0d5196c"
+    }
+  ],
+  "environment_class": "live_production",
+  "executed_utc": "2026-12-23T06:26:21Z",
+  "git_commit": "b3b27e9667dc9b2be2b4dc650b12b27cb1da0577",
+  "integrity_sha256": "f78e34c2bd55fa328520b0488180eac44e920fe0cf300b31cbb4042ae1bd5a63",
+  "methodology": "Live Gateway qualification on 127.0.0.1:33418 (pid=33865): Stage 5C measured cold (34.93 ms) and warm (13.68 ms) /v1/models startup latency (93 models) and live multi-provider switches (codex:gpt-6-sol -> grok:grok-4.7 -> agy-gemini:gemini-4-neon-high -> codex:gpt-6-sol); Stage 5D ran soak_20261222_222621_b9f55c across 3 unattended engineering tasks with SHA-256 verified artifacts plus 1 fail-closed negative canary (4/4 expected outcomes, 0 false completions, RSS 188.11->193.36 MB, 0 orphan child PIDs, all_green=true).",
+  "outcome": "pass",
+  "owner_acceptance": "pending",
+  "receipt_id": "rcpt_rc1_gateway_soak_and_models_5cd",
+  "remaining_limitations": [
+    "Stage 5D executed 4 tasks (3 engineering + 1 fail-closed canary); full 27-task installed battery and multi-day unattended workday soak remain open.",
+    "Stage 5C verified live switching across codex/grok/agy-gemini; multi-day OAuth refresh soak and Nous/Google AI Ultra credentials remain pending.",
+    "Physical unmodified App Store Hermes iOS Wi-Fi<->cellular pilot (Stage 5B) remains pending owner execution."
+  ],
+  "requirement_ids": [
+    "A-01",
+    "A-02",
+    "A-04",
+    "D-06"
+  ],
+  "runtime_build_id": "jaeger-gateway-0.0.9-dev@b3b27e966 (pid=33865, 127.0.0.1:33418)",
+  "schema": "jaeger-verification-receipt/v1",
+  "test_identity": "scripts/run_autonomy_soak.py (Stage 5C /v1/models live provider switching + Stage 5D soak_20261222_222621_b9f55c)"
+}

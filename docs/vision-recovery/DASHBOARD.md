@@ -1,16 +1,17 @@
 # JaegerAI — Master Requirements & Objective Readiness Dashboard
 
-> **Auto-generated from** `docs/requirements/master_registry.json` via `scripts/score_readiness.py` (`2026-12-24T22:22:00Z`).
+> **Auto-generated from** `docs/requirements/master_registry.json` via `scripts/score_readiness.py` (`2026-12-24T22:45:00Z`).
 > **Acceptance Bar:** Every core category (A–E) must independently exceed **80.0%** in both Implementation and Operational Readiness with reproducible evidence.
+> **Receipt Integrity Gate:** `live_verified` (85) and `sustained_proven` (100) require SHA-256-verified structured JSON receipts under `docs/evidence/receipts/*.json` (3 unique receipts linked across 6 requirements).
 
 ## 1. Core Category Readiness (A–E + M)
 
 | Category | Reqs | Implementation % | Operational Readiness % | >80% Both Gate |
 |---|---:|---:|---:|---|
-| **A. Core AI Agent & Engineering** | 10 | **77.80%** | **69.40%** | OPEN |
-| **B. Complete Hermes Replacement** | 11 | **62.50%** | **45.50%** | OPEN |
+| **A. Core AI Agent & Engineering** | 11 | **75.85%** | **69.25%** | OPEN |
+| **B. Complete Hermes Replacement** | 12 | **63.25%** | **46.05%** | OPEN |
 | **C. Personal Assistant & Life Automation** | 9 | **68.50%** | **51.70%** | OPEN |
-| **D. Autonomous Intelligence & Self-Improvement** | 7 | **71.50%** | **56.50%** | OPEN |
+| **D. Autonomous Intelligence & Self-Improvement** | 7 | **70.00%** | **56.50%** | OPEN |
 | **E. Physical Droid, Perception & Personality** | 5 | **70.00%** | **49.75%** | OPEN |
 | **M. IGNITION Website, Provenance & Brand** | 3 | **70.00%** | **65.50%** | OPEN |
 
@@ -19,54 +20,56 @@
 | Qualification Track | Reqs | Implementation % | Operational Readiness % | >80% Gate |
 |---|---:|---:|---:|---|
 | **Physical Droid & Embodiment Readiness** (`physical_droid`) | 5 | **70.00%** | **49.75%** | OPEN |
-| **Public Installation, Brand & Distribution Readiness** (`public_distribution`) | 3 | **70.00%** | **66.25%** | OPEN |
-| **Jaeger Software & Hermes Replacement Readiness** (`software_hermes`) | 37 | **70.07%** | **56.10%** | OPEN |
+| **Public Installation, Brand & Distribution Readiness** (`public_distribution`) | 3 | **70.00%** | **66.58%** | OPEN |
+| **Jaeger Software & Hermes Replacement Readiness** (`software_hermes`) | 39 | **69.43%** | **56.15%** | OPEN |
 
 ## 3. Active Unfinished Requirements Carry-Forward Ledger
 
-| ID | Initiative | Track | Impl | Ops | Workstream | Top Remaining Blocker |
-|---|---|---|---|---|---|---|
-| `A-02` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `integration_tested` | `W2-A/B1` | Multi-day OAuth refresh soak |
-| `A-03` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `integration_tested` | `Core` | Sustained 32 GB local-model pressure soak |
-| `A-04` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `live_verified` | `Core` | Eliminate remaining ruff=1 slips in pre-settlement gate |
-| `A-05` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-A/B1` | Isolated live runtime & owner-approved macOS GUI/browser verification |
-| `A-06` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `unit_tested` | `W3-Live` | Live research reliability battery receipt |
-| `A-07` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `integration_tested` | `W2-A/B1` | Isolated live multi-agent soak |
-| `A-08` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `live_verified` | `Core` | Hard-kill cold-boot recovery proof |
-| `A-09` | `conversational_self_management` | `software_hermes` | `integration_tested` | `integration_tested` | `W2-A/B1` | Confirm selected skills enter live model context during CreativeBench Wave 3 run |
-| `A-10` | `public_release_qualification` | `public_distribution` | `integration_tested` | `implemented` | `W4-Pilot5` | Developer ID notarization |
-| `B-01` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `integration_tested` | `Core` | Close remaining 140 unverified API doors |
-| `B-02` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `designed` | `W4-Pilot1` | Physical iPhone Wi-Fi<->cellular owner pilot |
-| `B-03` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | `W3-UI` | Nexus UI sidebar/menu wiring in Wave 3 |
-| `B-04` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-B2` | Wire Nexus GroupChat panel in Wave 3 after concurrent UI handoff |
-| `B-05` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | `W3-Live` | Isolated live runtime hook verification |
-| `B-06` | `hermes_parity_replacement` | `software_hermes` | `implemented` | `implemented` | `W3-UI` | Wait for other agent handoff on Markdown.tsx/Composer.tsx |
-| `B-07` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | `W3-Live` | Isolated live Settings->Providers browser check |
-| `B-08` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | `W3-UI` | Add Composer fuzzy slash autocomplete after other agent handoff |
-| `B-09` | `hermes_parity_replacement` | `software_hermes` | `unit_tested` | `implemented` | `W4-Pilot1` | Owner-approved live channel pilot (>=2 channels) |
-| `B-10` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-B2` | Isolated dry-run on copied state fixture |
-| `B-11` | `multiuser_functionality` | `software_hermes` | `implemented` | `designed` | `Concurrent-Agent` | Await explicit handoff confirming concurrent multiuser work is ready |
-| `C-01` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `implemented` | `W4-Pilot2` | Owner-approved live Mail Steward filing & undo pilot |
-| `C-02` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-C` | Owner-approved live Apple PIM & TCC Pilot 2 |
-| `C-03` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-C` | Isolated live Gateway turn-to-SQLite qualification in Wave 3 |
-| `C-04` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-C` | Isolated live Gateway turn-to-SQLite qualification in Wave 3 |
-| `C-05` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-C` | Isolated live Gateway turn-to-SQLite qualification in Wave 3 |
-| `C-06` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-C` | Isolated live IntakeScheduler & local triage qualification in Wave 3 |
-| `C-07` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-C` | Isolated live daily/weekly briefing generation check in Wave 3 |
-| `C-08` | `personal_assistant_life_automation` | `software_hermes` | `unit_tested` | `implemented` | `W2-C` | Back declarative business tools with real handlers |
-| `C-09` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | `W4-Pilot1` | Multi-day accountability & physical iPhone continuity trial |
-| `D-01` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-D` | Isolated live multi-source knowledge retrieval check in Wave 3 |
-| `D-02` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | `W4-Pilot3` | Owner-approved live YouTube playlist ingest & cleanup Pilot 3 |
-| `D-03` | `autonomous_intelligence` | `software_hermes` | `unit_tested` | `implemented` | `W2-D` | Isolated E2E turn-to-proposal verification |
-| `D-04` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-D` | Isolated live AutoDream skill-synthesis & probe trial in Wave 3 |
-| `D-05` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | `W2-D` | Isolated live worktree self-improvement dry-run receipt in Wave 3 |
-| `D-06` | `autonomous_intelligence` | `software_hermes` | `live_verified` | `integration_tested` | `W3-Live` | 27-task installed battery & multi-day unattended workday soak |
-| `D-07` | `creative_engineering_benchmarks` | `software_hermes` | `live_verified` | `integration_tested` | `W2-IGNITION` | Run --extended-duration --verify-skill-context benchmark in Wave 3 and resolve v2 regression |
-| `E-01` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `implemented` | `W4-Pilot4` | 30-min live room Apple AEC full-duplex + barge-in bench proof (Pilot 4) |
-| `E-02` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `unit_tested` | `W2-E` | Physical JP01 UART + LED ring + E-Stop HIL bench proof (Pilot 4) |
-| `E-03` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `implemented` | `W4-Pilot4` | Physical Elgato Stream Deck USB HID bench receipt (Pilot 4) |
-| `E-04` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `unit_tested` | `W2-E` | Physical webcam/PTZ & <250ms E-Stop HIL proof (Pilot 4) |
-| `E-05` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `unit_tested` | `W4-Pilot4` | Live VRM lip-sync & opt-in USGS browser verification (Pilot 4) |
-| `M-01` | `ignition_website` | `public_distribution` | `integration_tested` | `integration_tested` | `W2-IGNITION` | Owner visual acceptance of all 4 previews before any publish |
-| `M-02` | `github_brand_redesign` | `public_distribution` | `integration_tested` | `integration_tested` | `W2-IGNITION` | Owner review of GitHub brand/README and 4-tier provenance display |
-| `M-03` | `original_vision_recovery` | `software_hermes` | `integration_tested` | `unit_tested` | `Governance` | Complete 7-day owner-approved software-only Hermes replacement trial |
+| ID | Initiative | Track | Impl | Ops | Receipts | Workstream | Top Remaining Blocker |
+|---|---|---|---|---|---:|---|---|
+| `A-02` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `integration_tested` | 2 | `W2-A/B1` | Multi-day OAuth refresh soak |
+| `A-03` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `integration_tested` | 0 | `W3-Live` | Produce signed live oMLX + 32 GB local-model pressure soak receipt in Wave 3 |
+| `A-04` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `live_verified` | 2 | `Core` | Eliminate remaining ruff=1 slips in pre-settlement gate |
+| `A-05` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-A/B1` | Isolated live runtime & owner-approved macOS GUI/browser verification |
+| `A-06` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W3-Live` | Live research reliability battery receipt |
+| `A-07` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `integration_tested` | 0 | `W2-A/B1` | Isolated live multi-agent soak |
+| `A-08` | `core_agent_fundamentals` | `software_hermes` | `live_verified` | `live_verified` | 1 | `Core` | Hard-kill cold-boot recovery proof |
+| `A-09` | `conversational_self_management` | `software_hermes` | `integration_tested` | `integration_tested` | 0 | `W2-A/B1` | Confirm selected skills enter live model context during CreativeBench Wave 3 run |
+| `A-10` | `public_release_qualification` | `public_distribution` | `integration_tested` | `implemented` | 0 | `W4-Pilot5` | Developer ID notarization |
+| `A-11` | `core_agent_fundamentals` | `software_hermes` | `integration_tested` | `integration_tested` | 0 | `W3-Live` | Live B4 day-plan deny->approve->restart cross-client receipt |
+| `B-01` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `integration_tested` | 0 | `Core` | Close remaining 140 unverified API doors |
+| `B-02` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `designed` | 0 | `W4-Pilot1` | Physical iPhone Wi-Fi<->cellular owner pilot |
+| `B-03` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W3-UI` | Nexus UI sidebar/menu wiring in Wave 3 |
+| `B-04` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-B2` | Wire Nexus GroupChat panel in Wave 3 after concurrent UI handoff |
+| `B-05` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W3-Live` | Isolated live runtime hook verification |
+| `B-06` | `hermes_parity_replacement` | `software_hermes` | `implemented` | `implemented` | 0 | `W3-UI` | Wait for other agent handoff on Markdown.tsx/Composer.tsx |
+| `B-07` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W3-Live` | Isolated live Settings->Providers browser check |
+| `B-08` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W3-UI` | Add Composer fuzzy slash autocomplete after other agent handoff |
+| `B-09` | `hermes_parity_replacement` | `software_hermes` | `unit_tested` | `implemented` | 0 | `W4-Pilot1` | Owner-approved live channel pilot (>=2 channels) |
+| `B-10` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-B2` | Isolated dry-run on copied state fixture |
+| `B-11` | `multiuser_functionality` | `software_hermes` | `implemented` | `designed` | 0 | `Concurrent-Agent` | Await explicit handoff confirming concurrent multiuser work is ready |
+| `B-12` | `hermes_parity_replacement` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W3-UI` | Live post-reload responsive browser check across 390/412/1024/1440px in light & dark modes |
+| `C-01` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `implemented` | 0 | `W4-Pilot2` | Owner-approved live Mail Steward filing & undo pilot |
+| `C-02` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-C` | Owner-approved live Apple PIM & TCC Pilot 2 |
+| `C-03` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-C` | Isolated live Gateway turn-to-SQLite qualification in Wave 3 |
+| `C-04` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-C` | Isolated live Gateway turn-to-SQLite qualification in Wave 3 |
+| `C-05` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-C` | Isolated live Gateway turn-to-SQLite qualification in Wave 3 |
+| `C-06` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-C` | Isolated live IntakeScheduler & local triage qualification in Wave 3 |
+| `C-07` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-C` | Isolated live daily/weekly briefing generation check in Wave 3 |
+| `C-08` | `personal_assistant_life_automation` | `software_hermes` | `unit_tested` | `implemented` | 0 | `W2-C` | Back declarative business tools with real handlers |
+| `C-09` | `personal_assistant_life_automation` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W4-Pilot1` | Multi-day accountability & physical iPhone continuity trial |
+| `D-01` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-D` | Isolated live multi-source knowledge retrieval check in Wave 3 |
+| `D-02` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W4-Pilot3` | Owner-approved live YouTube playlist ingest & cleanup Pilot 3 |
+| `D-03` | `autonomous_intelligence` | `software_hermes` | `unit_tested` | `implemented` | 0 | `W2-D` | Isolated E2E turn-to-proposal verification |
+| `D-04` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-D` | Isolated live AutoDream skill-synthesis & probe trial in Wave 3 |
+| `D-05` | `autonomous_intelligence` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `W2-D` | Isolated live worktree self-improvement dry-run receipt in Wave 3 |
+| `D-06` | `autonomous_intelligence` | `software_hermes` | `live_verified` | `integration_tested` | 2 | `W3-Live` | 27-task installed battery & multi-day unattended workday soak |
+| `D-07` | `creative_engineering_benchmarks` | `software_hermes` | `integration_tested` | `integration_tested` | 1 | `W2-IGNITION` | Run --extended-duration --verify-skill-context benchmark in Wave 3 and resolve v2 regression |
+| `E-01` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `implemented` | 0 | `W4-Pilot4` | 30-min live room Apple AEC full-duplex + barge-in bench proof (Pilot 4) |
+| `E-02` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `unit_tested` | 0 | `W2-E` | Physical JP01 UART + LED ring + E-Stop HIL bench proof (Pilot 4) |
+| `E-03` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `implemented` | 0 | `W4-Pilot4` | Physical Elgato Stream Deck USB HID bench receipt (Pilot 4) |
+| `E-04` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `unit_tested` | 0 | `W2-E` | Physical webcam/PTZ & <250ms E-Stop HIL proof (Pilot 4) |
+| `E-05` | `physical_droid_robotics` | `physical_droid` | `integration_tested` | `unit_tested` | 0 | `W4-Pilot4` | Live VRM lip-sync & opt-in USGS browser verification (Pilot 4) |
+| `M-01` | `ignition_website` | `public_distribution` | `integration_tested` | `integration_tested` | 0 | `W2-IGNITION` | Owner visual acceptance of all 4 previews before any publish |
+| `M-02` | `github_brand_redesign` | `public_distribution` | `integration_tested` | `integration_tested` | 0 | `W2-IGNITION` | Owner review of GitHub brand/README, marketing claims alignment, and 4-tier provenance display |
+| `M-03` | `original_vision_recovery` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `Governance` | Complete 7-day owner-approved software-only Hermes replacement trial |
