@@ -244,8 +244,23 @@ class WebLogin:
                 self._revoke(token)
 
     @staticmethod
-    def _origin(request: web.Request) -> str:
-        return f"{request.scheme}://{request.host}"
+    def _is_local_https_proxy(request: web.Request) -> bool:
+        """Trust a local loopback TLS reverse proxy (e.g. Tailscale Serve) for `*.ts.net` or loopback hosts."""
+        if not GatewayAuthPolicy._is_loopback(request.remote or ""):
+            return False
+        if (request.headers.get("X-Forwarded-Proto") or "").strip().lower() != "https":
+            return False
+        host = (request.url.host or "").strip().lower()
+        return host.endswith(".ts.net") or GatewayAuthPolicy._is_loopback(host)
+
+    @classmethod
+    def _is_https(cls, request: web.Request) -> bool:
+        return bool(request.secure or cls._is_local_https_proxy(request))
+
+    @classmethod
+    def _origin(cls, request: web.Request) -> str:
+        scheme = "https" if cls._is_https(request) else request.scheme
+        return f"{scheme}://{request.host}"
 
     def _session(self, request: web.Request) -> _Session | None:
         token = request.cookies.get(_COOKIE, "")
@@ -257,9 +272,9 @@ class WebLogin:
             return session
         return None
 
-    @staticmethod
-    def _trusted_transport(request: web.Request) -> bool:
-        return request.secure or (
+    @classmethod
+    def _trusted_transport(cls, request: web.Request) -> bool:
+        return cls._is_https(request) or (
             GatewayAuthPolicy._is_loopback(request.remote or "")
             and GatewayAuthPolicy._is_loopback(request.url.host or "")
             and not any(h in request.headers for h in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host"))
@@ -320,7 +335,7 @@ class WebLogin:
                     self.sessions[token] = _Session(username, revision, self._origin(request), time.monotonic() + 12 * 3600)
                     self.sessions[token].expiry = asyncio.get_running_loop().call_later(12 * 3600, self._revoke, token)
                     response = web.HTTPSeeOther(target, headers=_NO_STORE)
-                    response.set_cookie(_COOKIE, token, httponly=True, samesite="Strict", secure=request.secure, path="/")
+                    response.set_cookie(_COOKIE, token, httponly=True, samesite="Strict", secure=self._is_https(request), path="/")
                     raise response
             error, status = "Check your username and password and try again.", 401
         return web.Response(text=login_page(html.escape(target, quote=True), bool(credentials), error),

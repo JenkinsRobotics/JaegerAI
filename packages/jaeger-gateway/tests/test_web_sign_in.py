@@ -117,3 +117,36 @@ async def test_web_login_accepts_existing_portal_scrypt_credentials(tmp_path, mo
         headers = {"Cookie": f"{cookie.key}={cookie.value}", "Sec-Fetch-Site": "same-origin"}
         assert (await client.get("/v1/sessions", headers=headers)).status == 200
         assert (await (await client.get("/health", headers=headers)).json())["account_name"] == "portal_owner"
+
+
+@pytest.mark.asyncio
+async def test_web_login_supports_tailscale_serve_https_proxy_and_blocks_http_or_foreign_hosts(tmp_path, monkeypatch):
+    """MacBook browser connecting via local Tailscale Serve HTTPS (`*.ts.net`) can sign in and use APIs/WS securely."""
+    from jaeger_gateway.web_login import set_web_password
+
+    set_web_password(tmp_path, "owner", "tailnet-test-phrase")
+    async with gateway(tmp_path, monkeypatch) as client:
+        ts_host = "studio.example-tailnet.ts.net:8445"
+        ts_origin = f"https://{ts_host}"
+        ts_https = {"Host": ts_host, "X-Forwarded-Proto": "https", "X-Forwarded-For": "100.64.0.9"}
+
+        # Plain HTTP forwarded proxy MUST still fail closed (403)
+        r_http = await client.get("/web/login", headers={"Host": ts_host, "X-Forwarded-Proto": "http", "X-Forwarded-For": "100.64.0.9"})
+        assert r_http.status == 403
+
+        # Tailscale HTTPS proxy loads /web/login cleanly (200) and issues Secure session cookie
+        r_get = await client.get("/web/login", headers=ts_https)
+        assert r_get.status == 200
+        r_post = await client.post(
+            "/web/login",
+            headers={**ts_https, "Origin": ts_origin},
+            data={"username": "owner", "password": "tailnet-test-phrase", "next": "/"},
+            allow_redirects=False,
+        )
+        assert r_post.status == 303 and r_post.headers["Location"] == "/"
+        cookie = r_post.cookies["jaeger_web_session"]
+        assert cookie["secure"]
+        auth_hdrs = {**ts_https, "Cookie": f"{cookie.key}={cookie.value}", "Sec-Fetch-Site": "same-origin"}
+        assert (await client.get("/v1/sessions", headers=auth_hdrs)).status == 200
+        # Cross-origin from HTTP scheme MUST still be rejected
+        assert (await client.get("/v1/sessions", headers={**auth_hdrs, "Origin": f"http://{ts_host}"})).status == 403
