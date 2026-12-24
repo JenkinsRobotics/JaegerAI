@@ -1,37 +1,51 @@
 /* Hermes Desktop dialog, dropdown and styles.css (MIT, © 2025 Nous Research; notice in account.tsx). */
-dialog.nd-account {
-  position: fixed;
-  box-sizing: border-box;
-  max-width: calc(100vw - 16px);
-  max-height: 85vh;
-  overflow: auto;
-  padding: 16px;
-  border-radius: 16px;
-  border: 1px solid rgb(255 255 255 / 3%);
-  background: #252525;
-  color: #f2f2f2;
-  font: 13px/1.5 'Mona Sans', sans-serif;
-  box-shadow: 0 2px 4px -2px #00000012, 0 8px 12px -6px #0000000f, 0 20px 28px -14px #0000000f;
-  -webkit-app-region: no-drag;
+@layer legacy {
+  dialog.nd-account {
+    position: fixed;
+    box-sizing: border-box;
+    max-width: calc(100vw - 16px);
+    max-height: 85vh;
+    overflow: auto;
+    padding: 14px;
+    border-radius: var(--radius-pop-outer);
+    border: 0;
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    color: var(--ink-primary);
+    font: 13px/1.5 var(--font-sans);
+    animation: pop-in var(--motion-base) var(--motion-ease);
+    -webkit-app-region: no-drag;
+  }
+  .nd-account::backdrop { background: var(--backdrop-scrim); }
+  dialog.nd-account-offer[open] { display: grid; gap: 12px; width: 32rem; inset: 0; margin: auto; }
+  .nd-account header { display: grid; gap: 4px; padding-right: 26px; }
+  .nd-account h2 { margin: 0; font-size: 16px; font-weight: 600; color: var(--ink-primary); }
+  .nd-account p { color: var(--ink-secondary); margin: 0; overflow-wrap: anywhere; }
+  .nd-account p svg { vertical-align: middle; margin-right: 8px; animation: nd-account-spin 1s linear infinite; }
+  @keyframes nd-account-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .nd-account p svg { animation: none; } }
+  .nd-account footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+  .nd-account button {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    border: 0;
+    border-radius: var(--radius-pop-inner);
+    background: transparent;
+    color: var(--ink-primary);
+    font: inherit;
+    padding: 6px 10px;
+    cursor: pointer;
+  }
+  .nd-account button:hover { background: var(--control-hover); }
+  .nd-account button:focus-visible { outline: 2px solid var(--border-focus); outline-offset: -2px; }
+  .nd-account button.nd-account-primary { background: var(--accent-primary); color: var(--jg-on-accent); font-weight: 600; }
+  .nd-account button.nd-account-primary:hover { background: var(--accent-hover); }
+  .nd-account button.nd-account-close { position: absolute; right: 10px; top: 10px; padding: 4px; color: var(--ink-secondary); }
+  dialog.nd-account-menu { inset: auto; margin: 0; padding: 6px; border-radius: var(--radius-pop-outer); width: 256px; font-size: 12.5px; z-index: 10000; }
+  .nd-account-menu button { width: 100%; border-radius: var(--radius-pop-inner); padding: 6px 10px; }
+  .nd-account-menu p { margin-top: 4px; border-top: 1px solid var(--border-hairline); padding: 6px 10px 2px; }
 }
-.nd-account::backdrop { background: rgb(0 0 0 / 22%); }
-dialog.nd-account-offer[open] { display: grid; gap: 12px; width: 32rem; inset: 0; margin: auto; }
-.nd-account header { display: grid; gap: 4px; padding-right: 26px; }
-.nd-account h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.nd-account p { color: #bcbcbc; margin: 0; overflow-wrap: anywhere; }
-.nd-account p svg { vertical-align: middle; margin-right: 8px; animation: nd-account-spin 1s linear infinite; }
-@keyframes nd-account-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .nd-account p svg { animation: none; } }
-.nd-account footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.nd-account button {
-  display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 7px;
-  background: transparent; color: inherit; font: inherit; padding: 5px 10px; cursor: pointer;
-}
-.nd-account button:hover { background: #ffffff10; }
-.nd-account button:focus-visible { outline: 2px solid #a5caff; outline-offset: -2px; }
-.nd-account button.nd-account-primary { background: #f2f2f2; color: #141414; font-weight: 500; }
-.nd-account button.nd-account-primary:hover { background: #ddd; }
-.nd-account button.nd-account-close { position: absolute; right: 10px; top: 10px; padding: 4px; color: #bbb; }
-dialog.nd-account-menu { inset: auto; margin: 0; padding: 4px 0; border-radius: 10px; width: 256px; font-size: 12px; z-index: 10000; }
-.nd-account-menu button { width: 100%; border-radius: 0; padding: 4px 10px; }
-.nd-account-menu p { margin-top: 4px; border-top: 1px solid #ffffff14; padding: 6px 10px 2px; }

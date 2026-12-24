@@ -105,7 +105,7 @@
 .nx-chat .nx-rail .nx-rail-icon-button:hover { background: var(--nx-rail-fill-10); color: var(--nx-rail-ink); }
 .nx-chat .nx-rail .nx-rail-icon-button[aria-pressed='true'], .nx-chat .nx-rail .nx-rail-icon-button[aria-expanded='true'] { background: var(--nx-rail-fill-10); color: var(--nx-rail-ink); }
 
-/* The filter menu: four choices under the filter button. */
+/* The filter menu: Layer 1 Liquid Glass popover under the filter button. */
 .nx-chat .nx-rail .nx-rail-menu {
   position: absolute;
   top: 34px;
@@ -113,12 +113,16 @@
   z-index: 20;
   display: flex;
   flex-direction: column;
-  min-width: 132px;
-  padding: 4px;
-  border: 1px solid var(--nx-rail-rule);
-  border-radius: 8px;
-  background: var(--elevated-background, #0b0b1e);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  min-width: 148px;
+  padding: 6px;
+  border: 0;
+  border-radius: var(--radius-pop-outer, 14px);
+  background: var(--glass-fill-strong);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+  animation: pop-in var(--motion-base) var(--motion-ease);
 }
 .nx-chat .nx-rail .nx-rail-menu-item {
   display: flex;
@@ -127,11 +131,11 @@
   gap: 8px;
   padding: 7px 10px;
   border: 0;
-  border-radius: var(--nx-rail-radius);
+  border-radius: var(--radius-pop-inner, 8px);
   background: transparent;
-  color: var(--nx-rail-ink);
+  color: var(--ink-primary);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;

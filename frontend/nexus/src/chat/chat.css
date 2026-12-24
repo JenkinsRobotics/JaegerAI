@@ -655,10 +655,14 @@
   width: 340px;
   max-width: calc(100vw - 24px);
   padding: 12px;
-  border-radius: var(--nx-chat-radius-lg);
-  background: var(--nx-chat-panel);
-  border: 1px solid var(--nx-chat-border);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+  border-radius: var(--radius-pop-outer, 14px);
+  background: var(--glass-fill-strong);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border: 0;
+  box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+  animation: pop-in var(--motion-base) var(--motion-ease);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -751,11 +755,15 @@
   flex-direction: column;
   gap: 12px;
   padding: 16px;
-  border-radius: var(--nx-chat-radius-lg);
-  background: var(--nx-chat-panel);
-  border: 1px solid var(--nx-chat-border);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
-  color: var(--nx-chat-text);
+  border-radius: var(--radius-frame, 16px);
+  background: var(--glass-fill-strong);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  border: 0;
+  box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+  color: var(--ink-primary);
+  animation: pop-in var(--motion-base) var(--motion-ease);
 }
 .nx-chat-rewind-head { display: flex; align-items: center; justify-content: space-between; }
 .nx-chat-rewind-title { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; }

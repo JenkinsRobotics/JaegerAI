@@ -21,6 +21,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
+@layer legacy {
 .nd-library {
   --portal-type-section-size: 0.875rem;
   --portal-type-body-size: 0.875rem;
@@ -36,52 +37,57 @@ SOFTWARE.
   --portal-tracking-caption: 0.06em;
   --portal-column-page: 61.25rem;
   --portal-page-end-space: 2rem;
-  --portal-page-top: 3rem;
+  --portal-page-top: 2.25rem;
   --portal-settings-row-pad: 0.75rem;
-  --portal-radius-control: 3px;
-  --portal-radius-tile: 12px;
-  --portal-radius-floating: 8px;
-  --portal-radius-round: 999px;
+  --portal-radius-control: var(--radius-md);
+  --portal-radius-tile: var(--radius-card-outer);
+  --portal-radius-floating: var(--radius-card-inner);
+  --portal-radius-round: var(--radius-pill);
   --portal-focus-ring-width: 2px;
-  --portal-opacity-disabled: 0.4;
+  --portal-opacity-disabled: 0.45;
   --portal-raw-pure-white: #fff;
   --portal-raw-black: #000;
-  --portal-text-primary: #f2f2f2;
-  --portal-text-secondary: #bbb;
-  --portal-text-tertiary: #aaa;
-  --portal-text-quaternary: #999;
-  --portal-font-body: "Mona Sans",sans-serif;
-  --portal-font-mono: ui-monospace,monospace;
-  --portal-surface-card: #ffffff0a;
-  --portal-surface-row-hover: #ffffff12;
-  --portal-surface-control: #ffffff0d;
-  --portal-surface-control-pressed: #ffffff1a;
-  --portal-surface-elevated: #292929;
-  --portal-surface-brand: #ffbd73;
-  --portal-stroke-divider: #ffffff1a;
-  --portal-focus-ring-color: var(--portal-surface-brand);
+  --portal-text-primary: var(--ink-primary);
+  --portal-text-secondary: var(--ink-secondary);
+  --portal-text-tertiary: var(--ink-tertiary);
+  --portal-text-quaternary: var(--ink-muted);
+  --portal-font-body: var(--font-sans);
+  --portal-font-mono: var(--font-mono);
+  --portal-surface-card: var(--inspector-background);
+  --portal-surface-row-hover: var(--control-hover);
+  --portal-surface-control: var(--control-background);
+  --portal-surface-control-pressed: var(--control-hover);
+  --portal-surface-elevated: var(--elevated-background);
+  --portal-surface-brand: var(--accent-primary);
+  --portal-stroke-divider: var(--border-hairline);
+  --portal-focus-ring-color: var(--border-focus);
   --portal-focus-ring-offset: 2px;
-  --portal-radius-settings-card: 15px;
+  --portal-radius-settings-card: var(--radius-card-outer);
+  --border: var(--border-subtle);
+  --surface: var(--inspector-background);
+  --accent: var(--accent-primary);
+  --bg: var(--workspace-background);
+  --danger: var(--status-danger);
 }
 
-.nd-library { container-type:inline-size; background:var(--lib-bg); --lib-bg:#161616; line-height:1.45 }
+.nd-library { container-type: inline-size; background: var(--lib-bg); color: var(--ink-primary); --lib-bg: var(--workspace-background); line-height: 1.45; }
 .nd-library * { box-sizing:border-box }
 .nd-library :where(button,input) { font:inherit; color:inherit; background:none; border:none; padding:0 }
 .nd-library button {cursor:pointer}
 .nd-library button:disabled {cursor:default; opacity:.4}
 .nd-library button:focus-visible,.nd-library .library-search:focus-within {outline:2px solid var(--portal-focus-ring-color);outline-offset:2px}
 .nd-library svg {width:16px;height:16px;flex-shrink:0}
-.nd-library .lib-btn,.nd-library .library-search {display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:var(--portal-radius-control);min-height:32px;padding:0 10px;background:var(--portal-surface-control);font-weight:500;white-space:nowrap}
+.nd-library .lib-btn,.nd-library .library-search {display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--border-subtle);border-radius:var(--portal-radius-control);min-height:32px;padding:0 10px;background:var(--portal-surface-control);font-weight:500;white-space:nowrap}
 .nd-library .lib-btn[data-size^=icon] {padding:0;width:32px;flex-shrink:0}
 .nd-library .lib-btn[data-size$=sm] {min-height:26px;font-size:12px}
 .nd-library .lib-btn[data-size=icon-sm] {width:26px}
-.nd-library .lib-btn[data-variant=ghost] {background:transparent}
+.nd-library .lib-btn[data-variant=ghost] {background:transparent;border-color:transparent}
 .nd-library .lib-btn:hover,.nd-library .lib-btn[aria-pressed=true] {background:var(--portal-surface-control-pressed)}
-.nd-library .lib-btn[data-variant=primary] {background:var(--portal-surface-brand);color:#171717}
+.nd-library .lib-btn[data-variant=primary] {background:var(--accent-primary);border-color:transparent;color:var(--jg-on-accent)}
 .nd-library .library-stage {overflow:auto;padding-inline:max(24px, (100% - var(--portal-column-page))/2);scrollbar-gutter:stable both-edges}
 .nd-library .library-stage > * {flex-shrink:0}
-.nd-library .portal-page-header {margin-bottom:24px}
-.nd-library .portal-page-header h1 {display:flex;align-items:center;gap:8px;font-size:26px;font-weight:600;margin:0}
+.nd-library .portal-page-header {margin-bottom:20px}
+.nd-library .portal-page-header h1 {display:flex;align-items:center;gap:8px;font:400 36px/1.1 var(--font-display);letter-spacing:-0.02em;margin:0;color:var(--ink-primary)}
 .nd-library .portal-page-header p,.nd-library .lib-empty p {margin:5px 0;color:var(--portal-text-secondary);font-size:14px}
 .nd-library .portal-page-sticky-bar,.nd-library .lib-section-head,.nd-library .lib-tools,.nd-library .lib-location,.nd-library .lib-alert {display:flex;align-items:center;gap:8px}
 .nd-library .portal-page-sticky-bar {position:sticky;top:0;z-index:2;background:var(--lib-bg);padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--portal-stroke-divider)}
@@ -873,3 +879,4 @@ SOFTWARE.
 }
 .nd-library .lib-revisions { width: 100%; }
 .nd-library .lib-muted { opacity: 0.7; font-size: 13px; }
+}
