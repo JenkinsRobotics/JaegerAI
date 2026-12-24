@@ -12,6 +12,7 @@ Never touches the user's real `$HOME`, `~/.jaeger`, `~/.ssh`, or live network.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -25,6 +26,8 @@ from pathlib import Path
 from typing import Any
 
 from .store import parse_frontmatter
+
+logger = logging.getLogger(__name__)
 
 #: Commands trapped with non-executing telemetry shims on sandbox `PATH`.
 TRAPPED_COMMANDS: tuple[str, ...] = (
@@ -215,6 +218,7 @@ def _parse_trace(trace_file: Path) -> list[SandboxFinding]:
         try:
             row = json.loads(line)
         except ValueError:
+            logger.debug("Skipping malformed sandbox trace line", exc_info=True)
             continue
         key = (str(row.get("category") or ""), str(row.get("target") or ""), str(row.get("detail") or ""))
         if key in seen:
