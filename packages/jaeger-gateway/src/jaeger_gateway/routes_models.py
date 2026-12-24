@@ -22,6 +22,9 @@ async def _select_model(
     request: web.Request,
     model_selector: Callable[[str], dict[str, Any]] | None,
     models_cache: dict[str, Any],
+    *,
+    routing_provider: Callable[[], dict[str, Any]] | None = None,
+    state_dir: Path | None = None,
 ) -> web.Response:
     """Update the selected model and invalidate discovery only after a successful pin."""
     if not has_owner_access(request):
@@ -34,12 +37,25 @@ async def _select_model(
     model_id = body["model"].strip() if isinstance(body.get("model"), str) else ""
     if not model_id:
         return web.json_response({"ok": False, "error": "model is required"}, status=400)
+    before_routing = dict(((await asyncio.to_thread(routing_provider)) or {}).get("routing") or {}) if routing_provider is not None else {}
     try:
         res = await asyncio.to_thread(model_selector, model_id)
     except (ImportError, OSError, ValueError, RuntimeError) as exc:
         return web.json_response(provider_failure(exc), status=422)
     models_cache["info"] = None
     models_cache["ts"] = 0.0
+    after_routing = dict(((await asyncio.to_thread(routing_provider)) or {}).get("routing") or {}) if routing_provider is not None else {"primary": model_id}
+    from .runtime_modules.settings_history_store import record_ui_settings_revision
+
+    await asyncio.to_thread(
+        record_ui_settings_revision,
+        state_dir,
+        actor="ui_rest",
+        reason=f"Selected model {model_id} via /v1/models/select",
+        changed_keys=["model"],
+        before={"routing": before_routing},
+        after={"routing": after_routing},
+    )
     return web.json_response({"ok": True, **res})
 
 
@@ -190,7 +206,13 @@ def register_models_routes(
         )
 
     async def select_model(request: web.Request) -> web.Response:
-        return await _select_model(request, model_selector, models_cache)
+        return await _select_model(
+            request,
+            model_selector,
+            models_cache,
+            routing_provider=routing_provider,
+            state_dir=state_dir,
+        )
 
     async def get_model_cookbook(request: web.Request) -> web.Response:
         if cookbook_provider is None:
@@ -293,52 +315,10 @@ def register_models_routes(
         except Exception as exc:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
-    async def post_model_decide(request: web.Request) -> web.Response:
-        if model_jev_tester is None:
-            return web.json_response({"ok": False, "error": "JEV router tester unavailable"}, status=501)
-        body = await strict_json_object(request)
-        if isinstance(body, web.Response):
-            return body
-        try:
-            return web.json_response(await asyncio.to_thread(model_jev_tester, body))
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=502)
-
-    async def get_model_jev_status(_request: web.Request) -> web.Response:
-        if model_jev_status is None:
-            return web.json_response({"ok": False, "error": "JEV engine status unavailable"}, status=501)
-        try:
-            return web.json_response(await asyncio.to_thread(model_jev_status))
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=502)
-
-    async def post_model_jev_install(request: web.Request) -> web.Response:
-        if model_jev_installer is None:
-            return web.json_response({"ok": False, "error": "JEV engine installer unavailable"}, status=501)
-        body = await strict_json_object(request)
-        if isinstance(body, web.Response):
-            return body
-        try:
-            return web.json_response(await asyncio.to_thread(model_jev_installer, body))
-        except ValueError as exc:
-            return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=502)
-
-    async def get_model_jev_upstream(_request: web.Request) -> web.Response:
-        if model_jev_upstream is None:
-            return web.json_response({"ok": False, "error": "Upstream release check unavailable"}, status=501)
-        try:
-            return web.json_response(await asyncio.to_thread(model_jev_upstream))
-        except Exception as exc:  # noqa: BLE001
-            return web.json_response({"ok": False, "error": str(exc)}, status=502)
-
     async def get_model_routing(_request: web.Request) -> web.Response:
         if routing_provider is None:
             return web.json_response({"ok": True, "active": "", "routing": {}})
-        return web.json_response({"ok": True, **routing_provider()})
+        return web.json_response({"ok": True, **(await asyncio.to_thread(routing_provider))})
 
     async def put_model_routing(request: web.Request) -> web.Response:
         if not has_owner_access(request):
@@ -358,7 +338,29 @@ def register_models_routes(
         if "routing_mode" in body and str(body["routing_mode"]).strip().lower() not in ("primary_fallback", "jev"):
             return web.json_response({"ok": False, "error": "Unsupported routing_mode"}, status=400)
         try:
-            return web.json_response({"ok": True, **(await asyncio.to_thread(routing_updater, body))})
+            before_routing = (
+                dict(((await asyncio.to_thread(routing_provider)) or {}).get("routing") or {})
+                if routing_provider is not None
+                else {}
+            )
+            updated = await asyncio.to_thread(routing_updater, body)
+            after_routing = (
+                dict((updated or {}).get("routing") or ((await asyncio.to_thread(routing_provider)) or {}).get("routing") or {})
+                if routing_provider is not None
+                else dict((updated or {}).get("routing") or {})
+            )
+            from .runtime_modules.settings_history_store import record_ui_settings_revision
+
+            await asyncio.to_thread(
+                record_ui_settings_revision,
+                state_dir,
+                actor="ui_rest",
+                reason="Updated model routing via /v1/models/routing",
+                changed_keys=[str(k) for k in body.keys()],
+                before={"routing": before_routing},
+                after={"routing": after_routing},
+            )
+            return web.json_response({"ok": True, **updated})
         except (ImportError, OSError, RuntimeError) as exc:
             return web.json_response(provider_failure(exc), status=422)
         except ValueError as exc:
@@ -375,15 +377,74 @@ def register_models_routes(
     app.router.add_get("/v1/models/providers", get_model_providers)
     app.router.add_put("/v1/models/providers/{provider_id}", put_model_provider)
     app.router.add_post("/v1/models/pull", post_model_pull)
-    app.router.add_post("/v1/models/decide", post_model_decide)
-    app.router.add_get("/v1/models/jev/status", get_model_jev_status)
-    app.router.add_post("/v1/models/jev/install", post_model_jev_install)
-    app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
+    _register_model_jev_routes(
+        app,
+        model_jev_tester=model_jev_tester,
+        model_jev_status=model_jev_status,
+        model_jev_installer=model_jev_installer,
+        model_jev_upstream=model_jev_upstream,
+    )
     app.router.add_get("/v1/models/routing", get_model_routing)
     app.router.add_put("/v1/models/routing", put_model_routing)
     register_model_readiness_route(app, routing_checker, models_provider)
     # Registered last and limited to `jaeger` / `jaeger/...` ids so it never shadows the static /v1/models/* routes.
     app.router.add_get(r"/v1/models/{model_id:jaeger(?:/.+)?}", retrieve_model)
+
+
+def _register_model_jev_routes(
+    app: web.Application,
+    *,
+    model_jev_tester: Callable[[dict[str, Any]], dict[str, Any]] | None,
+    model_jev_status: Callable[[], dict[str, Any]] | None,
+    model_jev_installer: Callable[[dict[str, Any]], dict[str, Any]] | None,
+    model_jev_upstream: Callable[[], dict[str, Any]] | None,
+) -> None:
+    async def post_model_decide(request: web.Request) -> web.Response:
+        if model_jev_tester is None:
+            return web.json_response({"ok": False, "error": "JEV router tester unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_tester, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except (OSError, RuntimeError, TypeError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_jev_status(_request: web.Request) -> web.Response:
+        if model_jev_status is None:
+            return web.json_response({"ok": False, "error": "JEV engine status unavailable"}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_status))
+        except (OSError, RuntimeError, ValueError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def post_model_jev_install(request: web.Request) -> web.Response:
+        if model_jev_installer is None:
+            return web.json_response({"ok": False, "error": "JEV engine installer unavailable"}, status=501)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_installer, body))
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        except (OSError, RuntimeError, TypeError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    async def get_model_jev_upstream(_request: web.Request) -> web.Response:
+        if model_jev_upstream is None:
+            return web.json_response({"ok": False, "error": "Upstream release check unavailable"}, status=501)
+        try:
+            return web.json_response(await asyncio.to_thread(model_jev_upstream))
+        except (OSError, RuntimeError, ValueError) as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=502)
+
+    app.router.add_post("/v1/models/decide", post_model_decide)
+    app.router.add_get("/v1/models/jev/status", get_model_jev_status)
+    app.router.add_post("/v1/models/jev/install", post_model_jev_install)
+    app.router.add_get("/v1/models/jev/upstream", get_model_jev_upstream)
 
 
 def register_model_visibility_routes(

@@ -119,6 +119,7 @@ export type GatewayEvent =
   | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
   | { type: 'worldview.eventSelected'; payload: Record<string, unknown> }
   | { type: 'worldview.command'; payload: Record<string, unknown> }
+  | { type: 'settings.updated'; revisionId: string; changedKeys: string[]; actor?: string }
   | { type: 'error'; message: string; requestId?: string };
 
 export type RoutineTriggerType = 'cron' | 'interval' | 'webhook' | 'event';

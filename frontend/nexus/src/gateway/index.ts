@@ -154,6 +154,10 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       return [{ type: 'worldview.eventSelected', payload: p }];
     case 'worldview.command':
       return [{ type: 'worldview.command', payload: p }];
+    case 'settings.updated': {
+      const keys = Array.isArray(p.changed_keys) ? p.changed_keys.map((k) => text(k)).filter(Boolean) : [];
+      return [{ type: 'settings.updated', revisionId: text(p.revision_id), changedKeys: keys, actor: text(p.actor) || undefined }];
+    }
     default:
       return [];
   }
@@ -170,6 +174,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   let activeSessionId: string | null = null;
   let resuming: Promise<HistoryMessage[]> | null = null;
   let selection = 0;
+  let lastSettingsRevision = '';
 
   const emit = (event: GatewayEvent) => {
     // Keys with an undefined value are dropped so listeners can compare events with deepEqual.
@@ -193,6 +198,13 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     onState: (state) => emit({ type: 'connection', state }),
     onEvent: (event) => {
       if (event.event === 'gateway.ready') return;
+      if (event.event === 'settings.updated') {
+        const revId = text(event.payload.revision_id);
+        if (revId && revId === lastSettingsRevision) return;
+        if (revId) lastSettingsRevision = revId;
+        for (const translated of translateEvent(event, drafts)) emit(translated);
+        return;
+      }
       if (event.session_id && event.session_id !== activeSessionId) return; // another session: drop
       if (typeof event.execution_generation === 'number' && event.execution_generation > 0 && event.session_id) {
         generations.set(event.session_id, event.execution_generation);

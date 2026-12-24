@@ -225,6 +225,19 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
         if not sid:
             return None
         return (raw_event, {"session_id": sid, **dict(payload)}, gen)
+    if raw_event == "settings.updated":
+        raw_keys = payload.get("changed_keys")
+        keys = [str(k) for k in raw_keys if str(k).strip()] if isinstance(raw_keys, (list, tuple)) else []
+        return (
+            "settings.updated",
+            {
+                "session_id": sid or None,
+                "revision_id": str(payload.get("revision_id") or ""),
+                "changed_keys": keys,
+                "actor": str(payload.get("actor") or "agent_tool"),
+            },
+            gen,
+        )
     return None
 
 

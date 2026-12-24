@@ -43,6 +43,11 @@ class SessionEventHub:
         self._active_waiters: int = 0
         self._last_reader_at: float = 0.0
 
+    def active_sessions(self) -> set[str]:
+        """Return session IDs with active waiters or registered doorbells for live broadcasts."""
+        with self._lock:
+            return set(self._async_waiters.keys()) | set(self._doorbells.keys())
+
     def has_waiters(self, *, recent_s: float = 30.0) -> bool:
         """True when at least one SSE reader is currently attached or polled recently."""
         with self._lock:
@@ -248,7 +253,7 @@ class SessionEventHub:
                     return latest
                 if event.event_type == "run.started":
                     return event.seq - 1
-            return latest if all(event.event_type == "scheduled.result" for event in events) else 0
+            return latest if all(event.event_type in ("scheduled.result", "settings.updated") for event in events) else 0
 
     def wait_for_events(
         self,

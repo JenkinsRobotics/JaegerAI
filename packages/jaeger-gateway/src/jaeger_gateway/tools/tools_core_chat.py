@@ -110,6 +110,121 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
             read_only=False,
             source="jaeger-gateway",
         )
+    from ..runtime_modules.settings_control_service import (
+        apply_settings_change,
+        inspect_settings,
+        rollback_settings,
+    )
+
+    reg(
+        "jaeger_settings_inspect",
+        "Inspect Jaeger's live running configuration vs saved settings, list all configurable settings & allowed values, inspect capabilities/tools/skills/MCP/integrations, list available models, inspect config change history, diff saved vs running state, explain a specific setting, or explain why the current model/provider was chosen. Read-only; never exposes secrets or credentials.",
+        {
+            "type": "object",
+            "properties": {
+                "section": {
+                    "type": "string",
+                    "enum": [
+                        "summary",
+                        "all",
+                        "routing",
+                        "preferences",
+                        "models",
+                        "schema",
+                        "capabilities",
+                        "diff",
+                        "explain_route",
+                        "explain_setting",
+                        "compare",
+                        "history",
+                    ],
+                    "default": "all",
+                    "description": "Which settings/introspection view to return. Use 'explain_route' for 'why this model/provider?', 'capabilities' for tools/skills/MCP/limitations, 'diff' for saved vs running differences, 'compare' with key='revA..revB' (or single rev_id), or 'explain_setting' with key='<name>'.",
+                },
+                "key": {
+                    "type": "string",
+                    "description": "Setting key when section='explain_setting', or revision ID / 'revA..revB' range when section='compare'.",
+                },
+                "session_id": {
+                    "type": "string",
+                    "description": "Optional session ID for session-scoped overrides and context usage (defaults to active session).",
+                },
+                "history_limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "description": "Maximum number of recent config revisions to return when inspecting history.",
+                },
+            },
+        },
+        lambda args: inspect_settings(
+            runtime,
+            section=str(args.get("section") or "all"),
+            key=str(args.get("key") or "") or None,
+            session_id=str(args.get("session_id") or "") or None,
+            history_limit=(
+                int(args["history_limit"])
+                if isinstance(args.get("history_limit"), int) and not isinstance(args.get("history_limit"), bool)
+                else 10
+            ),
+        ),
+        read_only=True,
+        source="jaeger-gateway",
+    )
+    reg(
+        "jaeger_settings_update",
+        "Modify authorized Jaeger settings conversationally (switch global default 'model' or per-conversation 'session_model', reasoning_effort, routing_mode, jev_sensitive_local_only, fallback, budgets, appearance.theme, etc.) OR restore a previous configuration with action='rollback'. Applies through the same underlying stores as the UI, verifies the change took effect, records revision history, and synchronizes the UI. Sensitive changes require explicit owner confirmation (confirmed_sensitive=true).",
+        {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["update", "rollback"],
+                    "default": "update",
+                    "description": "Use 'update' to apply changes, or 'rollback' to restore a previous configuration revision.",
+                },
+                "changes": {
+                    "type": "object",
+                    "description": "Map of setting keys to new values (e.g. {'session_model': 'omlx:qwen3-4b'} for this conversation only, or {'model': 'chatgpt:gpt-5.4', 'reasoning_effort': 'high', 'jev_sensitive_local_only': true, 'appearance.theme': 'dark'}).",
+                },
+                "session_id": {
+                    "type": "string",
+                    "description": "Optional session ID when updating 'session_model' (defaults to active session).",
+                },
+                "revision_id": {
+                    "type": "string",
+                    "description": "Optional specific revision_id for action='rollback' (defaults to latest revision).",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "Short human-readable reason for the configuration change.",
+                },
+                "confirmed_sensitive": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Set true ONLY after explicit owner confirmation for sensitive changes (budget increase or disabling local-only privacy).",
+                },
+            },
+        },
+        lambda args: (
+            rollback_settings(
+                runtime,
+                revision_id=str(args.get("revision_id") or "") or None,
+                session_id=str(args.get("session_id") or "") or None,
+                reason=str(args.get("reason") or "owner_rollback"),
+                confirmed_sensitive=bool(args.get("confirmed_sensitive", False)),
+            )
+            if str(args.get("action") or "update").strip().lower() == "rollback"
+            else apply_settings_change(
+                runtime,
+                args.get("changes") if isinstance(args.get("changes"), dict) else {},
+                session_id=str(args.get("session_id") or "") or None,
+                reason=str(args.get("reason") or ""),
+                confirmed_sensitive=bool(args.get("confirmed_sensitive", False)),
+            )
+        ),
+        read_only=False,
+        source="jaeger-gateway",
+    )
     reg(
         "self_health",
         "Inspect and maintain JaegerAI's own live health: checks git commit staleness, launchd management, tool visibility parity, SQLite integrity/WAL, stuck jobs, Ollama connectivity, and chat context size. Use action='diagnose' to inspect, action='repair' to checkpoint DBs/reconcile stuck jobs/refresh tools (and optionally restart_if_stale=true or reset_chat=true), or action='restart' to safely reload Gateway.",

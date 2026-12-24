@@ -140,6 +140,13 @@ class WorldviewCommandPayload(Payload):
     visible: bool | None = None
 
 
+class SettingsUpdatedPayload(Payload):
+    session_id: str | None = None
+    revision_id: str
+    changed_keys: list[str] = Field(default_factory=list)
+    actor: str = "agent_tool"
+
+
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
@@ -153,6 +160,7 @@ gateway_event("request.cancel", payload=RequestCancelPayload, doc="An open inter
 gateway_event("session.updated", payload=SessionUpdatedPayload, doc="Session metadata or revision changed on the authority.")
 gateway_event("worldview.eventSelected", payload=WorldviewEventSelectedPayload, doc="Worldview geographic event selection changed for a session.")
 gateway_event("worldview.command", payload=WorldviewCommandPayload, doc="Gateway-validated Worldview UI command (focusEvent or setLayerVisibility).")
+gateway_event("settings.updated", payload=SettingsUpdatedPayload, doc="Configuration or UI preferences changed via conversation or Settings UI.")
 
 __all__ = [
     "ExecutionState",
@@ -163,6 +171,7 @@ __all__ = [
     "RequestOpenPayload",
     "ScheduledResultPayload",
     "SessionUpdatedPayload",
+    "SettingsUpdatedPayload",
     "ToolCompletePayload",
     "ToolStartPayload",
     "TurnRecoveryWaitPayload",

@@ -357,6 +357,13 @@ export interface SessionUpdatedPayload {
   execution_state?: ExecutionState | null;
 }
 
+export interface SettingsUpdatedPayload {
+  session_id?: string | null;
+  revision_id: string;
+  changed_keys?: Array<string>;
+  actor?: string;
+}
+
 export interface StoredMessageRecord {
   id: number;
   role: "user" | "assistant" | "system" | "tool";
@@ -467,6 +474,7 @@ export interface GatewayEventMap {
   "request.open": RequestOpenPayload;
   "scheduled.result": ScheduledResultPayload;
   "session.updated": SessionUpdatedPayload;
+  "settings.updated": SettingsUpdatedPayload;
   "tool.complete": ToolCompletePayload;
   "tool.start": ToolStartPayload;
   "turn.recovery_wait": TurnRecoveryWaitPayload;

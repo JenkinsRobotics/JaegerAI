@@ -113,6 +113,25 @@ export class ChatController {
 
   /** Gateway events carry the session when the client knows it; otherwise they belong to the open session. */
   private onGatewayEvent(event: GatewayEvent): void {
+    if (event.type === 'settings.updated') {
+      if (typeof window !== 'undefined') window.dispatchEvent(new Event('nexus-settings-updated'));
+      void this.refreshRouting();
+      if (
+        event.changedKeys.some(
+          (k) =>
+            k === 'model' ||
+            k === 'session_model' ||
+            k === 'primary' ||
+            k === 'fallback' ||
+            k === 'reasoning_effort' ||
+            k.startsWith('providers.') ||
+            k.startsWith('models.'),
+        )
+      ) {
+        void this.refreshModels(false);
+      }
+      return;
+    }
     const tagged = event as GatewayEvent & { sessionId?: string };
     this.dispatch({ ...tagged, sessionId: tagged.sessionId ?? this.state.sessionId ?? undefined } as ChatAction);
   }

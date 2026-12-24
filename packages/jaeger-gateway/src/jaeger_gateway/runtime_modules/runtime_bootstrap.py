@@ -116,6 +116,8 @@ from .droid_embodiment_bridge import (
 from .execution_mode_service import load_auto_review_config, load_autonomy_mode
 from .grokbot_team_service import routines_and_follow_ups_tick
 from .instance_lock import resolve_effective_state_dir
+from .mcp_registry_service import is_mcp_globally_enabled
+from .settings_extended_domains import load_startup_settings
 from .memory_wiki_service import (
     evolve_auto_skill,
     read_auto_skill,
@@ -490,7 +492,11 @@ def _init_tools_models_and_coordinator(
         MCPOAuthTokenStore(rt.state_dir / "mcp_oauth_tokens.json"),
         on_token_ready=lambda rec: rt._on_mcp_oauth_token_ready(rec),
     )
-    mcp_configs = load_mcp_server_configs(rt._mcp_config_path)
+    mcp_configs = (
+        load_mcp_server_configs(rt._mcp_config_path)
+        if is_mcp_globally_enabled(rt.state_dir)
+        else []
+    )
     rt.mcp = LiveMCPManager(
         mcp_configs,
         image_dir=rt.state_dir / "offload" / "mcp_images",
@@ -504,7 +510,11 @@ def _init_tools_models_and_coordinator(
     else:
         gw_token = (os.environ.get("JAEGER_GATEWAY_TOKEN") or "").strip()
         default_tokens = {gw_token: "owner:token"} if gw_token else {}
-        allow_lan = not portable_core and _env_truthy("JAEGER_ALLOW_LAN_ACCESS", False)
+        startup_cfg = load_startup_settings(rt.state_dir)
+        allow_lan = not portable_core and _env_truthy(
+            "JAEGER_ALLOW_LAN_ACCESS",
+            bool(startup_cfg.get("lan_read_only", False)),
+        )
         rt.auth = GatewayAuthPolicy(
             tokens=default_tokens,
             allow_loopback_unauthenticated=True,
@@ -534,10 +544,15 @@ def bootstrap_runtime(
     auth: GatewayAuthPolicy | None = None,
     portable_core: bool = False,
 ) -> None:
-    _init_core_stores(rt, state_dir=state_dir, workspace=workspace, portable_core=portable_core)
+    effective_sd = resolve_effective_state_dir(state_dir)
+    effective_portable = portable_core or _env_truthy(
+        "JAEGER_PORTABLE_CORE",
+        bool(load_startup_settings(effective_sd).get("portable_core", False)),
+    )
+    _init_core_stores(rt, state_dir=state_dir, workspace=workspace, portable_core=effective_portable)
     rt.static_ui_dir = static_ui_dir
-    init_embodiment_and_vision(rt, portable_core=portable_core)
-    _init_autonomy_and_orchestration(rt, portable_core=portable_core)
+    init_embodiment_and_vision(rt, portable_core=effective_portable)
+    _init_autonomy_and_orchestration(rt, portable_core=effective_portable)
     _init_tools_models_and_coordinator(
-        rt, model_id=model_id, static_ui_dir=rt.static_ui_dir, auth=auth, portable_core=portable_core
+        rt, model_id=model_id, static_ui_dir=rt.static_ui_dir, auth=auth, portable_core=effective_portable
     )

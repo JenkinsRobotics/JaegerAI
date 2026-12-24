@@ -183,9 +183,26 @@ def register_settings_routes(app: web.Application, store: GatewayStore, *, model
         else:
             return _error("Unsupported settings tab or action", 400)
         try:
+            before_prefs = await asyncio.to_thread(_preferences, store, {}) if changes else None
             prefs = await asyncio.to_thread(_preferences, store, changes)
         except (sqlite3.Error, ValueError, RecursionError):
             return _error("Preference storage unavailable", 503)
+        if changes and before_prefs is not None:
+            from pathlib import Path
+
+            from .runtime_modules.settings_history_store import record_ui_settings_revision
+
+            db_parent = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
+            changed_keys = [f"{t}.{k}" for t, fields in changes.items() for k in fields]
+            await asyncio.to_thread(
+                record_ui_settings_revision,
+                db_parent,
+                actor="ui_rest",
+                reason=f"Updated Nexus UI preferences ({', '.join(changed_keys)})",
+                changed_keys=changed_keys,
+                before={"preferences": before_prefs},
+                after={"preferences": prefs},
+            )
         result = {"preferences": prefs} if tab == "backup" else prefs[tab]
         return web.json_response({"ok": True, "result": result})
 

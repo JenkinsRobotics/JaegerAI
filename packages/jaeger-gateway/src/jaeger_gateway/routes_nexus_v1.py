@@ -124,6 +124,47 @@ def _register_composer_model_routes(
         model_id = str(body.get("model") or "").strip()
         if not model_id:
             return web.json_response({"ok": False, "error": "model is required."}, status=400)
+        if sid:
+            # Session-scoped override MUST NOT mutate the global default primary model!
+            if not hasattr(store, "update_session_preferences"):
+                return web.json_response({"ok": False, "error": "Session model overrides unavailable."}, status=501)
+            if hasattr(store, "get_session") and store.get_session(sid) is None:
+                return web.json_response({"ok": False, "error": f"Session {sid!r} not found."}, status=404)
+            try:
+                from jaeger_models import build_default_model
+
+                if not model_id.startswith(("chatgpt:", "xai-oauth:")):
+                    await asyncio.to_thread(build_default_model, model=model_id)
+            except (ImportError, OSError, ValueError, RuntimeError) as exc:
+                return web.json_response(provider_failure(exc), status=422)
+            prev_sess = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
+            prev_session_model = str(((prev_sess or {}).get("metadata") or {}).get("model") or "")
+            await asyncio.to_thread(store.update_session_preferences, sid, model=model_id, workspace=None)
+            routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
+            routing = dict(routing_info.get("routing") or {})
+            from .runtime_modules.settings_history_store import record_ui_settings_revision
+
+            await asyncio.to_thread(
+                record_ui_settings_revision,
+                state_dir,
+                actor="ui_rest",
+                reason=f"Selected session model {model_id} for {sid}",
+                changed_keys=["session_model"],
+                before={"session_model": prev_session_model, "routing": dict(routing)},
+                after={"session_model": model_id, "routing": dict(routing)},
+                session_id=sid,
+            )
+            routing["session_model"] = model_id
+            return web.json_response({
+                "ok": True,
+                "session_id": sid,
+                "provider": provider,
+                "active": model_id,
+                "session_model": model_id,
+                "routing": routing,
+            })
+
+        before_routing = dict(((await asyncio.to_thread(routing_provider)) if routing_provider is not None else {}).get("routing") or {})
         try:
             if model_selector is not None:
                 await asyncio.to_thread(model_selector, model_id)
@@ -131,14 +172,23 @@ def _register_composer_model_routes(
                 await asyncio.to_thread(routing_updater, {"primary": model_id, "primary_pinned": True})
         except (ImportError, OSError, ValueError, RuntimeError) as exc:
             return web.json_response(provider_failure(exc), status=422)
-        if sid and hasattr(store, "update_session_preferences"):
-            store.update_session_preferences(sid, model=model_id, workspace=None)
         routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
         routing = dict(routing_info.get("routing") or {})
         routing["primary"] = model_id
+        from .runtime_modules.settings_history_store import record_ui_settings_revision
+
+        await asyncio.to_thread(
+            record_ui_settings_revision,
+            state_dir,
+            actor="ui_rest",
+            reason=f"Selected global default model {model_id} via /v1/models/selection",
+            changed_keys=["model"],
+            before={"routing": before_routing},
+            after={"routing": dict(routing)},
+        )
         return web.json_response({
             "ok": True,
-            "session_id": sid,
+            "session_id": None,
             "provider": provider,
             "active": model_id,
             "routing": routing,
@@ -174,7 +224,21 @@ def _register_composer_model_routes(
         if sid is not None and not isinstance(sid, str):
             return web.json_response({"ok": False, "error": "session_id must be a string or null."}, status=400)
         if sid and hasattr(store, "update_session_preferences"):
-            store.update_session_preferences(sid, model="", workspace=None)
+            prev_sess = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
+            prev_session_model = str(((prev_sess or {}).get("metadata") or {}).get("model") or "")
+            await asyncio.to_thread(store.update_session_preferences, sid, model="", workspace=None)
+            from .runtime_modules.settings_history_store import record_ui_settings_revision
+
+            await asyncio.to_thread(
+                record_ui_settings_revision,
+                state_dir,
+                actor="ui_rest",
+                reason=f"Cleared session model override for {sid} (follow default)",
+                changed_keys=["session_model"],
+                before={"session_model": prev_session_model},
+                after={"session_model": ""},
+                session_id=sid,
+            )
         routing_info = await asyncio.to_thread(routing_provider) if routing_provider is not None else {}
         routing = dict(routing_info.get("routing") or {})
         active = str(routing_info.get("active") or routing.get("primary") or "jaeger")

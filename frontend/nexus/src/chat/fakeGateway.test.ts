@@ -407,3 +407,25 @@ test('sessions: message search returns hits or null when it fails; lineage lists
   assert.deepEqual(lineage?.children.map((c) => c.sessionId), [child!.sessionId]);
   assert.equal(await controller.sessionLineage('missing'), null);
 });
+
+test('settings.updated: conversational configuration update refreshes routing and models without resetting chat state', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('Main', [{ id: 'm1', role: 'user', content: 'Switch model', createdAt: 0 }]);
+  const controller = await started(fake);
+  const routingBefore = fake.callsTo('getRouting').length;
+  const modelsBefore = fake.callsTo('listModels').length;
+  fake.routing = { primary: 'codex:gpt-6-sol', fallback: 'omlx:qwen3-8b', primaryPinned: true, reasoning_effort: 'high' };
+  fake.emit({
+    type: 'settings.updated',
+    revisionId: 'cfg_abc12345',
+    changedKeys: ['model', 'reasoning_effort'],
+    actor: 'agent_tool',
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(fake.callsTo('getRouting').length, routingBefore + 1);
+  assert.equal(fake.callsTo('listModels').length, modelsBefore + 1);
+  assert.equal(controller.getState().routing?.primary, 'codex:gpt-6-sol');
+  assert.equal(controller.getState().rows.length, 1);
+  await controller.dispose();
+});
+
