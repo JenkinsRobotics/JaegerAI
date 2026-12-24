@@ -179,6 +179,20 @@ def test_evaluate_creative_workspace_passes_clean_artifact_and_flags_violations(
     assert bad_res.axes["code_quality"] is False
     assert len(scan_workspace_licenses(bad_ws)) == 2
 
+    empty_ws = tmp_path / "empty"
+    empty_ws.mkdir()
+    empty_res = evaluate_creative_workspace(
+        task,
+        empty_ws,
+        agent_label="jaeger",
+        model_id="codex:gpt-6.3-astra",
+        elapsed_s=1.0,
+        browser=CreativeBrowserMetrics(served_ok=False, http_status=404),
+    )
+    assert empty_res.passed is False
+    for axis in ("technical_correctness", "performance", "responsiveness", "accessibility", "browser_compatibility"):
+        assert empty_res.axes[axis] is False
+
 
 def test_compare_reports_and_sanitized_evidence_exchange_bundle(tmp_path: Path) -> None:
     task = default_creative_benchmark_tasks()[0]

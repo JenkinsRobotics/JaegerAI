@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" width="1120" height="420" role="img" aria-label="Jaeger AI 9-Subsystem Modular Architecture (Light)">
+  <rect width="1120" height="420" rx="16" fill="#F6FAFF"/>
+  <rect x="1" y="1" width="1118" height="418" rx="15" fill="none" stroke="#168BFF" stroke-opacity="0.32"/>
+
+  <text x="36" y="42" fill="#0B63CE" font-family="ui-monospace, Menlo, monospace" font-size="13" font-weight="700" letter-spacing="2">JAEGER AI · 9 MODULAR SUBSYSTEMS · LOCAL GATEWAY SOURCE OF TRUTH</text>
+
+  <g stroke="#168BFF" stroke-opacity="0.45" stroke-width="1.6">
+    <line x1="560" y1="220" x2="210" y2="110"/>
+    <line x1="560" y1="220" x2="560" y2="95"/>
+    <line x1="560" y1="220" x2="910" y2="110"/>
+    <line x1="560" y1="220" x2="185" y2="220"/>
+    <line x1="560" y1="220" x2="935" y2="220"/>
+    <line x1="560" y1="220" x2="245" y2="345"/>
+    <line x1="560" y1="220" x2="560" y2="355"/>
+    <line x1="560" y1="220" x2="875" y2="345"/>
+  </g>
+
+  <g transform="translate(445 176)">
+    <rect width="230" height="88" rx="14" fill="#080F1C" stroke="#168BFF" stroke-width="2"/>
+    <text x="115" y="34" text-anchor="middle" fill="#EDF5FF" font-family="-apple-system, sans-serif" font-size="18" font-weight="750">AGENTS · JAEGER</text>
+    <text x="115" y="56" text-anchor="middle" fill="#42E8FF" font-family="ui-monospace, monospace" font-size="11.5">jaeger-loop + jaeger-authority</text>
+    <text x="115" y="74" text-anchor="middle" fill="#B4C7E2" font-family="-apple-system, sans-serif" font-size="11.5">Primary agent · Subagents · Approvals</text>
+  </g>
+
+  <g font-family="-apple-system, sans-serif">
+    <g transform="translate(80 76)">
+      <rect width="220" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Memory</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-memory · SQLite WAL</text>
+    </g>
+    <g transform="translate(450 62)">
+      <rect width="220" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Models</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-models · oMLX + Cloud</text>
+    </g>
+    <g transform="translate(820 76)">
+      <rect width="220" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Skills</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-skills · Sandbox Probe</text>
+    </g>
+    <g transform="translate(45 186)">
+      <rect width="220" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Knowledge</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-knowledge · Provenance</text>
+    </g>
+    <g transform="translate(855 186)">
+      <rect width="220" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Tools &amp; LSP</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-tools + jaeger-lsp</text>
+    </g>
+    <g transform="translate(115 312)">
+      <rect width="240" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Communication</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-gateway · Nexus · Compat</text>
+    </g>
+    <g transform="translate(450 322)">
+      <rect width="220" height="68" rx="12" fill="#FFF5F0" stroke="#E55618"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Hardware (Opt-In)</text>
+      <text x="16" y="48" fill="#A6380A" font-family="ui-monospace, monospace" font-size="11">jaeger-droid · JP01 · E-Stop</text>
+    </g>
+    <g transform="translate(765 312)">
+      <rect width="240" height="68" rx="12" fill="#FFFFFF" stroke="#168BFF"/>
+      <text x="16" y="28" fill="#080F1C" font-size="15" font-weight="700">Automation</text>
+      <text x="16" y="48" fill="#415A7A" font-family="ui-monospace, monospace" font-size="11">jaeger-orchestration · Governor</text>
+    </g>
+  </g>
+</svg>

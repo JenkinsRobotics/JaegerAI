@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="Jaeger AI Social Preview — Meet your personal AI">
+  <defs>
+    <linearGradient id="spBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#030509"/>
+      <stop offset="60%" stop-color="#080F1C"/>
+      <stop offset="100%" stop-color="#040812"/>
+    </linearGradient>
+    <radialGradient id="spBlue" cx="76%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#42E8FF" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#168BFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#030509" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="spOrange" cx="86%" cy="80%" r="24%">
+      <stop offset="0%" stop-color="#FF7133" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#030509" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#spBg)"/>
+  <rect width="1280" height="640" fill="url(#spBlue)"/>
+  <rect width="1280" height="640" fill="url(#spOrange)"/>
+
+  <!-- Perspective Horizon Grid -->
+  <g stroke="#168BFF" stroke-opacity="0.2" stroke-width="1">
+    <line x1="0" y1="450" x2="1280" y2="450"/>
+    <line x1="0" y1="505" x2="1280" y2="505"/>
+    <line x1="0" y1="565" x2="1280" y2="565"/>
+    <line x1="0" y1="620" x2="1280" y2="620"/>
+    <line x1="640" y1="380" x2="90" y2="640"/>
+    <line x1="640" y1="380" x2="340" y2="640"/>
+    <line x1="640" y1="380" x2="640" y2="640"/>
+    <line x1="640" y1="380" x2="940" y2="640"/>
+    <line x1="640" y1="380" x2="1190" y2="640"/>
+  </g>
+
+  <!-- Right-side Intelligence Sphere -->
+  <g transform="translate(970 300)" fill="none">
+    <circle r="185" stroke="#168BFF" stroke-opacity="0.38" stroke-width="1.5"/>
+    <circle r="142" stroke="#42E8FF" stroke-opacity="0.58" stroke-width="1.5" stroke-dasharray="6 9"/>
+    <ellipse rx="185" ry="64" stroke="#168BFF" stroke-opacity="0.34" stroke-width="1.2"/>
+    <ellipse rx="74" ry="185" stroke="#42E8FF" stroke-opacity="0.28" stroke-width="1.2"/>
+    <circle r="40" fill="#168BFF" fill-opacity="0.24" stroke="#42E8FF" stroke-width="1.8"/>
+    <circle cx="-110" cy="-68" r="6" fill="#42E8FF"/>
+    <circle cx="118" cy="-54" r="6" fill="#168BFF"/>
+    <circle cx="96" cy="94" r="7" fill="#FF7133"/>
+    <circle cx="-90" cy="96" r="5.5" fill="#42E8FF"/>
+    <circle cx="0" cy="-142" r="6" fill="#EDF5FF"/>
+  </g>
+
+  <!-- Brand Mark & Copy -->
+  <g transform="translate(88 94)">
+    <rect width="58" height="58" rx="14" fill="#080F1C" stroke="#168BFF" stroke-width="2"/>
+    <path d="M18 21h22M29 21v16a5.5 5.5 0 0 1-11 0" stroke="#42E8FF" stroke-width="3.6" stroke-linecap="round" fill="none"/>
+    <circle cx="41" cy="39" r="4" fill="#FF7133"/>
+    <text x="78" y="38" fill="#42E8FF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="17" font-weight="700" letter-spacing="2.6">JENKINS ROBOTICS</text>
+  </g>
+
+  <text x="88" y="282" fill="#EDF5FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="102" font-weight="800" letter-spacing="-3.4">JAEGER AI</text>
+  <text x="88" y="348" fill="#42E8FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="36" font-weight="650" letter-spacing="-0.6">Meet your personal AI.</text>
+  <text x="88" y="408" fill="#B4C7E2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="22">Local-first personal AI platform · Persistent identity &amp; memory</text>
+  <text x="88" y="442" fill="#B4C7E2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="22">Model independence · Real task execution · Optional robotics</text>
+
+  <g transform="translate(88 510)" font-family="ui-monospace, Menlo, monospace" font-size="15">
+    <rect width="368" height="44" rx="22" fill="#168BFF" fill-opacity="0.18" stroke="#42E8FF" stroke-opacity="0.55"/>
+    <text x="184" y="27" text-anchor="middle" fill="#EDF5FF" font-weight="600">github.com/JenkinsRobotics/JaegerAI</text>
+  </g>
+</svg>

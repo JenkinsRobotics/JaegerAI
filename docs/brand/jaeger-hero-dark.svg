@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="Jaeger AI — Meet your personal AI. Built by Jenkins Robotics.">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#030509"/>
+      <stop offset="55%" stop-color="#080F1C"/>
+      <stop offset="100%" stop-color="#050B16"/>
+    </linearGradient>
+    <radialGradient id="blueGlow" cx="78%" cy="46%" r="36%">
+      <stop offset="0%" stop-color="#42E8FF" stop-opacity="0.34"/>
+      <stop offset="48%" stop-color="#168BFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#030509" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orangeGlow" cx="88%" cy="78%" r="22%">
+      <stop offset="0%" stop-color="#FF7133" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#030509" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="accentLine" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#168BFF"/>
+      <stop offset="55%" stop-color="#42E8FF"/>
+      <stop offset="100%" stop-color="#FF7133"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="340" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#blueGlow)"/>
+  <rect width="1200" height="340" rx="18" fill="url(#orangeGlow)"/>
+  <rect x="1" y="1" width="1198" height="338" rx="17" fill="none" stroke="#168BFF" stroke-opacity="0.35"/>
+
+  <!-- Subtle Perspective Energy Grid -->
+  <g stroke="#168BFF" stroke-opacity="0.18" stroke-width="1">
+    <line x1="0" y1="255" x2="1200" y2="255"/>
+    <line x1="0" y1="286" x2="1200" y2="286"/>
+    <line x1="0" y1="316" x2="1200" y2="316"/>
+    <line x1="600" y1="220" x2="180" y2="340"/>
+    <line x1="600" y1="220" x2="420" y2="340"/>
+    <line x1="600" y1="220" x2="780" y2="340"/>
+    <line x1="600" y1="220" x2="1020" y2="340"/>
+  </g>
+
+  <!-- Right-side Geometric Intelligence Sphere -->
+  <g transform="translate(945 165)" fill="none">
+    <circle r="112" stroke="#168BFF" stroke-opacity="0.38" stroke-width="1.2"/>
+    <circle r="86" stroke="#42E8FF" stroke-opacity="0.55" stroke-width="1.2" stroke-dasharray="5 7"/>
+    <ellipse rx="112" ry="40" stroke="#168BFF" stroke-opacity="0.35" stroke-width="1"/>
+    <ellipse rx="46" ry="112" stroke="#42E8FF" stroke-opacity="0.28" stroke-width="1"/>
+    <circle r="24" fill="#168BFF" fill-opacity="0.25" stroke="#42E8FF" stroke-width="1.4"/>
+    <circle cx="-64" cy="-42" r="4" fill="#42E8FF"/>
+    <circle cx="72" cy="-34" r="4" fill="#168BFF"/>
+    <circle cx="58" cy="56" r="4.5" fill="#FF7133"/>
+    <circle cx="-54" cy="58" r="3.5" fill="#42E8FF"/>
+    <circle cx="0" cy="-86" r="4" fill="#EDF5FF"/>
+    <line x1="-64" y1="-42" x2="0" y2="-86" stroke="#42E8FF" stroke-opacity="0.5"/>
+    <line x1="0" y1="-86" x2="72" y2="-34" stroke="#168BFF" stroke-opacity="0.6"/>
+    <line x1="72" y1="-34" x2="58" y2="56" stroke="#FF7133" stroke-opacity="0.55"/>
+    <line x1="-54" y1="58" x2="-64" y2="-42" stroke="#42E8FF" stroke-opacity="0.45"/>
+  </g>
+
+  <!-- Emblem + Typography -->
+  <g transform="translate(68 62)">
+    <rect x="0" y="0" width="44" height="44" rx="11" fill="#080F1C" stroke="#168BFF" stroke-width="1.6"/>
+    <path d="M14 16h16M22 16v12a4 4 0 0 1-8 0" stroke="#42E8FF" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+    <circle cx="31" cy="30" r="3" fill="#FF7133"/>
+    <text x="60" y="29" fill="#42E8FF" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13" font-weight="600" letter-spacing="2.2">JENKINS ROBOTICS · LOCAL-FIRST PERSONAL AI</text>
+  </g>
+
+  <text x="68" y="182" fill="#EDF5FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="72" font-weight="800" letter-spacing="-2.4">JAEGER AI</text>
+  <text x="68" y="226" fill="#42E8FF" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="25" font-weight="600" letter-spacing="-0.4">Meet your personal AI.</text>
+  <text x="68" y="264" fill="#B4C7E2" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, sans-serif" font-size="16">Persistent identity &amp; memory · Model independence · Real task execution · Optional robotics</text>
+
+  <rect x="68" y="294" width="320" height="3" rx="1.5" fill="url(#accentLine)"/>
+</svg>

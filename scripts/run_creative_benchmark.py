@@ -33,6 +33,7 @@ import shutil
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -411,7 +412,13 @@ def _dispatch_jaeger_task(
             if status in _TERMINAL_STATES:
                 result = row.get("result") if isinstance(row.get("result"), dict) else {}
                 content = str(result.get("content") or row.get("error") or "")
-                tool_calls = int(result.get("tool_calls") or len(result.get("tool_events") or []))
+                raw_tc = result.get("tool_calls")
+                if isinstance(raw_tc, list):
+                    tool_calls = len(raw_tc)
+                elif isinstance(raw_tc, (int, float)):
+                    tool_calls = int(raw_tc)
+                else:
+                    tool_calls = len(result.get("tool_events") or [])
                 ok = status in {"completed", "complete", "done"}
                 return content, tool_calls, sid, ok
             time.sleep(2.0)
@@ -580,22 +587,29 @@ def main(argv: list[str] | None = None) -> int:
     workspaces: dict[str, Path] = {}
 
     for idx, task in enumerate(tasks, 1):
+        # Run live agent inside an isolated /tmp workspace (outside ~/.jaeger which
+        # BoundaryAndSecretsInspector protects), then archive the resulting files under out_dir.
+        live_ws = Path("/tmp") / "jaeger-creative-bench" / label / task.task_id
+        if live_ws.exists():
+            shutil.rmtree(live_ws)
+        live_ws.mkdir(parents=True, exist_ok=True)
         ws = out_dir / "workspaces" / task.task_id
         if ws.exists():
             shutil.rmtree(ws)
-        ws.mkdir(parents=True, exist_ok=True)
         shots_dir = out_dir / "screenshots" / task.task_id
         print(f"[{idx}/{len(tasks)}] Running {task.task_id} ({task.title}) ...", flush=True)
         t0 = time.monotonic()
         summary, tool_calls, sid, ok = _dispatch_jaeger_task(
             task,
-            ws,
+            live_ws,
             gateway=args.gateway,
             headers=headers,
             model=args.model,
             timeout_s=args.timeout,
         )
         elapsed = time.monotonic() - t0
+        shutil.copytree(live_ws, ws)
+        shutil.rmtree(live_ws, ignore_errors=True)
         browser_metrics = audit_artifact_in_browser(
             ws,
             shots_dir,
