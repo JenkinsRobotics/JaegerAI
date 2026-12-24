@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import secrets
 from pathlib import Path
 import socket
 import subprocess
@@ -11,7 +12,7 @@ import time
 import urllib.request
 
 
-def wait_for_gateway(base: str, proc: subprocess.Popen, dist: Path) -> None:
+def wait_for_gateway(base: str, proc: subprocess.Popen) -> None:
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if proc.poll() is not None:
@@ -20,14 +21,14 @@ def wait_for_gateway(base: str, proc: subprocess.Popen, dist: Path) -> None:
             with urllib.request.urlopen(base + "/health", timeout=3) as response:
                 assert json.load(response)["pid"] == proc.pid, "Unexpected Gateway owner"
             with urllib.request.urlopen(base, timeout=3) as response:
-                assert response.read() == (dist / "index.html").read_bytes(), "Unexpected UI"
+                assert response.geturl().startswith(base + "/web/login?"), "Missing browser sign-in"
             return
         except OSError:
             time.sleep(0.3)
     raise TimeoutError("Test Gateway did not become ready")
 
 
-def check_ui(base: str, output: Path, record: bool) -> None:
+def check_ui(base: str, output: Path, record: bool, password: str) -> None:
     from playwright.sync_api import expect, sync_playwright
 
     with sync_playwright() as playwright:
@@ -37,7 +38,7 @@ def check_ui(base: str, output: Path, record: bool) -> None:
         page = browser.new_page(viewport=size, **options)
         failures = []
         page.on("pageerror", lambda err: failures.append(type(err).__name__))
-        page.on("response", lambda r: failures.append(r.status) if r.status >= 400 else None)
+        page.on("response", lambda r: failures.append((r.status, r.url.split("?")[0])) if r.status >= 400 else None)
 
         def shot(name: str) -> None:
             if record:
@@ -46,11 +47,42 @@ def check_ui(base: str, output: Path, record: bool) -> None:
 
         try:
             page.goto(base, wait_until="networkidle")
-            expect(page.get_by_role("heading", name="Welcome to JaegerAI")).to_be_visible()
+            expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+            expect(page.locator(".nx-chat")).to_have_count(0)
+            page.get_by_label("Username").fill("sample")
+            page.get_by_label("Password").fill(password)
+            page.get_by_role("button", name="Sign in", exact=True).click()
+            expect(page.get_by_role("heading", name="Welcome back.")).to_be_visible()
+            page.set_viewport_size({"width": 1085, "height": 911})
+            expect(page.get_by_role("button", name="New group chat", exact=True)).to_be_visible()
+            expect(page.locator(".nx-rail-group-row, .nx-profile")).to_have_count(0)
+            expect(page.locator("[data-slot=portal-chat-bar-tools] button")).to_have_count(3)
+            expect(page.locator(".nx-chat-main")).to_have_css("background-color", "rgb(14, 14, 27)")
+            for kind in ("client", "backend"):
+                chip = page.locator(f".nx-sb-chip[data-chip={kind}]")
+                expect(chip).to_be_visible()
+                expect(chip).to_contain_text(kind + " v")
+                expect(chip).not_to_contain_text("unknown")
+            shot("welcome")
+            page.get_by_role("button", name="New group chat", exact=True).click()
+            form = page.locator(".nx-agent-actions form")
+            form.get_by_label("Name", exact=True).fill("Sample group")
+            members = form.get_by_role("checkbox")
+            members.nth(0).check()
+            members.nth(1).check()
+            form.get_by_role("button", name="Create", exact=True).click()
+            groups = page.get_by_role("region", name="Group chats")
+            expect(groups.locator(".nx-rail-group-row")).to_have_count(1)
+            expect(groups).to_contain_text("Sample group")
+            expect(groups).to_contain_text("2 agents")
+            page.reload(wait_until="networkidle")
+            expect(groups.locator(".nx-rail-group-row")).to_have_count(1)
+            expect(groups).to_contain_text("2 agents")
+            page.get_by_role("button", name="View", exact=True).click()
+            page.get_by_role("menuitem", name="Setup and suggestions").click()
             button = page.get_by_role("button", name="Set up JaegerAI or try a guided task")
             expect(button).to_be_visible()
             expect(button).not_to_have_css("background-color", "rgba(0, 0, 0, 0)")
-            shot("welcome")
             button.click()
             dialog = page.get_by_role("dialog", name="Set up JaegerAI")
             owner = dialog.get_by_label("Your name")
@@ -91,6 +123,14 @@ def check_ui(base: str, output: Path, record: bool) -> None:
             shot("narrow")
             dialog.get_by_role("button", name="Close", exact=True).click()
             expect(dialog).to_be_hidden()
+            page.set_viewport_size(size)
+            page.get_by_role("button", name="Close setup and suggestions").click()
+            page.get_by_role("button", name="sample", exact=True).click()
+            page.get_by_role("button", name="Sign out", exact=True).click()
+            expect(page.get_by_label("Username")).to_be_visible()
+            page.goto(base)
+            expect(page.locator(".nx-chat")).to_have_count(0)
+            expect(page.get_by_label("Username")).to_be_visible()
             assert not failures, failures
         finally:
             page.close()
@@ -119,11 +159,16 @@ def main() -> None:
                    JAEGER_HERMES_BRIDGE_UPSTREAM="", JAEGER_STATE_DIR=home + "/.jaeger",
                    JAEGER_WORKSPACE=str(workspace))
         command = [str(stage / "venv/bin/python"), "-I", "-B", "-m", "jaeger_ai", "start"]
+        password = secrets.token_urlsafe(28)
+        subprocess.run([*command[:3], "-c",
+                        "import os,sys,pathlib; from jaeger_gateway.web_login import set_web_password; "
+                        "set_web_password(pathlib.Path(os.environ['JAEGER_STATE_DIR']), 'sample', sys.stdin.read())"],
+                       env=env, input=password, text=True, check=True, cwd=workspace)
         proc = subprocess.Popen(command, cwd=workspace, env=env, stdout=log, stderr=log)
         try:
             base = f"http://127.0.0.1:{port}"
-            wait_for_gateway(base, proc, dist)
-            check_ui(base, output, args.record)
+            wait_for_gateway(base, proc)
+            check_ui(base, output, args.record, password)
         finally:
             proc.terminate()
             try:
@@ -131,7 +176,7 @@ def main() -> None:
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait()
-    print("Installed setup, six task starters and narrow layout passed. No account or phone used.")
+    print("Sign-in, group chat, setup, six starters, narrow layout and sign-out passed with a temporary local account.")
 
 
 if __name__ == "__main__":

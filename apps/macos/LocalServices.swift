@@ -10,6 +10,22 @@ struct LocalServices {
     private let jobs: [(label: String, path: String)]
     private let resumeKey: String
 
+    /// Native requests only. WebKit always signs in through the browser form.
+    static func authorize(_ request: inout URLRequest, stateDirectory: URL?) {
+        guard let url = request.url, let port = url.port,
+              ["127.0.0.1", "localhost", "::1", "[::1]"].contains(url.host ?? ""),
+              stateDirectory != nil || port == 33418 else { return }
+        let state = stateDirectory ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".jaeger")
+        let run = state.appendingPathComponent("run")
+        struct Owner: Decodable { let pid: Int32; let port: Int }
+        guard let data = try? Data(contentsOf: run.appendingPathComponent("gateway.lock")),
+              let owner = try? JSONDecoder().decode(Owner.self, from: data),
+              owner.port == port, owner.pid > 0, kill(owner.pid, 0) == 0,
+              let key = try? String(contentsOf: run.appendingPathComponent("gateway-client.key"), encoding: .utf8),
+              !key.isEmpty else { return }
+        request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+    }
+
     init?(gateway: URL, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         guard let port = gateway.port,
               ["127.0.0.1", "localhost", "::1", "[::1]"].contains(gateway.host ?? "") else { return nil }

@@ -8,7 +8,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private var startup: Task<Void, Never>?
     private var retryUntil = Date.distantPast
     private let log = Logger(subsystem: "com.jenkinsrobotics.jaeger.app", category: "window")
-    private lazy var companion = CompanionMenu(gateway: gateway) { [weak self] sessionID in
+    private lazy var companion = CompanionMenu(gateway: gateway, stateDirectory: services?.stateDirectory) { [weak self] sessionID in
         self?.openChat(sessionID)
     }
     private var statusItem: NSStatusItem?
@@ -133,7 +133,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     @objc private func showWindow() {
         if window == nil {
             let view = WKWebView(frame: .zero)
-            ProjectPicker(gateway: gateway).install(in: view)
+            ProjectPicker(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)
             MailAuthBridge(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)
             view.navigationDelegate = self
             view.uiDelegate = self

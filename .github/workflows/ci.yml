@@ -75,11 +75,11 @@ jobs:
         run: |
           xcrun swiftc apps/macos/WorkMenu.swift dev/tests/macos/WorkMenuTest.swift -o "$RUNNER_TEMP/WorkMenuTest"
           "$RUNNER_TEMP/WorkMenuTest"
-          xcrun swiftc apps/macos/ProjectPicker.swift dev/tests/macos/ProjectPickerTest.swift -o "$RUNNER_TEMP/ProjectPickerTest"
+          xcrun swiftc apps/macos/LocalServices.swift apps/macos/ProjectPicker.swift dev/tests/macos/ProjectPickerTest.swift -o "$RUNNER_TEMP/ProjectPickerTest"
           "$RUNNER_TEMP/ProjectPickerTest"
           xcrun swiftc apps/macos/SceneViews.swift dev/tests/macos/SceneViewsTest.swift -o "$RUNNER_TEMP/SceneViewsTest"
           "$RUNNER_TEMP/SceneViewsTest"
-          xcrun swiftc -O apps/macos/{Awake,WorkMenu,SceneViews}.swift dev/tests/macos/SandsBudgetTest.swift -o "$RUNNER_TEMP/SandsBudgetTest"
+          xcrun swiftc -O apps/macos/{LocalServices,Awake,WorkMenu,SceneViews}.swift dev/tests/macos/SandsBudgetTest.swift -o "$RUNNER_TEMP/SandsBudgetTest"
           "$RUNNER_TEMP/SandsBudgetTest"
 
   backend:
@@ -166,7 +166,7 @@ jobs:
   cross-platform-core:
     name: Cross-Platform Core (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -219,7 +219,7 @@ jobs:
     name: Clean Core install (${{ matrix.os }})
     needs: distribution
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:

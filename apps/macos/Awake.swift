@@ -135,6 +135,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
     let views = SceneViews()
     private let endpoint: URL
     private let menuURL: URL
+    private let stateDirectory: URL?
     private let actions: WorkMenu
     private var refreshing = false
     private let scene = SandsView(frame: NSRect(x: 0, y: 0, width: 240, height: 160))
@@ -154,7 +155,8 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
     var onSetup: (() -> Void)?
     var needsSetup: Bool { latest != nil && latest?.first_wake == nil }
 
-    init(gateway: URL, navigate: @escaping (String?) -> Void) {
+    init(gateway: URL, stateDirectory: URL? = nil, navigate: @escaping (String?) -> Void) {
+        self.stateDirectory = stateDirectory
         endpoint = gateway.appendingPathComponent("v1/awake")
         menuURL = gateway.appendingPathComponent("v1/desktop/menu")
         actions = WorkMenu(navigate: navigate)
@@ -224,6 +226,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
         wake.action = nil
         views.update(nil)
         var request = URLRequest(url: endpoint, timeoutInterval: 5)
+        LocalServices.authorize(&request, stateDirectory: stateDirectory)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = [
@@ -261,6 +264,7 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
         pending = true
         sequence += 1
         var request = URLRequest(url: menuURL.appendingPathComponent("stop"), timeoutInterval: 5)
+        LocalServices.authorize(&request, stateDirectory: stateDirectory)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: [
@@ -286,7 +290,8 @@ final class CompanionMenu: NSObject, NSMenuDelegate {
         sequence += 1
         let current = sequence
         Task {
-            let request = URLRequest(url: menuURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+            var request = URLRequest(url: menuURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+            LocalServices.authorize(&request, stateDirectory: stateDirectory)
             var state: CompanionSnapshot?
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)

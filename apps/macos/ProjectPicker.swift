@@ -10,11 +10,13 @@ final class ProjectPicker: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private let gateway: URL
+    private let stateDirectory: URL?
     private var presenting = false
     private var gesture: TimeInterval = -.infinity
     private var monitor: Any?
 
-    init(gateway: URL) {
+    init(gateway: URL, stateDirectory: URL? = nil) {
+        self.stateDirectory = stateDirectory
         self.gateway = gateway
     }
 
@@ -44,8 +46,9 @@ final class ProjectPicker: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     private func projectRoot() async throws -> URL {
-        let request = URLRequest(url: gateway.appendingPathComponent("health"),
+        var request = URLRequest(url: gateway.appendingPathComponent("health"),
                                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 5)
+        LocalServices.authorize(&request, stateDirectory: stateDirectory)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200, response.url == request.url else {
             throw URLError(.badServerResponse)
