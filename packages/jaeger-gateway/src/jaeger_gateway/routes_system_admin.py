@@ -127,13 +127,22 @@ def register_system_admin_routes(
             else []
         )
         from .hermes_adapter import HERMES_ADAPTER_KEY
-        from .routes_nexus_v1 import APPROVAL_MODE_KEY
+        from .routes_nexus_v1 import (
+            APPROVAL_MODE_KEY,
+            approval_mode_matches_autonomy,
+            autonomy_to_approval_mode,
+        )
         approval_mode_state = request.app.get(APPROVAL_MODE_KEY)
         approval_mode = (
             str(approval_mode_state.get("mode") or "ask")
             if isinstance(approval_mode_state, dict)
             else str(extra.get("approval_mode") or "ask")
         )
+        live_autonomy = str(extra.get("autonomy_mode") or "").strip()
+        if live_autonomy and not approval_mode_matches_autonomy(approval_mode, live_autonomy):
+            approval_mode = autonomy_to_approval_mode(live_autonomy)
+            if isinstance(approval_mode_state, dict):
+                approval_mode_state["mode"] = approval_mode
         hermes_adapter = request.app.get(HERMES_ADAPTER_KEY)
         hermes_adapter_info = (
             hermes_adapter.to_dict()

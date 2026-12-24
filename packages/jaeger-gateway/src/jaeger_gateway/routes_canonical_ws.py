@@ -528,6 +528,7 @@ class CanonicalRpcAuthority:
                 validated.admission_prompt,
                 request_id=params.input_id,
                 owner_schedule_proposal_allowed=caller.is_owner_local,
+                owner_authenticated=caller.is_owner,
                 client_controls=validated.client_controls,
                 agent_id=agent_id,
                 fingerprint_prompt=validated.admission_prompt,
@@ -812,18 +813,19 @@ def _session_effort_info(app: web.Application, session_id: str, active_model: st
     is_fast = tier_val in ("fast", "priority", "ultrafast")
 
     approval_mode = None
-    if state is not None and session_id:
-        approval_mode = (state.get_section("session_approval_mode") or {}).get(session_id)
-    if not approval_mode and state is not None:
-        approval_mode = (state.get_section("config_overrides") or {}).get("approval_mode")
-    if not approval_mode and callable(em_get):
+    if callable(em_get):
         try:
             raw_exec = em_get()
             em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
-            approval_mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
+            if em:
+                approval_mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
         except Exception:  # noqa: BLE001
             logger.debug("Could not read execution mode in _session_effort_info", exc_info=True)
-            approval_mode = "smart"
+            approval_mode = None
+    if not approval_mode and state is not None and session_id:
+        approval_mode = (state.get_section("session_approval_mode") or {}).get(session_id)
+    if not approval_mode and state is not None:
+        approval_mode = (state.get_section("config_overrides") or {}).get("approval_mode")
     approval_val = str(approval_mode or "smart").strip().lower()
     return {
         "reasoning_effort": norm_effort,
@@ -992,6 +994,11 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             execution_mode_getter=app.get(PHONE_EXECUTION_MODE_GETTER_KEY),
             execution_mode_setter=app.get(PHONE_EXECUTION_MODE_SETTER_KEY),
         )
+        if isinstance(res, dict) and res.get("autonomy_mode"):
+            from .routes_nexus_v1 import sync_approval_mode_from_autonomy
+
+            sdir = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
+            sync_approval_mode_from_autonomy(app, sdir, str(res["autonomy_mode"]))
         push = post_rpc_push_event(method, res, params if isinstance(params, dict) else {})
         if push is not None:
             ev_name, ev_payload = push

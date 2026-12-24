@@ -225,3 +225,72 @@ def test_hermes_openrpc_contract_bugfixes(tmp_path: Path) -> None:
     assert preg is not None and preg["registered"] is True and preg["target_install_id"] == "install:hermes-1"
 
 
+def test_session_redirect_rejects_when_idle_and_dispatches_with_generation_when_active(tmp_path: Path) -> None:
+    from jaeger_gateway.store import GatewayStore
+
+    state = PhoneBridgeState(tmp_path)
+    store = GatewayStore(tmp_path / "gw.sqlite3")
+    sess = store.create_session(title="Redirect Test")
+    sid = str(sess["session_id"])
+
+    dispatched_calls: list[tuple[str, dict]] = []
+
+    class _Coord:
+        def __init__(self, gen: int) -> None:
+            self.gen = gen
+
+        def active_generation(self, _sid: str) -> int:
+            return self.gen
+
+    class _Auth:
+        authority_epoch = 7
+
+        def __init__(self, gen: int) -> None:
+            self._coordinator = _Coord(gen)
+
+        def dispatch(self, method: str, params: dict, _sub, caller=None):
+            dispatched_calls.append((method, dict(params)))
+            return {"ok": True, "session_id": params["session_id"], "execution_generation": params["execution_generation"]}
+
+    # 1. Idle session -> MUST return status="rejected" (Hermes contract) and NOT silently swallow into session_steers!
+    idle_res = dispatch_extended_phone_ws_rpc(
+        "session.redirect",
+        {"session_id": sid, "message": "Did you get stuck?"},
+        store=store,
+        authority=_Auth(0),
+        caller=None,
+        state=state,
+        workspace_root=tmp_path,
+    )
+    assert idle_res is not None
+    assert idle_res["status"] == "rejected"
+    assert idle_res["steered"] is False
+    assert idle_res["dispatched"] is False
+    assert not (state.data.get("session_steers") or {}).get(sid)
+
+    # 2. Active session -> MUST dispatch prompt.steer with active execution_generation!
+    live_res = dispatch_extended_phone_ws_rpc(
+        "session.redirect",
+        {"session_id": sid, "message": "Switch focus"},
+        store=store,
+        authority=_Auth(3),
+        caller=None,
+        state=state,
+        workspace_root=tmp_path,
+    )
+    assert live_res is not None
+    assert live_res["status"] == "redirected"
+    assert live_res["steered"] is True
+    assert live_res["dispatched"] is True
+    assert dispatched_calls == [("prompt.steer", {"session_id": sid, "text": "Switch focus", "execution_generation": 3})]
+
+    # 3. Gateway restart recovery MUST expire orphaned in-flight tool approvals so sessions return to idle!
+    a_tool = store.create_approval(sid, "mail_move", "Move email", execution_generation=2)
+    a_sched = store.create_approval(sid, "schedule-proposal", '{"prompt": "keep"}', execution_generation=2)
+    store.recover_interrupted_runs()
+    remaining = store.list_pending_approvals(session_id=sid)
+    assert [r["approval_id"] for r in remaining] == [a_sched["approval_id"]]
+    expired = store.get_approval(a_tool["approval_id"])
+    assert expired is not None and expired["status"] == "expired" and expired["note"] == "gateway_restarted"
+
+

@@ -434,25 +434,64 @@ def handle_parity_ws_rpc(
     if method in ("session.steer", "session.redirect"):
         sid = str(p.get("session_id") or p.get("sessionId") or "").strip()
         msg = str(p.get("message") or p.get("prompt") or p.get("text") or p.get("target") or "").strip()
-        dispatched = False
-        if authority is not None and sid and msg:
-            try:
-                authority.dispatch("prompt.steer", {"session_id": sid, "text": msg}, lambda _s, _c: None, caller=caller)
-                dispatched = True
-            except Exception:
-                logger.debug("%s authority prompt.steer fallback for %s", method, sid, exc_info=True)
-        queue_map = state.data.setdefault("session_steers", {})
-        queue_map.setdefault(sid or "default", []).append({"method": method, "message": msg, "dispatched": dispatched, "ts": time.time()})
-        state.save()
         epoch = int(getattr(authority, "authority_epoch", 1) or 1)
-        return {"ok": True, "status": "steered" if dispatched else "queued", "text": msg, "execution_generation": 0, "authority_epoch": epoch, "session_id": sid, "steered": True, "dispatched": dispatched}
+        coord = getattr(authority, "_coordinator", None) if authority is not None else None
+        active_gen = int(coord.active_generation(sid) or 0) if (coord is not None and sid) else 0
+        dispatched = False
+        if authority is not None and sid and msg and active_gen > 0:
+            try:
+                steer_res = authority.dispatch(
+                    "prompt.steer",
+                    {"session_id": sid, "text": msg, "execution_generation": active_gen},
+                    lambda _s, _c: None,
+                    caller=caller,
+                )
+                dispatched = bool(isinstance(steer_res, Mapping) and steer_res.get("ok"))
+            except Exception:
+                logger.debug("%s authority prompt.steer failed for %s", method, sid, exc_info=True)
+        if not dispatched:
+            # Match Hermes Agent's redirect/steer contract: when no live turn is running,
+            # return status="rejected" instead of swallowing the user's message so clients
+            # send it as a normal prompt.submit.
+            return {
+                "ok": True,
+                "status": "rejected",
+                "text": msg,
+                "execution_generation": active_gen,
+                "authority_epoch": epoch,
+                "session_id": sid,
+                "steered": False,
+                "dispatched": False,
+            }
+        queue_map = state.data.setdefault("session_steers", {})
+        queue_map.setdefault(sid or "default", []).append({"method": method, "message": msg, "dispatched": True, "ts": time.time()})
+        state.save()
+        accepted_status = "redirected" if method == "session.redirect" else "queued"
+        return {
+            "ok": True,
+            "status": accepted_status,
+            "text": msg,
+            "execution_generation": active_gen,
+            "authority_epoch": epoch,
+            "session_id": sid,
+            "steered": True,
+            "dispatched": True,
+        }
     if method == "process.stop":
         pid = str(p.get("process_id") or p.get("session_id") or p.get("id") or "").strip()
         dispatched = False
         if authority is not None and pid:
             try:
-                authority.dispatch("prompt.stop", {"session_id": pid}, lambda _s, _c: None, caller=caller)
-                dispatched = True
+                coord = getattr(authority, "_coordinator", None)
+                active_gen = int(coord.active_generation(pid) or 0) if coord is not None else 0
+                if active_gen > 0:
+                    stop_res = authority.dispatch(
+                        "prompt.stop",
+                        {"session_id": pid, "execution_generation": active_gen},
+                        lambda _s, _c: None,
+                        caller=caller,
+                    )
+                    dispatched = bool(isinstance(stop_res, Mapping) and stop_res.get("ok"))
             except Exception:
                 logger.debug("process.stop authority prompt.stop fallback for %s", pid, exc_info=True)
         stopped = state.data.setdefault("stopped_processes", [])

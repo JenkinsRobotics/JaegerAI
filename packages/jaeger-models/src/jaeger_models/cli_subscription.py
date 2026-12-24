@@ -217,8 +217,20 @@ def discover_cli_subscription_models() -> list[dict[str, Any]]:
 
 _BUCKET_PREFERRED_SLUGS: dict[str, tuple[str, ...]] = {
     "codex": ("codex:gpt-6-sol", "codex:gpt-5.6-sol"),
-    "agy-gemini": ("agy-gemini:gemini-4-neon-high", "agy-gemini:gemini-4-carbon-high", "agy-gemini:gemini-4-hydrogen-medium"),
-    "agy-claude": ("agy-claude:claude-opus-5-5-high", "agy-claude:claude-sonnet-5-5-high"),
+    "agy-gemini": (
+        "agy-gemini:gemini-4-neon",
+        "agy-gemini:gemini-4-carbon",
+        "agy-gemini:gemini-4-hydrogen",
+        "agy-gemini:gemini-4-neon-high",
+        "agy-gemini:gemini-4-carbon-high",
+        "agy-gemini:gemini-4-hydrogen-medium",
+    ),
+    "agy-claude": (
+        "agy-claude:claude-opus-5-5",
+        "agy-claude:claude-sonnet-5-5",
+        "agy-claude:claude-opus-5-5-high",
+        "agy-claude:claude-sonnet-5-5-high",
+    ),
     "grok": ("grok:grok-4.7", "grok:default"),
     "claude": ("claude:default",),
 }
@@ -634,8 +646,14 @@ class CliSubscriptionModel:
             from .antigravity_acp import AntigravityAcpModel
 
             try:
-                return AntigravityAcpModel(self.model_id, timeout_s=self.timeout_s).complete(
-                    messages, tools=tools, cancel_event=cancel_event, session_id=raw_sid or explicit_cache_key,
+                return AntigravityAcpModel(
+                    self.model_id, timeout_s=self.timeout_s, reasoning_effort=effort or "",
+                ).complete(
+                    messages,
+                    tools=tools,
+                    cancel_event=cancel_event,
+                    session_id=raw_sid or explicit_cache_key,
+                    reasoning_effort=effort,
                 )
             except RuntimeError:
                 logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)
@@ -652,7 +670,7 @@ class CliSubscriptionModel:
             cmd = self._build_command(prompt, system_prompt=dev_sys, effort=effort)
         else:
             prompt = _render_transcript_prompt(messages, tools=tools)
-            cmd = self._build_command(prompt)
+            cmd = self._build_command(prompt, effort=effort)
         env = dict(os.environ)
         env.setdefault("NO_COLOR", "1")
         proc = subprocess.Popen(

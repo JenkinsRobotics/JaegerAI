@@ -300,6 +300,14 @@ def register_tools_skills_routes(
             elevated=body.get("elevated"),
             auto_review=body.get("auto_review"),
         )
+        if isinstance(res, dict) and res.get("ok", True) and res.get("autonomy_mode"):
+            from pathlib import Path
+            from .routes_nexus_v1 import sync_approval_mode_from_autonomy
+
+            sdir = getattr(tool_workspace, "state_dir", None)
+            if sdir is None and request.app.get("state_dir") is not None:
+                sdir = Path(request.app["state_dir"])
+            sync_approval_mode_from_autonomy(request.app, sdir, str(res.get("autonomy_mode")))
         return web.json_response(res, status=200 if res.get("ok", True) else 400)
 
     register_workspace_routes(app, tool_workspace, authorized_tasks)

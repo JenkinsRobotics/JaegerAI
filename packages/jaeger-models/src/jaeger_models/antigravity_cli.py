@@ -36,6 +36,7 @@ __all__ = [
     "parse_agy_stream_line",
     "parse_agy_usage_output",
     "resolve_agy_effort_slug",
+    "strip_agy_effort_suffix",
 ]
 
 AGY_PREFIXES: tuple[str, ...] = ("agy:", "agy-gemini:", "agy-claude:", "agy-acp:")
@@ -254,49 +255,66 @@ def _agy_model_sort_key(item: tuple[str, str]) -> tuple[int, int, int, str]:
 _AGY_EFFORT_ORDER: tuple[str, ...] = ("low", "medium", "high", "xhigh")
 _AGY_EFFORT_SUFFIX_RE = re.compile(r"^(?P<base>.+)-(?P<effort>xhigh|high|medium|low)$", re.IGNORECASE)
 _AGY_LABEL_EFFORT_RE = re.compile(r"\s*\((?:xhigh|high|medium|low)\)\s*$", re.IGNORECASE)
+_AGY_EFFORT_FAMILY_BASE_RE = re.compile(
+    r"^(?:gemini-(?:\d+-)?(?:neon|carbon|hydrogen|helium)|claude-(?:opus|sonnet|haiku)-[0-9.-]+)$",
+    re.IGNORECASE,
+)
+
+
+def strip_agy_effort_suffix(slug: str) -> tuple[str, str | None]:
+    """Return ``(base_family_slug, effort_or_None)`` for an Antigravity model slug."""
+    clean = str(slug or "").strip()
+    if not clean:
+        return "", None
+    m = _AGY_EFFORT_SUFFIX_RE.match(clean)
+    if m:
+        return m.group("base"), m.group("effort").lower()
+    return clean, None
 
 
 def resolve_agy_effort_slug(slug: str, effort: str | None) -> str:
-    """Rewrite an effort-suffixed Antigravity slug (e.g. `gemini-4-neon-high`) for a requested effort."""
+    """Resolve a clean or effort-suffixed Antigravity slug to the wire slug `agy` CLI expects."""
     clean_slug = str(slug or "").strip()
+    if not clean_slug:
+        return clean_slug
+    base, existing_effort = strip_agy_effort_suffix(clean_slug)
+    is_known_family = existing_effort is not None or bool(_AGY_EFFORT_FAMILY_BASE_RE.match(base))
+    if not is_known_family or "orchestrator" in base.lower():
+        return clean_slug
+
     raw_effort = str(effort or "").strip().lower()
-    if not clean_slug or not raw_effort or raw_effort in ("none", "off"):
-        return clean_slug
-    m = _AGY_EFFORT_SUFFIX_RE.match(clean_slug)
-    if not m:
-        return clean_slug
-    mapped = {
-        "minimal": "low",
-        "min": "low",
-        "low": "low",
-        "med": "medium",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": "xhigh",
-        "ultra": "xhigh",
-    }.get(raw_effort)
-    if not mapped:
-        return clean_slug
-    base = m.group("base")
-    # Claude Antigravity models expose low/medium/high (no xhigh suffix).
-    if base.lower().startswith("claude-") and mapped == "xhigh":
+    if not raw_effort:
+        mapped = existing_effort or "high"
+    elif raw_effort in ("none", "off", "disable", "disabled", "false", "0"):
+        # Antigravity CLI requires a tier suffix on effort families; fall back to lowest tier.
+        mapped = existing_effort or "low"
+    else:
+        mapped = {
+            "minimal": "low",
+            "min": "low",
+            "low": "low",
+            "med": "medium",
+            "medium": "medium",
+            "default": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "xhigh",
+            "ultra": "xhigh",
+        }.get(raw_effort, existing_effort or "high")
+
+    low_base = base.lower()
+    # Claude and Gemini Carbon Antigravity models expose low/medium/high (no xhigh suffix).
+    if mapped == "xhigh" and (low_base.startswith("claude-") or "carbon" in low_base):
         mapped = "high"
     return f"{base}-{mapped}"
 
 
 def collapse_agy_model_families(parsed_models: list[tuple[str, str]]) -> list[dict[str, Any]]:
-    """Collapse `-low/-medium/-high/-xhigh` Antigravity rows into one family entry with `supported_efforts`."""
+    """Collapse `-low/-medium/-high/-xhigh` Antigravity rows into one clean base model with `supported_efforts`."""
     grouped: dict[str, list[tuple[str, str, str | None]]] = {}
     order: list[str] = []
     for slug, label in parsed_models:
-        m = _AGY_EFFORT_SUFFIX_RE.match(slug)
-        if m:
-            base = m.group("base")
-            effort = m.group("effort").lower()
-        else:
-            base = slug
-            effort = None
+        base, effort = strip_agy_effort_suffix(slug)
         if base not in grouped:
             grouped[base] = []
             order.append(base)
@@ -314,7 +332,8 @@ def collapse_agy_model_families(parsed_models: list[tuple[str, str]]) -> list[di
             efforts = [e for e in _AGY_EFFORT_ORDER if e in effort_map]
             families.append(
                 {
-                    "slug": canonical_slug,
+                    "slug": base,
+                    "default_slug": canonical_slug,
                     "family": base,
                     "label": clean_label,
                     "supported_efforts": efforts,

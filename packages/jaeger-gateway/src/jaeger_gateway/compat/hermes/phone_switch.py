@@ -137,11 +137,22 @@ def _persist_approval(
     *,
     sid: str,
     state: Any,
+    execution_mode_getter: Callable[[], Any] | None,
     execution_mode_setter: Callable[..., Any] | None,
 ) -> tuple[str, dict[str, Any]]:
     raw = str("" if value is None else value).strip().lower()
     if key == "yolo":
-        cur_yolo = bool((state.get_section("config_overrides") or {}).get("yolo", False)) if state is not None else False
+        cur_yolo = False
+        if callable(execution_mode_getter):
+            try:
+                raw_exec = execution_mode_getter()
+                em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
+                cur_yolo = em == "full_access"
+            except Exception:  # noqa: BLE001
+                _LOG.debug("Could not read current yolo state from execution_mode_getter", exc_info=True)
+                cur_yolo = bool((state.get_section("config_overrides") or {}).get("yolo", False)) if state is not None else False
+        elif state is not None:
+            cur_yolo = bool((state.get_section("config_overrides") or {}).get("yolo", False))
         if raw in ("", "toggle"):
             enabled = not cur_yolo
         elif raw in _BOOL_WORDS:
@@ -157,20 +168,31 @@ def _persist_approval(
         enabled = mode == "off"
         reported = mode
 
+    exec_mode = "full_access" if mode == "off" else ("ask_on_write" if mode == "manual" else "workspace_sandbox")
+    enforced_autonomy = exec_mode
+    if callable(execution_mode_setter):
+        try:
+            res = execution_mode_setter(mode=exec_mode)
+        except Exception as exc:  # noqa: BLE001
+            _LOG.warning("execution_mode_setter failed for approval mode %s: %s", mode, exc, exc_info=True)
+            raise ContractValidationError(4003, f"Could not apply approval mode: {exc}") from exc
+        if isinstance(res, dict):
+            if res.get("ok") is False:
+                raise ContractValidationError(4003, str(res.get("error") or "Approval mode rejected by gateway."))
+            if res.get("autonomy_mode"):
+                enforced_autonomy = str(res["autonomy_mode"]).strip().lower()
+                mode = "off" if enforced_autonomy == "full_access" else ("manual" if enforced_autonomy in ("ask_on_write", "supervised") else "smart")
+                enabled = mode == "off"
+                reported = ("1" if enabled else "0") if key == "yolo" else mode
+
     if state is not None:
         state.update_section(
             "config_overrides",
             lambda s: {**s, "approval_mode": mode, "approvals.mode": mode, "yolo": enabled},
         )
-        if sid:
-            state.update_section("session_approval_mode", lambda s: {**s, sid: mode})
-    if callable(execution_mode_setter):
-        exec_mode = "full_access" if mode == "off" else ("ask_on_write" if mode == "manual" else "workspace_sandbox")
-        try:
-            execution_mode_setter(mode=exec_mode)
-        except Exception:  # noqa: BLE001
-            _LOG.debug("execution_mode_setter skipped for approval mode %s", mode, exc_info=True)
-    return reported, {"approval_mode": mode, "yolo": enabled}
+        # Keep session overrides consistent with the live enforced profile mode.
+        state.set_section("session_approval_mode", {sid: mode} if sid else {})
+    return reported, {"approval_mode": mode, "yolo": enabled, "autonomy_mode": enforced_autonomy}
 
 
 def switch_local(
@@ -187,7 +209,6 @@ def switch_local(
     execution_mode_getter: Callable[[], Any] | None = None,
     execution_mode_setter: Callable[..., Any] | None = None,
 ):
-    _ = execution_mode_getter
     if not caller.is_owner or "phone:specialist" not in caller.scopes:
         raise ContractValidationError(4003, "owner with phone:specialist required")
     key = str(params.get("key") or "").strip()
@@ -211,7 +232,12 @@ def switch_local(
 
     if key in _APPROVAL_KEYS:
         reported, extra = _persist_approval(
-            key, params.get("value"), sid=sid, state=state, execution_mode_setter=execution_mode_setter,
+            key,
+            params.get("value"),
+            sid=sid,
+            state=state,
+            execution_mode_getter=execution_mode_getter,
+            execution_mode_setter=execution_mode_setter,
         )
         return dict(key=key, value=reported, scope=scope, warning="", confirm_required=False, confirm_message="", **extra)
 

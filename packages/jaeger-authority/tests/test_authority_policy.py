@@ -229,6 +229,14 @@ def test_boundary_inspector_honors_allowed_roots_but_locks_secrets(tmp_path: Pat
     v_ssh = inspector.inspect(ActionProposal("write_file", {"path": str(Path.home() / ".ssh" / "authorized_keys")}, workspace=ws))
     assert v_ssh is not None and v_ssh.decision == DecisionKind.DENY
 
+    # Shell commands referencing extra_denied_paths are cleanly denied without AttributeError
+    extra_secret = tmp_path / "private_vault"
+    extra_secret.mkdir()
+    shell_inspector = BoundaryAndSecretsInspector(extra_denied_paths=(extra_secret,))
+    v_shell_denied = shell_inspector.inspect(ActionProposal("shell", {"command": f"cat {extra_secret}/key.txt"}, workspace=ws))
+    assert v_shell_denied is not None and v_shell_denied.decision == DecisionKind.DENY
+    assert shell_inspector.inspect(ActionProposal("shell", {"command": "git status"}, workspace=ws)) is None
+
 
 def test_boundary_inspector_allows_explicit_safe_read_artifacts_while_denying_secrets(tmp_path: Path) -> None:
     from jaeger_authority import BoundaryAndSecretsInspector

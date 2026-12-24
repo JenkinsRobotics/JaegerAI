@@ -2,6 +2,7 @@ import logging
 import re
 
 from jaeger_models import model_capabilities
+from jaeger_models.antigravity_cli import strip_agy_effort_suffix
 
 _log = logging.getLogger(__name__)
 
@@ -96,6 +97,17 @@ def skills(rows):
         names.append(n)
     return [{"name": n, "description": "", "category": "Jaeger", "enabled": True} for n in sorted(names)]
 
+_AGY_PROVIDERS = frozenset({"agy", "agy-gemini", "agy-claude", "agy-acp"})
+
+
+def _display_bare_model(slug: str, bare: str) -> str:
+    """Collapse Antigravity effort suffixes (`-low/-medium/-high/-xhigh`) to the clean base model name."""
+    if slug in _AGY_PROVIDERS:
+        base, _eff = strip_agy_effort_suffix(bare)
+        return base or bare
+    return bare
+
+
 def options(data, selected):
     groups, labels = {}, {}
     for m in (data or {}).get("models") or ():
@@ -108,6 +120,7 @@ def options(data, selected):
             slug, bare = "ollama_cloud", m["id"]
         else:
             slug, bare = p
+            bare = _display_bare_model(slug, bare)
         bucket = groups.setdefault(slug, [])
         if bare not in bucket:
             bucket.append(bare)
@@ -117,7 +130,7 @@ def options(data, selected):
                 labels[slug] = lab
     sel = (("ollama_cloud", selected) if selected in groups.get("ollama_cloud", ())
            else _parts(selected))
-    cur_p, cur_m = ("", "") if not sel else sel
+    cur_p, cur_m = ("", "") if not sel else (sel[0], _display_bare_model(sel[0], sel[1]))
     if sel:
         bucket = groups.setdefault(cur_p, [])
         if cur_m not in bucket:
@@ -177,11 +190,19 @@ def _resolve_provider_slug(data, slug: str, model: str = "") -> str:
         row_slug = "ollama_cloud" if m.get("provider") == "ollama_cloud" else p[0]
         row_bare = m["id"] if row_slug == "ollama_cloud" else p[1]
         present_slugs.add(row_slug)
-        models_by_slug.setdefault(row_slug, set()).add(row_bare)
-    if clean in present_slugs and (not model or model in models_by_slug.get(clean, ())):
+        bucket = models_by_slug.setdefault(row_slug, set())
+        bucket.add(row_bare)
+        if row_slug in _AGY_PROVIDERS:
+            bucket.add(_display_bare_model(row_slug, row_bare))
+    norm_model = strip_agy_effort_suffix(model)[0] if model else ""
+    if clean in present_slugs and (
+        not model or model in models_by_slug.get(clean, ()) or norm_model in models_by_slug.get(clean, ())
+    ):
         return clean
     for candidate in _PROVIDER_ALIASES.get(clean.lower(), ()):
-        if candidate in present_slugs and (not model or model in models_by_slug.get(candidate, ())):
+        if candidate in present_slugs and (
+            not model or model in models_by_slug.get(candidate, ()) or norm_model in models_by_slug.get(candidate, ())
+        ):
             return candidate
     for candidate in _PROVIDER_ALIASES.get(clean.lower(), ()):
         if candidate in present_slugs:
@@ -201,6 +222,10 @@ def selectable_choice(data, provider, model):
     if not isinstance(model, str) or not model or len(model) > 128 or ".." in model or "//" in model:
         raise ValueError("invalid")
     candidates = {model} if provider == "ollama_cloud" else {f"{provider}:{model}", model}
+    norm_model = _display_bare_model(provider, model)
+    if provider in _AGY_PROVIDERS and norm_model:
+        candidates.add(f"{provider}:{norm_model}")
+        candidates.add(norm_model)
     for m in (data or {}).get("models") or ():
         if not isinstance(m, dict) or m.get("chat_capable") is not True:
             continue
@@ -210,21 +235,32 @@ def selectable_choice(data, provider, model):
         mprov = str(m.get("provider") or "")
         if mid in candidates and (provider == mprov or mid.startswith(f"{provider}:")):
             return mid
+        if provider in _AGY_PROVIDERS and (provider == mprov or mid.startswith(f"{provider}:")):
+            mparts = _parts(mid)
+            if mparts and _display_bare_model(provider, mparts[1]) == norm_model:
+                return f"{provider}:{norm_model}" if mparts[1] == norm_model else mid
     raise ValueError("unmatched")
 
 
 def _model_caps_for_phone(data, slug: str, name: str) -> dict:
-    """Return Hermes iOS model capabilities (`fast`, `reasoning`, `can_disable_reasoning`)."""
-    target_ids = {name} if slug == "ollama_cloud" else {f"{slug}:{name}", name}
+    """Return Hermes iOS model capabilities (`fast`, `reasoning`, `can_disable_reasoning`, `reasoning_efforts`)."""
+    norm_name = _display_bare_model(slug, name)
+    target_ids = {name} if slug == "ollama_cloud" else {f"{slug}:{name}", name, f"{slug}:{norm_name}", norm_name}
     raw_caps = None
     for m in (data or {}).get("models") or ():
         if not isinstance(m, dict):
             continue
-        if str(m.get("id") or "") in target_ids and isinstance(m.get("capabilities"), dict):
+        mid = str(m.get("id") or "")
+        mparts = _parts(mid)
+        matched = mid in target_ids or (
+            slug in _AGY_PROVIDERS and mparts is not None and mparts[0] == slug
+            and _display_bare_model(slug, mparts[1]) == norm_name
+        )
+        if matched and isinstance(m.get("capabilities"), dict):
             raw_caps = m["capabilities"]
             break
     if raw_caps is None:
-        raw_caps = model_capabilities(f"{slug}:{name}" if slug and ":" not in name else name, provider=slug)
+        raw_caps = model_capabilities(f"{slug}:{norm_name}" if slug and ":" not in norm_name else norm_name, provider=slug)
     reasoning = bool(raw_caps.get("reasoning", True))
     entry = {
         "fast": bool(raw_caps.get("fast", False)),
@@ -232,6 +268,9 @@ def _model_caps_for_phone(data, slug: str, name: str) -> dict:
     }
     if reasoning:
         entry["can_disable_reasoning"] = bool(raw_caps.get("can_disable_reasoning", True))
+        efforts = raw_caps.get("reasoning_efforts")
+        if isinstance(efforts, (list, tuple)) and efforts:
+            entry["reasoning_efforts"] = [str(e) for e in efforts]
     return entry
 
 
@@ -382,10 +421,11 @@ def parse_choice(data, params):
 
     if slug is None:
         seen = []
+        norm_model = strip_agy_effort_suffix(model)[0]
         for row in (options(data, None).get("providers") or []):
             names = row.get("models") or []
-            if model in names:
-                row_slug = row.get("slug")
+            row_slug = row.get("slug")
+            if model in names or (row_slug in _AGY_PROVIDERS and norm_model in names):
                 if row_slug and row_slug not in seen:
                     seen.append(row_slug)
         if len(seen) > 1:

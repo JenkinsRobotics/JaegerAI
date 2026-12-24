@@ -304,11 +304,20 @@ def test_put_approval_mode_invokes_enforced_mode_setter_and_health_is_truthful(t
             assert applied_modes, "PUT /v1/approvals/mode was a placebo and never called mode_setter!"
             assert applied_modes[-1] == "ask_on_write"
 
+            # Hermes approval modes (manual/smart/off) MUST also be accepted and enforced!
+            for hermes_mode, expected_autonomy in (("manual", "ask_on_write"), ("smart", "workspace_sandbox"), ("off", "full_access")):
+                r_hm = await client.put("/v1/approvals/mode", json={"mode": hermes_mode})
+                assert r_hm.status == 200
+                b_hm = await r_hm.json()
+                assert b_hm["ok"] is True and b_hm["mode"] == hermes_mode and b_hm["autonomy_mode"] == expected_autonomy
+                assert applied_modes[-1] == expected_autonomy
+
             hres = await client.get("/health")
             assert hres.status == 200
             hbody = await hres.json()
             assert hbody["all_green"] is False
             assert hbody["status"] == "degraded"
+            assert hbody["approval_mode"] == "off"
 
     asyncio.run(_run())
 

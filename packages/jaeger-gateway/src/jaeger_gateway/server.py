@@ -584,6 +584,7 @@ def create_gateway_app(
         model_selector=model_selector,
         routing_provider=routing_provider,
         routing_updater=routing_updater,
+        execution_mode_getter=execution_mode_getter,
         execution_mode_setter=execution_mode_setter,
         state_dir=Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None,
     )

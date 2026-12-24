@@ -52,11 +52,11 @@ _LOCAL_PREFIXES: tuple[str, ...] = (
 
 def _check_owner_read_authority(session_id: str | None = None) -> dict[str, Any] | None:
     run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
-    if run_ctx.get("owner_local") is False:
+    if run_ctx.get("owner_local") is False and run_ctx.get("owner_authenticated") is not True:
         return {
             "ok": False,
             "status_code": 403,
-            "error": "Settings inspection requires local authenticated owner authority.",
+            "error": "Settings inspection requires authenticated owner authority.",
         }
     ctx_sid = str(run_ctx.get("session_id") or "").strip()
     if ctx_sid and session_id and str(session_id).strip() != ctx_sid:

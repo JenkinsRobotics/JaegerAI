@@ -23,17 +23,65 @@ from .routes_helpers import external_session_guard, has_owner_access, owner_loca
 logger = logging.getLogger(__name__)
 
 APPROVAL_MODE_KEY: web.AppKey[dict[str, str]] = web.AppKey("approval_mode_state", dict)
-_VALID_APPROVAL_MODES = frozenset({"ask", "auto", "safe", "plan", "strict", "balanced", "yolo", "unattended"})
+_VALID_APPROVAL_MODES = frozenset({
+    "manual", "smart", "off",
+    "ask", "auto", "safe", "plan", "strict", "balanced", "yolo", "unattended",
+})
 _APPROVAL_TO_AUTONOMY_MODE: dict[str, str] = {
+    "manual": "ask_on_write",
     "ask": "ask_on_write",
     "safe": "ask_on_write",
     "strict": "ask_on_write",
     "plan": "ask_on_write",
     "balanced": "auto_accept_edits",
+    "smart": "workspace_sandbox",
     "auto": "workspace_sandbox",
+    "off": "full_access",
     "yolo": "full_access",
     "unattended": "full_access",
 }
+
+
+def autonomy_to_approval_mode(autonomy_mode: str | None) -> str:
+    """Map canonical runtime ``autonomy_mode`` to Hermes/Nexus approval-mode vocabulary."""
+    em = str(autonomy_mode or "").strip().lower()
+    if em in ("full_access", "full", "never_ask", "elevated"):
+        return "off"
+    if em in ("ask_on_write", "ask", "supervised"):
+        return "manual"
+    return "smart"
+
+
+def approval_mode_matches_autonomy(approval_mode: str | None, autonomy_mode: str | None) -> bool:
+    """Return True when *approval_mode* accurately represents the enforced *autonomy_mode*."""
+    am = str(approval_mode or "").strip().lower()
+    em = str(autonomy_mode or "").strip().lower()
+    if not am or not em:
+        return False
+    return _APPROVAL_TO_AUTONOMY_MODE.get(am) == em
+
+
+def sync_approval_mode_from_autonomy(
+    app: web.Application | None,
+    state_dir: Path | None,
+    autonomy_mode: str | None,
+) -> str:
+    """Keep ``APPROVAL_MODE_KEY``, ``approval_mode.json``, and ``PhoneBridgeState`` synced to live autonomy mode."""
+    mapped = autonomy_to_approval_mode(autonomy_mode)
+    if app is not None:
+        cur_state = app.get(APPROVAL_MODE_KEY)
+        if isinstance(cur_state, dict):
+            cur_state["mode"] = mapped
+        else:
+            app[APPROVAL_MODE_KEY] = {"mode": mapped}
+        pstate = app.get(PHONE_BRIDGE_STATE_KEY)
+        if isinstance(pstate, PhoneBridgeState):
+            pstate.update_section(
+                "config_overrides",
+                lambda s: {**s, "approval_mode": mapped, "approvals.mode": mapped, "yolo": mapped == "off"},
+            )
+    _save_approval_mode(state_dir, mapped)
+    return mapped
 _VALID_OPTION_KEYS = frozenset({"effort", "fast", "service_tier", "extended_context"})
 
 
@@ -374,9 +422,18 @@ def _register_footer_workspace_and_approval_routes(
     *,
     store: Any,
     state_dir: Path | None,
+    execution_mode_getter: Callable[[], dict[str, Any]] | None = None,
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
 ) -> None:
     initial_mode = load_persisted_approval_mode(state_dir)
+    if callable(execution_mode_getter):
+        try:
+            live_exec = execution_mode_getter()
+            live_autonomy = str(live_exec.get("autonomy_mode") if isinstance(live_exec, dict) else live_exec or "").strip()
+            if live_autonomy and not approval_mode_matches_autonomy(initial_mode, live_autonomy):
+                initial_mode = autonomy_to_approval_mode(live_autonomy)
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not reconcile initial approval_mode against execution_mode_getter", exc_info=True)
     app[APPROVAL_MODE_KEY] = {"mode": initial_mode}
 
     async def put_workspace_cwd(request: web.Request) -> web.Response:
@@ -439,6 +496,13 @@ def _register_footer_workspace_and_approval_routes(
             if isinstance(res, dict):
                 enforced = res
         app[APPROVAL_MODE_KEY]["mode"] = mode
+        pstate = app.get(PHONE_BRIDGE_STATE_KEY)
+        if isinstance(pstate, PhoneBridgeState):
+            hermes_mode = autonomy_to_approval_mode(str(enforced.get("autonomy_mode") or mapped))
+            pstate.update_section(
+                "config_overrides",
+                lambda s: {**s, "approval_mode": hermes_mode, "approvals.mode": hermes_mode, "yolo": hermes_mode == "off"},
+            )
         await asyncio.to_thread(_save_approval_mode, state_dir, mode)
         return web.json_response(
             {"ok": True, "mode": mode, "autonomy_mode": str(enforced.get("autonomy_mode") or mapped)}
@@ -456,6 +520,7 @@ def register_nexus_v1_routes(
     model_selector: Callable[[str], dict[str, Any]] | None = None,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    execution_mode_getter: Callable[[], dict[str, Any]] | None = None,
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     state_dir: Path | None = None,
 ) -> None:
@@ -473,8 +538,17 @@ def register_nexus_v1_routes(
         app,
         store=store,
         state_dir=state_dir,
+        execution_mode_getter=execution_mode_getter,
         execution_mode_setter=execution_mode_setter,
     )
 
 
-__all__ = ["APPROVAL_MODE_KEY", "load_model_options_map", "load_persisted_approval_mode", "register_nexus_v1_routes"]
+__all__ = [
+    "APPROVAL_MODE_KEY",
+    "approval_mode_matches_autonomy",
+    "autonomy_to_approval_mode",
+    "load_model_options_map",
+    "load_persisted_approval_mode",
+    "register_nexus_v1_routes",
+    "sync_approval_mode_from_autonomy",
+]

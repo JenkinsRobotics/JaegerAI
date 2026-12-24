@@ -114,10 +114,14 @@ def supported_efforts_for_model(model_id: str, *, provider: str = "") -> tuple[s
             return ("low", "medium", "high", "xhigh")
         return ("low", "medium", "high")
     if prov in ("agy-gemini", "agy-acp", "gemini", "gemini-cli"):
-        if "neon" in bare or "hydrogen" in bare:
+        if "orchestrator" in bare:
+            return ()
+        if "neon" in bare or "hydrogen" in bare or "helium" in bare:
             return ("low", "medium", "high", "xhigh")
         return ("low", "medium", "high")
-    if prov in ("agy-claude", "claude", "anthropic"):
+    if prov == "agy-claude":
+        return ("low", "medium", "high")
+    if prov in ("claude", "anthropic"):
         return ("none", "low", "medium", "high", "max")
     if prov in ("omlx", "omlx_local", "ollama", "ollama_local", "ollama_cloud", "gguf", "local_gguf", "local_mlx"):
         return ("none", "low", "medium", "high")

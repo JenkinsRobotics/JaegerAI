@@ -217,3 +217,24 @@ def test_explain_route_and_toolset_routing(tmp_path: Path) -> None:
     assert "settings_runtime" in plan.domains
     assert "jaeger_settings_inspect" in plan.active_tools
     assert "jaeger_settings_update" in plan.active_tools
+
+
+def test_settings_inspect_allows_authenticated_phone_owner_and_blocks_non_owner(tmp_path: Path) -> None:
+    from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
+
+    rt = _make_runtime(tmp_path)
+    # Authenticated Hermes iOS owner (owner_local=False, owner_authenticated=True) can inspect settings.
+    tok_phone = ACTIVE_RUN_CONTEXT.set({"session_id": "sess_jaeger_chat", "owner_local": False, "owner_authenticated": True})
+    try:
+        res_ok = inspect_settings(rt, section="summary")
+        assert res_ok["ok"] is True
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(tok_phone)
+
+    # Non-owner / unauthenticated external turn stays blocked with 403.
+    tok_ext = ACTIVE_RUN_CONTEXT.set({"session_id": "sess_jaeger_chat", "owner_local": False, "owner_authenticated": False})
+    try:
+        res_denied = inspect_settings(rt, section="summary")
+        assert res_denied["ok"] is False and res_denied["status_code"] == 403
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(tok_ext)

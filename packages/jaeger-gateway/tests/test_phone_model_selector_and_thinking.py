@@ -104,10 +104,13 @@ def test_picker_preserves_provider_priority_newest_first_and_reasoning_caps() ->
     assert xai_row["models"] == ["grok-4.7", "grok-4.6"]
     assert xai_row["capabilities"]["grok-4.7"]["reasoning"] is True
 
-    # Antigravity Gemini preserves newest/highest-tier-first instead of alphabetical.
+    # Antigravity Gemini collapses effort suffixes to clean base names & advertises reasoning_efforts.
     gem_row = pick["providers"][2]
     assert gem_row["name"] == "Google Gemini (Antigravity)"
-    assert gem_row["models"] == ["gemini-4-neon-xhigh", "gemini-4-carbon-low"]
+    assert gem_row["models"] == ["gemini-4-neon", "gemini-4-carbon"]
+    assert gem_row["capabilities"]["gemini-4-neon"]["reasoning"] is True
+    assert gem_row["capabilities"]["gemini-4-neon"]["reasoning_efforts"] == ["low", "medium", "high", "xhigh"]
+    assert gem_row["capabilities"]["gemini-4-carbon"]["reasoning_efforts"] == ["low", "medium", "high"]
 
 
 def test_parse_choice_supports_provider_aliases_and_smart_dashes() -> None:
@@ -238,3 +241,64 @@ def test_switch_local_wires_thinking_slider_toggle_approval_and_model(tmp_path: 
     )
     assert snap["info"]["reasoning_effort"] == "max"
     assert snap["info"]["approval_mode"] == "smart"
+
+
+def test_phone_approval_mode_prefers_live_execution_mode_and_surfaces_rejection(tmp_path: Path) -> None:
+    import pytest
+    from jaeger_gateway.contracts import ContractValidationError
+
+    store = GatewayStore(tmp_path / "gw.db")
+    s1 = store.create_session(title="Approvals Chat")
+    inv = _sample_inventory()
+    state = PhoneBridgeState(tmp_path / "phone_state.json")
+    # Seed stale state claiming yolo=True while live gateway is actually workspace_sandbox!
+    state.set_section("config_overrides", {"approval_mode": "off", "approvals.mode": "off", "yolo": True})
+
+    live = {"autonomy_mode": "workspace_sandbox"}
+
+    def _get_exec():
+        return dict(live)
+
+    def _set_exec(mode: str | None = None, **_kw):
+        if mode == "full_access":
+            live["autonomy_mode"] = "full_access"
+            return {"ok": True, "autonomy_mode": "full_access"}
+        if mode == "ask_on_write":
+            live["autonomy_mode"] = "ask_on_write"
+            return {"ok": True, "autonomy_mode": "ask_on_write"}
+        live["autonomy_mode"] = "workspace_sandbox"
+        return {"ok": True, "autonomy_mode": "workspace_sandbox"}
+
+    # Live execution_mode_getter MUST beat stale phone_bridge_state.json!
+    assert chat_read(
+        "config.get", {"key": "approvals.mode", "session_id": s1["session_id"]}, "codex:gpt-6.3-astra",
+        state=state, execution_mode_getter=_get_exec,
+    ) == {"value": "smart"}
+    assert chat_read(
+        "config.get", {"key": "yolo", "session_id": s1["session_id"]}, "codex:gpt-6.3-astra",
+        state=state, execution_mode_getter=_get_exec,
+    ) == {"value": "0"}
+
+    class _AuthStub:
+        def _check_session_visible(self, _caller, _sid):
+            return True
+
+    directory = PhoneDirectory(store, _AuthStub(), lambda: {"model": "gpt-6.3-astra", "provider": "codex"})
+    caller = CallerContext("owner:phone:ios", frozenset({"chat", "phone:approve", "phone:specialist"}), True, False)
+
+    # Toggling yolo reads live state (False) -> enables full_access!
+    res_on = switch_local(
+        directory, caller, "default",
+        {"key": "yolo", "session_id": s1["session_id"], "value": "toggle"},
+        inv, state=state, execution_mode_getter=_get_exec, execution_mode_setter=_set_exec,
+    )
+    assert res_on["value"] == "1" and res_on["yolo"] is True and live["autonomy_mode"] == "full_access"
+
+    # Rejection from execution_mode_setter MUST raise ContractValidationError instead of silently lying!
+    with pytest.raises(ContractValidationError):
+        switch_local(
+            directory, caller, "default",
+            {"key": "approvals.mode", "session_id": s1["session_id"], "value": "off"},
+            inv, state=state, execution_mode_getter=_get_exec,
+            execution_mode_setter=lambda **_kw: {"ok": False, "error": "Denied in Core profile"},
+        )

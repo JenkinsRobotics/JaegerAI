@@ -149,6 +149,9 @@ def test_collapse_agy_model_families_deduplicates_efforts_and_rewrites_slug() ->
         ("gemini-4-neon-high", "Gemini 4 Neon (High)"),
         ("gemini-4-neon-medium", "Gemini 4 Neon (Medium)"),
         ("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+        ("gemini-4-carbon-high", "Gemini 4 Carbon (High)"),
+        ("gemini-4-carbon-medium", "Gemini 4 Carbon (Medium)"),
+        ("gemini-4-carbon-low", "Gemini 4 Carbon (Low)"),
         ("gemini-pro-orchestrator-neon", "Orchestrator (Neon)"),
         ("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
         ("claude-opus-5-5-medium", "Claude Opus 5.5 (Medium)"),
@@ -156,17 +159,51 @@ def test_collapse_agy_model_families_deduplicates_efforts_and_rewrites_slug() ->
     ]
     families = collapse_agy_model_families(parsed)
     assert [f["slug"] for f in families] == [
-        "gemini-4-neon-high",
+        "gemini-4-neon",
+        "gemini-4-carbon",
         "gemini-pro-orchestrator-neon",
-        "claude-opus-5-5-high",
+        "claude-opus-5-5",
     ]
     assert families[0]["label"] == "Gemini 4 Neon"
     assert families[0]["supported_efforts"] == ["low", "medium", "high", "xhigh"]
-    assert families[2]["label"] == "Claude Opus 5.5"
-    assert families[2]["supported_efforts"] == ["low", "medium", "high"]
+    assert families[1]["supported_efforts"] == ["low", "medium", "high"]
+    assert families[3]["label"] == "Claude Opus 5.5"
+    assert families[3]["supported_efforts"] == ["low", "medium", "high"]
 
+    # Clean base slugs resolve cleanly for every thinking level (and default to high when omitted).
+    assert resolve_agy_effort_slug("gemini-4-neon", "xhigh") == "gemini-4-neon-xhigh"
+    assert resolve_agy_effort_slug("gemini-4-neon", "medium") == "gemini-4-neon-medium"
+    assert resolve_agy_effort_slug("gemini-4-neon", "low") == "gemini-4-neon-low"
+    assert resolve_agy_effort_slug("gemini-4-neon", None) == "gemini-4-neon-high"
+    assert resolve_agy_effort_slug("gemini-4-carbon", "xhigh") == "gemini-4-carbon-high"
+    assert resolve_agy_effort_slug("claude-opus-5-5", "xhigh") == "claude-opus-5-5-high"
+    assert resolve_agy_effort_slug("claude-opus-5-5", "medium") == "claude-opus-5-5-medium"
+    # Legacy effort-suffixed slugs still rewrite cleanly.
     assert resolve_agy_effort_slug("gemini-4-neon-high", "xhigh") == "gemini-4-neon-xhigh"
     assert resolve_agy_effort_slug("gemini-4-neon-high", "low") == "gemini-4-neon-low"
     assert resolve_agy_effort_slug("claude-opus-5-5-high", "xhigh") == "claude-opus-5-5-high"
     assert resolve_agy_effort_slug("claude-opus-5-5-high", "medium") == "claude-opus-5-5-medium"
+    # Non-effort orchestrator models remain untouched.
     assert resolve_agy_effort_slug("gemini-pro-orchestrator-neon", "high") == "gemini-pro-orchestrator-neon"
+
+
+def test_antigravity_acp_model_applies_reasoning_effort_slug() -> None:
+    from jaeger_models.antigravity_acp import AntigravityAcpModel
+
+    captured: list[str | None] = []
+
+    class _FakeAcp:
+        _warm_sessions: dict = {}
+
+        def prompt(self, _text, *, model_slug=None, **_kw):
+            captured.append(model_slug)
+            return "ok", {"prompt_tokens": 1, "completion_tokens": 1}
+
+    mdl = AntigravityAcpModel("agy-acp:gemini-4-neon", client=_FakeAcp(), reasoning_effort="low")
+    res = mdl.complete([{"role": "user", "content": "hi"}])
+    assert captured == ["gemini-4-neon-low"]
+    assert res["served_model"] == "gemini-4-neon-low"
+
+    res2 = mdl.complete([{"role": "user", "content": "hi"}], reasoning_effort="xhigh")
+    assert captured[-1] == "gemini-4-neon-xhigh"
+    assert res2["served_model"] == "gemini-4-neon-xhigh"

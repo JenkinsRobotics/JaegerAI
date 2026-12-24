@@ -348,6 +348,7 @@ class AntigravityAcpModel:
     model_id: str
     timeout_s: float = 180.0
     client: AntigravityAcpClient | None = None
+    reasoning_effort: str = ""
 
     def __post_init__(self) -> None:
         if ":" in self.model_id:
@@ -374,6 +375,7 @@ class AntigravityAcpModel:
         cancel_event: threading.Event | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
+        from .antigravity_cli import resolve_agy_effort_slug
         from .cli_subscription import _render_transcript_prompt
         from .structured_tools import extract_structured_tool_calls, tool_schema_names
 
@@ -381,6 +383,8 @@ class AntigravityAcpModel:
         check_cancelled(cancel_event)
         prompt_text = _render_transcript_prompt(messages, tools=tools)
         session_key = str(_kwargs.get("session_id") or _kwargs.get("prompt_cache_key") or "").strip() or None
+        effort = str(_kwargs.get("reasoning_effort") or self.reasoning_effort or "").strip() or None
+        effective_slug = resolve_agy_effort_slug(self._slug, effort) if self._slug else self._slug
         acp = self.client or get_shared_agy_acp_client()
         msg_digests: list[str] = []
         delta_text: str | None = None
@@ -389,14 +393,14 @@ class AntigravityAcpModel:
                 hashlib.sha256(json.dumps(dict(m), sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
                 for m in messages
             ]
-            cached = acp._warm_sessions.get((session_key, self._slug or "default"))
+            cached = acp._warm_sessions.get((session_key, effective_slug or "default"))
             if cached is not None:
                 prev_len = len(cached[1])
                 if prev_len and len(messages) > prev_len and msg_digests[:prev_len] == cached[1]:
                     delta_text = _render_transcript_prompt(messages[prev_len:], tools=None)
         content, usage = acp.prompt(
             prompt_text,
-            model_slug=self._slug,
+            model_slug=effective_slug,
             timeout_s=self.timeout_s,
             cancel_event=cancel_event,
             suppress_tool_tags=bool(tools),
@@ -415,7 +419,7 @@ class AntigravityAcpModel:
             "tool_calls": parsed_tool_calls,
             "usage": usage,
             "model": self.model_id,
-            "served_model": self._slug or self.model_id,
+            "served_model": effective_slug or self.model_id,
             "provider": self._provider,
             "finish_reason": "tool_calls" if parsed_tool_calls else "stop",
         }

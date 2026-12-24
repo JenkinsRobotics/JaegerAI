@@ -326,6 +326,14 @@ class EventJournalRepository:
                     "UPDATE sessions SET status = 'idle' WHERE session_id = ? AND status IN ('queued', 'running')",
                     (qrow["session_id"],),
                 )
+            # In-flight tool approvals belong to a live turn's waiter in the previous process;
+            # leaving them pending across a restart traps sessions in WAITING_APPROVAL forever.
+            conn.execute(
+                """UPDATE approvals
+                   SET status = 'expired', decision = 'deny', note = 'gateway_restarted', resolved_at = ?
+                   WHERE status = 'pending' AND tool_name != 'schedule-proposal'""",
+                (now,),
+            )
 
     def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:
         """Mark abandoned 'running' or 'queued' requests older than ``max_age_s`` as interrupted."""

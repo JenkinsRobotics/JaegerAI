@@ -649,21 +649,22 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
             return {"value": out_tier}
         if key in ("approvals.mode", "approval_mode", "approval", "yolo"):
             mode = None
-            if state is not None and sid:
-                mode = (state.get_section("session_approval_mode") or {}).get(sid)
-            if not mode:
-                mode = cfg.get("approval_mode") or cfg.get("approvals.mode")
-            if not mode and callable(execution_mode_getter):
+            if callable(execution_mode_getter):
                 try:
                     raw_exec = execution_mode_getter()
                     em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
-                    mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
+                    if em:
+                        mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
                 except Exception:  # noqa: BLE001
                     _LOG.debug("Could not read approval mode from execution_mode_getter", exc_info=True)
-                    mode = "smart"
+                    mode = None
+            if not mode and state is not None and sid:
+                mode = (state.get_section("session_approval_mode") or {}).get(sid)
+            if not mode:
+                mode = cfg.get("approval_mode") or cfg.get("approvals.mode")
             mode_val = str(mode or "smart").strip().lower()
             if key == "yolo":
-                return {"value": "1" if mode_val == "off" or bool(cfg.get("yolo")) else "0"}
+                return {"value": "1" if mode_val == "off" else "0"}
             return {"value": mode_val}
         defaults = {"theme": "auto", "skin": "default", "details_mode": "collapsed",
                     "density": "off", "busy": "queue", "reasoning_effort": effort_val,
