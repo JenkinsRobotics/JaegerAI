@@ -14,6 +14,12 @@ from .computer_guard import (
     ComputerUseDecision,
     check_app_automation_allowed,
 )
+from .computer_use import (
+    ComputerUseActionResult,
+    ComputerUseBackend,
+    ComputerUseController,
+    MacOSQuartzBackend,
+)
 from .dispatch import dispatch_apple_tool
 from .home import (
     HOMECLAW_APP_STORE_URL,
@@ -104,8 +110,12 @@ __all__ = [
     "create_note",
     "DEFAULT_DENY_APPS",
     "DEFAULT_DENY_TITLE_TOKENS",
+    "ComputerUseActionResult",
     "ComputerUseAuditRecord",
+    "ComputerUseBackend",
+    "ComputerUseController",
     "ComputerUseDecision",
+    "MacOSQuartzBackend",
     "check_app_automation_allowed",
     "dispatch_apple_tool",
     "HOMECLAW_APP_STORE_URL",

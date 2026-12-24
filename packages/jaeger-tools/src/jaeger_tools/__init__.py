@@ -1,6 +1,6 @@
 """jaeger-tools: ToolDef, ToolRegistry, ToolRouter, RwLock dispatcher, progressive discovery, EditEngines, RepoMap."""
 
-from . import aider_search_replace, arg_coercion, browser_guard, browser_verify, builtins, evidence, pty_manager, remote_exec, router, search, tool_registry, tool_schema, web_search
+from . import aider_search_replace, arg_coercion, browser_guard, browser_verify, builtins, evidence, multi_domain_browser, pty_manager, remote_exec, router, search, tool_registry, tool_schema, web_search
 from .browser_verify import validate_local_verify_target, verify_local_page
 from .browser_guard import (
     BrowserDomainPolicy,
@@ -9,6 +9,15 @@ from .browser_guard import (
     DomainCheckResult,
     ScopedSecretVault,
     SiteGotchasStore,
+)
+from .multi_domain_browser import (
+    BrowserActionResult,
+    BrowserDriverPort,
+    MultiDomainBrowserController,
+    PlaywrightCDPDriver,
+    SessionBrowserPolicy,
+    SessionDomainGrant,
+    redact_dom_text,
 )
 from .evidence import RetainedEvidenceStore, RetainedSummary
 from .web_search import web_search as run_web_search
@@ -81,7 +90,9 @@ from .tool_schema import ToolDef, dev_mode_enabled, tool_result_failed
 
 __all__ = [
     "ApplyPatchEditor",
+    "BrowserActionResult",
     "BrowserDomainPolicy",
+    "BrowserDriverPort",
     "BrowserJudgement",
     "BrowserRunJudge",
     "COMMON_PARAM_ALIASES",
@@ -94,6 +105,8 @@ __all__ = [
     "ExecutionBackend",
     "ExpandedMention",
     "LocalSubprocessBackend",
+    "MultiDomainBrowserController",
+    "PlaywrightCDPDriver",
     "PtySessionError",
     "PtySessionManager",
     "ReadWriteToolDispatcher",
@@ -106,6 +119,8 @@ __all__ = [
     "SSHBackend",
     "ScopedSecretVault",
     "SearchReplaceEditor",
+    "SessionBrowserPolicy",
+    "SessionDomainGrant",
     "SiteGotchasStore",
     "TailscalePeer",
     "ToolConflict",
@@ -136,8 +151,10 @@ __all__ = [
     "discover_ssh_config_hosts",
     "discover_tailscale_peers",
     "find_tailscale_bin",
+    "multi_domain_browser",
     "probe_ssh_alias",
     "probe_tailscale_ssh",
+    "redact_dom_text",
     "register_tailscale_peer",
     "ssh_setup_hint",
     "diagnose_file",
