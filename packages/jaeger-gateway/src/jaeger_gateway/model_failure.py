@@ -23,6 +23,7 @@ _MESSAGES = {
     "provider_offline": "The model provider is offline. Check the connection or start the local service, then retry.",
     "provider_timeout": "The model provider timed out. Check the service and retry.",
     "provider_busy": "The model provider is temporarily unavailable. Retry later.",
+    "local_model_busy": "The local model slot is currently busy with another heavy model turn. Wait a moment and retry, or switch to a cloud model.",
     "quota": "The provider quota is exhausted. Check your account limits before retrying.",
     "provider_error": "The model request failed. Check the selected model and provider settings.",
     "setup_required": "Choose a model in setup before starting a chat.",
@@ -38,7 +39,7 @@ def failure(code: str) -> dict[str, Any]:
         "content": message,
         "error_code": code,
         "retryable": code
-        in {"rate_limit", "provider_offline", "provider_timeout", "provider_busy"},
+        in {"rate_limit", "provider_offline", "provider_timeout", "provider_busy", "local_model_busy"},
     }
 
 
@@ -49,6 +50,8 @@ def provider_failure(exc: Exception) -> dict[str, Any]:
     reason = classify_provider_error(
         text, status_code=status if isinstance(status, int) else None
     )
+    if re.search(r"local (?:chat )?model slot unavailable|busy_with:", text, re.IGNORECASE):
+        return failure("local_model_busy")
     if status in (401, 403) or re.search(
         r"\b403\b|invalid_api_key|missing.credentials", text, re.IGNORECASE
     ):

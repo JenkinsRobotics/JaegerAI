@@ -55,8 +55,20 @@ _CLOUD_PREFIXES = (
     "openrouter:",
     "gemini:",
     "google:",
+    "google-ai-ultra:",
     "xai:",
+    "xai-oauth:",
     "deepseek:",
+    "codex:",
+    "chatgpt:",
+    "grok:",
+    "claude:",
+    "gemini-cli:",
+    "agy:",
+    "agy-gemini:",
+    "agy-claude:",
+    "agy-acp:",
+    "nous:",
 )
 _CLOUD_BARE_PREFIXES = ("gemini-", "claude-", "gpt-", "grok-", "o1", "o3", "o4")
 _PARAM_SIZE_RE = re.compile(r"(?:^|[-_:/])e?(\d+(?:\.\d+)?)b(?:$|[-_:/])", re.IGNORECASE)
@@ -95,7 +107,7 @@ def infer_local_model_backend(model_id: str) -> str | None:
         return None
     if low.startswith("ollama:"):
         return "ollama"
-    if low.startswith(_CLOUD_PREFIXES) or low.startswith(_CLOUD_BARE_PREFIXES):
+    if is_cloud_model_id(raw) or low.startswith(_CLOUD_PREFIXES) or low.startswith(_CLOUD_BARE_PREFIXES):
         return None
     if "/" in low:
         # Unprefixed org/model (e.g. `anthropic/claude-3.7-sonnet`) targets OpenRouter cloud.
