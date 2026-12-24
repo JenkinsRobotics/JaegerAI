@@ -1017,7 +1017,7 @@
     background: var(--workspace-background);
   }
 
-  /* Layer 0 solid transcript substrate with 68–72ch centered prose measure & safe floating-dock padding */
+  /* Layer 0 solid transcript substrate with 68ch centered prose measure & safe floating-dock padding */
   .nx-chat .nx-chat-transcript {
     padding: 20px 24px 152px;
     gap: 18px;
@@ -1030,7 +1030,7 @@
   .nx-chat .nx-chat-transcript > .nx-handoff-pill,
   .nx-chat .nx-chat-transcript > .nx-working-pill {
     width: 100%;
-    max-width: min(72ch, 100%);
+    max-width: min(68ch, 100%);
     margin-inline: auto;
   }
 
@@ -1282,7 +1282,7 @@
   .nx-chat .nx-chat-composer > .nx-chat-notice {
     pointer-events: auto;
     width: 100%;
-    max-width: min(72ch, 100%);
+    max-width: min(68ch, 100%);
   }
 
   .nx-chat .nx-chat-composer > .nx-chat-notice {
@@ -1306,7 +1306,7 @@
   .jg-plan-dock {
     pointer-events: auto;
     width: 100%;
-    max-width: min(72ch, 100%);
+    max-width: min(68ch, 100%);
     border-radius: var(--radius-plan-outer);
     padding: 5px 6px;
     display: flex;
@@ -1590,6 +1590,9 @@
 
   /* Phone clearance above Floating Mobile Glass Capsule (< 600px) */
   @media (max-width: 599px) {
+    .nx-chat .nx-chat-start {
+      margin: auto auto calc(172px + var(--safe-bottom));
+    }
     .nx-chat .nx-chat-transcript {
       padding: 16px 14px 220px;
     }
