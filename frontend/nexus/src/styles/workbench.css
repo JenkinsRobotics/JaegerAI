@@ -80,7 +80,7 @@
     content: "";
     position: absolute;
     background: var(--border-hairline);
-    transition: background-color var(--motion-fast) var(--motion-ease);
+    transition: background-color var(--motion-fast) var(--motion-ease), width var(--motion-fast) var(--motion-ease), height var(--motion-fast) var(--motion-ease), inset var(--motion-fast) var(--motion-ease);
   }
 
   .jg-wb-splitter[data-direction="horizontal"] {
@@ -107,10 +107,26 @@
     height: 1px;
   }
 
-  .jg-wb-splitter:hover::after,
-  .jg-wb-splitter:focus-visible::after,
-  .jg-wb-splitter[data-dragging="true"]::after {
-    background: var(--border-focus);
+  .jg-wb-splitter[data-direction="horizontal"]:hover::after,
+  .jg-wb-splitter[data-direction="horizontal"]:focus-visible::after,
+  .jg-wb-splitter[data-direction="horizontal"][data-dragging="true"]::after {
+    left: 1px;
+    width: 3px;
+    top: 24%;
+    bottom: 24%;
+    border-radius: var(--radius-pill);
+    background: var(--accent-primary);
+  }
+
+  .jg-wb-splitter[data-direction="vertical"]:hover::after,
+  .jg-wb-splitter[data-direction="vertical"]:focus-visible::after,
+  .jg-wb-splitter[data-direction="vertical"][data-dragging="true"]::after {
+    top: 1px;
+    height: 3px;
+    left: 24%;
+    right: 24%;
+    border-radius: var(--radius-pill);
+    background: var(--accent-primary);
   }
 
   .jg-wb-splitter:focus-visible {
@@ -179,6 +195,7 @@
 
   .jg-wb-tab[data-active="true"] {
     background: var(--control-hover);
+    box-shadow: var(--nav-active-rim);
     color: var(--ink-primary);
   }
 
@@ -562,20 +579,22 @@
   }
 
   .jg-ld-template-btn[aria-pressed="true"] {
-    border-color: var(--border-focus);
+    border-color: var(--accent-primary);
     box-shadow: 0 0 0 2px var(--accent-soft);
-    background: var(--elevated-background);
+    background: var(--accent-soft);
     color: var(--ink-primary);
   }
 
   .jg-ld-diagram {
     display: block;
     width: 100%;
-    color: rgba(242, 242, 242, 0.2);
+    color: var(--ink-muted);
+    opacity: 0.45;
   }
 
-  :root[data-theme="light"] .jg-ld-diagram {
-    color: rgba(15, 23, 42, 0.16);
+  .jg-ld-template-btn[aria-pressed="true"] .jg-ld-diagram {
+    color: var(--accent-text);
+    opacity: 1;
   }
 
   .jg-ld-card-actions {

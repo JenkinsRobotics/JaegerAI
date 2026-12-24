@@ -213,7 +213,7 @@ export function AppShell({
       data-keyboard-open={keyboardOpen}
     >
       {/* Mobile Compact Header (< 600px) */}
-      <header className="jg-mobile-header" aria-label="Mobile navigation">
+      <header className="jg-mobile-header jg-glass-material" aria-label="Mobile navigation">
         <button
           type="button"
           className="jg-mobile-btn"
@@ -340,8 +340,8 @@ export function AppShell({
         </ErrorBoundary>
       </main>
 
-      {/* Mobile Bottom Navigation Bar (< 600px) */}
-      <nav className="jg-mobile-bottom-bar" aria-label="Mobile tabs">
+      {/* Mobile Floating Liquid Glass Bottom Capsule (< 600px) */}
+      <nav className="jg-mobile-bottom-bar mobile-capsule jg-glass-popover" aria-label="Mobile tabs">
         {COMPACT_TABS.map((t) => {
           const isMore = t.id === 'more';
           const active = !isMore && current === t.id;
