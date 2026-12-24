@@ -25,6 +25,19 @@
   ],
   "domain_toolsets": [
     {
+      "description": "Live model/provider self-awareness, conversational settings discovery, modification, verification, MCP status, and rollback",
+      "exact_tools": [
+        "jaeger_settings_inspect",
+        "jaeger_settings_update",
+        "self_health",
+        "mcp_manage"
+      ],
+      "name": "settings_runtime",
+      "prefixes": [
+        "jaeger_settings_"
+      ]
+    },
+    {
       "description": "Worldview 3D geospatial globe events, provenance inspection, camera focus, and layer controls",
       "exact_tools": [
         "worldview_get_selected_event",
