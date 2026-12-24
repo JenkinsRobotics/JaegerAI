@@ -16,6 +16,7 @@ from .auto_recovery import RecoveryInterruptedError
 from .backstop import MAX_TOOL_CALLS
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
 from .liveness import TurnLivenessWatchdog
+from .skill_hints import attach_request_skill_hints
 from .task_evidence import unchanged_write
 from .tool_calls import normalize_tool_calls, unwrap_bridge_calls
 from .verification_receipt import TurnVerificationReceipt
@@ -577,6 +578,7 @@ def execute_turn(
         has_browser_verify = "browser_verify_local" in available_tool_names
         has_shell = "shell" in available_tool_names
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
+        attach_request_skill_hints(loop, ctx, prompt if user_request is None else user_request, available_tool_names)
         tool_calls_made, tool_budget_warned = 0, False
         lsp_checked, quality_checked, quality_baseline = [False], [False], {}
         state = _TurnState(

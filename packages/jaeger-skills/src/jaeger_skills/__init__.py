@@ -16,6 +16,14 @@ from .index import (
     validate_procedural_skill_draft,
 )
 from .merge import MergedText, merge_skill_markdown, merge_text
+from .retrieval import (
+    SkillMatch,
+    SkillRetrievalResult,
+    discover_skill_references,
+    format_relevant_skills_hint,
+    load_skill_reference,
+    retrieve_relevant_skills,
+)
 from .skill_linter import LintFinding, lint_skill
 from .skill_sandbox_probe import (
     SandboxFinding,
@@ -58,6 +66,8 @@ __all__ = [
     "ScanResult",
     "SkillExistsError",
     "SkillIndexEntry",
+    "SkillMatch",
+    "SkillRetrievalResult",
     "SkillStoreError",
     "SkillSummary",
     "SkillValidationError",
@@ -67,18 +77,22 @@ __all__ = [
     "clean_skill_name",
     "discover_external_agents",
     "discover_safe_skill_entries",
+    "discover_skill_references",
     "ensure_starter_skills",
     "format_ast_report",
+    "format_relevant_skills_hint",
     "format_sandbox_report",
     "format_scan_report",
     "import_external_agent",
     "importer",
     "is_boilerplate_auto_skill",
     "lint_skill",
+    "load_skill_reference",
     "merge_skill_markdown",
     "merge_text",
     "parse_frontmatter",
     "rank_skills",
+    "retrieve_relevant_skills",
     "sandbox_probe_skill",
     "scan_skill",
     "scan_skill_cached",

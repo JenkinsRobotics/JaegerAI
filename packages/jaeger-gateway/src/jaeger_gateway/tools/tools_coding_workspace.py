@@ -14,7 +14,8 @@ from . import ToolRegFn
 
 def register_workspace_skills(runtime: Any, reg: ToolRegFn, workspace: Path) -> None:
     """Bind all skill operations to the same project as the other workspace tools."""
-    from ..runtime_modules.memory_wiki_service import load_unified_skill, search_unified_skills
+    from ..runtime_modules.memory_wiki_service import search_unified_skills
+    from ..runtime_modules.skill_activation_service import load_unified_skill_bundle
 
     def _workspace_skills() -> WorkspaceSkillStore:
         return WorkspaceSkillStore(workspace)
@@ -87,13 +88,27 @@ def register_workspace_skills(runtime: Any, reg: ToolRegFn, workspace: Path) -> 
         "Load verified SKILL.md procedure text by name (checks state skills and workspace skills). Read-only.",
         {
             "type": "object",
-            "properties": {"name": {"type": "string"}},
+            "properties": {
+                "name": {"type": "string"},
+                "reference_path": {
+                    "type": "string",
+                    "description": "Optional relative companion file path under the skill directory (e.g. references/guide.md).",
+                },
+                "include_references": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, inline bounded excerpts of up to 3 companion reference files.",
+                },
+            },
             "required": ["name"],
         },
-        lambda args: {
-            "name": str(args["name"]),
-            "procedure_data": load_unified_skill(runtime, workspace=workspace, name=str(args["name"])),
-        },
+        lambda args: load_unified_skill_bundle(
+            runtime,
+            workspace=workspace,
+            name=str(args["name"]),
+            reference_path=str(args["reference_path"]) if args.get("reference_path") else None,
+            include_references=bool(args.get("include_references", False)),
+        ),
         read_only=True,
         source="jaeger-skills",
     )

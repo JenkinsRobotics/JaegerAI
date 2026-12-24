@@ -1,0 +1,213 @@
+"""Request-aware skill activation and companion reference bundle loading for Gateway tools."""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import Any, Iterable
+
+from jaeger_skills import (
+    WorkspaceSkillStore,
+    clean_skill_name,
+    discover_skill_references,
+    format_relevant_skills_hint,
+    load_skill_reference,
+    retrieve_relevant_skills,
+)
+from jaeger_skills.workspace import legacy_auto_capture
+from jaeger_tools.registry import current_tool_session
+
+logger = logging.getLogger(__name__)
+
+_MAX_INLINE_REFS = 3
+_MAX_INLINE_REF_CHARS = 12_000
+
+
+def _shared_skills_parent() -> Path:
+    raw = os.environ.get("JAEGER_SHARED_SKILLS_DIR", "").strip()
+    if raw:
+        p = Path(raw).expanduser()
+        return p.parent if p.name == "skills" else p
+    return Path.home() / ".agents"
+
+
+def _allow_shared_store() -> bool:
+    return not os.environ.get("PYTEST_CURRENT_TEST") or bool(os.environ.get("JAEGER_SHARED_SKILLS_DIR"))
+
+
+def resolve_skill_stores(
+    rt: Any,
+    *,
+    workspace: Path | None = None,
+    share_owner_context: bool = True,
+    state_first: bool = False,
+) -> list[tuple[str, Path, bool]]:
+    """Return ordered ``(source_label, store_root, allow_symlinks)`` tuples for skill lookup."""
+    ws = workspace or getattr(rt, "workspace", None)
+    state_dir = getattr(rt, "state_dir", None)
+    stores: list[tuple[str, Path, bool]] = []
+    if state_first:
+        if share_owner_context and state_dir is not None:
+            stores.append(("state", Path(state_dir), False))
+        if ws is not None:
+            stores.append(("workspace", Path(ws), False))
+    else:
+        if ws is not None:
+            stores.append(("workspace", Path(ws), False))
+        if share_owner_context and state_dir is not None:
+            stores.append(("state", Path(state_dir), False))
+    if share_owner_context and _allow_shared_store():
+        stores.append(("shared", _shared_skills_parent(), True))
+    return stores
+
+
+def _effective_disabled_ids(rt: Any, disabled_ids: Iterable[str]) -> tuple[str, ...]:
+    merged: list[str] = [str(item).strip() for item in disabled_ids if isinstance(item, str) and item.strip()]
+    sid = current_tool_session()
+    state_dir = getattr(rt, "state_dir", None)
+    if sid and state_dir is not None:
+        try:
+            from ..routes_session_context import session_disabled_context_ids
+
+            merged.extend(sorted(session_disabled_context_ids(Path(state_dir), sid)))
+        except (ImportError, OSError, ValueError):
+            logger.debug("Could not read session disabled context IDs for %s", sid, exc_info=True)
+    return tuple(dict.fromkeys(merged))
+
+
+def search_unified_skills_impl(
+    rt: Any,
+    *,
+    workspace: Path | None = None,
+    query: str = "",
+    limit: int = 5,
+    disabled_ids: Iterable[str] = (),
+    request_aware: bool = False,
+) -> dict[str, Any]:
+    """Request-aware IDF skill retrieval with backwards-compatible ``results``/``skills`` keys."""
+    cap = max(1, min(int(limit or 5), 50))
+    stores = resolve_skill_stores(rt, workspace=workspace, share_owner_context=True, state_first=False)
+    state_dir = getattr(rt, "state_dir", None)
+    cache_dir = (Path(state_dir) / "skill-scan-cache") if state_dir is not None else None
+    eff_disabled = _effective_disabled_ids(rt, disabled_ids)
+
+    retrieval = retrieve_relevant_skills(
+        query=query,
+        stores=stores,
+        cache_dir=cache_dir,
+        disabled_ids=eff_disabled,
+        limit=min(cap, 10) if request_aware else cap,
+    )
+    match_dicts = [m.to_dict() for m in retrieval.matches]
+    ws_hits = list(match_dicts)
+
+    mc_hits: list[dict[str, Any]] = []
+    minecraft_skills = getattr(rt, "minecraft_skills", None)
+    if minecraft_skills is not None and (query or "").strip() and not request_aware:
+        try:
+            mc_hits = [
+                {
+                    "name": s.name,
+                    "description": s.description,
+                    "path": f"minecraft://{s.name}",
+                    "source": "minecraft",
+                    "verified_runs": s.verified_runs,
+                }
+                for s in minecraft_skills.retrieve(query, top_k=max(1, cap))
+            ]
+        except Exception:  # noqa: BLE001
+            logger.debug("Minecraft skill retrieval failed", exc_info=True)
+
+    combined = (ws_hits + mc_hits)[:cap]
+    hint = format_relevant_skills_hint(retrieval)
+    return {
+        "results": combined,
+        "skills": combined,
+        "count": len(combined),
+        "matches": match_dicts,
+        "ambiguous": retrieval.ambiguous,
+        "ambiguity_note": retrieval.ambiguity_note,
+        "conflicts": [list(pair) for pair in retrieval.conflicts],
+        "catalog_size": retrieval.catalog_size,
+        "excluded_count": retrieval.excluded_count,
+        "below_threshold": retrieval.below_threshold,
+        "hint": hint,
+    }
+
+
+def load_unified_skill_bundle(
+    rt: Any,
+    *,
+    name: str,
+    workspace: Path | None = None,
+    reference_path: str | None = None,
+    include_references: bool = False,
+) -> dict[str, Any]:
+    """Load verified SKILL.md procedure text plus optional companion references."""
+    stores = resolve_skill_stores(rt, workspace=workspace, share_owner_context=True, state_first=True)
+    clean_name = clean_skill_name(name)
+    loaded_text: str | None = None
+    loaded_dir: Path | None = None
+    loaded_source = ""
+    loaded_symlinks = False
+
+    for source_label, root, allow_symlinks in stores:
+        try:
+            store = WorkspaceSkillStore(root, allow_symlinks=allow_symlinks)
+            text = store.load(name=clean_name)
+            if legacy_auto_capture(text):
+                continue
+            loaded_text = text
+            loaded_dir = store._skill_dir(clean_name)  # noqa: SLF001
+            loaded_source = source_label
+            loaded_symlinks = allow_symlinks
+            break
+        except Exception:  # noqa: BLE001
+            logger.debug("Skill %r not found in %s store", clean_name, source_label, exc_info=True)
+            continue
+
+    if loaded_text is None or loaded_dir is None:
+        raise FileNotFoundError(f"Skill not found in state, workspace, or shared stores: {name}")
+
+    available_refs = discover_skill_references(loaded_dir, allow_symlinks=loaded_symlinks)
+    payload: dict[str, Any] = {
+        "name": clean_name,
+        "source": loaded_source,
+        "procedure_data": loaded_text,
+        "available_references": available_refs,
+    }
+
+    ref_req = str(reference_path or "").strip()
+    if ref_req:
+        payload["reference_path"] = ref_req
+        payload["reference_content"] = load_skill_reference(
+            loaded_dir,
+            ref_req,
+            allow_symlinks=loaded_symlinks,
+        )
+
+    if include_references and available_refs:
+        inlined: dict[str, str] = {}
+        remaining = _MAX_INLINE_REF_CHARS
+        for rel in available_refs[:_MAX_INLINE_REFS]:
+            if remaining <= 0:
+                break
+            try:
+                content = load_skill_reference(loaded_dir, rel, allow_symlinks=loaded_symlinks)
+            except (OSError, ValueError):
+                logger.debug("Skipping unreadable companion reference %s", rel, exc_info=True)
+                continue
+            excerpt = content[:remaining]
+            inlined[rel] = excerpt
+            remaining -= len(excerpt)
+        payload["references"] = inlined
+
+    return payload
+
+
+__all__ = [
+    "load_unified_skill_bundle",
+    "resolve_skill_stores",
+    "search_unified_skills_impl",
+]

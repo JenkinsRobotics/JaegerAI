@@ -381,35 +381,25 @@ def _iter_skill_mds(root: Path, *, limit: int = 150) -> list[Path]:
     return found
 
 
-def search_unified_skills(rt: Any, *, query: str, limit: int = 5, workspace: Path | None = None) -> dict[str, Any]:
-    seen: set[str] = set()
-    ws_hits: list[dict[str, Any]] = []
-    for source_label, root, allow_symlinks in (
-        ("state", rt.state_dir, False),
-        ("workspace", workspace or rt.workspace, False),
-        ("shared", _shared_skills_parent(), True),
-    ):
-        try:
-            for s in WorkspaceSkillStore(root, allow_symlinks=allow_symlinks).search(query=query, limit=limit):
-                if s.name in seen:
-                    continue
-                seen.add(s.name)
-                ws_hits.append({"name": s.name, "description": s.description, "path": s.path, "source": source_label})
-        except Exception:  # noqa: BLE001
-            continue
-    minecraft_skills = getattr(rt, "minecraft_skills", None)
-    mc_hits = [
-        {
-            "name": s.name,
-            "description": s.description,
-            "path": f"minecraft://{s.name}",
-            "source": "minecraft",
-            "verified_runs": s.verified_runs,
-        }
-        for s in minecraft_skills.retrieve(query, top_k=max(1, limit))
-    ] if minecraft_skills is not None else []
-    combined = (ws_hits + mc_hits)[: max(1, min(int(limit), 50))]
-    return {"results": combined, "count": len(combined)}
+def search_unified_skills(
+    rt: Any,
+    *,
+    workspace: Path | None = None,
+    query: str = "",
+    limit: int = 5,
+    disabled_ids: Iterable[str] = (),
+    request_aware: bool = False,
+) -> dict[str, Any]:
+    from .skill_activation_service import search_unified_skills_impl
+
+    return search_unified_skills_impl(
+        rt,
+        workspace=workspace,
+        query=query,
+        limit=limit,
+        disabled_ids=disabled_ids,
+        request_aware=request_aware,
+    )
 
 
 def discover_skills(rt: Any) -> list[dict[str, Any]]:
