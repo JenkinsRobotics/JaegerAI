@@ -65,7 +65,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version: "22"
       # The installer script stages frontend/nexus in an empty external cache and publishes dist.
       - name: Build the production WebUI into an isolated cache
         run: |
@@ -103,51 +103,16 @@ jobs:
           python -m pip install -r dev/requirements-verify.txt
       - name: Run critical Python checks and Stage 0 gates
         run: |
-          STANDALONE_SRC_PATHS="packages/jaeger-contracts/src:packages/jaeger-models/src:packages/jaeger-tools/src:packages/jaeger-loop/src:packages/jaeger-memory/src:packages/jaeger-authority/src:packages/jaeger-orchestration/src:packages/jaeger-reliability/src:packages/jaeger-events/src:packages/jaeger-gateway/src:packages/jaeger-acp/src:packages/jaeger-mcp/src:packages/jaeger-macos/src:packages/jaeger-lsp/src:packages/jaeger-checkpoints/src:packages/jaeger-skills/src:packages/jaeger-cognition/src:packages/jaeger-avatar/src:packages/jaeger-business/src:packages/jaeger-youtube/src:packages/jaeger-channels/src:packages/jaeger-embodiment-minecraft/src:packages/jaeger-hardware/src:packages/jaeger-droid/src:packages/jaeger-wake/src:packages/jaeger-choreography/src:packages/jaeger-satellite/src:packages/jaeger-realtime/src:packages/jaeger-vision/src:packages/jaeger-evals/src:packages/jaeger-protocols/src:packages/jaeger-worldview/src:packages/jaeger-finance/src:packages/jaeger-shopping/src:packages/jaeger-travel/src"
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
           ruff check --no-cache --select E9,F63,F7,F82 .
-          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B scripts/check_health.py
-          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B scripts/gen_gateway_contracts.py --check
-          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B scripts/prompt_surface.py check
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_health.py
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/gen_gateway_contracts.py --check
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/prompt_surface.py check
       - name: Run standalone package, layering, E2E, and hygiene tests
         run: |
-          STANDALONE_SRC_PATHS="packages/jaeger-contracts/src:packages/jaeger-models/src:packages/jaeger-tools/src:packages/jaeger-loop/src:packages/jaeger-memory/src:packages/jaeger-authority/src:packages/jaeger-orchestration/src:packages/jaeger-reliability/src:packages/jaeger-events/src:packages/jaeger-gateway/src:packages/jaeger-acp/src:packages/jaeger-mcp/src:packages/jaeger-macos/src:packages/jaeger-lsp/src:packages/jaeger-checkpoints/src:packages/jaeger-skills/src:packages/jaeger-cognition/src:packages/jaeger-avatar/src:packages/jaeger-business/src:packages/jaeger-youtube/src:packages/jaeger-channels/src:packages/jaeger-embodiment-minecraft/src:packages/jaeger-hardware/src:packages/jaeger-droid/src:packages/jaeger-wake/src:packages/jaeger-choreography/src:packages/jaeger-satellite/src:packages/jaeger-realtime/src:packages/jaeger-vision/src:packages/jaeger-evals/src:packages/jaeger-protocols/src:packages/jaeger-worldview/src:packages/jaeger-finance/src:packages/jaeger-shopping/src:packages/jaeger-travel/src"
-          PYTHONPATH="${STANDALONE_SRC_PATHS}:." python -B -m pytest -q --no-header -p no:cacheprovider \
-            packages/jaeger-contracts/tests \
-            packages/jaeger-models/tests \
-            packages/jaeger-tools/tests \
-            packages/jaeger-loop/tests \
-            packages/jaeger-memory/tests \
-            packages/jaeger-authority/tests \
-            packages/jaeger-orchestration/tests \
-            packages/jaeger-reliability/tests \
-            packages/jaeger-events/tests \
-            packages/jaeger-gateway/tests \
-            packages/jaeger-acp/tests \
-            packages/jaeger-mcp/tests \
-            packages/jaeger-macos/tests \
-            packages/jaeger-lsp/tests \
-            packages/jaeger-checkpoints/tests \
-            packages/jaeger-skills/tests \
-            packages/jaeger-cognition/tests \
-            packages/jaeger-avatar/tests \
-            packages/jaeger-business/tests \
-            packages/jaeger-youtube/tests \
-            packages/jaeger-channels/tests \
-            packages/jaeger-embodiment-minecraft/tests \
-            packages/jaeger-hardware/tests \
-            packages/jaeger-droid/tests \
-            packages/jaeger-wake/tests \
-            packages/jaeger-choreography/tests \
-            packages/jaeger-satellite/tests \
-            packages/jaeger-realtime/tests \
-            packages/jaeger-vision/tests \
-            packages/jaeger-evals/tests \
-            packages/jaeger-protocols/tests \
-            packages/jaeger-worldview/tests \
-            packages/jaeger-finance/tests \
-            packages/jaeger-shopping/tests \
-            packages/jaeger-travel/tests \
-            dev/tests dev/benchmark tests
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          mapfile -t PKG_TEST_PATHS < <(python -B scripts/discover_packages.py --test-paths --no-extra)
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" dev/tests dev/benchmark tests
       - name: Test optional voice module contracts without hardware
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
       - uses: actions/setup-node@v7

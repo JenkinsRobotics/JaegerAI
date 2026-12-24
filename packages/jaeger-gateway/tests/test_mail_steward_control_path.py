@@ -4,13 +4,28 @@ Does not set live gates, does not invoke Mail.app, does not start a second sched
 """
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
 
 from aiohttp.test_utils import TestClient, TestServer
 
 from jaeger_gateway import GatewayAuthPolicy, ModularGatewayRuntime
 from jaeger_macos.mail_steward import ClassifierHint, InMemoryMailStore, MessageSnapshot
+
+_ACTION_PATH_SPEC = importlib.util.spec_from_file_location(
+    "_jaeger_test_mail_steward_action_path",
+    Path(__file__).with_name("test_mail_steward_action_path.py"),
+)
+assert _ACTION_PATH_SPEC and _ACTION_PATH_SPEC.loader
+_action_path_mod = importlib.util.module_from_spec(_ACTION_PATH_SPEC)
+sys.modules[_ACTION_PATH_SPEC.name] = _action_path_mod
+_ACTION_PATH_SPEC.loader.exec_module(_action_path_mod)
+FakeAccount = _action_path_mod.FakeAccount
+FakeAppleMailRunner = _action_path_mod.FakeAppleMailRunner
+FakeMessage = _action_path_mod.FakeMessage
+_write_vip_plist = _action_path_mod._write_vip_plist
 
 
 def _out(result) -> dict:
@@ -32,8 +47,6 @@ def test_mail_steward_tool_registration_readiness_command_stop_and_negative_auth
         assert triage is not None and triage.read_only is True
 
         # Probe with TCC-denied runner: scan_ready is False, execute_ready is False, discovery fails honestly
-        from test_mail_steward_action_path import FakeAppleMailRunner
-
         tcc_runner = FakeAppleMailRunner([])
         tcc_runner.fail_discover_with = "execution error: Not authorized to send Apple events to Mail (-1743)"
         rt.mail_steward.set_applescript_runner(tcc_runner)
@@ -157,8 +170,6 @@ def test_typed_mail_tools_registry_dispatch_fake_mail_and_classifier_cannot_writ
             "mail_steward", "read_mail", "plan_mail_triage",
         ):
             assert rt.tools.get_spec(name) is not None, name
-
-        from test_mail_steward_action_path import FakeAppleMailRunner
 
         offline_runner = FakeAppleMailRunner([])
         offline_runner.fail_discover_with = "execution error: mail_offline"
@@ -308,8 +319,6 @@ def test_mail_tools_do_not_overwrite_live_operation_from_service(tmp_path: Path)
 
 
 def test_plan_mail_triage_reader_failure_is_unavailable_not_empty_success(tmp_path: Path) -> None:
-    from test_mail_steward_action_path import FakeAppleMailRunner
-
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
     tcc_runner = FakeAppleMailRunner([])
     tcc_runner.fail_discover_with = "execution error: Not authorized to send Apple events to Mail (-1743)"
@@ -385,8 +394,6 @@ def test_legacy_write_tools_cannot_bypass_steward_via_mail_reader(tmp_path: Path
 
 
 def test_tool_registry_to_real_transport_scanner_list_read_plan_and_vip_protection(tmp_path: Path) -> None:
-    from test_mail_steward_action_path import FakeAccount, FakeAppleMailRunner, FakeMessage, _write_vip_plist
-
     accounts = [
         FakeAccount(
             name="iCloud",
@@ -545,8 +552,6 @@ def test_tool_registry_to_real_transport_scanner_list_read_plan_and_vip_protecti
 
 
 def test_tool_registry_real_transport_tcc_and_unavailable_errors(tmp_path: Path) -> None:
-    from test_mail_steward_action_path import FakeAccount, FakeAppleMailRunner
-
     runner = FakeAppleMailRunner([
         FakeAccount(name="iCloud", uid="UID-ICLOUD-1", enabled=True, mailboxes={"INBOX": []}),
     ])

@@ -8,6 +8,7 @@ calendar data is read.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import io
 import os
 import sqlite3
@@ -30,13 +31,19 @@ from jaeger_memory.intake.readers import (
     source_digest,
 )
 
-from conftest import (
-    build_fake_chat_db,
-    build_fake_chat_db_in_wal,
-    build_fake_mail_dir,
-    read_fake_emlx,
-    write_fake_emlx,
+_LOCAL_CONFTEST_SPEC = importlib.util.spec_from_file_location(
+    "_jaeger_memory_tests_conftest",
+    Path(__file__).with_name("conftest.py"),
 )
+assert _LOCAL_CONFTEST_SPEC and _LOCAL_CONFTEST_SPEC.loader
+_local_conftest = importlib.util.module_from_spec(_LOCAL_CONFTEST_SPEC)
+_LOCAL_CONFTEST_SPEC.loader.exec_module(_local_conftest)
+
+build_fake_chat_db = _local_conftest.build_fake_chat_db
+build_fake_chat_db_in_wal = _local_conftest.build_fake_chat_db_in_wal
+build_fake_mail_dir = _local_conftest.build_fake_mail_dir
+read_fake_emlx = _local_conftest.read_fake_emlx
+write_fake_emlx = _local_conftest.write_fake_emlx
 
 
 class FakeMailReader(SourceReader):

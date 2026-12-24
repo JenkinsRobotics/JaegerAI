@@ -52,7 +52,11 @@ async def test_gateway_phase5_embodiment_estop_and_presence(tmp_path: Path) -> N
             assert (await client.post("/v1/system/estop", json={"active": False})).status == 200
             assert (await client.post("/v1/embodiment/jp01/act", json={"action": "face_expression", "params": {"mood": "warm"}})).status == 200
 
-            # 5. 24/7 Ambient Speech Gate (<ignore> vs <reply>)
+            # 5. 24/7 Ambient Speech Gate (<ignore> vs <reply>) — fail-closed until microphone opt-in
+            r_blocked = await client.post("/v1/presence/voice/hear", json={"transcript": "Hey Jaeger"})
+            assert r_blocked.status == 403
+            r_opt_in = await client.put("/v1/perception/policy", json={"microphone_enabled": True})
+            assert r_opt_in.status == 200
             r_ign = await client.post("/v1/presence/voice/hear", json={"transcript": "did you see the game last night"})
             assert r_ign.status == 200 and (await r_ign.json())["decision"]["action"] == "ignore"
             r_rep = await client.post("/v1/presence/voice/hear", json={"transcript": "Hey Jaeger how is the YouTube script"})

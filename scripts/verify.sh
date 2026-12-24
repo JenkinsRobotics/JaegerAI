@@ -4,8 +4,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONPYCACHEPREFIX="${HOME}/.cache/jaeger/pycache"
-STANDALONE_SRC_PATHS="${REPO_ROOT}/packages/jaeger-contracts/src:${REPO_ROOT}/packages/jaeger-models/src:${REPO_ROOT}/packages/jaeger-tools/src:${REPO_ROOT}/packages/jaeger-loop/src:${REPO_ROOT}/packages/jaeger-memory/src:${REPO_ROOT}/packages/jaeger-authority/src:${REPO_ROOT}/packages/jaeger-orchestration/src:${REPO_ROOT}/packages/jaeger-reliability/src:${REPO_ROOT}/packages/jaeger-events/src:${REPO_ROOT}/packages/jaeger-gateway/src:${REPO_ROOT}/packages/jaeger-acp/src:${REPO_ROOT}/packages/jaeger-mcp/src:${REPO_ROOT}/packages/jaeger-macos/src:${REPO_ROOT}/packages/jaeger-lsp/src:${REPO_ROOT}/packages/jaeger-checkpoints/src:${REPO_ROOT}/packages/jaeger-skills/src:${REPO_ROOT}/packages/jaeger-cognition/src:${REPO_ROOT}/packages/jaeger-avatar/src:${REPO_ROOT}/packages/jaeger-business/src:${REPO_ROOT}/packages/jaeger-youtube/src:${REPO_ROOT}/packages/jaeger-channels/src:${REPO_ROOT}/packages/jaeger-embodiment-minecraft/src:${REPO_ROOT}/packages/jaeger-hardware/src:${REPO_ROOT}/packages/jaeger-droid/src:${REPO_ROOT}/packages/jaeger-wake/src:${REPO_ROOT}/packages/jaeger-choreography/src:${REPO_ROOT}/packages/jaeger-satellite/src:${REPO_ROOT}/packages/jaeger-realtime/src:${REPO_ROOT}/packages/jaeger-vision/src:${REPO_ROOT}/packages/jaeger-evals/src:${REPO_ROOT}/packages/jaeger-protocols/src"
-export PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+export RUFF_CACHE_DIR="${TMPDIR:-/tmp}/jaeger-ruff-cache"
 
 VENV_DIR="${JAEGER_VENV:-${HOME}/.jaeger/venv}"
 [[ "$VENV_DIR" == /* ]] || VENV_DIR="$PWD/$VENV_DIR"
@@ -16,7 +15,7 @@ RAW_TARGET="${1:-all}"
 TARGET="${RAW_TARGET#--}"
 
 case "$TARGET" in
-  all|backend|evals|full|devtools)
+  all|backend|evals|full|devtools|ci)
     if [[ ! -d "$REPO_ROOT/dev" ]]; then
       echo "[verify] This check requires dev/. Source archives omit it. Use git clone and follow Development in README.md." >&2
       exit 2
@@ -37,18 +36,71 @@ if missing:
 }
 
 case "$TARGET" in
-  evals|voice)         check_developer_packages pytest ;;
-  all|backend)         check_developer_packages pytest pytest-asyncio ;;
-  full|devtools)       check_developer_packages pytest pytest-asyncio ;;
+  evals|voice)           check_developer_packages pytest ;;
+  all|backend|ci)        check_developer_packages pytest pytest-asyncio ;;
+  full|devtools)         check_developer_packages pytest pytest-asyncio ;;
 esac
 
-run_evals() {
+DISCOVER_PY="${REPO_ROOT}/scripts/discover_packages.py"
+STANDALONE_SRC_PATHS=""
+
+ensure_pythonpath() {
+  if [[ -n "$STANDALONE_SRC_PATHS" ]]; then
+    return 0
+  fi
+  if [[ -f "$DISCOVER_PY" ]]; then
+    local py_bin="python3"
+    if ! command -v "$py_bin" >/dev/null 2>&1; then
+      py_bin="${VENV_PY}"
+    fi
+    STANDALONE_SRC_PATHS="$("${py_bin}" -B "${DISCOVER_PY}" --src-paths --abs 2>/dev/null || true)"
+  fi
+  if [[ -z "$STANDALONE_SRC_PATHS" ]]; then
+    local d
+    for d in "${REPO_ROOT}"/packages/jaeger-*/src; do
+      [[ -d "$d" ]] && STANDALONE_SRC_PATHS="${STANDALONE_SRC_PATHS:+${STANDALONE_SRC_PATHS}:}${d}"
+    done
+  fi
+  export PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
+}
+
+collect_pkg_test_paths() {
+  PKG_TEST_PATHS=()
+  if [[ -f "$DISCOVER_PY" ]]; then
+    local py_bin="python3"
+    if ! command -v "$py_bin" >/dev/null 2>&1; then
+      py_bin="${VENV_PY}"
+    fi
+    while IFS= read -r line; do
+      [[ -n "$line" ]] && PKG_TEST_PATHS+=("$line")
+    done < <("${py_bin}" -B "${DISCOVER_PY}" --test-paths --no-extra 2>/dev/null || true)
+  fi
+  if [[ ${#PKG_TEST_PATHS[@]} -eq 0 ]]; then
+    local d
+    for d in "${REPO_ROOT}"/packages/jaeger-*/tests; do
+      [[ -d "$d" ]] && PKG_TEST_PATHS+=("${d#"${REPO_ROOT}/"}")
+    done
+  fi
+}
+
+run_stage0() {
+  ensure_pythonpath
   cd "$REPO_ROOT"
-  echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="
+  echo "=== [STAGE 0] Ruff + Code Health + Gateway Contracts + Prompt Surface ==="
+  if [[ -x "$VENV_DIR/bin/ruff" ]]; then
+    "$VENV_DIR/bin/ruff" check --no-cache --select E9,F63,F7,F82 "${REPO_ROOT}"
+  fi
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_health.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prompt_surface.py" check
-  "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
+}
+
+run_evals() {
+  ensure_pythonpath
+  cd "$REPO_ROOT"
+  echo "=== [EVALS & FITNESS] Behavioral Consistency (60 cases) + Architecture Fitness + Stage 0 Gates + Layering + Hygiene ==="
+  run_stage0
+  "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
     packages/jaeger-evals/tests \
     packages/jaeger-gateway/tests/test_contract_codegen.py \
     dev/tests/test_code_health_ratchet.py \
@@ -57,56 +109,99 @@ run_evals() {
     dev/tests/test_package_layering.py \
     dev/tests/test_personal_data_hygiene.py \
     dev/tests/test_ci_hygiene.py
-  if [[ -x "$VENV_DIR/bin/ruff" ]]; then
-    "$VENV_DIR/bin/ruff" check --no-cache --select E9,F63,F7,F82 "${REPO_ROOT}"
-  fi
 }
 
 run_backend() {
+  ensure_pythonpath
+  collect_pkg_test_paths
   cd "$REPO_ROOT"
-  echo "=== [BACKEND] Standalone Python Packages + E2E + Layering + Hygiene ==="
-  "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
-    packages/jaeger-contracts/tests \
-    packages/jaeger-models/tests \
-    packages/jaeger-tools/tests \
-    packages/jaeger-loop/tests \
-    packages/jaeger-memory/tests \
-    packages/jaeger-authority/tests \
-    packages/jaeger-orchestration/tests \
-    packages/jaeger-reliability/tests \
-    packages/jaeger-events/tests \
-    packages/jaeger-gateway/tests \
-    packages/jaeger-acp/tests \
-    packages/jaeger-mcp/tests \
-    packages/jaeger-macos/tests \
-    packages/jaeger-lsp/tests \
-    packages/jaeger-checkpoints/tests \
-    packages/jaeger-skills/tests \
-    packages/jaeger-cognition/tests \
-    packages/jaeger-avatar/tests \
-    packages/jaeger-business/tests \
-    packages/jaeger-youtube/tests \
-    packages/jaeger-channels/tests \
-    packages/jaeger-embodiment-minecraft/tests \
-    packages/jaeger-hardware/tests \
-    packages/jaeger-droid/tests \
-    packages/jaeger-wake/tests \
-    packages/jaeger-choreography/tests \
-    packages/jaeger-satellite/tests \
-    packages/jaeger-realtime/tests \
-    packages/jaeger-vision/tests \
-    packages/jaeger-evals/tests \
-    packages/jaeger-protocols/tests \
-    dev/tests dev/benchmark
+  echo "=== [BACKEND] All Discovered Standalone Python Packages + E2E + Layering + Hygiene ==="
+  local extra_dirs=(dev/tests dev/benchmark)
+  [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
+  "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
   run_voice_contracts
 }
 
 run_voice_contracts() {
+  ensure_pythonpath
   cd "$REPO_ROOT"
   local voice_src="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt"
   PYTHONPATH="${voice_src}:${PYTHONPATH}" "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
     packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
     packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
+}
+
+run_ci() {
+  ensure_pythonpath
+  collect_pkg_test_paths
+  cd "$REPO_ROOT"
+  local orig_home="${HOME}"
+  local pw_cache="${PLAYWRIGHT_BROWSERS_PATH:-}"
+  if [[ -z "$pw_cache" ]]; then
+    if [[ -d "${orig_home}/Library/Caches/ms-playwright" ]]; then
+      pw_cache="${orig_home}/Library/Caches/ms-playwright"
+    elif [[ -d "${orig_home}/.cache/ms-playwright" ]]; then
+      pw_cache="${orig_home}/.cache/ms-playwright"
+    fi
+  fi
+  local ci_tmp
+  ci_tmp="$(mktemp -d "${TMPDIR:-/tmp}/jaeger-verify-ci.XXXXXX")"
+  trap 'rm -rf "${ci_tmp}"' RETURN
+  mkdir -p "${ci_tmp}/home" "${ci_tmp}/state" "${ci_tmp}/pycache" "${ci_tmp}/ruff" "${ci_tmp}/web" "${ci_tmp}/core-dist"
+
+  echo "=== [CI PREFLIGHT 1/5] Stage-0 Gates ==="
+  RUFF_CACHE_DIR="${ci_tmp}/ruff" run_stage0
+
+  echo "=== [CI PREFLIGHT 2/5] Monolithic Full-Package Pytest (Isolated HOME & JAEGER_STATE_DIR) ==="
+  local extra_dirs=(dev/tests dev/benchmark)
+  [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
+  local pw_env=()
+  [[ -n "$pw_cache" ]] && pw_env=("PLAYWRIGHT_BROWSERS_PATH=${pw_cache}")
+  env \
+    HOME="${ci_tmp}/home" \
+    JAEGER_STATE_DIR="${ci_tmp}/state" \
+    JAEGER_NO_ATTACH=1 \
+    JAEGER_TEST_HEADLESS=1 \
+    PYTHONHASHSEED=0 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPYCACHEPREFIX="${ci_tmp}/pycache" \
+    RUFF_CACHE_DIR="${ci_tmp}/ruff" \
+    PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}" \
+    ${pw_env[@]+"${pw_env[@]}"} \
+    "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
+
+  env \
+    HOME="${ci_tmp}/home" \
+    JAEGER_STATE_DIR="${ci_tmp}/state" \
+    JAEGER_NO_ATTACH=1 \
+    JAEGER_TEST_HEADLESS=1 \
+    PYTHONHASHSEED=0 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONPYCACHEPREFIX="${ci_tmp}/pycache" \
+    PYTHONPATH="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt:${STANDALONE_SRC_PATHS}:${REPO_ROOT}" \
+    "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
+      packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
+      packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
+
+  echo "=== [CI PREFLIGHT 3/5] Portable Core Clean-Venv Wheel Smoke Test ==="
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-core.py" --output "${ci_tmp}/core-dist"
+  "${VENV_PY}" -B "${REPO_ROOT}/dev/tests/check_portable_core.py" "${ci_tmp}/core-dist"
+
+  echo "=== [CI PREFLIGHT 4/5] Nexus WebUI Clean Build & Test ==="
+  JAEGER_UI_CACHE="${ci_tmp}/web" "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
+
+  echo "=== [CI PREFLIGHT 5/5] Shell Syntax & Zero-Runtime-Junk Check ==="
+  for script in install.sh jaeger scripts/*.sh .githooks/pre-push; do
+    [[ -f "$script" ]] && bash -n "$script"
+  done
+  local junk
+  junk="$(git status --porcelain --ignored | grep -E '__pycache__|\.pytest_cache|\.ruff_cache|\.jaeger_ai|\.jaeger_agent' || true)"
+  if [[ -n "$junk" ]]; then
+    echo "[verify ci] Forbidden in-repo runtime junk detected:" >&2
+    echo "$junk" >&2
+    return 1
+  fi
+  echo "=== [CI PREFLIGHT] ALL 5 GATES PASSED ==="
 }
 
 uses_retired_frontend() {
@@ -153,11 +248,12 @@ run_external_devtools() {
 }
 
 run_devtools() {
+  ensure_pythonpath
   # Nexus is the only web UI: the gate is its clean npm ci + test + production build
   # (scripts/build-webui.py --verify), then the canonical Gateway event contract.
   echo "=== [DEVTOOLS] Nexus WebUI build (tests included) and canonical Gateway event contract ==="
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
-  (cd "${REPO_ROOT}"; "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider \
+  (cd "${REPO_ROOT}"; "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
     packages/jaeger-gateway/tests/test_canonical_ws.py packages/jaeger-gateway/tests/test_event_audience.py)
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
   run_external_devtools compatible
@@ -167,6 +263,7 @@ case "${TARGET}" in
   evals)    run_evals ;;
   backend)  run_backend ;;
   voice)    run_voice_contracts ;;
+  ci)       run_ci ;;
   frontend)
     "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
     ;;
@@ -181,5 +278,5 @@ case "${TARGET}" in
     run_backend
     run_devtools
     ;;
-  *)        echo "Usage: $0 [all|evals|backend|voice|frontend|devtools|external-devtools|full|--evals|--full]"; exit 2 ;;
+  *)        echo "Usage: $0 [all|ci|evals|backend|voice|frontend|devtools|external-devtools|full|--evals|--full]"; exit 2 ;;
 esac

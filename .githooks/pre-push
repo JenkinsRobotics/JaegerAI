@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Opt-in pre-push hook for JaegerAI (enable via: git config core.hooksPath .githooks)
+# Runs the fast Stage-0 CI gates before pushing to catch lint, health, contract, or prompt drift.
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+VENV_DIR="${JAEGER_VENV:-${HOME}/.jaeger/venv}"
+VENV_PY="${VENV_DIR}/bin/python"
+
+if [[ ! -x "${VENV_PY}" ]]; then
+  echo "[pre-push] Warning: Jaeger venv not found at ${VENV_DIR}; skipping Stage-0 hook." >&2
+  exit 0
+fi
+
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPYCACHEPREFIX="${TMPDIR:-/tmp}/jaeger-pycache"
+export RUFF_CACHE_DIR="${TMPDIR:-/tmp}/jaeger-ruff-cache"
+SRC_PATHS="$("${VENV_PY}" -B "${REPO_ROOT}/scripts/discover_packages.py" --src-paths --abs --include-root)"
+export PYTHONPATH="${SRC_PATHS}${PYTHONPATH:+:${PYTHONPATH}}"
+
+echo "[pre-push] Running JaegerAI Stage-0 gates..."
+cd "${REPO_ROOT}"
+if [[ -x "${VENV_DIR}/bin/ruff" ]]; then
+  "${VENV_DIR}/bin/ruff" check --no-cache --select E9,F63,F7,F82 .
+fi
+"${VENV_PY}" -B scripts/check_health.py
+"${VENV_PY}" -B scripts/gen_gateway_contracts.py --check
+"${VENV_PY}" -B scripts/prompt_surface.py check
+echo "[pre-push] All Stage-0 gates passed."
