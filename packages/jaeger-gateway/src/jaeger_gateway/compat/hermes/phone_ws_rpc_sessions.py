@@ -6,7 +6,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from ...contracts import ContractValidationError
 from .phone_api_state import PhoneBridgeState
@@ -526,13 +526,25 @@ def handle_profiles_projects_rollback_ws_rpc(
         return {"cwd": target, "project": None}
 
     if method == "projects.project_sessions":
+        from .phone_session_usage import with_session_usage
+
         pid = str(params.get("id") or params.get("project_id") or "").strip()
         proj = (state.get_section("projects") or {}).get(pid)
         if not isinstance(proj, dict):
             raise ContractValidationError(4004, f"Project '{pid}' not found")
         cwds = state.get_section("session_cwds") or {}
         rows = store.list_sessions(limit=200) if store is not None else []
-        matched = [r for r in (rows or []) if isinstance(r, dict) and str(cwds.get(r.get("session_id"), "")).startswith(str(proj.get("path", "")))]
+        matched = [
+            with_session_usage({
+                **r,
+                "id": str(r.get("session_id") or r.get("id") or ""),
+                "resolved_id": str(r.get("session_id") or r.get("id") or ""),
+                "_lineage_root_id": str(r.get("session_id") or r.get("id") or ""),
+                "root_title": str(r.get("title") or ""),
+            })
+            for r in (rows or [])
+            if isinstance(r, dict) and str(cwds.get(r.get("session_id"), "")).startswith(str(proj.get("path", "")))
+        ]
         return {"project_id": pid, "sessions": matched, "count": len(matched)}
 
     if method == "projects.discover_repos":

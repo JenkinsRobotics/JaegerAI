@@ -313,3 +313,93 @@ def test_ios_model_switch_handles_overlapping_providers_flags_and_reset(tmp_path
 
     r_fast = switch_local(directory, caller, "default", {"key": "fast", "session_id": s1["session_id"], "value": "on"}, inventory)
     assert r_fast["key"] == "fast"
+
+    # Hermes slash notation (`provider/model`), `--no-fast`, and `-900k` fallback resolve cleanly
+    assert parse_choice(inventory, {"value": "codex/gpt-6-sol"}) == "codex:gpt-6-sol"
+    assert parse_choice(inventory, {"value": "openai-codex/gpt-6-sol --no-fast"}) == "codex:gpt-6-sol"
+    assert parse_choice(inventory, {"value": "gpt-6-sol-900k --provider openai"}) == "codex:gpt-6-sol"
+    assert parse_choice(inventory, {"value": "xai/grok-4.7 --no-reasoning"}) == "grok:grok-4.7"
+
+    # Thinking slider capabilities never emit "none" as a slider stop and include full GPT-6 ladder
+    codex_caps = pick["providers"][0]["capabilities"]["gpt-6-sol"]
+    assert codex_caps["reasoning"] is True
+    assert codex_caps["can_disable_reasoning"] is True
+    assert "none" not in codex_caps.get("reasoning_efforts", [])
+    assert codex_caps["reasoning_efforts"] == ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+
+
+@pytest.mark.asyncio
+async def test_routines_collapse_series_and_match_hermes_interval_schema(tmp_path: Path) -> None:
+    """Multiple historical ticks in one recurring series collapse into a single Hermes routine."""
+    store = GatewayStore(tmp_path / "series.db")
+    state = PhoneBridgeState(tmp_path)
+    main = store.main_chat_session()
+    base_ts = time.time() - 3600.0
+    for seq in range(5):
+        rec = store.create_scheduled_job(
+            session_id=main["session_id"],
+            prompt="Workforce watchdog: Jaeger watches Hermes",
+            due_at=base_ts + seq * 600.0,
+            metadata={"series_id": "series_watchdog_1", "interval_s": 600},
+        )
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE scheduled_jobs SET status = ?, completed_at = ?, interval_s = ?, series_id = ?, fire_seq = ? WHERE job_id = ?",
+                ("done" if seq < 4 else "cancelled", base_ts + seq * 600.0 + 1.0, 600.0, "series_watchdog_1", seq, rec["job_id"]),
+            )
+
+    app = web.Application()
+    register_phone_cron_routes(app, require_auth=_allow_auth, state=state, store=store)
+    async with TestClient(TestServer(app)) as client:
+        resp = await client.get("/api/cron/jobs?profile=all")
+        assert resp.status == 200
+        jobs = await resp.json()
+        assert isinstance(jobs, list) and len(jobs) == 1
+        job = jobs[0]
+        assert job["schedule"]["kind"] == "interval"
+        assert job["schedule"]["minutes"] == 10
+        assert job["repeat"]["completed"] == 4
+        assert job["state"] in {"scheduled", "paused", "completed", "disabled"}
+        assert job["last_status"] in {"ok", "error", None}
+        for key in (
+            "profile_name",
+            "hermes_home",
+            "scheduler_heartbeat_age_s",
+            "external_scheduler",
+            "last_run_silent",
+            "paused_at",
+            "paused_reason",
+            "failure_deliver",
+            "canonical_completions",
+        ):
+            assert key in job, f"Missing Hermes CronJob key {key!r}"
+
+
+@pytest.mark.asyncio
+async def test_standalone_sessions_fallback_includes_billing_base_url(tmp_path: Path) -> None:
+    """Standalone GET /api/sessions fallback emits full Hermes Codable keys including billing_base_url."""
+    from jaeger_gateway.compat.hermes.routes_hermes_iphone_bridge import _standalone_account_routes
+
+    store = GatewayStore(tmp_path / "standalone.db")
+    store.create_session(title="Fallback Thread")
+
+    class _FakeReq:
+        path = "/api/sessions"
+        method = "GET"
+
+    resp = await _standalone_account_routes(
+        _FakeReq(),  # type: ignore[arg-type]
+        path="/api/sessions",
+        method="GET",
+        rev="1",
+        basic={"username": "matthew"},
+        has_basic=True,
+        store=store,
+        fallback_tokens={},
+        auth_user=lambda: {"user_id": "owner"},
+    )
+    assert resp is not None and resp.status == 200
+    import json
+    payload = json.loads(resp.text)
+    assert len(payload["sessions"]) >= 1
+    _assert_hermes_codable_session_row(payload["sessions"][0], surface="Standalone GET /api/sessions")

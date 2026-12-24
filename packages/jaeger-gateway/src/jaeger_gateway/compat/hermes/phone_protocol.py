@@ -530,8 +530,21 @@ def model_options(selected=""):
         model, provider = selected, ""
     if not re.fullmatch(r"[A-Za-z0-9._-]{0,48}", provider) or not re.fullmatch(r"[A-Za-z0-9_.:/+-]{1,128}", model):
         return dict(provider="", model="", providers=[])
-    providers = [dict(slug=provider, name="oMLX" if provider == "omlx" else provider,
-                      is_current=True, models=[model], total_models=1)] if provider else []
+    if not provider:
+        return dict(provider="", model=model, providers=[])
+    from .phone_catalog import _model_caps_for_phone
+
+    caps = _model_caps_for_phone({}, provider, model)
+    providers = [dict(
+        slug=provider,
+        name="oMLX" if provider == "omlx" else provider,
+        is_current=True,
+        authenticated=True,
+        models=[model],
+        selectable_models=[model],
+        total_models=1,
+        capabilities={model: caps},
+    )]
     return dict(provider=provider, model=model, providers=providers)
 
 

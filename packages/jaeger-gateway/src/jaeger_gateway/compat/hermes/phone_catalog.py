@@ -222,6 +222,12 @@ def selectable_choice(data, provider, model):
     if not isinstance(model, str) or not model or len(model) > 128 or ".." in model or "//" in model:
         raise ValueError("invalid")
     candidates = {model} if provider == "ollama_cloud" else {f"{provider}:{model}", model}
+    if model.lower().endswith("-900k"):
+        base_ctx = model[:-5]
+        if base_ctx:
+            candidates.add(base_ctx)
+            if provider != "ollama_cloud":
+                candidates.add(f"{provider}:{base_ctx}")
     norm_model = _display_bare_model(provider, model)
     if provider in _AGY_PROVIDERS and norm_model:
         candidates.add(f"{provider}:{norm_model}")
@@ -268,9 +274,20 @@ def _model_caps_for_phone(data, slug: str, name: str) -> dict:
     }
     if reasoning:
         entry["can_disable_reasoning"] = bool(raw_caps.get("can_disable_reasoning", True))
+        if norm_name.lower().startswith("gpt-6.3-astra"):
+            entry["persistent_reasoning"] = True
         efforts = raw_caps.get("reasoning_efforts")
         if isinstance(efforts, (list, tuple)) and efforts:
-            entry["reasoning_efforts"] = [str(e) for e in efforts]
+            # Never emit "none" as a slider stop; off/on is governed by `can_disable_reasoning`.
+            cleaned = [str(e) for e in efforts if str(e).strip().lower() != "none"]
+            if slug in ("codex", "chatgpt", "openai", "openai-codex") and norm_name.lower().startswith("gpt-6"):
+                for lvl in ("minimal", "low", "medium", "high", "xhigh", "max", "ultra"):
+                    if lvl not in cleaned:
+                        cleaned.append(lvl)
+                order = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+                cleaned = [lvl for lvl in order if lvl in cleaned]
+            if cleaned:
+                entry["reasoning_efforts"] = cleaned
     return entry
 
 
@@ -344,7 +361,16 @@ def _parse_choice_tokens(raw: str) -> tuple[str | None, list[str]]:
             positionals.append(token)
             i += 1
             continue
-        if token in ("--session", "--global", "--once", "--fast", "--refresh", "--force-refresh"):
+        if token in (
+            "--session",
+            "--global",
+            "--once",
+            "--fast",
+            "--no-fast",
+            "--no-reasoning",
+            "--refresh",
+            "--force-refresh",
+        ):
             i += 1
             continue
         if token == "--reasoning":
@@ -410,6 +436,15 @@ def parse_choice(data, params):
             prefix = "ollama_cloud"
             model = token
         else:
+            prefix, model = left, right
+    elif token and "/" in token and declared != "openrouter" and flag_provider != "openrouter":
+        left, right = token.split("/", 1)
+        left_low = left.strip().lower()
+        if left and right and (
+            left_low in _CLOUD_PROVIDERS
+            or left_low in ("omlx", "gguf")
+            or left_low in _PROVIDER_ALIASES
+        ):
             prefix, model = left, right
 
     sources = [_resolve_provider_slug(data, p, model) for p in (declared, flag_provider, prefix) if p]

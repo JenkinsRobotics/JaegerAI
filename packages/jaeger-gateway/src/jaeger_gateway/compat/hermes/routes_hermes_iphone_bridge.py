@@ -458,21 +458,21 @@ async def _standalone_account_routes(
     if path == "/api/sessions" and method == "GET":
         if auth_user() is None:
             return web.json_response({"detail": "Unauthorized"}, status=401)
+        from .phone_session_usage import with_session_usage
         rows: list[dict[str, Any]] = []
         if store is not None and hasattr(store, "list_sessions"):
             try:
                 for item in await asyncio.to_thread(store.list_sessions, limit=50):
                     if isinstance(item, dict):
-                        rows.append({
-                            "id": item.get("session_id") or item.get("id") or "",
-                            "title": item.get("title") or "Untitled",
-                            "last_active": item.get("updated_at") or item.get("created_at"),
-                            "source": "jaeger",
-                            "input_tokens": int(item.get("input_tokens") or 0),
-                            "output_tokens": int(item.get("output_tokens") or 0),
-                            "estimated_cost_usd": float(item.get("estimated_cost_usd") or 0.0),
-                            "actual_cost_usd": float(item.get("actual_cost_usd") or 0.0),
-                        })
+                        sid = str(item.get("session_id") or item.get("id") or "")
+                        title = item.get("title") or "Untitled"
+                        rows.append(with_session_usage({
+                            "id": sid, "session_id": sid, "resolved_id": sid, "_lineage_root_id": sid,
+                            "title": title, "root_title": title, "source": "jaeger",
+                            "started_at": item.get("created_at"), "last_active": item.get("updated_at") or item.get("created_at"),
+                            "input_tokens": int(item.get("input_tokens") or 0), "output_tokens": int(item.get("output_tokens") or 0),
+                            "estimated_cost_usd": float(item.get("estimated_cost_usd") or 0.0), "actual_cost_usd": float(item.get("actual_cost_usd") or 0.0),
+                        }))
             except (OSError, RuntimeError, ValueError):
                 _log.debug("Standalone fallback could not list Jaeger sessions", exc_info=True)
         return web.json_response({"sessions": rows, "total": len(rows)})

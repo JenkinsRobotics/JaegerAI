@@ -20,7 +20,17 @@ def _iso_or_none(val: Any) -> str | None:
     if val is None or val == "":
         return None
     if isinstance(val, str):
-        return val
+        text = val.strip()
+        if not text:
+            return None
+        try:
+            ts = float(text)
+        except ValueError:
+            return text
+        try:
+            return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+        except (TypeError, ValueError, OSError):
+            return text
     try:
         return datetime.fromtimestamp(float(val), tz=timezone.utc).isoformat()
     except (TypeError, ValueError, OSError) as exc:
@@ -28,71 +38,137 @@ def _iso_or_none(val: Any) -> str | None:
         return None
 
 
-def _hermes_schedule(raw: Any, display: str) -> dict[str, Any]:
+def _hermes_schedule(
+    raw: Any,
+    display: str,
+    *,
+    cron_expr: Any = None,
+    interval_s: Any = None,
+    run_at: str | None = None,
+) -> dict[str, Any]:
     if isinstance(raw, dict):
         out = dict(raw)
-        out.setdefault("kind", "cron")
+        kind = str(out.get("kind") or "cron")
+        out["kind"] = kind
         out.setdefault("display", display or str(out.get("expr") or out.get("value") or "one-shot"))
+        if kind == "interval" and "minutes" not in out:
+            mins = max(1, int(round(float(interval_s or 60.0) / 60.0)))
+            out["minutes"] = mins
+        if kind == "once" and "run_at" not in out and run_at:
+            out["run_at"] = run_at
         return out
-    expr = str(raw or "").strip()
+    expr = str(cron_expr or raw or "").strip()
     if expr and len(expr.split()) == 5:
         return {"kind": "cron", "expr": expr, "display": display or expr}
+    if interval_s is not None:
+        try:
+            sec = float(interval_s)
+            if sec > 0:
+                mins = max(1, int(round(sec / 60.0)))
+                lbl = f"every {mins}m" if sec >= 60 else f"every {int(round(sec))}s"
+                return {"kind": "interval", "minutes": mins, "expr": f"{mins}m", "display": display or lbl}
+        except (TypeError, ValueError) as exc:
+            _log.debug("Ignoring non-numeric interval_s %r: %s", interval_s, exc)
     if expr:
-        return {"kind": "interval", "expr": expr, "display": display or expr}
-    return {"kind": "once", "expr": "", "display": display or "one-shot"}
+        return {"kind": "interval", "minutes": 60, "expr": expr, "display": display or expr}
+    return {"kind": "once", "run_at": run_at or "", "expr": "", "display": display or "one-shot"}
 
 
-def _format_job(row: dict[str, Any], meta_override: dict[str, Any] | None = None) -> dict[str, Any]:
+def _format_job(
+    row: dict[str, Any],
+    meta_override: dict[str, Any] | None = None,
+    *,
+    completed_runs: int | None = None,
+) -> dict[str, Any]:
     meta = dict(row.get("metadata") or {})
     if meta_override:
         meta.update(meta_override)
     status = str(row.get("status") or meta.get("status") or "pending").lower()
     paused = bool(meta.get("paused", False)) or status == "paused"
-    enabled = not paused and status not in {"cancelled", "canceled", "deleted"}
+    cancelled = status in {"cancelled", "canceled", "deleted"}
+    done = status in {"completed", "done"}
+    enabled = not paused and not cancelled and not done
     if paused:
         state = "paused"
-    elif status in {"completed", "done"}:
+    elif cancelled:
+        state = "disabled"
+    elif done:
         state = "completed"
-    elif status in {"failed", "error"}:
-        state = "error"
     else:
         state = "scheduled"
+    cron_expr = row.get("cron_expr") or meta.get("cron_expr")
+    interval_s = row.get("interval_s") if row.get("interval_s") is not None else meta.get("interval_s")
     raw_sched = meta.get("schedule") if meta.get("schedule") is not None else row.get("schedule")
-    sched_display = str(meta.get("schedule_display") or (raw_sched.get("display") if isinstance(raw_sched, dict) else raw_sched) or "one-shot")
+    next_run_iso = _iso_or_none(row.get("due_at"))
+    created_iso = _iso_or_none(row.get("created_at"))
+    last_run_iso = _iso_or_none(row.get("completed_at") or row.get("started_at"))
+    sched_obj = _hermes_schedule(
+        raw_sched,
+        str(meta.get("schedule_display") or ""),
+        cron_expr=cron_expr,
+        interval_s=interval_s,
+        run_at=next_run_iso or created_iso,
+    )
+    sched_display = str(sched_obj.get("display") or "one-shot")
     prof = str(meta.get("profile") or "default")
     sid = str(row.get("session_id") or "sess_jaeger_chat")
     raw_skills = meta.get("skills") if isinstance(meta.get("skills"), list) else []
     skills = [str(s) for s in raw_skills if s]
+    runs_done = int(completed_runs if completed_runs is not None else (meta.get("completed_runs") or (1 if done else 0)))
+    if status in {"completed", "done", "ok"}:
+        last_status: str | None = "ok"
+    elif status in {"failed", "error"}:
+        last_status = "error"
+    else:
+        last_status = None
     return {
         "id": str(row.get("job_id") or row.get("id") or ""),
         "name": str(meta.get("name") or row.get("name") or row.get("prompt", "")[:48] or "Scheduled job"),
         "prompt": str(row.get("prompt") or ""),
-        "schedule": _hermes_schedule(raw_sched, sched_display),
+        "schedule": sched_obj,
         "schedule_display": sched_display,
-        "repeat": {"times": None, "completed": int(meta.get("completed_runs") or 0)},
+        "repeat": {"times": None, "completed": runs_done},
         "enabled": enabled,
         "paused": paused,
         "state": state,
         "status": status,
         "deliver": str(meta.get("deliver") or "local"),
+        "failure_deliver": meta.get("failure_deliver"),
         "profile": prof,
+        "profile_name": prof,
+        "hermes_home": str(meta.get("hermes_home") or ""),
         "is_default_profile": prof == "default",
+        "scheduler_heartbeat_age_s": None,
+        "external_scheduler": False,
         "session_id": sid,
         "origin": {"platform": "local", "chat_id": sid},
         "skills": skills,
         "skill": skills[0] if skills else None,
         "script": meta.get("script"),
         "no_agent": bool(meta.get("no_agent", False)),
+        "monitor_script": meta.get("monitor_script"),
+        "monitor_url": meta.get("monitor_url"),
+        "monitor_state": meta.get("monitor_state"),
+        "context_from": meta.get("context_from"),
         "attach_to_session": bool(meta.get("attach_to_session", True)),
         "wrap_response": bool(meta.get("wrap_response", False)),
         "enabled_toolsets": list(meta.get("enabled_toolsets") or []),
         "failure_streak": int(meta.get("failure_streak") or 0),
         "last_error": meta.get("last_error"),
-        "last_status": str(row.get("status")) if row.get("status") is not None else None,
-        "next_run_at": _iso_or_none(row.get("due_at")),
-        "created_at": _iso_or_none(row.get("created_at")),
-        "updated_at": _iso_or_none(row.get("updated_at")),
-        "last_run_at": _iso_or_none(row.get("completed_at") or row.get("started_at")),
+        "last_status": last_status,
+        "last_run_silent": bool(meta.get("last_run_silent", False)),
+        "last_delivery_error": meta.get("last_delivery_error"),
+        "last_delivery_unverified": meta.get("last_delivery_unverified"),
+        "last_dispatch": meta.get("last_dispatch"),
+        "last_failure": meta.get("last_failure"),
+        "fire_claim": None,
+        "canonical_completions": list(meta.get("canonical_completions") or []),
+        "paused_at": _iso_or_none(meta.get("paused_at")),
+        "paused_reason": meta.get("paused_reason"),
+        "next_run_at": next_run_iso,
+        "created_at": created_iso,
+        "updated_at": _iso_or_none(row.get("updated_at") or row.get("completed_at") or row.get("created_at")),
+        "last_run_at": last_run_iso,
         "latest_execution": None,
         "live_execution": None,
         "model": meta.get("model"),
@@ -101,6 +177,43 @@ def _format_job(row: dict[str, Any], meta_override: dict[str, Any] | None = None
         "workdir": None,
         "timezone": str(meta.get("timezone") or "America/Los_Angeles"),
     }
+
+
+def _collapse_series_rows(
+    rows: list[dict[str, Any]],
+    overrides: dict[str, Any],
+) -> list[tuple[dict[str, Any], int | None]]:
+    """Collapse recurring ticks sharing a ``series_id`` into a single routine entry."""
+    series_groups: dict[str, list[dict[str, Any]]] = {}
+    standalone: list[dict[str, Any]] = []
+    for row in rows:
+        jid = str(row.get("job_id") or row.get("id") or "")
+        if overrides.get(jid, {}).get("deleted"):
+            continue
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        sid_key = str(row.get("series_id") or meta.get("series_id") or "").strip()
+        if sid_key:
+            series_groups.setdefault(sid_key, []).append(row)
+        else:
+            standalone.append(row)
+    collapsed: list[tuple[dict[str, Any], int | None]] = [(r, None) for r in standalone]
+    for group in series_groups.values():
+        completed_cnt = sum(
+            1 for r in group if str(r.get("status") or "").lower() in {"done", "completed"}
+        )
+        active_rows = [
+            r for r in group
+            if str(r.get("status") or "").lower() not in {"done", "completed", "cancelled", "canceled"}
+        ]
+        rep = max(
+            active_rows or group,
+            key=lambda r: (
+                int(r.get("fire_seq") or 0),
+                float(r.get("updated_at") or r.get("completed_at") or r.get("created_at") or 0.0),
+            ),
+        )
+        collapsed.append((rep, completed_cnt))
+    return collapsed
 
 
 def register_phone_cron_routes(
@@ -126,14 +239,9 @@ def register_phone_cron_routes(
         overrides = state.get_section("cron_meta")
         jobs: list[dict[str, Any]] = []
         if _has_store_jobs():
-            rows = store.list_scheduled_jobs()
-            for row in rows:
+            for row, completed_cnt in _collapse_series_rows(store.list_scheduled_jobs(), overrides):
                 jid = str(row.get("job_id") or row.get("id") or "")
-                if overrides.get(jid, {}).get("deleted"):
-                    continue
-                if str(row.get("status") or "").lower() in {"cancelled", "canceled"} and overrides.get(jid, {}).get("deleted"):
-                    continue
-                formatted = _format_job(row, overrides.get(jid))
+                formatted = _format_job(row, overrides.get(jid), completed_runs=completed_cnt)
                 if profile_filter and profile_filter.lower() != "all" and formatted["profile"] != profile_filter:
                     continue
                 jobs.append(formatted)
