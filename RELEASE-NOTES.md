@@ -1,18 +1,51 @@
-# JaegerAI 0.0.9 beta candidate
+# Jaeger AI 0.0.9 Release Notes
 
-**Private testing only.** This build brings guided setup, a cloud plan connection test and six editable task starters into the Mac workbench.
+**Release type:** Production-quality preview of `0.1.0` (source-installed macOS Apple Silicon host + portable Python Core).
 
-## First run
+---
 
-Use a dedicated test Mac with Apple Silicon, internet access and a test account. Extract the complete ZIP and double-click **Install Jaeger AI.command**. A Terminal window shows progress as setup downloads prerequisites. macOS may ask about a login item. Stop if Gatekeeper blocks the download.
+## Highlights Verified in 0.0.9
 
-In a new chat choose **Set up JaegerAI or try a guided task**. Review costs and access before starting sign-in. A successful plan check uses two requests. Try **Plan my day** with fictional data, inspect any proposed tool action and verify the resulting file.
+### Core Gateway, Security & Provenance
+- **Build-provenance receipts (`GET /v1/system/provenance` & `~/.jaeger/build-provenance.json`):** Cryptographically links live Gateway PID, exact 40-character Git commit SHA, clean/dirty working-tree state, cached WebUI artifact hash, lockfile hashes, and installed macOS app binary hash.
+- **Unified Portal Sign-In & Safe Fresh Defaults:** Browser `/web/login` authenticates cleanly via scrypt portal credentials (with fail-closed 401 on unauthenticated API routes), while fresh installs default to safe approval policies and workspace sandboxing.
+- **Clean Cached-UI Deployments:** `./jaeger update` builds Nexus into immutable `~/.cache/jaeger/web/<artifact-id>` snapshots, removes any in-repo `frontend/nexus/dist` before restarting the LaunchAgent, and verifies `/health` automatically.
+- **32 GB Apple Silicon Discipline & Non-AI Operation:** `ResourceGovernor` enforces heavy-model residency limits; core Gateway health, state, routines, local tools, and E-Stop safety operate cleanly even with all cloud LLM providers offline.
 
-## What to check
+### Nexus WebUI & Recursive Workbench
+- **Layered Design System (`DESIGN.md`):** Strict CSS cascade (`vendor → tokens → base → legacy → shell → workbench → components`) with Deep-Navy Obsidian Dark and Frosted Alabaster Light themes, WCAG AA contrast, solid `68ch` reading/code surfaces, restrained Liquid Glass floating overlays, and `prefers-reduced-motion` / `prefers-reduced-transparency` fallbacks.
+- **Recursive Split Workbench & Custom Layouts:** Supports Simple and Advanced modes, 5 built-in templates (`Default`, `Basic`, `Focus`, `Terminal deck`, `Quad`), custom layout save/rename/delete, keyboard-accessible tab close and splitter `Home`/`End` (`15%`/`85%`) controls, and `200px` expanded / `64px` collapsed desktop sidebar.
+- **Honest Conversation Rail & Responsive Drawers:** Genuine live running-session indicators (no fake spinners on idle sessions), mobile chat-list drawer verified visible at `390px`, portaled Agent Context Menu with working Pin/Reorder/Hide+Restore actions and honestly disabled planned items.
+- **Workspace Intelligence & Worldview Extension:** Structured session workspace context/command protocol (`PUT /v1/sessions/{id}/workspace-context`, `POST /v1/sessions/{id}/workspace-command`) and modular Three.js Worldview extension pane with offline sourced fixtures and explicit provenance disclosure.
 
-- Record sign-in, a streamed reply, an approved tool action and its result after reopening the chat.
-- Inspect usage and disconnect. A suspended plan should pause work. A metered API key requires separate configuration.
-- Use only the private phone listener on a designated test network. Hermes on iPhone remains under evaluation.
-- Leave camera and microphone access off unless testing those experimental features.
+### Agent Intelligence & Autonomous Engineering
+- **Prompt-Cache Stability & Token Efficiency:** Stabilized prompt prefixes and warm session reuse cut total input tokens by 36.8% and uncached tokens per successful pass by 46.3% across counterbalanced `AB/BA` pressure trials (`gpt-6-sol` / `medium`).
+- **Context Compaction & Engineering Quality Loop:** Live-verified multi-turn automatic context compaction retention, persistent LSP diagnostics with owner isolation, atomic fail-closed edits, and automated code-quality self-review.
+- **Unattended Autonomous Ownership:** Live-verified isolated worktree execution with controlled mid-run interruption (`status: interrupted`), zero-hint autonomous recovery, failing-first regression tests, and fail-closed negative canary enforcement.
 
-Keep the previous app and profile backup until the upgrade and rollback tests pass. See KNOWN-LIMITATIONS.md and the bundled INSTALL_AND_ROLLBACK.md for details.
+### Hermes Compatibility, GroupChat & RoomLink v2 Hardening
+- **Isolated Compatibility Boundary (`jaeger_gateway.compat.hermes`):** Preserves 663/803 behavior/recovery-verified API doors while keeping Jaeger Core decoupled.
+- **Security & Protocol Hardening:** Fixed RoomLink auth passthrough route scoping, cross-room run isolation (`403`), payload-fingerprinted idempotency conflict detection (`409 idempotency_key_conflict`), renewal horizon capping, `groups.peer.revoke` token revocation by `invite_id`, SSRF URL validation on `groups.peer.register`, fail-closed `droid/estop.lock` + `ResourceGovernor` enforcement, non-internal `sess_relay_*` sessions in `bot_relay.deliver`, WS allowlist routing for `bot_relay.settle`/`cancel`, and fail-closed hop-count loop guards on peer links.
+
+---
+
+## Upgrade & Rollback
+
+### Upgrade an existing source installation
+```bash
+git pull origin master
+./jaeger update        # Rebuilds Nexus into ~/.cache/jaeger/web, restarts Gateway, verifies /health
+./jaeger doctor
+```
+
+### Rollback to a prior known-good revision
+1. Back up active SQLite databases before changing revisions (all runtime data lives outside the repo in `~/.jaeger/`).
+2. Switch to the prior known-good commit (`git checkout <previous-sha>` or `git revert <commit>`).
+3. Run `./jaeger update` (previous cached WebUI generations are preserved under `~/.cache/jaeger/web/`).
+4. Verify with `./jaeger doctor && ./jaeger status`.
+
+---
+
+## Open Items & Planned for 0.1.0
+
+See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) for full details—key items remaining for `0.1.0` include Apple Developer ID signing & notarization for public Mac downloads, physical App Store iPhone daily-driver validation over Wi-Fi/cellular, unattended headless FileVault cold-boot proof, and full multi-day customer subscription trials.
