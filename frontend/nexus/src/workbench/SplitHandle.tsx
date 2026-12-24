@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { SplitDirection } from './model.ts';
+import { splitKeyRatio } from './split-keyboard.ts';
 
 type Props = {
   splitId: string;
@@ -47,16 +48,11 @@ export function SplitHandle({ splitId, direction, ratio, containerRef, onResize,
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLButtonElement>) {
-    const step = e.shiftKey ? 0.1 : 0.04;
-    if (direction === 'horizontal') {
-      if (e.key === 'ArrowLeft') { e.preventDefault(); onResize(splitId, ratio - step); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); onResize(splitId, ratio + step); }
-    } else {
-      if (e.key === 'ArrowUp') { e.preventDefault(); onResize(splitId, ratio - step); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); onResize(splitId, ratio + step); }
+    const next = splitKeyRatio(e.key, ratio, direction, e.shiftKey);
+    if (next !== null) {
+      e.preventDefault();
+      onResize(splitId, next);
     }
-    if (e.key === 'Home') { e.preventDefault(); onResize(splitId, 0.25); }
-    if (e.key === 'End') { e.preventDefault(); onResize(splitId, 0.75); }
   }
 
   return (

@@ -200,12 +200,28 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
 
   // A hidden dock cannot host the narrow drawer. Mount only one conversation list at a time.
   const railOverlay = drawer === 'chats';
+  const runningSessionIds = useMemo(() => {
+    const ids = new Set<string>();
+    const currentRunning =
+      Boolean(state.pending) ||
+      (Boolean(state.turnState) && state.turnState !== 'idle') ||
+      activeSubagents.length > 0;
+    if (currentRunning && state.sessionId) ids.add(state.sessionId);
+    for (const s of state.sessions) {
+      const st = String((s as { status?: string }).status || '').toLowerCase();
+      if (st === 'running' || st === 'streaming' || st === 'busy' || st === 'working') {
+        ids.add(s.sessionId);
+      }
+    }
+    return ids;
+  }, [state.pending, state.turnState, state.sessionId, state.sessions, activeSubagents.length]);
   const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
         onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(railOverlay)closeDrawer();}}
         connection={state.connection}
         agentName={name}
         sessions={state.sessions}
+        runningSessionIds={runningSessionIds}
         selectedId={state.sessionId}
         loaded={state.sessionsLoaded}
         onNew={async () => { if (await controller.newSession() && railOverlay) closeDrawer(); }}

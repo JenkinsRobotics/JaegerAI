@@ -1,3 +1,4 @@
+@layer legacy {
 /* The chats column (Builder D), copied from Hermes's measured at a 1440 px window:
    wordmark Oswald 32/36 with 30/28/12 insets, 30 px icon buttons on a 5 % fill, a 300 px New chat
    row 40 px tall at radius 3, an "Agents" caption with a count pill, one machine card (radius 12,
@@ -41,7 +42,7 @@
 :root[data-theme="light"] .nx-chat .nx-rail {
   --nx-rail-ink: #0f172a;
   --nx-rail-ink-60: rgba(15, 23, 42, 0.68);
-  --nx-rail-ink-45: rgba(15, 23, 42, 0.52);
+  --nx-rail-ink-45: var(--ink-muted, #526071);
   --nx-rail-fill-2: rgba(15, 23, 42, 0.03);
   --nx-rail-fill-4: rgba(15, 23, 42, 0.05);
   --nx-rail-fill-5: rgba(15, 23, 42, 0.07);
@@ -293,7 +294,7 @@
   text-align: left;
   cursor: pointer;
 }
-.nx-chat .nx-rail .nx-rail-section-title:hover { color: rgba(242, 242, 242, 0.72); }
+.nx-chat .nx-rail .nx-rail-section-title:hover { color: var(--nx-rail-ink); }
 .nx-chat .nx-rail .nx-rail-section-label { min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .nx-chat .nx-rail .nx-rail-count {
   min-width: 23px;
@@ -378,7 +379,7 @@
 .nx-chat .nx-rail .nx-rail-group-name { font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nx-chat .nx-rail .nx-rail-group-sub { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--nx-rail-ink-60); }
 .nx-chat .nx-rail .nx-rail-group-dots { display: inline-flex; align-items: center; }
-.nx-chat .nx-rail .nx-rail-group-dots i { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid #0b0b18; display: inline-block; margin-left: -4px; }
+.nx-chat .nx-rail .nx-rail-group-dots i { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid var(--workspace-background, #0b0b18); display: inline-block; margin-left: -4px; }
 .nx-chat .nx-rail .nx-rail-group-dots i:first-child { margin-left: 0; background: #7c7cff; }
 .nx-chat .nx-rail .nx-rail-group-dots i:nth-child(2) { background: #facc15; }
 .nx-chat .nx-rail .nx-rail-group-dots i:nth-child(3) { background: #38bdf8; }
@@ -570,7 +571,13 @@
 .nx-chat .nx-rail .nx-chat-rail-item:focus-within .nx-chat-rail-confirm { display: inline-flex; }
 .nx-chat .nx-rail .nx-chat-rail-item:hover .nx-chat-rail-time,
 .nx-chat .nx-rail .nx-chat-rail-item:focus-within .nx-chat-rail-time,
-.nx-chat .nx-rail .nx-chat-rail-item[data-confirming="true"] .nx-chat-rail-time { visibility: hidden; }
+.nx-chat .nx-rail .nx-chat-rail-item[data-confirming="true"] .nx-chat-rail-time,
+.nx-chat .nx-rail .nx-chat-rail-item:hover .nx-run-dots,
+.nx-chat .nx-rail .nx-chat-rail-item:focus-within .nx-run-dots,
+.nx-chat .nx-rail .nx-chat-rail-item[data-confirming="true"] .nx-run-dots { visibility: hidden; }
+@media (hover: none) {
+  .nx-chat .nx-rail .nx-chat-rail-actions { display: inline-flex; }
+}
 
 .nx-chat .nx-rail .nx-chat-rail-empty { color: var(--nx-rail-ink-45); font-size: 12px; line-height: 20px; padding: 10px 12px; }
 
@@ -590,7 +597,5 @@
 }
 .nx-chat .nx-rail .nx-rail-clear:hover { background: var(--nx-rail-fill-5); color: var(--nx-rail-ink); }
 
-/* Narrow windows: Hermes folds the column away. The layout rounds already hide it under 1100 px. */
-@media (max-width: 1100px) {
-  .nx-chat .nx-rail { display: none; }
+/* Narrow window rail visibility is controlled by Workbench.tsx and EdgeSheet. */
 }

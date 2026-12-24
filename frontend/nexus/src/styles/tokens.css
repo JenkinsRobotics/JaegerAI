@@ -27,6 +27,7 @@
     --accent-primary: #3b4dff;
     --accent-soft: rgba(59, 77, 255, 0.18);
     --accent-text: #8f99ff;
+    --avatar-ring-gradient: radial-gradient(circle at 30% 30%, #7c7cff, #1d1df2 70%, #0d0d40);
     --status-ok: #3fcf86;
     --status-warn: #e8a940;
     --status-danger: #ff6b6b;
@@ -55,8 +56,23 @@
     --motion-base: 180ms;
     --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
 
-    /* Elevation */
-    --shadow-popover: 0 12px 34px rgba(0, 0, 0, 0.52);
+    /* Elevation & Layer 1 Liquid Glass Optics (strict contrast floors >= 76% dark / >= 82% light) */
+    --shadow-popover: 0 16px 40px -8px rgba(4, 4, 18, 0.72), 0 2px 8px rgba(4, 4, 18, 0.36);
+    --glass-fill: rgba(20, 20, 44, 0.78);
+    --glass-fill-strong: rgba(18, 18, 40, 0.88);
+    --glass-blur: 24px;
+    --glass-sat: 185%;
+    --glass-rim-top: inset 0 1px 1px rgba(255, 255, 255, 0.2);
+    --glass-rim-bottom: inset 0 -1px 1px rgba(4, 4, 18, 0.58);
+    --glass-rim-outer: 0 0 0 1px rgba(255, 255, 255, 0.1);
+    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, transparent 40%, rgba(0, 0, 0, 0.1) 100%);
+    --agent-card-sheen:
+      repeating-linear-gradient(-38deg, rgba(59, 77, 255, 0.05) 0 1px, transparent 1px 10px),
+      linear-gradient(135deg, rgba(30, 34, 72, 0.55), rgba(14, 14, 34, 0.92));
+    --radius-lens-outer: 22px;
+    --radius-lens-inner: 16px;
+    --radius-pop-outer: 14px;
+    --radius-pop-inner: 8px;
 
     /* Compatibility bridges for retained destinations, settings & chat components */
     --jg-bg: var(--workspace-background);
@@ -137,7 +153,29 @@
     --status-warn: #b45309;
     --status-danger: #dc2626;
     --jg-material-thick: rgba(248, 249, 252, 0.94);
-    --shadow-popover: 0 10px 28px rgba(15, 23, 42, 0.14);
+    --shadow-popover: 0 14px 34px -6px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.07);
+    --glass-fill: rgba(250, 251, 255, 0.82);
+    --glass-fill-strong: rgba(252, 253, 255, 0.92);
+    --glass-rim-top: inset 0 1px 1px rgba(255, 255, 255, 0.95);
+    --glass-rim-bottom: inset 0 -1px 1px rgba(15, 23, 42, 0.12);
+    --glass-rim-outer: 0 0 0 1px rgba(15, 23, 42, 0.11);
+    --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, transparent 42%, rgba(15, 23, 42, 0.03) 100%);
+    --agent-card-sheen:
+      repeating-linear-gradient(-38deg, rgba(43, 69, 230, 0.04) 0 1px, transparent 1px 10px),
+      linear-gradient(135deg, rgba(238, 241, 255, 0.72), rgba(248, 249, 252, 0.95));
+  }
+
+  :root[data-glass="thermal"] {
+    --glass-blur: 10px;
+    --glass-sat: 120%;
+  }
+
+  :root[data-glass="opaque"] {
+    --glass-fill: var(--elevated-background);
+    --glass-fill-strong: var(--elevated-background);
+    --glass-blur: 0px;
+    --glass-sat: 100%;
+    --glass-sheen: none;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -164,13 +202,38 @@
   }
 
   @media (prefers-reduced-transparency: reduce) {
-    :root {
+    :root,
+    :root[data-theme="light"] {
       --jg-material-thick: var(--navigation-background);
+      --glass-fill: var(--elevated-background);
+      --glass-fill-strong: var(--elevated-background);
+      --glass-blur: 0px;
+      --glass-sat: 100%;
+      --glass-sheen: none;
     }
   }
 }
 
 @layer base {
+  @keyframes glyph-spinner-advance {
+    0%, 100% { opacity: 0.28; transform: scale(0.85); }
+    35% { opacity: 1; transform: scale(1.08); }
+  }
+
+  @keyframes code-card-stream-enter {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  @keyframes portal-sheet-in {
+    from { opacity: 0; transform: translateX(16px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+
+  @keyframes pop-in {
+    from { opacity: 0; transform: scale(0.96) translateY(-4px); }
+    to { opacity: 1; transform: scale(1) translateY(0); }
+  }
   html,
   body,
   #root {

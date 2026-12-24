@@ -3,7 +3,8 @@
 // the agent's conversations listed under it (title, relative time). Create, switch, rename (inline)
 // and delete (a confirm step: the first click asks, the second confirms; anything else cancels).
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Bot, Check, CheckCheck, ChevronDown, Ellipsis, GitBranch, ListFilter, MessageSquare, Pencil, Pin, Plus, Search, Trash2, Users, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, MessageSquare, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X } from 'lucide-react';
 import { relativeTime } from './format.ts';
 import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
 import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
@@ -26,6 +27,8 @@ export type ConversationRailProps = {
   onBranch?: (sessionId: string) => void;
   /** Full-text message search across chats (GET /v1/chat/search); null means unavailable. */
   onSearchMessages?: (query: string) => Promise<ChatSearchHit[] | null>;
+  /** Session IDs with a genuinely active run/turn (never faked for idle selections). */
+  runningSessionIds?: ReadonlySet<string>;
   /** The gateway socket's state: "Connected" while it is open, "Offline" otherwise. Defaults to "open" when not supplied. */
   connection?: ConnectionState;
   /** The one agent the column lists; defaults to "Jaeger". */
@@ -34,7 +37,7 @@ export type ConversationRailProps = {
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
-export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
+export function ConversationRail({ api,onStart,onDetails,sessions, runningSessionIds, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
   // The latest callback, so an inline prop does not restart the debounced search on every render.
   const searchMessages = useRef(onSearchMessages);
   searchMessages.current = onSearchMessages;
@@ -82,7 +85,65 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
   const [searchOpen, setSearchOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(true);
   const [agentOpen, setAgentOpen] = useState(true);
+  const [peerOpenMap, setPeerOpenMap] = useState<Record<string, boolean>>({});
   const [showAllSessions, setShowAllSessions] = useState(false);
+  const [runningOnly, setRunningOnly] = useState(false);
+
+  // Agent Context Menu state & persisted preferences (pin, order, hidden)
+  const [agentMenuPos, setAgentMenuPos] = useState<{ agentId: string; agentName: string; top: number; left: number; index: number; total: number; trigger?: HTMLButtonElement | null } | null>(null);
+  const [agentPrefs, setAgentPrefs] = useState<Record<string, { pinned?: boolean; hidden?: boolean; order?: number }>>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.localStorage.getItem('jaeger.agent.menu.v1') : null;
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const agentMenuRef = useRef<HTMLDivElement>(null);
+
+  const updateAgentPref = (id: string, patch: Partial<{ pinned: boolean; hidden: boolean; order: number }>) => {
+    setAgentPrefs((prev) => {
+      const next = { ...prev, [id]: { ...prev[id], ...patch } };
+      try { window.localStorage.setItem('jaeger.agent.menu.v1', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (!agentMenuPos) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        const trig = agentMenuPos.trigger;
+        setAgentMenuPos(null);
+        trig?.focus();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const items = Array.from(agentMenuRef.current?.querySelectorAll<HTMLButtonElement>('button.nx-agent-ctx-item:not(:disabled)') ?? []);
+        if (!items.length) return;
+        e.preventDefault();
+        const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+        const nextIdx = e.key === 'ArrowDown' ? (cur + 1) % items.length : (cur - 1 + items.length) % items.length;
+        items[nextIdx]?.focus();
+      }
+    };
+    const onDown = (e: PointerEvent) => { if (!agentMenuRef.current?.contains(e.target as Node)) { setAgentMenuPos(null); } };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onDown);
+    return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('pointerdown', onDown); };
+  }, [agentMenuPos]);
+
+  const openAgentCtxMenu = (e: React.MouseEvent<HTMLButtonElement>, agentId: string, name: string, index: number, total: number) => {
+    e.stopPropagation();
+    if (agentMenuPos?.agentId === agentId) {
+      setAgentMenuPos(null);
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const estH = 510;
+    const top = Math.max(10, Math.min(window.innerHeight - estH - 10, r.bottom + 6));
+    const left = Math.max(10, Math.min(window.innerWidth - 260, r.left - 180));
+    setAgentMenuPos({ agentId, agentName: name, top, left, index, total, trigger: e.currentTarget });
+  };
   const input = useRef<HTMLInputElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const machine = connection === 'open' ? 'Connected' : 'Offline';
@@ -98,8 +159,10 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
   }, [renaming]);
   useEffect(() => {
     if (!confirming) return;
+    const onEsc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setConfirming(null); } };
     const t = setTimeout(() => setConfirming(null), 6000); // the question goes away on its own
-    return () => clearTimeout(t);
+    document.addEventListener('keydown', onEsc, true);
+    return () => { clearTimeout(t); document.removeEventListener('keydown', onEsc, true); };
   }, [confirming]);
   useEffect(() => {
     if (searchOpen) search.current?.focus();
@@ -165,14 +228,41 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
       .catch(() => {});
     return () => { active = false; };
   }, [api, sessions.length, connection]);
-  const filtering = isFiltering(filter);
+  const filtering = isFiltering(filter) || runningOnly;
   const tag = agentTag(agentName);
-  const otherAgents = agents.filter((a) => a.id.toLowerCase() !== 'jaeger' && a.name.toLowerCase() !== agentName.toLowerCase());
+  const rawOtherAgents = agents.filter((a) => a.id.toLowerCase() !== 'jaeger' && a.name.toLowerCase() !== agentName.toLowerCase());
+  const hiddenPeerAgents = rawOtherAgents.filter((a) => Boolean(agentPrefs[a.id]?.hidden));
+  const visibleOtherAgents = useMemo(() => {
+    const shown = rawOtherAgents.filter((a) => !agentPrefs[a.id]?.hidden);
+    return [...shown].sort((a, b) => {
+      const pa = Number(Boolean(agentPrefs[a.id]?.pinned));
+      const pb = Number(Boolean(agentPrefs[b.id]?.pinned));
+      if (pa !== pb) return pb - pa;
+      const oa = agentPrefs[a.id]?.order ?? Number.MAX_SAFE_INTEGER;
+      const ob = agentPrefs[b.id]?.order ?? Number.MAX_SAFE_INTEGER;
+      if (oa !== ob) return oa - ob;
+      return a.name.localeCompare(b.name);
+    });
+  }, [rawOtherAgents, agentPrefs]);
+  const reorderPeerAgent = (agentId: string, delta: -1 | 1) => {
+    const ids = visibleOtherAgents.map((a) => a.id);
+    const idx = ids.indexOf(agentId);
+    const target = idx + delta;
+    if (idx < 0 || target < 0 || target >= ids.length) return;
+    const nextIds = [...ids];
+    [nextIds[idx], nextIds[target]] = [nextIds[target], nextIds[idx]];
+    setAgentPrefs((prev) => {
+      const next = { ...prev };
+      nextIds.forEach((id, i) => { next[id] = { ...next[id], order: i }; });
+      try { window.localStorage.setItem('jaeger.agent.menu.v1', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const groupCandidateAgents = useMemo(() => {
     const hasPrimary = agents.some((a) => a.id.toLowerCase() === 'jaeger' || a.name.toLowerCase() === agentName.toLowerCase());
     return hasPrimary ? agents : [{ id: 'jaeger', name: agentName }, ...agents];
   }, [agents, agentName]);
-  const totalAgentCount = 1 + otherAgents.length;
+  const totalAgentCount = 1 + visibleOtherAgents.length;
   const sessionGroups = visible.filter((s) => s.isGroup || s.sessionId.startsWith('group'));
   const groupSessions = useMemo(() => {
     const byId = new Map<string, { sessionId: string; title: string; updatedAt: number; memberCount?: number }>();
@@ -196,7 +286,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
       <div className="nx-chat-rail-head nx-rail-head">
         <h1 className="nx-chat-rail-heading nx-rail-wordmark">Chats</h1>
         <div className="nx-rail-head-actions">
-          <button type="button" className="nx-rail-icon-button" aria-label="Show active chats" title="Show all chats" onClick={() => { setFilter(NO_FILTER); if (searchOpen) closeSearch(); }}>
+          <button type="button" className="nx-rail-icon-button" aria-label="Show all chats" title="Show all chats" onClick={() => { setFilter(NO_FILTER); setRunningOnly(false); if (searchOpen) closeSearch(); }}>
             <CheckCheck size={16} />
           </button>
           <button type="button" className="nx-rail-icon-button" aria-label="Filter chats" title="Filter chats" aria-haspopup="menu" aria-expanded={filterOpen} onClick={() => { setFilterOpen((o) => !o); }}>
@@ -243,7 +333,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
             ))}
         </section>
       ) : null}
-      <div className="nx-chat-rail-list nx-rail-list" role="listbox" aria-label="Conversation list">
+      <div className="nx-chat-rail-list nx-rail-list" aria-label="Conversation list">
         <div className="nx-chat-new nx-rail-new" role="group" aria-label="New chat">
           <button type="button" className="nx-rail-new-main" onClick={() => void newChat()} disabled={creating} title="New chat (⌃⌘N / Ctrl+K)">
             <MessageSquare size={16} className="nx-rail-new-icon" />
@@ -328,11 +418,11 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                         <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>{chatCountLabel(sessions.length)} · {connection === 'open' ? 'Ready' : 'Offline'}</span>
                       </button>
                       <span className="nx-rail-hover-tools">
+                        <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agentName} actions`} aria-label={`More actions for ${agentName}`} aria-haspopup="menu" aria-expanded={agentMenuPos?.agentId === 'jaeger'} onClick={(e) => openAgentCtxMenu(e, 'jaeger', agentName, 0, totalAgentCount)}>
+                          <MoreVertical size={14} />
+                        </button>
                         <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`New chat with ${agentName}`} aria-label={`New chat with ${agentName}`} onClick={(e) => { e.stopPropagation(); void newChat(); }}>
                           <Plus size={14} />
-                        </button>
-                        <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agentName} actions`} aria-label={`More actions for ${agentName}`} aria-expanded={panel === 'agent'} onClick={(e) => { e.stopPropagation(); pick(panel === 'agent' ? null : 'agent'); }}>
-                          <Ellipsis size={14} />
                         </button>
                       </span>
                       <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={agentOpen ? `Collapse: ${agentName}` : `Expand: ${agentName}`} aria-expanded={agentOpen} onClick={() => setAgentOpen((o) => !o)}>
@@ -340,90 +430,219 @@ export function ConversationRail({ api,onStart,onDetails,sessions, selectedId, l
                       </button>
                     </div>
                     {agentOpen ? (
-                      <div className="nx-rail-agent-sessions" role="group" aria-label={`Chats with ${agentName}`}>
+                      <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${agentName}`}>
                         {!loaded ? <div className="nx-chat-rail-empty">Loading conversations…</div> : null}
                         {loaded && sessions.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
                         {loaded && sessions.length > 0 && visible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
-                        {(showAllSessions || filtering ? visible : visible.slice(0, 6)).map((s) => {
-                          const active = s.sessionId === selectedId;
-                          if (renaming === s.sessionId) {
+                        {(() => {
+                          const isRunningSession = (s: SessionSummary) => {
+                            if (runningSessionIds?.has(s.sessionId)) return true;
+                            const st = String((s as { status?: string }).status || '').toLowerCase();
+                            return st === 'running' || st === 'streaming' || st === 'busy' || st === 'working';
+                          };
+                          const runningList = visible.filter(isRunningSession);
+                          const idleList = visible.filter((s) => !isRunningSession(s));
+                          const idlePreviewCap = Math.max(0, 6 - runningList.length);
+                          const shownIdle = showAllSessions || isFiltering(filter) ? idleList : idleList.slice(0, idlePreviewCap);
+                          const hiddenIdleCount = idleList.length - shownIdle.length;
+
+                          const renderRow = (s: SessionSummary, isRunning: boolean) => {
+                            const active = s.sessionId === selectedId;
+                            if (renaming === s.sessionId) {
+                              return (
+                                <div key={s.sessionId} className="nx-chat-rail-item nx-chat-rail-item-active nx-chat-rail-item-editing">
+                                  <input ref={input} className="nx-chat-rename" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commitRename} onKeyDown={onRenameKey} aria-label="Conversation title" />
+                                  <button type="button" className="nx-chat-icon-button" title="Save" aria-label="Save title" onMouseDown={(e) => e.preventDefault()} onClick={commitRename}><Check size={14} /></button>
+                                  <button type="button" className="nx-chat-icon-button" title="Cancel" aria-label="Cancel rename" onMouseDown={(e) => e.preventDefault()} onClick={() => { setRenaming(null); setDraft(''); }}><X size={14} /></button>
+                                </div>
+                              );
+                            }
                             return (
-                              <div key={s.sessionId} className="nx-chat-rail-item nx-chat-rail-item-active nx-chat-rail-item-editing">
-                                <input ref={input} className="nx-chat-rename" value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commitRename} onKeyDown={onRenameKey} aria-label="Conversation title" />
-                                <button type="button" className="nx-chat-icon-button" title="Save" aria-label="Save title" onMouseDown={(e) => e.preventDefault()} onClick={commitRename}><Check size={14} /></button>
-                                <button type="button" className="nx-chat-icon-button" title="Cancel" aria-label="Cancel rename" onMouseDown={(e) => e.preventDefault()} onClick={() => { setRenaming(null); setDraft(''); }}><X size={14} /></button>
+                              <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} data-confirming={confirming === s.sessionId || undefined} role="option" aria-selected={active}>
+                                <button type="button" className="nx-chat-rail-select" onClick={() => { setConfirming(null); onSelect(s.sessionId); }} title={s.title}>
+                                  {s.pinned ? <Pin size={12} className="nx-chat-rail-pin-badge" aria-label="Pinned" /> : null}
+                                  <span className="nx-chat-rail-title">{s.title || 'Untitled'}</span>
+                                  {isRunning ? (
+                                    <span className="nx-run-dots" aria-label="Running session"><i /><i /><i /><i /></span>
+                                  ) : (
+                                    <span className="nx-chat-rail-time">{relativeTime(s.updatedAt)}</span>
+                                  )}
+                                </button>
+                                {confirming === s.sessionId ? (
+                                  <span className="nx-chat-rail-confirm" role="group" aria-label="Delete this conversation?">
+                                    <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Yes, delete" aria-label="Yes, delete" onClick={() => { setConfirming(null); onDelete(s.sessionId); }}><Check size={14} /></button>
+                                    <button type="button" className="nx-chat-icon-button" title="Keep it" aria-label="Keep it" onClick={() => setConfirming(null)}><X size={14} /></button>
+                                    <span className="nx-chat-rail-confirm-text">Delete?</span>
+                                  </span>
+                                ) : (
+                                  <span className="nx-chat-rail-actions">
+                                    {onPin ? (
+                                      <button type="button" className="nx-chat-icon-button" data-pinned={s.pinned || undefined} title={s.pinned ? 'Unpin chat' : 'Pin chat'} aria-label={s.pinned ? 'Unpin conversation' : 'Pin conversation'} aria-pressed={Boolean(s.pinned)} onClick={(e) => { e.stopPropagation(); onPin(s.sessionId, !s.pinned); }}>
+                                        <Pin size={13} />
+                                      </button>
+                                    ) : null}
+                                    {onBranch ? (
+                                      <button type="button" className="nx-chat-icon-button" title="Branch chat" aria-label="Branch conversation" onClick={(e) => { e.stopPropagation(); onBranch(s.sessionId); }}>
+                                        <GitBranch size={13} />
+                                      </button>
+                                    ) : null}
+                                    <button type="button" className="nx-chat-icon-button" title="Rename" aria-label="Rename conversation" onClick={(e) => { e.stopPropagation(); startRename(s); }}><Pencil size={13} /></button>
+                                    <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Delete" aria-label="Delete conversation" onClick={(e) => { e.stopPropagation(); setConfirming(s.sessionId); }}><Trash2 size={13} /></button>
+                                  </span>
+                                )}
                               </div>
                             );
-                          }
+                          };
+
                           return (
-                            <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} data-confirming={confirming === s.sessionId || undefined} role="option" aria-selected={active}>
-                              <button type="button" className="nx-chat-rail-select" onClick={() => onSelect(s.sessionId)} title={s.title}>
-                                {s.pinned ? <Pin size={12} className="nx-chat-rail-pin-badge" aria-label="Pinned" /> : null}
-                                <span className="nx-chat-rail-title">{s.title || 'Untitled'}</span>
-                                <span className="nx-chat-rail-time">{relativeTime(s.updatedAt)}</span>
-                              </button>
-                              {confirming === s.sessionId ? (
-                                <span className="nx-chat-rail-confirm" role="group" aria-label="Delete this conversation?">
-                                  <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Yes, delete" aria-label="Yes, delete" onClick={() => { setConfirming(null); onDelete(s.sessionId); }}><Check size={14} /></button>
-                                  <button type="button" className="nx-chat-icon-button" title="Keep it" aria-label="Keep it" onClick={() => setConfirming(null)}><X size={14} /></button>
-                                  <span className="nx-chat-rail-confirm-text">Delete?</span>
-                                </span>
-                              ) : (
-                                <span className="nx-chat-rail-actions">
-                                  {onPin ? (
-                                    <button type="button" className="nx-chat-icon-button" data-pinned={s.pinned || undefined} title={s.pinned ? 'Unpin chat' : 'Pin chat'} aria-label={s.pinned ? 'Unpin conversation' : 'Pin conversation'} aria-pressed={Boolean(s.pinned)} onClick={(e) => { e.stopPropagation(); onPin(s.sessionId, !s.pinned); }}>
-                                      <Pin size={13} />
+                            <>
+                              {(runningList.length > 0 || runningOnly) ? (
+                                <>
+                                  <div className="nx-rail-group-caption">
+                                    <span>Running</span>
+                                    <button type="button" className="nx-rail-group-filter" aria-label={runningOnly ? 'Show all sessions' : 'Show running sessions only'} aria-pressed={runningOnly} title={runningOnly ? 'Show Running & Idle' : 'Filter Running only'} onClick={() => setRunningOnly((v) => !v)}>
+                                      <ListFilter size={12} />
                                     </button>
-                                  ) : null}
-                                  {onBranch ? (
-                                    <button type="button" className="nx-chat-icon-button" title="Branch chat" aria-label="Branch conversation" onClick={(e) => { e.stopPropagation(); onBranch(s.sessionId); }}>
-                                      <GitBranch size={13} />
-                                    </button>
-                                  ) : null}
-                                  <button type="button" className="nx-chat-icon-button" title="Rename" aria-label="Rename conversation" onClick={(e) => { e.stopPropagation(); startRename(s); }}><Pencil size={13} /></button>
-                                  <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Delete" aria-label="Delete conversation" onClick={(e) => { e.stopPropagation(); setConfirming(s.sessionId); }}><Trash2 size={13} /></button>
-                                </span>
-                              )}
-                            </div>
+                                  </div>
+                                  {runningList.length > 0
+                                    ? runningList.map((s) => renderRow(s, true))
+                                    : <div className="nx-chat-rail-empty">No running sessions right now.</div>}
+                                </>
+                              ) : null}
+                              {!runningOnly && shownIdle.length > 0 ? (
+                                <>
+                                  <div className="nx-rail-group-caption">
+                                    <span>Idle</span>
+                                    {runningList.length === 0 ? (
+                                      <button type="button" className="nx-rail-group-filter" aria-label="Show running sessions only" aria-pressed={false} title="Filter Running only" onClick={() => setRunningOnly(true)}>
+                                        <ListFilter size={12} />
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                  {shownIdle.map((s) => renderRow(s, false))}
+                                </>
+                              ) : null}
+                              {!runningOnly && !isFiltering(filter) && hiddenIdleCount > 0 ? (
+                                <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(true)}>
+                                  Show {hiddenIdleCount} more
+                                </button>
+                              ) : null}
+                              {!runningOnly && !isFiltering(filter) && showAllSessions && idleList.length > idlePreviewCap ? (
+                                <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(false)}>
+                                  Show fewer chats
+                                </button>
+                              ) : null}
+                            </>
                           );
-                        })}
-                        {!filtering && visible.length > 6 && (
-                          <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions((v) => !v)}>
-                            {showAllSessions ? 'Show fewer chats' : `Show all ${visible.length} chats`}
-                          </button>
-                        )}
+                        })()}
                       </div>
                     ) : null}
                   </div>
-                  {otherAgents.map((agent, idx) => (
-                    <div key={agent.id} className="nx-rail-agent nx-rail-agent-peer">
-                      <div className="nx-rail-agent-head">
-                        <span className="nx-rail-orb" style={{ background: orbGradients[(idx + 1) % orbGradients.length] }} aria-hidden="true">
-                          <Bot size={16} />
-                        </span>
-                        <button type="button" className="nx-rail-agent-text" onClick={() => void submit([agent.id])} title={`Chat with ${agent.name}`}>
-                          <span className="nx-rail-agent-name">{agent.name}</span>
-                          <span className="nx-rail-agent-sub">This device · Ready</span>
-                        </button>
-                        <span className="nx-rail-hover-tools">
-                          <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`New chat with ${agent.name}`} aria-label={`New chat with ${agent.name}`} onClick={(e) => { e.stopPropagation(); void submit([agent.id]); }}>
-                            <Plus size={14} />
+                  {visibleOtherAgents.map((agent, idx, list) => {
+                    const isExpanded = Boolean(peerOpenMap[agent.id]);
+                    const peerStatus = connection === 'open' ? 'Ready' : 'Offline';
+                    return (
+                      <div key={agent.id} className="nx-rail-agent nx-rail-agent-peer" data-open={isExpanded || undefined}>
+                        <div className="nx-rail-agent-head">
+                          <span className="nx-rail-orb" style={{ background: orbGradients[(idx + 1) % orbGradients.length] }} aria-hidden="true">
+                            <Bot size={16} />
+                          </span>
+                          <button type="button" className="nx-rail-agent-text" onClick={() => void submit([agent.id])} title={`Chat with ${agent.name}`}>
+                            <span className="nx-rail-agent-name">
+                              {agentPrefs[agent.id]?.pinned ? <Pin size={11} className="nx-chat-rail-pin-badge" aria-label="Pinned agent" /> : null}
+                              {agent.name}
+                            </span>
+                            <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>This device · {peerStatus}</span>
                           </button>
-                        </span>
-                        <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={`Start chat with ${agent.name}`} onClick={() => void submit([agent.id])}>
-                          <ChevronDown size={14} className="nx-rail-chevron" data-folded="" />
-                        </button>
+                          <span className="nx-rail-hover-tools">
+                            <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agent.name} actions`} aria-label={`More actions for ${agent.name}`} aria-haspopup="menu" aria-expanded={agentMenuPos?.agentId === agent.id} onClick={(e) => openAgentCtxMenu(e, agent.id, agent.name, idx, list.length)}>
+                              <MoreVertical size={14} />
+                            </button>
+                            <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`New chat with ${agent.name}`} aria-label={`New chat with ${agent.name}`} onClick={(e) => { e.stopPropagation(); void submit([agent.id]); }}>
+                              <Plus size={14} />
+                            </button>
+                          </span>
+                          <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={isExpanded ? `Collapse: ${agent.name}` : `Expand: ${agent.name}`} aria-expanded={isExpanded} onClick={() => setPeerOpenMap((m) => ({ ...m, [agent.id]: !m[agent.id] }))}>
+                            <ChevronDown size={14} className="nx-rail-chevron" data-folded={!isExpanded ? '' : undefined} />
+                          </button>
+                        </div>
+                        {isExpanded ? (
+                          <div className="nx-rail-agent-sessions" role="group" aria-label={`Chats with ${agent.name}`}>
+                            <div className="nx-chat-rail-empty">Start a conversation with {agent.name} using + above.</div>
+                          </div>
+                        ) : null}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
+                  {hiddenPeerAgents.length > 0 ? (
+                    <button
+                      type="button"
+                      className="nx-rail-show-more nx-rail-restore-hidden"
+                      onClick={() => {
+                        setAgentPrefs((prev) => {
+                          const next = { ...prev };
+                          for (const a of hiddenPeerAgents) {
+                            next[a.id] = { ...next[a.id], hidden: false };
+                          }
+                          try { window.localStorage.setItem('jaeger.agent.menu.v1', JSON.stringify(next)); } catch {}
+                          return next;
+                        });
+                      }}
+                    >
+                      Show {hiddenPeerAgents.length} hidden {hiddenPeerAgents.length === 1 ? 'agent' : 'agents'}
+                    </button>
+                  ) : null}
                 </div>
               </div>
             </div>
           ) : null}
         </section>
+        {agentMenuPos && typeof document !== 'undefined' ? createPortal((() => {
+          const isPrimary = agentMenuPos.agentId === 'jaeger';
+          const pref = agentPrefs[agentMenuPos.agentId] || {};
+          const recentSession = isPrimary ? sessions[0] : undefined;
+          const close = () => {
+            const trig = agentMenuPos.trigger;
+            setAgentMenuPos(null);
+            trig?.focus();
+          };
+          return (
+            <div ref={agentMenuRef} className="nx-agent-ctx-menu" role="menu" aria-label={`${agentMenuPos.agentName} actions`} style={{ top: agentMenuPos.top, left: agentMenuPos.left }}>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={!isPrimary || !onDetails} title={isPrimary ? 'Open agent profile and details' : 'Manage peer agents from the Agents page'} onClick={() => { close(); onDetails?.(); }}><Bot size={14} />View and manage agent</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled title="Projects are planned for 0.1.0"><FolderPlus size={14} />New project<span className="nx-agent-ctx-right">0.1.0</span></button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" onClick={() => { close(); window.open(window.location.href, '_blank', 'noopener'); }}><SquareArrowOutUpRight size={14} />New window</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled title="Agent profile export is not yet available on this gateway"><Upload size={14} />Export agent…<span className="nx-agent-ctx-right">Soon</span></button>
+              <div className="nx-agent-ctx-sep" />
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" onClick={() => { close(); if (isPrimary) void newChat(); else void submit([agentMenuPos.agentId]); }}><SquareArrowOutUpRight size={14} />Open in new tab</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={!recentSession} title={recentSession ? `Resume ${recentSession.title}` : 'No recent sessions for this agent'} onClick={() => { close(); if (recentSession) onSelect(recentSession.sessionId); }}><History size={14} />Open recent session</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={isPrimary} title={isPrimary ? 'Primary agent is always pinned at the top' : 'Pin this agent above unpinned peers'} onClick={() => { updateAgentPref(agentMenuPos.agentId, { pinned: !pref.pinned }); close(); }}><Pin size={14} />{pref.pinned ? 'Unpin from top' : 'Pin to top'}</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={!isPrimary || !onDetails} title={isPrimary ? 'Edit primary agent profile' : 'Edit peer agents from the Agents page'} onClick={() => { close(); onDetails?.(); }}><Pencil size={14} />Edit…</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" onClick={() => { close(); pick('group'); }}><Users size={14} />Manage groups…</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled title="Custom agent sections are planned for 0.1.0">
+                <FolderPlus size={14} />Move to section
+                <span className="nx-agent-ctx-right">0.1.0<ChevronRight size={13} /></span>
+              </button>
+              <div className="nx-agent-ctx-sep" />
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled title="Live agent screen streaming is planned for 0.1.0"><Monitor size={14} />Open Screen<span className="nx-agent-ctx-right">0.1.0</span></button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitemcheckbox" aria-checked={false} disabled title="Auto-open Screen requires live agent screens (0.1.0)">
+                <span>Auto-open Screen</span>
+                <span className="nx-agent-ctx-right">0.1.0</span>
+              </button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitemcheckbox" aria-checked={false} disabled title="Per-agent push notifications are configured in Settings">
+                <span>Activity notifications</span>
+                <span className="nx-agent-ctx-right">Settings</span>
+              </button>
+              <div className="nx-agent-ctx-sep" />
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={isPrimary || agentMenuPos.index <= 0} onClick={() => { reorderPeerAgent(agentMenuPos.agentId, -1); close(); }}>Move up</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={isPrimary || agentMenuPos.index >= agentMenuPos.total - 1} onClick={() => { reorderPeerAgent(agentMenuPos.agentId, 1); close(); }}>Move down</button>
+              <div className="nx-agent-ctx-sep" />
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={isPrimary} title={isPrimary ? 'The primary agent cannot be hidden' : 'Hide from chat list (restorable below)'} onClick={() => { updateAgentPref(agentMenuPos.agentId, { hidden: true }); close(); }}><EyeOff size={14} />Hide from chat list</button>
+            </div>
+          );
+        })(), document.body) : null}
         {filtering ? (
-          <button type="button" className="nx-rail-clear" onClick={() => { setFilter(NO_FILTER); if (!searchOpen) closeSearch(); }}>
-            <X size={12} /> Clear {filter.bucket !== 'all' ? AGE_BUCKETS.find((b) => b.id === filter.bucket)?.label : 'search'}{filter.bucket !== 'all' && filter.query.trim() ? ' and search' : ''}
+          <button type="button" className="nx-rail-clear" onClick={() => { setFilter(NO_FILTER); setRunningOnly(false); if (!searchOpen) closeSearch(); }}>
+            <X size={12} /> Clear {runningOnly && !isFiltering(filter) ? 'running filter' : filter.bucket !== 'all' ? AGE_BUCKETS.find((b) => b.id === filter.bucket)?.label : 'search'}{filter.bucket !== 'all' && filter.query.trim() ? ' and search' : ''}
           </button>
         ) : null}
       </div>

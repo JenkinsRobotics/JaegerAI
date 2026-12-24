@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Plus, Save, X } from 'lucide-react';
+import { Pencil, Plus, Save, X } from 'lucide-react';
 import { ADD_MENU_PANELS, type PanelId } from '../registry/panels.ts';
 import {
   BUILTIN_TEMPLATES,
@@ -10,6 +10,7 @@ import {
   findPrimaryGroup,
   listGroups,
   openPanelInGroup,
+  renameCustomTemplate,
   resetWorkbench,
   saveCustomTemplate,
   setMode,
@@ -84,6 +85,8 @@ export function LayoutsDrawer({ state, onChange, onClose }: Props) {
   const [building, setBuilding] = useState(false);
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [splitPanel, setSplitPanel] = useState<PanelId>('files');
   const [splitDir, setSplitDir] = useState<'horizontal' | 'vertical'>('horizontal');
 
@@ -99,27 +102,71 @@ export function LayoutsDrawer({ state, onChange, onClose }: Props) {
 
   function renderTemplateCard(tpl: WorkbenchTemplate) {
     const active = state.templateId === tpl.id && state.mode === 'advanced';
+    const isRenaming = renamingId === tpl.id;
     return (
       <div key={tpl.id} className="jg-ld-template-wrap">
-        <button
-          type="button"
-          className="jg-ld-template-btn"
-          aria-pressed={active}
-          title={tpl.name}
-          onClick={() => onChange(applyTemplate(state, tpl.id))}
-        >
-          <TemplateDiagram template={tpl} />
-          <span>{tpl.name}</span>
-        </button>
-        {!tpl.builtin && (
+        {isRenaming ? (
+          <form
+            className="jg-ld-rename-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = renameDraft.trim();
+              if (trimmed) onChange(renameCustomTemplate(state, tpl.id, trimmed));
+              setRenamingId(null);
+              setRenameDraft('');
+            }}
+          >
+            <input
+              type="text"
+              className="jg-ld-input"
+              aria-label={`Rename ${tpl.name}`}
+              value={renameDraft}
+              maxLength={40}
+              autoFocus
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setRenamingId(null);
+                  setRenameDraft('');
+                }
+              }}
+            />
+            <button type="submit" className="jg-ld-btn jg-ld-btn-primary">Save</button>
+          </form>
+        ) : (
           <button
             type="button"
-            className="jg-ld-delete"
-            aria-label={`Delete ${tpl.name}`}
-            onClick={() => onChange(deleteCustomTemplate(state, tpl.id))}
+            className="jg-ld-template-btn"
+            aria-pressed={active}
+            title={tpl.name}
+            onClick={() => onChange(applyTemplate(state, tpl.id))}
           >
-            <X size={12} aria-hidden="true" />
+            <TemplateDiagram template={tpl} />
+            <span>{tpl.name}</span>
           </button>
+        )}
+        {!tpl.builtin && !isRenaming && (
+          <div className="jg-ld-card-actions">
+            <button
+              type="button"
+              className="jg-ld-rename"
+              aria-label={`Rename ${tpl.name}`}
+              title={`Rename ${tpl.name}`}
+              onClick={() => { setRenamingId(tpl.id); setRenameDraft(tpl.name); }}
+            >
+              <Pencil size={11} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="jg-ld-delete"
+              aria-label={`Delete ${tpl.name}`}
+              title={`Delete ${tpl.name}`}
+              onClick={() => onChange(deleteCustomTemplate(state, tpl.id))}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          </div>
         )}
       </div>
     );

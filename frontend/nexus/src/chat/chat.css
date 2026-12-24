@@ -1,3 +1,4 @@
+@layer legacy {
 /* Nexus chat module. Every class is prefixed nx-chat-. Colours and radii come from the Aether tokens main.tsx loads
    (aether-tokens.css); the fallbacks only apply when the module is mounted without them. */
 
@@ -803,3 +804,4 @@
 .nx-chat-rewind-cancel:hover:not(:disabled) { background: var(--nx-chat-hover); color: var(--nx-chat-text); }
 .nx-chat-rewind-confirm { background: var(--nx-chat-accent); color: #fff; }
 .nx-chat-rewind-confirm:hover:not(:disabled) { filter: brightness(1.08); }
+}

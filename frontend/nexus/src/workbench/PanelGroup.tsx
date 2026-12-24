@@ -325,7 +325,6 @@ export function PanelGroup({
                   {canClose && (
                     <button
                       type="button"
-                      tabIndex={-1}
                       className="jg-wb-tab-close"
                       aria-label={`Close ${label} tab`}
                       onClick={() => onCloseTab(group.id, tab.instanceId)}
