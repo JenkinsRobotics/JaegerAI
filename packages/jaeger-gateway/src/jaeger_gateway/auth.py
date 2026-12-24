@@ -89,6 +89,7 @@ class GatewayAuthPolicy:
         "vscode-webview://",
     })
     ws_enabled: bool = True
+    local_client_token: str = field(default="", repr=False)
 
     def verify_http(
         self,
@@ -98,8 +99,11 @@ class GatewayAuthPolicy:
     ) -> AuthDecision:
         token = self._extract_token(headers)
         if token:
+            if (self.local_client_token and self.allow_loopback_unauthenticated and self._is_loopback(remote_addr)
+                    and hmac.compare_digest(token.encode(), self.local_client_token.encode())):
+                return AuthDecision(allowed=True, actor="owner:loopback", scopes=frozenset({"*"}))
             for secret, actor in self.tokens.items():
-                if hmac.compare_digest(token, secret):
+                if hmac.compare_digest(token.encode(), secret.encode()):
                     return AuthDecision(allowed=True, actor=actor, scopes=frozenset({"*"}))
             return AuthDecision(allowed=False, reason="invalid bearer token")
 

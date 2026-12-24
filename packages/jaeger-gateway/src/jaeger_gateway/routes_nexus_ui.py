@@ -20,6 +20,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .runtime_modules.runtime_config_helpers import runtime_source_root
+from .web_login import WEB_LOGIN
 
 NEXUS_UI_DIR_ENV = "JAEGER_WEBUI_DIR"
 NEXUS_UI_DEFAULT_RELATIVE = Path("frontend") / "nexus" / "dist"
@@ -98,6 +99,8 @@ def register_nexus_ui_routes(app: web.Application) -> Path | None:
         if rel:
             candidate = (ui_root / rel).resolve()
             if ui_root in candidate.parents and candidate.is_file():
+                if candidate.suffix.lower() in (".html", ".htm"):
+                    request.app[WEB_LOGIN].require_document(request)
                 if rel.startswith("assets/"):
                     headers: dict[str, str] | None = _IMMUTABLE_HEADERS
                 elif rel == "index.html":
@@ -107,6 +110,7 @@ def register_nexus_ui_routes(app: web.Application) -> Path | None:
                 return web.FileResponse(candidate, headers=headers)
         # Single-page-app fallback: any other document request gets the shell.
         if _accepts_html(request) and index.is_file():
+            request.app[WEB_LOGIN].require_document(request)
             return web.FileResponse(index, headers=_NO_CACHE_HEADERS)
         raise web.HTTPNotFound()
 

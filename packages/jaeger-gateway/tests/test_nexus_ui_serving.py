@@ -15,6 +15,7 @@ from aiohttp.client_exceptions import WSServerHandshakeError
 from aiohttp.test_utils import TestClient, TestServer
 
 from jaeger_gateway import GatewayStore, RunCoordinator, SessionEventHub, create_gateway_app
+from jaeger_gateway.web_login import set_web_password
 from jaeger_gateway.contracts import CANONICAL_WS_PATH
 from jaeger_gateway.routes_nexus_ui import APP_KEY_NEXUS_UI_DIR, NEXUS_UI_DIR_ENV, nexus_ui_dir
 
@@ -54,6 +55,13 @@ async def _served(tmp_path: Path, **extra: Any) -> AsyncIterator[tuple[TestClien
     app = create_gateway_app(store=store, coordinator=coordinator, hub=hub, **extra)
     try:
         async with TestClient(TestServer(app)) as client:
+            if APP_KEY_NEXUS_UI_DIR in app or extra.get("static_ui_dir"):
+                password = "disposable test phrase"
+                set_web_password(tmp_path, "sample", password)
+                response = await client.post("/web/login",
+                    headers={"Origin": str(client.make_url("/")).rstrip("/")},
+                    data={"username": "sample", "password": password}, allow_redirects=False)
+                assert response.status == 303
             yield client, app
     finally:
         coordinator.close()
@@ -116,7 +124,7 @@ async def test_existing_routes_health_and_websockets_keep_working(tmp_path: Path
         assert body["ok"] is True and body["service"] == "jaeger-gateway"
         # WebSocket upgrade on the canonical RPC path keeps working, and an unknown
         # upgrade path is a 404 rather than HTML.
-        async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+        async with client.ws_connect(CANONICAL_WS_PATH, origin=str(client.make_url("/")).rstrip("/")) as ws:
             hello = await ws.receive_json(timeout=5)
             assert hello["method"] == "event"
         with pytest.raises(WSServerHandshakeError) as rejected:

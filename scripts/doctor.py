@@ -54,7 +54,12 @@ def _probe_http(port: int, path: str, timeout: float = 4.0) -> dict[str, Any]:
     # An occupied port may be an unrelated server. Do not follow redirects or proxies.
     conn = HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        conn.request("GET", path)
+        headers = {}
+        if path != "/health":
+            from jaeger_gateway.runtime_modules.instance_lock import resolve_effective_state_dir
+            from jaeger_gateway.web_login import local_client_headers
+            headers = local_client_headers(resolve_effective_state_dir(None), port)
+        conn.request("GET", path, headers=headers)
         resp = conn.getresponse()
         if resp.status != 200:
             return {"ok": False, "status": resp.status}

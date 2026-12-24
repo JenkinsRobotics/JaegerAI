@@ -440,6 +440,11 @@ async def run_serve_modular_gateway(
                     pass
             threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
 
+        from ..routes_nexus_ui import nexus_ui_dir
+        if static_ui_dir is not None or nexus_ui_dir() is not None:
+            from ..web_login import issue_local_key
+            runtime.auth = replace(runtime.auth, local_client_token=issue_local_key(effective_state_dir))
+
         api_allow_private = (
             runtime.auth.allow_private_network_unauthenticated
             or allow_lan_env

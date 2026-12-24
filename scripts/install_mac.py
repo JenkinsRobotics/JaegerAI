@@ -19,7 +19,7 @@ AGENT = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
 DOMAIN = f"gui/{os.getuid()}"
 
 
-def check_http(port: int, pid: int) -> None:
+def check_http(port: int, pid: int, state: Path) -> None:
     """Confirm that the Gateway we launched served the bundled index."""
     base = f"http://127.0.0.1:{port}"
     start = time.monotonic()
@@ -31,10 +31,17 @@ def check_http(port: int, pid: int) -> None:
                 health = json.load(response)
             if (health.get("pid"), health.get("service"), health.get("ok")) != (pid, "jaeger-gateway", True):
                 raise RuntimeError("Another Gateway is serving this port. Quit it before continuing.")
-            with urllib.request.urlopen(base + "/", timeout=4) as response:
+            token = (state / "run/gateway-client.key").read_text().strip()
+
+            def authorized(path: str):
+                req = urllib.request.Request(base + path)
+                req.add_unredirected_header("Authorization", f"Bearer {token}")
+                return urllib.request.urlopen(req, timeout=4)
+
+            with authorized("/") as response:
                 if response.read() != (PAYLOAD / "web/index.html").read_bytes():
                     raise RuntimeError("The Gateway served a different WebUI build.")
-            with urllib.request.urlopen(base + "/v1/onboarding/readiness", timeout=4) as response:
+            with authorized("/v1/onboarding/readiness") as response:
                 if not isinstance(json.load(response).get("ready"), bool):
                     raise RuntimeError("Onboarding did not report its state.")
             return
@@ -57,7 +64,7 @@ def verify(stage: Path, command: list[str], settings: dict[str, str]) -> None:
         with (stage / "smoke.log").open("w") as log:
             proc = subprocess.Popen(command, cwd=tmp, env=env, stdout=log, stderr=log)
             try:
-                check_http(port, proc.pid)
+                check_http(port, proc.pid, Path(env["JAEGER_STATE_DIR"]))
             finally:
                 proc.terminate()
                 try:
@@ -106,7 +113,10 @@ def install(stage: Path, command: list[str], settings: dict[str, str]) -> None:
             time.sleep(.2)
         if not pid:
             raise RuntimeError("The installed Gateway did not start.")
-        check_http(33418, pid)
+        check_http(33418, pid, profile)
+        if not (profile / "web-login.key").is_file():
+            subprocess.run([*command[:-1], "web-password"], check=True,
+                           env={**os.environ, "JAEGER_STATE_DIR": str(profile)})
         dest = stage / "JaegerAI.app"
         shutil.copytree(PAYLOAD.parent / "JaegerAI.app", dest, symlinks=True)
         if app.exists():

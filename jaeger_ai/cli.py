@@ -35,11 +35,24 @@ def _gateway_url() -> str:
     return f"http://{host}:{port}"
 
 
+def _authorize_local(request: urllib.request.Request) -> None:
+    from jaeger_gateway.runtime_modules.instance_lock import resolve_effective_state_dir
+    from jaeger_gateway.web_login import local_client_headers
+
+    host, _, port = request.host.rpartition(":")
+    if host not in ("127.0.0.1", "localhost", "[::1]") or not port.isdecimal():
+        return
+    state = resolve_effective_state_dir(None)
+    for key, value in local_client_headers(state, int(port)).items():
+        request.add_unredirected_header(key, value)
+
+
 def _api_json(method: str, path: str, body: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any]:
     url = _gateway_url() + path
     data = json.dumps(body).encode("utf-8") if body is not None else None
     headers = {"Content-Type": "application/json"} if body is not None else {}
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    _authorize_local(req)
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
         return json.loads(resp.read().decode("utf-8"))
 
@@ -76,6 +89,7 @@ def _stream_turn(session_id: str, prompt: str) -> int:
     req_id = str(sub.get("request_id") or "")
     stream_url = f"{_gateway_url()}/v1/sessions/{session_id}/events?after_seq=0"
     req = urllib.request.Request(stream_url, method="GET")
+    _authorize_local(req)
 
     event_type = "message"
     saw_text = False
@@ -662,6 +676,7 @@ def _print_help() -> None:
 Usage:
   ./jaeger ask "<prompt>"           Run a single prompt against the live Gateway
   ./jaeger start                    Start the Gateway and installed WebUI
+  ./jaeger web-password             Set or change your Jaeger web login
   ./jaeger open                     Open the installed WebUI
   ./jaeger app                      Open the same WebUI in the macOS menu bar app
   jaeger core                       Start the portable Jaeger Core API
@@ -842,6 +857,11 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("-h", "--help", "help"):
         _print_help()
         return 0
+    if cmd == "web-password":
+        from jaeger_gateway.runtime_modules.instance_lock import resolve_effective_state_dir
+        from jaeger_gateway.web_login import configure
+
+        return configure(resolve_effective_state_dir(None))
     if cmd == "open":
         import webbrowser
 

@@ -9,6 +9,7 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
+from .build_provenance import collect_build_provenance, read_provenance_receipt
 from .module_manager import ModuleManager
 from .modules import ModuleToggleRegistry
 
@@ -93,6 +94,12 @@ def register_system_admin_routes(
     modules = modules_registry if modules_registry is not None else ModuleToggleRegistry(store.db_path.parent)
 
     async def health(request: web.Request) -> web.Response:
+        from .web_login import WEB_LOGIN
+        login = request.app.get(WEB_LOGIN)
+        username = login.for_health(request) if login else ""
+        if login and login.serves_ui and not username and not login.is_machine(request):
+            return web.json_response({"ok": True, "service": "jaeger-gateway", "pid": os.getpid(),
+                                      "sign_in_required": True}, headers={"Cache-Control": "no-store"})
         extra: dict[str, Any] = {}
         if runtime_info is not None:
             try:
@@ -138,7 +145,8 @@ def register_system_admin_routes(
             "hermes_adapter": hermes_adapter_info,
             "subsystems": subsystems_info,
             **extra,
-        })
+            **({"account_name": username} if username else {}),
+        }, headers={"Cache-Control": "no-store"})
 
     async def get_system_subsystems(_request: web.Request) -> web.Response:
         if subsystem_supervisor is None:
@@ -524,6 +532,28 @@ def register_system_admin_routes(
     app.router.add_get("/v1/system/efficiency", system_efficiency)
     app.router.add_get("/v1/onboarding/status", get_onboarding_status)
     app.router.add_post("/v1/onboarding/complete", post_onboarding_complete)
+    async def get_system_provenance(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Build provenance requires owner access."}, status=403)
+        state_root = store.db_path.parent
+        live_prov = await asyncio.to_thread(collect_build_provenance, state_dir=state_root)
+        saved_receipt = await asyncio.to_thread(read_provenance_receipt, state_root)
+        matches = bool(
+            saved_receipt
+            and saved_receipt.get("receipt_sha256") == live_prov.get("receipt_sha256")
+            and saved_receipt.get("git_commit") == live_prov.get("git_commit")
+        )
+        return web.json_response(
+            {
+                "ok": True,
+                "live_provenance": live_prov,
+                "deployed_receipt": saved_receipt,
+                "receipt_matches_live": matches,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    app.router.add_get("/v1/system/provenance", get_system_provenance)
     _register_module_manager_routes(app, ModuleManager(store.db_path.parent, toggles=modules))
     return modules
 

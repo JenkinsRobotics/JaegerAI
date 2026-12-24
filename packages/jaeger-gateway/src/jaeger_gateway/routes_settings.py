@@ -15,7 +15,7 @@ from .store import GatewayStore
 
 # First allowed value is the default. Exact type checks keep bool distinct from int.
 OPTIONS = {
-    "appearance": {"theme": ("system", "dark", "light"), "font_size": (14, 12, 13, 15, 16, 17, 18, 19, 20),
+    "appearance": {"theme": ("dark", "system", "light"), "font_size": (14, 12, 13, 15, 16, 17, 18, 19, 20),
                    "reduced_motion": (False, True)},
     "sessions": {"archive_days": (0, 30, 60, 90), "start_view": ("new", "last")},
     "notifications": {"sound": (False, True), "desktop": (False, True)},

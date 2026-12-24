@@ -1,0 +1,396 @@
+"""Gateway-owned browser sign-in. Browser credentials never authorize phone clients."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import html
+import json
+import logging
+import os
+import secrets
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from aiohttp import web
+
+from .auth import GatewayAuthPolicy
+from .web_login_page import login_page
+
+logger = logging.getLogger(__name__)
+
+_COOKIE = "jaeger_web_session"
+_PASSWORD = "web-login.key"
+_PORTAL_LOGIN_FILE = "phone-login.yaml"
+_PORTAL_ENV = "JAEGER_WEB_PORTAL_CONFIG"
+LOCAL_KEY = Path("run/gateway-client.key")
+_NO_STORE = {"Cache-Control": "no-store"}
+WEB_USER = web.RequestKey("jaeger_web_user", str) if hasattr(web, "RequestKey") else "jaeger_web_user"
+
+
+def _private_write(path: Path, value: str) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as out:
+        temp = Path(out.name)
+        out.write(value)
+    try:
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def issue_local_key(state: Path) -> str:
+    """Rotate the local operator credential at startup, under the Gateway instance lock."""
+    token = secrets.token_urlsafe(32)
+    _private_write(state / LOCAL_KEY, token)
+    return token
+
+
+def local_client_headers(state: Path, port: int) -> dict[str, str]:
+    """Use only for a direct loopback request to this profile's listening Gateway."""
+    try:
+        holder = json.loads((state / "run/gateway.lock").read_text())
+        if holder["port"] != port or int(holder["pid"]) <= 0:
+            return {}
+        os.kill(int(holder["pid"]), 0)
+        token = (state / LOCAL_KEY).read_text().strip()
+    except (OSError, ValueError, OverflowError, KeyError, TypeError):
+        logger.debug("Local Gateway client headers unavailable for port %s", port, exc_info=True)
+        return {}
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _derive(password: str, salt: bytes) -> str:
+    return hashlib.scrypt(password.encode(), salt=salt, n=2**17, r=8, p=1,
+                          maxmem=192 * 1024 * 1024, dklen=32).hex()
+
+
+def _verify_portal_scrypt(password: str, stored_hash: str) -> bool:
+    """Verify a portal ``scrypt$N$r$p$salt_b64$dk_b64`` hash in constant time."""
+    parts = (stored_hash or "").split("$")
+    if len(parts) != 6 or parts[0] != "scrypt":
+        return False
+    try:
+        n_val, r_val, p_val = int(parts[1]), int(parts[2]), int(parts[3])
+        salt = base64.b64decode(parts[4])
+        expected = base64.b64decode(parts[5])
+        derived = hashlib.scrypt(
+            password.encode("utf-8"),
+            salt=salt,
+            n=n_val,
+            r=r_val,
+            p=p_val,
+            dklen=len(expected),
+            maxmem=max(64 * 1024 * 1024, 256 * n_val * r_val),
+        )
+        return hmac.compare_digest(derived, expected)
+    except (ValueError, TypeError):
+        logger.debug("Invalid portal scrypt hash format during web login", exc_info=True)
+        return False
+
+
+def _load_portal_basic_auth(cfg_path: Path) -> tuple[dict[str, str], bytes]:
+    """Read only dashboard.basic_auth.username and password_hash from a YAML portal config."""
+    if not cfg_path.is_file():
+        return {}, b""
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ImportError:
+        logger.debug("PyYAML unavailable for portal basic_auth web login")
+        return {}, b""
+    try:
+        data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, yaml.YAMLError):
+        logger.debug("Could not read portal basic_auth YAML at %s", cfg_path)
+        return {}, b""
+    dash = data.get("dashboard") if isinstance(data, dict) else None
+    basic = dash.get("basic_auth") if isinstance(dash, dict) else None
+    if not isinstance(basic, dict):
+        return {}, b""
+    username = str(basic.get("username") or "").strip()
+    pw_hash = str(basic.get("password_hash") or "").strip()
+    if not username or not pw_hash.startswith("scrypt$"):
+        return {}, b""
+    rev = hashlib.sha256(f"portal\0{username}\0{pw_hash}".encode("utf-8")).digest()
+    return {"kind": "portal_scrypt", "username": username, "password_hash": pw_hash}, rev
+
+
+def _verify_stored_password(credentials: dict[str, str], password: str) -> bool:
+    if credentials.get("kind") == "portal_scrypt":
+        return _verify_portal_scrypt(password, credentials.get("password_hash", ""))
+    salt_hex = credentials.get("salt", "")
+    expected_hex = credentials.get("scrypt", "")
+    if not salt_hex or not expected_hex:
+        return False
+    digest = _derive(password, bytes.fromhex(salt_hex))
+    return hmac.compare_digest(digest, expected_hex)
+
+
+def set_web_password(state: Path, username: str, password: str) -> None:
+    username = username.strip()
+    if not username or len(username) > 100 or not username.isprintable():
+        raise ValueError("Enter a username of 1 to 100 characters.")
+    if not 15 <= len(password) <= 256 or not password.strip():
+        raise ValueError("Use a passphrase of 15 to 256 characters.")
+    salt = secrets.token_bytes(16)
+    _private_write(state / _PASSWORD, json.dumps({
+        "username": username, "salt": salt.hex(), "scrypt": _derive(password, salt)
+    }))
+
+
+def configure(state: Path) -> int:
+    import getpass
+    import sys
+
+    if not sys.stdin.isatty():
+        print("Set the Jaeger web password in an interactive terminal.", file=sys.stderr)
+        return 2
+    try:
+        username = input("Jaeger web username: ")
+        password = getpass.getpass("New Jaeger web passphrase (15 or more characters): ")
+        if password != getpass.getpass("Repeat the passphrase: "):
+            raise ValueError("Passphrases did not match.")
+        set_web_password(state, username, password)
+    except (OSError, EOFError, ValueError) as exc:
+        print(f"Could not save web login. {exc}", file=sys.stderr)
+        return 2
+    print("Jaeger web login saved. Sign in to reopen your workspace.")
+    return 0
+
+
+def _return_path(value: str) -> str:
+    if not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 for c in value):
+        return "/"
+    if urlsplit(value).path.startswith(("/web/", "/auth/", "/v1/", "/api/")):
+        return "/"
+    return value
+
+
+@dataclass
+class _Session:
+    username: str
+    revision: bytes
+    origin: str
+    expires: float
+    expiry: asyncio.TimerHandle | None = None
+    streams: set[asyncio.Transport] = field(default_factory=set)
+
+
+class WebLogin:
+    """A signed-in browser still has to pass the existing Gateway scope and origin checks."""
+
+    def __init__(self, state: Path, policy: GatewayAuthPolicy):
+        self.state_dir = Path(state)
+        self.password_file = self.state_dir / _PASSWORD
+        self.policy = policy
+        self.serves_ui = bool(policy.local_client_token or os.environ.get("JAEGER_WEBUI_DIR"))
+        self.sessions: dict[str, _Session] = {}
+        self.attempts: list[float] = []
+        self.verifier = asyncio.Lock()
+
+    def _portal_config_candidates(self) -> list[Path]:
+        candidates: list[Path] = []
+        explicit = os.environ.get(_PORTAL_ENV, "").strip()
+        if explicit:
+            candidates.append(Path(explicit).expanduser())
+        candidates.append(self.state_dir / _PORTAL_LOGIN_FILE)
+        # Reuse the user's already-configured Hermes Agent Portal basic_auth hash on the live
+        # ~/.jaeger profile so the browser & Mac app share one login without asking for a new password.
+        if (
+            not os.environ.get("PYTEST_CURRENT_TEST")
+            and os.environ.get("JAEGER_DISABLE_HERMES_PORTAL_LOGIN") != "1"
+        ):
+            try:
+                if self.state_dir.resolve() == (Path.home() / ".jaeger").resolve():
+                    candidates.append(Path.home() / ".hermes" / "config.yaml")
+            except OSError:
+                logger.debug("Could not resolve state_dir for portal fallback", exc_info=True)
+        return candidates
+
+    def _credentials(self) -> tuple[dict[str, str], bytes]:
+        try:
+            raw = self.password_file.read_bytes()
+            data = json.loads(raw)
+            if (isinstance(data, dict) and all(isinstance(data.get(k), str) and data[k]
+                    for k in ("username", "salt", "scrypt")) and len(bytes.fromhex(data["salt"])) == 16
+                    and len(bytes.fromhex(data["scrypt"])) == 32):
+                return {"kind": "web_scrypt", **data}, hashlib.sha256(raw).digest()
+        except (OSError, ValueError):
+            logger.debug("No standalone web-login.key in %s; checking portal credentials", self.state_dir)
+        for cfg_path in self._portal_config_candidates():
+            creds, rev = _load_portal_basic_auth(cfg_path)
+            if creds:
+                return creds, rev
+        return {}, b""
+
+    def _revoke(self, token: str) -> None:
+        session = self.sessions.pop(token, None)
+        if session:
+            if session.expiry:
+                session.expiry.cancel()
+            for stream in session.streams:
+                stream.close()
+
+    def _prune(self) -> None:
+        if not self.sessions:
+            return
+        revision = self._credentials()[1]
+        for token, session in list(self.sessions.items()):
+            if time.monotonic() >= session.expires or session.revision != revision:
+                self._revoke(token)
+
+    @staticmethod
+    def _origin(request: web.Request) -> str:
+        return f"{request.scheme}://{request.host}"
+
+    def _session(self, request: web.Request) -> _Session | None:
+        token = request.cookies.get(_COOKIE, "")
+        if not token:
+            return None
+        self._prune()
+        session = self.sessions.get(token)
+        if session and session.origin == self._origin(request):
+            return session
+        return None
+
+    @staticmethod
+    def _trusted_transport(request: web.Request) -> bool:
+        return request.secure or (
+            GatewayAuthPolicy._is_loopback(request.remote or "")
+            and GatewayAuthPolicy._is_loopback(request.url.host or "")
+            and not any(h in request.headers for h in ("Forwarded", "X-Forwarded-For", "X-Forwarded-Host"))
+        )
+
+    def _same_origin(self, request: web.Request) -> bool:
+        origin = request.headers.get("Origin")
+        if request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site"):
+            return False
+        if origin is not None:
+            return origin == self._origin(request)
+        return request.method in ("GET", "HEAD") and "websocket" not in request.headers.get("Upgrade", "").lower()
+
+    def is_machine(self, request: web.Request) -> bool:
+        return bool(self.policy._extract_token(request.headers)) and self.policy.verify_http(
+            request.headers, remote_addr=request.remote or "").allowed
+
+    def require_document(self, request: web.Request) -> None:
+        if self.is_machine(request):
+            return
+        if self._trusted_transport(request) and self._session(request):
+            return
+        target = urlencode({"next": _return_path(request.path_qs)})
+        raise web.HTTPFound("/web/login?" + target, headers=_NO_STORE)
+
+    async def login(self, request: web.Request) -> web.Response:
+        if not self._trusted_transport(request):
+            raise web.HTTPForbidden(text="Use HTTPS or open Jaeger on this computer.", headers=_NO_STORE)
+        credentials, revision = self._credentials()
+        target = _return_path(request.query.get("next", "/"))
+        error = ""
+        status = 200
+        if request.method == "POST":
+            if not self._same_origin(request):
+                raise web.HTTPForbidden(headers=_NO_STORE)
+            if request.content_type != "application/x-www-form-urlencoded" or not 0 < (request.content_length or 0) <= 8192:
+                raise web.HTTPBadRequest()
+            now = time.monotonic()
+            self.attempts[:] = [t for t in self.attempts if now - t < 60]
+            if len(self.attempts) >= 10:
+                raise web.HTTPTooManyRequests(text="Try again in a minute.", headers={**_NO_STORE, "Retry-After": "60"})
+            self.attempts.append(now)
+            form = await request.post()
+            target = _return_path(str(form.get("next", "/")))
+            username = str(form.get("username", "")).strip()
+            password = str(form.get("password", ""))
+            if credentials and len(password) <= 256:
+                async with self.verifier:
+                    pw_ok = await asyncio.to_thread(_verify_stored_password, credentials, password)
+                if (pw_ok
+                        and hmac.compare_digest(username.encode(), credentials["username"].encode())
+                        and revision == self._credentials()[1]):
+                    self._prune()
+                    self._revoke(request.cookies.get(_COOKIE, ""))
+                    if len(self.sessions) >= 64:
+                        self._revoke(next(iter(self.sessions)))
+                    token = secrets.token_urlsafe(32)
+                    self.sessions[token] = _Session(username, revision, self._origin(request), time.monotonic() + 12 * 3600)
+                    self.sessions[token].expiry = asyncio.get_running_loop().call_later(12 * 3600, self._revoke, token)
+                    response = web.HTTPSeeOther(target, headers=_NO_STORE)
+                    response.set_cookie(_COOKIE, token, httponly=True, samesite="Strict", secure=request.secure, path="/")
+                    raise response
+            error, status = "Check your username and password and try again.", 401
+        return web.Response(text=login_page(html.escape(target, quote=True), bool(credentials), error),
+                            content_type="text/html", status=status, headers={
+                                **_NO_STORE, "Referrer-Policy": "same-origin",
+                                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+                                "X-Frame-Options": "DENY",
+                            })
+
+    async def logout(self, request: web.Request) -> web.Response:
+        if not self._same_origin(request):
+            raise web.HTTPForbidden(headers=_NO_STORE)
+        if self._session(request):
+            self._revoke(request.cookies[_COOKIE])
+        response = web.HTTPSeeOther("/web/login", headers=_NO_STORE)
+        response.del_cookie(_COOKIE, path="/")
+        raise response
+
+    def guard_api(self, request: web.Request) -> None:
+        """All clients on a WebUI listener need a session or a Gateway credential."""
+        # An API-only embedder may discover static files in a developer checkout.
+        # Only its existing non-browser clients retain its supplied access policy.
+        if not self.serves_ui and not self.password_file.exists() and not (
+            request.cookies.get(_COOKIE) or "Sec-Fetch-Mode" in request.headers
+            or "text/html" in request.headers.get("Accept", "")
+        ):
+            return
+        if self.is_machine(request):
+            return
+        if request.path.startswith("/api/audio/") and request.headers.get("Authorization"):
+            return  # audio routes independently validate paired phone bearers
+        session = self._session(request)
+        if not session or not self._trusted_transport(request):
+            raise web.HTTPUnauthorized(text='{"ok":false,"error":"sign_in_required"}',
+                                       content_type="application/json", headers=_NO_STORE)
+        if not self._same_origin(request):
+            raise web.HTTPForbidden(headers=_NO_STORE)
+        request[WEB_USER] = session.username
+
+    async def track_stream(self, request: web.Request, response: web.StreamResponse) -> None:
+        if WEB_USER not in request or not (response.status == 101 or response.content_type == "text/event-stream"):
+            return
+        session = self._session(request)
+        stream = request.transport
+        if not stream:
+            return
+        if not session:
+            stream.close()
+            return
+        session.streams.add(stream)
+        if request.task:
+            request.task.add_done_callback(lambda _: session.streams.discard(stream))
+
+    def for_health(self, request: web.Request) -> str:
+        session = self._session(request)
+        if session and self._same_origin(request) and self._trusted_transport(request):
+            return session.username
+        return ""
+
+    def register(self, app: web.Application) -> None:
+        app[WEB_LOGIN] = self
+        app.router.add_get("/web/login", self.login)
+        app.router.add_post("/web/login", self.login)
+        app.router.add_post("/web/logout", self.logout)
+        app.on_response_prepare.append(self.track_stream)
+        app.on_shutdown.append(self.shutdown)
+
+    async def shutdown(self, _app: web.Application) -> None:
+        for token in list(self.sessions):
+            self._revoke(token)
+
+
+WEB_LOGIN = web.AppKey("jaeger_web_login", WebLogin)

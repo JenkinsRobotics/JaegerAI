@@ -10,7 +10,7 @@ Building from source? [Set up optional Mac signing](docs/macos-signing.md) with 
 ## What a first session looks like
 
 1. On an Apple Silicon Mac, open the supplied test bundle and double-click **Install Jaeger AI.command**. A Terminal window shows progress. Setup downloads Python and required packages. Allow the background item only on a designated test Mac. Stop if macOS blocks the download.
-2. Choose **Set up JaegerAI or try a guided task** in a new chat. Save your name. A plan check uses two short requests and counts against the provider's allowance. Only the experimental ChatGPT connector has an in-app test here. A successful check makes that plan the default.
+2. Set a Jaeger web username and passphrase when the installer prompts you. Sign in to the workspace, then open **View → Setup and suggestions → Set up JaegerAI or try a guided task** in a new chat. Save your name. A plan check uses two short requests and counts against the provider's allowance. Only the experimental ChatGPT connector has an in-app test here. A successful check makes that plan the default.
 3. Choose **Plan my day**. Edit the request to include three sample errands. Ask Jaeger to make a checklist in the test workspace, approve the proposed change and check the saved file. You can return to the chat later.
 4. View recorded usage under **Manage intelligence and usage**. A provider allowance, a separately billed API key and a model running on your Mac have different costs and limits. Check remaining allowance with your provider.
 
@@ -32,9 +32,12 @@ Want to run from source, inspect the modular `packages/jaeger-*` architecture, o
 git clone https://github.com/JenkinsRobotics/JaegerAI.git
 cd JaegerAI
 bash ./install.sh --profile full
+./jaeger web-password
 ./jaeger start
 ./jaeger doctor
 ```
+
+For a source installation, Jaeger automatically accepts your existing Jaeger/Hermes portal login when configured, or run `./jaeger web-password` to set or override a dedicated Jaeger web login. Sign out from the account menu above Settings. Web sessions expire after 12 hours or when the Gateway restarts.
 
 ### Verification Commands
 

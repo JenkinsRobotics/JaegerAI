@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
+from .web_login import WebLogin
 from .auth import GatewayAuthPolicy, _is_valid_local_host, _is_valid_ts_net_host
 from .contracts import CANONICAL_WS_PATH
 from .coordinator import RunCoordinator
@@ -302,6 +303,7 @@ def create_gateway_app(
 ) -> web.Application:
     """Create the standalone aiohttp Gateway + optional static WebUI application."""
     policy = auth or GatewayAuthPolicy(allow_loopback_unauthenticated=True)
+    login = WebLogin(store.db_path.parent, policy)
     started_at = time.time()
     extra_hosts = frozenset(h.strip().lower() for h in (os.environ.get("JAEGER_ALLOWED_HOSTS") or "").split(",") if h.strip())
 
@@ -324,6 +326,10 @@ def create_gateway_app(
                 host_only = raw_host
             if not _is_allowed_host(host_only, allow_private=policy.allow_private_network_unauthenticated, extra_hosts=extra_hosts):
                 return web.json_response({"ok": False, "error": "invalid Host header (DNS rebinding blocked)"}, status=403)
+        if request.path in {"/agent", "/events", "/api/modules", "/ui/config"} or request.path.startswith(
+            ("/agent/", "/shell/", "/deck/", "/composer/", "/avatars/", "/api/audio/")
+        ):
+            login.guard_api(request)
         if request.path == "/health" or not request.path.startswith("/v1/"):
             return await handler(request)
         if request.path == "/v1/peers/inbound" and request.method == "POST":
@@ -338,8 +344,11 @@ def create_gateway_app(
             q_tok = (request.query.get("token") or "").strip()
             if q_tok and "authorization" not in {k.lower() for k in ws_headers}:
                 ws_headers["Authorization"] = f"Bearer {q_tok}"
+            if not q_tok or policy._extract_token(ws_headers) in ("", policy.local_client_token):
+                login.guard_api(request)
             decision = policy.verify_websocket(ws_headers, remote_addr=request.remote or "")
         else:
+            login.guard_api(request)
             decision = policy.verify_http(request.headers, remote_addr=request.remote or "")
         if not decision.allowed:
             return web.json_response({"ok": False, "error": decision.reason}, status=401)
@@ -361,6 +370,7 @@ def create_gateway_app(
             raise
 
     app = web.Application(middlewares=[error_boundary_middleware, auth_middleware], client_max_size=40 * 1024 * 1024)
+    login.register(app)
     if kanban_board_provider is None and kanban_board is not None:
         kanban_board_provider = lambda: kanban_board
     board_probe = (lambda: kanban_board_provider().summary()) if kanban_board_provider is not None else None
@@ -695,6 +705,8 @@ def create_gateway_app(
 
     # Nexus is the only web UI: when its build exists it owns "/" and the SPA fallback
     # (last registered, so API routes, /health, assets and WebSocket endpoints keep winning).
+    if static_ui_dir is not None and (static_ui_dir / "index.html").is_file():
+        login.serves_ui = True
     if register_nexus_ui_routes(app) is None and static_ui_dir is not None and static_ui_dir.is_dir():
         ui_root = static_ui_dir.resolve()
         assets_dir = ui_root / "assets"
@@ -709,9 +721,12 @@ def create_gateway_app(
             if rel:
                 cand = (ui_root / rel).resolve()
                 if ui_root in cand.parents and cand.is_file():
+                    if cand.suffix.lower() in (".html", ".htm"):
+                        login.require_document(request)
                     return web.FileResponse(cand, headers=no_cache if rel in ("index.html", "sw.js", "manifest.webmanifest") else None)
             index = ui_root / "index.html"
             if index.is_file():
+                login.require_document(request)
                 return web.FileResponse(index, headers=no_cache)
             return web.Response(text="Jaeger UI bundle not built", status=503)
 
