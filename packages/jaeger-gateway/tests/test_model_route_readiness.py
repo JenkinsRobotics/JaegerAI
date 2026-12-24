@@ -98,6 +98,7 @@ async def test_empty_profile_only_checks_chosen_catalog_model_before_saving(tmp_
     monkeypatch.setattr(catalog, "discover_local_models", lambda _: [])
     for name in ("list_omlx_models", "list_resident_local_models", "list_resident_omlx_models"):
         monkeypatch.setattr(catalog, name, list)
+    monkeypatch.setattr(catalog, "discover_cli_subscription_models", lambda *a, **kw: [])
     app = create_gateway_app(
         store=store, coordinator=coordinator, hub=hub, models_provider=lambda: catalog.models_info(runtime),
         model_selector=lambda mid: catalog.select_model(runtime, mid),

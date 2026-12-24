@@ -365,7 +365,8 @@ def _count_verdicts(rows: list[dict[str, Any]]) -> dict[str, int]:
 EXPECTED_COUNTS = {"SYNTHETIC_PASS": 25, "HELD": 86, "NOT_PROVEN": 13, "rows": 124}
 
 
-def test_capability_matrix_from_observed_execution(tmp_path: Path) -> None:
+def test_capability_matrix_from_observed_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
     assert callable(plan_mail_triage)  # existing reader preserved, unused here
     rows = run_matrix()
     table = render_matrix(rows)

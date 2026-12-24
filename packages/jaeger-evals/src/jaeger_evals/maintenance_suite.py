@@ -230,7 +230,10 @@ with tempfile.TemporaryDirectory() as td:
     exp = svc.create_shipment(zone="local", weight_grams=500, shipment_id="s1_exp", priority="express")
     assert exp.price_cents > std.price_cents, "express must add surcharge"
     events = svc.list_audit_events("s1_exp")
-    assert len(events) >= 1 and events[0]["shipment_id"] == "s1_exp"
+    assert len(events) >= 1
+    first_ev = events[0]
+    ev_sid = first_ev["shipment_id"] if isinstance(first_ev, dict) else getattr(first_ev, "shipment_id", None)
+    assert ev_sid == "s1_exp", f"Unexpected audit event shipment_id: {first_ev!r}"
 print("PASS:3/3")
 """
 

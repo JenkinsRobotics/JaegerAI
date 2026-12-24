@@ -306,6 +306,7 @@ def test_canonical_active_model_preserves_provider_prefix_without_duplicate_entr
     monkeypatch.setattr(model_catalog_service, "list_resident_omlx_models", lambda: [])
     monkeypatch.setattr(model_catalog_service, "list_resident_local_models", lambda: [])
     monkeypatch.setattr(model_catalog_service, "ollama_client", lambda _rt: _FakeOllama([]))
+    monkeypatch.setattr(model_catalog_service, "discover_cli_subscription_models", lambda *a, **kw: [])
 
     sel = select_model(rt, "gemini:gemini-2.5-flash")
     assert sel["active"] == "gemini:gemini-2.5-flash"
