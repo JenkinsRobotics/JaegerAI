@@ -154,6 +154,8 @@ def register_droid_os_routes(
         return web.json_response({"ok": True, **expression_sync.doa.status()})
 
     async def post_droid_doa(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         if expression_sync is None:
             return web.json_response({"ok": False, "error": "doa tracker unavailable"}, status=501)
         body = await _optional_json(request)

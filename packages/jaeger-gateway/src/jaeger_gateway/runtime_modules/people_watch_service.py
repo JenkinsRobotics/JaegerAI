@@ -8,6 +8,7 @@ import re
 import time
 from typing import Any, Mapping
 
+from ..routes_perception_controls import policy_capture_enabled
 from .vision_camera_service import capture_fresh_droid_jpeg
 
 
@@ -155,6 +156,8 @@ def watch_along_recall(rt: Any, question: str, *, top_k: int = 8) -> dict[str, A
 
 
 def identify_room_people(rt: Any, *, center_on_primary: bool = False) -> dict[str, Any]:
+    if not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        return {"ok": False, "error": "camera_disabled", "total_faces": 0, "faces": []}
     if rt.governor.snapshot().get("estop_active"):
         return {"ok": False, "error": "estop_active", "total_faces": 0, "faces": []}
     try:
@@ -199,6 +202,8 @@ def remember_person(
     if not clean_name:
         return {"ok": False, "error": "name_required"}
     clean_role = (role or "friend").strip().lower() or "friend"
+    if enroll_camera and not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        return {"ok": False, "error": "camera_disabled"}
     res: dict[str, Any]
     if enroll_camera and not rt.governor.snapshot().get("estop_active"):
         try:

@@ -6,6 +6,7 @@ from typing import Any
 
 from jaeger_cognition import AVATAR_EMOTIONS, AVATAR_GESTURES, AVATAR_MOVES
 
+from ..runtime_modules.vision_camera_service import capture_droid_frame
 from . import ToolRegFn
 
 
@@ -188,7 +189,8 @@ def register_droid_vision_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "summary": {"type": "string", "default": ""},
             },
         },
-        lambda args: runtime.droid.capture_frame(
+        lambda args: capture_droid_frame(
+            runtime,
             device_index=str(args.get("device_index") or "0"),
             summary=str(args.get("summary") or ""),
         ),

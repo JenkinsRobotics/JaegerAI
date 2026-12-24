@@ -31,6 +31,7 @@ from .routes_helpers import (
     optional_json_body,
     owner_local_only,
 )
+from .routes_perception_controls import capture_enabled, policy_capture_enabled
 from .stream import format_sse
 
 
@@ -144,7 +145,13 @@ def register_nexus_compat_routes(
                 if not changed["live_vision"] and callable(live_vision_controller.get("stop")):
                     effects["live_vision"] = await _safe_effect(live_vision_controller["stop"])
                 elif changed["live_vision"] and callable(live_vision_controller.get("start")):
-                    effects["live_vision"] = {"ok": False, "error": "estop_active"} if estop else await _safe_effect(live_vision_controller["start"])
+                    cam_ok = capture_enabled(request, "camera") if request is not None else policy_capture_enabled(state_dir, "camera")
+                    if estop:
+                        effects["live_vision"] = {"ok": False, "error": "estop_active"}
+                    elif not cam_ok:
+                        effects["live_vision"] = {"ok": False, "error": "camera_disabled"}
+                    else:
+                        effects["live_vision"] = await _safe_effect(live_vision_controller["start"])
             elif request is not None:
                 lv_handler = _find_route_handler("POST", "/v1/droid/live-vision/start" if changed["live_vision"] else "/v1/droid/live-vision/stop")
                 if lv_handler is not None:
@@ -340,6 +347,8 @@ def register_nexus_compat_routes(
     async def agent_transcribe(request: web.Request) -> web.Response:
         if (err := _auth_compat(request)) is not None:
             return err
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         if transcribe_clip_fn is None:
             return web.json_response({"ok": False, "error": "transcribe unavailable"}, status=501)
         raw = await request.read()
@@ -445,12 +454,16 @@ def register_nexus_compat_routes(
             "native_deck": deck.status(),
         })
 
-    async def _dispatch(act: str, args: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    async def _dispatch(act: str, args: dict[str, Any], *, request: web.Request | None = None) -> tuple[int, dict[str, Any]]:
+        cam_ok = (lambda: capture_enabled(request, "camera")) if request is not None else (lambda: policy_capture_enabled(state_dir, "camera"))
+        mic_ok = (lambda: capture_enabled(request, "microphone")) if request is not None else (lambda: policy_capture_enabled(state_dir, "microphone"))
         return await dispatch_deck_action(
             act, args, droid_actor=droid_actor, droid_embodiment=droid_embodiment,
             headless_voice=headless_voice, headlights=hl, governor=governor,
             live_vision_controller=live_vision_controller, watch_along_controller=watch_along_controller,
             system_monitor_getter=system_monitor_getter,
+            camera_allowed=cam_ok,
+            mic_allowed=mic_ok,
         )
 
     async def _physical_key(act: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -487,7 +500,7 @@ def register_nexus_compat_routes(
             except ValueError as exc:
                 return web.json_response({"ok": False, "error": str(exc)}, status=400)
             return await _finish_module_update(request, changed, action="preset.apply")
-        status_code, payload = await _dispatch(act, body.get("args") or {})
+        status_code, payload = await _dispatch(act, body.get("args") or {}, request=request)
         return web.json_response(payload, status=status_code)
 
     async def deck_wallpapers_route(request: web.Request) -> web.Response:

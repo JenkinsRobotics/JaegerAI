@@ -85,9 +85,24 @@ def _save_policy(path: Path, data: dict[str, Any]) -> None:
 POLICY_PATH = web.AppKey("perception_policy_path", Path)
 
 
-def capture_enabled(request, device):
+def _policy_key_for_device(device: str) -> str:
+    norm = str(device or "").strip().lower()
+    if norm in ("mic", "microphone"):
+        return "microphone_enabled"
+    return f"{norm}_enabled"
+
+
+def policy_capture_enabled(state_dir: Path | str | None, device: str) -> bool:
+    """Fail-closed check against ``<state_dir>/perception_policy.json`` for runtime/tool paths."""
+    if state_dir is None:
+        return False
+    policy_path = Path(state_dir) / "perception_policy.json"
+    return _load_policy(policy_path).get(_policy_key_for_device(device)) is True
+
+
+def capture_enabled(request: web.Request, device: str) -> bool:
     path = request.app.get(POLICY_PATH)
-    return path is None or _load_policy(path).get(device + "_enabled") is True
+    return path is None or _load_policy(path).get(_policy_key_for_device(device)) is True
 
 
 def register_perception_control_routes(app: web.Application, *, state_dir: Path, vision=None, voice=None) -> None:

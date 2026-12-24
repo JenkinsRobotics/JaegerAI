@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from jaeger_orchestration import PriorityTier
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
+from ..routes_perception_controls import policy_capture_enabled
 from .avatar_expression_bridge import publish_session_ui_event
 from .turn_model_router import base_model
 from .vision_inference_service import call_ollama_vision, vision_model_candidates
@@ -56,6 +57,8 @@ def live_vision_start(
     rt: Any, *, device_index: str = "0", poll_interval_s: float = 1.0, min_scene_gap_s: float = 2.0
 ) -> dict[str, Any]:
     """(Re)configure and start the live camera reasoning loop; streams vision.* SSE events."""
+    if not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        return {"ok": False, "error": "camera_disabled", "status": rt.live_vision.status()}
     if rt.governor.snapshot().get("estop_active"):
         return {"ok": False, "error": "estop_active", "status": rt.live_vision.status()}
     obs = rt.droid.observe()
@@ -173,7 +176,16 @@ def describe_shared_live_vision(rt: Any, raw: bytes) -> str | None:
     return scene or raw_text or None
 
 
+def capture_droid_frame(rt: Any, *, device_index: str = "0", summary: str = "") -> dict[str, Any]:
+    """Policy-gated single camera frame capture for runtime/tool callers."""
+    if not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        return {"ok": False, "error": "camera_disabled"}
+    return dict(rt.droid.capture_frame(device_index=device_index, summary=summary))
+
+
 def capture_fresh_droid_jpeg(rt: Any, *, summary: str = "people_scan") -> bytes:
+    if not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        raise RuntimeError("camera_disabled: camera capture is disabled by perception policy.")
     if rt._shared_droid_camera:
         sample = rt.droid.shared_camera_sample()
         if sample is not None and sample[0]:
@@ -190,6 +202,8 @@ def capture_fresh_droid_jpeg(rt: Any, *, summary: str = "people_scan") -> bytes:
 
 
 def identify_droid_objects(rt: Any) -> dict[str, Any]:
+    if not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        raise RuntimeError("camera_disabled: camera capture is disabled by perception policy.")
     if rt.governor.snapshot().get("estop_active"):
         raise RuntimeError("Droid camera access is paused by E-Stop.")
     obs = rt.droid.observe()
@@ -237,6 +251,8 @@ def look_at_droid(rt: Any, question: str) -> dict[str, Any]:
         raise RuntimeError("Droid camera is off (privacy shutter latched). Use droid_act camera_on to re-enable.")
     if obs.get("sleeping"):
         raise RuntimeError("Droid is asleep (camera parked). Wake Droid first.")
+    if not policy_capture_enabled(getattr(rt, "state_dir", None), "camera"):
+        raise RuntimeError("camera_disabled: camera capture is disabled by perception policy.")
 
     if rt._shared_droid_camera:
         pose = rt.droid.read_gimbal_pose()

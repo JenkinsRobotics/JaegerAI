@@ -708,7 +708,8 @@ async def test_droid_status_sleep_wake_estop_and_transcribe_routes(
             assert wk_json["pose"]["pan_deg"] == 0.0 and wk_json["pose"]["tilt_deg"] == 0.0
             assert ptz_calls[-2:] == [[str(ptz), "abs", "0", "0"], [str(ptz), "zoom", "100"]]
 
-            # /v1/droid/transcribe surfaces sleep intent only for real sleep commands
+            # /v1/droid/transcribe requires explicit microphone_enabled opt-in, then surfaces sleep intent
+            assert (await client.put("/v1/perception/policy", json={"microphone_enabled": True})).status == 200
             monkeypatch.setattr(
                 "jaeger_gateway.server.transcribe_clip",
                 lambda _audio, enroll=False, require_speaker_gate=True: {"transcript": "Jaeger, go to sleep"},

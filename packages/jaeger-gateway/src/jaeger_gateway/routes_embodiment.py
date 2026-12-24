@@ -195,6 +195,8 @@ def register_embodiment_routes(
         return web.json_response(dict(res), status=200 if res.get("ok") else 409)
 
     async def droid_look_route(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=403)
         if droid_looker is None:
             return web.json_response({"ok": False, "error": "droid vision unavailable"}, status=501)
         body = await optional_json_body(request)
@@ -246,9 +248,12 @@ def register_embodiment_routes(
         return web.json_response(dict(res), status=200 if res.get("ok") else 409)
 
     async def droid_people_enroll(request: web.Request) -> web.Response:
+        body = await optional_json_body(request)
+        enroll_camera = bool(body.get("enroll_camera", True))
+        if enroll_camera and not capture_enabled(request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled"}, status=403)
         if people_controller is None:
             return web.json_response({"ok": False, "error": "people registry unavailable"}, status=501)
-        body = await optional_json_body(request)
         name = str(body.get("name") or "").strip()
         if not name:
             return web.json_response({"ok": False, "error": "name is required"}, status=400)
@@ -256,7 +261,7 @@ def register_embodiment_routes(
             people_controller["enroll"], name=name, role=str(body.get("role") or "friend"), notes=str(body.get("notes") or ""),
             position=str(body.get("position") or "auto"),
             face_slot=int(body["face_slot"]) if body.get("face_slot") is not None else None,
-            enroll_camera=bool(body.get("enroll_camera", True)),
+            enroll_camera=enroll_camera,
         )
         return web.json_response(dict(res), status=200 if res.get("ok") else 409)
 
@@ -268,6 +273,8 @@ def register_embodiment_routes(
         return web.json_response({"ok": removed, "person_id": pid}, status=200 if removed else 404)
 
     async def droid_detections(_request: web.Request) -> web.Response:
+        if not capture_enabled(_request, "camera"):
+            return web.json_response({"ok": False, "error": "camera_disabled", "faces": [], "objects": []}, status=403)
         if droid_embodiment is None or not hasattr(droid_embodiment, "latest_detections"):
             return web.json_response({"ok": False, "faces": [], "objects": []}, status=501)
         return web.json_response({"ok": True, **dict(await asyncio.to_thread(droid_embodiment.latest_detections))})
@@ -295,6 +302,8 @@ def register_embodiment_routes(
         return web.json_response(dict(await asyncio.to_thread(watch_along_controller["ingest_media"], await optional_json_body(request))))
 
     async def watch_room_check_route(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         if watch_along_controller is None:
             return web.json_response({"ok": False, "error": "watch_along unavailable"}, status=501)
         return web.json_response(dict(await asyncio.to_thread(watch_along_controller["room_check"], await optional_json_body(request))))
@@ -330,6 +339,8 @@ def register_embodiment_routes(
     voice_lock = asyncio.Lock()
 
     async def droid_transcribe(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         dictation = request.path == "/v1/voice/transcribe"
         if dictation and not owner_local_only(request):
             return web.json_response({"error": "Dictation requires local owner access."}, status=403)
@@ -396,6 +407,8 @@ def register_embodiment_routes(
             return response
 
     async def presence_voice_hear(request: web.Request) -> web.Response:
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         if voice_presence is None:
             return web.json_response({"ok": False, "error": "voice presence unavailable"}, status=501)
         body = await request.json()

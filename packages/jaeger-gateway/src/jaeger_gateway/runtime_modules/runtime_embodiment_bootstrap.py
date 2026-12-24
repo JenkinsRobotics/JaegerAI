@@ -16,6 +16,7 @@ from jaeger_realtime import RealtimeVoiceSession
 from ..multimodal_turn import PanTiltLandmarkMap
 from .channel_bridge_service import register_configured_channels
 from .droid_embodiment_bridge import on_droid_reflex_event
+from .embodiment_drivers_bridge import build_embodiment_driver_registry
 from .people_watch_service import on_media_playback_segment
 from .runtime_config_helpers import _env_truthy, legacy_addon_available
 from .vision_camera_service import (
@@ -193,5 +194,12 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
         boot_id=rt.estop_latch.boot_id,
     )
     rt.ros2_bridge = ROS2ZenohBridge(supervisor=rt.safety_supervisor)
+    rt.embodiment_drivers = build_embodiment_driver_registry(
+        chassis_profile=getattr(rt, "chassis_profile", None),
+        estop_latch=getattr(rt, "estop_latch", None),
+        safety_supervisor=getattr(rt, "safety_supervisor", None),
+        device_registry=getattr(rt, "device_registry", None),
+        dry_run=True,
+    )
     if rt._shared_droid_camera:
         rt._droid_scene_gate = WakeOnChangeGate(min_wake_interval_s=3.0, heartbeat_s=30.0)

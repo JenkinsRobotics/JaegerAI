@@ -338,6 +338,10 @@ def _register_audio_stream_routes(
 
     async def transcribe_stream_ws(request: web.Request) -> web.StreamResponse:
         await require_auth(request)
+        from ...routes_perception_controls import capture_enabled
+
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         ws = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024)
         await ws.prepare(request)
         buf = bytearray()

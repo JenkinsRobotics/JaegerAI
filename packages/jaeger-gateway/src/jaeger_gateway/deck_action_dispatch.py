@@ -28,6 +28,8 @@ async def dispatch_deck_action(
     live_vision_controller: Mapping[str, Callable[..., Any]] | None = None,
     watch_along_controller: Mapping[str, Callable[..., Any]] | None = None,
     system_monitor_getter: Callable[[], dict[str, Any]] | None = None,
+    camera_allowed: Callable[[], bool] | None = None,
+    mic_allowed: Callable[[], bool] | None = None,
 ) -> tuple[int, dict[str, Any]]:
     """Execute one Stream Deck plugin action and return `(http_status, json_payload)`."""
     estop = governor_estop_active(governor)
@@ -44,11 +46,15 @@ async def dispatch_deck_action(
         return {"ok": False, "error": "droid_unavailable"}
 
     if act in ("droid.camera_on", "droid.camera_off", "droid.center"):
+        if act == "droid.camera_on" and camera_allowed is not None and not camera_allowed():
+            return 403, {"ok": False, "error": "camera_disabled"}
         return 200, await _droid(act.removeprefix("droid."), args)
 
     if act == "droid.camera_toggle":
         obs = droid_embodiment.observe() if droid_embodiment is not None else {}
         nxt = "camera_off" if bool(obs.get("awake")) else "camera_on"
+        if nxt == "camera_on" and camera_allowed is not None and not camera_allowed():
+            return 403, {"ok": False, "error": "camera_disabled"}
         return 200, await _droid(nxt)
 
     if act == "droid.look_left":
@@ -73,6 +79,8 @@ async def dispatch_deck_action(
         if bool(headless_voice.running):
             res = dict(await asyncio.to_thread(headless_voice.stop, reason="stream_deck"))
         else:
+            if mic_allowed is not None and not mic_allowed():
+                return 403, {"ok": False, "error": "microphone_disabled"}
             res = dict(await asyncio.to_thread(headless_voice.start, reason="stream_deck"))
         return 200, res
 
@@ -84,9 +92,19 @@ async def dispatch_deck_action(
     if act == "droid.wake_ritual":
         if estop:
             return 200, {"ok": False, "error": "estop_active"}
-        droid_res = await _droid("wake")
-        voice_res = dict(await asyncio.to_thread(headless_voice.start, reason="wake_ritual")) if headless_voice is not None else None
-        return 200, {"ok": bool(droid_res.get("ok", True)), "droid": droid_res, "voice": voice_res}
+        droid_res = (
+            {"ok": False, "error": "camera_disabled"}
+            if (camera_allowed is not None and not camera_allowed())
+            else await _droid("wake")
+        )
+        if headless_voice is None:
+            voice_res = None
+        elif mic_allowed is not None and not mic_allowed():
+            voice_res = {"ok": False, "error": "microphone_disabled"}
+        else:
+            voice_res = dict(await asyncio.to_thread(headless_voice.start, reason="wake_ritual"))
+        ok_both = bool(droid_res.get("ok", True)) and (voice_res is None or bool(voice_res.get("ok", True)))
+        return (200 if ok_both else 403), {"ok": ok_both, "droid": droid_res, "voice": voice_res}
 
     if act == "droid.sleep_mode":
         voice_res = dict(await asyncio.to_thread(headless_voice.stop, reason="sleep_mode")) if headless_voice is not None else None
@@ -99,6 +117,8 @@ async def dispatch_deck_action(
             return 200, {"ok": False, "error": "live_vision_unavailable"}
         st = await asyncio.to_thread(_call_ctrl, live_vision_controller, "status")
         running = bool(st.get("running"))
+        if not running and camera_allowed is not None and not camera_allowed():
+            return 403, {"ok": False, "error": "camera_disabled"}
         res = await asyncio.to_thread(_call_ctrl, live_vision_controller, "stop" if running else "start")
         return 200, res
 

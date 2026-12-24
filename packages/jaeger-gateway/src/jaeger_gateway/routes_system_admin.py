@@ -18,6 +18,7 @@ from .diagnostics_token import (
 )
 from .module_manager import ModuleManager
 from .modules import ModuleToggleRegistry
+from .routes_perception_controls import capture_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -276,9 +277,10 @@ def register_system_admin_routes(
         }
         return overlay
 
-    async def _apply_module_side_effects(changed: dict[str, bool]) -> dict[str, Any]:
+    async def _apply_module_side_effects(changed: dict[str, bool], request: web.Request | None = None) -> dict[str, Any]:
         effects: dict[str, Any] = {}
         estop_active = governor_estop_active(governor)
+        cam_ok = capture_enabled(request, "camera") if request is not None else True
         if "live_vision" in changed and live_vision_controller is not None:
             if not changed["live_vision"] and callable(live_vision_controller.get("stop")):
                 try:
@@ -288,6 +290,8 @@ def register_system_admin_routes(
             elif changed["live_vision"] and callable(live_vision_controller.get("start")):
                 if estop_active:
                     effects["live_vision"] = {"ok": False, "error": "estop_active"}
+                elif not cam_ok:
+                    effects["live_vision"] = {"ok": False, "error": "camera_disabled"}
                 else:
                     try:
                         effects["live_vision"] = await asyncio.to_thread(live_vision_controller["start"])
@@ -329,7 +333,7 @@ def register_system_admin_routes(
                 return web.json_response({"ok": False, "error": "Provide 'preset', 'cycle_preset', 'module', or 'modules'"}, status=400)
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        side_effects = await _apply_module_side_effects(changed)
+        side_effects = await _apply_module_side_effects(changed, request)
         snap = modules.snapshot(_module_runtime_overlay())
         emit_global(global_bus, "module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
         return web.json_response({**snap, "changed": changed, "side_effects": side_effects})
@@ -342,7 +346,7 @@ def register_system_admin_routes(
             _, changed = modules.set_module(module_id, None if enabled is None else bool(enabled))
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
-        side_effects = await _apply_module_side_effects(changed)
+        side_effects = await _apply_module_side_effects(changed, request)
         snap = modules.snapshot(_module_runtime_overlay())
         emit_global(global_bus, "module.state_changed", {"preset": snap["preset"], "changed": changed, "modules": snap["modules"]})
         return web.json_response({**snap, "changed": changed, "side_effects": side_effects})

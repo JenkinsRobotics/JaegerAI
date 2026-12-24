@@ -177,6 +177,7 @@ async def test_nexus_compat_modules_and_deck_action_overlay_side_effects(tmp_pat
             assert d0["modules"]["camera_gimbal"]["available"] is True
             assert d0["modules"]["live_vision"]["available"] is True
 
+            assert (await client.put("/v1/perception/policy", json={"camera_enabled": True})).status == 200
             r1 = await client.post("/api/modules", json={"preset": "droid"})
             assert r1.status == 200
             d1 = await r1.json()

@@ -116,7 +116,8 @@ async def test_gateway_system_modules_routes_side_effects_and_estop_guard(tmp_pa
             assert d0["modules"]["camera_gimbal"]["available"] is True
             assert d0["modules"]["camera_gimbal"]["running"] is False
 
-            # Switch to Droid preset -> wakes camera + starts live vision + emits SSE event
+            # Grant camera_enabled opt-in, then switch to Droid preset -> wakes camera + starts live vision + emits SSE event
+            assert (await client.put("/v1/perception/policy", json={"camera_enabled": True})).status == 200
             r1 = await client.post("/v1/system/modules", json={"preset": "droid"})
             assert r1.status == 200
             d1 = await r1.json()

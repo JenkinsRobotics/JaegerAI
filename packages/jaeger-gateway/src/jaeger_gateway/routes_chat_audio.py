@@ -20,6 +20,7 @@ from aiohttp import web
 from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
+from .routes_perception_controls import capture_enabled
 
 
 def _decode_data_url(data_url: str) -> bytes:
@@ -95,6 +96,8 @@ def register_chat_audio_routes(
     async def transcribe(request: web.Request) -> web.Response:
         if (err := await _auth(request)) is not None:
             return err
+        if not capture_enabled(request, "microphone"):
+            return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         if transcribe_clip_fn is None:
             return web.json_response({"ok": False, "error": "Local transcription unavailable."}, status=501)
         ctype = (request.content_type or "").lower()
