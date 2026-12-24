@@ -1,0 +1,48 @@
+{
+  "artifact_refs": [
+    {
+      "kind": "repo_artifact",
+      "path": "docs/evidence/wave3_isolated_qualification_report.json",
+      "sha256": "6e65560cf4c195da13141e9800a9623f30b75f7848a53512e077ce614489892a"
+    }
+  ],
+  "environment_class": "isolated_runtime",
+  "executed_utc": "2026-12-24T22:47:39.811543Z",
+  "git_commit": "25dc30f0c26151d7033e6341872907107ab20bc4",
+  "integrity_sha256": "f27fa51e265075091ad59b47951c712fd28aa6b1819a42d4a4027a60cf37a18d",
+  "methodology": "Booted an isolated ModularGatewayRuntime and aiohttp HTTP server on an ephemeral loopback port (127.0.0.1:0) backed by a disposable tmp JAEGER_STATE_DIR and tmp workspace, then executed 10 real end-to-end operational probes with fresh SQLite WAL read-backs and zero touches to ~/.jaeger, ~/.hermes, live servers, physical hardware, or metered LLM endpoints.",
+  "outcome": "pass",
+  "owner_acceptance": "pending",
+  "receipt_id": "rcpt_wave3_isolated_runtime_qualification",
+  "remaining_limitations": [
+    "Executed in isolated_runtime with disposable SQLite WAL state and deterministic stubs for physical hardware, OS GUI quartz events, and external browser networking.",
+    "Physical hardware HIL bench verification (ESP32/STM32 serial, motors, sensors, LED rings) remains Wave 4.",
+    "Live macOS TCC desktop/browser pilots and sustained real-world owner acceptance remain Wave 4."
+  ],
+  "requirement_ids": [
+    "A-02",
+    "A-05",
+    "A-07",
+    "A-08",
+    "A-09",
+    "B-03",
+    "B-04",
+    "B-05",
+    "B-07",
+    "B-10",
+    "C-03",
+    "C-04",
+    "C-05",
+    "C-06",
+    "C-07",
+    "D-01",
+    "D-03",
+    "D-04",
+    "D-05",
+    "E-02",
+    "E-04"
+  ],
+  "runtime_build_id": "0.0.9+25dc30f0c261",
+  "schema": "jaeger-verification-receipt/v1",
+  "test_identity": "scripts/qualify_wave3_isolated.py::wave3_isolated_runtime_qualification"
+}

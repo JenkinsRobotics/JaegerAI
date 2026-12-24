@@ -210,7 +210,9 @@ def build_skills_index_prompt(
     """Render a compact, token-bounded ``<available_skills>`` progressive-disclosure block.
 
     When ``query`` is empty (the default for cache-stable system prompts), entries are
-    ordered deterministically (workspace skills first, then alphabetical by name).
+    ordered deterministically: workspace skills (tier 0), ``jaeger-*`` platform skills in
+    state (tier 1), remaining state skills (tier 2), then shared skills (tier 3), sorted
+    alphabetically within each tier.
     When ``query`` is provided, relevant skills are prioritized before remaining entries.
     """
     entries = discover_safe_skill_entries(
@@ -229,8 +231,18 @@ def build_skills_index_prompt(
         seen = {e.name for e in ordered}
         ordered.extend(e for e in entries if e.name not in seen)
     else:
-        _source_rank = {"workspace": 0, "state": 1, "shared": 2}
-        ordered = sorted(entries, key=lambda e: (_source_rank.get(e.source, 3), e.name))
+        def _sort_key(entry: SkillIndexEntry) -> tuple[int, str]:
+            if entry.source == "workspace":
+                return (0, entry.name)
+            if entry.source == "state" and entry.name.startswith("jaeger-"):
+                return (1, entry.name)
+            if entry.source == "state":
+                return (2, entry.name)
+            if entry.source == "shared":
+                return (3, entry.name)
+            return (4, entry.name)
+
+        ordered = sorted(entries, key=_sort_key)
 
     header = (
         "\n<available_skills>\n"
@@ -245,7 +257,7 @@ def build_skills_index_prompt(
     for entry in ordered:
         if len(lines) >= cap:
             break
-        desc = entry.description[:135].rstrip(".")
+        desc = entry.description[:85].rstrip(" .")
         row = f"\n- {entry.name}: {desc}"
         if used + len(row) > budget:
             break
@@ -254,13 +266,34 @@ def build_skills_index_prompt(
 
     if not lines:
         return ""
-    remaining = len(ordered) - len(lines)
-    more_note = (
-        f"\n- (+{remaining} more available via `search_workspace_skills`)"
-        if remaining > 0 and used + 56 <= budget
-        else ""
-    )
-    return header + "".join(lines) + more_note + footer
+
+    rest = ordered[len(lines):]
+    extra_names: list[str] = []
+    more_installed = ""
+    if rest:
+        prefix = "\nMore installed: "
+        cur_len = len(prefix)
+        for idx, entry in enumerate(rest):
+            piece = entry.name if not extra_names else f", {entry.name}"
+            still_hidden = len(rest) - (idx + 1)
+            note_reserve = (
+                len(f"\n- (+{still_hidden} more available via `search_workspace_skills`)")
+                if still_hidden > 0
+                else 0
+            )
+            if used + cur_len + len(piece) + note_reserve <= budget:
+                extra_names.append(entry.name)
+                cur_len += len(piece)
+            else:
+                break
+        if extra_names:
+            more_installed = prefix + ", ".join(extra_names)
+            used += len(more_installed)
+
+    remaining = len(rest) - len(extra_names)
+    more_note_text = f"\n- (+{remaining} more available via `search_workspace_skills`)"
+    more_note = more_note_text if remaining > 0 and used + len(more_note_text) <= budget else ""
+    return header + "".join(lines) + more_installed + more_note + footer
 
 
 __all__ = [

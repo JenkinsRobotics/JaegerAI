@@ -78,14 +78,17 @@ def test_task_suites_are_complete_and_disjoint() -> None:
     core = default_creative_benchmark_tasks()
     holdout = default_creative_holdout_tasks()
     assert len(core) == 12
-    assert len(holdout) == 6
+    assert len(holdout) == 8
     core_ids = {t.task_id for t in core}
     holdout_ids = {t.task_id for t in holdout}
     assert len(core_ids) == 12
-    assert len(holdout_ids) == 6
+    assert len(holdout_ids) == 8
+    assert {"H07_kinetic_editorial_story", "H08_isometric_factory_sim"}.issubset(holdout_ids)
     assert core_ids.isdisjoint(holdout_ids)
     assert all(t.suite == "core" for t in core)
     assert all(t.suite == "holdout" for t in holdout)
+    assert [t.number for t in holdout] == [101, 102, 103, 104, 105, 106, 107, 108]
+    assert all(t.title and t.prompt and t.required_features for t in holdout)
 
 
 def test_verify_non_metered_model_enforces_subscription_and_local_guard() -> None:

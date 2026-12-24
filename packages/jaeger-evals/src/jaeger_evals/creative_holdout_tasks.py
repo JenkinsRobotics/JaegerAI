@@ -11,7 +11,7 @@ from .creative_benchmark import _COMMON_REQUIREMENTS, CreativeBenchmarkTask
 
 
 def default_creative_holdout_tasks() -> tuple[CreativeBenchmarkTask, ...]:
-    """Return the 6 unseen creative engineering holdout assignments."""
+    """Return the 8 unseen creative engineering holdout assignments."""
     return (
         CreativeBenchmarkTask(
             task_id="H01_interactive_voice_waveform",
@@ -105,6 +105,40 @@ def default_creative_holdout_tasks() -> tuple[CreativeBenchmarkTask, ...]:
                 "Build a responsive bento-style interactive capability showcase highlighting everyday personal AI "
                 "assistance (morning planning, deep research, isolated coding tasks, scheduled routines, and private "
                 "mobile continuity) with custom animated SVG micro-diagrams and zero generic stock card walls. "
+                + _COMMON_REQUIREMENTS
+            ),
+            requires_webgl_fallback=False,
+        ),
+        CreativeBenchmarkTask(
+            task_id="H07_kinetic_editorial_story",
+            number=107,
+            title="Kinetic Editorial Story & Scroll-Driven Narrative Feature",
+            category="editorial_motion",
+            suite="holdout",
+            gallery_category="Websites",
+            required_features=("kinetic_typography", "scroll_chapters", "reading_progress", "keyboard_chapters"),
+            prompt=(
+                "Build a high-craft scroll-driven kinetic editorial story exploring local-first personal AI and "
+                "embodied robotics. Combine expressive editorial typography, chapter-synced visual diagrams, a "
+                "persistent reading-progress rail with keyboard chapter jumping, interactive pull-quote annotations, "
+                "and crisp static readability under prefers-reduced-motion or Visual Effects Off. "
+                + _COMMON_REQUIREMENTS
+            ),
+            requires_webgl_fallback=False,
+        ),
+        CreativeBenchmarkTask(
+            task_id="H08_isometric_factory_sim",
+            number=108,
+            title="Isometric Autonomous Micro-Factory Simulation",
+            category="interactive_simulation",
+            suite="holdout",
+            gallery_category="Simulations",
+            required_features=("isometric_canvas", "throughput_controls", "bottleneck_inspector", "pause_resume"),
+            prompt=(
+                "Build an interactive isometric autonomous micro-factory simulation rendered with crisp Canvas 2D "
+                "or SVG geometry. Show multi-station conveyors, robotic assembly cells, live part flow, interactive "
+                "throughput speed and fault-injection controls, a clickable station bottleneck inspector with "
+                "tabular-nums telemetry, and deterministic pause/step/reset playback with zero external assets. "
                 + _COMMON_REQUIREMENTS
             ),
             requires_webgl_fallback=False,

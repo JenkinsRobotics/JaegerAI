@@ -186,3 +186,83 @@ def test_reflector_synthesizes_concrete_procedural_skill_without_leaking_secrets
     # And hidden when cross-project sharing is off
     idx_isolated = skills_index_prompt_block(rt, workspace=rt.workspace, share_owner_context=False)
     assert eng_out.skill_captured not in idx_isolated
+
+
+def test_jaeger_platform_skills_stay_visible_and_cache_stable_with_many_early_skills(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    from jaeger_gateway.runtime_modules.memory_wiki_service import skills_index_prompt_block
+
+    ws = tmp_path / "workspace"
+    state = tmp_path / "state"
+    shared = tmp_path / "shared"
+    ws.mkdir()
+    state.mkdir()
+    shared.mkdir()
+
+    # Workspace skill (tier 0)
+    _write_skill(
+        ws,
+        "zzz-workspace-playbook",
+        "---\nname: zzz-workspace-playbook\n"
+        "description: Workspace-specific verification checklist for local builds.\n---\n\n"
+        "## Procedure\n1. Inspect diff.\n2. Run tests.\n3. Confirm clean output.\n",
+    )
+
+    # 25+ alphabetically earlier skills in state & shared that previously crowded out jaeger-* skills
+    for idx in range(1, 27):
+        slug = f"aaa-{idx:02d}-helper"
+        target = state if idx <= 15 else shared
+        _write_skill(
+            target,
+            slug,
+            f"---\nname: {slug}\n"
+            f"description: Alphabetically early helper playbook number {idx:02d} with a deliberately verbose description for budget testing.\n---\n\n"
+            "## Procedure\n1. Read inputs.\n2. Execute step.\n3. Verify output.\n",
+        )
+
+    # Platform jaeger-* skills in state (tier 1)
+    for slug, desc in (
+        ("jaeger-ui-craft", "High-craft visual web UI, motion, accessibility, and browser verification playbook."),
+        ("jaeger-verify-release", "Deterministic release verification and receipt checks for JaegerAI."),
+    ):
+        _write_skill(
+            state,
+            slug,
+            f"---\nname: {slug}\ndescription: {desc}\n---\n\n"
+            "## Procedure\n1. Inspect design tokens.\n2. Build artifact.\n3. Verify in headless browser.\n",
+        )
+
+    monkeypatch.setenv("JAEGER_SHARED_SKILLS_DIR", str(shared / "skills"))
+    rt = SimpleNamespace(state_dir=state, workspace=ws)
+
+    block1 = skills_index_prompt_block(rt, workspace=ws, share_owner_context=True)
+    assert "<available_skills>" in block1
+    assert len(block1) <= 2200
+    assert "zzz-workspace-playbook" in block1
+    assert "jaeger-ui-craft" in block1
+    assert "jaeger-verify-release" in block1
+
+    # Tier ordering: workspace (0) < state jaeger-* (1) < other state (2)
+    assert block1.index("zzz-workspace-playbook") < block1.index("jaeger-ui-craft")
+    assert block1.index("jaeger-ui-craft") < block1.index("jaeger-verify-release")
+    assert block1.index("jaeger-verify-release") < block1.index("aaa-01-helper")
+
+    # Compact More installed overflow list works within budget when cap stops bullets early
+    capped = build_skills_index_prompt(
+        [("workspace", ws, False), ("state", state, False), ("shared", shared, True)],
+        cache_dir=state / "skill-scan-cache",
+        max_chars=2200,
+        max_skills=6,
+    )
+    assert "More installed:" in capped
+    assert len(capped) <= 2200
+    if "(+" in capped:
+        assert capped.index("More installed:") < capped.index("(+")
+
+    # 100% deterministic across repeated calls (cache-stable even without in-memory cache hit)
+    block2 = skills_index_prompt_block(rt, workspace=ws, share_owner_context=True)
+    rt._skills_index_cache = None
+    block3 = skills_index_prompt_block(rt, workspace=ws, share_owner_context=True)
+    assert block1 == block2 == block3

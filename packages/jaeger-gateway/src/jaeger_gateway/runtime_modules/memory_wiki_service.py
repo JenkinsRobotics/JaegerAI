@@ -276,8 +276,8 @@ def skills_index_prompt_block(
     workspace: Path | None = None,
     share_owner_context: bool = True,
     disabled_ids: Iterable[str] = (),
-    max_chars: int = 1000,
-    max_skills: int = 22,
+    max_chars: int = 2200,
+    max_skills: int = 28,
 ) -> str:
     """Build a cache-stable, skills-guard-verified ``<available_skills>`` prompt index."""
     ws = workspace or getattr(rt, "workspace", None)
