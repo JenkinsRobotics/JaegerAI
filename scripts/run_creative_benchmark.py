@@ -32,15 +32,14 @@ import re
 import shutil
 import socketserver
 import subprocess
-import sys
-import tempfile
 import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from jaeger_evals import (
     CREATIVE_BENCHMARK_SCHEMA,
@@ -50,11 +49,14 @@ from jaeger_evals import (
     CreativeBenchmarkTask,
     CreativeBrowserMetrics,
     build_receipt,
+    check_skill_in_catalog,
+    classify_execution_status,
     compare_creative_reports,
     default_creative_benchmark_tasks,
     default_creative_holdout_tasks,
     evaluate_creative_workspace,
     export_evidence_exchange_bundle,
+    extract_tool_call_count,
     verify_non_metered_model,
 )
 
@@ -63,7 +65,55 @@ logger = logging.getLogger(__name__)
 DEFAULT_GATEWAY = "http://127.0.0.1:33418"
 DEFAULT_MODEL = "codex:gpt-6.3-astra"
 DEFAULT_OUT_ROOT = Path("~/.jaeger/benchmarks/creative").expanduser()
-_TERMINAL_STATES = frozenset({"completed", "complete", "done", "failed", "error", "cancelled", "loop_halted", "incomplete"})
+DEFAULT_TIMEOUT_S = 210.0
+EXTENDED_TIMEOUT_S = 360.0
+_TERMINAL_STATES = frozenset({"completed", "complete", "done", "failed", "error", "cancelled", "canceled", "loop_halted", "incomplete", "timed_out", "timeout"})
+
+
+class DispatchOutcome(NamedTuple):
+    summary: str
+    tool_calls: int
+    session_id: str
+    ok: bool
+    execution_status: str
+
+
+_classify_execution_status = classify_execution_status
+_extract_tool_call_count = extract_tool_call_count
+
+
+def verify_skill_context(
+    gateway: str,
+    headers: dict[str, str],
+    *,
+    skill_name: str = "jaeger-ui-craft",
+    timeout_s: float = 15.0,
+) -> dict[str, Any]:
+    """Query Gateway `/v1/skills` and verify whether `skill_name` is loaded for benchmark context."""
+    try:
+        payload = _http_json(f"{gateway.rstrip('/')}/v1/skills", headers=headers, timeout_s=timeout_s)
+        return check_skill_in_catalog(payload, skill_name=skill_name)
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        logger.warning("Skill context check against %s/v1/skills failed: %s", gateway, exc)
+        return {
+            "verified": False,
+            "skill_name": skill_name,
+            "found": False,
+            "enabled": False,
+            "version": "",
+            "total_skills": 0,
+            "error": str(exc),
+        }
+
+
+def resolve_suite_config(args: argparse.Namespace) -> tuple[str, float]:
+    """Return `(suite_mode, timeout_s)` preserving 210s default and 360s extended mode."""
+    extended = bool(getattr(args, "extended_duration", False))
+    suite_mode = "extended" if extended else "default"
+    raw_timeout = getattr(args, "timeout", None)
+    if raw_timeout is not None:
+        return suite_mode, float(raw_timeout)
+    return suite_mode, EXTENDED_TIMEOUT_S if extended else DEFAULT_TIMEOUT_S
 
 
 def _state_dir() -> Path:
@@ -110,7 +160,12 @@ def _http_json(
 
 def _git_head() -> str:
     try:
-        return subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True, stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=10.0,
+        ).strip()
     except (OSError, subprocess.SubprocessError):
         return "unknown"
 
@@ -125,7 +180,7 @@ def _read_ui_craft_skill_version() -> str:
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+    def log_message(self, format: str, *args: Any) -> None:
         return
 
 
@@ -137,6 +192,21 @@ def _start_static_server(directory: Path) -> tuple[socketserver.TCPServer, int]:
     t = threading.Thread(target=httpd.serve_forever, daemon=True)
     t.start()
     return httpd, port
+
+
+def _exercise_effects_toggle(page: Any) -> None:
+    try:
+        off_btn = page.get_by_role("button", name=re.compile(r"\boff\b", re.IGNORECASE)).first
+        if not off_btn.is_visible(timeout=1000):
+            return
+        off_btn.click(timeout=1500)
+        page.wait_for_timeout(150)
+        full_btn = page.get_by_role("button", name=re.compile(r"\bfull\b", re.IGNORECASE)).first
+        if full_btn.is_visible(timeout=1000):
+            full_btn.click(timeout=1500)
+            page.wait_for_timeout(150)
+    except Exception:
+        logger.debug("Optional Effects toggle click skipped", exc_info=True)
 
 
 def audit_artifact_in_browser(
@@ -238,17 +308,7 @@ def audit_artifact_in_browser(
 
                 # Exercise Effects Off click if available without crashing
                 if dom_audit.get("effectsToggleOk"):
-                    try:
-                        off_btn = page.get_by_role("button", name=re.compile(r"\boff\b", re.I)).first
-                        if off_btn.is_visible(timeout=1000):
-                            off_btn.click(timeout=1500)
-                            page.wait_for_timeout(150)
-                            full_btn = page.get_by_role("button", name=re.compile(r"\bfull\b", re.I)).first
-                            if full_btn.is_visible(timeout=1000):
-                                full_btn.click(timeout=1500)
-                                page.wait_for_timeout(150)
-                    except Exception:
-                        logger.debug("Optional Effects toggle click skipped", exc_info=True)
+                    _exercise_effects_toggle(page)
 
                 desktop_shot = screenshots_dir / "desktop_1440.png"
                 page.screenshot(path=str(desktop_shot), full_page=False)
@@ -359,6 +419,16 @@ def audit_artifact_in_browser(
         httpd.server_close()
 
 
+def _fetch_session_messages(base: str, sid: str, headers: dict[str, str]) -> list[Mapping[str, Any]]:
+    try:
+        payload = _http_json(f"{base}/v1/sessions/{sid}/messages", headers=headers, timeout_s=15.0)
+        raw = payload.get("messages") or payload.get("items") or payload.get("events") or []
+        return [m for m in raw if isinstance(m, Mapping)] if isinstance(raw, list) else []
+    except (urllib.error.URLError, OSError, ValueError):
+        logger.debug("Session messages lookup failed for %s", sid, exc_info=True)
+        return []
+
+
 def _dispatch_jaeger_task(
     task: CreativeBenchmarkTask,
     workspace: Path,
@@ -368,7 +438,7 @@ def _dispatch_jaeger_task(
     model: str,
     timeout_s: float,
     cleanup_session: bool = True,
-) -> tuple[str, int, str, bool]:
+) -> DispatchOutcome:
     """Run one creative benchmark assignment in an isolated Jaeger Gateway session."""
     base = gateway.rstrip("/")
     created = _http_json(
@@ -403,7 +473,7 @@ def _dispatch_jaeger_task(
         if not rid:
             raise RuntimeError(f"Gateway did not return request_id: {submitted}")
 
-        deadline = time.monotonic() + max(60.0, float(timeout_s))
+        deadline = time.monotonic() + max(1.0, float(timeout_s))
         last_row: dict[str, Any] = {}
         while time.monotonic() < deadline:
             row = _http_json(f"{base}/v1/sessions/{sid}/runs/{rid}", headers=headers, timeout_s=20.0)
@@ -412,17 +482,17 @@ def _dispatch_jaeger_task(
             if status in _TERMINAL_STATES:
                 result = row.get("result") if isinstance(row.get("result"), dict) else {}
                 content = str(result.get("content") or row.get("error") or "")
-                raw_tc = result.get("tool_calls")
-                if isinstance(raw_tc, list):
-                    tool_calls = len(raw_tc)
-                elif isinstance(raw_tc, (int, float)):
-                    tool_calls = int(raw_tc)
-                else:
-                    tool_calls = len(result.get("tool_events") or [])
-                ok = status in {"completed", "complete", "done"}
-                return content, tool_calls, sid, ok
+                exec_status = _classify_execution_status(status)
+                tool_calls = _extract_tool_call_count(row)
+                if tool_calls == 0:
+                    tool_calls = _extract_tool_call_count(row, _fetch_session_messages(base, sid, headers))
+                return DispatchOutcome(content, tool_calls, sid, exec_status == "completed", exec_status)
             time.sleep(2.0)
-        return f"TIMEOUT after {timeout_s:.0f}s (last={last_row.get('status')})", 0, sid, False
+
+        session_msgs = _fetch_session_messages(base, sid, headers)
+        partial_tool_calls = _extract_tool_call_count(last_row, session_msgs)
+        summary = f"TIMEOUT after {timeout_s:.0f}s (last={last_row.get('status')}, partial_tool_calls={partial_tool_calls})"
+        return DispatchOutcome(summary, partial_tool_calls, sid, False, "timed_out")
     finally:
         if cleanup_session:
             try:
@@ -436,13 +506,13 @@ def _render_markdown_report(report: CreativeBenchmarkReport, delta: dict[str, An
         f"# Jaeger Creative Engineering Benchmark — `{report.label}`",
         "",
         f"- **Run ID:** `{report.run_id}`",
-        f"- **Suite:** `{report.suite}` ({report.total} tasks)",
+        f"- **Suite:** `{report.suite}` ({report.total} tasks) · **Mode:** `{report.suite_mode}` (timeout `{report.timeout_s:.0f}s`)",
         f"- **Agent / Model:** `{report.agent_label}` · `{report.model_id}`",
-        f"- **Jaeger Commit:** `{report.jaeger_commit}` · **Skill Version:** `{report.skill_version}`",
+        f"- **Jaeger Commit:** `{report.jaeger_commit}` · **Skill Version:** `{report.skill_version}` · **Skill Context Verified:** `{report.skill_context_verified}`",
         f"- **Automated Pass Rate:** **{report.passed_count}/{report.total} ({report.pass_rate * 100:.1f}%)**",
         "",
-        "| # | Task | Pass | Checks | Elapsed | Tools | FPS | Overflow (D/M) | A11y | WebGL FB | Notes |",
-        "|---:|---|---|---:|---:|---:|---:|---|---:|---|---|",
+        "| # | Task | Pass | Status | Checks | Elapsed | Tools | FPS | Overflow (D/M) | A11y | WebGL FB | Notes |",
+        "|---:|---|---|---|---:|---:|---:|---:|---|---:|---|---|",
     ]
     for idx, c in enumerate(report.cases, 1):
         b = c.browser
@@ -452,7 +522,7 @@ def _render_markdown_report(report: CreativeBenchmarkReport, delta: dict[str, An
         fb_s = "OK" if (b and b.webgl_fallback_ok is True) else ("FAIL" if (b and b.webgl_fallback_ok is False) else "N/A")
         note = "; ".join(c.quality_notes[:2]) or "—"
         lines.append(
-            f"| {idx} | `{c.task_id}` | {'PASS' if c.passed else 'FAIL'} | "
+            f"| {idx} | `{c.task_id}` | {'PASS' if c.passed else 'FAIL'} | `{c.execution_status}` | "
             f"{c.checks_passed}/{c.checks_total} | {c.elapsed_s:.1f}s | {c.tool_calls} | "
             f"{fps_s} | {ov_s} | {a11y_s} | {fb_s} | {note} |"
         )
@@ -463,8 +533,10 @@ def _render_markdown_report(report: CreativeBenchmarkReport, delta: dict[str, An
                 f"## Before vs. After Delta (`{delta['baseline_label']}` -> `{delta['candidate_label']}`)",
                 "",
                 f"- **Model Match:** `{delta['model_match']}` (`{delta['baseline_model']}` vs `{delta['candidate_model']}`)",
-                f"- **Pass Rate Delta:** `{delta['pass_rate_delta'] * 100:+.1f}%` "
-                f"(improved={delta['improved']}, regressed={delta['regressed']}, unchanged={delta['unchanged']})",
+                (
+                    f"- **Pass Rate Delta:** `{delta['pass_rate_delta'] * 100:+.1f}%` "
+                    f"(improved={delta['improved']}, regressed={delta['regressed']}, unchanged={delta['unchanged']})"
+                ),
             ]
         )
     return "\n".join(lines) + "\n"
@@ -523,6 +595,7 @@ def _load_report(report_json_path: Path) -> CreativeBenchmarkReport:
                 originality_score=c.get("originality_score"),
                 session_id=str(c.get("session_id") or ""),
                 raw_summary=str(c.get("raw_summary") or ""),
+                execution_status=str(c.get("execution_status") or ("completed" if c.get("autonomous_completed") else "failed")),
             )
         )
     return CreativeBenchmarkReport(
@@ -536,6 +609,10 @@ def _load_report(report_json_path: Path) -> CreativeBenchmarkReport:
         skill_version=str(raw["skill_version"]),
         created_utc=str(raw["created_utc"]),
         cases=tuple(cases),
+        suite_mode=str(raw.get("suite_mode") or "default"),
+        timeout_s=float(raw.get("timeout_s") or DEFAULT_TIMEOUT_S),
+        skill_context_verified=raw.get("skill_context_verified"),
+        skill_context_details=raw.get("skill_context_details") if isinstance(raw.get("skill_context_details"), dict) else None,
     )
 
 
@@ -547,7 +624,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--allow-metered", action="store_true", help="Explicitly override non-metered billing guard")
     parser.add_argument("--tasks", default="", help="Optional comma-separated subset of task IDs")
-    parser.add_argument("--timeout", type=float, default=240.0)
+    parser.add_argument("--timeout", type=float, default=None, help="Per-task timeout in seconds (default 210, or 360 with --extended-duration)")
+    parser.add_argument("--extended-duration", action="store_true", help="Run extended-duration suite mode (360s timeout, suite_mode='extended')")
+    parser.add_argument("--verify-skill-context", action="store_true", help="Verify jaeger-ui-craft in Gateway /v1/skills and record skill_context_verified")
     parser.add_argument("--label", default="")
     parser.add_argument("--compare-against", default="", help="Path to previous scores.json or run dir for delta report")
     parser.add_argument("--export-bundle", default="", help="Optional output dir for sanitized jaeger-evidence-bundle/v1")
@@ -555,6 +634,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    suite_mode, effective_timeout_s = resolve_suite_config(args)
 
     local_key = _load_local_key()
     headers = _auth_headers(local_key)
@@ -566,6 +646,16 @@ def main(argv: list[str] | None = None) -> int:
             f"(billing={verified_route['billing_mode']}, residency={verified_route['residency']}, metered={verified_route['metered']})"
         )
 
+    skill_ctx_details: dict[str, Any] | None = None
+    skill_ctx_verified: bool | None = None
+    if args.verify_skill_context:
+        skill_ctx_details = verify_skill_context(args.gateway, headers)
+        skill_ctx_verified = bool(skill_ctx_details.get("verified"))
+        print(
+            f"[creative-bench] Skill context verification ({skill_ctx_details['skill_name']}): "
+            f"verified={skill_ctx_verified} (found={skill_ctx_details['found']}, enabled={skill_ctx_details['enabled']}, total={skill_ctx_details['total_skills']})"
+        )
+
     all_tasks = default_creative_benchmark_tasks() if args.suite == "core" else default_creative_holdout_tasks()
     if args.tasks.strip():
         wanted = {t.strip() for t in args.tasks.split(",") if t.strip()}
@@ -575,8 +665,9 @@ def main(argv: list[str] | None = None) -> int:
     else:
         tasks = all_tasks
 
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    label = args.label.strip() or f"{args.suite}-{run_id}"
+    run_id = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    default_prefix = f"{args.suite}-extended" if suite_mode == "extended" else args.suite
+    label = args.label.strip() or f"{default_prefix}-{run_id}"
     out_dir = Path(args.out).expanduser().resolve() if args.out else (DEFAULT_OUT_ROOT / label)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -597,15 +688,15 @@ def main(argv: list[str] | None = None) -> int:
         if ws.exists():
             shutil.rmtree(ws)
         shots_dir = out_dir / "screenshots" / task.task_id
-        print(f"[{idx}/{len(tasks)}] Running {task.task_id} ({task.title}) ...", flush=True)
+        print(f"[{idx}/{len(tasks)}] Running {task.task_id} ({task.title}) [mode={suite_mode}, timeout={effective_timeout_s:.0f}s] ...", flush=True)
         t0 = time.monotonic()
-        summary, tool_calls, sid, ok = _dispatch_jaeger_task(
+        outcome = _dispatch_jaeger_task(
             task,
             live_ws,
             gateway=args.gateway,
             headers=headers,
             model=args.model,
-            timeout_s=args.timeout,
+            timeout_s=effective_timeout_s,
         )
         elapsed = time.monotonic() - t0
         shutil.copytree(live_ws, ws)
@@ -621,11 +712,12 @@ def main(argv: list[str] | None = None) -> int:
             agent_label=args.target,
             model_id=args.model,
             elapsed_s=elapsed,
-            tool_calls=tool_calls,
-            autonomous_completed=ok,
+            tool_calls=outcome.tool_calls,
+            autonomous_completed=outcome.ok,
             browser=browser_metrics,
-            session_id=sid,
-            raw_summary=summary,
+            session_id=outcome.session_id,
+            raw_summary=outcome.summary,
+            execution_status=outcome.execution_status,
         )
         cases.append(case)
         workspaces[task.task_id] = ws
@@ -635,8 +727,8 @@ def main(argv: list[str] | None = None) -> int:
         rec_dir.mkdir(parents=True, exist_ok=True)
         (rec_dir / f"{task.task_id}.json").write_text(json.dumps(rec.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(
-            f"    -> {'PASS' if case.passed else 'FAIL'} ({case.checks_passed}/{case.checks_total}) "
-            f"in {elapsed:.1f}s · files={len(case.source_files)} · fps={browser_metrics.measured_fps} "
+            f"    -> {'PASS' if case.passed else 'FAIL'} [{case.execution_status}] ({case.checks_passed}/{case.checks_total}) "
+            f"in {elapsed:.1f}s · tools={case.tool_calls} · files={len(case.source_files)} · fps={browser_metrics.measured_fps} "
             f"· ov={browser_metrics.desktop_overflow_px}/{browser_metrics.mobile_overflow_px}px",
             flush=True,
         )
@@ -650,8 +742,12 @@ def main(argv: list[str] | None = None) -> int:
         model_id=args.model,
         jaeger_commit=commit,
         skill_version=skill_ver,
-        created_utc=datetime.now(timezone.utc).isoformat(),
+        created_utc=datetime.now(UTC).isoformat(),
         cases=tuple(cases),
+        suite_mode=suite_mode,
+        timeout_s=effective_timeout_s,
+        skill_context_verified=skill_ctx_verified,
+        skill_context_details=skill_ctx_details,
     )
 
     delta: dict[str, Any] | None = None

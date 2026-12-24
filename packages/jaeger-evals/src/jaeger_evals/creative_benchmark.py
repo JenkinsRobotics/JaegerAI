@@ -30,18 +30,19 @@ import re
 import shutil
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from .creative_benchmark_tasks import (
-    _COMMON_REQUIREMENTS,
+    _COMMON_REQUIREMENTS,  # noqa: F401
     CreativeBenchmarkTask,
-    default_creative_benchmark_tasks,
+    default_creative_benchmark_tasks,  # noqa: F401
 )
 
 CREATIVE_BENCHMARK_SCHEMA = "jaeger-creative-benchmark/v1"
 EVIDENCE_BUNDLE_SCHEMA = "jaeger-evidence-bundle/v1"
+VALID_EXECUTION_STATUSES: frozenset[str] = frozenset({"completed", "incomplete", "timed_out", "failed"})
 
 ALLOWED_LICENSES: frozenset[str] = frozenset(
     {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "CC0-1.0", "Unlicense"}
@@ -147,6 +148,7 @@ class CreativeBenchmarkCaseResult:
     originality_score: float | None = None     # 1..5 blind review
     session_id: str = ""
     raw_summary: str = ""
+    execution_status: str = "completed"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -157,6 +159,7 @@ class CreativeBenchmarkCaseResult:
             "model_id": self.model_id,
             "passed": self.passed,
             "autonomous_completed": self.autonomous_completed,
+            "execution_status": self.execution_status,
             "elapsed_s": round(self.elapsed_s, 3),
             "tool_calls": self.tool_calls,
             "axes": dict(self.axes),
@@ -189,6 +192,10 @@ class CreativeBenchmarkReport:
     skill_version: str
     created_utc: str
     cases: tuple[CreativeBenchmarkCaseResult, ...]
+    suite_mode: str = "default"
+    timeout_s: float = 210.0
+    skill_context_verified: bool | None = None
+    skill_context_details: dict[str, Any] | None = None
 
     @property
     def total(self) -> int:
@@ -208,10 +215,14 @@ class CreativeBenchmarkReport:
             "run_id": self.run_id,
             "label": self.label,
             "suite": self.suite,
+            "suite_mode": self.suite_mode,
+            "timeout_s": self.timeout_s,
             "agent_label": self.agent_label,
             "model_id": self.model_id,
             "jaeger_commit": self.jaeger_commit,
             "skill_version": self.skill_version,
+            "skill_context_verified": self.skill_context_verified,
+            "skill_context_details": dict(self.skill_context_details) if self.skill_context_details is not None else None,
             "created_utc": self.created_utc,
             "passed_count": self.passed_count,
             "total": self.total,
@@ -422,6 +433,7 @@ def evaluate_creative_workspace(
     originality_score: float | None = None,
     session_id: str = "",
     raw_summary: str = "",
+    execution_status: str | None = None,
 ) -> CreativeBenchmarkCaseResult:
     """Evaluate a creative benchmark workspace across all 11 rubric axes."""
     source_files, source_sha256 = compute_workspace_sha256(workspace)
@@ -520,6 +532,11 @@ def evaluate_creative_workspace(
     checks_total = len(bool_axes)
     passed = checks_passed == checks_total
 
+    resolved_exec_status = (
+        execution_status
+        if execution_status in VALID_EXECUTION_STATUSES
+        else ("completed" if autonomous_completed else "failed")
+    )
     return CreativeBenchmarkCaseResult(
         task_id=task.task_id,
         title=task.title,
@@ -543,6 +560,7 @@ def evaluate_creative_workspace(
         originality_score=originality_score,
         session_id=session_id,
         raw_summary=raw_summary[:2000],
+        execution_status=resolved_exec_status,
     )
 
 
@@ -645,7 +663,7 @@ def build_receipt(
         jaeger_commit=jaeger_commit,
         skill_version=skill_version,
         session_id=result.session_id,
-        created_utc=datetime.now(timezone.utc).isoformat(),
+        created_utc=datetime.now(UTC).isoformat(),
         elapsed_s=result.elapsed_s,
         tool_calls=result.tool_calls,
         source_files=result.source_files,
@@ -740,7 +758,7 @@ def export_evidence_exchange_bundle(
 
     manifest = {
         "schema": EVIDENCE_BUNDLE_SCHEMA,
-        "generated_utc": datetime.now(timezone.utc).isoformat(),
+        "generated_utc": datetime.now(UTC).isoformat(),
         "jaeger_commits": sorted({r.jaeger_commit for r in reports if r.jaeger_commit}),
         "models": sorted({r.model_id for r in reports if r.model_id}),
         "receipt_count": len(receipts),

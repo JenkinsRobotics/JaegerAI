@@ -2,24 +2,39 @@
 
 from __future__ import annotations
 
-import json
+import argparse
+import importlib.util
 from pathlib import Path
+from typing import Any
 
 import pytest
 from jaeger_evals import (
     CREATIVE_BENCHMARK_SCHEMA,
     EVIDENCE_BUNDLE_SCHEMA,
+    VALID_EXECUTION_STATUSES,
     CreativeBenchmarkReport,
     CreativeBrowserMetrics,
     build_receipt,
+    check_skill_in_catalog,
+    classify_execution_status,
     compare_creative_reports,
     default_creative_benchmark_tasks,
     default_creative_holdout_tasks,
     evaluate_creative_workspace,
     export_evidence_exchange_bundle,
+    extract_tool_call_count,
     scan_workspace_licenses,
     verify_non_metered_model,
 )
+
+
+def _load_runner_module() -> Any:
+    script_path = Path(__file__).resolve().parents[3] / "scripts" / "run_creative_benchmark.py"
+    spec = importlib.util.spec_from_file_location("run_creative_benchmark_mod", script_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _write_clean_demo(ws: Path) -> None:
@@ -266,3 +281,185 @@ def test_compare_reports_and_sanitized_evidence_exchange_bundle(tmp_path: Path) 
             receipts=[receipt],
             artifact_workspaces={task.task_id: leaky_ws},
         )
+
+
+def test_execution_status_classification_and_partial_tool_call_extraction() -> None:
+    assert VALID_EXECUTION_STATUSES == frozenset({"completed", "incomplete", "timed_out", "failed"})
+    assert classify_execution_status("completed") == "completed"
+    assert classify_execution_status("done") == "completed"
+    assert classify_execution_status("incomplete") == "incomplete"
+    assert classify_execution_status("loop_halted") == "incomplete"
+    assert classify_execution_status("cancelled") == "incomplete"
+    assert classify_execution_status("running", timed_out=True) == "timed_out"
+    assert classify_execution_status("timeout") == "timed_out"
+    assert classify_execution_status("error") == "failed"
+    assert classify_execution_status("failed") == "failed"
+
+    # Extract partial tool calls from progress/result/session messages without dropping to 0
+    assert extract_tool_call_count({"status": "running", "progress": {"tool_calls": 4}}) == 4
+    assert extract_tool_call_count({"status": "running", "result": {"tool_events": [{}, {}, {}]}}) == 3
+    msgs = [
+        {"role": "assistant", "tool_calls": [{"name": "write_file"}, {"name": "run_command"}]},
+        {"role": "tool", "name": "write_file"},
+        {"role": "tool", "name": "run_command"},
+        {"role": "tool", "name": "read_file"},
+    ]
+    assert extract_tool_call_count({"status": "running"}, msgs) == 3
+    assert extract_tool_call_count({"status": "running", "metrics": {"tool_calls": 5}}, msgs) == 5
+
+
+def test_dispatch_jaeger_task_preserves_partial_timeout_telemetry_and_statuses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner = _load_runner_module()
+    task = default_creative_benchmark_tasks()[0]
+
+    # Case 1: Timeout mid-run preserves partial tool calls from last_row & /messages
+    clock = {"t": 0.0}
+
+    def fake_monotonic() -> float:
+        return clock["t"]
+
+    def fake_sleep(dt: float) -> None:
+        clock["t"] += dt
+
+    def fake_http_timeout(url: str, *, method: str = "GET", headers: Any = None, payload: Any = None, timeout_s: float = 20.0) -> dict[str, Any]:
+        if url.endswith("/v1/sessions") and method == "POST":
+            return {"session": {"session_id": "sess-timeout-1"}}
+        if url.endswith("/v1/sessions/sess-timeout-1/runs") and method == "POST":
+            return {"request_id": "req-timeout-1"}
+        if url.endswith("/v1/sessions/sess-timeout-1/runs/req-timeout-1"):
+            clock["t"] += 2.0
+            return {"status": "running", "progress": {"tool_calls": 2}}
+        if url.endswith("/v1/sessions/sess-timeout-1/messages"):
+            return {
+                "messages": [
+                    {"role": "assistant", "tool_calls": [{"id": "1"}, {"id": "2"}, {"id": "3"}, {"id": "4"}]},
+                    {"role": "tool", "name": "write_file"},
+                ]
+            }
+        if url.endswith("/v1/sessions/sess-timeout-1") and method == "DELETE":
+            return {"ok": True}
+        raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+    monkeypatch.setattr(runner.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(runner.time, "sleep", fake_sleep)
+    monkeypatch.setattr(runner, "_http_json", fake_http_timeout)
+
+    outcome = runner._dispatch_jaeger_task(
+        task,
+        tmp_path,
+        gateway="http://127.0.0.1:33418",
+        headers={},
+        model="codex:gpt-6.3-astra",
+        timeout_s=3.0,
+    )
+    assert outcome.ok is False
+    assert outcome.execution_status == "timed_out"
+    assert outcome.tool_calls == 4
+    assert "partial_tool_calls=4" in outcome.summary
+
+    # Case 2: Distinguish incomplete vs failed vs completed terminal states
+    for raw_status, expected_exec, expected_ok in (
+        ("completed", "completed", True),
+        ("incomplete", "incomplete", False),
+        ("loop_halted", "incomplete", False),
+        ("failed", "failed", False),
+    ):
+        clock["t"] = 0.0
+
+        def fake_http_terminal(
+            url: str,
+            *,
+            method: str = "GET",
+            headers: Any = None,
+            payload: Any = None,
+            timeout_s: float = 20.0,
+            _st: str = raw_status,
+        ) -> dict[str, Any]:
+            if url.endswith("/v1/sessions") and method == "POST":
+                return {"session": {"session_id": f"sess-{_st}"}}
+            if url.endswith(f"/v1/sessions/sess-{_st}/runs") and method == "POST":
+                return {"request_id": f"req-{_st}"}
+            if url.endswith(f"/v1/sessions/sess-{_st}/runs/req-{_st}"):
+                return {"status": _st, "result": {"content": f"state={_st}", "tool_calls": 3}}
+            if url.endswith(f"/v1/sessions/sess-{_st}") and method == "DELETE":
+                return {"ok": True}
+            raise AssertionError(f"Unexpected HTTP call: {method} {url}")
+
+        monkeypatch.setattr(runner, "_http_json", fake_http_terminal)
+        res = runner._dispatch_jaeger_task(
+            task,
+            tmp_path,
+            gateway="http://127.0.0.1:33418",
+            headers={},
+            model="codex:gpt-6.3-astra",
+            timeout_s=10.0,
+        )
+        assert res.execution_status == expected_exec
+        assert res.ok is expected_ok
+        assert res.tool_calls == 3
+
+
+def test_extended_duration_suite_mode_and_skill_context_verification(tmp_path: Path) -> None:
+    runner = _load_runner_module()
+    assert runner.resolve_suite_config(argparse.Namespace(extended_duration=False, timeout=None)) == ("default", 210.0)
+    assert runner.resolve_suite_config(argparse.Namespace(extended_duration=True, timeout=None)) == ("extended", 360.0)
+    assert runner.resolve_suite_config(argparse.Namespace(extended_duration=True, timeout=420.0)) == ("extended", 420.0)
+
+    present = check_skill_in_catalog({"skills": [{"name": "jaeger-ui-craft", "version": "2.0.0", "enabled": True}]})
+    assert present["verified"] is True
+    assert present["found"] is True
+    assert present["version"] == "2.0.0"
+
+    disabled = check_skill_in_catalog({"skills": [{"name": "jaeger-ui-craft", "enabled": False}]})
+    assert disabled["verified"] is False
+    assert disabled["found"] is True
+
+    missing = check_skill_in_catalog({"skills": [{"name": "other-skill"}]})
+    assert missing["verified"] is False
+    assert missing["found"] is False
+
+    task = default_creative_benchmark_tasks()[0]
+    ws = tmp_path / "ext_ws"
+    ws.mkdir()
+    _write_clean_demo(ws)
+    case = evaluate_creative_workspace(
+        task,
+        ws,
+        agent_label="jaeger",
+        model_id="codex:gpt-6.3-astra",
+        elapsed_s=265.0,
+        tool_calls=6,
+        autonomous_completed=False,
+        execution_status="timed_out",
+    )
+    assert case.execution_status == "timed_out"
+    assert case.to_dict()["execution_status"] == "timed_out"
+
+    report = CreativeBenchmarkReport(
+        schema=CREATIVE_BENCHMARK_SCHEMA,
+        run_id="ext-1",
+        label="core-extended-test",
+        suite="core",
+        agent_label="jaeger",
+        model_id="codex:gpt-6.3-astra",
+        jaeger_commit="abc1234",
+        skill_version="2.0.0",
+        created_utc="2026-12-24T22:00:00Z",
+        cases=(case,),
+        suite_mode="extended",
+        timeout_s=360.0,
+        skill_context_verified=True,
+        skill_context_details=present,
+    )
+    serialized = report.to_dict()
+    assert serialized["suite_mode"] == "extended"
+    assert serialized["timeout_s"] == 360.0
+    assert serialized["skill_context_verified"] is True
+
+    md = runner._render_markdown_report(report)
+    assert "`extended`" in md
+    assert "`timed_out`" in md
+    assert "**Skill Context Verified:** `True`" in md
