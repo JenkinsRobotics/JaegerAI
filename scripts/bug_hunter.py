@@ -666,6 +666,52 @@ def _run_security_and_contract_probes() -> list[BugFinding]:
             findings.append(BugFinding("high", "probe", "IOS_NULL_TEXT_REGRESSION", "iOS null text rewind did not normalize to empty string", str(norm)))
     except Exception as exc:  # noqa: BLE001
         findings.append(BugFinding("high", "probe", "IOS_NULL_TEXT_REGRESSION", "iOS null text rewind raised error", str(exc)))
+    findings.extend(_run_phase2_invariant_probes())
+    return findings
+
+
+def _run_phase2_invariant_probes() -> list[BugFinding]:
+    """Non-mocked probes for Wave 5–7 hardware, business, skills, and OpenJarvis invariants."""
+    findings: list[BugFinding] = []
+    try:
+        from jaeger_authority.taint import TaintLabel, TaintPolicy, TaintSet, declassify
+        from jaeger_business.team import BusinessStore
+        from jaeger_hardware.bust import AxisLimit
+        from jaeger_hardware.safety import EStopLatch
+        from jaeger_contracts import ActuatorCommand
+        from jaeger_macos.health_export import _is_forbidden_system_health_path
+        from jaeger_satellite.protocol import SatelliteControlFrame
+    except Exception as exc:  # noqa: BLE001
+        findings.append(BugFinding("high", "probe", "PHASE2_IMPORT_FAIL", "Failed importing phase-2 probe deps", str(exc)))
+        return findings
+
+    try:
+        AxisLimit("head_pan", -45.0, 45.0).clamp(float("nan"))
+        findings.append(BugFinding("high", "probe", "HW_NAN_CLAMP_BYPASS", "AxisLimit.clamp(NaN) did not reject NaN", "bust.py"))
+    except ValueError:
+        pass
+    latch = EStopLatch(boot_id="boot-a")
+    latch.arm(source="probe")
+    if latch.validate_command(ActuatorCommand(command_id="c1", device_id="d1", capability="move", boot_id="", arm_epoch=0), require_armed=True, require_boot_match=True, require_epoch_match=True) is None:
+        findings.append(BugFinding("high", "probe", "ESTOP_EMPTY_FENCE_BYPASS", "EStopLatch.validate_command accepted empty boot_id/arm_epoch=0", "safety.py"))
+    try:
+        SatelliteControlFrame.decode_line('{"kind":"ping","node_id":"n1"}')
+        findings.append(BugFinding("high", "probe", "SAT_UNSIGNED_FRAME", "SatelliteControlFrame.decode_line accepted unsigned frame", "protocol.py"))
+    except ValueError:
+        pass
+    if TaintPolicy().check("unknown_sink_name", TaintSet(frozenset({TaintLabel.HEALTH}))) is None:
+        findings.append(BugFinding("high", "probe", "TAINT_UNKNOWN_SINK_OPEN", "TaintPolicy failed open on unknown sink for HEALTH data", "taint.py"))
+    try:
+        declassify(TaintSet(frozenset({TaintLabel.SECRET})), TaintLabel.SECRET, reason="test")
+        findings.append(BugFinding("high", "probe", "TAINT_SECRET_DECLASSIFY", "declassify() allowed removing SECRET taint", "taint.py"))
+    except ValueError:
+        pass
+    if not _is_forbidden_system_health_path(Path.home() / "library" / "health" / "export.xml"):
+        findings.append(BugFinding("critical", "probe", "HEALTH_CASE_BYPASS", "Lowercase ~/library/health bypassed system health guard", "health_export.py"))
+    with tempfile.TemporaryDirectory() as td:
+        ok, _ = BusinessStore(Path(td) / "biz.db").record_spend(project_id="p1", role_id="r1", amount_usd=float("nan"), description="x", approved_by=" ")
+        if ok:
+            findings.append(BugFinding("high", "probe", "BIZ_NAN_SPEND_BYPASS", "BusinessStore.record_spend accepted NaN/whitespace approver", "team.py"))
     return findings
 
 

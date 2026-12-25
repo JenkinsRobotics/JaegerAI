@@ -14,6 +14,9 @@ privacy invariants:
 from __future__ import annotations
 
 import logging
+import math
+import os
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -59,10 +62,11 @@ def _to_optional_float(raw: str | None) -> float | None:
     if not cleaned:
         return None
     try:
-        return float(cleaned)
+        val = float(cleaned)
     except ValueError as exc:
         logger.debug("Ignoring non-numeric Apple Health value %r: %s", cleaned, exc)
         return None
+    return val if math.isfinite(val) else None
 
 
 def _convert_duration_to_minutes(value: float | None, unit: str | None) -> float | None:
@@ -75,18 +79,21 @@ def _convert_duration_to_minutes(value: float | None, unit: str | None) -> float
         return round(value / 60.0, 3)
     if norm in {"hr", "hrs", "h", "hour", "hours"}:
         return round(value * 60.0, 3)
-    return round(value, 3)
+    return None
 
 
 def _convert_energy_to_kcal(value: float | None, unit: str | None) -> float | None:
     if value is None:
         return None
-    norm = (unit or "kcal").strip().lower()
+    raw_unit = (unit or "kcal").strip()
+    if raw_unit == "cal":
+        return round(value / 1000.0, 3)
+    norm = raw_unit.lower()
     if norm in {"kcal", "cal"}:
         return round(value, 3)
     if norm == "kj":
         return round(value / 4.184, 3)
-    return round(value, 3)
+    return None
 
 
 def _convert_distance_to_km(value: float | None, unit: str | None) -> float | None:
@@ -99,7 +106,7 @@ def _convert_distance_to_km(value: float | None, unit: str | None) -> float | No
         return round(value * 1.60934, 4)
     if norm in {"m", "meter", "meters"}:
         return round(value / 1000.0, 4)
-    return round(value, 4)
+    return None
 
 
 def _normalize_activity_type(raw: str | None) -> str:
@@ -109,14 +116,24 @@ def _normalize_activity_type(raw: str | None) -> str:
     return text or "Unknown"
 
 
+def _norm_path_for_guard(p: Path) -> str:
+    s = os.path.normcase(os.path.normpath(str(p)))
+    return s.casefold() if sys.platform == "darwin" else s
+
+
 def _is_forbidden_system_health_path(path: Path) -> bool:
     """Fail-closed guard ensuring ~/Library/Health is never read automatically."""
     try:
         resolved = path.expanduser().resolve()
+        forbidden_root = (Path.home() / "Library" / "Health").resolve()
     except OSError:
-        resolved = path.expanduser()
-    forbidden_root = (Path.home() / "Library" / "Health").resolve()
-    return resolved == forbidden_root or forbidden_root in resolved.parents
+        return True
+    for candidate in (path.expanduser(), resolved):
+        cand_norm = _norm_path_for_guard(candidate)
+        forb_norm = _norm_path_for_guard(forbidden_root)
+        if cand_norm == forb_norm or cand_norm.startswith(forb_norm + os.sep):
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -256,10 +273,21 @@ def parse_apple_health_workouts(
             source_path=str(path),
         )
 
+    if limit is not None and limit <= 0:
+        return HealthExportResult(status="ok", workouts=(), source_path=str(path))
+
     workouts: list[WorkoutSummaryRecord] = []
     try:
         with path.open("rb") as fh:
-            for _event, elem in ET.iterparse(fh, events=("end",)):
+            root: ET.Element | None = None
+            depth = 0
+            for event, elem in ET.iterparse(fh, events=("start", "end")):
+                if event == "start":
+                    if root is None:
+                        root = elem
+                    depth += 1
+                    continue
+                depth -= 1
                 if elem.tag == "Workout":
                     start_dt = _parse_health_date(elem.get("startDate") or "")
                     if start_dt is not None and not _is_before_since(start_dt, since):
@@ -267,10 +295,14 @@ def parse_apple_health_workouts(
                         if record is not None:
                             workouts.append(record)
                     elem.clear()
+                    if root is not None and depth == 1:
+                        root.clear()
                     if limit is not None and len(workouts) >= limit:
                         break
-                elif elem.tag in {"Record", "ClinicalRecord", "ActivitySummary", "Correlation"}:
+                elif depth == 1:
                     elem.clear()
+                    if root is not None:
+                        root.clear()
     except PermissionError:
         logger.warning("Permission denied reading Apple Health export at %s", path)
         return HealthExportResult(

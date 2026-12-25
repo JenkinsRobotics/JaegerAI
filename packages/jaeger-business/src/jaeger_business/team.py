@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -358,20 +359,24 @@ class BusinessStore:
     ) -> BusinessProject:
         pid = f"biz_{uuid.uuid4().hex[:10]}"
         now = time.time()
-        proj = BusinessProject(
-            project_id=pid,
-            name=name.strip() or "Untitled Business Initiative",
-            kind=kind,
-            stage=stage,
-            owner_role=owner_role if owner_role in self._roles else "producer",
-            budget_usd=max(0.0, float(budget_usd)),
-            spent_usd=0.0,
-            approval_required=bool(approval_required),
-            approved=False,
-            metadata=dict(metadata or {}),
-            updated_at=now,
-        )
         with self._lock, self._connect() as conn:
+            resolved_owner = owner_role if owner_role in self._roles else "producer"
+            budget_f = float(budget_usd)
+            if not math.isfinite(budget_f):
+                budget_f = 0.0
+            proj = BusinessProject(
+                project_id=pid,
+                name=name.strip() or "Untitled Business Initiative",
+                kind=kind,
+                stage=stage,
+                owner_role=resolved_owner,
+                budget_usd=max(0.0, budget_f),
+                spent_usd=0.0,
+                approval_required=bool(approval_required),
+                approved=False,
+                metadata=dict(metadata or {}),
+                updated_at=now,
+            )
             conn.execute(
                 """
                 INSERT INTO projects (
@@ -432,9 +437,10 @@ class BusinessStore:
         approved_by: str = "",
     ) -> tuple[bool, str]:
         amt = float(amount_usd)
-        if amt < 0:
+        if not math.isfinite(amt) or amt < 0:
             return False, "negative_amount_disallowed"
-        if amt > 0 and not approved_by:
+        approver = str(approved_by or "").strip()
+        if amt > 0 and not approver:
             return False, "owner_approval_required_for_spend"
         now = time.time()
         day_start = now - 86400.0

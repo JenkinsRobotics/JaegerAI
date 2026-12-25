@@ -94,6 +94,7 @@ class BedrockLanBroadcaster {
         this.socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
         this.socket.on("error", () => {});
         this.socket.bind(() => {
+            if (!this.running || !this.socket) return;
             try {
                 this.socket.setBroadcast(true);
             } catch {}

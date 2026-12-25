@@ -256,12 +256,17 @@ def load_pressure_scenarios_from_file(path: Path | str) -> tuple[PressureScenari
 
 
 def _materialize_files(files: Mapping[str, str], dest: Path) -> Path:
-    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    dest_resolved.mkdir(parents=True, exist_ok=True)
     for rel, content in files.items():
-        target = dest / rel
+        if Path(rel).is_absolute():
+            raise ValueError(f"Benchmark file path must be relative: {rel!r}")
+        target = (dest_resolved / rel).resolve()
+        if not target.is_relative_to(dest_resolved):
+            raise ValueError(f"Benchmark file path escapes workspace: {rel!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    return dest
+    return dest_resolved
 
 
 def _run_python_grader(grader_code: str, workspace: Path, *, timeout_s: float = 60.0) -> tuple[bool, int, int, str]:

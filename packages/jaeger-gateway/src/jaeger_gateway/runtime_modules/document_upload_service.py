@@ -137,17 +137,44 @@ def sanitize_filename(raw_filename: str) -> tuple[str, str]:
     return f"{safe_stem}{ext}", ext
 
 
+_MAX_DOCX_ENTRIES = 500
+_MAX_DOCX_XML_BYTES = 16 * 1024 * 1024
+_MAX_PDF_PAGES = 200
+
+
 def extract_docx_text_stdlib(data: bytes) -> str:
     """Extract paragraph text from a ``.docx`` archive using Python stdlib only."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            infos = zf.infolist()
+            if len(infos) > _MAX_DOCX_ENTRIES:
+                raise DocumentUploadError(
+                    "Invalid .docx archive: too many archive entries.",
+                    status=413,
+                    code="docx_too_large",
+                )
             if "word/document.xml" not in zf.namelist():
                 raise DocumentUploadError(
                     "Invalid .docx archive: missing word/document.xml.",
                     status=400,
                     code="invalid_docx",
                 )
-            xml_bytes = zf.read("word/document.xml")
+            chunks: list[bytes] = []
+            total = 0
+            with zf.open("word/document.xml", "r") as member:
+                while True:
+                    chunk = member.read(65_536)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > _MAX_DOCX_XML_BYTES:
+                        raise DocumentUploadError(
+                            f".docx XML exceeds maximum uncompressed size of {_MAX_DOCX_XML_BYTES} bytes.",
+                            status=413,
+                            code="docx_too_large",
+                        )
+                    chunks.append(chunk)
+            xml_bytes = b"".join(chunks)
     except zipfile.BadZipFile as exc:
         raise DocumentUploadError(f"Invalid .docx archive: {exc}", status=400, code="invalid_docx") from exc
 
@@ -175,8 +202,16 @@ def extract_pdf_text_optional(data: bytes) -> ExtractionOutcome:
     if pypdf is not None:
         try:
             reader = pypdf.PdfReader(io.BytesIO(data))
-            pages = [(page.extract_text() or "").strip() for page in reader.pages]
-            return ExtractionOutcome(text="\n\n".join(p for p in pages if p), status="ok")
+            pages: list[str] = []
+            chars = 0
+            for idx, page in enumerate(reader.pages):
+                if idx >= _MAX_PDF_PAGES or chars >= DEFAULT_MAX_EXTRACTED_CHARS:
+                    break
+                txt = (page.extract_text() or "").strip()
+                if txt:
+                    pages.append(txt)
+                    chars += len(txt) + 2
+            return ExtractionOutcome(text="\n\n".join(pages), status="ok")
         except Exception as exc:  # noqa: BLE001
             raise DocumentUploadError(f"Failed to parse PDF document: {exc}", status=400, code="invalid_pdf") from exc
 
@@ -188,8 +223,16 @@ def extract_pdf_text_optional(data: bytes) -> ExtractionOutcome:
     if pdfplumber is not None:
         try:
             with pdfplumber.open(io.BytesIO(data)) as pdf:
-                pages = [(page.extract_text() or "").strip() for page in pdf.pages]
-            return ExtractionOutcome(text="\n\n".join(p for p in pages if p), status="ok")
+                pages = []
+                chars = 0
+                for idx, page in enumerate(pdf.pages):
+                    if idx >= _MAX_PDF_PAGES or chars >= DEFAULT_MAX_EXTRACTED_CHARS:
+                        break
+                    txt = (page.extract_text() or "").strip()
+                    if txt:
+                        pages.append(txt)
+                        chars += len(txt) + 2
+            return ExtractionOutcome(text="\n\n".join(pages), status="ok")
         except Exception as exc:  # noqa: BLE001
             raise DocumentUploadError(f"Failed to parse PDF document: {exc}", status=400, code="invalid_pdf") from exc
 
@@ -275,8 +318,9 @@ class DocumentUploadService:
 
         safe_name, ext = sanitize_filename(filename)
         outcome = extract_document_text(data, ext)
-        bounded_text = outcome.text[:DEFAULT_MAX_EXTRACTED_CHARS]
-        redacted_text, credential_kinds = strip_credentials(bounded_text)
+        # Strip credentials BEFORE truncating so secrets straddling DEFAULT_MAX_EXTRACTED_CHARS cannot escape redaction.
+        full_redacted, credential_kinds = strip_credentials(outcome.text)
+        redacted_text = full_redacted[:DEFAULT_MAX_EXTRACTED_CHARS]
         preview_source = redacted_text.strip() if redacted_text.strip() else outcome.notice
         preview = preview_source[: self._preview_chars]
 

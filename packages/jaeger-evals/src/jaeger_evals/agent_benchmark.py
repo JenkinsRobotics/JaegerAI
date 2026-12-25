@@ -137,12 +137,17 @@ def load_benchmark_tasks_from_file(path: Path | str) -> tuple[AgentBenchmarkTask
 
 def materialize_benchmark_workspace(task: AgentBenchmarkTask, dest: Path) -> Path:
     """Create a fresh isolated workspace containing ``task.files``."""
-    dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest.resolve()
+    dest_resolved.mkdir(parents=True, exist_ok=True)
     for rel, content in task.files.items():
-        target = dest / rel
+        if Path(rel).is_absolute():
+            raise ValueError(f"Benchmark file path must be relative: {rel!r}")
+        target = (dest_resolved / rel).resolve()
+        if not target.is_relative_to(dest_resolved):
+            raise ValueError(f"Benchmark file path escapes workspace: {rel!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
-    return dest
+    return dest_resolved
 
 
 def _check_workspace_hygiene(workspace: Path) -> tuple[bool, list[str]]:
@@ -172,14 +177,26 @@ def grade_benchmark_task(
 
     if task.grade_kind == "python_script":
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-        proc = subprocess.run(
-            [sys.executable, "-B", "-c", task.grader_code, str(workspace)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [sys.executable, "-B", "-c", task.grader_code, str(workspace)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                env=env,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return AgentBenchmarkCaseResult(
+                task_id=task.task_id,
+                criterion=task.criterion,
+                agent_label=agent_label,
+                passed=False,
+                checks_passed=0,
+                checks_total=1,
+                elapsed_s=elapsed_s,
+                notes=tuple([*notes, f"grader failed: {exc}"]),
+            )
         if proc.returncode == 0:
             m = re.search(r"PASS:(\d+)/(\d+)", proc.stdout or "")
             passed_n = int(m.group(1)) if m else 1

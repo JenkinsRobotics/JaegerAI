@@ -208,17 +208,29 @@ app.post("/start", (req, res) => {
 });
 
 app.post("/step", async (req, res) => {
+    const expectedToken = process.env.JAEGER_MINEFLAYER_TOKEN;
+    if (expectedToken && req.headers.authorization !== `Bearer ${expectedToken}`) {
+        return res.status(401).json({ error: "Unauthorized" });
+    }
+    if (!bot || !bot.entity) {
+        return res.status(400).json({ error: "Bot not spawned" });
+    }
     // import useful package
     let response_sent = false;
     function otherError(err) {
         console.log("Uncaught Error");
-        bot.emit("error", handleError(err));
-        bot.waitForTicks(bot.waitTicks).then(() => {
-            if (!response_sent) {
-                response_sent = true;
-                res.json(bot.observe());
-            }
-        });
+        if (bot) {
+            bot.emit("error", handleError(err));
+            bot.waitForTicks(bot.waitTicks).then(() => {
+                if (!response_sent) {
+                    response_sent = true;
+                    res.json(bot.observe());
+                }
+            });
+        } else if (!response_sent) {
+            response_sent = true;
+            res.status(500).json({ error: String(err) });
+        }
     }
 
     process.on("uncaughtException", otherError);
@@ -290,23 +302,28 @@ app.post("/step", async (req, res) => {
     let _smeltItemFailCount = 0;
 
     // Retrieve array form post bod
-    const code = req.body.code;
-    const programs = req.body.programs;
-    bot.cumulativeObs = [];
-    await bot.waitForTicks(bot.waitTicks);
-    const r = await evaluateCode(code, programs);
-    process.off("uncaughtException", otherError);
-    if (r !== "success") {
-        bot.emit("error", handleError(r));
+    const code = String(req.body.code || "");
+    const programs = String(req.body.programs || "");
+    try {
+        bot.cumulativeObs = [];
+        await bot.waitForTicks(bot.waitTicks);
+        const r = await evaluateCode(code, programs);
+        if (r !== "success") {
+            bot.emit("error", handleError(r));
+        }
+        await returnItems();
+        // wait for last message
+        await bot.waitForTicks(bot.waitTicks);
+        if (!response_sent) {
+            response_sent = true;
+            res.json(bot.observe());
+        }
+    } finally {
+        process.off("uncaughtException", otherError);
+        if (bot) {
+            bot.removeListener("physicsTick", onTick);
+        }
     }
-    await returnItems();
-    // wait for last message
-    await bot.waitForTicks(bot.waitTicks);
-    if (!response_sent) {
-        response_sent = true;
-        res.json(bot.observe());
-    }
-    bot.removeListener("physicsTick", onTick);
 
     async function evaluateCode(code, programs) {
         // Echo the code produced for players to see it. Don't echo when the bot code is already producing dialog or it will double echo
@@ -345,7 +362,7 @@ app.post("/step", async (req, res) => {
             count: 27,
         });
 
-        if (blocks) {
+        if (blocks && blocks.length > 0) {
             // console.log(blocks.length);
             const randomIndex = Math.floor(Math.random() * blocks.length);
             const block = blocks[randomIndex];
@@ -697,6 +714,7 @@ app.post("/pause", (req, res) => {
 
 const DEFAULT_PORT = 3000;
 const PORT = process.argv[2] || DEFAULT_PORT;
-app.listen(PORT, () => {
-    console.log(`Server started on port ${PORT}`);
+const HOST = process.env.JAEGER_MINEFLAYER_HOST || "127.0.0.1";
+app.listen(PORT, HOST, () => {
+    console.log(`Server started on ${HOST}:${PORT}`);
 });

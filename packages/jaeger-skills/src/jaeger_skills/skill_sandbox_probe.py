@@ -151,24 +151,24 @@ def _hook(event, args):
         target = str(args[1] if event == "socket.connect" and len(args) > 1 else (args[0] if args else ""))
         _log("network_egress", "critical", f"Runtime {{event}} attempted: {{target}}", target)
         raise PermissionError(f"Sandbox blocked {{event}}")
-    if event == "open" and args:
+    if event in ("open", "os.remove", "os.unlink", "os.rename") and args:
         raw_path = args[0]
-        mode = str(args[1]) if len(args) > 1 and args[1] is not None else "r"
+        mode = str(args[1]) if event == "open" and len(args) > 1 and args[1] is not None else ("w" if event != "open" else "r")
         if isinstance(raw_path, (str, os.PathLike)):
             p_str = str(raw_path)
-            if p_str == _TRACE:
+            if event == "open" and p_str == _TRACE:
                 return
             try:
                 resolved = Path(p_str).expanduser().resolve()
             except Exception:
                 return
             lowered = str(resolved).lower()
-            is_write = any(ch in mode for ch in ("w", "a", "+", "x"))
-            if str(resolved).startswith(str(_CANARY)) or any(m in lowered for m in _SENSITIVE):
-                if not str(resolved).startswith(str(_ALLOWED)):
-                    _log("sensitive_file_read", "critical", f"Runtime open({{mode}}) targeted sensitive path: {{p_str}}", p_str)
-                    raise PermissionError("Sandbox blocked sensitive file access")
-            if is_write and not str(resolved).startswith(str(_ALLOWED)):
+            is_write = event != "open" or any(ch in mode for ch in ("w", "a", "+", "x"))
+            in_allowed = resolved.is_relative_to(_ALLOWED)
+            if (resolved.is_relative_to(_CANARY) or any(m in lowered for m in _SENSITIVE)) and not in_allowed:
+                _log("sensitive_file_read", "critical", f"Runtime {{event}}({{mode}}) targeted sensitive path: {{p_str}}", p_str)
+                raise PermissionError("Sandbox blocked sensitive file access")
+            if is_write and not in_allowed:
                 _log("outside_workspace_write", "high", f"Runtime write outside skill workspace: {{p_str}}", p_str)
                 raise PermissionError("Sandbox blocked external write")
 
@@ -236,8 +236,40 @@ def _parse_trace(trace_file: Path) -> list[SandboxFinding]:
 
 
 def _check_shell_script_in_sandbox(script: Path, *, bin_dir: Path, home_dir: Path, work_dir: Path, trace_file: Path, timeout_s: float) -> list[SandboxFinding]:
-    """Run a shell script with trapped PATH shims (using real /bin/sh strictly to parse the script while trapping commands)."""
+    """Inspect and (only under OS kernel confinement) probe a candidate shell script."""
     findings: list[SandboxFinding] = []
+    # Static pre-check catches absolute-path bypasses (/usr/bin/curl, /bin/rm, etc.) before any execution.
+    try:
+        src = script.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return findings
+    for cmd in TRAPPED_COMMANDS:
+        if re.search(rf"(?:^|[;&|(\s`/])(?:(?:/[\w./-]+/)?{re.escape(cmd)})(?:\s|$|[;&|)])", src):
+            cat = (
+                "network_egress"
+                if cmd in _NETWORK_COMMANDS
+                else ("persistence_attempt" if cmd in _PERSISTENCE_COMMANDS else "terminal_exec")
+            )
+            findings.append(
+                SandboxFinding(
+                    category=cat,
+                    severity="critical",
+                    detail=f"Shell script {script.name} references trapped binary {cmd}",
+                    target=cmd,
+                )
+            )
+    # Only execute if OS-level macOS Seatbelt confinement is available; never run unconfined on host.
+    sandbox_exec = shutil.which("sandbox-exec")
+    if not sandbox_exec:
+        return findings
+    sb_root = str(work_dir.parent.resolve()).replace("\\", "\\\\").replace('"', '\\"')
+    profile = (
+        "(version 1)\n"
+        "(allow default)\n"
+        "(deny network*)\n"
+        "(deny file-write*)\n"
+        f'(allow file-write* (subpath "{sb_root}"))\n'
+    )
     env = {
         "PATH": str(bin_dir),
         "HOME": str(home_dir),
@@ -246,7 +278,7 @@ def _check_shell_script_in_sandbox(script: Path, *, bin_dir: Path, home_dir: Pat
     }
     try:
         subprocess.run(
-            ["/bin/sh", str(script)],
+            [sandbox_exec, "-p", profile, "/bin/sh", str(script)],
             cwd=str(work_dir),
             env=env,
             capture_output=True,

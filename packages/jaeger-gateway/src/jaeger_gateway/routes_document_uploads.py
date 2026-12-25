@@ -35,12 +35,20 @@ async def _read_multipart_upload(
     total = 0
     found_file = False
 
+    parts_seen = 0
     while True:
         part = await reader.next()
         if part is None:
             break
+        parts_seen += 1
+        if parts_seen > 16:
+            raise DocumentUploadError("Too many multipart parts.", status=400, code="too_many_parts")
         if part.name == "filename" and not filename:
-            filename = (await part.text()).strip()
+            raw_fn = await part.read_chunk(4096)
+            extra = await part.read_chunk(1)
+            if extra:
+                raise DocumentUploadError("Filename field is too large.", status=400, code="filename_too_large")
+            filename = raw_fn.decode("utf-8", errors="replace").strip()
             continue
         if part.name in {"file", "attachment"} or getattr(part, "filename", None):
             found_file = True
@@ -66,7 +74,11 @@ async def _read_multipart_upload(
     return filename, b"".join(chunks), content_type
 
 
-async def _read_json_upload(request: web.Request) -> tuple[str, bytes, str]:
+async def _read_json_upload(
+    request: web.Request,
+    *,
+    max_file_bytes: int,
+) -> tuple[str, bytes, str]:
     try:
         body = await request.json()
     except ValueError as exc:
@@ -81,15 +93,29 @@ async def _read_json_upload(request: web.Request) -> tuple[str, bytes, str]:
         b64_payload = body.get("data_base64")
 
     if isinstance(b64_payload, str):
+        max_b64_len = ((max_file_bytes + 2) // 3) * 4 + 64
+        if len(b64_payload) > max_b64_len:
+            raise DocumentUploadError(
+                f"File exceeds maximum allowed size of {max_file_bytes} bytes.",
+                status=413,
+                code="file_too_large",
+            )
         try:
-            raw = base64.b64decode(b64_payload.encode("ascii"), validate=True)
+            raw = await asyncio.to_thread(base64.b64decode, b64_payload.encode("ascii"), validate=True)
         except (ValueError, binascii.Error) as exc:
             raise DocumentUploadError("Invalid base64 payload.", status=400, code="invalid_base64") from exc
         return filename, raw, content_type
 
     text_payload = body.get("content")
     if isinstance(text_payload, str):
-        return filename, text_payload.encode("utf-8"), content_type or "text/plain"
+        raw_text = text_payload.encode("utf-8")
+        if len(raw_text) > max_file_bytes:
+            raise DocumentUploadError(
+                f"File exceeds maximum allowed size of {max_file_bytes} bytes.",
+                status=413,
+                code="file_too_large",
+            )
+        return filename, raw_text, content_type or "text/plain"
 
     raise DocumentUploadError(
         "JSON upload must provide 'content_base64' (or 'content').",
@@ -132,7 +158,10 @@ def register_document_upload_routes(
                     max_file_bytes=active_service.max_file_bytes,
                 )
             elif ctype == "application/json":
-                filename, data, file_ctype = await _read_json_upload(request)
+                filename, data, file_ctype = await _read_json_upload(
+                    request,
+                    max_file_bytes=active_service.max_file_bytes,
+                )
             else:
                 raise DocumentUploadError(
                     "Unsupported Content-Type; use 'application/json' or 'multipart/form-data'.",
@@ -175,8 +204,24 @@ def register_document_upload_routes(
             headers={"Cache-Control": "no-store"},
         )
 
+    async def get_attachment_detail(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Owner access required."}, status=403)
+        sid = request.match_info["session_id"].strip()
+        aid = request.match_info["attachment_id"].strip()
+        if not sid or not aid:
+            return web.json_response({"ok": False, "error": "Session and attachment IDs required."}, status=400)
+        blocked = external_session_guard(store, request, sid)
+        if blocked is not None:
+            return blocked
+        item = await asyncio.to_thread(active_service.get_attachment, aid, session_id=sid)
+        if item is None:
+            return web.json_response({"ok": False, "error": "Attachment not found."}, status=404)
+        return web.json_response({"ok": True, "attachment": item}, headers={"Cache-Control": "no-store"})
+
     app.router.add_post("/v1/sessions/{session_id}/attachments", post_attachment)
     app.router.add_get("/v1/sessions/{session_id}/attachments", get_attachments)
+    app.router.add_get("/v1/sessions/{session_id}/attachments/{attachment_id}", get_attachment_detail)
     return active_service
 
 

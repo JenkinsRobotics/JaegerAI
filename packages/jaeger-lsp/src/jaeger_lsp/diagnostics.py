@@ -60,7 +60,7 @@ def _check_python(path: Path, timeout_s: float) -> DiagnosticReport:
     text = path.read_text(encoding="utf-8", errors="replace")
     try:
         ast.parse(text, filename=str(path))
-    except SyntaxError as exc:
+    except (SyntaxError, ValueError, RecursionError) as exc:
         return DiagnosticReport(
             ok=False,
             path=str(path),
@@ -68,10 +68,10 @@ def _check_python(path: Path, timeout_s: float) -> DiagnosticReport:
             checker="python-ast",
             diagnostics=(Diagnostic(
                 file=str(path),
-                line=int(exc.lineno or 1),
-                col=int(exc.offset or 1),
+                line=int(getattr(exc, "lineno", None) or 1),
+                col=int(getattr(exc, "offset", None) or 1),
                 severity="error",
-                message=exc.msg or "syntax error",
+                message=getattr(exc, "msg", None) or str(exc) or "syntax error",
                 source="python-ast",
             ),),
         )
@@ -161,16 +161,19 @@ def check_file_diagnostics(path: str | Path, *, timeout_s: float = 8.0) -> Diagn
     if not p.is_file():
         return DiagnosticReport(ok=False, path=str(p), language="unknown", checker="none", error="file not found")
     suffix = p.suffix.lower()
-    if suffix == ".py":
-        return _check_python(p, timeout_s)
-    if suffix == ".json":
-        return _check_json(p)
-    if suffix == ".toml":
-        return _check_structured_config(p, "toml", "tomllib")
-    if suffix in (".yaml", ".yml"):
-        return _check_structured_config(p, "yaml", "pyyaml")
-    if suffix in (".js", ".mjs", ".cjs"):
-        return _check_js(p, timeout_s)
-    if suffix == ".swift":
-        return _check_swift(p, timeout_s)
+    try:
+        if suffix == ".py":
+            return _check_python(p, timeout_s)
+        if suffix == ".json":
+            return _check_json(p)
+        if suffix == ".toml":
+            return _check_structured_config(p, "toml", "tomllib")
+        if suffix in (".yaml", ".yml"):
+            return _check_structured_config(p, "yaml", "pyyaml")
+        if suffix in (".js", ".mjs", ".cjs"):
+            return _check_js(p, timeout_s)
+        if suffix == ".swift":
+            return _check_swift(p, timeout_s)
+    except OSError as exc:
+        return DiagnosticReport(ok=False, path=str(p), language=suffix.lstrip(".") or "unknown", checker="none", error=str(exc))
     return DiagnosticReport(ok=True, path=str(p), language=suffix.lstrip(".") or "text", checker="noop")

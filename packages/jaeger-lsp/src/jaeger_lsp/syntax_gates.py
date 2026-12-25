@@ -48,14 +48,15 @@ def _reject_json_constant(token: str) -> Any:
 def _check_python_syntax(path_str: str, text: str) -> list[SyntaxDiagnostic]:
     try:
         ast.parse(text, filename=path_str)
-    except SyntaxError as exc:
-        offender = (exc.text or "").strip()
-        detail = f"{exc.msg}: {offender!r}" if offender else (exc.msg or "invalid syntax")
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        offender = (getattr(exc, "text", None) or "").strip()
+        msg = getattr(exc, "msg", None) or str(exc) or "invalid syntax"
+        detail = f"{msg}: {offender!r}" if offender else msg
         return [
             SyntaxDiagnostic(
                 file=path_str,
-                line=int(exc.lineno or 1),
-                col=int(exc.offset or 1),
+                line=int(getattr(exc, "lineno", None) or 1),
+                col=int(getattr(exc, "offset", None) or 1),
                 severity="error",
                 message=detail,
                 code="syntax-error",

@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import json
+import math
 import threading
 import time
 from typing import Any, Protocol
@@ -156,6 +157,8 @@ class ServoCalibrationWizard:
         err = self._guard_motion()
         if err:
             return {"ok": False, "error": err, "moved": False}
+        if not math.isfinite(float(twitch_deg)):
+            return {"ok": False, "error": "non_finite_twitch_deg", "moved": False}
         delta = max(2.0, min(12.0, abs(float(twitch_deg))))
         origin = self._bus.read_position_deg(servo_id)
         self._bus.set_torque_enabled(servo_id, True)
@@ -198,7 +201,10 @@ class ServoCalibrationWizard:
             cal = self._calibrations.get(int(servo_id))
         if cal is None:
             return {"ok": False, "error": f"uncalibrated_servo:{servo_id}", "dispatched": False}
-        clamped = max(cal.min_deg, min(cal.max_deg, float(target_deg)))
+        target_f = float(target_deg)
+        if not math.isfinite(target_f):
+            return {"ok": False, "error": "non_finite_target_deg", "dispatched": False}
+        clamped = max(cal.min_deg, min(cal.max_deg, target_f))
         current_ma = self._bus.read_current_ma(servo_id)
         if current_ma > cal.max_current_ma:
             self._bus.set_torque_enabled(servo_id, False)

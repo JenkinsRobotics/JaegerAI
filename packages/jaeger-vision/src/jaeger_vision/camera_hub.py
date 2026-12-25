@@ -250,7 +250,12 @@ class SharedCameraHub:
             if epoch is not None and epoch != self._stop_epoch:
                 self._frames_dropped_late += 1
                 return None
-            frame = self.buffer.push_frame(raw_bytes, source=self.device_id, summary=summary)
+            frame = self.buffer.push_frame(
+                raw_bytes,
+                source=self.device_id,
+                summary=summary,
+                captured_at=self._clock(),
+            )
             self._last_frame = frame
             self._frames_captured += 1
             self._cond.notify_all()

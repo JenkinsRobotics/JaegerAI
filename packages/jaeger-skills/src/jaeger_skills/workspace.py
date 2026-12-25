@@ -10,6 +10,7 @@ only content classified ``safe`` is published or surfaced.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
 import shutil
@@ -129,15 +130,22 @@ class WorkspaceSkillStore:
                 if exc.errno == errno.ENOENT:
                     raise SkillStoreError(f"skill {clean!r} not found") from exc
                 raise
+            owned_fd: int | None = fd
             try:
-                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                if not stat.S_ISREG(os.fstat(owned_fd).st_mode):
                     raise SkillStoreError(f"skill {clean!r} is not a regular file")
-                with os.fdopen(fd, "rb") as fh:
+                fh = os.fdopen(owned_fd, "rb")
+                owned_fd = None
+                with fh:
                     data = fh.read(MAX_SKILL_BYTES + 1)
             except OSError as exc:
                 if exc.errno == errno.ELOOP:
                     raise SkillStoreError(f"skill path contains a symlink: {SKILL_FILE!r}") from exc
                 raise
+            finally:
+                if owned_fd is not None:
+                    with contextlib.suppress(OSError):
+                        os.close(owned_fd)
         finally:
             os.close(skill_fd)
         if len(data) > MAX_SKILL_BYTES:
@@ -287,7 +295,7 @@ class WorkspaceSkillStore:
             cap = 5
         self._check_skills_root()  # reject a root swapped for a symlink after init
         root = self.skills_root
-        if root.is_symlink() or not root.is_dir():  # reads never create a missing skills folder
+        if (not self._allow_symlinks and root.is_symlink()) or not root.is_dir():  # reads never create a missing skills folder
             return []
         candidates: list[SkillSummary] = []
         for entry in sorted(root.iterdir()):

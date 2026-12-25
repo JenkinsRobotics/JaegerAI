@@ -49,8 +49,13 @@ class AsciiBracketProtocol(Protocol):
             raise TypeError(f"AsciiBracketProtocol cannot encode {type(command).__name__}")
         return (line.strip() + "\n").encode("utf-8")
 
+    _MAX_BUF_BYTES = 65_536
+
     def feed(self, raw: bytes) -> list[WireEvent]:
         self._buf += raw
+        if len(self._buf) > self._MAX_BUF_BYTES and b"\n" not in self._buf:
+            self._buf = b""
+            return []
         events: list[WireEvent] = []
         while b"\n" in self._buf:
             line, self._buf = self._buf.split(b"\n", 1)
@@ -73,8 +78,13 @@ class JsonLineProtocol(Protocol):
             return (command.strip() + "\n").encode("utf-8")
         return (json.dumps(command, ensure_ascii=False) + "\n").encode("utf-8")
 
+    _MAX_BUF_BYTES = 65_536
+
     def feed(self, raw: bytes) -> list[WireEvent]:
         self._buf += raw
+        if len(self._buf) > self._MAX_BUF_BYTES and b"\n" not in self._buf:
+            self._buf = b""
+            return []
         events: list[WireEvent] = []
         while b"\n" in self._buf:
             line, self._buf = self._buf.split(b"\n", 1)

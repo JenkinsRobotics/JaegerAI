@@ -59,6 +59,22 @@ REFERENCE_CLOUD_RATES_PER_1M: dict[str, dict[str, float]] = {
 }
 
 
+def _parse_utc_dt(raw: str) -> datetime | None:
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError as exc:
+        import logging
+
+        logging.getLogger(__name__).debug("Unparseable trace timestamp %r: %s", text, exc)
+        return None
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -310,12 +326,27 @@ class LocalTraceStore:
         if residency is not None:
             clauses.append("residency = ?")
             params.append(residency)
-        if since_utc is not None:
+        since_dt = _parse_utc_dt(since_utc) if since_utc is not None else None
+        if since_utc is not None and since_dt is None:
             clauses.append("timestamp_utc >= ?")
             params.append(since_utc)
         where = " AND ".join(clauses) if clauses else "1=1"
+        cap = max(1, int(limit))
+        if since_dt is not None:
+            sql = f"SELECT * FROM local_execution_traces WHERE {where} ORDER BY timestamp_utc DESC, id DESC"
+            with self._lock:
+                rows = self._conn.execute(sql, params).fetchall()
+            matched: list[TraceRecord] = []
+            for row in rows:
+                rec = self._row_to_record(row)
+                rec_dt = _parse_utc_dt(rec.timestamp_utc)
+                if rec_dt is not None and rec_dt >= since_dt:
+                    matched.append(rec)
+                    if len(matched) >= cap:
+                        break
+            return matched
         sql = f"SELECT * FROM local_execution_traces WHERE {where} ORDER BY timestamp_utc DESC, id DESC LIMIT ?"
-        params.append(max(1, int(limit)))
+        params.append(cap)
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_record(row) for row in rows]

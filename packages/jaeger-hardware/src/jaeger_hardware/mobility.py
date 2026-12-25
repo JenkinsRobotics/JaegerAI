@@ -88,8 +88,22 @@ class SimulatedDiffDriveDriver:
         *,
         command: ActuatorCommand,
     ) -> ActuatorReceipt:
-        clamped_lin = max(-self._max_linear_mps, min(self._max_linear_mps, float(linear_x_mps)))
-        clamped_ang = max(-self._max_angular_rps, min(self._max_angular_rps, float(angular_z_rps)))
+        lin_f = float(linear_x_mps)
+        ang_f = float(angular_z_rps)
+        if not (math.isfinite(lin_f) and math.isfinite(ang_f)):
+            self.emergency_halt(reason="non_finite_velocity")
+            return ActuatorReceipt(
+                command_id=command.command_id,
+                device_id=self._device_id,
+                capability=command.capability,
+                state=ActuatorCommandState.REJECTED,
+                boot_id=command.boot_id,
+                arm_epoch=command.arm_epoch,
+                reason="non_finite_velocity",
+                requested_pose={"linear_x_mps": lin_f, "angular_z_rps": ang_f},
+            )
+        clamped_lin = max(-self._max_linear_mps, min(self._max_linear_mps, lin_f))
+        clamped_ang = max(-self._max_angular_rps, min(self._max_angular_rps, ang_f))
         with self._lock:
             self._linear_x_mps = clamped_lin
             self._angular_z_rps = clamped_ang
@@ -266,8 +280,22 @@ class MobilityController:
     ) -> ActuatorReceipt:
         """Issue a safety-gated velocity command subject to reflexive safety vetoes."""
         t0 = time.perf_counter()
-        clamped_lin = max(-self._config.max_linear_mps, min(self._config.max_linear_mps, float(linear_x_mps)))
-        clamped_ang = max(-self._config.max_angular_rps, min(self._config.max_angular_rps, float(angular_z_rps)))
+        lin_f = float(linear_x_mps)
+        ang_f = float(angular_z_rps)
+        if not (math.isfinite(lin_f) and math.isfinite(ang_f)):
+            self._driver.emergency_halt(reason="non_finite_velocity")
+            return ActuatorReceipt(
+                command_id=f"veto_{int(time.time()*1000)}",
+                device_id=self.device_id,
+                capability="cmd_vel",
+                state=ActuatorCommandState.REJECTED,
+                boot_id=self._supervisor.boot_id,
+                arm_epoch=self._supervisor.arm_epoch,
+                reason="non_finite_velocity",
+                requested_pose={"linear_x_mps": lin_f, "angular_z_rps": ang_f},
+            )
+        clamped_lin = max(-self._config.max_linear_mps, min(self._config.max_linear_mps, lin_f))
+        clamped_ang = max(-self._config.max_angular_rps, min(self._config.max_angular_rps, ang_f))
         now_mono = self._clock()
         with self._lock:
             veto_reason = self._check_reflex_veto_locked(linear_x_mps=clamped_lin, now_mono=now_mono)

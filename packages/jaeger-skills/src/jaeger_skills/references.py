@@ -93,19 +93,20 @@ def load_skill_reference(
 
     limit = max(1, int(max_bytes))
     flags = os.O_RDONLY | (0 if allow_symlinks else getattr(os, "O_NOFOLLOW", 0))
-    fd = os.open(cur, flags)
+    owned_fd: int | None = os.open(cur, flags)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            os.close(fd)
+        if not stat.S_ISREG(os.fstat(owned_fd).st_mode):
             raise ValueError(f"reference_path is not a regular file: {raw_ref!r}")
-        with os.fdopen(fd, "rb") as fh:
+        fh = os.fdopen(owned_fd, "rb")
+        owned_fd = None
+        with fh:
             data = fh.read(limit + 1)
-    except OSError:
-        try:
-            os.close(fd)
-        except OSError:
-            logger.debug("fd already closed after read error", exc_info=True)
-        raise
+    finally:
+        if owned_fd is not None:
+            try:
+                os.close(owned_fd)
+            except OSError:
+                logger.debug("fd already closed", exc_info=True)
 
     if len(data) > limit:
         raise ValueError(f"Companion reference exceeds {limit} bytes")

@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import hmac
 import json
+import math
 import struct
 import threading
 import time
@@ -103,7 +104,7 @@ class SatelliteControlFrame:
         return f"{body}*{crc:08x}\n"
 
     @classmethod
-    def decode_line(cls, line: str) -> SatelliteControlFrame:
+    def decode_line(cls, line: str, *, require_crc: bool = True) -> SatelliteControlFrame:
         cleaned = (line or "").strip()
         if not cleaned:
             raise ValueError("Empty satellite control frame")
@@ -116,6 +117,8 @@ class SatelliteControlFrame:
             actual = zlib.crc32(body.encode("utf-8")) & 0xFFFFFFFF
             if actual != expected:
                 raise ValueError(f"Satellite frame CRC mismatch ({actual:08x} != {expected:08x})")
+        elif require_crc:
+            raise ValueError("Missing satellite frame CRC32")
         else:
             body = cleaned
         try:
@@ -163,6 +166,14 @@ class ClosedLoopStallGuard:
 
     def inspect(self, sample: ServoTelemetry) -> tuple[bool, str]:
         """Return ``(healthy, reason)``. Trips immediately on over-current/over-temp or sustained stall."""
+        if self.tripped_reason:
+            return False, self.tripped_reason
+        if not all(
+            math.isfinite(v)
+            for v in (sample.current_ma, sample.temp_c, sample.requested_deg, sample.confirmed_deg)
+        ):
+            self.tripped_reason = f"non_finite_telemetry:{sample.servo_id}"
+            return False, self.tripped_reason
         if sample.current_ma > self.max_current_ma:
             self.tripped_reason = f"over_current:{sample.servo_id}:{sample.current_ma:.0f}mA"
             return False, self.tripped_reason
@@ -297,15 +308,22 @@ class SatelliteRegistry:
                     logger.debug("Suppressed exception", exc_info=True)
         return healthy, reason
 
+    _ESTOP_SAFE_KINDS: frozenset[str] = frozenset({"estop", "ping", "status", "heartbeat"})
+
     def dispatch_command(
         self,
         node_id: str,
         kind: str,
         payload: Mapping[str, Any] | None = None,
     ) -> dict[str, Any]:
-        if kind == "actuator_cmd" and self._estop_check is not None and self._estop_check():
-            return {"ok": False, "error": "estop_latched", "dispatched": False}
+        kind_norm = str(kind or "").strip().lower()
         with self._lock:
+            if (
+                kind_norm not in self._ESTOP_SAFE_KINDS
+                and self._estop_check is not None
+                and self._estop_check()
+            ):
+                return {"ok": False, "error": "estop_latched", "dispatched": False}
             rec = self._nodes.get(node_id)
             sender = self._senders.get(node_id)
             if rec is None:
@@ -320,12 +338,15 @@ class SatelliteRegistry:
         return {"ok": True, "dispatched": True, "seq": frame.seq, "frame": frame.encode_line()}
 
     def broadcast_estop(self, *, reason: str = "operator") -> int:
+        frames_to_send: list[tuple[SatelliteControlFrame, Callable[[SatelliteControlFrame], None] | None]] = []
         with self._lock:
-            targets = [(nid, self._nodes[nid], self._senders.get(nid)) for nid in list(self._nodes.keys())]
+            for nid in list(self._nodes.keys()):
+                rec = self._nodes[nid]
+                rec.seq_out += 1
+                frame = SatelliteControlFrame(kind="estop", node_id=nid, seq=rec.seq_out, payload={"reason": reason})
+                frames_to_send.append((frame, self._senders.get(nid)))
         sent = 0
-        for nid, rec, sender in targets:
-            rec.seq_out += 1
-            frame = SatelliteControlFrame(kind="estop", node_id=nid, seq=rec.seq_out, payload={"reason": reason})
+        for frame, sender in frames_to_send:
             if sender is not None:
                 try:
                     sender(frame)

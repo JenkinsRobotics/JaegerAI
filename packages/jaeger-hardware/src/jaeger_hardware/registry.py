@@ -8,6 +8,7 @@ as ``ready``), and deterministic simulated drivers for headless CI and staging.
 
 from __future__ import annotations
 
+import math
 import json
 import threading
 import time
@@ -322,7 +323,7 @@ class SimulatedActuatorDriver:
             for axis, (lo, hi) in self._limits.items():
                 if axis in command.params:
                     val = float(command.params[axis])
-                    if val < lo or val > hi:
+                    if not math.isfinite(val) or val < lo or val > hi:
                         return ActuatorReceipt(
                             command_id=command.command_id,
                             device_id=self._device_id,

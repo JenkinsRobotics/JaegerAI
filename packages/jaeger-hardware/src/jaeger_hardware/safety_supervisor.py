@@ -69,6 +69,7 @@ class SafetySupervisorDaemon:
 
         self._actuators: dict[str, ActuatorDriverPort] = {}
         self._mobility: dict[str, MobilityDriverPort] = {}
+        self._dispatch_lock = threading.RLock()
 
         self._watchdog_running = False
         self._watchdog_thread: threading.Thread | None = None
@@ -214,11 +215,11 @@ class SafetySupervisorDaemon:
         return self.status()
 
     def arm(self, *, source: str = "operator") -> dict[str, Any]:
-        res = self._estop.arm(source=source)
         with self._lock:
             self._watchdog_tripped = False
             self._last_heartbeat_mono = self._clock()
             self._last_heartbeat_source = str(source or "operator")
+            res = self._estop.arm(source=source)
         return {**self.status(), "latch": res}
 
     def disarm(self, *, reason: str = "operator") -> dict[str, Any]:
@@ -231,42 +232,43 @@ class SafetySupervisorDaemon:
 
     def halt_all(self, *, reason: str = "safe_stop") -> list[ActuatorReceipt]:
         """Independently stop every registered actuator and mobility driver."""
-        with self._lock:
-            actuators = list(self._actuators.items())
-            mobility = list(self._mobility.items())
-            self._halt_count += 1
-        receipts: list[ActuatorReceipt] = []
-        for dev_id, drv in actuators:
-            try:
-                rec = drv.safe_stop(reason=reason)
-            except Exception as exc:  # noqa: BLE001
-                rec = ActuatorReceipt(
-                    command_id=f"halt_{dev_id}",
-                    device_id=dev_id,
-                    capability="halt",
-                    state=ActuatorCommandState.FAULT,
-                    boot_id=self._estop.boot_id,
-                    arm_epoch=self._estop.arm_epoch,
-                    reason=f"safe_stop_error:{exc}",
-                )
-            self._estop.record_receipt(rec)
-            receipts.append(rec)
-        for dev_id, drv in mobility:
-            try:
-                rec = drv.emergency_halt(reason=reason)
-            except Exception as exc:  # noqa: BLE001
-                rec = ActuatorReceipt(
-                    command_id=f"halt_{dev_id}",
-                    device_id=dev_id,
-                    capability="emergency_halt",
-                    state=ActuatorCommandState.FAULT,
-                    boot_id=self._estop.boot_id,
-                    arm_epoch=self._estop.arm_epoch,
-                    reason=f"emergency_halt_error:{exc}",
-                )
-            self._estop.record_receipt(rec)
-            receipts.append(rec)
-        return receipts
+        with self._dispatch_lock:
+            with self._lock:
+                actuators = list(self._actuators.items())
+                mobility = list(self._mobility.items())
+                self._halt_count += 1
+            receipts: list[ActuatorReceipt] = []
+            for dev_id, drv in actuators:
+                try:
+                    rec = drv.safe_stop(reason=reason)
+                except Exception as exc:  # noqa: BLE001
+                    rec = ActuatorReceipt(
+                        command_id=f"halt_{dev_id}",
+                        device_id=dev_id,
+                        capability="halt",
+                        state=ActuatorCommandState.FAULT,
+                        boot_id=self._estop.boot_id,
+                        arm_epoch=self._estop.arm_epoch,
+                        reason=f"safe_stop_error:{exc}",
+                    )
+                self._estop.record_receipt(rec)
+                receipts.append(rec)
+            for dev_id, drv in mobility:
+                try:
+                    rec = drv.emergency_halt(reason=reason)
+                except Exception as exc:  # noqa: BLE001
+                    rec = ActuatorReceipt(
+                        command_id=f"halt_{dev_id}",
+                        device_id=dev_id,
+                        capability="emergency_halt",
+                        state=ActuatorCommandState.FAULT,
+                        boot_id=self._estop.boot_id,
+                        arm_epoch=self._estop.arm_epoch,
+                        reason=f"emergency_halt_error:{exc}",
+                    )
+                self._estop.record_receipt(rec)
+                receipts.append(rec)
+            return receipts
 
     def dispatch(self, command: ActuatorCommand) -> ActuatorReceipt:
         """Validate safety invariants and dispatch a bounded command to a registered actuator."""
@@ -326,38 +328,60 @@ class SafetySupervisorDaemon:
             self._estop.record_receipt(rec)
             return rec
 
-        # 5. Locate registered driver
-        with self._lock:
-            act_drv = self._actuators.get(command.device_id)
-            mob_drv = self._mobility.get(command.device_id)
-
-        if act_drv is None and mob_drv is None:
-            rec = ActuatorReceipt(
-                command_id=command.command_id,
-                device_id=command.device_id,
-                capability=command.capability,
-                state=ActuatorCommandState.REJECTED,
-                boot_id=self._estop.boot_id,
-                arm_epoch=self._estop.arm_epoch,
-                reason=f"unknown_device:{command.device_id}",
-                requested_pose=dict(command.params),
+        # 5. Serialize final safety re-check + driver dispatch against halt_all() / E-Stop
+        with self._dispatch_lock:
+            if self._watchdog_tripped:
+                rec = ActuatorReceipt(
+                    command_id=command.command_id,
+                    device_id=command.device_id,
+                    capability=command.capability,
+                    state=ActuatorCommandState.REJECTED,
+                    boot_id=self._estop.boot_id,
+                    arm_epoch=self._estop.arm_epoch,
+                    reason=self._last_trip_reason or "watchdog_tripped",
+                    requested_pose=dict(command.params),
+                )
+                self._estop.record_receipt(rec)
+                return rec
+            rejected = self._estop.validate_command(
+                command,
+                require_armed=True,
+                require_boot_match=True,
+                require_epoch_match=True,
             )
-            self._estop.record_receipt(rec)
-            return rec
+            if rejected is not None:
+                return rejected
+            with self._lock:
+                act_drv = self._actuators.get(command.device_id)
+                mob_drv = self._mobility.get(command.device_id)
 
-        # 6. Dispatch synchronously to driver and record immutable receipt
-        try:
-            if act_drv is not None:
-                rec = act_drv.execute(command)
-            else:
-                assert mob_drv is not None
-                linear_x = float(command.params.get("linear_x_mps", 0.0))
-                angular_z = float(command.params.get("angular_z_rps", 0.0))
-                rec = mob_drv.set_velocity(linear_x, angular_z, command=command)
-        except Exception as exc:  # noqa: BLE001
-            rec = ActuatorReceipt(
-                command_id=command.command_id,
-                device_id=command.device_id,
+            if act_drv is None and mob_drv is None:
+                rec = ActuatorReceipt(
+                    command_id=command.command_id,
+                    device_id=command.device_id,
+                    capability=command.capability,
+                    state=ActuatorCommandState.REJECTED,
+                    boot_id=self._estop.boot_id,
+                    arm_epoch=self._estop.arm_epoch,
+                    reason=f"unknown_device:{command.device_id}",
+                    requested_pose=dict(command.params),
+                )
+                self._estop.record_receipt(rec)
+                return rec
+
+            # 6. Dispatch synchronously to driver and record immutable receipt
+            try:
+                if act_drv is not None:
+                    rec = act_drv.execute(command)
+                else:
+                    assert mob_drv is not None
+                    linear_x = float(command.params.get("linear_x_mps", 0.0))
+                    angular_z = float(command.params.get("angular_z_rps", 0.0))
+                    rec = mob_drv.set_velocity(linear_x, angular_z, command=command)
+            except Exception as exc:  # noqa: BLE001
+                rec = ActuatorReceipt(
+                    command_id=command.command_id,
+                    device_id=command.device_id,
                 capability=command.capability,
                 state=ActuatorCommandState.FAULT,
                 boot_id=self._estop.boot_id,
@@ -482,19 +506,23 @@ class SafetySupervisorSocketServer:
             except OSError:
                 break
             with conn:
-                conn.settimeout(1.0)
-                data = b""
-                while b"\n" not in data and len(data) < 65536:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    data += chunk
                 try:
-                    req = json.loads(data.decode("utf-8").strip())
-                    resp = self._daemon.handle_rpc(req if isinstance(req, Mapping) else {})
-                except Exception as exc:  # noqa: BLE001
-                    resp = {"ok": False, "error": str(exc)}
-                conn.sendall((json.dumps(resp, separators=(",", ":")) + "\n").encode("utf-8"))
+                    conn.settimeout(1.0)
+                    data = b""
+                    while b"\n" not in data and len(data) < 65536:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        data += chunk
+                    try:
+                        req = json.loads(data.decode("utf-8").strip())
+                        resp = self._daemon.handle_rpc(req if isinstance(req, Mapping) else {})
+                    except Exception as exc:  # noqa: BLE001
+                        resp = {"ok": False, "error": str(exc)}
+                    conn.sendall((json.dumps(resp, separators=(",", ":")) + "\n").encode("utf-8"))
+                except OSError as exc:
+                    print(f"[safety-supervisor] ipc connection error: {exc}", file=sys.stderr, flush=True)
+                    continue
 
     def stop(self) -> None:
         self._stop.set()

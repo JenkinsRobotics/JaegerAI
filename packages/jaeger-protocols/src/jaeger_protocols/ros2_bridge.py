@@ -14,8 +14,10 @@ Safety invariants:
 
 from __future__ import annotations
 
+import math
 import threading
 import time
+import uuid
 from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 
 from jaeger_contracts import PowerSnapshot, SafetySupervisorPort, TransformStamped
@@ -95,6 +97,7 @@ class ROS2ZenohBridge:
         self._ignored_remote_releases = 0
         self._published_count = 0
         self._received_count = 0
+        self._origin_nonce = uuid.uuid4().hex
 
     @property
     def transport(self) -> ROS2TransportPort:
@@ -173,7 +176,13 @@ class ROS2ZenohBridge:
     def publish_estop(self, engaged: bool, *, reason: str = "") -> None:
         self._transport.publish(
             self._topic("/e_stop"),
-            {"data": bool(engaged), "reason": str(reason), "ts_wall": time.time(), "origin": "local"},
+            {
+                "data": bool(engaged),
+                "reason": str(reason),
+                "ts_wall": time.time(),
+                "origin": "local",
+                "origin_nonce": self._origin_nonce,
+            },
         )
         with self._lock:
             self._published_count += 1
@@ -187,8 +196,15 @@ class ROS2ZenohBridge:
             return
         lin = msg.get("linear") if isinstance(msg.get("linear"), Mapping) else {}
         ang = msg.get("angular") if isinstance(msg.get("angular"), Mapping) else {}
-        vx = float(lin.get("x", msg.get("linear_x_mps", 0.0)) or 0.0)
-        wz = float(ang.get("z", msg.get("angular_z_rps", 0.0)) or 0.0)
+        try:
+            vx = float(lin.get("x", msg.get("linear_x_mps", 0.0)) or 0.0)
+            wz = float(ang.get("z", msg.get("angular_z_rps", 0.0)) or 0.0)
+        except (TypeError, ValueError):
+            with self._lock:
+                self._ignored_remote_releases += 0
+            return
+        if not (math.isfinite(vx) and math.isfinite(wz)):
+            return
         self._on_cmd_vel(vx, wz)
 
     def _handle_scan(self, msg: Mapping[str, Any]) -> None:
@@ -228,7 +244,7 @@ class ROS2ZenohBridge:
     def _handle_estop(self, msg: Mapping[str, Any]) -> None:
         with self._lock:
             self._received_count += 1
-        if msg.get("origin") == "local":
+        if msg.get("origin_nonce") == self._origin_nonce:
             return
         engaged = bool(msg.get("data"))
         if engaged:

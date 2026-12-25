@@ -8,6 +8,7 @@ and public artifacts).
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from enum import Enum
@@ -146,19 +147,23 @@ class TaintPolicy:
       sanitized/declassified beforehand.
     """
 
+    _UNKNOWN_SINK_FORBIDDEN: frozenset[TaintLabel] = frozenset(
+        {TaintLabel.SECRET, TaintLabel.HEALTH, TaintLabel.PII, TaintLabel.USER_PRIVATE}
+    )
+
     def __init__(
         self,
         sink_rules: Mapping[str, Iterable[TaintLabel]] | None = None,
     ) -> None:
-        merged: dict[str, frozenset[TaintLabel]] = dict(DEFAULT_SINK_POLICY)
+        merged: dict[str, frozenset[TaintLabel]] = {k.strip().lower(): v for k, v in DEFAULT_SINK_POLICY.items()}
         if sink_rules:
             for sink_name, labels in sink_rules.items():
-                merged[sink_name] = frozenset(labels) | _UNCONDITIONALLY_BLOCKED
+                merged[sink_name.strip().lower()] = frozenset(labels) | _UNCONDITIONALLY_BLOCKED
         self._sink_rules = merged
 
     def forbidden_for(self, sink: str) -> frozenset[TaintLabel]:
-        """Return the forbidden taint labels for *sink*."""
-        return self._sink_rules.get(sink, _UNCONDITIONALLY_BLOCKED)
+        """Return the forbidden taint labels for *sink* (fail-closed for unknown sinks)."""
+        return self._sink_rules.get(str(sink or "").strip().lower(), self._UNKNOWN_SINK_FORBIDDEN)
 
     def check(
         self,
@@ -296,6 +301,9 @@ def declassify(taint: TaintSet, remove: TaintLabel, *, reason: str) -> TaintSet:
     """Explicitly remove a taint label with a mandatory non-empty audit reason."""
     if not reason or not reason.strip():
         raise ValueError("Declassification requires a non-empty audit reason.")
+    if remove == TaintLabel.SECRET:
+        raise ValueError("SECRET taint label cannot be declassified.")
+    logging.getLogger(__name__).info("Declassified taint label %s: %s", remove.value, reason.strip())
     return taint.without(remove)
 
 

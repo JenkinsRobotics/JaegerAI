@@ -8,6 +8,7 @@ testable with either live hardware or injected callbacks.
 
 from __future__ import annotations
 
+from collections import deque
 import threading
 from typing import Any, Callable
 
@@ -37,14 +38,15 @@ class FullDuplexVoiceBridge:
         self._on_tts_start = on_tts_start
         self._on_tts_cancel = on_tts_cancel
         self._use_llm_gate = bool(use_llm_gate)
-        self._cancelled_turns: list[str] = []
+        self._cancelled_turns: deque[str] = deque(maxlen=256)
         self._lock = threading.RLock()
         self.session = session or RealtimeVoiceSession(
             gate=AmbientSpeechGate(),
             on_barge_in=self._handle_barge_in,
             on_chime=on_chime,
         )
-        self._history: list[dict[str, Any]] = []
+        self._history: deque[dict[str, Any]] = deque(maxlen=256)
+        self._turn_count = 0
 
     def _handle_barge_in(self, interrupting_text: str) -> None:
         self._cancelled_turns.append(interrupting_text)
@@ -71,26 +73,32 @@ class FullDuplexVoiceBridge:
             if decision.action != "reply":
                 return {"action": "ignore", "decision": decision.to_dict(), "reply": ""}
 
-            raw_reply = self._responder(decision.transcript)
-            reply = raw_reply
-            if self._use_llm_gate:
-                llm_gate = LLMSpeechGate()
-                gate_action, cleaned = llm_gate.evaluate_complete(raw_reply)
-                if gate_action == "ignore":
+        raw_reply = self._responder(decision.transcript)
+        reply = raw_reply
+        if self._use_llm_gate:
+            llm_gate = LLMSpeechGate()
+            gate_action, cleaned = llm_gate.evaluate_complete(raw_reply)
+            if gate_action == "ignore":
+                with self._lock:
                     self.session.note_llm_ignored()
-                    return {
-                        "action": "ignore",
-                        "decision": GateDecision("ignore", "llm_gate_ignored", decision.transcript, 0.95).to_dict(),
-                        "reply": "",
-                    }
-                reply = cleaned
+                return {
+                    "action": "ignore",
+                    "decision": GateDecision("ignore", "llm_gate_ignored", decision.transcript, 0.95).to_dict(),
+                    "reply": "",
+                }
+            reply = cleaned
 
+        with self._lock:
             self.session.record_assistant_speech(reply, now=now)
             self.session.begin_speaking()
+        try:
             if self._on_tts_start is not None:
                 self._on_tts_start(reply)
-            self.session.end_speaking()
+        finally:
+            with self._lock:
+                self.session.end_speaking()
 
+        with self._lock:
             # Mutual farewell closes the follow-up window without chiming for more speech.
             end_of_conversation = is_farewell(decision.transcript) and is_farewell(reply)
             if end_of_conversation:
@@ -98,8 +106,9 @@ class FullDuplexVoiceBridge:
             else:
                 self.session.emit_chime("followup")
 
+            self._turn_count += 1
             entry = {
-                "turn": len(self._history) + 1,
+                "turn": self._turn_count,
                 "user": decision.transcript,
                 "assistant": reply,
                 "reason": decision.reason,

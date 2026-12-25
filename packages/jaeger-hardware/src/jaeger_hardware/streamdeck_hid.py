@@ -847,14 +847,20 @@ class NativeStreamDeckController:
             standby_mode = "photo"
         raw_gallery = data.get("wallpaper_gallery")
         gallery = tuple(str(p).strip() for p in raw_gallery if str(p).strip()) if isinstance(raw_gallery, list) else ()
+        def _safe_int(val: Any, default: int, lo: int, hi: int) -> int:
+            try:
+                return max(lo, min(hi, int(val)))
+            except (TypeError, ValueError):
+                return default
+
         return DeckSettings(
-            awake_brightness=max(10, min(100, int(data.get("awake_brightness", 90)))),
-            idle_brightness=max(5, min(100, int(data.get("idle_brightness", 55)))),
-            quiet_brightness=max(0, min(50, int(data.get("quiet_brightness", 8)))),
+            awake_brightness=_safe_int(data.get("awake_brightness", 90), 90, 10, 100),
+            idle_brightness=_safe_int(data.get("idle_brightness", 55), 55, 5, 100),
+            quiet_brightness=_safe_int(data.get("quiet_brightness", 8), 8, 0, 50),
             wallpaper_path=wp,
             wallpaper_mode=str(data.get("wallpaper_mode") or "auto").strip().lower(),
             standby_mode=standby_mode,
-            slideshow_interval_s=max(10, min(86400, int(data.get("slideshow_interval_s", 300)))),
+            slideshow_interval_s=_safe_int(data.get("slideshow_interval_s", 300), 300, 10, 86400),
             wallpaper_gallery=gallery,
             key_layout=_normalize_key_layout(data.get("key_layout")),
         )
@@ -919,24 +925,25 @@ class NativeStreamDeckController:
         wp = self._active_wallpaper_path()
         if not wp:
             return []
-        if wp in self._wallpaper_cache:
-            self._wallpaper_loaded_from = wp
-            self._wallpaper_jpegs = self._wallpaper_cache[wp]
-            return self._wallpaper_jpegs
-        self._wallpaper_loaded_from = wp
+        with self._lock:
+            if wp in self._wallpaper_cache:
+                self._wallpaper_loaded_from = wp
+                self._wallpaper_jpegs = self._wallpaper_cache[wp]
+                return self._wallpaper_jpegs
+        slices: list[bytes] = []
         if Path(wp).expanduser().is_file():
             try:
                 slices = slice_wallpaper_to_keys(wp)
-                # Keep cache bounded to 12 photos max
+            except Exception:  # noqa: BLE001
+                slices = []
+        with self._lock:
+            self._wallpaper_loaded_from = wp
+            if slices:
                 if len(self._wallpaper_cache) >= 12:
                     self._wallpaper_cache.clear()
                 self._wallpaper_cache[wp] = slices
-                self._wallpaper_jpegs = slices
-            except Exception:  # noqa: BLE001
-                self._wallpaper_jpegs = []
-        else:
-            self._wallpaper_jpegs = []
-        return self._wallpaper_jpegs
+            self._wallpaper_jpegs = slices
+            return self._wallpaper_jpegs
 
     def invalidate_wallpaper_cache(self, path: str | None = None) -> None:
         with self._lock:

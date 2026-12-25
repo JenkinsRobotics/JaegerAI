@@ -8,6 +8,7 @@ poses and trips a protective fault when stall-current limits are exceeded.
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from dataclasses import dataclass, field
@@ -37,7 +38,10 @@ class AxisLimit:
     max_current_ma: float = 800.0
 
     def clamp(self, value: float) -> float:
-        return max(self.min_value, min(self.max_value, float(value)))
+        fval = float(value)
+        if not math.isfinite(fval):
+            raise ValueError(f"Non-finite axis target for {self.name}: {value!r}")
+        return max(self.min_value, min(self.max_value, fval))
 
 
 DEFAULT_BUST_AXES: tuple[AxisLimit, ...] = (
@@ -394,17 +398,27 @@ class AnimatronicBustDriver:
     def safe_stop(self, reason: str = "estop") -> ActuatorReceipt:
         with self._lock:
             self._safe_stop_count += 1
-            if not self._passive_shell and self._transport is not None and self._transport.is_open:
-                try:
-                    self._transport.send_frame({"op": "halt", "reason": reason})
-                except Exception:  # noqa: BLE001
-                    logger.debug("Suppressed exception", exc_info=True)
+            halt_state = (
+                ActuatorCommandState.CONFIRMED if self._has_position_feedback else ActuatorCommandState.DISPATCHED
+            )
+            halt_reason = reason
+            if not self._passive_shell:
+                if self._transport is None or not self._transport.is_open:
+                    halt_state = ActuatorCommandState.FAULT
+                    halt_reason = f"{reason}:transport_closed"
+                else:
+                    try:
+                        self._transport.send_frame({"op": "halt", "reason": reason})
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Suppressed exception", exc_info=True)
+                        halt_state = ActuatorCommandState.FAULT
+                        halt_reason = f"{reason}:transport_error:{exc}"
             return ActuatorReceipt(
                 command_id=f"halt_{self._device_id}_{self._safe_stop_count}",
                 device_id=self._device_id,
                 capability="halt",
-                state=ActuatorCommandState.CONFIRMED if self._has_position_feedback else ActuatorCommandState.DISPATCHED,
-                reason=reason,
+                state=halt_state,
+                reason=halt_reason,
                 dispatched_pose=dict(self._dispatched_pose),
                 confirmed_pose=dict(self._confirmed_pose) if self._confirmed_pose is not None else None,
             )

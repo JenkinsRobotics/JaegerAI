@@ -317,17 +317,19 @@ class PersistentLSPClient:
                     self._pub_waiters.pop(uri, None)
 
     async def close(self) -> None:
-        if self._closed:
+        if self._closed or getattr(self, "_closing", False):
             return
-        self._closed = True
+        self._closing = True
         self._started = False
         proc = self._proc
-        self._proc = None
         if proc is not None and proc.returncode is None:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(self.request("shutdown", None, timeout_s=1.0), timeout=1.0)
             with contextlib.suppress(Exception):
                 await self.notify("exit", None)
+        self._closed = True
+        self._proc = None
+        if proc is not None and proc.returncode is None:
             try:
                 await asyncio.wait_for(proc.wait(), timeout=1.0)
             except TimeoutError:

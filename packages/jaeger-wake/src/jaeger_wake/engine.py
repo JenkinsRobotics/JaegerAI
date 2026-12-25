@@ -256,6 +256,7 @@ class WakeWordGate:
         if mode not in ("always_on", "wake_word"):
             raise ValueError(f"mode must be 'always_on' or 'wake_word', got {mode!r}")
         self._lock = threading.Lock()
+        self._backend_lock = threading.Lock()
         self._mode = mode
         self._backend = backend
         self._aliases = tuple(sorted({a.strip().lower() for a in aliases if a and a.strip()}))
@@ -263,8 +264,8 @@ class WakeWordGate:
         self._cooldown_s = max(0.2, float(cooldown_s))
         self._on_wake = on_wake
         self._clock = clock
-        self._active_until = 0.0
-        self._last_wake_at = 0.0
+        self._active_until = -1e9
+        self._last_wake_at = -1e9
         self._last_detection: WakeDetection | None = None
         self.wake_hits = 0
         self.standby_drops = 0
@@ -277,13 +278,16 @@ class WakeWordGate:
     def set_mode(self, mode: str) -> str:
         if mode not in ("always_on", "wake_word"):
             raise ValueError(f"mode must be 'always_on' or 'wake_word', got {mode!r}")
+        backend = None
         with self._lock:
             self._mode = mode
             if mode == "wake_word":
-                self._active_until = 0.0
-                if self._backend is not None:
-                    self._backend.reset()
-            return self._mode
+                self._active_until = -1e9
+                backend = self._backend
+        if backend is not None:
+            with self._backend_lock:
+                backend.reset()
+        return mode
 
     def set_aliases(self, aliases: Iterable[str]) -> tuple[str, ...]:
         cleaned = tuple(sorted({a.strip().lower() for a in aliases if a and a.strip()}))
@@ -308,9 +312,11 @@ class WakeWordGate:
 
     def force_standby(self) -> None:
         with self._lock:
-            self._active_until = 0.0
-            if self._backend is not None:
-                self._backend.reset()
+            self._active_until = -1e9
+            backend = self._backend
+        if backend is not None:
+            with self._backend_lock:
+                backend.reset()
 
     def process_audio_chunk(
         self,
@@ -327,7 +333,8 @@ class WakeWordGate:
             if (ts - self._last_wake_at) < self._cooldown_s:
                 return None
             backend = self._backend
-        det = backend.feed_pcm16(pcm16, sample_rate=sample_rate)
+        with self._backend_lock:
+            det = backend.feed_pcm16(pcm16, sample_rate=sample_rate)
         if det is None or not det.detected:
             return None
         with self._lock:

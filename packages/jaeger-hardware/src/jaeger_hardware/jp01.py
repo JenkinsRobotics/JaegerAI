@@ -6,6 +6,7 @@ and respects the durable EStopLatch + boot_id/arm_epoch command fence.
 
 from __future__ import annotations
 
+from collections import deque
 from typing import Any, Mapping
 
 from jaeger_contracts import ActuatorCommand, ActuatorCommandState, ActuatorReceipt
@@ -35,7 +36,7 @@ class JP01Embodiment:
         self._dispatched_pose: dict[str, Any] | None = None
         self._confirmed_pose: dict[str, Any] | None = None
         self._face_mood = "calm"
-        self._tx_log: list[str] = []
+        self._tx_log: deque[str] = deque(maxlen=500)
         self.latch.register_stop("jp01_motion", lambda: self._tx_log.append("STOP\n"))
 
     def observe(self) -> Mapping[str, Any]:

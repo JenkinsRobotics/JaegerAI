@@ -104,6 +104,10 @@ def import_external_agent(
     src_key = (source or "").strip().lower()
     if src_key not in KNOWN_AGENT_SOURCES and source_dir is None:
         raise ValueError(f"unsupported source {source!r}; expected one of {sorted(KNOWN_AGENT_SOURCES)}")
+    if source_dir is not None:
+        src_key = clean_skill_name(src_key)
+        if not src_key:
+            raise ValueError(f"invalid source name {source!r}")
 
     if source_dir is not None:
         root = Path(source_dir).expanduser().resolve()
@@ -120,8 +124,10 @@ def import_external_agent(
         )
 
     dest_state = Path(target_state_dir).expanduser().resolve()
-    docs_dest = dest_state / "imported" / src_key
-    skills_dest = dest_state / "skills" / f"imported-{src_key}"
+    docs_dest = (dest_state / "imported" / src_key).resolve()
+    skills_dest = (dest_state / "skills" / f"imported-{src_key}").resolve()
+    if not docs_dest.is_relative_to(dest_state) or not skills_dest.is_relative_to(dest_state):
+        raise ValueError(f"source name {source!r} escapes target state directory")
     items: list[ImportPlanItem] = []
     imported_count = 0
     blocked_count = 0
@@ -157,7 +163,21 @@ def import_external_agent(
             if skill_md.is_symlink():
                 continue
             skill_folder = skill_md.parent
-            safe_name = clean_skill_name(skill_folder.name)
+            try:
+                safe_name = clean_skill_name(skill_folder.name)
+            except ValueError as exc:
+                blocked_count += 1
+                items.append(
+                    ImportPlanItem(
+                        kind="skill",
+                        name=skill_folder.name,
+                        source_path=str(skill_md),
+                        target_path="",
+                        allowed=False,
+                        reason=f"invalid_skill_name: {exc}",
+                    )
+                )
+                continue
             if not safe_name or safe_name in seen_skills:
                 continue
             seen_skills.add(safe_name)

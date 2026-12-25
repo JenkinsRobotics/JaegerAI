@@ -263,7 +263,7 @@ class EStopLatch:
                 )
                 self.record_receipt(rec)
                 return rec
-            if require_boot_match and command.boot_id and command.boot_id != self._boot_id:
+            if require_boot_match and command.boot_id != self._boot_id:
                 rec = ActuatorReceipt(
                     command_id=command.command_id,
                     device_id=command.device_id,
@@ -276,7 +276,7 @@ class EStopLatch:
                 )
                 self.record_receipt(rec)
                 return rec
-            if require_epoch_match and command.arm_epoch and command.arm_epoch != self._arm_epoch:
+            if require_epoch_match and command.arm_epoch != self._arm_epoch:
                 rec = ActuatorReceipt(
                     command_id=command.command_id,
                     device_id=command.device_id,

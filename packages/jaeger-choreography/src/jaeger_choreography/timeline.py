@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 import json
+import math
 from pathlib import Path
 import threading
 import time
@@ -321,7 +322,7 @@ def rehearse_clip(
                     )
                 )
                 continue
-            if val < lim.min_val or val > lim.max_val:
+            if not math.isfinite(val) or val < lim.min_val or val > lim.max_val:
                 issues.append(
                     RehearsalIssue(
                         "error",

@@ -51,6 +51,7 @@ func mock(_ args: [String]) -> Bool {
     case "print": return running.contains(label)
     case "bootout": return running.remove(label) != nil
     case "bootstrap": return running.insert(String(label.dropLast(6))).inserted
+    case "kickstart": return running.contains(label)
     default: fatalError()
     }
 }

@@ -88,6 +88,26 @@ class CameraStream:
             self.last_error = f"ffmpeg_spawn_failed:{exc}"
             return None
 
+    @staticmethod
+    def _reap_proc(proc: subprocess.Popen[bytes]) -> None:
+        if proc.stdout is not None:
+            try:
+                proc.stdout.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("Suppressed exception", exc_info=True)
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=1.5)
+            else:
+                proc.wait(timeout=0.5)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            except Exception:  # noqa: BLE001
+                logger.debug("Suppressed exception", exc_info=True)
+
     def start(self) -> bool:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
@@ -95,6 +115,8 @@ class CameraStream:
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
                 return True
+            self._gen = getattr(self, "_gen", 0) + 1
+            gen = self._gen
             self._stop.clear()
             self._latest_frame, self._latest_at = None, 0.0
             proc = self._spawn_ffmpeg(ffmpeg)
@@ -104,18 +126,20 @@ class CameraStream:
             self._proc = proc
             self._thread = threading.Thread(
                 target=self._reader_loop,
-                args=(ffmpeg,),
+                args=(ffmpeg, gen),
                 name=f"jaeger-cam-stream-{self._device_index}",
                 daemon=True,
             )
             self._thread.start()
             return True
 
-    def _reader_loop(self, ffmpeg: str = "") -> None:
+    def _reader_loop(self, ffmpeg: str = "", gen: int | None = None) -> None:
         consecutive_failures = 0
         max_buf = 2 * 1024 * 1024
         while not self._stop.is_set():
             with self._lock:
+                if gen is not None and getattr(self, "_gen", 0) != gen:
+                    return
                 proc = self._proc
             if proc is None or proc.stdout is None:
                 return
@@ -148,21 +172,16 @@ class CameraStream:
                     del buf[: eoi + 2]
                     with self._lock:
                         if self._proc is not proc or self._stop.is_set():
+                            self._reap_proc(proc)
                             return
                         self._latest_frame = frame
                         self._latest_at = time.time()
 
-            # Cleanly reap dead process
-            try:
-                if proc.poll() is None:
-                    proc.terminate()
-                    proc.wait(timeout=1.0)
-            except Exception:  # noqa: BLE001
-                try:
-                    proc.kill()
-                except Exception:  # noqa: BLE001
-                    logger.debug("Suppressed exception", exc_info=True)
+            self._reap_proc(proc)
 
+            with self._lock:
+                if gen is not None and getattr(self, "_gen", 0) != gen:
+                    return
             if self._stop.is_set() or not self._auto_reconnect or not ffmpeg:
                 return
             if (time.monotonic() - stream_started) >= 15.0:
@@ -175,15 +194,15 @@ class CameraStream:
             backoff = min(5.0, 0.5 * (2 ** min(consecutive_failures - 1, 3)))
             if self._stop.wait(backoff):
                 return
+            with self._lock:
+                if gen is not None and getattr(self, "_gen", 0) != gen:
+                    return
             new_proc = self._spawn_ffmpeg(ffmpeg)
             if new_proc is None:
                 continue
             with self._lock:
-                if self._stop.is_set():
-                    try:
-                        new_proc.terminate()
-                    except Exception:  # noqa: BLE001
-                        logger.debug("Suppressed exception", exc_info=True)
+                if self._stop.is_set() or (gen is not None and getattr(self, "_gen", 0) != gen):
+                    self._reap_proc(new_proc)
                     return
                 self._proc = new_proc
                 self.restart_count += 1
@@ -207,20 +226,14 @@ class CameraStream:
     def stop(self) -> None:
         self._stop.set()
         with self._lock:
+            self._gen = getattr(self, "_gen", 0) + 1
             proc = self._proc
             self._proc = None
             self._latest_frame, self._latest_at = None, 0.0
             thread = self._thread
             self._thread = None
         if proc is not None:
-            try:
-                proc.terminate()
-                proc.wait(timeout=1.5)
-            except Exception:  # noqa: BLE001
-                try:
-                    proc.kill()
-                except Exception:  # noqa: BLE001
-                    logger.debug("Suppressed exception", exc_info=True)
+            self._reap_proc(proc)
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=1.5)
 
@@ -690,6 +703,7 @@ class LiveVisionReasoner:
                 self._stop.wait(self._poll_interval_s)
                 continue
             label = label[: self._max_label_len]
+            emitted_at = self._clock()
             obs_payload = {
                 "event_id": uuid.uuid4().hex,
                 "node_id": self._node_id,
@@ -701,10 +715,10 @@ class LiveVisionReasoner:
                 "confidence": 0.85,
                 "ttl_s": self._observation_ttl_s,
                 "privacy_class": "derived",
-                "ts": now,
+                "ts": emitted_at,
             }
             with self._lock:
-                self._last_label_at = now
+                self._last_label_at = emitted_at
                 self._labels_emitted += 1
                 self._last_label = label
                 self._last_observation = dict(obs_payload)

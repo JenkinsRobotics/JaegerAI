@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import sqlite3
 import threading
@@ -392,7 +393,7 @@ class HiveMeshNode:
     # ── Outbox publishing & derived-observation filtering ───────────────
     def publish_observation(self, packet: SensorPacket, *, ttl_s: float = 120.0) -> HiveEnvelope:
         """Queue an authorized derived observation in the SQLite outbox (never raw video/audio)."""
-        if packet.privacy_class in FORBIDDEN_HIVE_PRIVACY_CLASSES:
+        if str(packet.privacy_class or "").strip().lower() in FORBIDDEN_HIVE_PRIVACY_CLASSES:
             raise PermissionError(f"Cannot replicate privacy_class={packet.privacy_class!r} across Hive")
         payload = {
             "device_id": packet.device_id,
@@ -415,7 +416,7 @@ class HiveMeshNode:
     ) -> HiveEnvelope:
         if kind not in ALLOWED_HIVE_KINDS:
             raise PermissionError(f"Disallowed Hive envelope kind: {kind!r}")
-        if str(payload.get("privacy_class") or "derived") in FORBIDDEN_HIVE_PRIVACY_CLASSES:
+        if str(payload.get("privacy_class") or "derived").strip().lower() in FORBIDDEN_HIVE_PRIVACY_CLASSES:
             raise PermissionError("Refusing to enqueue non-derived/restricted payload into Hive outbox")
         now = self._clock()
         lamport = self._next_lamport()
@@ -464,7 +465,8 @@ class HiveMeshNode:
             return {"ok": False, "accepted": False, "reason": "peer_revoked"}
         if not verify_envelope_signature(envelope, peer["shared_secret"]):
             return {"ok": False, "accepted": False, "reason": "invalid_signature"}
-        if now > float(envelope.expires_at):
+        exp = float(envelope.expires_at)
+        if not math.isfinite(exp) or now > exp:
             return {"ok": False, "accepted": False, "reason": "envelope_expired"}
 
         # Scope enforcement per message kind
@@ -479,7 +481,7 @@ class HiveMeshNode:
         if required_scope not in peer["scopes"]:
             return {"ok": False, "accepted": False, "reason": f"missing_scope:{required_scope}"}
 
-        if str(envelope.payload.get("privacy_class") or "derived") in FORBIDDEN_HIVE_PRIVACY_CLASSES:
+        if str(envelope.payload.get("privacy_class") or "derived").strip().lower() in FORBIDDEN_HIVE_PRIVACY_CLASSES:
             return {"ok": False, "accepted": False, "reason": "forbidden_privacy_class"}
 
         if self._local_policy_check is not None:
@@ -542,6 +544,7 @@ class HiveMeshNode:
         rejected = 0
         last_reason = ""
         new_cursor = cursor
+        cursor_blocked = False
         for seq, raw_json in rows:
             d = json.loads(raw_json)
             env = HiveEnvelope(
@@ -558,17 +561,22 @@ class HiveMeshNode:
             res = target_node.receive(signed)
             if res.get("accepted"):
                 accepted += 1
-                new_cursor = max(new_cursor, int(seq))
+                if not cursor_blocked:
+                    new_cursor = max(new_cursor, int(seq))
             elif res.get("duplicate"):
                 duplicates += 1
-                new_cursor = max(new_cursor, int(seq))
+                if not cursor_blocked:
+                    new_cursor = max(new_cursor, int(seq))
             else:
                 rejected += 1
                 last_reason = str(res.get("reason") or "rejected")
                 if last_reason == "envelope_expired":
-                    new_cursor = max(new_cursor, int(seq))
+                    if not cursor_blocked:
+                        new_cursor = max(new_cursor, int(seq))
                 elif last_reason in ("peer_revoked", "unknown_peer", "invalid_signature"):
                     break
+                else:
+                    cursor_blocked = True
 
         with self._lock, self._connect() as conn:
             conn.execute(

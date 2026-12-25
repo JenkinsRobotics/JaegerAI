@@ -167,7 +167,7 @@ def _lsp_dict_to_diagnostic(abs_path: str, raw: Mapping[str, Any], server_id: st
     sev_num = int(raw.get("severity") or 1)
     severity = _SEVERITY_MAP.get(sev_num, "error")
     code = str(raw.get("code") or "")
-    msg = str(raw.get("message") or "").splitlines()[0].strip()
+    msg = (str(raw.get("message") or "").splitlines() or [""])[0].strip()
     if code and not msg.startswith(code):
         msg = f"{code}: {msg}"
     return Diagnostic(
@@ -309,25 +309,31 @@ class LSPManager:
 
     async def _get_or_spawn(self, spec: ServerSpec, root_dir: Path) -> PersistentLSPClient | None:
         key = (spec.server_id, str(root_dir))
-        broken_until = self._broken.get(key, 0.0)
-        if broken_until > time.monotonic():
-            return None
-        client = self._clients.get(key)
-        if client is not None and client.alive:
+        spawn_locks = getattr(self, "_spawn_locks", None)
+        if spawn_locks is None:
+            spawn_locks = {}
+            self._spawn_locks = spawn_locks
+        lock = spawn_locks.setdefault(key, asyncio.Lock())
+        async with lock:
+            broken_until = self._broken.get(key, 0.0)
+            if broken_until > time.monotonic():
+                return None
+            client = self._clients.get(key)
+            if client is not None and client.alive:
+                return client
+            if client is not None:
+                await client.close()
+            client = PersistentLSPClient(spec.command, root_dir=root_dir, server_id=spec.server_id)
+            try:
+                await client.start(timeout_s=self._start_timeout_s)
+            except (LSPProtocolError, LSPRequestError, OSError, TimeoutError, RuntimeError) as exc:
+                logger.debug("LSP server %s failed to start for %s: %s", spec.server_id, root_dir, exc)
+                await client.close()
+                self._broken[key] = time.monotonic() + 30.0
+                return None
+            self._clients[key] = client
+            self._broken.pop(key, None)
             return client
-        if client is not None:
-            await client.close()
-        client = PersistentLSPClient(spec.command, root_dir=root_dir, server_id=spec.server_id)
-        try:
-            await client.start(timeout_s=self._start_timeout_s)
-        except (LSPProtocolError, LSPRequestError, OSError, TimeoutError, RuntimeError) as exc:
-            logger.debug("LSP server %s failed to start for %s: %s", spec.server_id, root_dir, exc)
-            await client.close()
-            self._broken[key] = time.monotonic() + 30.0
-            return None
-        self._clients[key] = client
-        self._broken.pop(key, None)
-        return client
 
     async def _run_serialized_check(
         self,

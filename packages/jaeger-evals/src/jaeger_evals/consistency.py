@@ -362,7 +362,8 @@ def evaluate_routing_consistency(
                 missing_tools = relevant_expected
         budget_ok = len(active) <= max_active_tools_budget
         hidden = find_hidden_prompt_tools(prompt_block, active, reg_set) if reg_set else []
-        passed = domain_ok and tools_ok and budget_ok and not hidden
+        present_forbidden = [t for t in case.forbidden_tools if t in active]
+        passed = domain_ok and tools_ok and budget_ok and not hidden and not present_forbidden
         err_parts: list[str] = []
         if not domain_ok:
             err_parts.append(f"expected domains {case.expected_domains}, got {domains}")
@@ -372,6 +373,8 @@ def evaluate_routing_consistency(
             err_parts.append(f"active_tools={len(active)} exceeds budget {max_active_tools_budget}")
         if hidden:
             err_parts.append(f"prompt references hidden tools: {hidden}")
+        if present_forbidden:
+            err_parts.append(f"forbidden tools exposed: {present_forbidden}")
 
         results.append(
             ConsistencyCaseResult(

@@ -406,6 +406,7 @@ def register_builtin_tools(
                 "--no-heading",
                 "--line-number",
                 "--color=never",
+                "--no-require-git",
                 "--max-filesize",
                 "512K",
             ]

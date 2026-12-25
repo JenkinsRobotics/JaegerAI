@@ -84,39 +84,47 @@ class _StdlibWSClient:
         use_tls = self._parsed.scheme == "https"
         port = self._parsed.port or (443 if use_tls else 80)
         raw_sock = socket.create_connection((host, port), timeout=self._timeout)
-        if use_tls:
-            ctx = ssl.create_default_context()
-            raw_sock = ctx.wrap_socket(raw_sock, server_hostname=host)
-        raw_sock.settimeout(self._timeout)
-        self._sock = raw_sock
+        try:
+            if use_tls:
+                ctx = ssl.create_default_context()
+                raw_sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+            raw_sock.settimeout(self._timeout)
+            self._sock = raw_sock
 
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        expected_accept = base64.b64encode(
-            hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()
-        ).decode("ascii")
-        host_hdr = f"{host}:{port}" if self._parsed.port else host
-        req = (
-            f"GET {self._path} HTTP/1.1\r\n"
-            f"Host: {host_hdr}\r\n"
-            f"Upgrade: websocket\r\n"
-            f"Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            f"Sec-WebSocket-Version: 13\r\n\r\n"
-        ).encode("ascii")
-        raw_sock.sendall(req)
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            expected_accept = base64.b64encode(
+                hashlib.sha1((key + _WS_GUID).encode("ascii")).digest()
+            ).decode("ascii")
+            host_hdr = f"{host}:{port}" if self._parsed.port else host
+            req = (
+                f"GET {self._path} HTTP/1.1\r\n"
+                f"Host: {host_hdr}\r\n"
+                f"Upgrade: websocket\r\n"
+                f"Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                f"Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            raw_sock.sendall(req)
 
-        header_bytes = self._read_until(b"\r\n\r\n", max_bytes=16384)
-        header_text = header_bytes.decode("iso-8859-1", errors="replace")
-        lines = header_text.split("\r\n")
-        if not lines or "101" not in lines[0]:
-            raise ConnectionError(f"WebSocket upgrade rejected: {lines[0] if lines else 'empty'}")
-        headers: dict[str, str] = {}
-        for line in lines[1:]:
-            if ":" in line:
-                k, v = line.split(":", 1)
-                headers[k.strip().lower()] = v.strip()
-        if headers.get("sec-websocket-accept") != expected_accept:
-            raise ConnectionError("WebSocket Sec-WebSocket-Accept mismatch")
+            header_bytes = self._read_until(b"\r\n\r\n", max_bytes=16384)
+            header_text = header_bytes.decode("iso-8859-1", errors="replace")
+            lines = header_text.split("\r\n")
+            if not lines or "101" not in lines[0]:
+                raise ConnectionError(f"WebSocket upgrade rejected: {lines[0] if lines else 'empty'}")
+            headers: dict[str, str] = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            if headers.get("sec-websocket-accept") != expected_accept:
+                raise ConnectionError("WebSocket Sec-WebSocket-Accept mismatch")
+        except BaseException:
+            self._sock = None
+            try:
+                raw_sock.close()
+            except OSError:
+                pass
+            raise
 
     def close(self) -> None:
         if self._sock is not None:
@@ -165,6 +173,8 @@ class _StdlibWSClient:
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
         self._sock.sendall(bytes(header) + masked)
 
+    _MAX_FRAME_BYTES = 8 * 1024 * 1024
+
     def _recv_frame(self) -> tuple[int, bytes]:
         b1, b2 = self._read_exact(2)
         opcode = b1 & 0x0F
@@ -174,6 +184,8 @@ class _StdlibWSClient:
             length = struct.unpack("!H", self._read_exact(2))[0]
         elif length == 127:
             length = struct.unpack("!Q", self._read_exact(8))[0]
+        if length > self._MAX_FRAME_BYTES:
+            raise ConnectionError(f"WebSocket frame too large: {length} bytes > {self._MAX_FRAME_BYTES}")
         mask_key = self._read_exact(4) if masked else b""
         data = self._read_exact(length)
         if masked:
