@@ -1,0 +1,25 @@
+{
+  "id": "personal-sync-rag",
+  "name": "Personal Incremental Sync & Hybrid RAG",
+  "version": "0.1.0",
+  "description": "SQLite WAL incremental sync engine with pre-fetch watermark cursors, FTS5 BM25 + metadata/recency Reciprocal Rank Fusion, and a local Markdown/Obsidian folder connector.",
+  "author": "JaegerAI (adapted from OpenJarvis Contributors)",
+  "category": "knowledge",
+  "entry": "extension.py",
+  "slot_type": "connector",
+  "tools": [
+    "sync_personal_folder",
+    "search_personal_knowledge"
+  ],
+  "hooks": [],
+  "tags": [
+    "openjarvis",
+    "rag",
+    "sqlite",
+    "fts5",
+    "rrf",
+    "obsidian"
+  ],
+  "license": "Apache-2.0",
+  "attribution": "Adapted from OpenJarvis (Apache-2.0) by OpenJarvis Contributors (Stanford Hazy Research / Scaling Intelligence Lab)."
+}
