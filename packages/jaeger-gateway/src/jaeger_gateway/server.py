@@ -25,6 +25,7 @@ from .droid_voice import transcribe_clip
 from .modules import ModuleToggleRegistry
 from .extensions import ExtensionRegistry, ExtensionUnavailable, register_extension_routes
 from .plugin_runtime import PluginRuntime, register_plugin_routes
+from .routes_extension_slots import register_extension_slot_routes
 from .routes_awake import register_awake_routes
 from .observation_index import register_observations
 from .routes_business import register_business_routes
@@ -395,6 +396,7 @@ def create_gateway_app(
     plugins = plugin_runtime or PluginRuntime(store)
     register_extension_routes(app, extensions)
     register_plugin_routes(app, plugins)
+    register_extension_slot_routes(app, plugins.slot_registry)
     register_settings_routes(
         app,
         store,
