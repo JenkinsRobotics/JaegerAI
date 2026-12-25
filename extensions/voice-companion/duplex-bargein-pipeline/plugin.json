@@ -1,0 +1,27 @@
+{
+  "id": "duplex-bargein-pipeline",
+  "name": "Duplex Voice Turn-Taking & Barge-In Pipeline",
+  "version": "0.1.0",
+  "description": "In-process duplex voice turn state machine with VAD energy/silence transitions, sub-5ms barge-in TTS generation invalidation, and offline local stop-intent matching.",
+  "author": "JaegerAI (inspired by Daily Pipecat & Hugging Face speech-to-speech)",
+  "category": "speech",
+  "entry": "extension.py",
+  "slot_type": "speech",
+  "slot_name": "voice-duplex-bargein",
+  "priority": 60,
+  "tools": [
+    "voice_duplex_state",
+    "voice_duplex_event",
+    "voice_check_stop_intent"
+  ],
+  "tags": [
+    "voice-companion",
+    "speech",
+    "duplex",
+    "barge-in",
+    "vad",
+    "privacy"
+  ],
+  "license": "BSD-2-Clause AND Apache-2.0",
+  "attribution": "Inspired by Pipecat (BSD-2-Clause, Copyright (c) 2024-2026 Daily) and speech-to-speech (Apache-2.0, Hugging Face Contributors)."
+}

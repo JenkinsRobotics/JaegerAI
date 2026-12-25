@@ -1,0 +1,31 @@
+{
+  "id": "gguf-model-inspector",
+  "name": "GGUF Binary Metadata & 32 GB Memory Inspector",
+  "version": "0.1.0",
+  "description": "Pure-stdlib GGUF v2/v3 binary header, KV metadata, and tensor quantization inspector with Apple Silicon 32 GB unified memory and KV-cache footprint estimation.",
+  "author": "JaegerAI (salvaged from JenkinsRobotics/jaeger-module-omni)",
+  "category": "models",
+  "entry": "extension.py",
+  "slot_type": "engine",
+  "tools": [
+    "inspect_gguf_file",
+    "estimate_gguf_memory"
+  ],
+  "hooks": [
+    "on_config_change"
+  ],
+  "tags": [
+    "salvaged",
+    "gguf",
+    "models",
+    "apple-silicon",
+    "memory-budget"
+  ],
+  "license": "Apache-2.0",
+  "legacy_source": {
+    "repo": "jaeger-module-omni",
+    "files": [
+      "jaeger_omni_v2/gguf_read.py"
+    ]
+  }
+}

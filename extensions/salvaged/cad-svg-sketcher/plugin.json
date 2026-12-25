@@ -1,0 +1,31 @@
+{
+  "id": "cad-svg-sketcher",
+  "name": "1:1 mm Parametric CAD SVG Sketcher",
+  "version": "0.1.0",
+  "description": "Generates 1:1 millimetre dimensioned SVG engineering sketches (Fusion 360 / Onshape / FreeCAD importable) across 7 parametric mechanical part templates.",
+  "author": "JaegerAI (salvaged from JenkinsRobotics/sketch-of-the-day)",
+  "category": "engineering",
+  "entry": "extension.py",
+  "slot_type": "connector",
+  "tools": [
+    "generate_cad_sketch",
+    "list_cad_templates"
+  ],
+  "hooks": [
+    "on_config_change"
+  ],
+  "tags": [
+    "salvaged",
+    "cad",
+    "svg",
+    "engineering",
+    "parametric"
+  ],
+  "license": "Apache-2.0",
+  "legacy_source": {
+    "repo": "sketch-of-the-day",
+    "files": [
+      "sketch_of_the_day.py"
+    ]
+  }
+}

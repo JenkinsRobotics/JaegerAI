@@ -1,0 +1,26 @@
+{
+  "id": "desk-companion-choreography",
+  "name": "Desk Companion Expressive Choreography (Fail-Closed)",
+  "version": "0.1.0",
+  "description": "Fail-closed symbolic desk-robot head, antenna, nod, and idle breathing keyframe planner with strict angular bounds clamping and E-Stop gating. Zero hardware activation.",
+  "author": "JaegerAI (inspired by Pollen Robotics reachy_mini_conversation_app)",
+  "category": "orchestrator",
+  "entry": "extension.py",
+  "slot_type": "orchestrator",
+  "slot_name": "voice-desk-choreography",
+  "priority": 40,
+  "tools": [
+    "companion_compute_pose",
+    "companion_choreography_status"
+  ],
+  "tags": [
+    "voice-companion",
+    "orchestrator",
+    "choreography",
+    "robotics",
+    "fail-closed",
+    "safety"
+  ],
+  "license": "Apache-2.0",
+  "attribution": "Inspired by reachy_mini_conversation_app (Apache-2.0, Pollen Robotics)."
+}

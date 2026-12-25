@@ -1,0 +1,26 @@
+{
+  "id": "streaming-speech-queue",
+  "name": "Streaming Sentence TTS Chunker & Interruptible Queue",
+  "version": "0.1.0",
+  "description": "Incremental LLM-to-TTS sentence-boundary chunker (abbreviation/decimal/markdown/code-block aware) paired with a generation-tagged interruptible utterance FIFO queue.",
+  "author": "JaegerAI (inspired by Hugging Face speech-to-speech)",
+  "category": "speech",
+  "entry": "extension.py",
+  "slot_type": "speech",
+  "slot_name": "voice-streaming-tts-queue",
+  "priority": 50,
+  "tools": [
+    "voice_chunk_text",
+    "voice_queue_status"
+  ],
+  "tags": [
+    "voice-companion",
+    "speech",
+    "tts",
+    "streaming",
+    "chunker",
+    "queue"
+  ],
+  "license": "Apache-2.0",
+  "attribution": "Inspired by speech-to-speech (Apache-2.0, Hugging Face Contributors)."
+}

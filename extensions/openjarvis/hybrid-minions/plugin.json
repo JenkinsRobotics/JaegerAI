@@ -1,0 +1,23 @@
+{
+  "id": "hybrid-minions",
+  "name": "Hybrid Minions Coordinator",
+  "version": "0.1.0",
+  "description": "Clean-room native Cloud-Supervisor + Local-oMLX-Worker protocol that bounds local chunk extraction to Apple Silicon RAM budgets and synthesizes compact supervisor briefs with measured token reduction.",
+  "author": "JaegerAI (adapted from OpenJarvis Contributors)",
+  "category": "orchestration",
+  "entry": "extension.py",
+  "slot_type": "orchestrator",
+  "tools": [
+    "plan_hybrid_minions"
+  ],
+  "hooks": [],
+  "tags": [
+    "openjarvis",
+    "minions",
+    "hybrid",
+    "omlx",
+    "orchestrator"
+  ],
+  "license": "Apache-2.0",
+  "attribution": "Adapted from OpenJarvis (Apache-2.0) by OpenJarvis Contributors (Stanford Hazy Research / Scaling Intelligence Lab)."
+}

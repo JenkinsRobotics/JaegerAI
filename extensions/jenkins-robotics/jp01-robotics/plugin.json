@@ -1,0 +1,25 @@
+{
+  "id": "jp01-robotics",
+  "name": "Jenkins Robotics — JP01 Droid & Robotics Stack",
+  "version": "0.1.0",
+  "description": "Connects Jaeger to the 10 JP01 robot, firmware, JROS, arena simulation, avatar, LED matrix, studio, and Arduino/servo driver repositories.",
+  "author": "Jenkins Robotics",
+  "category": "connectors",
+  "entry": "extension.py",
+  "slot_type": "connector",
+  "tools": [
+    "jp01_robotics_status",
+    "jp01_robotics_probe_repo",
+    "jp01_robotics_plan_install"
+  ],
+  "hooks": [],
+  "tags": [
+    "jenkins-robotics",
+    "jp01",
+    "robotics",
+    "firmware",
+    "jros",
+    "connector"
+  ],
+  "license": "Apache-2.0"
+}

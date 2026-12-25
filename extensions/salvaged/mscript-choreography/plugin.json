@@ -1,0 +1,32 @@
+{
+  "id": "mscript-choreography",
+  "name": "MochiScript Choreography Engine",
+  "version": "0.1.0",
+  "description": "Parses, validates, and deterministically simulates MochiScript v3.0 (.mscript) procedural animation and multi-track choreography scripts with runaway-loop protection.",
+  "author": "JaegerAI (salvaged from JenkinsRobotics/jaeger-module-animation)",
+  "category": "choreography",
+  "entry": "extension.py",
+  "slot_type": "orchestrator",
+  "tools": [
+    "parse_mscript",
+    "step_mscript_timeline"
+  ],
+  "hooks": [
+    "on_routine_run"
+  ],
+  "tags": [
+    "salvaged",
+    "mscript",
+    "animation",
+    "choreography",
+    "dsl"
+  ],
+  "license": "Apache-2.0",
+  "legacy_source": {
+    "repo": "jaeger-module-animation",
+    "files": [
+      "jaeger_animation/procedural/mscript_engine.py",
+      "jaeger_animation/docs/MSCRIPT.md"
+    ]
+  }
+}

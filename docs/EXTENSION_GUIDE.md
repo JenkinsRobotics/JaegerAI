@@ -61,7 +61,44 @@ Supported lifecycle hooks: `on_session_start`, `on_message`, `on_tool_call`, `on
 
 ---
 
-## 3. Conversational Capability-Gap Workflow
+## 3. Typed Swappable Extension Slots (`ctx.register_slot`)
+
+Workspace extensions can also register drop-in providers for typed platform slots via `ExtensionSlotRegistry` (`jaeger_gateway.extension_slots`). Core defaults are registered separately via `register_default(...)` and can never be removed by plugin teardown.
+
+### Supported Slot Types (`SLOT_TYPES`)
+
+`guardrail`, `router`, `orchestrator`, `engine`, `sandbox`, `connector`, `channel`, `skill_importer`, `optimizer`, `browser_grounding`, `speech`, `native_accel`.
+
+### Registering a Slot Provider
+
+```python
+class CustomGuardrail:
+    def check(self, prompt: str) -> dict:
+        return {"allowed": "forbidden" not in prompt.lower()}
+
+def register(ctx):
+    ctx.register_slot(
+        "guardrail",
+        "custom-guard",
+        CustomGuardrail(),
+        priority=150,
+        description="Custom keyword guardrail",
+        capabilities=("prompt_check",),
+    )
+```
+
+### Fail-Safe Fallback & Hot-Swapping (`/v1/plugins/slots`)
+
+- **Auto-revert on disable/teardown:** Disabling, unloading, or uninstalling a plugin automatically unregisters all its slots and reverts any affected active slot back to the built-in core default.
+- **Fault isolation (`invoke_safe`):** If an active addon provider raises during `invoke_safe(slot_type, method_name, *args, **kwargs)`, Jaeger logs the exception, marks the provider unhealthy (`healthy=False`, increments `fault_count`, records `last_error`), and automatically falls back to the built-in core default.
+- **Persistent hot-swapping:** Active selections persist to `<state_dir>/extension_slots.json` and are controlled via owner-authenticated Gateway endpoints:
+  - `GET /v1/plugins/slots` (optional `?slot_type=<type>`) — inspect all slots, active providers, and health.
+  - `PUT /v1/plugins/slots/{slot_type}` with `{"name": "<provider_or_default>"}` — hot-swap the active provider (local owner only).
+  - `DELETE /v1/plugins/slots/{slot_type}` — revert the slot to the built-in core default (local owner only).
+
+---
+
+## 4. Conversational Capability-Gap Workflow
 
 Guided by [skills/workspace-extension-builder/SKILL.md](../skills/workspace-extension-builder/SKILL.md):
 
@@ -71,7 +108,7 @@ Guided by [skills/workspace-extension-builder/SKILL.md](../skills/workspace-exte
 
 ---
 
-## 4. Other Platform Extension Contracts
+## 5. Other Platform Extension Contracts
 
 | Extension Surface | Contract | Validate |
 | :--- | :--- | :--- |

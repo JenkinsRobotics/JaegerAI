@@ -1,0 +1,24 @@
+{
+  "id": "aether-suite",
+  "name": "Jenkins Robotics — Aether Creative & CAD Suite",
+  "version": "0.1.0",
+  "description": "Connects Jaeger to the 8 Aether creative, CAD, animation, video, vector, sketch, map, and I/O sibling repositories.",
+  "author": "Jenkins Robotics",
+  "category": "connectors",
+  "entry": "extension.py",
+  "slot_type": "connector",
+  "tools": [
+    "aether_suite_status",
+    "aether_suite_probe_repo",
+    "aether_suite_plan_install"
+  ],
+  "hooks": [],
+  "tags": [
+    "jenkins-robotics",
+    "aether",
+    "cad",
+    "creative",
+    "connector"
+  ],
+  "license": "Apache-2.0"
+}

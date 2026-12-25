@@ -14,10 +14,11 @@ from pathlib import Path
 import re
 import shutil
 import sys
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from aiohttp import web
 
+from .extension_slots import ExtensionSlotRegistry
 from .routes_helpers import is_owner_actor, owner_local_only
 
 if TYPE_CHECKING:
@@ -418,12 +419,20 @@ _CATALOG_BY_ID: dict[str, CatalogPlugin] = {item.manifest.id: item for item in B
 class PluginContext:
     """Isolated registration context handed to a plugin's register(ctx) function."""
 
-    def __init__(self, plugin_id: str, config: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        plugin_id: str,
+        config: dict[str, Any],
+        *,
+        slot_registry: ExtensionSlotRegistry | None = None,
+    ) -> None:
         self.plugin_id = plugin_id
         self.config = dict(config)
         self.hooks: dict[str, list[Callable[[dict[str, Any]], Any]]] = {}
         self.tools: list[str] = []
         self.tool_entries: dict[str, Any] = {}
+        self.slots: list[dict[str, str]] = []
+        self._slot_registry = slot_registry
 
     def on(self, hook_name: str, callback: Callable[[dict[str, Any]], Any]) -> None:
         if hook_name not in _SUPPORTED_HOOK_SET:
@@ -431,6 +440,30 @@ class PluginContext:
         if not callable(callback):
             raise TypeError(f"Hook callback for {hook_name!r} must be callable")
         self.hooks.setdefault(hook_name, []).append(callback)
+
+    def register_slot(
+        self,
+        slot_type: str,
+        name: str,
+        impl: Any,
+        *,
+        priority: int = 100,
+        description: str = "",
+        capabilities: Sequence[str] = (),
+    ) -> Any:
+        if self._slot_registry is None:
+            raise RuntimeError("ExtensionSlotRegistry is not attached to this PluginContext.")
+        reg = self._slot_registry.register_slot(
+            slot_type,
+            name,
+            impl,
+            plugin_id=self.plugin_id,
+            priority=priority,
+            description=description,
+            capabilities=capabilities,
+        )
+        self.slots.append({"slot_type": reg.slot_type, "name": reg.name})
+        return reg
 
     def register_tool(
         self,
@@ -472,9 +505,20 @@ class _LoadedPlugin:
 class PluginRuntime:
     """Discover, install, persist, load, configure, and dispatch Gateway plugins."""
 
-    def __init__(self, store: GatewayStore, *, plugins_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        store: GatewayStore,
+        *,
+        plugins_dir: Path | None = None,
+        slot_registry: ExtensionSlotRegistry | None = None,
+    ) -> None:
         self._store = store
         self._plugins_dir = Path(plugins_dir) if plugins_dir is not None else Path(store.db_path).parent / "plugins"
+        self._slot_registry = (
+            slot_registry
+            if slot_registry is not None
+            else ExtensionSlotRegistry(state_dir=Path(store.db_path).parent)
+        )
         self._loaded: dict[str, _LoadedPlugin] = {}
         self._health: dict[str, tuple[bool | None, str]] = {}
         with store._connect() as conn:
@@ -495,6 +539,10 @@ class PluginRuntime:
     @property
     def plugins_dir(self) -> Path:
         return self._plugins_dir
+
+    @property
+    def slot_registry(self) -> ExtensionSlotRegistry:
+        return self._slot_registry
 
     def _safe_plugin_dir(self, plugin_id: str) -> Path:
         if not isinstance(plugin_id, str) or not SLUG_RE.match(plugin_id):
@@ -618,20 +666,20 @@ class PluginRuntime:
 
     def _unload_plugin(self, plugin_id: str) -> None:
         loaded = self._loaded.pop(plugin_id, None)
-        if loaded is None:
-            return
-        teardown = getattr(loaded.module, "teardown", None)
-        if callable(teardown):
-            try:
-                teardown()
-            except Exception:
-                logger.debug("Plugin teardown error for %s", plugin_id, exc_info=True)
-        sys.modules.pop(loaded.module_name, None)
+        if loaded is not None:
+            teardown = getattr(loaded.module, "teardown", None)
+            if callable(teardown):
+                try:
+                    teardown()
+                except Exception:
+                    logger.debug("Plugin teardown error for %s", plugin_id, exc_info=True)
+            sys.modules.pop(loaded.module_name, None)
+        self._slot_registry.unregister_plugin(plugin_id)
 
     def _load_plugin(self, manifest: PluginManifest, config: dict[str, Any]) -> bool:
         self._unload_plugin(manifest.id)
         if not manifest.entry:
-            ctx = PluginContext(manifest.id, config)
+            ctx = PluginContext(manifest.id, config, slot_registry=self._slot_registry)
             self._loaded[manifest.id] = _LoadedPlugin(manifest.id, "", None, ctx)
             self._health[manifest.id] = (True, "")
             return True
@@ -648,7 +696,7 @@ class PluginRuntime:
             module = importlib.util.module_from_spec(spec)
             sys.modules[mod_name] = module
             spec.loader.exec_module(module)
-            ctx = PluginContext(manifest.id, config)
+            ctx = PluginContext(manifest.id, config, slot_registry=self._slot_registry)
             register = getattr(module, "register", None)
             if callable(register):
                 register(ctx)
@@ -657,6 +705,7 @@ class PluginRuntime:
             return True
         except Exception as exc:
             logger.debug("handled exception in plugin_runtime", exc_info=True)
+            self._slot_registry.unregister_plugin(manifest.id)
             sys.modules.pop(mod_name, None)
             self._health[manifest.id] = (False, str(exc))
             logger.warning("Failed to load plugin %s: %s", manifest.id, exc)
@@ -693,6 +742,7 @@ class PluginRuntime:
             "error": error,
             "hooks": active_hooks,
             "tools": active_tools,
+            "slots": list(loaded.context.slots) if loaded else [],
             "config": config,
             "settings_schema": self._schema_with_values(manifest, config),
             "installed_at": (db_row or {}).get("installed_at", ""),
