@@ -25,7 +25,7 @@ Before modifying production files for any non-trivial slice:
 3. Follow **JaegerTemplate Law 2**: *Nervous-system rule enforced in CI* — standalone `packages/jaeger-*` NEVER import `jaeger_ai`, `jaeger_agent`, or `jaeger_os`; contract packages import nothing.
 
 ### Gate 2 — Red → Green → Refactor (Test & Eval First)
-- **Bug fixes:** Never guess-and-patch. Run systematic root-cause investigation first (logs, stack trace, live state), state ONE falsifiable hypothesis, write a **failing regression test** proving the bug, apply the minimal fix, and verify green (`obra/superpowers`).
+- **Bug fixes:** Follow [jaeger-bug-defense](../jaeger-bug-defense/SKILL.md) (live forensics, `ty`/`ruff`, class-level fix, non-mocked ratchet). Never guess-and-patch: run systematic root-cause investigation first (logs, stack trace, live state), state ONE falsifiable hypothesis, write a **failing regression test** proving the bug, apply the minimal fix, and verify green (`obra/superpowers`).
 - **Behavioral/routing/tool changes:** Add or update deterministic behavioral evals across **at least 3 different user phrasings** per capability before changing prompts or tools (`pydantic-ai` eval discipline).
 
 ### Gate 3 — ACI Tool Design & Context Engineering Budgets
