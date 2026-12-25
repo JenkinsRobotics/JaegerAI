@@ -157,6 +157,11 @@ run_ci() {
   [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
   local pw_env=()
   [[ -n "$pw_cache" ]] && pw_env=("PLAYWRIGHT_BROWSERS_PATH=${pw_cache}")
+  local xdist_args=()
+  local workers="${JAEGER_VERIFY_WORKERS:-auto}"
+  if [[ "$workers" != "0" ]] && "${VENV_PY}" -B -c "import xdist" >/dev/null 2>&1; then
+    xdist_args=(-n "$workers" --dist worksteal)
+  fi
   env \
     HOME="${ci_tmp}/home" \
     JAEGER_STATE_DIR="${ci_tmp}/state" \
@@ -168,7 +173,7 @@ run_ci() {
     RUFF_CACHE_DIR="${ci_tmp}/ruff" \
     PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}" \
     ${pw_env[@]+"${pw_env[@]}"} \
-    "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
+    "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib ${xdist_args[@]+"${xdist_args[@]}"} "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
 
   env \
     HOME="${ci_tmp}/home" \

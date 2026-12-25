@@ -11,7 +11,7 @@ Follow the [0.0.9 product scope and identity contract](docs/release-0.0.9/PRODUC
 5. **User-owned identity:** Never hardcode personal names, channels, or founder narratives into platform code; user identity lives in `~/.jaeger/identity.json`.
    Keep saved character cards local. Write public examples from scratch under `examples/character-cards/`.
 6. **Fail-closed safety:** External side effects (publishing, spending, sending external messages, motor motion while E-Stop is latched) require explicit owner approval or operator E-Stop release.
-7. **CI parity before push:** Every agent and subagent MUST run `./jaeger verify ci` (0 failures) before pushing or opening a PR, and MUST work on an isolated feature/worktree branch rather than stacking untested parallel commits onto `0.0.9-dev`. Developers may also enable the opt-in Stage-0 hook via `git config core.hooksPath .githooks`.
+7. **CI parity & merge discipline:** Every agent and subagent MUST run `./jaeger verify ci` (0 failures) before pushing or merging to `master`, and MUST work on an isolated feature/worktree branch unless the owner explicitly asks to commit directly to `master`. Always ask the owner before merging or pushing `master`, and NEVER weaken, skip, or delete a failing test just to turn CI green — fix the root cause or prove the test contract itself was superseded. Developers may also enable the opt-in Stage-0 hook via `git config core.hooksPath .githooks`.
 
 ## Daily Commands
 
