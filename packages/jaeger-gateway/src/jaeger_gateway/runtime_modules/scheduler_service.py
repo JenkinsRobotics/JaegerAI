@@ -85,7 +85,7 @@ def propose_scheduled_job(
     script: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     session_id = _TRUSTED_SUPERVISED_SESSION.get()
-    if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or session_id != MAIN_CHAT_SESSION_ID:
+    if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or session_id != getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID):
         raise PermissionError("Scheduling proposals require an interactive owner run in the main chat")
     threat = scan_scheduled_prompt(prompt)
     if threat:
@@ -146,7 +146,7 @@ def propose_scheduled_job(
 
 
 def list_scheduled_jobs(rt: Any, *, status: str | None = None) -> dict[str, Any]:
-    session_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+    session_id = _TRUSTED_SUPERVISED_SESSION.get() or getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID)
     jobs = rt.store.list_scheduled_jobs(session_id, status=status or None)
     pending = [j for j in jobs if j.get("status") == "pending"] if not status else (jobs if status == "pending" else [])
     orphaned = rt.store.list_orphaned_series(session_id) if hasattr(rt.store, "list_orphaned_series") else []
@@ -172,7 +172,7 @@ def manage_scheduled_job(
 ) -> dict[str, Any]:
     if rt.governor.snapshot().get("estop_active"):
         raise RuntimeError("Schedule management is blocked while E-Stop is active.")
-    session_id = _TRUSTED_SUPERVISED_SESSION.get() or MAIN_CHAT_SESSION_ID
+    session_id = _TRUSTED_SUPERVISED_SESSION.get() or getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID)
     act = (action or "").strip().lower()
     if act in ("cancel", "remove", "delete"):
         if series_id or (job_id and str(job_id).startswith("series_")):

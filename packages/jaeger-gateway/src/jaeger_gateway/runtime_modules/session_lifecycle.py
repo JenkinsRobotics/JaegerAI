@@ -31,7 +31,7 @@ def reset_session_context(
     reason: str = "owner_requested",
 ) -> dict[str, Any]:
     """Non-destructively start a fresh conversation context while preserving searchable history and memory."""
-    sid = (session_id or "").strip() or MAIN_CHAT_SESSION_ID
+    sid = (session_id or "").strip() or getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID)
     res = rt.store.reset_session_context(
         sid,
         reason=reason,
@@ -375,7 +375,7 @@ def classify_session(row: Mapping[str, Any]) -> tuple[str, str]:
 
 def ui_section_for_session(row: Mapping[str, Any]) -> str:
     sid = str(row.get("session_id") or "")
-    if sid == MAIN_CHAT_SESSION_ID:
+    if row.get("is_dispatch", sid == MAIN_CHAT_SESSION_ID):
         return "primary"
     if sid.startswith("sess_bot_"):
         return "bot_dm"

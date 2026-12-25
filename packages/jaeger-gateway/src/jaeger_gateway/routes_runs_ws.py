@@ -242,7 +242,7 @@ def register_runs_ws_routes(
     async def list_live_tasks(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Work history requires owner access."}, status=403)
-        sid = request.query.get("session_id") or MAIN_CHAT_SESSION_ID
+        sid = request.query.get("session_id") or getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID)
         guard = external_session_guard(store, request, sid)
         if guard is not None:
             return guard

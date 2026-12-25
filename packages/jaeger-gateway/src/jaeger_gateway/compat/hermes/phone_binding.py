@@ -31,7 +31,7 @@ def prepare(directory, caller, method, params, device_id, default="default"):
             raise ContractValidationError(-32602, "Invalid chat creation") from exc
         if params.get("title") == "Bot Chat":
             ensure_home(directory, caller, profile)
-            return profile, dict(session_id=home_id(profile), source="mobile")
+            return profile, dict(session_id=home_id(profile, directory.store), source="mobile")
         gs = clean.get("session_id")
         if gs and directory.store.get_session(gs):
             directory.require_session(caller, gs, profile)
@@ -62,7 +62,7 @@ def prepare(directory, caller, method, params, device_id, default="default"):
 
 def ensure_home(directory, caller, profile):
     store = directory.store
-    hid = home_id(profile)
+    hid = home_id(profile, directory.store)
     if profile == "default":
         store.main_chat_session()
 

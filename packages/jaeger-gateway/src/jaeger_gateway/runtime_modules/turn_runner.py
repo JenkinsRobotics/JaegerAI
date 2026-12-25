@@ -347,7 +347,7 @@ def _execute_turn_inner(
         return goal_reply
     owner_profile_context = ""
     intake = ACTIVE_RUN_CONTEXT.get() or {}
-    if owner_actions and session_id == MAIN_CHAT_SESSION_ID and intake.get("owner_local"):
+    if owner_actions and session_id == getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID) and intake.get("owner_local"):
         try:
             rt.identity.owner_model.observe(prompt, session_id=session_id, message_id=intake.get("message_id"))
             owner_profile_context = rt.identity.owner_model.chat_context()
@@ -562,7 +562,7 @@ def _execute_turn_inner(
             offline=offline, session_id=session_id,
         )
         available_tool_names = [row["name"] for row in tool_gate.list_tools()]
-        is_local_owner_chat = session_id == MAIN_CHAT_SESSION_ID and bool(
+        is_local_owner_chat = session_id == getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID) and bool(
             OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or intake.get("owner_local", False)
         )
         promoted_tools = (

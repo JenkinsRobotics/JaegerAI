@@ -95,6 +95,7 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   };
   const status = text(row.status);
   if (status) summary.status = status;
+  if (row.is_dispatch === true) summary.isDispatch = true;
   const pinned = typeof row.pinned === 'boolean' ? row.pinned : meta?.pinned === true;
   if (pinned) summary.pinned = true;
   if (row.archived === true || status === 'archived' || meta?.archived === true) {

@@ -181,9 +181,12 @@ def auto_archive_sessions(
     """
     eff_days = default_auto_archive_days() if idle_days is None else float(idle_days)
     now_ts = time.time() if now is None else float(now)
+    dispatch_id = getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID)
     rows = store.list_sessions_with_counts(limit=500, include_archived=False)
     candidates: list[tuple[str, str]] = []
     for row in rows:
+        if row.get("session_id") == dispatch_id:
+            continue
         reason = _auto_archive_reason(row, idle_days=eff_days, now_ts=now_ts)
         if reason is not None:
             candidates.append((str(row["session_id"]), reason))
@@ -223,6 +226,7 @@ def list_aligned_web_sessions(
     include_external: bool = False,
 ) -> list[dict[str, Any]]:
     """Return human conversations for `/v1/sessions` aligned 1:1 with iOS `/api/sessions`."""
+    dispatch_id = getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID)
     include_arch = archived_mode != "exclude"
     out: list[dict[str, Any]] = []
     offset = 0
@@ -252,6 +256,7 @@ def list_aligned_web_sessions(
             enriched = dict(row)
             enriched["pinned"] = is_session_pinned(row)
             enriched["archived"] = is_arch
+            enriched["is_dispatch"] = row.get("session_id") == dispatch_id
             out.append(enriched)
             if len(out) >= limit:
                 break

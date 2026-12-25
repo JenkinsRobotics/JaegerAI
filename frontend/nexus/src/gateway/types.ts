@@ -31,7 +31,7 @@ export type HistoryMessage = {
   metadata?: Record<string, unknown>;
 };
 
-export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?: boolean; archived?: boolean; status?: string; isGroup?: boolean };
+export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?: boolean; archived?: boolean; status?: string; isGroup?: boolean; isDispatch?: boolean };
 export type SessionListOptions = { archived?: 'exclude' | 'only' | 'include'; limit?: number };
 export type SessionExportFormat = 'md' | 'jsonl';
 export type SessionExportFile = { filename: string; mime: string; text: string };

@@ -137,7 +137,7 @@ class PhoneDirectory:
                 if exclude_sources and row_src in exclude_sources:
                     continue
                 if title == "Bot Chat":
-                    if row["session_id"] != home_id(profile):
+                    if row["session_id"] != home_id(profile, self.store):
                         continue
                     row = {**row, "title": "Bot Chat"}
                 elif title and row.get("title") != title:

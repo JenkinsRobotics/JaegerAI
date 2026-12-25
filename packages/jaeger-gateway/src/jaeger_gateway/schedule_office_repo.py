@@ -17,7 +17,8 @@ from jaeger_orchestration import next_cron_time, validate_cron
 from . import routine_controls
 from .routine_history import strip_fire_metadata
 from .schedule_repo import insert_pending_job
-from .store_db import MAIN_CHAT_SESSION_ID, StoreDatabase, _normalize_missed_runs
+from .dispatch import current
+from .store_db import StoreDatabase, _normalize_missed_runs
 
 
 class ScheduleOfficeRepository:
@@ -479,7 +480,7 @@ class ScheduleOfficeRepository:
             ).fetchone() is not None:
                 raise ValueError("Routine already has an outstanding run; retry after it settles")
             meta = {**json.loads(routine["metadata_json"]), "routine_id": routine_id, "event_id": event_id}
-            insert_pending_job(conn, job_id, MAIN_CHAT_SESSION_ID, routine["prompt"], now, meta, now, None, None)
+            insert_pending_job(conn, job_id, current(conn), routine["prompt"], now, meta, now, None, None)
             return dict(conn.execute("SELECT * FROM scheduled_jobs WHERE job_id = ?", (job_id,)).fetchone()), False
 
     def is_scheduled_start_allowed(self, job_id: str, run_id: str | None) -> bool:

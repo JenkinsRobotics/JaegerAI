@@ -116,7 +116,7 @@ def register_session_routes(
 
     async def delete_session(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
-        if sid in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}:
+        if sid in {store.dispatch_id, "sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}:
             return web.json_response({"ok": False, "error": "Protected core session cannot be deleted."}, status=400)
         guard = external_session_guard(store, request, sid)
         if guard is not None:
