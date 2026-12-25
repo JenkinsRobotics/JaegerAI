@@ -93,7 +93,11 @@ def record_turn_telemetry(
             if client is not None
             else infer_model_provider(model_id)
         )
-        http_status = 500 if verdict in ("error", "failed", "loop_halted", "timeout") else 200
+        cancelled = (
+            verdict == "loop_halted"
+            or content.lstrip().lower().startswith(("aborted:", "cancelled", "halted by e-stop"))
+        )
+        http_status = 500 if (not cancelled and verdict in ("error", "failed", "timeout")) else 200
         usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
         prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(
             1, len(prompt or "") // 4

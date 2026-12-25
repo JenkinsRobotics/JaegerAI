@@ -165,7 +165,7 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     try:
         ensure_starter_skills(rt.state_dir / "skills")
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     rt.live_pages = LivePageStore(rt.state_dir)
     default_workspace = rt.state_dir / "workspace" if portable_core else Path.cwd()
     rt.workspace = (

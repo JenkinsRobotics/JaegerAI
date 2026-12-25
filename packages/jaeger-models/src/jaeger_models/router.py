@@ -23,6 +23,9 @@ from .fallback_chain import FallbackReason, SharedProviderRestRegistry, classify
 from .http_transport import check_cancelled
 from .invocation import complete_model
 from .providers import PartialModelStreamError, invoke_model_attempt
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _provider_rest_key(model: ModelPort) -> str:
@@ -499,7 +502,7 @@ class JevRoutedModel:
                     self.last_governance = dict(gov)
                     effective_target = str(gov["target"])
             except Exception:  # noqa: BLE001 — governance callback must never break inference
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         if local_required:
             effective_target = "local"

@@ -127,6 +127,9 @@ from .turn_model_router import (
     warm_primary_model,
 )
 from .vision_camera_service import identify_droid_objects, live_vision_start, live_vision_stop, look_at_droid
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _ensure_runtime_registries(rt: Any) -> None:
@@ -446,7 +449,7 @@ async def run_serve_modular_gateway(
                     if gguf is not None and llamacpp_available():
                         get_cached_llamacpp_scorer(gguf)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             threading.Thread(target=_warm_jev, name="jaeger-jev-warm", daemon=True).start()
 
         from ..routes_nexus_ui import nexus_ui_dir

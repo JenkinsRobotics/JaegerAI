@@ -91,7 +91,7 @@ def can_dispatch_board_work(rt: Any) -> bool:
         if avail_gb < 1.5:
             return False
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return True
 
 
@@ -297,7 +297,7 @@ def launch_board_assignment(
                             notes=summary[:1200],
                         )
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
             cur_item = rt.task_board.get(item.item_id)
             if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None:

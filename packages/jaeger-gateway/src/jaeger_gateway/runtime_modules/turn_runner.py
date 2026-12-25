@@ -239,7 +239,7 @@ def execute_turn(
                 mark(current, **{"jaeger.verdict": str(result.get("verdict") or ""),
                                  "jaeger.tool_calls": len(result.get("tool_calls") or ())})
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return result
 
 

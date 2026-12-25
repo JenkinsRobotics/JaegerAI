@@ -8,6 +8,9 @@ from typing import Any, Mapping
 
 from ..store import AGENT_SESSION_ID
 from ..visuals import extract_reply_visuals
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def append_agent_session(
@@ -123,7 +126,7 @@ def append_bot_dm_message(
         try:
             rt.hub.publish(sid, "bot.dm", dm_payload)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return msg_id
     except Exception:  # noqa: BLE001
         return None

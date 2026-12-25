@@ -10,6 +10,9 @@ from typing import Any, Mapping
 
 from ..routes_perception_controls import policy_capture_enabled
 from .vision_camera_service import capture_fresh_droid_jpeg
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def on_media_playback_segment(rt: Any, seg: Any) -> None:
@@ -32,7 +35,7 @@ def on_media_playback_segment(rt: Any, seg: Any) -> None:
             max_retained=2000,
         )
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def watch_along_status(rt: Any) -> dict[str, Any]:
@@ -180,7 +183,7 @@ def identify_room_people(rt: Any, *, center_on_primary: bool = False) -> dict[st
                     },
                 )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return {
         "ok": not bool(scan.error),
         **scan.to_dict(),
@@ -235,7 +238,7 @@ def remember_person(
                 category="people",
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return res
 
 
@@ -311,7 +314,7 @@ def save_operator_calibration(rt: Any, payload: Mapping[str, Any]) -> dict[str, 
                 enroll_camera=not bool(rt.droid.status().get("sleeping", True)),
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     try:
         rt.memory.remember(
             "os1_operator_calibration",
@@ -320,7 +323,7 @@ def save_operator_calibration(rt: Any, payload: Mapping[str, Any]) -> dict[str, 
             category="preference",
         )
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {
         "ok": True,
         "identity": updated.to_dict(),

@@ -22,6 +22,8 @@ from .bot_dm_service import (
 from .subagent_delegator import capture_worker_route, message_subagent, specialist_binding
 from .turn_model_router import record_turn_telemetry
 
+logger = logging.getLogger(__name__)
+
 
 def extract_turn_evidence(res: Mapping[str, Any], *, model_id: str = "") -> TurnEvidence:
     """Extract harness-verified tool counts, mutating vs read-only progress, errors, artifacts, and outward actions."""
@@ -232,7 +234,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
                 if transcript:
                     extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     if rec.outcome == "continue" and rec.result:
         extra += f"\n[Continuing in place — previous progress]: {rec.result[:600]}\n"
     if rec.outcome == "restart_rerun":
@@ -306,7 +308,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             elif rec.requester.startswith("sess_bot_") and asg.get("status") in ("completed", "failed", "cancelled"):
                 launch_dispatch_ready(rt, rec.assignee, rec.requester)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def register_worker(agent_id: str) -> None:
         with rt._dispatch_chat_lock:
@@ -337,7 +339,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             requested_profile=child_profile,
             depth=max(1, rec.depth),
             parent_id=AGENT_SESSION_ID,
-            max_steps=8 if read_only else (20 if rec.origin == "check_back" else 30),
+            max_steps=12 if read_only else (24 if rec.origin == "check_back" else 36),
             goal_id=rec.goal_id or rec.assignment_id,
             title=rec.title,
             is_autonomous=is_auto_origin,

@@ -22,6 +22,9 @@ from .assignment_coordinator import run_assignment_worker
 from .board_worker_coordinator import task_board_update
 from .subagent_delegator import dispatch_autonomous_work, message_subagent, resume_subagent, stop_subagent
 from .turn_model_router import efficiency_report
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def build_decision_digest(rt: Any) -> dict[str, Any]:
@@ -60,7 +63,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
                         "notes": str(c.get("notes") or "")[:300],
                     })
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     autodream_st = rt.autodream.status()
     raw_proposals = autodream_st.get("pending_proposals")
     if raw_proposals is None:
@@ -77,7 +80,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
             if str(p.get("state") or "") == "suggested"
         ][:12]
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     paused_goals: list[dict[str, Any]] = []
     try:
         paused_goals = [
@@ -91,7 +94,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
             for g in rt.learning.list_goals(status="paused")
         ][:12]
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {
         "ok": True,
         "generated_at": now,
@@ -173,7 +176,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
                     if d.runs_count > 0 or d.verified_facts or d.failed_approaches or d.next_action or d.artifacts:
                         dossiers[cid] = d.to_dict()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return {
             "ok": True,
             "subagents": agents,

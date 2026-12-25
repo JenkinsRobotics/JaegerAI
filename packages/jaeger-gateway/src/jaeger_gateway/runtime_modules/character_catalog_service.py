@@ -23,6 +23,9 @@ from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..extensions import ExtensionUnavailable
 from ..office_presets import inspect_office_asset, parse_preset
 from ..office_state import build_office_state
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class CharacterUnavailable(LookupError):
@@ -188,7 +191,7 @@ def upsert_office_agent(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     try:
         rt.global_bus.publish("office.team_updated", {"role_id": role.role_id, "action": "upsert"})
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {
         "ok": True,
         "role": role.to_dict(),
@@ -204,7 +207,7 @@ def delete_office_agent(rt: Any, role_id: str) -> dict[str, Any]:
     try:
         rt.global_bus.publish("office.team_updated", {"role_id": role_id, "action": "delete"})
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {
         "ok": True,
         "deleted": deleted,
@@ -297,7 +300,7 @@ def switch_character_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 hub.publish(sid, "character.changed", {"character_id": target_id})
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return res
 
 

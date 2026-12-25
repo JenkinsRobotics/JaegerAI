@@ -13,6 +13,9 @@ from jaeger_contracts import SandboxProfile
 from ..store import AGENT_SESSION_ID
 from .bot_dm_service import post_proactive_chat_briefing
 from .turn_model_router import record_turn_telemetry
+import logging
+
+logger = logging.getLogger(__name__)
 
 _EVERY_RE = re.compile(r"^every:(\d+)([mh])$", re.IGNORECASE)
 _MAINT_DUPLICATE_RE = re.compile(
@@ -44,7 +47,7 @@ def _load_agenda_runs(rt: Any) -> dict[str, float]:
         if isinstance(raw, Mapping):
             return {str(k): float(v) for k, v in raw.items() if isinstance(v, (int, float))}
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {}
 
 
@@ -58,7 +61,7 @@ def _save_agenda_run(rt: Any, key: str, ts: float) -> None:
     try:
         rt.world.observe(domain="cognition", key="agenda_runs", value=runs, source="proactive_agenda")
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def _pick_due_agenda_item(rt: Any, now_ts: float) -> dict[str, Any] | None:
@@ -176,7 +179,7 @@ def autonomous_agenda_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
                     urgent=False,
                 )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     agent_id = rt.subagents.spawn(
         item["brief"],
@@ -185,7 +188,7 @@ def autonomous_agenda_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
         requested_profile=child_profile,
         depth=1,
         parent_id=AGENT_SESSION_ID,
-        max_steps=16 if allow_writes else 6,
+        max_steps=24 if allow_writes else 10,
         goal_id=item["key"],
         title=item["title"],
         is_autonomous=True,

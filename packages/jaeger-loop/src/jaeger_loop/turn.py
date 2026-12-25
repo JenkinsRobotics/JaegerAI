@@ -580,7 +580,7 @@ def execute_turn(
         has_shell = "shell" in available_tool_names
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
         attach_request_skill_hints(loop, ctx, prompt if user_request is None else user_request, available_tool_names)
-        tool_calls_made, tool_budget_warned = 0, False
+        tool_calls_made, tool_budget_warned, parse_retries = 0, False, 0
         lsp_checked, quality_checked, quality_baseline = [False], [False], {}
         state = _TurnState(
             loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
@@ -685,6 +685,21 @@ def execute_turn(
             if not tool_calls:
                 if cancel_scope is not None and cancel_scope.is_cancelled:
                     return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": content or "Cancelled.", "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
+                parse_err = str(resp.get("tool_call_parse_error") or "").strip()
+                if parse_err and parse_retries < 2 and step < total_steps:
+                    parse_retries += 1
+                    loop._emit("turn.tool_parse_retry", {"step": step, "attempt": parse_retries, "error": parse_err})
+                    ctx.messages.pop()
+                    ctx.messages.append({
+                        "role": "user",
+                        "content": (
+                            f"TOOL CALL FORMAT ERROR ({parse_err}). No tools were executed. "
+                            "Re-emit a single valid <jaeger_tool_calls> JSON array now. "
+                            "For large file writes, split into smaller write_file/edit_file calls or ensure all quotes, "
+                            "backslashes, and newlines are properly JSON-escaped."
+                        ),
+                    })
+                    continue
                 if not content.strip():
                     ctx.messages.pop()
                     content = state.recover_empty(prompt)

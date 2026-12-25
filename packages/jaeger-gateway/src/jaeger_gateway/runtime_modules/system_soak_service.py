@@ -9,6 +9,9 @@ from typing import Any, Mapping
 from jaeger_models import unload_resident_local_model
 
 from .turn_model_router import base_model
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def record_soak_sample(rt: Any, *, min_interval_s: float = 0.0) -> bool:
@@ -54,7 +57,7 @@ def record_soak_sample(rt: Any, *, min_interval_s: float = 0.0) -> bool:
                 p50_ms = lats[len(lats) // 2]
                 p95_ms = lats[min(len(lats) - 1, int(len(lats) * 0.95))]
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         jobs_done = 0
         jobs_failed = 0
         try:
@@ -67,7 +70,7 @@ def record_soak_sample(rt: Any, *, min_interval_s: float = 0.0) -> bool:
             jobs_done = sum(1 for r in jrows if r["status"] == "done")
             jobs_failed = sum(1 for r in jrows if r["status"] in ("failed", "interrupted"))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         recorded = rt.soak.record_sample(
             git_commit=str(rt._boot_git_commit or ""),
             uptime_s=max(0.0, time.time() - float(rt._started_at)),
@@ -119,7 +122,7 @@ def on_system_sample(rt: Any, snap: Any) -> None:
             },
         )
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def on_system_pressure(rt: Any, snap: Any) -> str | None:
@@ -132,11 +135,11 @@ def on_system_pressure(rt: Any, snap: Any) -> str | None:
             unload_resident_local_model()
             actions.append("unloaded resident local model")
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         try:
             gc.collect()
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     detail = ", ".join(actions)
     if detail:
         try:
@@ -150,7 +153,7 @@ def on_system_pressure(rt: Any, snap: Any) -> str | None:
                 },
             )
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return detail or None
 
 
@@ -186,7 +189,7 @@ def relieve_system_pressure(rt: Any) -> dict[str, Any]:
         unload_resident_local_model()
         actions.append("unloaded resident in-process MLX/GGUF chat model")
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     gc.collect()
     rt.sysmon.record_action(
         level=str(before.get("pressure_level") or "nominal"),

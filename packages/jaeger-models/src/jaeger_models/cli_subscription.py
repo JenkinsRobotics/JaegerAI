@@ -41,7 +41,7 @@ from .grok_cli import discover_grok_subscription_models
 from .providers import _emit_delta, check_cancelled
 from .structured_tools import (
     ToolTagStreamFilter,
-    extract_structured_tool_calls,
+    extract_structured_tool_calls_with_error,
     format_assistant_tool_calls,
     render_tools_protocol_block,
     tool_schema_names,
@@ -759,7 +759,7 @@ class CliSubscriptionModel:
             detail = (stderr or stdout or "").strip().splitlines()
             tail = detail[-1] if detail else f"exit code {proc.returncode}"
             raise RuntimeError(f"{self.model_id} failed: {tail}")
-        cleaned_content, parsed_tool_calls = extract_structured_tool_calls(
+        cleaned_content, parsed_tool_calls, parse_error = extract_structured_tool_calls_with_error(
             content, allowed_names=tool_schema_names(tools)
         )
         return {
@@ -770,4 +770,5 @@ class CliSubscriptionModel:
             "served_model": self._slug or self.model_id,
             "provider": self._provider,
             "finish_reason": "tool_calls" if parsed_tool_calls else "stop",
+            **({"tool_call_parse_error": parse_error} if parse_error else {}),
         }

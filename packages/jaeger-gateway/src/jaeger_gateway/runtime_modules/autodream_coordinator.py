@@ -15,6 +15,9 @@ from .bot_dm_service import post_proactive_chat_briefing
 from .memory_wiki_service import sync_memory_md
 from .predictive_synthesis import predictive_synthesis_context
 from .turn_model_router import record_turn_telemetry
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def list_autonomous_work_items(rt: Any) -> list[dict[str, Any]]:
@@ -25,7 +28,7 @@ def list_autonomous_work_items(rt: Any) -> list[dict[str, Any]]:
             if a.get("status") == "running" and a.get("goal_id"):
                 running_goal_ids.add(str(a["goal_id"]))
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
     items: list[dict[str, Any]] = []
     now_ts = time.time()
@@ -33,7 +36,7 @@ def list_autonomous_work_items(rt: Any) -> list[dict[str, Any]]:
     try:
         board_owned_goals = rt.task_board.list_open_goal_ids()
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
     for g in rt.learning.list_goals(status="active"):
         d = g.to_dict()
@@ -258,7 +261,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                         ),
                     )
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 rt.initiative.record_action(
                     kind="goal_escalated",
                     status="escalated",
@@ -327,7 +330,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                     urgent=False,
                 )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     agent_id = rt.subagents.spawn(
         prompt,
@@ -367,7 +370,7 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
         cp_data = rt.store.get_session_checkpoints(MAIN_CHAT_SESSION_ID)
         checkpoints = list(cp_data.get("checkpoints") or [])
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     facts: list[dict[str, Any]] = []
     try:
         raw_facts = rt.memory.list_facts() if hasattr(rt.memory, "list_facts") else []
@@ -377,7 +380,7 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
             elif hasattr(f, "key") and hasattr(f, "value"):
                 facts.append({"key": getattr(f, "key"), "value": getattr(f, "value")})
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return rt.autodream.run_cycle(
         checkpoints=checkpoints,
         facts=facts,

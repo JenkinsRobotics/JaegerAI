@@ -14,6 +14,9 @@ from jaeger_models.local_concurrency import mark_background_local_model
 from .awareness_onboarding_service import awareness_brief
 from .turn_model_router import background_model
 from .vision_camera_service import publish_camera_state
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def unload_resident_ollama_models() -> list[str]:
@@ -41,9 +44,9 @@ def unload_resident_ollama_models() -> list[str]:
                     pass
                 unloaded.append(name)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return unloaded
 
 
@@ -64,7 +67,7 @@ def trigger_droid_bridge_sleep(*, delay_s: float = 2.0) -> None:
         with urlopen(req, timeout=8.0):  # noqa: S310
             pass
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def droid_act(rt: Any, action: str, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -79,7 +82,7 @@ def droid_act(rt: Any, action: str, args: Mapping[str, Any]) -> dict[str, Any]:
                 rt.modules.apply_preset("privacy")
                 rt.modules.set_module("minecraft", False)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             out["standby"] = True
             out["preset"] = "privacy"
             if not os.environ.get("PYTEST_CURRENT_TEST"):
@@ -196,7 +199,7 @@ def handle_minecraft_chat_message(rt: Any, sender: str, text: str) -> dict[str, 
             rt.global_bus.publish("minecraft.reply", {"to": sender, "message": reply_text})
             return {"acted": True, "summary": f"Replied in MC chat to {sender}: {reply_text}"}
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {"acted": False}
 
 

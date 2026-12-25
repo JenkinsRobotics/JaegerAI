@@ -20,6 +20,9 @@ from .bot_dm_service import append_agent_session, append_bot_dm_message
 from .tool_dispatcher import workspace_for_session
 from .turn_model_router import BackgroundRoute, record_turn_telemetry
 from .worker_decisions import owner_origin, workers_in_chat
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def worker_specialist(
@@ -272,12 +275,12 @@ def delegate_task(
                 elapsed_ms=elapsed_ms,
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         if goal_id and summary:
             try:
                 rt.dossiers.record_run(goal_id, summary=summary[:1200])
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         try:
             append_agent_session(
                 rt,
@@ -287,7 +290,7 @@ def delegate_task(
                 meta={"agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps},
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         if summary and _can_mirror():
             try:
                 append_bot_dm_message(
@@ -298,7 +301,7 @@ def delegate_task(
                     meta={"source": "delegate_task", "agent_id": aid, "goal_id": goal_id, "verdict": verdict, "steps": steps},
                 )
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         same_chat = origin is None or origin.matches(rt)
         if not wait and origin_session and same_chat and summary:
             _deliver_subagent_handoff(
@@ -334,7 +337,7 @@ def delegate_task(
             try:
                 rt.hub.publish(origin_session, f"subagent.{status}", done_payload)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def _on_start(agent_id: str) -> None:
         # Install metadata before the thread can resolve its model or finish.
@@ -386,7 +389,7 @@ def delegate_task(
                 meta={"source": "delegate_task", "agent_id": agent_id, "goal_id": goal_id, "read_only": bool(read_only)},
             )
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     rt.global_bus.publish(
         "subagent.spawned",
         {"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only), "task": clean_task[:120]},
@@ -592,7 +595,7 @@ def dispatch_autonomous_work(
                         rt.board.move_card(str(card_id), "in_progress")
                         break
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     if target_gid and not resolved_title:
         for g in rt.learning.list_goals(status=None):

@@ -6,6 +6,9 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_orchestration import PriorityTier
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def watch_video(rt: Any, video_id: str, start: float, seconds: float, *, playlist: str = "") -> dict[str, Any]:
@@ -116,7 +119,7 @@ def youtube_research_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
                     av_obs = str(w.get("observations") or "")
                     watched.append(vid)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             rec = rt.youtube_refs.upsert({
                 "video_id": vid,
                 "title": cap.get("title") or v.get("title") or "",

@@ -13,6 +13,9 @@ from typing import Any, Mapping
 from jaeger_authority import redact_text
 
 from .health_restart_service import gateway_restart
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 async def handle_channel_inbound(
@@ -87,7 +90,7 @@ def register_configured_channels(rt: Any) -> None:
         try:
             rt.channels.register_adapter("webhook", build_webhook_adapter(url, token))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     try:
         mail = configured_email_adapter()
@@ -113,7 +116,7 @@ def register_configured_channels(rt: Any) -> None:
                 )
                 rt.channel_ingress.register_poller("telegram", poller)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     dc_cfg = cfg.get("discord") if isinstance(cfg.get("discord"), Mapping) else {}
     if bool(dc_cfg.get("enabled", True)):
@@ -142,7 +145,7 @@ def register_configured_channels(rt: Any) -> None:
                     ),
                 )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     sl_cfg = cfg.get("slack") if isinstance(cfg.get("slack"), Mapping) else {}
     if bool(sl_cfg.get("enabled", True)):
@@ -169,7 +172,7 @@ def register_configured_channels(rt: Any) -> None:
                     ),
                 )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     im_cfg = cfg.get("imessage") if isinstance(cfg.get("imessage"), Mapping) else {}
     if sys.platform == "darwin" and bool(im_cfg.get("enabled", False)):
@@ -198,7 +201,7 @@ def register_configured_channels(rt: Any) -> None:
                     ),
                 )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
 
 def active_run_sessions(rt: Any) -> list[str]:
@@ -208,7 +211,7 @@ def active_run_sessions(rt: Any) -> list[str]:
             if rt.coordinator.queue_state(sid).get("active"):
                 active.append(str(sid))
     except Exception:  # noqa: BLE001  # health: allow JH001 -- best-effort channel poller fallback; skip unavailable or malformed Matrix event
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return active
 
 

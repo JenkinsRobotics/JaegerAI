@@ -25,6 +25,9 @@ from typing import Any, Mapping, Sequence
 from jaeger_contracts import ModelProfile
 
 from .providers import _emit_delta, _normalize_messages_for_openai, _to_openai_tools
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "BUILTIN_ON_DEVICE_CATALOG",
@@ -367,7 +370,7 @@ def _unload_locked() -> None:
             try:
                 payload.close()
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         _RESIDENT_SLOT["payload"] = None
         _RESIDENT_SLOT["key"] = None
         _RESIDENT_SLOT["runtime"] = None
@@ -383,7 +386,7 @@ def _unload_locked() -> None:
                 elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
                     mx.metal.clear_cache()
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
 
 def list_resident_local_models() -> list[dict[str, Any]]:

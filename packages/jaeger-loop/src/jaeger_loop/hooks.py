@@ -23,6 +23,9 @@ from typing import Any, Callable, Mapping, Sequence
 from jaeger_contracts import ToolResult
 
 from .turn import TurnContext
+import logging
+
+logger = logging.getLogger(__name__)
 
 VALID_HOOK_EVENTS = frozenset({"PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionStart"})
 
@@ -145,7 +148,7 @@ def run_shell_hook(
                     reason = str(parsed.get("reason") or parsed.get("stopReason") or "Blocked by hook").strip()
                     return HookOutcome(blocked=True, reason=reason, stdout=out, returncode=proc.returncode)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     if proc.returncode != 0 and rule.fail_closed:
         return HookOutcome(

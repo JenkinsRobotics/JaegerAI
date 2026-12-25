@@ -405,6 +405,42 @@ class PreflightGate:
             self._record_decision(decision)
             return decision
 
+        if (
+            blocked_by in ("circuit_breaker", "rest_registry")
+            and not is_autonomous
+            and provider in {"codex", "agy", "agy-acp", "agy-gemini", "agy-claude", "grok", "claude", "gemini-cli"}
+        ):
+            try:
+                from .cli_subscription import subscription_bucket_fallbacks
+
+                cloud_alts = subscription_bucket_fallbacks(mid)
+            except Exception:  # noqa: BLE001
+                cloud_alts = []
+            for alt_id in cloud_alts:
+                alt_provider = infer_provider_key(alt_id)
+                if alt_provider == provider:
+                    continue
+                if self.rests.is_resting(alt_provider, now=ts) is not None:
+                    continue
+                if self.circuit_breaker.is_open(alt_provider, now=ts) is not None:
+                    continue
+                decision = PreflightDecision(
+                    allowed=True,
+                    action="failover_cloud",
+                    requested_model=mid,
+                    effective_model=alt_id,
+                    provider=alt_provider,
+                    is_cloud=True,
+                    reason=f"{block_reason} Failing over to healthy cloud model '{alt_id}'.",
+                    blocked_by=blocked_by,
+                    spend_24h_usd=spend,
+                    budget_cap_usd=cap,
+                    fallback_model=alt_id,
+                    timestamp=ts,
+                )
+                self._record_decision(decision)
+                return decision
+
         local_fb = _resolve_local_fallback(
             cfg,
             explicit_fallback=local_fallback_model,
@@ -486,6 +522,8 @@ class PreflightGate:
         cfg = self._get_config()
         if ok:
             self.circuit_breaker.record_success(provider)
+        elif isinstance(error, ModelCallCancelled):
+            return
         else:
             err_text = str(error) if error is not None else "provider_error"
             threshold = max(1, int(getattr(cfg, "provider_error_circuit_threshold", 3) or 3))
@@ -626,7 +664,7 @@ class PreflightGuardedModel:
         )
         self.last_decision = decision
         self._last_responder = None
-        if decision.action == "force_local":
+        if decision.action in ("force_local", "failover_cloud"):
             local_mod = self._get_fallback_model(decision.effective_model)
             self._last_responder = local_mod
             t0 = time.monotonic()

@@ -109,7 +109,7 @@ def probe_git_commit(workspace: Path) -> str | None:
                 if sha:
                     return sha
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return _read_build_commit_file(workspace / "jaeger_ai" / "_build_info.py")
 
 
@@ -123,7 +123,7 @@ def probe_app_version(workspace: Path) -> str | None:
             if ver:
                 return ver
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     if (workspace / ".git").exists():
         try:
             proc = subprocess.run(
@@ -138,7 +138,7 @@ def probe_app_version(workspace: Path) -> str | None:
                 if tag:
                     return tag
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return installed_app_version()
 
 

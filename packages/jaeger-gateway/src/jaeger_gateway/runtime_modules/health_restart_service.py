@@ -17,6 +17,8 @@ from .model_catalog_service import runtime_info
 from .runtime_config_helpers import probe_git_commit
 from .session_lifecycle import reset_session_context
 
+logger = logging.getLogger(__name__)
+
 
 def restart_argv() -> list[str]:
     """Reconstruct a valid Python restart command even when launched via `-m jaeger_ai`."""
@@ -77,7 +79,7 @@ def gateway_restart(
                 with conn_fn() as conn:
                     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     plist_path = launchd_gateway_plist(rt)
     restart_mode = "launchd_stack_restart" if plist_path is not None else "execv"
@@ -429,7 +431,7 @@ def self_health(
         try:
             spec.is_available(refresh=True)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     actions_taken.append("refreshed_tool_availability")
 
     try:
@@ -438,7 +440,7 @@ def self_health(
             reload_mcp_servers(rt)
             actions_taken.append("reloaded_degraded_mcp_servers")
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
     reset_result: dict[str, Any] | None = None
     if reset_chat:

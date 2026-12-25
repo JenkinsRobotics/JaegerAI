@@ -300,20 +300,18 @@ def run_jaeger_peer_turn(
     from jaeger_cognition.identity import IdentityStore
     from jaeger_loop import AgentLoop
     from jaeger_memory import SqliteStateMemory
-    from jaeger_models import build_default_model
+    from jaeger_models import HybridRoutingStore, build_default_model
     from jaeger_tools import ToolRegistry, register_builtin_tools
     from ...link_context import enrich_prompt_with_links
 
     sys_prompt = IdentityStore(sdir).compile_system_prompt() + _ROOMLINK_ADDENDUM
     model_id = "codex:gpt-6-sol"
-    routing_path = sdir / "routing.json"
-    if routing_path.is_file():
-        try:
-            raw = json.loads(routing_path.read_text(encoding="utf-8"))
-            if isinstance(raw, Mapping) and str(raw.get("primary") or "").strip():
-                model_id = str(raw["primary"]).strip()
-        except (OSError, ValueError):
-            logger.debug("Could not read routing.json for RoomLink turn", exc_info=True)
+    try:
+        routing_cfg = HybridRoutingStore(sdir).load()
+        if routing_cfg.primary:
+            model_id = routing_cfg.primary
+    except (OSError, ValueError):
+        logger.debug("Could not load model_routing.json for RoomLink turn", exc_info=True)
     enriched_prompt = enrich_prompt_with_links(prompt)
     mdl = build_default_model(model=model_id)
     ws_env = os.environ.get("JAEGER_WORKSPACE") or str(Path.home() / "Jaeger Workspace")
@@ -354,7 +352,7 @@ def run_jaeger_peer_turn(
             **({"events": work} if report else {}),
         )
         options = {"mailbox": mailbox, "user_request": work.request} if mailbox is not None else {}
-        outcome = loop.run_turn(enriched_prompt, max_steps=16, max_tool_calls=32, **options)
+        outcome = loop.run_turn(enriched_prompt, max_steps=40, max_tool_calls=80, **options)
         if work.missing(outcome) and work.may_continue(outcome):
             if (mailbox is not None and mailbox.abort_event.is_set()) or is_roomlink_estop_active(sdir, governor=governor):
                 raise RuntimeError("Room execution stopped before continuation")
@@ -362,7 +360,7 @@ def run_jaeger_peer_turn(
                 "The current request lacks execution evidence. Use the existing observations to finish the "
                 "authorized work now, or give the concrete blocker. Do not repeat reads, delegate back, "
                 "or bypass approvals. No timer is needed for immediate local verification.",
-                history=outcome["messages"][1:], max_steps=4, max_tool_calls=8,
+                history=outcome["messages"][1:], max_steps=12, max_tool_calls=24,
                 mailbox=mailbox, user_request=work.request,
             )
         if callable(on_progress):
@@ -376,9 +374,14 @@ def run_jaeger_peer_turn(
                     "edits": len(receipt.get("edited_files", [])),
                     "tests_passed": bool(receipt.get("unit_tests_passed"))})
         if missing:
-            if missing == "the changes have not been verified":
-                return "Work incomplete: edits were recorded, but no passing check was recorded after the last edit."
-            return f"Work incomplete: {missing}."
+            note = (
+                "Work incomplete: edits were recorded, but no passing check was recorded after the last edit."
+                if missing == "the changes have not been verified"
+                else f"Work incomplete: {missing}."
+            )
+            if outcome.get("tool_calls") and content:
+                return f"{note}\n\n{content}"
+            return note
         if work.start:
             return content + "\n\nA script ran. Its exit status alone does not verify the full task."
         if not content:

@@ -17,6 +17,9 @@ from typing import Any, Iterable, Sequence
 from jaeger_contracts import ModelPort
 
 from .local_budget import host_total_memory_gb, safe_local_context_window
+import logging
+
+logger = logging.getLogger(__name__)
 
 SUPPORTED_MODALITIES: tuple[str, ...] = (
     "llm",
@@ -287,7 +290,7 @@ def probe_hardware(*, host_ram_gb: float | None = None) -> HardwareProfile:
             if brand:
                 chip = brand
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         unified = arch in ("arm64", "aarch64") or "apple" in chip.lower()
     # Reserve OS + Desktop + WebUI headroom so we never push macOS into swap thrashing.
     reserve = min(6.5, max(2.5, round(total * 0.22, 2)))

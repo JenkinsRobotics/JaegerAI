@@ -982,6 +982,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_minecraft(rest)
     if cmd == "doctor":
         return subprocess.call([sys.executable, "-B", str(REPO_ROOT / "scripts/doctor.py"), *rest])
+    if cmd in ("bug-hunt", "bughunt"):
+        return subprocess.call([sys.executable, "-B", str(REPO_ROOT / "scripts/bug_hunter.py"), *rest])
     if cmd == "setup":
         return subprocess.call(["bash", str(REPO_ROOT / "scripts/setup.sh"), *rest])
     if cmd == "verify":

@@ -20,6 +20,9 @@ from urllib.request import Request, urlopen
 
 from jaeger_contracts import ModelProfile
 from .providers import _emit_delta
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def default_llama_server_bin(assets_dir: Path | None = None) -> Path | None:
@@ -61,7 +64,7 @@ def _process_rss_mb(pid: int | None) -> float | None:
         if out:
             return round(int(out) / 1024.0, 1)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return None
 
 
@@ -188,12 +191,12 @@ class WarmLlamaServer:
                 try:
                     proc.kill()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         if fh is not None:
             try:
                 fh.close()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
 
 def _to_openai_messages(messages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:

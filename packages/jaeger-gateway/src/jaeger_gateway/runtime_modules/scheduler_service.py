@@ -569,7 +569,7 @@ def poll_apple_mail_once(
                 },
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     return {
         "ok": True,

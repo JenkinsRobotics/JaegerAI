@@ -6,6 +6,9 @@ import threading
 import time
 from contextvars import copy_context
 from typing import Any, Callable, TypeVar
+import logging
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -130,7 +133,7 @@ def interruptible_call(
             try:
                 future.result(timeout=timeout)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
     else:
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
@@ -144,7 +147,7 @@ def interruptible_call(
             try:
                 on_abandon()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             if join_on_abandon > 0:
                 _wait(join_on_abandon)
         elif executor is not None:
@@ -178,7 +181,7 @@ def interruptible_call(
             try:
                 on_heartbeat(elapsed)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         _wait(poll_interval)
 
     if "error" in box:

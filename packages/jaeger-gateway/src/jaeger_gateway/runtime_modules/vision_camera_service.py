@@ -16,6 +16,9 @@ from ..routes_perception_controls import policy_capture_enabled
 from .avatar_expression_bridge import publish_session_ui_event
 from .turn_model_router import base_model
 from .vision_inference_service import call_ollama_vision, vision_model_candidates
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def publish_vision_event(rt: Any, event_name: str, payload: Mapping[str, Any]) -> None:
@@ -25,7 +28,7 @@ def publish_vision_event(rt: Any, event_name: str, payload: Mapping[str, Any]) -
         try:
             rt.droid.reflex.touch("vision_observation")
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     if event_name in ("vision.started", "vision.observation", "vision.stopped", "vision.paused"):
         publish_session_ui_event(rt, event_name, data)
 

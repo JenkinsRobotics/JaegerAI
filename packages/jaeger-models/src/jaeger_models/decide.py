@@ -37,6 +37,9 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol, Sequence, Union
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "BUILTIN_JEV_DECIDER_ID",
@@ -1238,20 +1241,20 @@ class LlamaCppScorer:
                 try:
                     self._lc.llama_free(self._ctx)
                 except Exception:
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 self._ctx = None
             if getattr(self, "_llm", None) is not None:
                 try:
                     self._llm.close()
                 except Exception:
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 self._llm = None
 
     def __del__(self) -> None:
         try:
             self.close()
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
 
 def get_cached_llamacpp_scorer(
@@ -1295,7 +1298,7 @@ def clear_llamacpp_scorer_cache(model_path: str | Path | None = None) -> None:
                 try:
                     s.close()
                 except Exception:
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             _SCORER_CACHE.clear()
             gc.collect()
             return
@@ -1305,7 +1308,7 @@ def clear_llamacpp_scorer_cache(model_path: str | Path | None = None) -> None:
             try:
                 old.close()
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             gc.collect()
 
 

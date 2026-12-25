@@ -15,6 +15,9 @@ from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import MAIN_CHAT_SESSION_ID
 from ..supervised_browser import SupervisedBrowser
+import logging
+
+logger = logging.getLogger(__name__)
 
 CHAT_MEDIA_TYPES: dict[str, tuple[str, str]] = {
     ".png": ("image", "image/png"),
@@ -154,11 +157,11 @@ def emit_sidebar_browser_open(rt: Any, url: str, *, title: str = "", autoplay: b
             else:
                 hub.publish(sid, "browser.open", payload)
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     try:
         rt.global_bus.publish("browser.open", {**payload, "session_id": sid})
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return payload
 
 
@@ -245,7 +248,7 @@ def send_chat_media_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             generation=gen,
         )
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {"ok": True, **item}
 
 
@@ -290,7 +293,7 @@ def open_in_browser_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
                         timeout=3,
                     )
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             return {
                 "ok": True,
                 "opened_in": target,

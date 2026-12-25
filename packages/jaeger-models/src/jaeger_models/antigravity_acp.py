@@ -377,7 +377,7 @@ class AntigravityAcpModel:
     ) -> dict[str, Any]:
         from .antigravity_cli import resolve_agy_effort_slug
         from .cli_subscription import _render_transcript_prompt
-        from .structured_tools import extract_structured_tool_calls, tool_schema_names
+        from .structured_tools import extract_structured_tool_calls_with_error, tool_schema_names
 
         _ = (temperature, max_tokens)
         check_cancelled(cancel_event)
@@ -408,7 +408,7 @@ class AntigravityAcpModel:
             message_digests=msg_digests,
             delta_prompt_text=delta_text,
         )
-        cleaned_content, parsed_tool_calls = extract_structured_tool_calls(
+        cleaned_content, parsed_tool_calls, parse_error = extract_structured_tool_calls_with_error(
             content, allowed_names=tool_schema_names(tools)
         )
         return {
@@ -419,4 +419,5 @@ class AntigravityAcpModel:
             "served_model": effective_slug or self.model_id,
             "provider": self._provider,
             "finish_reason": "tool_calls" if parsed_tool_calls else "stop",
+            **({"tool_call_parse_error": parse_error} if parse_error else {}),
         }

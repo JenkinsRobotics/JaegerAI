@@ -355,7 +355,7 @@ class AgentLoop:
             if window > 0:
                 return window
         except Exception:  # noqa: BLE001 - profile lookup must never break the loop
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         env_window = os.environ.get("JAEGER_CTX_WINDOW", "").strip()
         if env_window:
             try:

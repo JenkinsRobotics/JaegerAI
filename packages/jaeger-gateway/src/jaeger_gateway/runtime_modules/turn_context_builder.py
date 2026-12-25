@@ -224,7 +224,7 @@ def volatile_turn_tail(
                 worker_block += "\n".join(recent_lines)
             parts.append(worker_block)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     try:
         open_board = rt.task_board.list_items(state=("working", "needs_person", "ready"), limit=10) if owner_queue else []
         if open_board:
@@ -237,14 +237,14 @@ def volatile_turn_tail(
                 b_lines.append(f"- [{it.human_status(now=now_b)}] {it.title} ({it.item_id}){extra}")
             parts.append("\nLive Task Board queue:\n" + "\n".join(b_lines))
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     try:
         pending_cbs = rt.check_backs.list_items(status="pending", limit=5) if owner_queue else []
         if pending_cbs:
             cb_lines = [f"- {c.when_text}: {c.note[:160]} ({c.check_id})" for c in pending_cbs]
             parts.append("\nScheduled check-backs:\n" + "\n".join(cb_lines))
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     try:
         sub_msgs = rt.mailbox.drain(session_id)
         if owner_queue:
@@ -267,7 +267,7 @@ def volatile_turn_tail(
             if lines:
                 parts.append("\nBackground subagent updates (received since your last turn):\n" + "\n".join(lines))
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     if bool((ACTIVE_RUN_CONTEXT.get() or {}).get("voice_mode")):
         parts.append(
             "\nLIVE VOICE MODE (spoken aloud right now on the Primary Dispatch thread — full memory & tools remain active): "

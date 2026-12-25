@@ -125,25 +125,29 @@ def _normalize_call_entry(entry: Any, allowed_names: set[str] | None) -> dict[st
     return {"id": call_id, "name": name, "arguments": args}
 
 
-def extract_structured_tool_calls(
+def extract_structured_tool_calls_with_error(
     content: str,
     *,
     allowed_names: set[str] | None = None,
-) -> tuple[str, list[dict[str, Any]]]:
-    """Validate the entire response before releasing any call or showing prose."""
+) -> tuple[str, list[dict[str, Any]], str | None]:
+    """Validate the entire response before releasing any call or showing prose.
+
+    Returns ``(cleaned_text, tool_calls, parse_error)``. ``parse_error`` is ``None``
+    when the response had no tool block or parsed cleanly.
+    """
     low = (content or "").lower()
     if _OPEN_TAG not in low and _CLOSE_TAG not in low:
-        return content, []
+        return content, [], None
     # One envelope per turn. Never repair ambiguous commands or keep a valid subset.
     match = _TOOL_CALLS_BLOCK_RE.search(content)
     if not match or low.count(_OPEN_TAG) != 1 or low.count(_CLOSE_TAG) != 1:
-        return _INVALID_BATCH, []
+        return _INVALID_BATCH, [], "Expected exactly one <jaeger_tool_calls>...</jaeger_tool_calls> block."
     # Allow surrounding progress prose but reject Markdown code examples.
     before, after = content[:match.start()], content[match.end():]
     if before.rstrip().endswith("`") or after.lstrip().startswith("`"):
-        return _INVALID_BATCH, []
+        return _INVALID_BATCH, [], "Do not wrap <jaeger_tool_calls> inside backticks or Markdown code fences."
     if before.count("```") % 2 or before.count("~~~") % 2:
-        return _INVALID_BATCH, []
+        return _INVALID_BATCH, [], "Do not place <jaeger_tool_calls> inside an open Markdown code fence."
     inner = match.group(1).strip()
     fence = _FENCE_RE.fullmatch(inner)
     calls: list[dict[str, Any]] = []
@@ -152,17 +156,29 @@ def extract_structured_tool_calls(
         payload = _decode_json(fence.group(1) if fence else inner)
         items = payload if isinstance(payload, list) else [payload]
         if not items:
-            return _INVALID_BATCH, []
+            return _INVALID_BATCH, [], "The <jaeger_tool_calls> JSON array was empty."
         for item in items:
             call = _normalize_call_entry(item, allowed_names)
-            if call is None or call["id"] in ids:
-                return _INVALID_BATCH, []
+            if call is None:
+                return _INVALID_BATCH, [], "Tool call entry was missing a declared tool name or valid arguments object."
+            if call["id"] in ids:
+                return _INVALID_BATCH, [], f"Duplicate tool call id {call['id']!r}."
             ids.add(call["id"])
             calls.append(call)
-    except (ValueError, RecursionError):
-        return _INVALID_BATCH, []
+    except (ValueError, RecursionError) as exc:
+        return _INVALID_BATCH, [], f"Invalid JSON inside <jaeger_tool_calls>: {exc}"
     parts = (before, after)
-    return "\n".join(part.strip() for part in parts if part.strip()), calls
+    return "\n".join(part.strip() for part in parts if part.strip()), calls, None
+
+
+def extract_structured_tool_calls(
+    content: str,
+    *,
+    allowed_names: set[str] | None = None,
+) -> tuple[str, list[dict[str, Any]]]:
+    """Validate the entire response before releasing any call or showing prose."""
+    cleaned, calls, _err = extract_structured_tool_calls_with_error(content, allowed_names=allowed_names)
+    return cleaned, calls
 
 
 _OPEN_TAG = "<jaeger_tool_calls>"
@@ -258,6 +274,7 @@ class ToolTagStreamFilter:
 __all__ = [
     "ToolTagStreamFilter",
     "extract_structured_tool_calls",
+    "extract_structured_tool_calls_with_error",
     "format_assistant_tool_calls",
     "render_tools_protocol_block",
     "tool_schema_names",

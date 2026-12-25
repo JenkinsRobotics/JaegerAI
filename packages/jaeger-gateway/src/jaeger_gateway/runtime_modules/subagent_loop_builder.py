@@ -592,7 +592,7 @@ def build_subagent_loop(
     try:
         scratch_dir.mkdir(parents=True, exist_ok=True)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
     def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
         msg = str(args.get("message") or "").strip()[:1200]

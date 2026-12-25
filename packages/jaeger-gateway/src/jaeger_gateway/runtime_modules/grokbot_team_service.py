@@ -101,7 +101,7 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
                 session_id=sid,
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         ok = bool(res.get("ok", True)) and not res.get("error")
         rt.routines.record_outcome(routine.routine_id, "completed" if ok else "failed")
         content = str(res.get("content") or res.get("error") or "").strip()
@@ -239,7 +239,7 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
                 session_id=sid,
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         content = str(res.get("content") or "").strip()
         if not content or is_silent_pass(content):
             rt.follow_ups.mark_passed(item.follow_up_id)
@@ -263,7 +263,7 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
         requested_profile=profile,
         depth=1,
         parent_id=sid,
-        max_steps=16,
+        max_steps=32,
         goal_id=item.follow_up_id,
         title=f"Follow-up: {item.note[:60]}",
         is_autonomous=True,
@@ -347,7 +347,7 @@ def trigger_routine_webhook(
         try:
             rt.routines.set_enabled(routine.routine_id, False)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         raise RoutineError("expired", f"Routine {routine_id} has expired.", status=409)
     if status == "disabled":
         raise RoutineError("disabled", f"Routine {routine_id} is paused.", status=409)
@@ -483,7 +483,7 @@ def activate_event_routines(
                 try:
                     rt.routines.set_enabled(routine.routine_id, False)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             skipped.append({**entry, "reason": status})
             continue
         matched.append(entry)
@@ -786,7 +786,7 @@ def send_async_bot_message(
             requested_profile=profile,
             depth=1,
             parent_id=sid,
-            max_steps=16,
+            max_steps=32,
             goal_id=eid,
             title=f"@{src} -> @{dst}: {text[:50]}",
             is_autonomous=not wait,

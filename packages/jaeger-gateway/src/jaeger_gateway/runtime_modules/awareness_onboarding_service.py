@@ -13,6 +13,9 @@ from .memory_wiki_service import discover_skills
 from .model_catalog_service import update_routing
 from .system_soak_service import record_soak_sample
 from .tool_apple_integration import sample_passive_presence
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def cognition_heartbeat(rt: Any, _ctx: dict[str, Any]) -> dict[str, Any]:
@@ -129,7 +132,7 @@ def complete_onboarding(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     try:
         export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return onboarding_status(rt)
 
 
