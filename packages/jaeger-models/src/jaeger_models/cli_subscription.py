@@ -601,7 +601,7 @@ class CliSubscriptionModel:
         else:
             content, usage = _parse_json_cli_output(stdout, self._provider)
         if content:
-            vis = ToolTagStreamFilter(enabled=has_tools)
+            vis = ToolTagStreamFilter()
             safe_text = vis.feed(content) + vis.flush()
             if safe_text:
                 _emit_delta("text", safe_text)
@@ -716,7 +716,7 @@ class CliSubscriptionModel:
                         proc.kill()
                         return
 
-            stream_filter = ToolTagStreamFilter(enabled=bool(tools))
+            stream_filter = ToolTagStreamFilter()
             stderr_t = threading.Thread(target=_drain_stderr, daemon=True)
             watch_t = threading.Thread(target=_watchdog, daemon=True)
             stderr_t.start()
@@ -759,11 +759,8 @@ class CliSubscriptionModel:
             detail = (stderr or stdout or "").strip().splitlines()
             tail = detail[-1] if detail else f"exit code {proc.returncode}"
             raise RuntimeError(f"{self.model_id} failed: {tail}")
-        allowed_tools = tool_schema_names(tools) if tools else None
-        cleaned_content, parsed_tool_calls = (
-            extract_structured_tool_calls(content, allowed_names=allowed_tools)
-            if tools
-            else (content, [])
+        cleaned_content, parsed_tool_calls = extract_structured_tool_calls(
+            content, allowed_names=tool_schema_names(tools)
         )
         return {
             "content": cleaned_content,

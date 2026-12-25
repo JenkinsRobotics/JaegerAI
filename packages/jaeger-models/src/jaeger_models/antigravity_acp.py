@@ -403,16 +403,13 @@ class AntigravityAcpModel:
             model_slug=effective_slug,
             timeout_s=self.timeout_s,
             cancel_event=cancel_event,
-            suppress_tool_tags=bool(tools),
+            suppress_tool_tags=True,
             session_key=session_key,
             message_digests=msg_digests,
             delta_prompt_text=delta_text,
         )
-        allowed_tools = tool_schema_names(tools) if tools else None
-        cleaned_content, parsed_tool_calls = (
-            extract_structured_tool_calls(content, allowed_names=allowed_tools)
-            if tools
-            else (content, [])
+        cleaned_content, parsed_tool_calls = extract_structured_tool_calls(
+            content, allowed_names=tool_schema_names(tools)
         )
         return {
             "content": cleaned_content,

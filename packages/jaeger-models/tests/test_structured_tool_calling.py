@@ -37,8 +37,7 @@ def test_structured_tool_extraction_and_filtering() -> None:
     raw = (
         "Inspecting README first.\n"
         "<jaeger_tool_calls>\n"
-        '[{"name": "read_file", "arguments": {"path": "README.md"}}, '
-        '{"name": "undeclared_tool", "arguments": {}}]\n'
+        '[{"name": "read_file", "arguments": {"path": "README.md"}}]\n'
         "</jaeger_tool_calls>"
     )
     allowed = tool_schema_names(_SAMPLE_TOOLS)
@@ -101,3 +100,64 @@ def test_antigravity_acp_returns_structured_tool_calls() -> None:
     assert res["tool_calls"][0]["name"] == "edit_file"
     assert res["tool_calls"][0]["arguments"] == {"path": "x.py"}
     assert "JAEGER TOOL PROTOCOL:" in fake_client.prompt.call_args[0][0]
+
+
+_BAD_BATCH = (
+    '<jaeger_tool_calls>[{"name":"write_file","arguments":{"content":"PRIVATE"}},'
+    '"id":"w"},{"name":"shell","arguments":{"command":"PRIVATE"}}]</jaeger_tool_calls>'
+)
+
+
+def test_reject_entire_invalid_batch_without_exposing_payload():
+    good = '{"name":"shell","id":"s","arguments":{"command":"PRIVATE"}}'
+    block = f"<jaeger_tool_calls>[{good}]</jaeger_tool_calls>"
+    for raw in (
+        _BAD_BATCH, block[:-5], block + _BAD_BATCH, block + block,
+        block.replace(good, good + ',{"name":"undeclared","arguments":{}}'),
+        block.replace(good, good + ',{"name":"shell","arguments":"bad"}'),
+        block.replace(good, good + ',null'),
+        block.replace(good, good + ',' + good),
+    ):
+        text, calls = extract_structured_tool_calls(raw, allowed_names={"write_file", "shell"})
+        assert not calls
+        assert text and "PRIVATE" not in text and "jaeger_tool_calls" not in text
+
+
+def test_cli_and_acp_never_return_protocol_as_chat():
+    import json
+
+    for tools in (None, [{"name": "write_file"}, {"name": "shell"}]):
+        client = MagicMock()
+        client.prompt.return_value = (_BAD_BATCH, {})
+        acp = AntigravityAcpModel("agy-acp:gemini-4-neon-high", client=client)
+        messages = [{"role": "user", "content": "test"}]
+        result = acp.complete(messages, tools=tools)
+        event = {"type": "assistant", "message": {"content": [{"type": "text", "text": _BAD_BATCH}]}}
+        proc = MagicMock(returncode=0, stdout=io.StringIO(json.dumps(event) + "\n"), stderr=io.StringIO())
+        proc.wait.return_value = 0
+        with (
+            patch("jaeger_models.cli_subscription._find_binary", return_value="/usr/local/bin/grok"),
+            patch("subprocess.Popen", return_value=proc),
+            patch("jaeger_models.cli_subscription._emit_delta") as emit,
+        ):
+            cli = CliSubscriptionModel("grok:grok-4.7").complete(messages, tools=tools)
+        for response in (result, cli):
+            assert response["tool_calls"] == []
+            assert response["content"] and "PRIVATE" not in response["content"]
+            assert "jaeger_tool_calls" not in response["content"]
+        assert client.prompt.call_args.kwargs["suppress_tool_tags"]
+        assert "PRIVATE" not in str(emit.call_args_list)
+
+
+def test_only_unquoted_declared_calls_can_dispatch():
+    import json
+
+    args = {"content": 'line one\n"quoted" — ✓' * 600}
+    batch = [{"name": "write_file", "arguments": args}, {"name": "shell", "arguments": {}}]
+    raw = "<jaeger_tool_calls>" + json.dumps(batch) + "</jaeger_tool_calls>"
+    names = {"write_file", "shell"}
+    text, calls = extract_structured_tool_calls(raw, allowed_names=names)
+    assert not text and len(calls) == 2 and calls[0]["arguments"] == args
+    for content, allowed in [(raw, set()), (f"```\n{raw}\n```", names), (f"`{raw}`", names)]:
+        text, calls = extract_structured_tool_calls(content, allowed_names=allowed)
+        assert not calls and "quoted" not in text

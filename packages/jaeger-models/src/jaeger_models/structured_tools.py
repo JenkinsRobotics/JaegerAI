@@ -115,20 +115,12 @@ def _normalize_call_entry(entry: Any, allowed_names: set[str] | None) -> dict[st
     if allowed_names is not None and name not in allowed_names:
         logger.debug("Ignoring undeclared structured tool call %r", name)
         return None
-    raw_args = fn.get("arguments")
-    if raw_args is None:
-        raw_args = entry.get("args")
+    raw_args = fn.get("arguments", entry.get("args"))
     if isinstance(raw_args, str):
-        try:
-            parsed_args = json.loads(raw_args)
-        except ValueError:
-            logger.debug("Could not parse string arguments for structured tool %s", name, exc_info=True)
-            parsed_args = {}
-        args = dict(parsed_args) if isinstance(parsed_args, Mapping) else {}
-    elif isinstance(raw_args, Mapping):
-        args = dict(raw_args)
-    else:
-        args = {}
+        raw_args = _decode_json(raw_args)
+    if not isinstance(raw_args, Mapping):
+        return None
+    args = dict(raw_args)
     call_id = str(entry.get("id") or "").strip() or f"call_{uuid.uuid4().hex[:12]}"
     return {"id": call_id, "name": name, "arguments": args}
 
@@ -138,50 +130,57 @@ def extract_structured_tool_calls(
     *,
     allowed_names: set[str] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
-    """Extract `<jaeger_tool_calls>` JSON blocks from model output into canonical ToolCalls.
-
-    Returns ``(cleaned_text, tool_calls)``. Non-matching or malformed blocks leave text intact.
-    """
-    if not content or "<jaeger_tool_calls>" not in content.lower():
+    """Validate the entire response before releasing any call or showing prose."""
+    low = (content or "").lower()
+    if _OPEN_TAG not in low and _CLOSE_TAG not in low:
         return content, []
-
+    # One envelope per turn. Never repair ambiguous commands or keep a valid subset.
+    match = _TOOL_CALLS_BLOCK_RE.search(content)
+    if not match or low.count(_OPEN_TAG) != 1 or low.count(_CLOSE_TAG) != 1:
+        return _INVALID_BATCH, []
+    # Allow surrounding progress prose but reject Markdown code examples.
+    before, after = content[:match.start()], content[match.end():]
+    if before.rstrip().endswith("`") or after.lstrip().startswith("`"):
+        return _INVALID_BATCH, []
+    if before.count("```") % 2 or before.count("~~~") % 2:
+        return _INVALID_BATCH, []
+    inner = match.group(1).strip()
+    fence = _FENCE_RE.fullmatch(inner)
     calls: list[dict[str, Any]] = []
-    consumed_spans: list[tuple[int, int]] = []
-    for match in _TOOL_CALLS_BLOCK_RE.finditer(content):
-        inner = match.group(1).strip()
-        fence = _FENCE_RE.match(inner)
-        if fence:
-            inner = fence.group(1).strip()
-        try:
-            payload = json.loads(inner)
-        except ValueError:
-            logger.debug("Malformed JSON inside <jaeger_tool_calls> block", exc_info=True)
-            continue
-        items = payload if isinstance(payload, list) else ([payload] if isinstance(payload, Mapping) else [])
-        block_calls: list[dict[str, Any]] = []
+    ids: set[str] = set()
+    try:
+        payload = _decode_json(fence.group(1) if fence else inner)
+        items = payload if isinstance(payload, list) else [payload]
+        if not items:
+            return _INVALID_BATCH, []
         for item in items:
-            norm = _normalize_call_entry(item, allowed_names)
-            if norm is not None:
-                block_calls.append(norm)
-        if block_calls:
-            calls.extend(block_calls)
-            consumed_spans.append(match.span())
-
-    if not calls:
-        return content, []
-
-    parts: list[str] = []
-    cursor = 0
-    for start, end in consumed_spans:
-        parts.append(content[cursor:start])
-        cursor = end
-    parts.append(content[cursor:])
-    cleaned = "\n".join(p.strip() for p in parts if p.strip()).strip()
-    return cleaned, calls
+            call = _normalize_call_entry(item, allowed_names)
+            if call is None or call["id"] in ids:
+                return _INVALID_BATCH, []
+            ids.add(call["id"])
+            calls.append(call)
+    except (ValueError, RecursionError):
+        return _INVALID_BATCH, []
+    parts = (before, after)
+    return "\n".join(part.strip() for part in parts if part.strip()), calls
 
 
 _OPEN_TAG = "<jaeger_tool_calls>"
 _CLOSE_TAG = "</jaeger_tool_calls>"
+_INVALID_BATCH = "I couldn't read the tool request. I didn't run any of those actions. Please retry."
+
+
+def _decode_json(text: str) -> Any:
+    def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("Duplicate JSON key")
+        return obj
+
+    def reject_constant(value: str) -> None:
+        raise ValueError("Invalid JSON constant")
+
+    return json.loads(text, object_pairs_hook=unique_keys, parse_constant=reject_constant)
 
 
 class ToolTagStreamFilter:
