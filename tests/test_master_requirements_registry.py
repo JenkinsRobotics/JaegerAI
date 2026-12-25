@@ -126,7 +126,11 @@ def test_master_registry_validates_all_receipts_integrity_and_weights() -> None:
         assert track in scores["qualification_tracks"]
 
     present_initiatives = {r["initiative"] for r in data["requirements"]}
-    assert set(data["initiatives"]) == present_initiatives
+    spec_initiatives = set((data.get("initiative_specs") or {}).keys())
+    assert set(data["initiatives"]) == (present_initiatives | spec_initiatives)
+    assert len(data["requirements"]) == 47
+    assert "project_presence" in data["initiatives"]
+    assert "project_presence" in spec_initiatives
 
     checked_receipts = 0
     for req in data["requirements"]:
@@ -155,6 +159,22 @@ def test_master_registry_validates_all_receipts_integrity_and_weights() -> None:
     assert sum(etb["requirements_by_highest_passing_tier"].values()) == len(data["requirements"])
     md = scorer.render_dashboard_markdown(data, scores)
     assert "Evidence-Tier Breakdown" in md
+    assert "Project Presence" in md
+
+    pp = scores["project_presence"]
+    assert pp["total_checks"] == 27
+    assert pp["mapped_checks"] + pp["unmapped_checks"] == 27
+    assert pp["unmapped_checks"] >= 7
+    assert pp["alters_core_scores"] is False
+    assert sum(pp["counts_by_outcome"].values()) == 27
+    assert pp["phases"]["0"]["total"] == 7
+    assert pp["phases"]["1"]["total"] == 8
+    assert pp["phases"]["2"]["total"] == 4
+    assert pp["phases"]["3"]["total"] == 6
+    assert pp["phases"]["4"]["total"] == 2
+    # Existing A-E / M scores are never inflated by Project Presence additive checks
+    assert scores["categories"]["B"]["ops_pct"] == 51.9
+    assert scores["qualification_tracks"]["software_hermes"]["ops_pct"] == 62.53
 
 
 def test_scorer_rejects_inflated_ops_credit_without_runtime_verification(tmp_path: Path) -> None:

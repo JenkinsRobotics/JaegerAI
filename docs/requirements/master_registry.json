@@ -65,8 +65,30 @@
     "ignition_website",
     "github_brand_redesign",
     "multiuser_functionality",
-    "public_release_qualification"
+    "public_release_qualification",
+    "project_presence"
   ],
+  "initiative_specs": {
+    "project_presence": {
+      "checks_path": "docs/project-presence/presence_checks.json",
+      "mapped_requirements": [
+        "A-05",
+        "A-09",
+        "A-11",
+        "B-01",
+        "B-02",
+        "B-05",
+        "C-09",
+        "E-01",
+        "E-04"
+      ],
+      "unmapped_domains": [
+        "apple_fitness_healthkit",
+        "local_pose_form_feedback"
+      ],
+      "additive_only": true
+    }
+  },
   "requirements": [
     {
       "id": "A-01",

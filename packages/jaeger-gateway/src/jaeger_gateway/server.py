@@ -38,6 +38,7 @@ from .compat.hermes.adapter import is_roomlink_passthrough
 from .routes_intelligence import register_intelligence_routes
 from .routes_session_context import register_session_context_routes
 from .routes_perception_controls import register_perception_control_routes
+from .routes_presence_workout import register_presence_workout_routes
 from .routes_paperclip_adapters import register_paperclip_adapter_routes
 from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_chat_audio import register_chat_audio_routes
@@ -673,6 +674,7 @@ def create_gateway_app(
         runtime=navigation_runtime,
     )
     register_perception_control_routes(app, state_dir=_parity_state_dir, vision=live_vision_controller, voice=(droid_os or {}).get("headless_voice"))
+    register_presence_workout_routes(app, store)
     register_embodiment_routes(
         app, store=store, hub=hub, global_bus=global_bus, governor=governor, droid_embodiment=droid_embodiment,
         droid_actor=droid_actor, droid_looker=droid_looker, droid_object_identifier=droid_object_identifier,

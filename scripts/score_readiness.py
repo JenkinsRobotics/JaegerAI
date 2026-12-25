@@ -178,7 +178,89 @@ def load_and_validate_registry(path: Path, *, repo_root: Path | None = None) -> 
     data["_loaded_receipts"] = {
         rel: parsed for rel, (parsed, rcpt_errs) in receipt_cache.items() if parsed is not None and not rcpt_errs
     }
+    data["_repo_root"] = str(root)
     return data
+
+
+_VALID_PRESENCE_OUTCOMES = frozenset({"NOT_RUN", "PASS", "PARTIAL", "FAIL"})
+
+
+def _load_project_presence_summary(
+    data: dict[str, Any],
+    *,
+    repo_root: Path | None = None,
+) -> dict[str, Any] | None:
+    """Load additive 27-check Project Presence ledger without altering core category/track scores."""
+    root = repo_root.resolve() if repo_root is not None else Path(str(data.get("_repo_root") or REPO_ROOT)).resolve()
+    specs = data.get("initiative_specs") if isinstance(data.get("initiative_specs"), dict) else {}
+    pp_spec = specs.get("project_presence") if isinstance(specs.get("project_presence"), dict) else {}
+    rel_path = str(pp_spec.get("checks_path") or "docs/project-presence/presence_checks.json").strip()
+    checks_path = (root / rel_path).resolve()
+    if not checks_path.is_file():
+        return None
+
+    payload = json.loads(checks_path.read_text(encoding="utf-8"))
+    checks = payload.get("checks")
+    if not isinstance(checks, list):
+        raise ValueError(f"{rel_path}: 'checks' must be a list")
+
+    known_req_ids = {str(r["id"]) for r in data.get("requirements") or []}
+    seen_check_ids: set[str] = set()
+    outcome_counts = {"PASS": 0, "PARTIAL": 0, "FAIL": 0, "NOT_RUN": 0}
+    phase_buckets: dict[str, dict[str, int]] = {
+        str(p): {"total": 0, "pass": 0, "partial": 0, "fail": 0, "not_run": 0, "mapped": 0, "unmapped": 0}
+        for p in range(5)
+    }
+    mapped_checks = 0
+    unmapped_checks = 0
+    mapped_req_set: set[str] = set()
+
+    for entry in checks:
+        cid = str(entry.get("id") or "").strip()
+        if not cid or cid in seen_check_ids:
+            raise ValueError(f"{rel_path}: missing or duplicate check id {cid!r}")
+        seen_check_ids.add(cid)
+        phase = entry.get("phase")
+        if type(phase) is not int or phase not in range(5):
+            raise ValueError(f"{rel_path}: {cid} has invalid phase {phase!r}")
+        outcome = str(entry.get("outcome") or "").strip().upper()
+        if outcome not in _VALID_PRESENCE_OUTCOMES:
+            raise ValueError(f"{rel_path}: {cid} has invalid outcome {outcome!r}")
+        tier = str(entry.get("evidence_tier") or "").strip()
+        if outcome in {"PASS", "PARTIAL"} and tier not in EVIDENCE_TIER_RANK:
+            raise ValueError(f"{rel_path}: {cid} outcome={outcome} requires a valid evidence_tier")
+        mapped_raw = entry.get("mapped_requirements")
+        if not isinstance(mapped_raw, list):
+            raise ValueError(f"{rel_path}: {cid} mapped_requirements must be a list")
+        for rid in mapped_raw:
+            if str(rid) not in known_req_ids:
+                raise ValueError(f"{rel_path}: {cid} references unknown requirement {rid!r}")
+            mapped_req_set.add(str(rid))
+
+        outcome_counts[outcome] += 1
+        pb = phase_buckets[str(phase)]
+        pb["total"] += 1
+        pb[outcome.lower()] += 1
+        if mapped_raw:
+            mapped_checks += 1
+            pb["mapped"] += 1
+        else:
+            unmapped_checks += 1
+            pb["unmapped"] += 1
+
+    return {
+        "schema": str(payload.get("schema") or ""),
+        "checks_path": rel_path,
+        "updated_utc": str(payload.get("updated_utc") or ""),
+        "total_checks": len(checks),
+        "mapped_checks": mapped_checks,
+        "unmapped_checks": unmapped_checks,
+        "mapped_requirements": sorted(mapped_req_set),
+        "unmapped_domains": list(payload.get("unmapped_domains") or []),
+        "counts_by_outcome": outcome_counts,
+        "phases": phase_buckets,
+        "alters_core_scores": False,
+    }
 
 
 def _resolve_receipt_map(data: dict[str, Any], repo_root: Path | None) -> dict[str, dict[str, Any]]:
@@ -280,8 +362,9 @@ def compute_scores(data: dict[str, Any], *, repo_root: Path | None = None) -> di
     sw_ready = tracks.get("software_hermes", {}).get("passes_80_gate", False)
     receipt_map = _resolve_receipt_map(data, repo_root)
     tier_breakdown = _compute_evidence_tier_breakdown(data["requirements"], receipt_map)
+    presence_summary = _load_project_presence_summary(data, repo_root=repo_root)
 
-    return {
+    out: dict[str, Any] = {
         "schema": data["schema"],
         "updated_utc": data["updated_utc"],
         "total_requirements": len(data["requirements"]),
@@ -295,6 +378,9 @@ def compute_scores(data: dict[str, Any], *, repo_root: Path | None = None) -> di
         "all_five_categories_above_80": all_five_pass,
         "software_hermes_track_above_80": sw_ready,
     }
+    if presence_summary is not None:
+        out["project_presence"] = presence_summary
+    return out
 
 
 def render_dashboard_markdown(data: dict[str, Any], scores: dict[str, Any]) -> str:
@@ -366,6 +452,26 @@ def render_dashboard_markdown(data: dict[str, Any], scores: dict[str, Any]) -> s
             f"| `{r['id']}` | `{r['initiative']}` | `{r['qualification_track']}` | "
             f"`{r['maturity_impl']}` | `{r['maturity_ops']}` | {rcpt_count} | `{r['workstream']}` | {blocker} |"
         )
+
+    pp = scores.get("project_presence")
+    if isinstance(pp, dict):
+        co = pp["counts_by_outcome"]
+        lines.extend([
+            "",
+            "## 5. Project Presence — 27-Check Additive Acceptance Ledger",
+            "",
+            f"> **Source:** `{pp['checks_path']}` (tracked separately; does NOT alter or inflate A–E / M / `software_hermes` scores).",
+            f"> **Totals:** {pp['total_checks']} checks ({pp['mapped_checks']} mapped to `{', '.join(pp['mapped_requirements'])}`; {pp['unmapped_checks']} unmapped Fitness/pose feasibility checks) — **PASS:** {co['PASS']}, **PARTIAL:** {co['PARTIAL']}, **FAIL:** {co['FAIL']}, **NOT_RUN:** {co['NOT_RUN']}.",
+            "",
+            "| Phase | Total | PASS | PARTIAL | FAIL | NOT_RUN | Mapped | Unmapped |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        for phase_key in ("0", "1", "2", "3", "4"):
+            pb = pp["phases"][phase_key]
+            lines.append(
+                f"| **Phase {phase_key}** | {pb['total']} | {pb['pass']} | {pb['partial']} | "
+                f"{pb['fail']} | {pb['not_run']} | {pb['mapped']} | {pb['unmapped']} |"
+            )
     return "\n".join(lines) + "\n"
 
 
