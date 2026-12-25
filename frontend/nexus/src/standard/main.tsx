@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { standardSession, type StandardSession } from '../gateway/standard.ts';
+import { memberSession, standardSession, type StandardSession } from '../gateway/standard.ts';
 import '../styles/layers.css';
 import '../styles/tokens.css';
 import '../styles/components-compat.css';
@@ -10,6 +10,22 @@ import '../chat/composer.css';
 import '../chat/chat.css';
 import { StandardChat } from './StandardChat.tsx';
 import './standard.css';
+
+declare const __JAEGER_UNIFIED__: boolean;
+
+function UnifiedChat() {
+  const [session, setSession] = useState<StandardSession>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void memberSession().then(setSession, () => setFailed(true));
+    function restore(event: PageTransitionEvent) { if (event.persisted) location.reload(); }
+    window.addEventListener('pageshow', restore);
+    return () => window.removeEventListener('pageshow', restore);
+  }, []);
+  if (failed) return <main className="standard-login"><a href="/web/login">Sign in again</a></main>;
+  if (!session) return <main className="standard-login" role="status">Opening chats…</main>;
+  return <StandardChat session={session} exit={() => { setSession(undefined); location.replace('/web/login'); }} />;
+}
 
 function StandardApp() {
   const [session, setSession] = useState<StandardSession>();
@@ -45,4 +61,6 @@ function StandardApp() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<StandardApp />);
+createRoot(document.getElementById('root')!).render(
+  typeof __JAEGER_UNIFIED__ !== 'undefined' && __JAEGER_UNIFIED__ ? <UnifiedChat /> : <StandardApp />,
+);

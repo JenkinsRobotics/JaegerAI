@@ -1,6 +1,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { standardSession } from './standard.ts';
+import { memberSession, standardSession } from './standard.ts';
+
+test('unified private entry resumes only a server-confirmed member and pins requests to that user', async t => {
+  let role = 'guest';
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(init.credentials, 'same-origin');
+    assert.equal(init.redirect, 'error');
+    const headers = new Headers(init.headers);
+    assert.equal(headers.has('authorization'), false);
+    if (url === '/web/me') return Response.json({role, username: 'alex'});
+    assert.equal(headers.get('X-Jaeger-Member'), 'alex');
+    assert.equal(url, '/threads');
+    return Response.json({threads: []});
+  });
+  assert.deepEqual(await (await memberSession()).threads(), []);
+  role = 'owner';
+  await assert.rejects(memberSession());
+  role = 'unknown';
+  await assert.rejects(memberSession());
+});
 
 test('standard chat uses only cookie-free same-origin POSTs; newest thread first in Nexus milliseconds', async (t) => {
   const calls: unknown[] = [];

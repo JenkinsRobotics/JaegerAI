@@ -2,19 +2,20 @@
 export type Thread = { sessionId: string; title: string; updatedAt: number };
 export type Message = { role: 'assistant' | 'user'; content: string };
 type Summary = { id: string; title: string; updated_at: number };
-type Room = { username: string; memory: string; history: Message[] };
+type Room = { username: string; role: 'admin' | 'standard' | 'guest'; memory: string; history: Message[] };
 export type StandardSession = Awaited<ReturnType<typeof standardSession>>;
 export class SessionExpired extends Error {}
 
-async function post<T>(path: string, body: Record<string, string>, token?: string): Promise<T> {
+async function post<T>(path: string, body: Record<string, string>, token?: string, member?: string): Promise<T> {
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (member) headers.set('X-Jaeger-Member', member);
   const response = await fetch(path, {
-    method: 'POST', credentials: 'omit', mode: 'same-origin', redirect: 'error',
+    method: 'POST', credentials: member ? 'same-origin' : 'omit', mode: 'same-origin', redirect: 'error',
     cache: 'no-store', headers, body: JSON.stringify(body),
   });
   if (response.status === 401) {
-    if (token) throw new SessionExpired('Session expired. Sign in again.');
+    if (token || member) throw new SessionExpired('Session expired. Sign in again.');
     throw new Error('Check your username and password.');
   }
   if (response.status === 429) throw new Error('Busy or too many attempts. Try again later.');
@@ -28,13 +29,24 @@ export async function standardSession(username: string, password: string) {
   return authenticated(result.token);
 }
 
-function authenticated(token: string) {
+export async function memberSession() {
+  const response = await fetch('/web/me', {
+    credentials: 'same-origin', mode: 'same-origin', cache: 'no-store', redirect: 'error',
+  });
+  if (!response.ok) throw new SessionExpired();
+  const { username, role } = await response.json();
+  if (!username || !['admin', 'standard', 'guest'].includes(role)) throw new SessionExpired();
+  return authenticated('', username);
+}
+
+function authenticated(token: string, member = '') {
+  function clear() { token = ''; member = ''; }
   async function call<T>(path: string, body: Record<string, string> = {}) {
-    if (!token) throw new SessionExpired('Sign in again.');
+    if (!token && !member) throw new SessionExpired('Sign in again.');
     try {
-      return await post<T>(path, body, token);
+      return await post<T>(path, body, token, member);
     } catch (error) {
-      if (error instanceof SessionExpired) token = '';
+      if (error instanceof SessionExpired) clear();
       throw error;
     }
   }
@@ -53,11 +65,11 @@ function authenticated(token: string) {
     memory: (memory: string) => call('/memory', { memory }),
     async password(password: string) {
       await call('/password', { password });
-      token = '';
+      clear();
     },
     logout() {
       const request = call('/logout');
-      token = '';
+      clear();
       return request;
     },
   };

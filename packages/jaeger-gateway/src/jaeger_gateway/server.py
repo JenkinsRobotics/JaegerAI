@@ -13,6 +13,7 @@ from typing import Any, Callable, Mapping
 from aiohttp import web
 
 from .web_login import WebLogin
+from .unified_access import UnifiedAccess
 from .auth import GatewayAuthPolicy, _is_valid_local_host, _is_valid_ts_net_host
 from .diagnostics_token import (
     DIAGNOSTICS_ACTOR,
@@ -336,6 +337,9 @@ def create_gateway_app(
                 host_only = raw_host
             if not _is_allowed_host(host_only, allow_private=policy.allow_private_network_unauthenticated, extra_hosts=extra_hosts):
                 return web.json_response({"ok": False, "error": "invalid Host header (DNS rebinding blocked)"}, status=403)
+        restricted = await access.dispatch(request)
+        if restricted is not None:
+            return restricted
         if request.path in {"/agent", "/events", "/api/modules", "/ui/config"} or request.path.startswith(
             ("/agent/", "/shell/", "/deck/", "/composer/", "/avatars/", "/api/audio/")
         ):
@@ -759,6 +763,7 @@ def create_gateway_app(
         app.router.add_get("/", serve_spa)
         app.router.add_get("/{tail:.*}", serve_spa)
 
+    access = UnifiedAccess(app, login, static_ui_dir, store)
     return app
 
 

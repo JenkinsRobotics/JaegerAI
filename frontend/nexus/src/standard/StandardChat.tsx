@@ -100,7 +100,7 @@ export function StandardChat({ session, exit }: { session: StandardSession; exit
           <button aria-label="Account" title="Account" disabled={!room || busy}
             onClick={() => { setError(''); setAccount(true); }}><UserRound size={18} /><span>Account</span></button>
           <button aria-label="Sign out" title="Sign out" onClick={() => {
-            void session.logout().catch(() => {}); exit();
+            void session.logout().then(() => exit(), () => exit('Sign in again.'));
           }}><LogOut size={18} /><span>Sign out</span></button>
         </header>
         {room && (rows.length ? (
@@ -113,7 +113,7 @@ export function StandardChat({ session, exit }: { session: StandardSession; exit
         </div>}
         {room && <TextComposer busy={busy} text={text} setText={setText} send={send} />}
       </main>
-      {room && account && <Account username={room.username} memory={room.memory} busy={busy}
+      {room && account && <Account username={room.username} role={room.role} memory={room.memory} busy={busy}
         notice={error || notice} close={() => { setAccount(false); setNotice(''); setError(''); }}
         save={value => void run('Saving…', async () => {
           await session.memory(value);

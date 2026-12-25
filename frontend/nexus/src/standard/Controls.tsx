@@ -64,7 +64,8 @@ export function TextComposer({ busy, text, setText, send }: {
   );
 }
 
-export function Account({ username, memory, busy, notice, close, save, change }: {
+export function Account({ username, role = 'standard', memory, busy, notice, close, save, change }: {
+  role: 'admin' | 'standard' | 'guest';
   username: string; memory: string; busy: boolean; notice: string; close: () => void;
   save: (value: string) => void; change: (value: string) => void;
 }) {
@@ -80,11 +81,12 @@ export function Account({ username, memory, busy, notice, close, save, change }:
     <dialog className="standard-panel" ref={dialog} aria-label="Account" onCancel={e => {
       if (busy) e.preventDefault(); else close();
     }}>
-      <header><h2>{username} · Standard</h2><button aria-label="Close" disabled={busy} onClick={close}><X size={18} /></button></header>
-      <form onSubmit={submit(save)}>
+      <header><h2>{username} · {role[0].toUpperCase() + role.slice(1)}</h2><button aria-label="Close" disabled={busy} onClick={close}><X size={18} /></button></header>
+      {role === 'admin' && <a href="/web/members">Manage members</a>}
+      {role !== 'guest' && <form onSubmit={submit(save)}>
         <label>What should Jaeger remember?<textarea rows={5} name="value" maxLength={1600} defaultValue={memory} readOnly={busy} /></label>
         <button type="submit" disabled={busy}>Save memory</button>
-      </form>
+      </form>}
       <form onSubmit={submit(change)}>
         <label>New password · 14–128 characters<input name="value" type="password" autoComplete="new-password"
           required minLength={14} maxLength={128} readOnly={busy} /></label>

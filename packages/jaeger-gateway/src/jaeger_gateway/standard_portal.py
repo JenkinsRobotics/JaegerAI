@@ -1,4 +1,4 @@
-"""Isolated standard-user listener. Never mount owner routes or initialize the agent runtime."""
+"""Private account store and chat handlers. Never initialize the owner runtime here."""
 
 import asyncio
 import hashlib
@@ -11,9 +11,14 @@ import sqlite3
 import time
 from collections import deque
 from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from aiohttp import ClientSession, ClientTimeout, web
+
+ROLES = frozenset({'admin', 'standard', 'guest'})
+MEMBER_PREFIX = 'jm.'
 
 
 def database(root):
@@ -24,6 +29,16 @@ def database(root):
     db.execute(
         "CREATE TABLE IF NOT EXISTS members(name TEXT PRIMARY KEY, verifier BLOB NOT NULL, memory TEXT DEFAULT '', history TEXT DEFAULT '[]')"
     )
+    columns = {row[1] for row in db.execute('PRAGMA table_info(members)')}
+    if 'role' not in columns:
+        db.execute("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'standard'")
+    if 'enabled' not in columns:
+        db.execute('ALTER TABLE members ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1')
+    if 'generation' not in columns:
+        db.execute('ALTER TABLE members ADD COLUMN generation INTEGER NOT NULL DEFAULT 0')
+    db.execute('''CREATE TRIGGER IF NOT EXISTS invalidate_member_sessions
+                  AFTER UPDATE OF role, enabled, verifier ON members BEGIN
+                  UPDATE members SET generation=OLD.generation+1 WHERE name=OLD.name; END''')
     return db
 
 
@@ -33,41 +48,59 @@ def derive(password, salt):
     )
 
 
-def add(root, name, password):
+def validate_account(name, password):
     if (
         not re.fullmatch(r"[a-z][a-z0-9_-]{1,31}", name)
-        or not 14 <= len(password) <= 128
+        or not 14 <= len(password) <= 128 or not password.strip()
     ):
         raise ValueError("Invalid account details")
+
+
+def add(root, name, password, *, role='standard'):
+    validate_account(name, password)
+    if role not in ROLES:
+        raise ValueError('Invalid member role')
     with closing(database(root)) as db:
         db.execute(
-            "INSERT INTO members(name,verifier) VALUES (?,?)",
-            (name, derive(password, os.urandom(16))),
+            "INSERT INTO members(name,verifier,role) VALUES (?,?,?)",
+            (name, derive(password, os.urandom(16)), role),
         )
 
 
-def app(root, origin):
+@dataclass(frozen=True)
+class MemberService:
+    db: sqlite3.Connection
+    login: Callable
+    resolve: Callable
+    revoke: Callable
+    api: Callable
+    chats: object
+    lock: asyncio.Lock
+    browser_origins: dict
+
+    def configured(self):
+        return bool(self.db.execute('SELECT 1 FROM members LIMIT 1').fetchone())
+
+    def contains(self, name):
+        return bool(self.db.execute('SELECT 1 FROM members WHERE name=?', (name,)).fetchone())
+
+    def role(self, name):
+        row = self.db.execute('SELECT role FROM members WHERE name=? AND enabled=1', (name,)).fetchone()
+        if not row or row[0] not in ROLES:
+            raise web.HTTPUnauthorized()
+        return row[0]
+
+
+def service(root, origin=None):
     db = database(root)
     sessions = {}
+    browser_origins = {}
     attempts = deque()
     lock = asyncio.Lock()
     from .standard_chats import Chats
 
     chats = Chats(db, complete)
     dummy = os.urandom(80)
-
-    @web.middleware
-    async def boundary(request, handler):
-        if request.headers.get("Origin", origin) != origin:
-            raise web.HTTPForbidden()
-        return await handler(request)
-
-    server = web.Application(client_max_size=32768, middlewares=[boundary])
-
-    async def cleanup(_):
-        db.close()
-
-    server.on_cleanup.append(cleanup)
 
     async def login(username, password):
         if (
@@ -79,7 +112,7 @@ def app(root, origin):
         now = time.monotonic()
         for key, (_, expiry, _) in list(sessions.items()):
             if expiry <= now:
-                sessions.pop(key)
+                revoke(key)
         while attempts and attempts[0] < now - 900:
             attempts.popleft()
         if len(attempts) >= 10 or len(sessions) >= 512:
@@ -87,38 +120,40 @@ def app(root, origin):
         attempts.append(now)
         async with lock:
             row = db.execute(
-                "SELECT verifier FROM members WHERE name=?", (username,)
+                "SELECT verifier, role, generation FROM members WHERE name=? AND enabled=1", (username,)
             ).fetchone()
             expected = row[0] if row else dummy
             value = await asyncio.to_thread(derive, password, expected[:16])
-            if not hmac.compare_digest(value, expected) or not row:
+            if not hmac.compare_digest(value, expected) or not row or row[1] not in ROLES:
                 raise web.HTTPUnauthorized()
             if now in attempts:
                 attempts.remove(now)
-            token = secrets.token_urlsafe(32)
-            sessions[token] = (username, now + 43200, expected)
+            token = (MEMBER_PREFIX if origin is None else '') + secrets.token_urlsafe(32)
+            sessions[token] = (username, now + 43200, row)
+            resolve(token)
             return token
 
     def revoke(token):
         sessions.pop(token, None)
+        browser_origins.pop(token, None)
 
     def resolve(token):
         if not isinstance(token, str) or token not in sessions:
             raise web.HTTPUnauthorized()
-        name, expiry, verifier = sessions[token]
+        name, expiry, snapshot = sessions[token]
         if (
             expiry <= time.monotonic()
-            or not db.execute(
-                "SELECT 1 FROM members WHERE name=? AND verifier=?", (name, verifier)
-            ).fetchone()
+            or db.execute(
+                "SELECT verifier, role, generation FROM members WHERE name=? AND enabled=1", (name,)
+            ).fetchone() != snapshot
         ):
             revoke(token)
             raise web.HTTPUnauthorized()
         return name
 
-    async def api(request):
+    async def api(request, token=None):
         if (
-            request.headers.get("Origin") != origin
+            (origin is not None and request.headers.get("Origin") != origin)
             or request.content_type != "application/json"
         ):
             raise web.HTTPForbidden()
@@ -135,10 +170,12 @@ def app(root, origin):
             if set(data) != {"username", "password"}:
                 raise web.HTTPBadRequest()
             token = await login(data["username"], data["password"])
-            return web.json_response({"token": token, "role": "standard"})
-        auth = request.headers.get("Authorization", "")
-        token = auth[7:] if auth.startswith("Bearer ") else ""
+            return web.json_response({"token": token, "role": members.role(resolve(token))})
+        if token is None:
+            auth = request.headers.get("Authorization", "")
+            token = auth[7:] if auth.startswith("Bearer ") else ""
         name = resolve(token)
+        role = members.role(name)
         fields = {
             "/password": {"password"},
             "/memory": {"memory"},
@@ -164,6 +201,8 @@ def app(root, origin):
                     if session[0] == name:
                         revoke(other)
         elif path == "/memory":
+            if role == 'guest':
+                raise web.HTTPForbidden()
             memory = data["memory"]
             if len(memory) > 1600:
                 raise web.HTTPBadRequest()
@@ -187,11 +226,34 @@ def app(root, origin):
             return web.json_response(
                 {
                     "username": name,
-                    "memory": memory,
+                    "role": role,
+                    "memory": '' if role == 'guest' else memory,
                     "history": chats.history(name, key),
                 }
             )
         return web.json_response({"ok": True})
+
+    members = MemberService(db, login, resolve, revoke, api, chats, lock, browser_origins)
+    return members
+
+
+def app(root, origin):
+    """Legacy standalone application factory for compatibility tests; no listener."""
+    members = service(root, origin)
+    db = members.db
+
+    @web.middleware
+    async def boundary(request, handler):
+        if request.headers.get("Origin", origin) != origin:
+            raise web.HTTPForbidden()
+        return await handler(request)
+
+    server = web.Application(client_max_size=32768, middlewares=[boundary])
+
+    async def cleanup(_):
+        db.close()
+
+    server.on_cleanup.append(cleanup)
 
     async def headers(request, response):
         response.headers.update(
@@ -214,14 +276,14 @@ def app(root, origin):
         "/new",
         "/threads",
     ):
-        server.router.add_post(path, api)
+        server.router.add_post(path, members.api)
     from . import standard_auth, standard_phone
 
     db.execute("CREATE TABLE IF NOT EXISTS standard_install(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
     db.execute("INSERT OR IGNORE INTO standard_install VALUES(1, ?)", (secrets.token_hex(16),))
     install_id = db.execute("SELECT value FROM standard_install WHERE id=1").fetchone()[0]
-    authenticate = standard_auth.register(server, origin, login, resolve, revoke, install_id=install_id)
-    standard_phone.register(server, authenticate, chats, install_id=install_id)
+    authenticate = standard_auth.register(server, origin, members.login, members.resolve, members.revoke, install_id=install_id)
+    standard_phone.register(server, authenticate, members.chats, install_id=install_id)
     build = Path(os.environ.get("STANDARD_NEXUS_DIR", Path.home() / ".cache/jaeger/standard-nexus-v2"))
     assets = {"/": build / "standard.html", "/jaeger-mark.svg": build / "jaeger-mark.svg"}
     for folder in ("assets", "fonts"):
@@ -277,13 +339,3 @@ async def complete(memory, history, turn):
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("No answer")
         return answer
-
-
-if __name__ == "__main__":
-    os.umask(0o077)
-    web.run_app(
-        app(Path.home() / ".jaeger/standard", os.environ["STANDARD_ORIGIN"]),
-        host="127.0.0.1",
-        port=int(os.environ.get("STANDARD_PORT", "33419")),
-        access_log=None,
-    )

@@ -213,7 +213,7 @@ def _history(sid, history, params, default_order=None):
     return {"session_id": sid, "profile": "default", "messages": messages, "pagination": pagination}
 
 
-def register(app, auth, chats, *, install_id=None):
+def register(app, auth, chats, *, install_id=None, ticket_prefix=''):
     """Mount only authenticated, per-user chat routes on an aiohttp app."""
     install_id = install_id or secrets.token_hex(16)
 
@@ -276,7 +276,7 @@ def register(app, auth, chats, *, install_id=None):
         name = auth(request)
         if len(tickets) >= 256 or sum(entry[0] == name for entry in tickets.values()) >= 16:
             raise web.HTTPTooManyRequests()
-        key = secrets.token_urlsafe(32)
+        key = ticket_prefix + secrets.token_urlsafe(32)
         headers = {k: request.headers[k] for k in ("Authorization", "Cookie") if k in request.headers}
         timer = asyncio.get_running_loop().call_later(30, tickets.pop, key, None)
         tickets[key] = (name, headers, monotonic() + 30, timer)
@@ -296,6 +296,9 @@ def register(app, auth, chats, *, install_id=None):
             timer.cancel()
             if expiry <= monotonic():
                 raise web.HTTPUnauthorized()
+            if ticket_prefix and ('Authorization' in request.headers or '__Host-jaeger_standard_session' in request.cookies):
+                if auth(request) != name:
+                    raise web.HTTPUnauthorized()
             login = request.clone(headers=headers, rel_url="/api/auth/ws-ticket", method="POST")
         elif "Origin" not in request.headers and request.headers.get("Authorization", "").startswith("Bearer "):
             login = request.clone(headers={"Authorization": request.headers["Authorization"]})

@@ -103,7 +103,12 @@ def _missing(*location: str) -> web.Response:
                               "input": None}]}, 422)
 
 
+LOGIN_BODY = web.RequestKey('member_login_body', dict) if hasattr(web, 'RequestKey') else 'member_login_body'
+
+
 async def _body(request: web.Request) -> dict:
+    if LOGIN_BODY in request:
+        return request[LOGIN_BODY]
     limit = 16384
     raw = bytearray()
     async for part in request.content.iter_chunked(limit):
@@ -137,8 +142,9 @@ def _field(data: dict, name: str) -> str:
     return value
 
 
-def register(app: web.Application, origin: str, login: Callable[[str, str], Awaitable[str]],
-             resolve: Callable[[str], str], revoke: Callable[[str], None], *, install_id=None) -> Callable[[web.Request], str]:
+def register(app: web.Application, origin: str | Callable[[web.Request], str], login: Callable[[str, str], Awaitable[str]],
+             resolve: Callable[[str], str], revoke: Callable[[str], None], *, install_id=None,
+             prefix='', role=None, brokers=None) -> Callable[[web.Request], str]:
     """Install only standard-account routes; the caller owns session validation and revocation."""
     install_id = install_id or secrets.token_hex(16)
     health = {"ok": True, "version": "0.0.9", "auth_required": True, "backend": "jaeger"}
@@ -167,7 +173,7 @@ def register(app: web.Application, origin: str, login: Callable[[str, str], Awai
 
     def valid_origin(request: web.Request) -> bool:
         origins = request.headers.getall("Origin", [])
-        return not origins or origins == [origin.rstrip("/")]
+        return not origins or origins == [(origin(request) if callable(origin) else origin).rstrip("/")]
 
     def identify(request: web.Request) -> tuple[str, _Session]:
         token = _credential(request)
@@ -193,6 +199,8 @@ def register(app: web.Application, origin: str, login: Callable[[str, str], Awai
             return _json({"detail": "Unauthorized"}, 401)
         user = {"user_id": f"basic:{name}", "display_name": name, "provider": "basic",
                 "email": "", "org_id": "", "expires_at": session.expires}
+        if role:
+            user['role'] = role(name)
         return _json(user if request.path == "/api/auth/me" else {"authenticated": True, "user": user})
 
     def remember(token: str, session: _Session):
@@ -258,7 +266,7 @@ def register(app: web.Application, origin: str, login: Callable[[str, str], Awai
             return _json({"detail": f"Unknown provider: {provider!r}"}, 404)
         return _redirect("/login")
 
-    pending: dict[str, _Pending] = {}
+    pending: dict[str, _Pending] = {} if brokers is None else brokers
     codes: dict[str, _Code] = {}
 
     def prune():
@@ -306,15 +314,15 @@ def register(app: web.Application, origin: str, login: Callable[[str, str], Awai
             if item.expires <= now:
                 return _json({"detail": "Sign-in expired"}, 400)
             raise web.HTTPTooManyRequests()
-        code = secrets.token_urlsafe(32)
+        code = prefix + secrets.token_urlsafe(32)
         codes[code] = _Code(item.challenge, _Session(key, now + _TTL), now + 120)
         suffix = urlencode({"code": code, "state": item.state})
         return _redirect(item.redirect + ("&" if "?" in item.redirect else "?") + suffix)
 
     def issue(session: _Session, name: str) -> web.Response:
         # Rotate public credentials, never the underlying login or its absolute expiry.
-        access = secrets.token_urlsafe(32)
-        refresh = secrets.token_urlsafe(32)
+        access = prefix + secrets.token_urlsafe(32)
+        refresh = prefix + secrets.token_urlsafe(32)
         remember(access, _Session(session.key, session.expires, refresh))
         return _json({"access_token": access, "refresh_token": refresh, "token_type": "Bearer",
                       "expires_at": session.expires, "provider": "basic", "user_id": f"basic:{name}"})
@@ -336,7 +344,7 @@ def register(app: web.Application, origin: str, login: Callable[[str, str], Awai
     async def refresh(request):
         check_origin(request)
         token = _field(await _body(request), "refresh_token")
-        if len(token) == 43 and token.isascii():
+        if len(token) == 43 + len(prefix) and token.isascii():
             for access, session in sessions.items():
                 if not secrets.compare_digest(session.refresh, token):
                     continue

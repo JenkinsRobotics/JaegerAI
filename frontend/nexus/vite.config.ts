@@ -1,7 +1,9 @@
 import { defineConfig } from 'vite';
 export default defineConfig({
   base: '/',
-  build: { outDir: 'dist', emptyOutDir: true, copyPublicDir: false },
+  define: { __JAEGER_UNIFIED__: 'true' },
+  build: { outDir: 'dist', emptyOutDir: true, copyPublicDir: false,
+    rollupOptions: { input: ['index.html', 'standard.html'] } },
   plugins: [{ name: 'nexus-public-assets', async writeBundle(options) {
     const { cp } = await import('node:fs/promises');
     const { resolve } = await import('node:path');

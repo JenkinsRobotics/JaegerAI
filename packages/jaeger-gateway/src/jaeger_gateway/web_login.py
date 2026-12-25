@@ -393,7 +393,13 @@ class WebLogin:
         target = urlencode({"next": _return_path(request.path_qs)})
         raise web.HTTPFound("/web/login?" + target, headers=_NO_STORE)
 
+    def revoke_browser(self, token: str) -> None:
+        self._revoke(token)
+
     async def login(self, request: web.Request) -> web.Response:
+        from .unified_access import ACCESS
+        access = request.app.get(ACCESS)
+        members = access.members if access else None
         if not self._trusted_transport(request):
             raise web.HTTPForbidden(text="Use HTTPS or open Jaeger on this computer.", headers=_NO_STORE)
         credentials, revision = self._credentials()
@@ -414,7 +420,12 @@ class WebLogin:
             target = _return_path(str(form.get("next", "/")))
             username = str(form.get("username", "")).strip()
             password = str(form.get("password", ""))
-            if credentials and len(password) <= 256:
+            if members and members.contains(username):
+                try:
+                    await access.browser_login(request, username, password)
+                except web.HTTPUnauthorized:
+                    error = "Check your username and password and try again."
+            elif credentials and len(password) <= 256:
                 async with self.verifier:
                     pw_ok = await asyncio.to_thread(_verify_stored_password, credentials, password)
                 if (pw_ok
@@ -441,7 +452,8 @@ class WebLogin:
                     )
                     raise response
             error, status = "Check your username and password and try again.", 401
-        return web.Response(text=login_page(html.escape(target, quote=True), bool(credentials), error),
+        configured = bool(credentials or (members and members.configured()))
+        return web.Response(text=login_page(html.escape(target, quote=True), configured, error),
                             content_type="text/html", status=status, headers={
                                 **_NO_STORE, "Referrer-Policy": "same-origin",
                                 "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",

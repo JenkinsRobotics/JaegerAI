@@ -83,7 +83,8 @@ class Chats:
             raise web.HTTPTooManyRequests()
         async with self.busy:
             account = self.db.execute(
-                "SELECT memory, verifier FROM members WHERE name=?", (name,)
+                """SELECT CASE WHEN role='guest' THEN '' ELSE memory END, verifier, generation
+                   FROM members WHERE name=? AND enabled=1""", (name,)
             ).fetchone()
             if not account:
                 raise web.HTTPUnauthorized()
@@ -113,7 +114,7 @@ class Chats:
             changed = self.db.execute(
                 """UPDATE standard_threads SET history=?,count=?,updated=?,
                 title=CASE WHEN count=0 THEN ? ELSE title END WHERE name=? AND id=?
-                AND EXISTS(SELECT 1 FROM members WHERE name=? AND verifier=?)""",
+                AND EXISTS(SELECT 1 FROM members WHERE name=? AND verifier=? AND generation=? AND enabled=1)""",
                 (
                     json.dumps(rows),
                     len(rows),
@@ -123,6 +124,7 @@ class Chats:
                     key,
                     name,
                     account[1],
+                    account[2],
                 ),
             )
             if not changed.rowcount:

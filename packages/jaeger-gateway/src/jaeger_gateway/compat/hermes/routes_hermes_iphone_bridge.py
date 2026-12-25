@@ -507,6 +507,9 @@ async def _handle_standalone_fallback(
     rev = revision(hermes_config_path)
     basic = await asyncio.to_thread(_load_basic_auth_config, hermes_config_path)
     has_basic = bool(rev and rev == revision(hermes_config_path) and basic.get("username") and basic.get("password_hash"))
+    if path in ('/api/status', '/api/auth/providers', '/auth/native/authorize'):
+        from ...member_phone import PHONE_ACCESS
+        has_basic = has_basic or (PHONE_ACCESS in request.app and request.app[PHONE_ACCESS].members.configured())
 
     def _auth_user() -> dict[str, Any] | None:
         auth = request.headers.get("Authorization", "")
@@ -771,6 +774,11 @@ def register_hermes_iphone_bridge_routes(
                     table.pop(token, None)
         if request.path == "/auth/native/authorize" and len(pending) >= 256:
             raise web.HTTPTooManyRequests()
+        from ...member_phone import PHONE_ACCESS
+        if PHONE_ACCESS in app and app[PHONE_ACCESS].members.configured():
+            result = await app[PHONE_ACCESS].sign_in(request, pending)
+            if result is not None:
+                return result
         return await _handle_standalone_fallback(
             request, store=store, hermes_config_path=config, fallback_tokens=tokens,
             native_pending=pending, native_codes=codes, install_id=install_id,
