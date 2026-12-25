@@ -81,6 +81,31 @@ function bool(value: unknown, fallback = false): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
+const SESSION_ARCHIVE_DAYS = new Set([0, 1, 3, 7, 30, 60, 90]);
+const SESSION_IDLE_HIDE_HOURS = new Set([0, 12, 24, 48, 168]);
+
+function validSessionPreferences(value: unknown, partial = false): boolean {
+  if (!isRecord(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length === 0) return false;
+  for (const key of keys) {
+    const v = value[key];
+    if (key === 'archive_days') {
+      if (typeof v !== 'number' || !SESSION_ARCHIVE_DAYS.has(v)) return false;
+    } else if (key === 'start_view') {
+      if (v !== 'new' && v !== 'last') return false;
+    } else if (key === 'idle_hide_hours') {
+      if (typeof v !== 'number' || !SESSION_IDLE_HIDE_HOURS.has(v)) return false;
+    } else {
+      return false;
+    }
+  }
+  if (!partial && (!Object.hasOwn(value, 'archive_days') || !Object.hasOwn(value, 'start_view'))) {
+    return false;
+  }
+  return true;
+}
+
 /** `session_repo` row -> the contract's `SessionSummary`. */
 export function toSessionSummary(row: unknown): SessionSummary | null {
   if (!isRecord(row)) return null;
@@ -112,6 +137,12 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   ) {
     summary.isGroup = true;
   }
+  if (Object.hasOwn(row, 'worktree')) {
+    summary.worktree = typeof row.worktree === 'string' && row.worktree.trim() ? row.worktree.trim() : null;
+  }
+  const agentId = typeof row.agent_id === 'string' && row.agent_id.trim() ? row.agent_id.trim() : undefined;
+  if (agentId !== undefined) summary.agentId = agentId;
+  if (row.is_dispatcher === true) summary.isDispatcher = true;
   return summary;
 }
 
@@ -920,7 +951,10 @@ export class RestClient {
       // Owner usage insights or plugin settings snapshot read via POST /v1/settings/read.
     } else {
       if (!supportsPreferences(tab)) throw new Error('Unsupported settings tab');
-      if (operation === 'save' && !validPreferences(tab, payload.patch, true)) {
+      const validPatch = tab === 'sessions'
+        ? validSessionPreferences(payload.patch, true)
+        : validPreferences(tab, payload.patch, true);
+      if (operation === 'save' && !validPatch) {
         throw new Error('Invalid settings patch');
       }
     }
@@ -932,7 +966,9 @@ export class RestClient {
         ? validUsageInsights(data.result)
         : tab === 'plugins'
           ? validPluginSettingsResult(actionName, data.result)
-          : validPreferences(tab, data.result);
+          : tab === 'sessions'
+            ? validSessionPreferences(data.result)
+            : validPreferences(tab, data.result);
     if (data.ok !== true || !isRecord(data.result) || !validResult) {
       throw new GatewayHttpError('Settings response was not confirmed', 502);
     }
@@ -2100,14 +2136,16 @@ export class RestClient {
     return toRoutingInfo(await this.call<Json>('PUT', '/v1/models/routing', patch));
   }
 
-  async health(): Promise<{ ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }> {
+  async health(): Promise<{ ok: boolean; version: string; model: string; machineName?: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }> {
     const data = await this.call<Json>('GET', '/health');
-    const out: { ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string } = {
+    const out: { ok: boolean; version: string; model: string; machineName?: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string } = {
       ok: text(data.status, 'ok') !== 'error' && data.ok !== false,
       version: text(data.version),
       model: text(data.model),
     };
     if (data.sign_in_required === true && typeof window !== 'undefined' && (!this.base || this.base === location.origin)) window.location.replace('/web/login');
+    const machineName = text(data.machine_name).trim() || text(data.hostname).trim();
+    if (machineName) out.machineName = machineName;
     if(text(data.approval_mode))out.approvalMode=text(data.approval_mode);
     if(text(data.account_name))out.accountName=text(data.account_name);
     if(isRecord(data.status_metrics))out.statusMetrics=Object.fromEntries(Object.entries(data.status_metrics).filter((entry):entry is [string,string]=>typeof entry[1]==='string'));

@@ -1,7 +1,24 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { TabProps } from './shared'
 
-const periods = [0, 30, 60, 90]
+const archiveOptions: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 0, label: 'Never' },
+  { value: 1, label: '24 hours' },
+  { value: 3, label: '3 days' },
+  { value: 7, label: '7 days' },
+  { value: 30, label: '30 days' },
+  { value: 60, label: '60 days' },
+  { value: 90, label: '90 days' },
+]
+const periods = archiveOptions.map(option => option.value)
+const idleHideOptions: ReadonlyArray<{ value: number; label: string }> = [
+  { value: 24, label: '24 hours (Default)' },
+  { value: 12, label: '12 hours' },
+  { value: 48, label: '48 hours' },
+  { value: 168, label: '7 days' },
+  { value: 0, label: 'Never' },
+]
+const idlePeriods = idleHideOptions.map(option => option.value)
 type Data = Record<string, unknown>
 type Chat = { id: string; title?: string; profile?: string; connection_id?: string; preview?: string; message_count?: number }
 
@@ -70,13 +87,16 @@ export default function Page({ gateway, open: _open }: TabProps) {
     }
   }
 
-  function save(key: 'archive_days' | 'start_view', value: number | string) {
+  function save(key: 'archive_days' | 'idle_hide_hours' | 'start_view', value: number | string) {
     if (!api) return
     void run('Saving preference…', async () => {
       checked(await api.save('sessions', { [key]: value }))
       const result = checked(await api.read('sessions'))
       if (result[key] !== value) throw new Error('Not confirmed')
-      return () => setPrefs(result)
+      return () => {
+        setPrefs(result)
+        window.dispatchEvent(new Event('nexus-settings-updated'))
+      }
     })
   }
 
@@ -114,6 +134,9 @@ export default function Page({ gateway, open: _open }: TabProps) {
 
   const disabled = !api || !!busy
   const days = typeof prefs.archive_days === 'number' && periods.includes(prefs.archive_days) ? prefs.archive_days : ''
+  const idleHours = typeof prefs.idle_hide_hours === 'number' && idlePeriods.includes(prefs.idle_hide_hours)
+    ? prefs.idle_hide_hours
+    : Object.keys(prefs).length > 0 ? 24 : ''
   const start = prefs.start_view === 'new' || prefs.start_view === 'last' ? prefs.start_view : ''
   const dir = prefs.default_directory
   return <>
@@ -124,7 +147,14 @@ export default function Page({ gateway, open: _open }: TabProps) {
           <div><strong>Auto-archive chats</strong><p>Move inactive chats to the archive after the selected period.</p></div>
           <select aria-label="Auto-archive period" disabled={disabled} value={days} onChange={e => save('archive_days', Number(e.target.value))}>
             <option value="" disabled>Not available</option>
-            {periods.map(day => <option key={day} value={day}>{day ? `After ${day} days` : 'Never'}</option>)}
+            {archiveOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select>
+        </div>
+        <div className="ns-line">
+          <div><strong>Hide idle chats after</strong><p>Collapse inactive chats in the sidebar after the selected period.</p></div>
+          <select aria-label="Hide idle chats after" disabled={disabled} value={idleHours} onChange={e => save('idle_hide_hours', Number(e.target.value))}>
+            <option value="" disabled>Not available</option>
+            {idleHideOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </div>
         <div className="ns-line">

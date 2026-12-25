@@ -86,7 +86,46 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>{if(tourRequest)setDrawer('tour');},[tourRequest]);
   const closeDrawer = () => setDrawer(null);
   const [help, setHelp] = useState(false);
+  const [machineName, setMachineName] = useState<string | undefined>(undefined);
+  const [idleHideHours, setIdleHideHours] = useState<number>(24);
   const [activeSubagents, setActiveSubagents] = useState<SubagentRun[]>([]);
+
+  // Fetch host machine name once when connected
+  useEffect(() => {
+    if (state.connection !== 'open' && machineName) return;
+    let alive = true;
+    void gateway.health().then((h) => {
+      if (!alive) return;
+      const raw = (h as { machineName?: string }).machineName;
+      if (typeof raw === 'string' && raw.trim()) {
+        setMachineName(raw.trim());
+      }
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [gateway, state.connection]);
+
+  // Read idle_hide_hours from sessions settings and refresh on nexus-settings-updated
+  useEffect(() => {
+    const readSettings = gateway.settings?.read;
+    if (!readSettings) return;
+    let alive = true;
+    const loadIdleHide = () => {
+      void readSettings('sessions').then((res) => {
+        if (!alive || !res) return;
+        const val = (res as { idle_hide_hours?: unknown }).idle_hide_hours;
+        if (typeof val === 'number' && Number.isFinite(val) && val >= 0) {
+          setIdleHideHours(val);
+        }
+      }).catch(() => {});
+    };
+    loadIdleHide();
+    const onSettingsUpdated = () => loadIdleHide();
+    window.addEventListener('nexus-settings-updated', onSettingsUpdated);
+    return () => {
+      alive = false;
+      window.removeEventListener('nexus-settings-updated', onSettingsUpdated);
+    };
+  }, [gateway, state.connection]);
   useEffect(() => {
     const listFn = controller.gateway.listSubagents;
     if (!listFn) return;
@@ -238,11 +277,32 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     }
     return ids;
   }, [state.pending, state.turnState, state.sessionId, state.sessions, activeSubagents.length]);
+  const activeAgentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const sub of activeSubagents) {
+      if (sub.agentId) {
+        ids.add(sub.agentId);
+        ids.add(sub.agentId.trim().toLowerCase());
+      }
+    }
+    for (const s of state.sessions) {
+      if (!runningSessionIds.has(s.sessionId)) continue;
+      const rawAgent = (s as { agentId?: string | null }).agentId;
+      const key = typeof rawAgent === 'string' && rawAgent.trim() ? rawAgent.trim().toLowerCase() : 'jaeger';
+      ids.add(key);
+      if (typeof rawAgent === 'string' && rawAgent.trim()) ids.add(rawAgent.trim());
+    }
+    return ids;
+  }, [activeSubagents, runningSessionIds, state.sessions]);
+
   const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
         onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(railOverlay)closeDrawer();}}
         connection={state.connection}
         agentName={name}
+        machineName={machineName}
+        idleHideHours={idleHideHours}
+        activeAgentIds={activeAgentIds}
         sessions={state.sessions}
         needsInputSessionIds={needsInputSessionIds}
         runningSessionIds={runningSessionIds}

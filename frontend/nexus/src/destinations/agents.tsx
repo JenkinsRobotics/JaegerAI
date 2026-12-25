@@ -2106,10 +2106,23 @@ export default function Page({gateway,go,back}:PageProps) {
   const [error,setError]=useState('');
   const [mode,setMode]=useState<'agent'|'section'>('agent');
   const [name,setName]=useState('');
+  const [machineName,setMachineName]=useState('Local machine');
   const dialog=useRef<HTMLDialogElement>(null);
   const page=useRef<HTMLDivElement>(null);
   const generation=useRef(0);
   const current=roster?.find(a=>a.id===selected);
+  useEffect(()=>{
+    let active=true;
+    async function loadMachine(){
+      try {
+        const info=await gateway.health?.();
+        const resolved=text(info?.machineName);
+        if(active && resolved) setMachineName(resolved);
+      } catch { /* Keep 'Local machine' fallback when offline/unavailable. */ }
+    }
+    void loadMachine();
+    return ()=>{active=false};
+  },[gateway]);
   useEffect(()=>{
     const version=++generation.current;
     setRoster(undefined); setMeta(new Map()); setSections([]);
@@ -2175,11 +2188,16 @@ export default function Page({gateway,go,back}:PageProps) {
       if(version===generation.current) setError(kind==='chat'?'Could not open this agent’s chat.':'Could not confirm this change. Check the directory before trying again.');
     } finally {if(version===generation.current) setBusy(false)}
   }
+  const resolveMachine=(raw:unknown)=>{
+    const value=text(raw);
+    if(!value) return '';
+    return value.toLocaleLowerCase()==='this device'?machineName:value;
+  };
   const needle=query.trim().toLocaleLowerCase();
-  const visible=roster?.filter(a=>`${a.name} ${text(meta.get(a.id)?.machine)}`.toLocaleLowerCase().includes(needle))??[];
+  const visible=roster?.filter(a=>`${a.name} ${resolveMachine(meta.get(a.id)?.machine)}`.toLocaleLowerCase().includes(needle))??[];
   const grid=(agents:Agent[])=><div className="agent-directory-grid">{agents.map(a=>{
     const info=meta.get(a.id);
-    const subtitle=[info?.isDefault===true?'Default':'',text(info?.machine)].filter(Boolean).join(' · ');
+    const subtitle=[info?.isDefault===true?'Default':'',resolveMachine(info?.machine)].filter(Boolean).join(' · ');
     return <button key={a.id} disabled={busy} className="agent-directory-card" onClick={()=>open(a.id)}>
       <span className="orb" aria-hidden>{Array.from(a.name)[0]}</span>
       <span className="agent-directory-card-copy"><span className="agent-directory-card-name">{a.name}</span>
@@ -2197,7 +2215,7 @@ export default function Page({gateway,go,back}:PageProps) {
       {error && <p role="alert">{error}</p>}
       <Overview key={current.id} gateway={gateway} agent={current}/>
     </> : <>
-      <header><div><h1>Agents</h1><p>Every agent on this device and the machines you connect. Open one to see and change its settings.</p></div>
+      <header><div><h1>Agents</h1><p>Every agent on {machineName} and the machines you connect. Open one to see and change its settings.</p></div>
         <button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
         <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent from file…</button>
         <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>＋ Create agent</button>

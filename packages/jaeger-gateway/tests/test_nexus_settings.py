@@ -43,7 +43,7 @@ def test_backup(tmp_path):
     prefs = snapshot["preferences"]
     assert set(prefs) == {"appearance", "notifications", "sessions"}
     assert prefs["notifications"] == {"sound": True, "desktop": False}
-    assert prefs["sessions"] == {"archive_days": 90, "start_view": "last"}
+    assert prefs["sessions"] == {"archive_days": 90, "idle_hide_hours": 24, "start_view": "last"}
     call("save", "sessions", patch={"archive_days": 0})
     for invalid in ({}, {**prefs, "unknown": {}}, {**prefs, "sessions": {"archive_days": 30}},
                     {**prefs, "appearance": {**prefs["appearance"], "font_size": 21}}):

@@ -1,6 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageBucket, filterSessions, isFiltering, chatCountLabel, agentTag, machineLabel, NO_FILTER, AGE_BUCKET_LABELS, classifySessionRunBucket, partitionSessionsByRunState } from './rail-helpers.ts';
+import {
+  ageBucket,
+  filterSessions,
+  isFiltering,
+  chatCountLabel,
+  agentTag,
+  machineLabel,
+  NO_FILTER,
+  AGE_BUCKET_LABELS,
+  classifySessionRunBucket,
+  partitionSessionsByRunState,
+  partitionIdleByAge,
+  groupSessionsByAgent,
+  formatWorktreeChip,
+} from './rail-helpers.ts';
 
 // Local noon on a fixed day, and the local start of that day, so the tests do not depend on the clock.
 const NOW = new Date(2026, 11, 14, 12, 0, 0).getTime();
@@ -111,4 +125,77 @@ test('partitionSessionsByRunState splits sessions into needsInput, running, and 
   assert.deepEqual(parts.needsInput.map((s) => s.sessionId), ['c', 'd']);
   assert.deepEqual(parts.running.map((s) => s.sessionId), ['b']);
   assert.deepEqual(parts.idle.map((s) => s.sessionId), ['a']);
+});
+
+test('partitionIdleByAge keeps all sessions in recent when idleHideHours <= 0', () => {
+  const list = [
+    { sessionId: 'fresh', updatedAt: NOW - 1000 },
+    { sessionId: 'ancient', updatedAt: NOW - 100 * 3600_000 },
+  ];
+  const zero = partitionIdleByAge(list, 0, null, NOW);
+  assert.deepEqual(zero.recent.map((s) => s.sessionId), ['fresh', 'ancient']);
+  assert.deepEqual(zero.older, []);
+
+  const neg = partitionIdleByAge(list, -5, null, NOW);
+  assert.deepEqual(neg.recent.map((s) => s.sessionId), ['fresh', 'ancient']);
+  assert.deepEqual(neg.older, []);
+});
+
+test('partitionIdleByAge keeps pinned, dispatcher, selected, and within-threshold sessions in recent', () => {
+  const hour = 3600_000;
+  const list = [
+    { sessionId: 'recent', updatedAt: NOW - 2 * hour },
+    { sessionId: 'boundary', updatedAt: NOW - 24 * hour }, // exact boundary stays in recent
+    { sessionId: 'old-normal', updatedAt: NOW - 25 * hour },
+    { sessionId: 'old-pinned', updatedAt: NOW - 72 * hour, pinned: true },
+    { sessionId: 'old-dispatcher', updatedAt: NOW - 96 * hour, isDispatcher: true },
+    { sessionId: 'old-selected', updatedAt: NOW - 48 * hour },
+    { sessionId: 'old-second', updatedAt: NOW - 30 * hour },
+  ];
+  const { recent, older } = partitionIdleByAge(list, 24, 'old-selected', NOW);
+  assert.deepEqual(
+    recent.map((s) => s.sessionId),
+    ['recent', 'boundary', 'old-pinned', 'old-dispatcher', 'old-selected'],
+  );
+  assert.deepEqual(
+    older.map((s) => s.sessionId),
+    ['old-normal', 'old-second'],
+  );
+});
+
+test('groupSessionsByAgent normalizes agentId and defaults missing/empty to primaryAgentId or jaeger', () => {
+  const list = [
+    { sessionId: 's1' },
+    { sessionId: 's2', agentId: null },
+    { sessionId: 's3', agentId: '   ' },
+    { sessionId: 's4', agentId: 'Researcher' },
+    { sessionId: 's5', agentId: '  researcher  ' },
+    { sessionId: 's6', agentId: 'coder' },
+  ];
+  const grouped = groupSessionsByAgent(list);
+  assert.deepEqual(grouped.get('jaeger')?.map((s) => s.sessionId), ['s1', 's2', 's3']);
+  assert.deepEqual(grouped.get('researcher')?.map((s) => s.sessionId), ['s4', 's5']);
+  assert.deepEqual(grouped.get('coder')?.map((s) => s.sessionId), ['s6']);
+
+  const customPrimary = groupSessionsByAgent(list, '  Dispatcher  ');
+  assert.deepEqual(customPrimary.get('dispatcher')?.map((s) => s.sessionId), ['s1', 's2', 's3']);
+});
+
+test('formatWorktreeChip strips paths, trims, returns null on empty, and truncates cleanly', () => {
+  assert.equal(formatWorktreeChip(undefined), null);
+  assert.equal(formatWorktreeChip(null), null);
+  assert.equal(formatWorktreeChip(''), null);
+  assert.equal(formatWorktreeChip('   ///  '), null);
+  assert.equal(formatWorktreeChip('feat/auth-flow'), 'auth-flow');
+  assert.equal(formatWorktreeChip('/Users/dev/worktrees/fix-rail/'), 'fix-rail');
+  assert.equal(formatWorktreeChip('C:\\repo\\worktrees\\win-branch\\'), 'win-branch');
+  assert.equal(formatWorktreeChip('  short-branch  '), 'short-branch');
+
+  const exact22 = '1234567890123456789012';
+  assert.equal(formatWorktreeChip(exact22), exact22);
+
+  const long25 = 'merge_antigravity_sessions';
+  const formatted = formatWorktreeChip(`/tmp/wt/${long25}`);
+  assert.equal(formatted, 'merge_antigravity_ses…');
+  assert.equal(formatted?.length, 22);
 });

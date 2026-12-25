@@ -136,3 +136,74 @@ export function partitionSessionsByRunState<T extends { sessionId: string; statu
   }
   return { needsInput, running, idle };
 }
+
+/**
+ * Partitions idle sessions into `recent` (shown inline) and `older` (tucked under an Older disclosure).
+ * When `idleHideHours <= 0`, every session stays in `recent`.
+ * Pinned sessions, dispatcher sessions, and the currently selected session always remain in `recent`.
+ */
+export function partitionIdleByAge<
+  T extends { sessionId: string; updatedAt: number; pinned?: boolean; isDispatcher?: boolean },
+>(
+  idleSessions: T[],
+  idleHideHours: number,
+  selectedId: string | null,
+  now: number = Date.now(),
+): { recent: T[]; older: T[] } {
+  if (!Number.isFinite(idleHideHours) || idleHideHours <= 0) {
+    return { recent: [...idleSessions], older: [] };
+  }
+  const maxAgeMs = idleHideHours * 3600_000;
+  const recent: T[] = [];
+  const older: T[] = [];
+  for (const s of idleSessions) {
+    if (
+      s.pinned === true ||
+      s.isDispatcher === true ||
+      (selectedId !== null && s.sessionId === selectedId) ||
+      now - s.updatedAt <= maxAgeMs
+    ) {
+      recent.push(s);
+    } else {
+      older.push(s);
+    }
+  }
+  return { recent, older };
+}
+
+/**
+ * Groups direct sessions by normalized `agentId` (trimmed, lowercased).
+ * Sessions with missing or blank `agentId` default to `primaryAgentId` (or `'jaeger'`).
+ */
+export function groupSessionsByAgent<T extends { sessionId: string; agentId?: string | null }>(
+  directSessions: T[],
+  primaryAgentId?: string,
+): Map<string, T[]> {
+  const fallback = (primaryAgentId || 'jaeger').trim().toLowerCase() || 'jaeger';
+  const grouped = new Map<string, T[]>();
+  for (const s of directSessions) {
+    const raw = typeof s.agentId === 'string' ? s.agentId.trim().toLowerCase() : '';
+    const key = raw || fallback;
+    const list = grouped.get(key);
+    if (list) list.push(s);
+    else grouped.set(key, [s]);
+  }
+  return grouped;
+}
+
+const WORKTREE_CHIP_MAX = 22;
+
+/**
+ * Formats an optional worktree name or filesystem path into a compact badge label.
+ * Strips directory prefixes, trims whitespace, returns `null` if empty, and truncates to <= 22 chars with `…`.
+ */
+export function formatWorktreeChip(worktree?: string | null): string | null {
+  if (typeof worktree !== 'string') return null;
+  const trimmed = worktree.trim();
+  if (!trimmed) return null;
+  const segments = trimmed.split(/[/\\]+/).map((s) => s.trim()).filter(Boolean);
+  if (segments.length === 0) return null;
+  const label = segments[segments.length - 1];
+  if (label.length <= WORKTREE_CHIP_MAX) return label;
+  return `${label.slice(0, WORKTREE_CHIP_MAX - 1)}…`;
+}

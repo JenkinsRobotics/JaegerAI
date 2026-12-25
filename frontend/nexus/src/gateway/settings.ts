@@ -3,7 +3,8 @@ type Check = (value: unknown) => boolean;
 const flag: Check = v => typeof v === 'boolean';
 const schema: Record<string, Record<string, Check>> = {
   sessions: {
-    archive_days: v => typeof v === 'number' && [0, 30, 60, 90].includes(v),
+    archive_days: v => typeof v === 'number' && [0, 1, 3, 7, 30, 60, 90].includes(v),
+    idle_hide_hours: v => typeof v === 'number' && [0, 12, 24, 48, 168].includes(v),
     start_view: v => v === 'new' || v === 'last',
   },
   appearance: {

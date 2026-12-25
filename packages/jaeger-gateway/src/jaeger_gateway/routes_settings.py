@@ -18,7 +18,8 @@ from .store import GatewayStore
 OPTIONS = {
     "appearance": {"theme": ("dark", "system", "light"), "font_size": (14, 12, 13, 15, 16, 17, 18, 19, 20),
                    "reduced_motion": (False, True)},
-    "sessions": {"archive_days": (0, 30, 60, 90), "start_view": ("new", "last")},
+    "sessions": {"archive_days": (0, 1, 3, 7, 30, 60, 90), "idle_hide_hours": (24, 12, 48, 168, 0),
+                 "start_view": ("new", "last")},
     "notifications": {"sound": (False, True), "desktop": (False, True)},
 }
 
@@ -40,6 +41,12 @@ def _preferences(store: GatewayStore, changes: dict) -> dict:
         row = conn.execute("SELECT payload FROM nexus_preferences WHERE id=1").fetchone()
         if row:
             prefs = json.loads(row[0])
+            if isinstance(prefs, dict):
+                for tab, fields in OPTIONS.items():
+                    tab_vals = prefs.get(tab)
+                    if isinstance(tab_vals, dict):
+                        for key, choices in fields.items():
+                            tab_vals.setdefault(key, choices[0])
             if not _snapshot(prefs):
                 raise ValueError("Invalid stored preferences")
         else:

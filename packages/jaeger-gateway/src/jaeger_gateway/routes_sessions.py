@@ -35,6 +35,94 @@ _MEDIA_MIMES: dict[str, str] = {
 }
 
 
+def _active_worktree_leases(worktree_pool: Any) -> list[Any]:
+    if worktree_pool is None or not hasattr(worktree_pool, "list_leases"):
+        return []
+    try:
+        return list(worktree_pool.list_leases(state="active"))
+    except Exception:
+        logger.debug("Unable to read active worktree leases for session enrichment", exc_info=True)
+        return []
+
+
+def _lease_label(lease: Any) -> str | None:
+    branch = str(getattr(lease, "branch", "") or "").strip()
+    if branch:
+        return branch
+    raw_path = str(getattr(lease, "path", "") or "").strip()
+    if raw_path:
+        leaf = Path(raw_path).name.strip()
+        if leaf:
+            return leaf
+    return None
+
+
+def _resolve_session_worktree(row: dict[str, Any], leases: list[Any]) -> str | None:
+    sid = str(row.get("session_id") or "").strip()
+    md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    raw_ws = str(row.get("workspace") or "").strip()
+    resolved_ws = ""
+    if raw_ws:
+        try:
+            resolved_ws = str(Path(raw_ws).expanduser().resolve())
+        except OSError:
+            resolved_ws = raw_ws
+
+    for lease in leases:
+        lease_md = getattr(lease, "metadata", None)
+        lease_sid = str(lease_md.get("session_id") or "").strip() if isinstance(lease_md, dict) else ""
+        owner_run = str(getattr(lease, "owner_run", "") or "").strip()
+        lease_path = str(getattr(lease, "path", "") or "").strip()
+        matched = False
+        if sid and (
+            lease_sid == sid
+            or owner_run == sid
+            or owner_run.startswith(f"{sid}:")
+            or owner_run.startswith(f"{sid}/")
+        ):
+            matched = True
+        elif raw_ws and lease_path:
+            if lease_path == raw_ws or lease_path == resolved_ws:
+                matched = True
+            else:
+                try:
+                    if str(Path(lease_path).expanduser().resolve()) == resolved_ws:
+                        matched = True
+                except OSError:
+                    pass
+        if matched:
+            label = _lease_label(lease)
+            if label:
+                return label
+
+    md_wt = str(md.get("worktree") or md.get("worktree_branch") or "").strip()
+    return md_wt or None
+
+
+def _resolve_session_agent_id(row: dict[str, Any]) -> str:
+    md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    for candidate in (
+        row.get("agent_id"),
+        md.get("agent_id"),
+        md.get("agent"),
+        md.get("bot_id"),
+        md.get("bot"),
+        md.get("owner_agent"),
+    ):
+        val = str(candidate or "").strip()
+        if val:
+            return val
+    return "jaeger"
+
+
+def _is_dispatcher_session(row: dict[str, Any], *, dispatch_sid: str = MAIN_CHAT_SESSION_ID) -> bool:
+    sid = str(row.get("session_id") or "").strip()
+    if sid and sid == dispatch_sid:
+        return True
+    md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    return md.get("is_dispatcher") is True
+
+
 def register_session_routes(
     app: web.Application,
     *,
@@ -51,6 +139,7 @@ def register_session_routes(
     """Register `/v1/sessions*`, `/v1/chat/*`, `/v1/artifacts*`, and `/v1/media*` routes."""
 
     async def list_sessions(request: web.Request) -> web.Response:
+        from .routes_worktree_pool import WORKTREE_POOL_KEY
         from .session_listing_policy import list_aligned_web_sessions
 
         raw_limit = request.query.get("limit", "50")
@@ -65,15 +154,27 @@ def register_session_routes(
         if archived_mode not in ("exclude", "only", "include"):
             return web.json_response({"ok": False, "error": "archived must be exclude, only, or include."}, status=400)
         include_internal = request.query.get("include_internal", "").strip().lower() in ("1", "true", "yes")
-        sessions = await asyncio.to_thread(
-            list_aligned_web_sessions,
-            store,
-            limit=limit,
-            visibility=ApprovalAudience.from_request(request).sessions,
-            archived_mode=archived_mode,
-            include_internal=include_internal,
-            include_external=owner_local_only(request),
-        )
+        worktree_pool = request.app.get(WORKTREE_POOL_KEY)
+        visibility = ApprovalAudience.from_request(request).sessions
+        include_external = owner_local_only(request)
+
+        def _fetch_and_enrich() -> list[dict[str, Any]]:
+            rows = list_aligned_web_sessions(
+                store,
+                limit=limit,
+                visibility=visibility,
+                archived_mode=archived_mode,
+                include_internal=include_internal,
+                include_external=include_external,
+            )
+            leases = _active_worktree_leases(worktree_pool)
+            for row in rows:
+                row["worktree"] = _resolve_session_worktree(row, leases)
+                row["agent_id"] = _resolve_session_agent_id(row)
+                row["is_dispatcher"] = _is_dispatcher_session(row)
+            return rows
+
+        sessions = await asyncio.to_thread(_fetch_and_enrich)
         return web.json_response({"ok": True, "sessions": sessions})
 
     async def create_session(request: web.Request) -> web.Response:

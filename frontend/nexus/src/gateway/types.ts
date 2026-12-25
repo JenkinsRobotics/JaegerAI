@@ -31,7 +31,18 @@ export type HistoryMessage = {
   metadata?: Record<string, unknown>;
 };
 
-export type SessionSummary = { sessionId: string; title: string; updatedAt: number; pinned?: boolean; archived?: boolean; status?: string; isGroup?: boolean };
+export type SessionSummary = {
+  sessionId: string;
+  title: string;
+  updatedAt: number;
+  pinned?: boolean;
+  archived?: boolean;
+  status?: string;
+  isGroup?: boolean;
+  worktree?: string | null;
+  agentId?: string | null;
+  isDispatcher?: boolean;
+};
 export type SessionListOptions = { archived?: 'exclude' | 'only' | 'include'; limit?: number };
 export type SessionExportFormat = 'md' | 'jsonl';
 export type SessionExportFile = { filename: string; mime: string; text: string };
@@ -512,7 +523,7 @@ export interface Gateway {
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
   getRouting(): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
-  health(): Promise<{ ok: boolean; version: string; model: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }>;
+  health(): Promise<{ ok: boolean; version: string; model: string; machineName?: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }>;
   systemMonitor(): Promise<SystemSnapshot | null>;
   /** Current global emergency stop state (`GET /v1/system/estop`). */
   getEstop?(): Promise<EstopStatus | null>;

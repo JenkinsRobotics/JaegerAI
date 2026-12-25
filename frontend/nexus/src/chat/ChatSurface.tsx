@@ -1,8 +1,9 @@
 // Stateless Nexus controls. Both builds supply capabilities through slots; importing these
 // views never initializes voice, gateway discovery, agent menus, or the persistent draft store.
 import type { ComponentPropsWithoutRef, ReactNode, RefObject } from 'react';
-import { ArrowUp, MessageSquare, Pin } from 'lucide-react';
+import { ArrowUp, GitBranch, MessageSquare, Pin } from 'lucide-react';
 import { relativeTime } from './format.ts';
+import { formatWorktreeChip } from './rail-helpers.ts';
 
 export function RailFrame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
   return (
@@ -36,14 +37,21 @@ export function NewChat({ onNew, disabled, children, shortcuts }: {
 }
 
 export function SessionButton({ session, running, needsInput, current, disabled, onSelect }: {
-  session: { title: string; updatedAt: number; pinned?: boolean };
+  session: { title: string; updatedAt: number; pinned?: boolean; worktree?: string | null };
   running?: boolean; needsInput?: boolean; current?: boolean; disabled?: boolean; onSelect: () => void;
 }) {
+  const chip = formatWorktreeChip(session.worktree);
   return (
     <button type="button" className="nx-chat-rail-select" onClick={onSelect} title={session.title}
       aria-current={current} disabled={disabled}>
       {session.pinned ? <Pin size={12} className="nx-chat-rail-pin-badge" aria-label="Pinned" /> : null}
       <span className="nx-chat-rail-title">{session.title || 'Untitled'}</span>
+      {chip ? (
+        <span className="nx-session-wt" title={`Worktree: ${session.worktree}`}>
+          <GitBranch size={10} aria-hidden="true" />
+          {chip}
+        </span>
+      ) : null}
       {needsInput ? (
         <span className="nx-needs-input-pill" aria-label="Session needs input">Input</span>
       ) : running ? (

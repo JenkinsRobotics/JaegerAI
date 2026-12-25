@@ -8,12 +8,15 @@ idle (>= 3 days) and automated probe/watchdog/benchmark sessions without deletin
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
 from typing import Any, Mapping
 
 from .store_db import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, TEST_LOG_SESSION_ID
+
+logger = logging.getLogger(__name__)
 
 #: Sources excluded from human session pickers (mirrors Hermes `INTERNAL_LISTING_SOURCES`).
 INTERNAL_LISTING_SOURCES: frozenset[str] = frozenset({
@@ -69,7 +72,34 @@ def is_automated_probe_session(row: Mapping[str, Any]) -> bool:
     return bool(title and AUTOMATED_PROBE_TITLE_RE.search(title))
 
 
-def default_auto_archive_days() -> float:
+def _persisted_archive_days(store: Any) -> float | None:
+    """Read persisted `sessions.archive_days` from Gateway `nexus_preferences` when available."""
+    if store is None or not hasattr(store, "_connect"):
+        return None
+    try:
+        with store._connect() as conn:  # noqa: SLF001
+            row = conn.execute("SELECT payload FROM nexus_preferences WHERE id=1").fetchone()
+        if not row:
+            return None
+        prefs = json.loads(row[0])
+        if not isinstance(prefs, Mapping):
+            return None
+        sessions_cfg = prefs.get("sessions")
+        if not isinstance(sessions_cfg, Mapping):
+            return None
+        raw_days = sessions_cfg.get("archive_days")
+        if isinstance(raw_days, bool) or not isinstance(raw_days, (int, float)):
+            return None
+        return max(0.0, float(raw_days))
+    except Exception:
+        logger.debug("Could not read persisted sessions.archive_days", exc_info=True)
+        return None
+
+
+def default_auto_archive_days(store: Any = None) -> float:
+    persisted = _persisted_archive_days(store)
+    if persisted is not None:
+        return persisted
     raw = os.environ.get("JAEGER_SESSION_AUTO_ARCHIVE_DAYS", "3").strip()
     try:
         val = float(raw)
@@ -152,7 +182,7 @@ def _auto_archive_reason(
     if str(row.get("status") or "").lower() in ("running", "streaming", "busy", "working"):
         return None
     md = _meta(row)
-    if md.get("internal") is True or md.get("hidden") is True:
+    if md.get("internal") is True or md.get("hidden") is True or md.get("is_dispatcher") is True:
         return None
     updated_at = float(row.get("updated_at") or row.get("created_at") or now_ts)
     age_s = max(0.0, now_ts - updated_at)
@@ -179,7 +209,7 @@ def auto_archive_sessions(
     Preserves 100% of stored messages, FTS5 search index, and original `updated_at` timestamps.
     Exempts `sess_jaeger_chat`, pinned sessions, running turns, and group rooms.
     """
-    eff_days = default_auto_archive_days() if idle_days is None else float(idle_days)
+    eff_days = default_auto_archive_days(store) if idle_days is None else float(idle_days)
     now_ts = time.time() if now is None else float(now)
     rows = store.list_sessions_with_counts(limit=500, include_archived=False)
     candidates: list[tuple[str, str]] = []

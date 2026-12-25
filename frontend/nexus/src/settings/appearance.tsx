@@ -71,6 +71,22 @@ export default function Page({ gateway, open: _open }: TabProps) {
   const [retry, setRetry] = useState(0)
   const [query, setQuery] = useState('')
   const [expanded, setExpanded] = useState(false)
+  const [machineName, setMachineName] = useState('Local machine')
+
+  useEffect(() => {
+    let active = true
+    async function loadMachine() {
+      try {
+        const info = await gateway?.health?.()
+        const name = typeof info?.machineName === 'string' ? info.machineName.trim() : ''
+        if (active && name) setMachineName(name)
+      } catch {
+        // Keep 'Local machine' fallback when offline or unavailable.
+      }
+    }
+    void loadMachine()
+    return () => { active = false }
+  }, [gateway])
 
   useEffect(() => {
     let active = true
@@ -178,7 +194,9 @@ export default function Page({ gateway, open: _open }: TabProps) {
         checked={values.reduced_motion} onChange={event => void save('reduced_motion', event.target.checked)} />),
     ...readingRows.map(extra),
   ])
-  const more = Object.entries(advanced).map(([title, rows]) => group(title, rows.map(extra)))
+  const more = Object.entries(advanced).map(([title, rows]) =>
+    group(title === 'This device' ? machineName : title, rows.map(extra)),
+  )
   return <>
     <input type="search" aria-label="Search appearance" placeholder="Search appearance" value={query}
       onChange={event => setQuery(event.target.value)} />

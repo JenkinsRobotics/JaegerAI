@@ -16,6 +16,7 @@ from .diagnostics_token import (
     has_diagnostics_read_scope,
     rotate_diagnostics_token,
 )
+from .machine_identity import _resolve_machine_name
 from .module_manager import ModuleManager
 from .modules import ModuleToggleRegistry
 from .routes_perception_controls import capture_enabled
@@ -166,6 +167,7 @@ def register_system_admin_routes(
             "all_green": all_green,
             "uptime_s": round(time.time() - started_at, 1),
             "pid": os.getpid(),
+            "machine_name": _resolve_machine_name(),
             "approval_mode": approval_mode,
             "hermes_adapter": hermes_adapter_info,
             "subsystems": subsystems_info,
@@ -536,6 +538,7 @@ def register_system_admin_routes(
         return web.json_response({"ok": True, **(await asyncio.to_thread(onboarding_completer, body))})
 
     app.router.add_get("/health", health)
+    app.router.add_get("/v1/health", health)
     app.router.add_get("/v1/diagnostics", diagnostics)
     app.router.add_get("/v1/tools/usage", tool_usage)
     app.router.add_get("/v1/monitoring/insights", monitoring_insights)
