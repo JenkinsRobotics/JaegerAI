@@ -81,8 +81,9 @@ def attach_request_skill_hints(
         hint = hint[: _MAX_HINT_CHARS - 3].rstrip() + "..."
     tail["content"] = f"{tail_content}\n\n{hint}"
     promote = getattr(loop, "_promote_tools", None)
-    if callable(promote):
-        promote(["load_workspace_skill"], max_total=24)
+    active_set = getattr(loop, "_active_tool_names", None)
+    if callable(promote) and (not isinstance(active_set, set) or len(active_set) < 16):
+        promote(["load_workspace_skill"], max_total=16)
     return True
 
 
