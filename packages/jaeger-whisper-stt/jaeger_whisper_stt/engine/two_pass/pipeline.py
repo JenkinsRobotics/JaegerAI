@@ -171,6 +171,17 @@ class _VadWorker(threading.Thread):
             except queue.Empty:
                 continue
             self.last_activity_at = time.monotonic()
+            if getattr(self.mic, "paused", False):
+                if in_speech:
+                    speech = []
+                    speech_blocks = 0
+                    silent_blocks = 0
+                    in_speech = False
+                    self.in_speech = False
+                    self.in_utterance = False
+                    self._barge_fired = False
+                    pre_roll.clear()
+                continue
             is_speech = self._is_speech(chunk)
             if is_speech:
                 if not in_speech:
@@ -228,8 +239,22 @@ class _VadWorker(threading.Thread):
                     or speech_blocks >= self.max_speech_blocks
                 )
             )
+            false_trigger = (
+                in_speech
+                and speech_blocks < self.min_speech_blocks
+                and silent_blocks >= hangover_blocks
+            )
             if phrase_done:
                 self._finalize(speech)
+                speech = []
+                speech_blocks = 0
+                silent_blocks = 0
+                in_speech = False
+                self.in_speech = False
+                self.in_utterance = False
+                self._barge_fired = False
+                pre_roll.clear()
+            elif false_trigger:
                 speech = []
                 speech_blocks = 0
                 silent_blocks = 0

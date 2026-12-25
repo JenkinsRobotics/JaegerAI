@@ -166,11 +166,17 @@ def should_compact(
 
 
 def _is_ledger(message: dict[str, Any]) -> bool:
+    role = str(message.get("role") or "")
+    if role not in ("user", "system") or message.get("tool_calls"):
+        return False
     text = str(message.get("content") or "")
     return _ledger_tag in text or "[WORK LEDGER" in text.upper()
 
 
 def _is_digest(message: dict[str, Any]) -> bool:
+    role = str(message.get("role") or "")
+    if role != "user" or message.get("tool_calls"):
+        return False
     return DIGEST_TAG in str(message.get("content") or "")
 
 
@@ -392,7 +398,10 @@ def compact_messages(
             state_root=state_root,
         )
 
-    old_groups, recent = groups[:-keep], groups[-keep:]
+    if keep == 0:
+        old_groups, recent = groups, []
+    else:
+        old_groups, recent = groups[:-keep], groups[-keep:]
     digest = _progress_digest(
         old_groups,
         ledger_text or _default_ledger_text(),

@@ -346,17 +346,27 @@ class PreflightGate:
         blocked_by = ""
         block_reason = ""
 
-        # 1. Provider rest / cooldown registry (402 out-of-credits, Retry-After, rate limit)
-        rest_info = self.rests.is_resting(provider, now=ts)
-        if rest_info is not None:
-            blocked_by = "rest_registry"
-            rem = max(0.0, float(rest_info.get("until", ts)) - ts)
+        # 1. Central spend / budget cap (hard stop — never bypassed by cloud failover!)
+        if cap >= 0.0 and spend >= cap:
+            blocked_by = "budget_cap"
+            scope = "autonomous" if is_autonomous else "daily"
             block_reason = (
-                f"Cloud provider '{provider}' is resting ({rest_info.get('reason', 'cooldown')}, "
-                f"{rem:.0f}s remaining)."
+                "Cloud %s budget cap reached ($%.4f >= $%.4f); hard-blocking cloud model '%s'."
+                % (scope, spend, cap, mid)
             )
 
-        # 2. Circuit breaker (in-memory breaker + ledger recent_errors threshold)
+        # 2. Provider rest / cooldown registry (402 out-of-credits, Retry-After, rate limit)
+        if not blocked_by:
+            rest_info = self.rests.is_resting(provider, now=ts)
+            if rest_info is not None:
+                blocked_by = "rest_registry"
+                rem = max(0.0, float(rest_info.get("until", ts)) - ts)
+                block_reason = (
+                    f"Cloud provider '{provider}' is resting ({rest_info.get('reason', 'cooldown')}, "
+                    f"{rem:.0f}s remaining)."
+                )
+
+        # 3. Circuit breaker (in-memory breaker + ledger recent_errors threshold)
         if not blocked_by:
             cb_info = self.circuit_breaker.is_open(provider, now=ts)
             if cb_info is not None:
@@ -379,15 +389,6 @@ class PreflightGate:
                         f"Cloud provider '{provider}' exceeded error threshold "
                         f"({recent_errs}/{threshold} recent errors)."
                     )
-
-        # 3. Central spend / budget cap
-        if not blocked_by and cap >= 0.0 and spend >= cap:
-            blocked_by = "budget_cap"
-            scope = "autonomous" if is_autonomous else "daily"
-            block_reason = (
-                "Cloud %s budget cap reached ($%.4f >= $%.4f); hard-blocking cloud model '%s'."
-                % (scope, spend, cap, mid)
-            )
 
         if not blocked_by:
             decision = PreflightDecision(
@@ -692,8 +693,17 @@ class PreflightGuardedModel:
         t0 = time.monotonic()
         try:
             res = self._inner.complete(messages, **kwargs)
+            resp_mod = getattr(self._inner, "last_responder", None)
+            actual_id = str(
+                getattr(resp_mod, "model_id", "")
+                or getattr(resp_mod, "_model_id", "")
+                or (res.get("model") if isinstance(res, Mapping) else "")
+                or target_id
+            )
+            if actual_id.startswith("replay:"):
+                actual_id = actual_id.split(":", 1)[1]
             self._gate.record_outcome(
-                target_id,
+                actual_id or target_id,
                 ok=True,
                 usage=res.get("usage") if isinstance(res, Mapping) else None,
                 latency_ms=int((time.monotonic() - t0) * 1000),

@@ -135,8 +135,12 @@ class PersonOverlay:
     """Renders real-time named face boxes + YOLO object boxes + semantic vision HUD onto preview frames."""
 
     def __init__(self, people_registry: Any = None, *, on_detections: Any = None, semantic_getter: Any = None):
-        import cv2
+        try:
+            import cv2
+        except ImportError:
+            cv2 = None
 
+        self._cv2_available = cv2 is not None
         self.people_registry = people_registry
         self._on_detections = on_detections
         self._semantic_getter = semantic_getter
@@ -145,7 +149,7 @@ class PersonOverlay:
         yunet_path = models_dir / "yunet.onnx"
         self.detector = (
             cv2.FaceDetectorYN.create(str(yunet_path), "", (640, 360), 0.72)
-            if yunet_path.is_file()
+            if cv2 is not None and yunet_path.is_file()
             else None
         )
         # Prefer higher-accuracy YOLOv8s if cached, cleanly falling back to YOLO11n
@@ -154,7 +158,7 @@ class PersonOverlay:
         yolo_path = yolo_s if yolo_s.is_file() else yolo_n
         self._object_detector: _YoloObjectDetector | None = None
         self._detector_model_name = yolo_path.name if yolo_path.is_file() else ""
-        if yolo_path.is_file():
+        if cv2 is not None and yolo_path.is_file():
             try:
                 self._object_detector = _YoloObjectDetector(yolo_path, conf_threshold=0.42)
             except Exception:  # noqa: BLE001
@@ -193,6 +197,8 @@ class PersonOverlay:
             return (cx - 0.5, cy - 0.5)
 
     def render(self, jpeg: bytes) -> bytes:
+        if not self._cv2_available:
+            return jpeg
         import cv2
         import numpy as np
 

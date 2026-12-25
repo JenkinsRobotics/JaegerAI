@@ -330,7 +330,9 @@ export class RestClient {
     const query = new URLSearchParams({ format });
     if (only) query.set('only', only);
     const mime = format === 'jsonl' ? 'application/x-ndjson' : 'text/markdown';
-    const response = await this.fetchImpl(`${this.base}/v1/sessions/${encodeURIComponent(sessionId)}/export?${query}`, { method: 'GET', headers: { Accept: mime } });
+    const headers: Record<string, string> = { Accept: mime };
+    if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
+    const response = await this.fetchImpl(`${this.base}/v1/sessions/${encodeURIComponent(sessionId)}/export?${query}`, { method: 'GET', headers });
     if (!response.ok) {
       let detail = '';
       try { const data: unknown = await response.json(); detail = isRecord(data) ? text(data.error) : ''; } catch { detail = ''; }
@@ -1060,7 +1062,9 @@ export class RestClient {
     microphoneEnabled:async () => (await this.mediaPolicy()).policy.microphone_enabled,
     transcribe:async (clip:Blob,signal:AbortSignal)=>{
       if(!clip.size||clip.size>2097152)throw new Error('Record a shorter, audible clip.');
-      const response=await this.fetchImpl(this.base+'/v1/voice/transcribe',{method:'POST',body:clip,signal});
+      const headers: Record<string, string> = {};
+      if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
+      const response=await this.fetchImpl(this.base+'/v1/voice/transcribe',{method:'POST',headers,body:clip,signal});
       const result=await response.json();
       if(!response.ok||!result.transcript?.trim())throw new Error(result.error||result.notice||'No speech detected.');
       return String(result.transcript).trim();

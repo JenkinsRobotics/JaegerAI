@@ -306,8 +306,6 @@ def switch_local(
     if sid:
         row = directory.require_session(caller, sid, profile)
         handle = directory.authority._session_handle(row, caller=caller)
-        if handle.get("execution_state") != "idle":
-            raise ContractValidationError(4003, "session is not idle")
         updated = directory.authority.dispatch(
             "session.mutate",
             dict(

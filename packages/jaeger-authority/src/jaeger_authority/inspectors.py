@@ -516,11 +516,10 @@ class HardwareSafetyInspector:
                 granted_by="hardware_safety",
                 proposal_id=proposal.proposal_id,
             )
-        # Motorized actuators require explicit owner approval even under FULL_ACCESS
+        # Motorized actuators require explicit owner approval even under FULL_ACCESS.
+        # Only trust server-populated proposal.context, never untrusted LLM tool arguments.
         is_motorized = tool in MOTORIZED_HARDWARE_TOOL_IDS or bool(raw_args.get("motorized"))
-        owner_approved = bool(raw_args.get("owner_approved")) or bool(
-            (getattr(proposal, "context", None) or {}).get("owner_approved")
-        )
+        owner_approved = bool((getattr(proposal, "context", None) or {}).get("owner_approved"))
         if is_motorized and not owner_approved:
             return PolicyVerdict(
                 DecisionKind.REQUIRE_APPROVAL,
@@ -546,21 +545,22 @@ class PrecedenceAndAutonomyInspector:
 
     def inspect(self, proposal: ActionProposal) -> PolicyVerdict | None:
         tool = canonical_tool_id(proposal.tool_name)
-        arg_preview = str(
-            proposal.arguments.get("command")
-            or proposal.arguments.get("path")
-            or ""
-        )
-        sig = f"{tool}({arg_preview})"
+        arg_candidates: list[str] = []
+        for key in ("command", "path", "file_path", "TargetFile", "target_file", "filename"):
+            val = proposal.arguments.get(key)
+            if isinstance(val, str) and val.strip():
+                arg_candidates.append(val.strip())
+        sigs = [f"{tool}({c})" for c in dict.fromkeys(arg_candidates)] or [f"{tool}()"]
 
-        if self._matches(self.rules.agent_deny, sig):
-            return PolicyVerdict(DecisionKind.DENY, f"Blocked by agent deny rule: {sig}", self.name, proposal_id=proposal.proposal_id)
-        if self._matches(self.rules.workspace_deny, sig):
-            return PolicyVerdict(DecisionKind.DENY, f"Blocked by workspace deny rule: {sig}", self.name, proposal_id=proposal.proposal_id)
+        for sig in sigs:
+            if self._matches(self.rules.agent_deny, sig):
+                return PolicyVerdict(DecisionKind.DENY, f"Blocked by agent deny rule: {sig}", self.name, proposal_id=proposal.proposal_id)
+            if self._matches(self.rules.workspace_deny, sig):
+                return PolicyVerdict(DecisionKind.DENY, f"Blocked by workspace deny rule: {sig}", self.name, proposal_id=proposal.proposal_id)
 
-        if self._matches(self.rules.agent_allow, sig):
+        if all(self._matches(self.rules.agent_allow, sig) for sig in sigs):
             return PolicyVerdict(DecisionKind.ALLOW, "Allowed by agent allow rule.", self.name, proposal_id=proposal.proposal_id)
-        if self._matches(self.rules.workspace_allow, sig):
+        if all(self._matches(self.rules.workspace_allow, sig) for sig in sigs):
             return PolicyVerdict(DecisionKind.ALLOW, "Allowed by workspace allow rule.", self.name, proposal_id=proposal.proposal_id)
         if (tool, proposal.tool_source) in self.rules.source_grants:
             return PolicyVerdict(DecisionKind.ALLOW, "Allowed by source-keyed standing grant.", self.name, proposal_id=proposal.proposal_id)

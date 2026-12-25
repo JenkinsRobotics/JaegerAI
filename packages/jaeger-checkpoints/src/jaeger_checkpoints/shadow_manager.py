@@ -430,7 +430,7 @@ class CheckpointManager:
         return True, msg
 
     def _prune(self, store: Path, wd: Path, ref: str, index: Path) -> None:
-        """Keep at most ``max_snapshots`` by re-rooting the ref."""
+        """Keep the newest ``max_snapshots`` commits by grafting the oldest kept commit as root."""
         try:
             res = _git(["rev-list", ref], store, wd, index)
             if res.returncode != 0:
@@ -438,8 +438,8 @@ class CheckpointManager:
             commits = res.stdout.split()
             if len(commits) <= self.max_snapshots:
                 return
-            keep = commits[self.max_snapshots - 1]
-            _git(["update-ref", ref, keep], store, wd, index)
+            oldest_kept = commits[self.max_snapshots - 1]
+            _git(["replace", "--force", "--graft", oldest_kept], store, wd, index)
         except Exception as exc:  # noqa: BLE001
             logger.debug("checkpoints: prune skipped: %s", exc)
 

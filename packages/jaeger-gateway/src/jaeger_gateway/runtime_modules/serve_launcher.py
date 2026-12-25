@@ -505,6 +505,20 @@ async def run_serve_modular_gateway(
 
         stop_event = rt_asyncio.Event()
         loop = rt_asyncio.get_running_loop()
+        if hasattr(loop, "get_exception_handler") and hasattr(loop, "set_exception_handler"):
+            _prev_exc_handler = loop.get_exception_handler()
+
+            def _gateway_loop_exception_handler(ev_loop: Any, context: dict[str, Any]) -> None:
+                exc = context.get("exception")
+                if isinstance(exc, OSError) and getattr(exc, "errno", None) == 22 and "connection_made" in str(context.get("message", "")):
+                    logger.debug("Ignoring benign macOS EINVAL on pre-closed client socket during tcp_keepalive")
+                    return
+                if _prev_exc_handler is not None:
+                    _prev_exc_handler(ev_loop, context)
+                else:
+                    ev_loop.default_exception_handler(context)
+
+            loop.set_exception_handler(_gateway_loop_exception_handler)
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
                 loop.add_signal_handler(sig, stop_event.set)

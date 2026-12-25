@@ -42,12 +42,16 @@ def _env_truthy(name: str, default: bool = False) -> bool:
 
 
 def _tts_say(text: str, *, voice: str, rate: int) -> bytes:
-    """macOS ``say`` -> 24k mono s16le PCM via ffmpeg. Returns WAV/PCM bytes."""
+    """macOS ``say`` -> 24k mono raw s16le PCM via ffmpeg (no WAV header)."""
+    clean_voice = (voice or "Tom").strip()
+    if not clean_voice or clean_voice.startswith("-") or any(c in clean_voice for c in "\r\n\x00"):
+        raise ValueError("Invalid speech synthesis voice.")
     with tempfile.TemporaryDirectory(prefix="jaeger-voice-tts-") as folder:
         aiff = Path(folder) / "out.aiff"
-        wav = Path(folder) / "out.wav"
+        pcm = Path(folder) / "out.pcm"
         subprocess.run(
-            ["say", "-v", voice, "-o", str(aiff), text],
+            ["say", "-v", clean_voice, "-o", str(aiff), "-f", "-"],
+            input=str(text or "").encode("utf-8"),
             capture_output=True,
             check=True,
             timeout=60,
@@ -65,15 +69,18 @@ def _tts_say(text: str, *, voice: str, rate: int) -> bytes:
                 str(rate),
                 "-ac",
                 "1",
+                "-f",
+                "s16le",
                 "-c:a",
                 "pcm_s16le",
-                str(wav),
+                str(pcm),
             ],
             capture_output=True,
             check=True,
             timeout=60,
         )
-        return wav.read_bytes()
+        raw = pcm.read_bytes()
+        return raw[: len(raw) - (len(raw) % 2)]
 
 
 def _pcm_to_wav(pcm: bytes, rate: int = 16000) -> bytes:
@@ -480,11 +487,15 @@ class RealDuplexAdapter:
         self._cancel_ms_history: list[float] = []
         self.device_id_override = device_id
         self.utterance_handler: Callable[[bytes], None] | None = None
+        self.barge_in_handler: Callable[[], None] | None = None
         self._busy = threading.Semaphore(1)
         if native is None:
             from .avaudio_duplex import NativeFullDuplexAudio
 
-            native = NativeFullDuplexAudio(on_utterance=self._on_utterance)
+            native = NativeFullDuplexAudio(
+                on_utterance=self._on_utterance,
+                on_barge_in=self._on_native_barge_in,
+            )
         self.native = native
 
     @property
@@ -495,6 +506,15 @@ class RealDuplexAdapter:
     def wake_adapter(self) -> WakeTriggerAdapter:
         return self._wake_adapter
 
+    def _on_native_barge_in(self) -> None:
+        self.cancel_playback("barge_in")
+        cb = self.barge_in_handler
+        if cb is not None:
+            try:
+                cb()
+            except Exception:  # noqa: BLE001
+                logger.debug("barge_in_handler error", exc_info=True)
+
     # ── capture side ────────────────────────────────────────────────
     def _on_utterance(self, pcm: bytes) -> None:
         handler = self.utterance_handler
@@ -503,10 +523,24 @@ class RealDuplexAdapter:
         should_forward, _det = self._wake_adapter.should_forward_pcm(pcm, sample_rate=16000)
         if not should_forward:
             return
+        is_barge_in = self.playing
+        if is_barge_in:
+            self.cancel_playback("barge_in")
         if not self._busy.acquire(blocking=False):
-            return  # previous utterance still transcribing; drop
+            if not is_barge_in:
+                return  # previous utterance still transcribing; drop non-barge-in duplicate
+            # Barge-in utterance supersedes active playback/turn — run concurrently so coordinator interrupts
+            threading.Thread(target=self._utterance_worker_unbounded, args=(pcm, handler), daemon=True).start()
+            return
         thread = threading.Thread(target=self._utterance_worker, args=(pcm, handler), daemon=True)
         thread.start()
+
+    def _utterance_worker_unbounded(self, pcm: bytes, handler: Callable[[bytes], None]) -> None:
+        try:
+            handler(pcm)
+        except Exception as exc:  # noqa: BLE001 - capture loop must never die
+            self._last_error = f"utterance_error: {exc}"
+            logger.warning("[jaeger-voice] %s", self._last_error, exc_info=True)
 
     def _utterance_worker(self, pcm: bytes, handler: Callable[[bytes], None]) -> None:
         try:
@@ -531,7 +565,7 @@ class RealDuplexAdapter:
 
     @property
     def playing(self) -> bool:
-        return self._playing
+        return bool(self._playing or getattr(self.native, "is_playing", False))
 
     @property
     def running(self) -> bool:

@@ -199,6 +199,8 @@ class _TurnState:
             self.record_usage(reply)
             if not reply.get("tool_calls") and not self._interrupted():
                 return str(reply.get("content") or "").strip()
+        except ModelCallCancelled:
+            raise
         except (RuntimeError, ValueError, TypeError, OSError, KeyError, AttributeError) as exc:
             self.loop._emit("turn.summary_failed", {"error_type": type(exc).__name__})
         finally:
@@ -588,12 +590,8 @@ def execute_turn(
         )
         mutation_limit = max(1, min(int(max_mutating_calls_per_step), 16))
 
-        loop._emit("turn.start", {
-            "prompt": prompt,
-            "max_steps": max_steps,
-            "max_tool_calls": tool_call_limit,
-            "max_read_stall": max_read_stall,
-        })
+        loop._emit("turn.start", {"prompt": prompt, "max_steps": max_steps,
+                                  "max_tool_calls": tool_call_limit, "max_read_stall": max_read_stall})
 
         slice_steps = max(1, max_steps)
         total_steps = slice_steps * (1 + min(2, max(0, extra_slices)))
@@ -717,9 +715,11 @@ def execute_turn(
                 return state.finish("", step)
             state.update_verification()
 
-            # Hard-stop guarantee: check cancellation immediately after tool batch
-            # so no synthetic convergence/budget summarize call ever fires after Stop.
-            if stopped := state.halted():
+            # Hard-stop guarantee: check cancellation/abort and loop detector immediately after tool batch.
+            if stopped := (
+                _check_step_interrupts(loop, ctx, state, step=step, cancel_scope=cancel_scope, mailbox=mailbox, abort_priority=MailPriority.ABORT)
+                or state.halted()
+            ):
                 return stopped
 
             if mutation_batch_truncated:
@@ -772,7 +772,7 @@ def execute_turn(
 
         loop._emit("turn.budget_exhausted", {"steps": total_steps})
         content = f"Reached the {total_steps}-step tool limit. The tool results above show what ran."
-        if cancel_scope is None or not getattr(cancel_scope, "is_cancelled", False):
+        if not (cancel_scope and getattr(cancel_scope, "is_cancelled", False)) and not (mailbox and getattr(mailbox, "has_abort", lambda: False)()):
             ctx.step = total_steps + 1
             content = state.summarize(
                 "The tool-step limit for this turn has been reached. Give a concise answer or progress update "

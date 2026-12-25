@@ -86,6 +86,8 @@ export class RpcSocket {
   private attempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connecting: Promise<void> | null = null;
+  private handshakeDone = false;
+  private abortConnect: ((error: Error) => void) | null = null;
   private droppedOnce = false;
   private readonly delays: number[];
 
@@ -97,7 +99,7 @@ export class RpcSocket {
 
   /** True while a socket is open and the handshake finished. */
   get isOpen(): boolean {
-    return this.socket !== null && this.socket.readyState === OPEN;
+    return this.handshakeDone && this.socket !== null && this.socket.readyState === OPEN;
   }
 
   get reconnecting(): boolean {
@@ -124,6 +126,9 @@ export class RpcSocket {
     }
     const socket = this.socket;
     this.socket = null;
+    this.handshakeDone = false;
+    const abort = this.abortConnect;
+    this.abortConnect = null;
     if (socket) {
       detach(socket);
       try {
@@ -133,6 +138,7 @@ export class RpcSocket {
       }
     }
     this.failPending(new Error('Gateway connection closed'));
+    abort?.(new Error('Gateway connection closed'));
     this.opts.onState('closed');
   }
 
@@ -166,10 +172,14 @@ export class RpcSocket {
       const settle = (error?: Error) => {
         if (settled) return;
         settled = true;
+        if (this.abortConnect === abortFn) this.abortConnect = null;
         clearTimeout(connectTimer);
         if (error) reject(error);
         else resolve();
       };
+      const abortFn = (err: Error) => settle(err);
+      this.abortConnect = abortFn;
+      this.handshakeDone = false;
       const socket = this.opts.createSocket ? this.opts.createSocket(this.opts.url) : nativeSocket(this.opts.url);
       this.socket = socket;
       this.opts.onState('connecting');
@@ -186,6 +196,7 @@ export class RpcSocket {
         // later. Before the handshake, treat the error as the drop right away so the retry is not delayed.
         if (opened || this.socket !== socket) return;
         this.socket = null;
+        this.handshakeDone = false;
         this.failPending(new Error('Gateway WebSocket failed to connect'));
         this.opts.onState('closed');
         settle(new Error('Gateway WebSocket failed to connect'));
@@ -202,6 +213,7 @@ export class RpcSocket {
       socket.onclose = (event: { code?: number; reason?: string }) => {
         if (this.socket !== socket) return;
         this.socket = null;
+        this.handshakeDone = false;
         this.failPending(new Error('Gateway WebSocket closed'));
         this.opts.onState('closed');
         settle(new Error(`Gateway WebSocket closed before opening (${event?.code ?? 'no code'})`));
@@ -212,6 +224,7 @@ export class RpcSocket {
           .then(() => {
             if (this.socket !== socket) return settle(new Error('Gateway WebSocket was replaced'));
             opened = true;
+            this.handshakeDone = true;
             this.attempt = 0;
             const resumed = this.droppedOnce;
             this.droppedOnce = false;

@@ -147,6 +147,7 @@ class WhisperSTTContinuous(WakeMissNotifier):
             maxsize=output_queue_max_phrases,
         )
 
+        self._buf_lock = threading.RLock()
         self._phrase_chunks: deque[np.ndarray] = deque(maxlen=self._max_phrase_chunks)
         self._last_activity = time.monotonic()
         self._current_text = ""
@@ -206,10 +207,11 @@ class WhisperSTTContinuous(WakeMissNotifier):
     def set_paused(self, paused: bool) -> None:
         self.mic.set_paused(paused)
         if paused:
-            self._phrase_chunks.clear()
-            self._current_text = ""
-            self._last_activity = time.monotonic()
-            self._in_speech = False
+            with self._buf_lock:
+                self._phrase_chunks.clear()
+                self._current_text = ""
+                self._last_activity = time.monotonic()
+                self._in_speech = False
 
     def open_followup(self) -> None:
         if self.require_wake_word:
@@ -286,7 +288,8 @@ class WhisperSTTContinuous(WakeMissNotifier):
             while True:
                 chunk = self.mic.q.get_nowait()
                 mono = chunk[:, 0].astype(np.float32).reshape(-1)
-                self._phrase_chunks.append(mono)
+                with self._buf_lock:
+                    self._phrase_chunks.append(mono)
                 rms = float(np.sqrt(np.mean(np.square(mono)))) if mono.size else 0.0
                 if rms >= self.energy_threshold:
                     self._last_activity = time.monotonic()
@@ -311,9 +314,11 @@ class WhisperSTTContinuous(WakeMissNotifier):
             return
 
     def _current_phrase_audio(self) -> np.ndarray | None:
-        if not self._phrase_chunks:
-            return None
-        audio = np.concatenate(list(self._phrase_chunks)).astype(np.float32)
+        with self._buf_lock:
+            if not self._phrase_chunks:
+                return None
+            chunks = list(self._phrase_chunks)
+        audio = np.concatenate(chunks).astype(np.float32)
         if audio.size < self._min_transcribe_samples:
             return None
         padding = np.zeros(self._post_pad_samples, dtype=np.float32)

@@ -220,8 +220,13 @@ def discover_oauth_metadata(
             except Exception:  # noqa: BLE001
                 continue
             if status == 200 and isinstance(body, dict):
-                auth_ep = str(body.get("authorization_endpoint") or "").strip()
-                tok_ep = str(body.get("token_endpoint") or "").strip()
+                try:
+                    auth_ep = _validate_oauth_endpoint(str(body.get("authorization_endpoint") or ""), field_name="authorization_endpoint")
+                    tok_ep = _validate_oauth_endpoint(str(body.get("token_endpoint") or ""), field_name="token_endpoint")
+                    reg_ep = _validate_oauth_endpoint(str(body.get("registration_endpoint") or ""), field_name="registration_endpoint")
+                    rev_ep = _validate_oauth_endpoint(str(body.get("revocation_endpoint") or ""), field_name="revocation_endpoint")
+                except ValueError:
+                    continue
                 if auth_ep and tok_ep:
                     scopes = [str(s).strip() for s in (body.get("scopes_supported") or ()) if str(s).strip()]
                     for sc in resource_scopes:
@@ -231,8 +236,8 @@ def discover_oauth_metadata(
                         issuer=str(body.get("issuer") or auth_base),
                         authorization_endpoint=auth_ep,
                         token_endpoint=tok_ep,
-                        registration_endpoint=str(body.get("registration_endpoint") or "").strip(),
-                        revocation_endpoint=str(body.get("revocation_endpoint") or "").strip(),
+                        registration_endpoint=reg_ep,
+                        revocation_endpoint=rev_ep,
                         scopes_supported=tuple(scopes),
                         resource=advertised_resource,
                     )
@@ -240,6 +245,21 @@ def discover_oauth_metadata(
         f"Could not discover OAuth 2.1 metadata for {mcp_url!r} "
         "(checked /.well-known/oauth-protected-resource and /.well-known/oauth-authorization-server)."
     )
+
+
+def _validate_oauth_endpoint(url: str, *, field_name: str = "endpoint") -> str:
+    clean = str(url or "").strip()
+    if not clean:
+        return ""
+    parsed = urllib.parse.urlparse(clean)
+    host = (parsed.hostname or "").strip().lower()
+    if parsed.username or parsed.password or not host:
+        raise ValueError(f"Unsafe OAuth {field_name}: {clean!r}")
+    if parsed.scheme == "https":
+        return clean
+    if parsed.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return clean
+    raise ValueError(f"OAuth {field_name} must use https:// (or loopback http://): {clean!r}")
 
 
 def register_oauth_client(
@@ -649,8 +669,10 @@ class MCPOAuthFlowManager:
         browser_opened = False
         if open_browser:
             try:
-                browser_opened = bool(webbrowser.open(auth_url))
+                safe_auth_url = _validate_oauth_endpoint(auth_url, field_name="authorization_url")
+                browser_opened = bool(webbrowser.open(safe_auth_url))
             except Exception:  # noqa: BLE001
+                logger.debug("Blocked or failed opening OAuth browser URL", exc_info=True)
                 browser_opened = False
 
         return {

@@ -544,6 +544,7 @@ class NativeFullDuplexAudio:
         self._watchdog_thread: threading.Thread | None = None
         self._stop_ev = threading.Event()
         self._queued_buffers = 0
+        self._pending_cbs: list[Any] = []
         self._playing = False
         self._tts_started_at = 0.0
         self._playback_ended_at = 0.0
@@ -661,23 +662,25 @@ class NativeFullDuplexAudio:
             return False
 
     def _teardown_engines_only(self) -> None:
-        try:
-            if self._player is not None:
-                self._player.stop()
-            if self._play_engine is not None:
-                self._play_engine.stop()
-            if self._engine is not None:
-                self._engine.inputNode().removeTapOnBus_(0)
-                self._engine.stop()
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
-        finally:
+        with self._lock:
+            player, play_engine, engine = self._player, self._play_engine, self._engine
             self._engine = None
             self._play_engine = None
             self._player = None
             self._play_fmt = None
             self._vp_active = False
             self._split_audio_routing = False
+            self._pending_cbs.clear()
+        try:
+            if player is not None:
+                player.stop()
+            if play_engine is not None:
+                play_engine.stop()
+            if engine is not None:
+                engine.inputNode().removeTapOnBus_(0)
+                engine.stop()
+        except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
 
     def start(self) -> dict[str, Any]:
         """Start full-duplex audio, routing Jaeger's voice to Mac internal speakers without ducking other audio."""
@@ -883,30 +886,34 @@ class NativeFullDuplexAudio:
         modes = [True, False] if self.voice_processing else [False]
         for try_vp in modes:
             for _ in range(2):
-                engine, input_node, player, play_fmt, hw_fmt, vp_ok = _build_engine(enable_vp=try_vp)
-                self._hw_rate = float(hw_fmt.sampleRate())
-                self._hw_channels = max(1, int(hw_fmt.channelCount()))
-                input_node.installTapOnBus_bufferSize_format_block_(0, self.block_samples, hw_fmt, _tap_block)
-                engine.prepare()
-                ok, err = engine.startAndReturnError_(None)
-                if ok:
-                    started = True
-                    break
-                last_err = err
-                if try_vp:
-                    self._aec_error = str(err or "Voice Processing engine failed to start")
+                engine = input_node = player = play_fmt = hw_fmt = None
                 try:
-                    input_node.removeTapOnBus_(0)
-                    engine.stop()
-                    engine.reset()
+                    engine, input_node, player, play_fmt, hw_fmt, vp_ok = _build_engine(enable_vp=try_vp)
+                    self._hw_rate = float(hw_fmt.sampleRate())
+                    self._hw_channels = max(1, int(hw_fmt.channelCount()))
+                    input_node.installTapOnBus_bufferSize_format_block_(0, self.block_samples, hw_fmt, _tap_block)
+                    engine.prepare()
+                    ok, err = engine.startAndReturnError_(None)
+                    if ok:
+                        started = True
+                        break
+                    last_err = err
+                except Exception as exc:  # noqa: BLE001
+                    last_err = exc
+                if try_vp:
+                    self._aec_error = str(last_err or "Voice Processing engine failed to start")
+                try:
+                    if input_node is not None:
+                        input_node.removeTapOnBus_(0)
+                    if engine is not None:
+                        engine.stop(); engine.reset()
                 except Exception:  # noqa: BLE001
                     logger.debug("Suppressed exception", exc_info=True)
                 time.sleep(0.25)
-            if started:
-                break
+            if started: break
 
         if not started or engine is None or player is None:
-            desc = last_err.localizedDescription() if last_err else "unknown"
+            desc = last_err.localizedDescription() if hasattr(last_err, "localizedDescription") else str(last_err or "unknown")
             self.last_error = f"AVAudioEngine start failed: {desc}"
             raise RuntimeError(self.last_error)
 
@@ -1093,14 +1100,20 @@ class NativeFullDuplexAudio:
                     self._queued_buffers += 1
                     self._playing = True
 
-                def _done(_cb_type: Any, expected_epoch: int = epoch) -> None:
+                def _done(_cb_type: Any, expected_epoch: int = epoch, _buf: Any = pcm_buf) -> None:
                     with self._lock:
+                        try:
+                            self._pending_cbs.remove(_done)
+                        except ValueError:
+                            pass
                         if expected_epoch == self._play_epoch:
                             self._queued_buffers = max(0, self._queued_buffers - 1)
                             if self._queued_buffers == 0 and self._play_q.empty():
                                 self._playing = False
                                 self._playback_ended_at = time.monotonic()
 
+                with self._lock:
+                    self._pending_cbs.append(_done)
                 try:
                     player.scheduleBuffer_completionCallbackType_completionHandler_(
                         pcm_buf,
@@ -1109,6 +1122,10 @@ class NativeFullDuplexAudio:
                     )
                 except Exception:  # noqa: BLE001
                     with self._lock:
+                        try:
+                            self._pending_cbs.remove(_done)
+                        except ValueError:
+                            pass
                         self._queued_buffers = max(0, self._queued_buffers - 1)
 
     def _on_input_buffer(self, buffer: Any) -> None:

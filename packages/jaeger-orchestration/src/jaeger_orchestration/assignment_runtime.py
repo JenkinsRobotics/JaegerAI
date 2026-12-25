@@ -840,6 +840,7 @@ class AssignmentRuntime:
         rerun: list[str] = []
         interrupted: list[str] = []
         waiting: list[str] = []
+        wakes_to_fire: list[tuple[AssignmentRecord, list[dict[str, Any]]]] = []
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM assignments WHERE status IN ('running', 'pausing')").fetchall()
             for row in rows:
@@ -877,9 +878,7 @@ class AssignmentRuntime:
                     )
                     self._emit_event(conn, rec.assignment_id, "restart_reconciled", "failed: outward action done")
                     interrupted.append(rec.assignment_id)
-                    self._settle_and_notify_parent(conn, _row_to_record(
-                        conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (rec.assignment_id,)).fetchone(),
-                    ))
+                    self._collect_parent_wake(conn, rec.assignment_id, wakes_to_fire)
                 elif rec.restarts < 1:
                     conn.execute(
                         """UPDATE assignments
@@ -902,10 +901,30 @@ class AssignmentRuntime:
                     )
                     self._emit_event(conn, rec.assignment_id, "restart_reconciled", "failed: cut twice")
                     interrupted.append(rec.assignment_id)
-                    self._settle_and_notify_parent(conn, _row_to_record(
-                        conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (rec.assignment_id,)).fetchone(),
-                    ))
+                    self._collect_parent_wake(conn, rec.assignment_id, wakes_to_fire)
+        self._dispatch_wakes(wakes_to_fire)
         return {"rerun": rerun, "interrupted": interrupted, "waiting": waiting}
+
+    def _collect_parent_wake(
+        self,
+        conn: sqlite3.Connection,
+        assignment_id: str,
+        wakes: list[tuple[AssignmentRecord, list[dict[str, Any]]]],
+    ) -> None:
+        wake = self._settle_and_notify_parent(conn, _row_to_record(
+            conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone(),
+        ))
+        if wake is not None:
+            wakes.append(wake)
+
+    def _dispatch_wakes(self, wakes: list[tuple[AssignmentRecord, list[dict[str, Any]]]]) -> None:
+        if self._on_wake is None:
+            return
+        for parent_rec, inbox_items in wakes:
+            try:
+                self._on_wake(parent_rec, inbox_items)
+            except Exception:  # noqa: BLE001
+                logger.warning("reconcile_on_boot parent wake failed for %s", parent_rec.assignment_id, exc_info=True)
 
     def _enqueue_inbox(
         self,

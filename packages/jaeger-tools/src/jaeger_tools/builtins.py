@@ -12,6 +12,7 @@ All tools respect PolicyPort + SandboxPort gating and zero upward dependencies:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
 import os
@@ -19,9 +20,11 @@ import os
 logger = logging.getLogger(__name__)
 import platform
 import re
+import socket
 import sys
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 from collections.abc import Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -41,6 +44,54 @@ from .repomap import build_repo_map
 from .web_search import web_search as run_web_search
 
 _WIN_DRIVE_PATH_RE = re.compile(r"^[A-Za-z]:[\\/]")
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
+def _is_non_public_ip(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr.strip("[]"))
+    except ValueError:
+        return False
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+def _validate_public_http_url(url: str) -> str:
+    clean = str(url or "").strip()
+    parsed = urlsplit(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("url must start with http:// or https://")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs with embedded credentials are not permitted.")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host in ("localhost", "0.0.0.0", "metadata.google.internal") or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError(f"Blocked local or internal host: {host or clean}")
+    if _is_non_public_ip(host):
+        raise ValueError(f"Blocked non-public IP address: {host}")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        infos = []
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        if sockaddr and _is_non_public_ip(str(sockaddr[0])):
+            raise ValueError(f"Blocked host resolving to non-public IP: {host}")
+    return clean
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        _validate_public_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_WEB_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
 
 
 def _safe_resolve(
@@ -461,12 +512,20 @@ def register_builtin_tools(
     # 7. web_fetch
     def _web_fetch(args: Mapping[str, Any]) -> ToolResult:
         url = str(args.get("url") or "").strip()
-        if not url.startswith(("http://", "https://")):
-            return ToolResult("web_fetch", False, error="url must start with http:// or https://")
-        req = urllib.request.Request(url, headers={"User-Agent": "JaegerAI/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=12.0) as resp:
+            url = _validate_public_http_url(url)
+        except ValueError as exc:
+            return ToolResult("web_fetch", False, error=str(exc))
+        req = urllib.request.Request(url, headers={"User-Agent": "JaegerAI/1.0"})
+        open_fn = _SAFE_WEB_OPENER.open if urllib.request.urlopen is _DEFAULT_URLOPEN else urllib.request.urlopen
+        try:
+            with open_fn(req, timeout=12.0) as resp:
+                final_url = resp.geturl() if hasattr(resp, "geturl") else url
+                if final_url:
+                    _validate_public_http_url(final_url)
                 raw = resp.read(200_000).decode("utf-8", errors="replace")
+        except ValueError as exc:
+            return ToolResult("web_fetch", False, error=str(exc))
         except urllib.error.HTTPError as exc:
             hint = " Do not retry this URL." if exc.code in (401, 403, 404, 410, 429) else ""
             return ToolResult("web_fetch", False, error=f"HTTP {exc.code}: {exc.reason}.{hint}")

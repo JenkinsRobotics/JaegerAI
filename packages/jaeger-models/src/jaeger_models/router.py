@@ -29,26 +29,18 @@ logger = logging.getLogger(__name__)
 
 
 def _provider_rest_key(model: ModelPort) -> str:
-    """Derive a stable provider cooldown key for SharedProviderRestRegistry."""
-    raw_id = str(getattr(model, "model_id", "") or getattr(model, "name", "") or "").strip().lower()
-    raw_name = str(getattr(model, "name", "") or "").strip().lower()
-    if raw_id.endswith((":cloud", "-cloud")) or raw_name.endswith((":cloud", "-cloud")):
-        return "ollama_cloud"
-    for pref in ("ollama_cloud:", "gemini:", "google:", "anthropic:", "openai:", "openrouter:", "xai:", "deepseek:"):
-        if raw_id.startswith(pref) or raw_name.startswith(pref):
-            key = pref.rstrip(":")
-            return "gemini" if key == "google" else key
-    if raw_id.startswith("gemini-") or ":gemini-" in raw_name:
-        return "gemini"
-    if raw_id.startswith("claude-") or ":claude-" in raw_name:
-        return "anthropic"
-    if raw_id.startswith(("gpt-", "o1-", "o3-", "o4-")):
-        return "openai"
-    if raw_name.startswith("ollama:"):
-        return "ollama"
-    if "/" in raw_id:
-        return "openrouter"
-    return raw_name.split(":", 1)[0] or "default"
+    """Derive a stable provider cooldown key matching `preflight.infer_provider_key`."""
+    from .preflight import infer_provider_key
+
+    raw_id = str(getattr(model, "model_id", "") or "").strip()
+    raw_name = str(getattr(model, "name", "") or "").strip()
+    if raw_id:
+        key = infer_provider_key(raw_id)
+        if key not in ("unknown", "ollama") or not raw_name:
+            return key
+    if raw_name:
+        return infer_provider_key(raw_name)
+    return "default"
 
 
 class ReplayModel:

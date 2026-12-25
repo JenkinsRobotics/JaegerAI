@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sqlite3
 import threading
 import time
 import uuid
@@ -56,6 +57,7 @@ class _QueuedRun:
     embodiment: str | None = None
     client_controls: dict[str, Any] = field(default_factory=dict)
     voice_mode: bool = False
+    mailbox: TurnMailbox | None = None
 
 
 class RunCoordinator:
@@ -104,11 +106,8 @@ class RunCoordinator:
         """Public counts only. Never take the worker lock under the coordinator lock."""
         workers = self._worker_count() if self._worker_count else 0
         with self._doorbell:
-            return {
-                "running": len(self._active_sessions) + workers,
-                "running_workers": workers,
-                "queued": sum(map(len, self._queues.values())),
-            }
+            return {"running": len(self._active_sessions) + workers, "running_workers": workers,
+                    "queued": sum(map(len, self._queues.values()))}
 
     def active_generation(self, session_id: str) -> int:
         """Return the active execution generation for ``session_id`` (0 when idle)."""
@@ -150,27 +149,15 @@ class RunCoordinator:
         pending = self._queues.get(session_id)
         if not pending:
             return []
-        return [
-            {
-                "request_id": item.request_id,
-                "prompt": item.prompt,
-                "enqueued_at": item.enqueued_at,
-            }
-            for item in pending
-        ]
+        return [{"request_id": i.request_id, "prompt": i.prompt, "enqueued_at": i.enqueued_at} for i in pending]
 
     def queue_state(self, session_id: str) -> dict[str, Any]:
         """Return active run ID and ordered queued prompts for ``session_id``."""
         with self._doorbell:
             active_rid = self._active_requests.get(session_id)
             queue = self._queue_snapshot_locked(session_id)
-            return {
-                "session_id": session_id,
-                "active": session_id in self._active_sessions,
-                "active_request_id": active_rid,
-                "queue": queue,
-                "count": len(queue),
-            }
+            return {"session_id": session_id, "active": session_id in self._active_sessions,
+                    "active_request_id": active_rid, "queue": queue, "count": len(queue)}
 
     def _publish_queue_state(self, session_id: str) -> None:
         snap = self.queue_state(session_id)
@@ -197,34 +184,26 @@ class RunCoordinator:
             if expected_generation is not None and (active_gen != expected_generation or mailbox is None):
                 return {"ok": False, "steered": False, "mode": "stale_generation", "session_id": session_id}
             is_active = session_id in self._active_sessions and mailbox is not None
+            if is_active and mailbox is not None:
+                if existing_only:
+                    receipt = uuid.uuid4().hex
+                    def applied():
+                        self._safe_append_message(session_id, "user", cleaned,
+                            metadata={"steered": True, "parent_request_id": active_rid, "receipt_id": receipt})
+                        self._hub.publish(session_id, "steer.applied", {
+                            "request_id": active_rid, "receipt_id": receipt, "prompt": cleaned,
+                        }, generation=active_gen)
+                    mailbox.post(cleaned, priority=MailPriority.STEER, sender="owner", on_applied=applied)
+                    return {"ok": True, "steered": True, "receipt_id": receipt, "session_id": session_id,
+                            "active_request_id": active_rid}
+                mailbox.steer(cleaned, sender="owner")
         if not is_active or mailbox is None:
             if existing_only:
                 return {"ok": True, "steered": False, "mode": "idle", "session_id": session_id}
             rid, _fut = self.submit(session_id, cleaned, multitask_strategy="enqueue")
-            return {
-                "ok": True,
-                "mode": "submitted",
-                "steered": False,
-                "request_id": rid,
-                "session_id": session_id,
-            }
-        if existing_only:
-            receipt = uuid.uuid4().hex
-            def applied():
-                self._store.append_message(session_id, "user", cleaned,
-                    metadata={"steered": True, "parent_request_id": active_rid, "receipt_id": receipt})
-                self._hub.publish(session_id, "steer.applied", {
-                    "request_id": active_rid, "receipt_id": receipt, "prompt": cleaned,
-                }, generation=active_gen)
-            mailbox.post(cleaned, priority=MailPriority.STEER, sender="owner", on_applied=applied)
-            return {"ok": True, "steered": True, "receipt_id": receipt, "session_id": session_id,
-                    "active_request_id": active_rid}
-        mailbox.steer(cleaned, sender="owner")
-        msg_id = self._store.append_message(
-            session_id,
-            "user",
-            cleaned,
-            metadata={"steered": True, "parent_request_id": active_rid},
+            return {"ok": True, "mode": "submitted", "steered": False, "request_id": rid, "session_id": session_id}
+        msg_id = self._safe_append_message(
+            session_id, "user", cleaned, metadata={"steered": True, "parent_request_id": active_rid},
         )
         try:
             self._hub.publish(
@@ -506,11 +485,29 @@ class RunCoordinator:
         if self._idle_restart is not None:
             self._idle_restart.end_work("turn", request_id)
 
+    def _safe_append_message(self, session_id: str, role: str, content: str, *, metadata: Mapping[str, Any] | None = None) -> int:
+        try:
+            return self._store.append_message(session_id, role, content, metadata=metadata)
+        except sqlite3.IntegrityError:
+            logger.debug("Skipping append_message for deleted session=%s", session_id)
+            return 0
+
+    def _safe_set_status(self, session_id: str, status: str) -> None:
+        try:
+            self._store.set_session_status(session_id, status)
+        except sqlite3.IntegrityError:
+            logger.debug("Skipping set_session_status for deleted session=%s", session_id)
+
     def _pop_next_ready(self) -> _QueuedRun | None:
         for sid, q in self._queues.items():
             if q and sid not in self._active_sessions:
+                item = q.popleft()
+                mb = TurnMailbox()
+                item.mailbox = mb
                 self._active_sessions.add(sid)
-                return q.popleft()
+                self._active_requests[sid] = item.request_id
+                self._mailboxes[sid] = mb
+                return item
         return None
 
     def _record_turn_start(self, item: _QueuedRun, gen: int, remaining_q: list[dict[str, Any]]) -> int:
@@ -548,13 +545,26 @@ class RunCoordinator:
             self._idle_restart.end_work("turn", item.request_id)
 
     def _run_item(self, item: _QueuedRun) -> None:
-        gen = self._hub.open_generation(item.session_id, request_id=item.request_id)
-        mailbox = TurnMailbox()
+        mailbox = item.mailbox or TurnMailbox()
         with self._doorbell:
-            self._active_requests[item.session_id] = item.request_id
-            self._active_generations[item.session_id] = gen
-            self._mailboxes[item.session_id] = mailbox
-            remaining_q = self._queue_snapshot_locked(item.session_id)
+            if mailbox.abort_event.is_set():
+                next_q = self._queue_snapshot_locked(item.session_id)
+                aborted_early = True
+            else:
+                gen = self._hub.open_generation(item.session_id, request_id=item.request_id)
+                self._active_requests[item.session_id] = item.request_id
+                self._active_generations[item.session_id] = gen
+                self._mailboxes[item.session_id] = mailbox
+                remaining_q = self._queue_snapshot_locked(item.session_id)
+                aborted_early = False
+        if aborted_early:
+            outcome = {"ok": False, "verdict": "interrupted", "content": ""}
+            self._store.settle_request(item.request_id, "interrupted", outcome)
+            self._safe_set_status(item.session_id, "queued" if next_q else "idle")
+            self._release_run(item)
+            if not item.future.done():
+                item.future.set_result(outcome)
+            return
         run_ctx_data: dict[str, Any] = {}
 
         def pending_review() -> dict[str, Any] | None:
@@ -635,14 +645,10 @@ class RunCoordinator:
                 )
             )
             if was_superseded:
-                settle(
-                    "interrupted",
-                    {"ok": False, "verdict": "interrupted", "content": ""},
-                )
+                settle("interrupted", {"ok": False, "verdict": "interrupted", "content": ""})
                 with self._doorbell:
                     next_q = self._queue_snapshot_locked(item.session_id)
-                self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
-                self._release_run(item)
+                self._safe_set_status(item.session_id, "queued" if next_q else "idle")
                 if not item.future.done():
                     item.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
                 return
@@ -686,16 +692,11 @@ class RunCoordinator:
             compact_trace = build_compact_tool_trace(result.get("tool_calls"))
             if compact_trace:
                 asst_metadata["tool_trace"] = compact_trace
-            self._store.append_message(
-                item.session_id,
-                "assistant",
-                content,
-                metadata=asst_metadata,
-            )
+            self._safe_append_message(item.session_id, "assistant", content, metadata=asst_metadata)
             settle("interrupted" if stopped else "failed" if incomplete else "completed", result)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
-            self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
+            self._safe_set_status(item.session_id, "queued" if next_q else "idle")
             completed_payload: dict[str, Any] = {
                 "request_id": item.request_id,
                 "verdict": result.get("verdict", "complete"),
@@ -721,24 +722,20 @@ class RunCoordinator:
                 )
             except StaleWriterError:
                 pass
-            self._release_run(item)
             item.future.set_result(result)
         except StaleWriterError:
-            # Do not emit stale content into the new stream. A missing receipt
-            # still needs a visible warning attached to the original request.
             record = self._store.get_request(item.request_id)
             review = unknown_tool_outcome(record["result"]) if record else None
             interruption = review or {"ok": False, "verdict": "interrupted", "content": ""}
             if review and record and record["status"] == "running":
-                self._store.append_message(
+                self._safe_append_message(
                     item.session_id, "assistant", review["content"],
                     metadata={"request_id": item.request_id, "verdict": review["verdict"]},
                 )
             settle("interrupted", interruption)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
-            self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
-            self._release_run(item)
+            self._safe_set_status(item.session_id, "queued" if next_q else "idle")
             if not item.future.done():
                 item.future.set_result(interruption)
         except Exception as exc:  # noqa: BLE001
@@ -754,7 +751,7 @@ class RunCoordinator:
             for part in parts:
                 if part["type"] == "tool" and part["status"] == "running":
                     part.update(status="failed", error="Interrupted before a result was confirmed.")
-            self._store.append_message(
+            self._safe_append_message(
                 item.session_id, "assistant", content,
                 metadata={"request_id": item.request_id, "verdict": "outcome_unknown" if review else "failed", "presentation": parts},
             )
@@ -762,7 +759,7 @@ class RunCoordinator:
             settle("failed", err_payload)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
-            self._store.set_session_status(item.session_id, "queued" if next_q else "idle")
+            self._safe_set_status(item.session_id, "queued" if next_q else "idle")
             try:
                 failed_evt = {
                     "request_id": item.request_id, "error": error, "content": content,
@@ -772,8 +769,10 @@ class RunCoordinator:
                 self._hub.publish(item.session_id, "run.failed", failed_evt, generation=gen)
             except Exception:  # noqa: BLE001
                 logger.debug("Suppressed exception", exc_info=True)
+            if not item.future.done():
+                item.future.set_result(review) if review else item.future.set_exception(exc)
+        finally:
             self._release_run(item)
-            item.future.set_result(review) if review else item.future.set_exception(exc)
 
     def _loop(self) -> None:
         while True:

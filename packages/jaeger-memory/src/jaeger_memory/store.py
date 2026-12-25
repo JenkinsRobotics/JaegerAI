@@ -241,6 +241,16 @@ class ToolOutputOffloader:
         return matches
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """sqlite3.Connection that commits/rolls back AND closes cleanly on `with` exit."""
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 class SqliteStateMemory:
     """Unified StateMemoryPort: LangGraph two-table WAL checkpoints+writes, facts, offloading & compaction."""
 
@@ -264,13 +274,13 @@ class SqliteStateMemory:
         return "jaeger_memory_sqlite"
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db_path), timeout=5.0, check_same_thread=False)
+        conn = sqlite3.connect(str(self._db_path), timeout=5.0, check_same_thread=False, factory=_ClosingConnection)
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA busy_timeout=5000;")
         return conn
 
     def _init_db(self) -> None:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute(
                 """CREATE TABLE IF NOT EXISTS checkpoints (
                     checkpoint_id TEXT PRIMARY KEY,
@@ -304,7 +314,7 @@ class SqliteStateMemory:
     def save_checkpoint(self, session_id: str, state: Mapping[str, Any]) -> str:
         cp_id = f"cp_{uuid.uuid4().hex[:12]}"
         payload = json.dumps(dict(state), default=str)
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute(
                 "INSERT INTO checkpoints(checkpoint_id, session_id, state_json, created_at) VALUES (?, ?, ?, ?)",
                 (cp_id, session_id, payload, time.time()),
@@ -319,7 +329,7 @@ class SqliteStateMemory:
     ) -> None:
         """Append incremental delta writes for a checkpoint (LangGraph two-table WAL pattern)."""
         now = time.time()
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             for idx, (channel, value) in enumerate(writes):
                 conn.execute(
                     """INSERT OR REPLACE INTO writes(
@@ -330,7 +340,7 @@ class SqliteStateMemory:
 
     def get_writes(self, checkpoint_id: str) -> list[dict[str, Any]]:
         """Read all recorded delta writes for ``checkpoint_id`` in deterministic order."""
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """SELECT task_id, idx, channel, value_json, created_at
                    FROM writes
@@ -350,7 +360,7 @@ class SqliteStateMemory:
         ]
 
     def load_checkpoint(self, checkpoint_id: str) -> Mapping[str, Any] | None:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT state_json FROM checkpoints WHERE checkpoint_id = ?",
                 (checkpoint_id,),
@@ -368,7 +378,7 @@ class SqliteStateMemory:
         return merged
 
     def latest_checkpoint(self, session_id: str) -> Mapping[str, Any] | None:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT state_json FROM checkpoints WHERE session_id = ? ORDER BY created_at DESC LIMIT 1",
                 (session_id,),
@@ -381,7 +391,7 @@ class SqliteStateMemory:
             return int(conn.execute("SELECT count(*) FROM facts").fetchone()[0])
 
     def remember(self, key: str, value: str, *, subject: str = "user", category: str | None = None) -> None:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             conn.execute(
                 """INSERT INTO facts(subject, key, value, category, updated_at)
                    VALUES (?, ?, ?, ?, ?)
@@ -391,7 +401,7 @@ class SqliteStateMemory:
             )
 
     def recall(self, key: str, *, subject: str = "user") -> str | None:
-        with self._connect() as conn:
+        with self._lock, self._connect() as conn:
             row = conn.execute(
                 "SELECT value FROM facts WHERE subject = ? AND key = ?",
                 (subject, key),

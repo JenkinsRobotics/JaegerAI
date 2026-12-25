@@ -152,6 +152,7 @@ def run_applescript(
         }
     cmd = ["osascript", "-l", language, "-e", script]
     if argv:
+        cmd.append("--")
         cmd.extend(argv)
     exec_fn = runner or subprocess.run
     try:

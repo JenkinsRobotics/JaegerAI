@@ -368,7 +368,11 @@ def _register_audio_stream_routes(
             return ws
         try:
             res = await asyncio.to_thread(transcribe_clip_fn, bytes(buf), require_speaker_gate=False)
-            text = str((res or {}).get("text") or "").strip() if isinstance(res, dict) else str(res or "").strip()
+            text = (
+                str((res or {}).get("transcript") or (res or {}).get("text") or "").strip()
+                if isinstance(res, dict)
+                else str(res or "").strip()
+            )
             await ws.send_json({"type": "transcript", "text": text, "final": True, "provider": "local_whisper"})
         except Exception as exc:
             logger.exception("Local transcription stream failed")

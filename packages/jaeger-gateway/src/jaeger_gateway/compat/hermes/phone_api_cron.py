@@ -7,13 +7,54 @@ import logging
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from aiohttp import web
 
 _log = logging.getLogger(__name__)
 
 from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
+
+
+def _parse_phone_recurrence(schedule: str, body: Mapping[str, Any]) -> dict[str, Any] | None:
+    raw_rec = body.get("recurrence")
+    if isinstance(raw_rec, Mapping) and (raw_rec.get("cron_expr") or raw_rec.get("interval_s")):
+        return dict(raw_rec)
+    if body.get("interval_s") is not None:
+        try:
+            iv = float(body["interval_s"])
+            if iv > 0:
+                return {"interval_s": iv}
+        except (TypeError, ValueError):
+            _log.debug("Ignoring invalid interval_s=%r in cron request", body.get("interval_s"))
+    sched = (schedule or "").strip()
+    if not sched or sched.lower() in ("one-shot", "once", "manual"):
+        return None
+    if len(sched.split()) == 5:
+        return {"cron_expr": sched}
+    low = sched.lower()
+    if low.startswith("every "):
+        tok = low[6:].strip().split()[0]
+        mult = {"s": 1.0, "sec": 1.0, "m": 60.0, "min": 60.0, "h": 3600.0, "hr": 3600.0, "d": 86400.0}
+        for suf, factor in sorted(mult.items(), key=lambda x: -len(x[0])):
+            if tok.endswith(suf) and tok[:-len(suf)].replace(".", "", 1).isdigit():
+                return {"interval_s": max(1.0, float(tok[:-len(suf)]) * factor)}
+    return None
+
+
+async def _sync_store_pause(store: Any, sid: str, job_id: str, row: Mapping[str, Any], paused: bool) -> None:
+    series_id = str(row.get("series_id") or (row.get("metadata") or {}).get("series_id") or "").strip()
+    if series_id and hasattr(store, "set_series_status"):
+        try:
+            await asyncio.to_thread(store.set_series_status, series_id, sid, "paused" if paused else "active")
+            return
+        except Exception:  # noqa: BLE001
+            _log.debug("set_series_status failed for %s; trying manage_routine", series_id, exc_info=True)
+    if hasattr(store, "manage_routine"):
+        try:
+            await asyncio.to_thread(store.manage_routine, sid, job_id, "pause" if paused else "resume", {})
+        except Exception:  # noqa: BLE001
+            _log.debug("manage_routine pause/resume failed for %s", job_id, exc_info=True)
 
 
 def _iso_or_none(val: Any) -> str | None:
@@ -312,32 +353,30 @@ def register_phone_cron_routes(
         profile = str(body.get("profile") or request.query.get("profile") or "default").strip() or "default"
         paused = bool(body.get("paused", False))
         due_at = body.get("due_at")
+        recurrence = _parse_phone_recurrence(schedule, body)
         if due_at is None:
-            due_at = time.time() + 3600.0
+            due_at = None if recurrence is not None else (time.time() + 3600.0)
         else:
             try:
                 due_at = float(due_at)
             except (TypeError, ValueError):
                 return json_error(400, "due_at must be a Unix timestamp")
         meta = {
-            "name": name,
-            "schedule": schedule,
-            "schedule_display": schedule or "one-shot",
-            "deliver": deliver,
-            "profile": profile,
-            "paused": paused,
-            "source": "phone_bridge",
+            "name": name, "schedule": schedule, "schedule_display": schedule or "one-shot",
+            "deliver": deliver, "profile": profile, "paused": paused, "source": "phone_bridge",
         }
         if _has_store_jobs():
             sid = str(body.get("session_id") or await asyncio.to_thread(_default_session_id))
-            created = await asyncio.to_thread(
-                store.create_scheduled_job,
-                session_id=sid,
-                prompt=prompt,
-                due_at=due_at,
-                metadata=meta,
-            )
+            try:
+                created = await asyncio.to_thread(
+                    store.create_scheduled_job, session_id=sid, prompt=prompt,
+                    due_at=due_at, metadata=meta, recurrence=recurrence,
+                )
+            except ValueError as exc:
+                return json_error(400, str(exc))
             jid = str(created.get("job_id") or created.get("id") or "")
+            if paused and jid:
+                await _sync_store_pause(store, sid, jid, created, True)
             state.update_section("cron_meta", lambda sec: {**sec, jid: meta})
             return no_store_json({"ok": True, "job": _format_job(created, meta)}, status=201)
         jid = f"job_{uuid.uuid4().hex[:12]}"
@@ -373,10 +412,12 @@ def register_phone_cron_routes(
         if "schedule" in changes:
             changes["schedule_display"] = changes["schedule"] or "one-shot"
         if _has_store_jobs():
+            sid = str(row.get("session_id") or _default_session_id())
             if "prompt" in body and isinstance(body["prompt"], str) and body["prompt"].strip():
-                sid = str(row.get("session_id") or _default_session_id())
                 if hasattr(store, "manage_routine"):
                     await asyncio.to_thread(store.manage_routine, sid, job_id, "edit", {"prompt": body["prompt"].strip()})
+            if "paused" in changes:
+                await _sync_store_pause(store, sid, job_id, row, bool(changes["paused"]))
             state.update_section("cron_meta", lambda sec: {**sec, job_id: {**sec.get(job_id, {}), **changes}})
             _r2, updated = await asyncio.to_thread(_find_job, job_id)
             return no_store_json({"ok": True, "job": updated})
@@ -399,6 +440,8 @@ def register_phone_cron_routes(
         if formatted is None or row is None:
             return json_error(404, f"Cron job '{job_id}' not found.")
         if _has_store_jobs():
+            sid = str(row.get("session_id") or _default_session_id())
+            await _sync_store_pause(store, sid, job_id, row, paused)
             state.update_section("cron_meta", lambda sec: {**sec, job_id: {**sec.get(job_id, {}), "paused": paused}})
         else:
             def _upd(sec: dict[str, Any]) -> dict[str, Any]:

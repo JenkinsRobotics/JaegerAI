@@ -37,8 +37,6 @@ WEB_USER = web.RequestKey("jaeger_web_user", str) if hasattr(web, "RequestKey") 
 
 
 def _token_digest(raw_token: str) -> str:
-    if len(raw_token) == 64 and all(c in "0123456789abcdef" for c in raw_token):
-        return raw_token
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
 
@@ -296,14 +294,19 @@ class WebLogin:
             stream.close()
         session.streams.clear()
 
-    def _revoke(self, token: str, *, persist: bool = True) -> None:
-        if not token:
+    def _revoke_digest(self, digest: str, *, persist: bool = True) -> None:
+        if not digest:
             return
-        session = self.sessions.pop(_token_digest(token), None)
+        session = self.sessions.pop(digest, None)
         if session:
             self._close_runtime_session(session)
             if persist:
                 self._save_sessions()
+
+    def _revoke(self, token: str, *, persist: bool = True) -> None:
+        if not token:
+            return
+        self._revoke_digest(_token_digest(token), persist=persist)
 
     def _prune(self) -> None:
         if not self.sessions:
@@ -313,7 +316,7 @@ class WebLogin:
         changed = False
         for digest, session in list(self.sessions.items()):
             if now >= session.expires or session.revision != revision:
-                self._revoke(digest, persist=False)
+                self._revoke_digest(digest, persist=False)
                 changed = True
         if changed:
             self._save_sessions()
@@ -350,7 +353,7 @@ class WebLogin:
                 session.expires = now + _SESSION_TTL_S
                 if session.expiry:
                     session.expiry.cancel()
-                session.expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke, digest)
+                session.expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke_digest, digest)
                 self._save_sessions()
             return session
         return None
@@ -434,11 +437,11 @@ class WebLogin:
                     self._prune()
                     self._revoke(request.cookies.get(_COOKIE, ""), persist=False)
                     if len(self.sessions) >= 64:
-                        self._revoke(next(iter(self.sessions)), persist=False)
+                        self._revoke_digest(next(iter(self.sessions)), persist=False)
                     token = secrets.token_urlsafe(32)
                     digest = _token_digest(token)
                     self.sessions[digest] = _Session(username, revision, self._origin(request), time.time() + _SESSION_TTL_S)
-                    self.sessions[digest].expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke, digest)
+                    self.sessions[digest].expiry = asyncio.get_running_loop().call_later(_SESSION_TTL_S, self._revoke_digest, digest)
                     await asyncio.to_thread(self._save_sessions)
                     response = web.HTTPSeeOther(target, headers=_NO_STORE)
                     response.set_cookie(

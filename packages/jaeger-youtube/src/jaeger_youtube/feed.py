@@ -7,7 +7,9 @@ Persists sources and chronological items in SQLite WAL under ~/.jaeger/personal_
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import re
+import socket
 import sqlite3
 import threading
 import time
@@ -84,9 +86,64 @@ class FeedItem:
         return asdict(self)
 
 
+_DEFAULT_URLOPEN = urllib.request.urlopen
+
+
+def _is_non_public_ip(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr.strip("[]"))
+    except ValueError:
+        return False
+    return bool(
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+        or not ip.is_global
+    )
+
+
+def _validate_public_http_url(url: str) -> str:
+    clean = str(url or "").strip()
+    parsed = urlsplit(clean)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("Only public http:// and https:// URLs are permitted.")
+    if parsed.username or parsed.password:
+        raise ValueError("URLs with embedded credentials are not supported.")
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if not host or host in ("localhost", "0.0.0.0", "metadata.google.internal") or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError(f"Blocked local or internal host: {host or clean}")
+    if _is_non_public_ip(host):
+        raise ValueError(f"Blocked non-public IP address: {host}")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80), type=socket.SOCK_STREAM)
+    except socket.gaierror:
+        infos = []
+    for _fam, _type, _proto, _canon, sockaddr in infos:
+        if sockaddr and _is_non_public_ip(str(sockaddr[0])):
+            raise ValueError(f"Blocked host resolving to non-public IP: {host}")
+    return clean
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        _validate_public_http_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_SAFE_OPENER = urllib.request.build_opener(_SafeRedirectHandler())
+
+
 def _fetch_text(url: str, timeout: float = 8.0, max_bytes: int = 1_500_000) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": _USER_AGENT, "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+    safe_url = _validate_public_http_url(url)
+    req = urllib.request.Request(safe_url, headers={"User-Agent": _USER_AGENT, "Accept": "application/atom+xml, application/rss+xml, application/xml, text/xml, text/html;q=0.8"})
+    open_fn = _SAFE_OPENER.open if urllib.request.urlopen is _DEFAULT_URLOPEN else urllib.request.urlopen
+    with open_fn(req, timeout=timeout) as resp:  # noqa: S310
+        final_url = resp.geturl() if hasattr(resp, "geturl") else safe_url
+        if final_url:
+            _validate_public_http_url(final_url)
         raw = resp.read(max_bytes)
     return raw.decode("utf-8", errors="replace")
 
@@ -151,6 +208,7 @@ def resolve_feed_url(raw_input: str, *, fetch_html: bool = True) -> dict[str, st
         raise ValueError("Enter a valid HTTP/HTTPS URL, YouTube @handle, or r/community.")
     if parsed.username or parsed.password:
         raise ValueError("URLs with embedded credentials are not supported.")
+    _validate_public_http_url(raw)
 
     host = parsed.hostname.lower().removeprefix("www.") if parsed.hostname else ""
     path = parsed.path or ""
@@ -239,6 +297,7 @@ def resolve_feed_url(raw_input: str, *, fetch_html: bool = True) -> dict[str, st
                     href = f"{parsed.scheme}://{parsed.netloc}{href}"
                 elif "://" not in href:
                     href = f"{parsed.scheme}://{parsed.netloc}/{href.lstrip('/')}"
+                href = _validate_public_http_url(href)
                 m_t = _TITLE_RE.search(html)
                 title = _clean_text(m_t.group(1), 80) if m_t else host
                 return {"kind": "rss", "title": title or host, "url": raw, "feed_url": href}

@@ -255,6 +255,7 @@ class WhisperSTTWindow(WakeMissNotifier):
             maxsize=output_queue_max_phrases,
         )
 
+        self._buf_lock = threading.RLock()
         self._ring: deque[np.ndarray] = deque(maxlen=self._window_frames)
         #: Normalized words already handed out as final — the cursor.
         #: Bounded so a long session can't grow it without limit; only
@@ -319,13 +320,14 @@ class WhisperSTTWindow(WakeMissNotifier):
             # new acoustic context; carrying the old cursor across would
             # make the first post-pause overlap search align against
             # words the speaker has long since moved past.
-            self._ring.clear()
-            self._committed_words.clear()
-            self._prev_tail = []
-            self._no_anchor = 0
-            self._last_partial = ""
-            self._frames_since_commit = 0
-            self._in_speech = False
+            with self._buf_lock:
+                self._ring.clear()
+                self._committed_words.clear()
+                self._prev_tail = []
+                self._no_anchor = 0
+                self._last_partial = ""
+                self._frames_since_commit = 0
+                self._in_speech = False
 
     def open_followup(self) -> None:
         if self.require_wake_word:
@@ -384,8 +386,9 @@ class WhisperSTTWindow(WakeMissNotifier):
             while True:
                 chunk = self.mic.q.get_nowait()
                 mono = chunk[:, 0].astype(np.float32).reshape(-1)
-                self._ring.append(mono)
-                self._frames_since_commit += 1
+                with self._buf_lock:
+                    self._ring.append(mono)
+                    self._frames_since_commit += 1
                 rms = float(np.sqrt(np.mean(np.square(mono)))) if mono.size else 0.0
                 if rms >= self.energy_threshold:
                     if not self._in_speech and self._on_speech_detected \
@@ -404,9 +407,11 @@ class WhisperSTTWindow(WakeMissNotifier):
         quiet.  The energy gate is not optional: with no VAD, a silent
         room would otherwise be decoded ~1x/second forever and emit a
         stream of ``[BLANK_AUDIO]`` markers."""
-        if not self._ring:
-            return None
-        audio = np.concatenate(list(self._ring)).astype(np.float32)
+        with self._buf_lock:
+            if not self._ring:
+                return None
+            chunks = list(self._ring)
+        audio = np.concatenate(chunks).astype(np.float32)
         if audio.size < self._min_transcribe_samples:
             return None
         rms = float(np.sqrt(np.mean(np.square(audio))))

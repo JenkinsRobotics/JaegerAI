@@ -558,6 +558,7 @@ class DiscordChannelPoller:
         mention_tokens: list[str] | None = None,
         ambient_buffer: AmbientRoomBuffer | None = None,
         loop_guard: BotLoopGuard | None = None,
+        skip_initial_backlog: bool = False,
     ) -> None:
         self._token = _validate_token((bot_token or "").strip())
         self._base = _validate_webhook_url(api_base.rstrip("/"))
@@ -573,6 +574,8 @@ class DiscordChannelPoller:
         self._ambient = ambient_buffer or AmbientRoomBuffer()
         self._loop_guard = loop_guard or BotLoopGuard()
         self._opener = _safe_opener()
+        self._skip_initial_backlog = bool(skip_initial_backlog)
+        self._seeded_channels: set[str] = set()
         self._last_id: dict[str, str] = {}
 
     @property
@@ -591,6 +594,13 @@ class DiscordChannelPoller:
         processed = 0
         for cid in self._channels:
             msgs = await asyncio.to_thread(self._fetch_channel_sync, cid)
+            if self._skip_initial_backlog and cid not in self._seeded_channels:
+                self._seeded_channels.add(cid)
+                for msg in msgs:
+                    mid = str(msg.get("id") or "").strip()
+                    if mid:
+                        self._last_id[cid] = mid
+                continue
             for msg in msgs:
                 mid = str(msg.get("id") or "").strip()
                 if not mid:
@@ -648,6 +658,7 @@ class SlackChannelPoller:
         auto_reply_owner: bool = False,
         api_base: str = "https://slack.com/api",
         poll_interval_s: float = 4.0,
+        skip_initial_backlog: bool = False,
     ) -> None:
         self._token = _validate_token((bot_token or "").strip())
         self._base = _validate_webhook_url(api_base.rstrip("/"))
@@ -660,6 +671,8 @@ class SlackChannelPoller:
         self._auto_reply = bool(auto_reply_owner)
         self._poll_interval_s = max(0.5, float(poll_interval_s))
         self._opener = _safe_opener()
+        self._skip_initial_backlog = bool(skip_initial_backlog)
+        self._seeded_channels: set[str] = set()
         self._oldest_ts: dict[str, str] = {}
 
     def _fetch_channel_sync(self, channel_id: str) -> list[dict[str, Any]]:
@@ -683,6 +696,13 @@ class SlackChannelPoller:
         processed = 0
         for cid in self._channels:
             msgs = await asyncio.to_thread(self._fetch_channel_sync, cid)
+            if self._skip_initial_backlog and cid not in self._seeded_channels:
+                self._seeded_channels.add(cid)
+                for msg in msgs:
+                    ts = str(msg.get("ts") or "").strip()
+                    if ts:
+                        self._oldest_ts[cid] = ts
+                continue
             for msg in msgs:
                 ts = str(msg.get("ts") or "").strip()
                 if not ts:
@@ -729,6 +749,7 @@ class MatrixChannelPoller:
         bot_user_id: str | None = None,
         auto_reply_owner: bool = False,
         poll_interval_s: float = 4.0,
+        skip_initial_backlog: bool = False,
     ) -> None:
         self._base = _validate_webhook_url((homeserver_url or "").strip().rstrip("/"))
         self._token = _validate_token((access_token or "").strip())
@@ -746,6 +767,8 @@ class MatrixChannelPoller:
         self._auto_reply = bool(auto_reply_owner)
         self._poll_interval_s = max(0.5, float(poll_interval_s))
         self._opener = _safe_opener()
+        self._skip_initial_backlog = bool(skip_initial_backlog)
+        self._seeded_sync = False
         self._next_batch: str | None = None
         self._seen_events: set[str] = set()
 
@@ -771,6 +794,9 @@ class MatrixChannelPoller:
         next_batch = str(payload.get("next_batch") or "").strip()
         if next_batch:
             self._next_batch = next_batch
+        if self._skip_initial_backlog and not self._seeded_sync:
+            self._seeded_sync = True
+            return 0
         rooms = payload.get("rooms")
         joined = rooms.get("join") if isinstance(rooms, dict) else None
         if not isinstance(joined, dict):

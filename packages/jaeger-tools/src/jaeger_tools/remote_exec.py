@@ -395,6 +395,80 @@ def probe_tailscale_ssh(
     return res
 
 
+_SHELL_CHAIN_METACHARS_RE = re.compile(r"[;|&`\r\n<>]|\$\(|<\(|>\(")
+
+
+def _check_allowed_prefixes(clean_cmd: str, cfg: "RemoteHostConfig") -> None:
+    if not cfg.allowed_prefixes:
+        return
+    if _SHELL_CHAIN_METACHARS_RE.search(clean_cmd):
+        raise RemoteExecError(
+            f"Command contains shell chaining or redirection disallowed with allowed_prefixes on host {cfg.alias!r}"
+        )
+    for prefix in cfg.allowed_prefixes:
+        if not prefix or not clean_cmd.startswith(prefix):
+            continue
+        if prefix[-1].isspace() or len(clean_cmd) == len(prefix) or clean_cmd[len(prefix)].isspace():
+            return
+    raise RemoteExecError(
+        f"Command is not permitted by allowed_prefixes on host {cfg.alias!r}"
+    )
+
+
+def _probe_registered_host(
+    cfg: "RemoteHostConfig",
+    *,
+    ssh_bin: str = "ssh",
+    timeout_s: float = 6.0,
+    runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> dict[str, Any]:
+    """Probe an already-registered RemoteHostConfig preserving user, port, identity_file, and IPv6/long hostnames."""
+    valid = cfg.validated()
+    strict = valid.strict_host_key if valid.strict_host_key in _VALID_STRICT_MODES else "yes"
+    argv = [
+        ssh_bin,
+        "-n",
+        "-T",
+        "-a",
+        "-x",
+        "-o", "ClearAllForwardings=yes",
+        "-o", "BatchMode=yes",
+        "-o", f"StrictHostKeyChecking={strict}",
+        "-o", "UpdateHostKeys=no",
+        "-o", "ConnectTimeout=4",
+        "-o", "ConnectionAttempts=1",
+        "-p", str(valid.port),
+    ]
+    if valid.identity_file:
+        argv.extend(["-i", str(Path(valid.identity_file).expanduser())])
+    target = f"{valid.user}@{valid.hostname}" if valid.user else valid.hostname
+    argv.extend(["--", target, "hostname"])
+    exec_fn = runner or subprocess.run
+    extra_kw: dict[str, Any] = {"encoding": "utf-8", "errors": "replace"} if runner is None else {}
+    try:
+        proc = exec_fn(
+            argv,
+            capture_output=True,
+            text=True,
+            timeout=max(2.0, min(float(timeout_s), 20.0)),
+            check=False,
+            **extra_kw,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"reachable": False, "alias": valid.alias, "target": target, "error": redact_text(str(exc))[:400]}
+    out = redact_text((proc.stdout or "").strip())
+    err = redact_text((proc.stderr or "").strip())
+    ok = proc.returncode == 0 and bool(out)
+    return {
+        "reachable": ok,
+        "alias": valid.alias,
+        "target": target,
+        "remote_hostname": out.splitlines()[0].strip() if ok else "",
+        "returncode": proc.returncode,
+        "stderr": err[:400],
+    }
+
+
 def _match_score(query: str, *fields: str) -> int:
     q = (query or "").strip().lower()
     if not q:
@@ -520,7 +594,7 @@ def connect_remote_host(
     if existing_matches and existing_matches[0][0] >= 75:
         cfg = existing_matches[0][1]
         if probe:
-            p = probe_ssh_alias(cfg.hostname, strict_host_key=cfg.strict_host_key, ssh_bin=ssh_bin, runner=runner)
+            p = _probe_registered_host(cfg, ssh_bin=ssh_bin, runner=runner)
             if p.get("reachable"):
                 return {
                     "ok": True,
@@ -1013,10 +1087,7 @@ class SSHBackend:
         clean_cmd = (command or "").strip()
         if not clean_cmd or len(clean_cmd) > 8000:
             raise RemoteExecError("command must be 1-8000 characters")
-        if cfg.allowed_prefixes and not any(clean_cmd.startswith(p) for p in cfg.allowed_prefixes):
-            raise RemoteExecError(
-                f"Command is not permitted by allowed_prefixes on host {cfg.alias!r}"
-            )
+        _check_allowed_prefixes(clean_cmd, cfg)
         clean_log = cls._sanitize_log_file(log_file)
         job_id = uuid.uuid4().hex[:10]
         if cls._is_windows_target(cfg, clean_cmd, clean_log, shell=shell):
@@ -1088,14 +1159,8 @@ class SSHBackend:
         max_len = 16_000 if _skip_prefix_check else 8000
         if not clean_cmd or len(clean_cmd) > max_len:
             raise RemoteExecError(f"command must be 1-{max_len} characters")
-        if (
-            not _skip_prefix_check
-            and cfg.allowed_prefixes
-            and not any(clean_cmd.startswith(p) for p in cfg.allowed_prefixes)
-        ):
-            raise RemoteExecError(
-                f"Command is not permitted by allowed_prefixes on host {cfg.alias!r}"
-            )
+        if not _skip_prefix_check:
+            _check_allowed_prefixes(clean_cmd, cfg)
         argv = [
             self._ssh_bin,
             "-n",

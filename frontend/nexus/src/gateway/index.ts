@@ -189,8 +189,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     }
   };
 
+  const wsBaseUrl = toWebSocketUrl(origin);
+  const authTok = typeof options.authToken === 'string' ? options.authToken.trim() : '';
+  const wsUrl = authTok ? `${wsBaseUrl}${wsBaseUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(authTok)}` : wsBaseUrl;
   const socket = new RpcSocket({
-    url: toWebSocketUrl(origin),
+    url: wsUrl,
     clientId: newClientId(),
     reconnect: options.reconnect,
     reconnectDelaysMs: options.reconnectDelaysMs,
@@ -219,7 +222,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
       if (event.event === 'request.cancel') {
         const promptId = text(event.payload.prompt_id);
-        if (promptId) openRequests.delete(promptId);
+        if (promptId) {
+          openRequests.delete(promptId);
+          emit({ type: 'request.answered', requestId: promptId });
+        }
         return;
       }
       for (const translated of translateEvent(event, drafts)) emit(translated);
@@ -252,12 +258,14 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         generations.set(sessionId, snapshot.handle.execution_generation);
       }
       const messages = snapshot.messages.map(toHistoryMessage).filter((m): m is HistoryMessage => m !== null);
+      emit({ type: 'history', messages });
       for (const prompt of snapshot.open_requests ?? []) {
         openRequests.set(prompt.prompt_id, prompt);
         emit(toRequestOpenEvent(prompt));
       }
-      emit({ type: 'history', messages });
-      if (!isResume && snapshot.handle.execution_state) emit({ type: 'turn.state', state: snapshot.handle.execution_state });
+      if (snapshot.handle.execution_state && (!isResume || snapshot.handle.execution_state !== 'idle')) {
+        emit({ type: 'turn.state', state: snapshot.handle.execution_state });
+      }
       return messages;
     })().finally(() => {
       if (ticket === selection) resuming = null;

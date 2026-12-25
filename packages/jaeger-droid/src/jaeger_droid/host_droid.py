@@ -781,10 +781,16 @@ class HostDroidEmbodiment:
                     pass
             await proc.communicate()
 
-    def _run_look_around(self, waypoints: list[tuple[float, float]], dwell_s: float, restore_tracking: bool) -> None:
+    def _run_look_around(
+        self,
+        waypoints: list[tuple[float, float]],
+        dwell_s: float,
+        restore_tracking: bool,
+        stop_ev: threading.Event,
+    ) -> None:
         try:
             for pan, tilt in waypoints:
-                if self._scan_stop.is_set():
+                if stop_ev.is_set():
                     break
                 with self._lock:
                     if self._is_estop_engaged() or self._sleeping:
@@ -792,13 +798,14 @@ class HostDroidEmbodiment:
                     zoom = float(self._pose["zoom"])
                     self._pose.update({"pan_deg": pan, "tilt_deg": tilt})
                 self._dispatch_gimbal_hw(pan=pan, tilt=tilt, zoom=zoom)
-                if self._scan_stop.wait(dwell_s):
+                if stop_ev.wait(dwell_s):
                     break
         finally:
             with self._lock:
-                self._scanning = False
-                if restore_tracking and not self._sleeping and not self._is_estop_engaged() and not self._scan_stop.is_set():
-                    self._pose["tracking"] = True
+                if self._scan_stop is stop_ev:
+                    self._scanning = False
+                    if restore_tracking and not self._sleeping and not self._is_estop_engaged() and not stop_ev.is_set():
+                        self._pose["tracking"] = True
 
     def cancel_gesture(self) -> None:
         """Immediately cancel any queued multi-step gimbal gesture (e.g. on barge-in or E-Stop)."""
@@ -995,10 +1002,11 @@ class HostDroidEmbodiment:
                     (0.0, 14.0),
                     (0.0, 0.0),
                 ]
-                self._scan_stop = threading.Event()
+                stop_ev = threading.Event()
+                self._scan_stop = stop_ev
                 t = threading.Thread(
                     target=self._run_look_around,
-                    args=(waypoints, dwell_s, restore_tracking),
+                    args=(waypoints, dwell_s, restore_tracking, stop_ev),
                     name="jaeger-droid-look-around",
                     daemon=True,
                 )

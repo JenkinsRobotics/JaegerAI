@@ -99,6 +99,16 @@ def _slugify(text: str) -> str:
     return cleaned[:42].strip("-") or "improvement"
 
 
+class _ClosingConnection(sqlite3.Connection):
+    """sqlite3.Connection that commits/rolls back AND closes cleanly on `with` exit."""
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            return super().__exit__(exc_type, exc_val, exc_tb)
+        finally:
+            self.close()
+
+
 class AutoDreamEngine:
     """SQLite-backed idle consolidation, graph seeding & verified self-improvement proposal engine."""
 
@@ -135,7 +145,7 @@ class AutoDreamEngine:
             return self._active_cycles > 0
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self._db), timeout=10.0)
+        conn = sqlite3.connect(str(self._db), timeout=10.0, factory=_ClosingConnection)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("PRAGMA synchronous=NORMAL")
@@ -403,20 +413,26 @@ class AutoDreamEngine:
                 continue
             slug = f"autodream-workflow-{_slugify(bucket)}"
             with self._lock, self._connect() as conn:
-                prior = conn.execute(
-                    """SELECT evidence_count, status FROM autodream_proposals
+                prior_rows = conn.execute(
+                    """SELECT slug, evidence_count, status FROM autodream_proposals
                        WHERE slug = ? OR slug LIKE ?
-                       ORDER BY evidence_count DESC, created_at DESC LIMIT 1""",
+                       ORDER BY evidence_count DESC, created_at DESC""",
                     (slug, f"{slug}-v%"),
-                ).fetchone()
+                ).fetchall()
             # Iterative procedural skill refinement: once >= 2 additional verified runs
-            # accumulate after a prior proposal, draft a refined vN playbook instead of freezing forever.
+            # accumulate after a prior proposal, draft the next monotonic vN playbook.
             version = 1
-            if prior is not None:
-                prior_count = int(prior["evidence_count"] or 0)
+            if prior_rows:
+                prior_count = max(int(r["evidence_count"] or 0) for r in prior_rows)
                 if count < prior_count + 2:
                     continue
-                version = max(2, (count - prior_count) // 2 + 1)
+                max_ver = 1
+                for r in prior_rows:
+                    rslug = str(r["slug"] or "")
+                    m_ver = re.search(r"-v(\d+)$", rslug)
+                    if m_ver:
+                        max_ver = max(max_ver, int(m_ver.group(1)))
+                version = max_ver + 1
             prop_slug = slug if version == 1 else f"{slug}-v{version}"
             with self._lock, self._connect() as conn:
                 dup = conn.execute(

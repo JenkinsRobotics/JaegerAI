@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -151,16 +152,34 @@ class AcpWorktreeManager:
         wt_path = self._root / safe
         branch = f"jaeger-acp/{safe}"
 
+        def _same_git_repo(candidate: Path) -> bool:
+            c1 = self._run_git(["rev-parse", "--git-common-dir"], cwd=candidate, timeout_s=5.0)
+            c2 = self._run_git(["rev-parse", "--git-common-dir"], cwd=resolved_repo, timeout_s=5.0)
+            if c1.returncode != 0 or c2.returncode != 0:
+                return False
+            p1 = (candidate / c1.stdout.strip()).resolve() if not Path(c1.stdout.strip()).is_absolute() else Path(c1.stdout.strip()).resolve()
+            p2 = (resolved_repo / c2.stdout.strip()).resolve() if not Path(c2.stdout.strip()).is_absolute() else Path(c2.stdout.strip()).resolve()
+            return p1 == p2
+
         if (wt_path / ".git").exists():
             wt_top = self.resolve_repo_root(wt_path)
             if wt_top == wt_path.resolve():
-                return wt_path, True
-            if require_isolation:
-                raise AcpWorktreeError(
-                    f"Existing worktree directory '{wt_path}' is corrupted or points to another checkout.",
-                    code="worktree_corrupted",
-                )
-            return resolved_repo, False
+                if _same_git_repo(wt_path):
+                    return wt_path, True
+                # Thread switched repositories: allocate a repo-scoped worktree instead of reusing another repo's checkout!
+                repo_tag = hashlib.sha256(str(resolved_repo).encode("utf-8")).hexdigest()[:8]
+                safe = f"{safe[:72]}_{repo_tag}"
+                wt_path = self._root / safe
+                branch = f"jaeger-acp/{safe}"
+                if (wt_path / ".git").exists() and self.resolve_repo_root(wt_path) == wt_path.resolve() and _same_git_repo(wt_path):
+                    return wt_path, True
+            else:
+                if require_isolation:
+                    raise AcpWorktreeError(
+                        f"Existing worktree directory '{wt_path}' is corrupted or points to another checkout.",
+                        code="worktree_corrupted",
+                    )
+                return resolved_repo, False
 
         if wt_path.exists():
             if require_isolation:

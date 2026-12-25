@@ -210,6 +210,7 @@ def create_reminder(
     if due_dt is not None:
         due_block = (
             "set dueDate to current date\n"
+            "set day of dueDate to 1\n"
             f"set year of dueDate to {due_dt.year}\n"
             f"set month of dueDate to {due_dt.month}\n"
             f"set day of dueDate to {due_dt.day}\n"

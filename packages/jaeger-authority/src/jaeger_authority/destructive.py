@@ -435,10 +435,32 @@ def shell_command_reason(command: str, depth: int = 0) -> str | None:
                 return "python heredoc deletes files"
 
     # Windows PowerShell / cmd /c commands use non-POSIX quoting (backticks, `cmd /c "echo|..."`,
-    # PowerShell `$()` expressions) — inspect them with Windows-aware destructive rules instead
-    # of failing closed on POSIX shlex tokenization.
+    # PowerShell `$()` expressions) — inspect them with Windows-aware destructive rules, while
+    # STILL checking POSIX command substitutions and chained stages so `cmd /c true; rm -rf /`
+    # cannot bypass POSIX destructive checks on macOS/Linux.
     if _WIN_SHELL_PREFIX.match(shell_only):
-        return _windows_shell_reason(text)
+        win_reason = _windows_shell_reason(text)
+        if win_reason:
+            return win_reason
+        for m in _SUBST.finditer(shell_only):
+            inner = m.group(1) or m.group(2) or ""
+            if inner:
+                inner_reason = shell_command_reason(inner, depth + 1)
+                if inner_reason:
+                    return inner_reason
+        tokens, ok = _tokenize_line(shell_only)
+        if not ok:
+            return "unparseable shell syntax (fail-closed)"
+        pipelines = _split_pipelines(tokens)
+        for p_idx, pipeline in enumerate(pipelines):
+            for s_idx, raw_stage in enumerate(pipeline):
+                if p_idx == 0 and s_idx == 0:
+                    continue
+                stage, _ = _extract_redirection_targets(raw_stage)
+                reason = _command_reason(stage, depth)
+                if reason:
+                    return reason
+        return None
 
     for m in _SUBST.finditer(shell_only):
         inner = m.group(1) or m.group(2) or ""

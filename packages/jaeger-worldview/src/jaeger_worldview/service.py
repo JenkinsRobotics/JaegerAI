@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
@@ -78,8 +79,8 @@ class WorldviewService:
             }
 
     def reload_provider(self) -> None:
-        layers = {layer.layer_id: layer for layer in self._provider.layers()}
         events = {ev.event_id: ev for ev in self._provider.load_events()}
+        layers = {layer.layer_id: layer for layer in self._provider.layers()}
         with self._lock:
             self._layers = layers
             self._events = events
@@ -337,12 +338,22 @@ class WorldviewService:
             if prev is None:
                 raise WorldviewNotFoundError(f"Unknown Worldview command_id: {cid!r}")
             if isinstance(camera, Mapping) and "latitude" in camera and "longitude" in camera:
+                try:
+                    lat = float(camera["latitude"])
+                    lon = float(camera["longitude"])
+                    alt = float(camera.get("altitude_m", 2_800_000.0))
+                    hdg = float(camera.get("heading_deg", 0.0))
+                    pitch = float(camera.get("pitch_deg", -45.0))
+                except (TypeError, ValueError) as exc:
+                    raise WorldviewValidationError(f"Invalid camera coordinate: {exc}") from exc
+                if not all(math.isfinite(v) for v in (lat, lon, alt, hdg, pitch)):
+                    raise WorldviewValidationError("Camera coordinates must be finite numbers.")
                 rec.camera = WorldviewCameraRef(
-                    latitude=float(camera["latitude"]),
-                    longitude=float(camera["longitude"]),
-                    altitude_m=float(camera.get("altitude_m", 2_800_000.0)),
-                    heading_deg=float(camera.get("heading_deg", 0.0)),
-                    pitch_deg=float(camera.get("pitch_deg", -45.0)),
+                    latitude=lat,
+                    longitude=lon,
+                    altitude_m=alt,
+                    heading_deg=hdg,
+                    pitch_deg=pitch,
                 )
             updated = WorldviewCommandReceipt(
                 command_id=prev.command_id,

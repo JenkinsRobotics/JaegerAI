@@ -361,23 +361,23 @@ class ResourceGovernor:
         """Hardware/embodiment emergency stop — immediately halts idle autonomy and latches E-Stop."""
         hooks_to_call: list[Callable[[str], None]] = []
         evict_model: str | None = None
-        with self._lock:
-            self._estop_active = True
-            self._idle_life_enabled = False
-            if self._active_lease is not None and self._active_lease.tier >= PriorityTier.AWARENESS_SAFETY:
-                evict_model = self._active_lease.model_id
-                self._active_lease = None
-                self._active_lease_refs = 0
-            hooks_to_call = list(self._preempt_hooks)
-            latch = self._estop_latch
-            covered = set(self._residency_backends)
-        if latch is not None and not getattr(latch, "engaged", False):
-            latch.engage(reason, source="operator")
-        if evict_model is not None:
-            if covered:
-                with self._eviction_lock:
+        with self._eviction_lock:
+            with self._lock:
+                self._estop_active = True
+                self._idle_life_enabled = False
+                if self._active_lease is not None and self._active_lease.tier >= PriorityTier.AWARENESS_SAFETY:
+                    evict_model = self._active_lease.model_id
+                    self._active_lease = None
+                    self._active_lease_refs = 0
+                hooks_to_call = list(self._preempt_hooks)
+                latch = self._estop_latch
+                covered = set(self._residency_backends)
+            if latch is not None and not getattr(latch, "engaged", False):
+                latch.engage(reason, source="operator")
+            if evict_model is not None:
+                if covered:
                     self._evict_conflicting_backends(target_model_id="", target_backend="", reason=f"estop:{reason}")
-            self._run_unload_hooks(evict_model, f"estop:{reason}", skip_backends=covered)
+                self._run_unload_hooks(evict_model, f"estop:{reason}", skip_backends=covered)
         for fn in hooks_to_call:
             try:
                 fn(f"estop:{reason}")
@@ -400,28 +400,28 @@ class ResourceGovernor:
         """Enter Tier 1 Owner Work, preempting lower-priority background/idle leases immediately."""
         hooks_to_call: list[Callable[[str], None]] = []
         evict_model: str | None = None
-        with self._lock:
-            self._active_owner_runs += 1
-            self._last_owner_activity_at = time.time()
-            if self._active_lease is not None and self._active_lease.tier > PriorityTier.OWNER_WORK:
-                evict_model = self._active_lease.model_id
-                self._active_lease = None
-                self._active_lease_refs = 0
-                self._preemption_count += 1
-                hooks_to_call = list(self._preempt_hooks)
-            elif self._preempt_hooks:
-                self._preemption_count += 1
-                hooks_to_call = list(self._preempt_hooks)
-            covered = set(self._residency_backends)
-        if evict_model is not None:
-            if covered:
-                with self._eviction_lock:
+        with self._eviction_lock:
+            with self._lock:
+                self._active_owner_runs += 1
+                self._last_owner_activity_at = time.time()
+                if self._active_lease is not None and self._active_lease.tier > PriorityTier.OWNER_WORK:
+                    evict_model = self._active_lease.model_id
+                    self._active_lease = None
+                    self._active_lease_refs = 0
+                    self._preemption_count += 1
+                    hooks_to_call = list(self._preempt_hooks)
+                elif self._preempt_hooks:
+                    self._preemption_count += 1
+                    hooks_to_call = list(self._preempt_hooks)
+                covered = set(self._residency_backends)
+            if evict_model is not None:
+                if covered:
                     self._evict_conflicting_backends(
                         target_model_id="",
                         target_backend="",
                         reason=f"owner_preempt:{reason}",
                     )
-            self._run_unload_hooks(evict_model, f"owner_preempt:{reason}", skip_backends=covered)
+                self._run_unload_hooks(evict_model, f"owner_preempt:{reason}", skip_backends=covered)
         for fn in hooks_to_call:
             try:
                 fn(reason)
@@ -467,6 +467,8 @@ class ResourceGovernor:
                     ok, reason = self.can_run_idle_life()
                     if not ok:
                         return False, reason
+                if tier == PriorityTier.AWARENESS_SAFETY and self._is_estop_active():
+                    return False, "estop_active"
                 if tier == PriorityTier.AWARENESS_SAFETY and self._active_owner_runs > 0:
                     return False, "owner_work_active"
                 if estimated_gb > self._memory_cap_gb:
@@ -503,6 +505,8 @@ class ResourceGovernor:
                     ok, reason = self.can_run_idle_life()
                     if not ok:
                         return False, reason
+                if tier == PriorityTier.AWARENESS_SAFETY and self._is_estop_active():
+                    return False, "estop_active"
                 if tier == PriorityTier.AWARENESS_SAFETY and self._active_owner_runs > 0:
                     return False, "owner_work_active"
                 if preempted_model is not None:

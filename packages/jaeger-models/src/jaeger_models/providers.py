@@ -915,11 +915,22 @@ class AnthropicModel:
                 if content:
                     blocks.append({"type": "text", "text": content})
                 for tc in m["tool_calls"]:
+                    raw_args = tc.get("arguments")
+                    if isinstance(raw_args, str):
+                        try:
+                            parsed_args = json.loads(raw_args)
+                            tc_input = parsed_args if isinstance(parsed_args, dict) else {"_raw": raw_args}
+                        except json.JSONDecodeError:
+                            tc_input = {"_raw": raw_args}
+                    elif isinstance(raw_args, Mapping):
+                        tc_input = dict(raw_args)
+                    else:
+                        tc_input = {}
                     blocks.append({
                         "type": "tool_use",
                         "id": str(tc.get("id") or f"call_{uuid.uuid4().hex[:8]}"),
                         "name": str(tc.get("name") or ""),
-                        "input": dict(tc.get("arguments") or {}),
+                        "input": tc_input,
                     })
                 anth_msgs.append({"role": "assistant", "content": blocks})
             else:
@@ -980,6 +991,8 @@ class AnthropicModel:
             output_tokens = 0
             cache_read_tokens = 0
             cache_creation_tokens = 0
+            saw_message_stop = False
+            emitted_any = False
             for line in _post_stream_lines(
                 f"{self._base_url}/v1/messages",
                 payload,
@@ -994,6 +1007,12 @@ class AnthropicModel:
                     continue
                 ev = json.loads(body)
                 etype = ev.get("type")
+                if etype == "error":
+                    err_obj = ev.get("error") or {}
+                    err_msg = str(err_obj.get("message") or err_obj or "Anthropic SSE stream error")
+                    if emitted_any:
+                        raise PartialModelStreamError(f"Anthropic stream error after output: {err_msg}")
+                    raise RuntimeError(f"Anthropic stream error: {err_msg}")
                 if etype == "message_start":
                     u = (ev.get("message") or {}).get("usage") or {}
                     input_tokens = int(u.get("input_tokens") or 0)
@@ -1014,10 +1033,14 @@ class AnthropicModel:
                     dtype = delta.get("type")
                     if dtype == "text_delta":
                         tx = str(delta.get("text") or "")
+                        if tx:
+                            emitted_any = True
                         text_chunks.append(tx)
                         _emit_delta("text", tx)
                     elif dtype == "thinking_delta":
                         th = str(delta.get("thinking") or "")
+                        if th:
+                            emitted_any = True
                         thinking_chunks.append(th)
                         _emit_delta("thinking", th)
                     elif dtype == "input_json_delta" and idx in tool_blocks:
@@ -1025,6 +1048,12 @@ class AnthropicModel:
                 elif etype == "message_delta":
                     u = ev.get("usage") or {}
                     output_tokens = int(u.get("output_tokens") or output_tokens)
+                elif etype == "message_stop":
+                    saw_message_stop = True
+            if not saw_message_stop:
+                if emitted_any:
+                    raise PartialModelStreamError("Anthropic stream ended prematurely before message_stop.")
+                raise RuntimeError("Anthropic stream ended unexpectedly before message_stop.")
             tool_calls = []
             for idx in sorted(tool_blocks):
                 tb = tool_blocks[idx]

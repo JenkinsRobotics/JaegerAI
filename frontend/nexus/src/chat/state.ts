@@ -239,7 +239,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       const settled = same ? state : finishPending(state);
       return {
         ...settled,
-        pending: { ...(same ? state.pending! : {}), requestId: action.requestId, kind: action.kind, prompt: action.prompt ?? (same ? state.pending!.prompt : undefined) ?? lastUserText(settled), answer: '', reasoning: '', tools: same ? state.pending!.tools : [] },
+        pending: { ...(same ? state.pending! : {}), requestId: action.requestId, kind: action.kind, prompt: action.prompt ?? (same ? state.pending!.prompt : undefined) ?? lastUserText(settled), answer: same ? state.pending!.answer : '', reasoning: same ? state.pending!.reasoning : '', tools: same ? state.pending!.tools : [] },
       };
     }
 

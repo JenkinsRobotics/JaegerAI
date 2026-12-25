@@ -370,6 +370,8 @@ def phone_params(method, params, *, device_id=""):
         from .phone_prompt_truncation import FORBIDDEN_INTERNAL_PROMPT_KEYS, extract_phone_truncation
 
         raw_text = params.get("text") if "text" in params else params.get("prompt", "")
+        if raw_text is None:
+            raw_text = params.get("prompt") if params.get("prompt") is not None else ""
         if not isinstance(raw_text, str) or any(params.get(k) is not None for k in FORBIDDEN_INTERNAL_PROMPT_KEYS):
             raise ContractValidationError(4000, "Unsupported prompt option on phone pairing.")
         images, attachments = _normalize_phone_media(params)

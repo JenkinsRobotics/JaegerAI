@@ -126,6 +126,13 @@ export function WorldviewPane({ gateway, sessionId }: WorldviewPaneProps) {
     [api, activeSid],
   );
 
+  const selectEventRef = useRef(handleSelectEvent);
+  selectEventRef.current = handleSelectEvent;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const reducedMotionRef = useRef(reducedMotion);
+  reducedMotionRef.current = reducedMotion;
+
   // Lazy-load ThreeGlobeRenderer only when mounted and WebGL is supported
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -138,10 +145,10 @@ export function WorldviewPane({ gateway, sessionId }: WorldviewPaneProps) {
         const { ThreeGlobeRenderer } = await import('./ThreeGlobeRenderer.ts');
         if (cancelled) return;
         instance = new ThreeGlobeRenderer();
-        instance.setReducedMotion(reducedMotion);
+        instance.setReducedMotion(reducedMotionRef.current);
         await instance.mount(host, {
           onSelectEvent: (eid) => {
-            void handleSelectEvent(eid);
+            void selectEventRef.current(eid);
           },
           onRenderError: () => {
             setWebglReady(false);
@@ -152,6 +159,15 @@ export function WorldviewPane({ gateway, sessionId }: WorldviewPaneProps) {
           return;
         }
         rendererRef.current = instance;
+        const current = stateRef.current;
+        if (current) {
+          instance.setReducedMotion(reducedMotionRef.current);
+          instance.setEvents(current.events, current.visible_layers);
+          instance.setSelected(current.selected_event_id);
+          if (current.focus_target_event_id) {
+            instance.focusEvent(current.focus_target_event_id, { instant: reducedMotionRef.current });
+          }
+        }
       } catch {
         setWebglReady(false);
       }

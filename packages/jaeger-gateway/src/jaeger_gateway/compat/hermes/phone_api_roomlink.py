@@ -345,19 +345,17 @@ class _RoomLinkController:
             return _err(400, "invalid_room_dispatch", str(exc))
         raw_idem = (req.headers.get("Idempotency-Key") or "").strip() or f"room:{dispatch.get('task_id') or uuid.uuid4().hex[:8]}:{exec_gen}"
         scoped_idem = f"{room_id}:{raw_idem}"
-        pre_fp = _req_fingerprint(room_id, member_id, exec_gen, prompt, [])
-        with self.runs_lock:
-            early = self._check_idempotency(scoped_idem, raw_idem, pre_fp)
-            if early is not None:
-                return early
-
         sdir = self.state.state_dir or (Path.home() / ".jaeger")
         artifact_links = await asyncio.to_thread(extract_artifact_text_links, body, state_dir=sdir, room_id=room_id)
         if not prompt and artifact_links:
             prompt = "Shared artifact(s): " + " · ".join(artifact_links)
         if not prompt:
             return _err(400, "invalid_room_dispatch", "input prompt is required")
-        fp = _req_fingerprint(room_id, member_id, exec_gen, prompt, [])
+        fp = _req_fingerprint(room_id, member_id, exec_gen, prompt, artifact_links)
+        with self.runs_lock:
+            early = self._check_idempotency(scoped_idem, raw_idem, fp)
+            if early is not None:
+                return early
         full_prompt = await asyncio.to_thread(
             build_room_prompt_with_history, self.state, room_id, prompt, body=body, artifact_links=artifact_links
         )

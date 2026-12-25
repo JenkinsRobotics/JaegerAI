@@ -16,11 +16,14 @@ Three responsibilities:
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 from jaeger_contracts import Message
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -268,6 +271,11 @@ class ContextGuard:
         floor = len(messages) - keep_start
         dropped_msgs: list[Message] = []
         digest_reserve = min(_DIGEST_RESERVE_TOKENS, max(0, budget // 4))
+        effective_reserve = (
+            max(digest_reserve, min(_LARGE_WINDOW_DIGEST_RESERVE_TOKENS, int(budget * 0.12)))
+            if self.budget.ctx_window >= 32_000
+            else digest_reserve
+        )
 
         digest_affordable = True
         inflight_pruned = 0
@@ -276,7 +284,7 @@ class ContextGuard:
                 self._estimate_message(m) for m in kept
             )
             reserve = (
-                digest_reserve
+                effective_reserve
                 if (digest_affordable and (dropped_msgs or prior_digest))
                 else 0
             )
@@ -320,11 +328,6 @@ class ContextGuard:
             _LARGE_WINDOW_DIGEST_MAX_CHARS
             if self.budget.ctx_window >= 32_000
             else _DIGEST_MAX_CHARS
-        )
-        effective_reserve = (
-            max(digest_reserve, min(_LARGE_WINDOW_DIGEST_RESERVE_TOKENS, int(budget * 0.12)))
-            if self.budget.ctx_window >= 32_000
-            else digest_reserve
         )
         digest_cap = min(max_digest_chars, int(effective_reserve * self._ratio))
         if self.offloader is not None and (dropped_msgs or prior_digest) and (not digest_affordable or digest_cap < 80):
@@ -492,15 +495,16 @@ class ContextGuard:
         if not tools:
             return 0
         try:
-            schema_blob = json.dumps(
-                [
-                    t.to_openai_schema()
-                    for t in tools
-                    if hasattr(t, "to_openai_schema")
-                ],
-                ensure_ascii=False,
-            )
+            schemas = [
+                t.to_openai_schema() if hasattr(t, "to_openai_schema") else dict(t)
+                for t in tools
+                if hasattr(t, "to_openai_schema") or isinstance(t, Mapping)
+            ]
+            if not schemas:
+                return 0
+            schema_blob = json.dumps(schemas, ensure_ascii=False, default=str)
         except Exception:  # noqa: BLE001
+            logger.debug("Failed to estimate tool schema tokens", exc_info=True)
             return 0
         return self.estimate_text_tokens(schema_blob)
 

@@ -24,7 +24,7 @@ PHONE_SESSIONS = web.AppKey("phone_session_list", object)
 PHONE = web.AppKey("phone_session", object)
 PHONE_METHODS = CHAT_READS | frozenset({
     "connectors.accounts", "mcp.servers.list", "delegation.status",
-    "session.close", "session.active_list", "model.options", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",
+    "session.close", "session.active_list", "model.options", "models.list", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",
     "ping", "client.capabilities", "gateway.capabilities", "client.hello", "runtime.describe", "profiles.list", "session.create", "session.resume", "session.list",
     "session.history", "session.events.since", "prompt.submit", "prompt.stop", "prompt.steer",
     "request.respond", "approval.respond", "session.activate",

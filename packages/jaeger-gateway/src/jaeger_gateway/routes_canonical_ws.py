@@ -880,6 +880,21 @@ def _dispatch_group_send_turn(
         logging.getLogger(__name__).warning("Could not dispatch group turn for %s", gid, exc_info=True)
 
 
+async def _phone_model_options(listener, directory, caller, profile, params, phone_model, method):
+    if "phone:specialist" not in caller.scopes:
+        return model_options(phone_model())
+    from .compat.hermes.phone_catalog import picker
+    selected = phone_model()
+    if params.get("session_id"):
+        row = directory.require_session(caller, params["session_id"], profile)
+        selected = (row.get("metadata") or {}).get("model") or selected
+    inv = await listener.model_inventory()
+    picked = picker(inv, selected)
+    if method == "models.list":
+        return {**picked, "active": inv.get("active") or selected, "models": list(inv.get("models") or [])}
+    return picked
+
+
 async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile):
     directory = ctx.directory
     authority = ctx.authority
@@ -891,8 +906,10 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
     if method == "session.list":
         listing = directory.listing(caller, profile, params)
         return phone_result(method, listing, hermes_wire=subscriptions.hermes_wire)
-    if method in ("client.capabilities", "client.hello"):
-        subscriptions.hermes_wire = method == "client.capabilities"
+    if method == "client.capabilities":
+        subscriptions.hermes_wire = True
+    elif method == "client.hello" and not subscriptions.hermes_wire and "capabilities" not in (params if isinstance(params, dict) else {}):
+        subscriptions.hermes_wire = False
     if method == "session.activate":
         act = authority.dispatch(
             "session.resume",
@@ -1014,15 +1031,8 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
                 },
             })
         return res
-    if method == "model.options":
-        if "phone:specialist" not in caller.scopes:
-            return model_options(phone_model())
-        from .compat.hermes.phone_catalog import picker
-        selected = phone_model()
-        if params.get("session_id"):
-            row = directory.require_session(caller, params["session_id"], profile)
-            selected = (row.get("metadata") or {}).get("model") or selected
-        return picker(await listener.model_inventory(), selected)
+    if method in ("model.options", "models.list"):
+        return await _phone_model_options(listener, directory, caller, profile, params, phone_model, method)
     if method == "session.active_list":
         listing = directory.listing(caller, profile, {"limit": 100})
         return active_sessions(listing["sessions"], params.get("current_session_id"),

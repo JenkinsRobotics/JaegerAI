@@ -70,11 +70,21 @@ class SocketSubscriptions:
             while not self._ws.closed:
                 events = await self._hub.wait_for_events_async(session_id, cursor, timeout=10.0)
                 for record in events:
-                    # Advance even for hidden events so a filtered batch cannot spin forever.
+                    # Advance even for hidden or unmapped events so one bad record cannot kill the live pump.
                     cursor = max(cursor, int(record["seq"]))
-                    event = session_event(
-                        record, session_id=session_id, authority_epoch=self._epoch, caller=self._caller
-                    )
+                    try:
+                        event = session_event(
+                            record, session_id=session_id, authority_epoch=self._epoch, caller=self._caller
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Skipping invalid/unmapped WS event seq=%s type=%r for session=%s",
+                            record.get("seq"),
+                            record.get("event"),
+                            session_id,
+                            exc_info=True,
+                        )
+                        continue
                     if event is not None:
                         await self.send({"jsonrpc": "2.0", "method": "event", "params": event})
         except (asyncio.CancelledError, ConnectionResetError):

@@ -218,6 +218,7 @@ class PersistentKokoroPlayer:
         # AVAudio drain tracking via per-buffer completion handlers.
         self._scheduled_count = 0
         self._drained_count = 0
+        self._play_gen = 0
         self._drain_lock = threading.Lock()
         # Keep PyObjC block wrappers alive until AVAudio fires them.
         self._pending_callbacks: list[Any] = []
@@ -310,6 +311,7 @@ class PersistentKokoroPlayer:
             logger.debug("Suppressed exception", exc_info=True)
         finally:
             with self._drain_lock:
+                self._play_gen += 1
                 self._pending_callbacks.clear()
                 self._drained_count = self._scheduled_count
                 self._drained.set()
@@ -362,6 +364,7 @@ class PersistentKokoroPlayer:
                 except Exception:  # noqa: BLE001
                     logger.debug("Suppressed exception", exc_info=True)
             with self._drain_lock:
+                self._play_gen += 1
                 self._pending_callbacks.clear()
                 self._drained_count = self._scheduled_count
                 self._drained.set()
@@ -497,17 +500,20 @@ class PersistentKokoroPlayer:
                 floats[ch][0:n] = audio[:, src_ch].tolist()
 
         with self._drain_lock:
+            cb_gen = self._play_gen
             self._scheduled_count += 1
             self._drained.clear()
 
-        def _on_done(_callback_type: Any) -> None:
+        def _on_done(_callback_type: Any, expected_gen: int = cb_gen) -> None:
             _ = pcm  # capture the PCM buffer for the callback lifetime
             with self._drain_lock:
-                self._drained_count += 1
                 try:
                     self._pending_callbacks.remove(_on_done)
                 except ValueError:
                     pass
+                if expected_gen != self._play_gen:
+                    return
+                self._drained_count += 1
                 if self._drained_count >= self._scheduled_count:
                     self._drained.set()
 
@@ -520,7 +526,10 @@ class PersistentKokoroPlayer:
                 self._envelope.append((cursor, end, float(np.sqrt(np.mean(np.square(window))))))
                 cursor = end
 
-        self._pending_callbacks.append(_on_done)
+        with self._drain_lock:
+            if cb_gen != self._play_gen:
+                return
+            self._pending_callbacks.append(_on_done)
         try:
             # DataPlayedBack is deliberately used for the utterance drain
             # signal. DataRendered is correct for refill pacing, but an ack
@@ -532,7 +541,8 @@ class PersistentKokoroPlayer:
             )
         except Exception:
             with self._drain_lock:
-                self._scheduled_count -= 1
+                if cb_gen == self._play_gen:
+                    self._scheduled_count = max(self._drained_count, self._scheduled_count - 1)
                 try:
                     self._pending_callbacks.remove(_on_done)
                 except ValueError:

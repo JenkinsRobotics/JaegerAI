@@ -70,7 +70,7 @@ class MacOsSeatbeltSandbox:
 
         denied_reads = _default_denied_reads(profile)
         ro_subpaths = _default_ro_subpaths(profile)
-        denied_writes: list[Path] = list(ro_subpaths)
+        denied_writes: list[Path] = [*ro_subpaths, *denied_reads]
         for p in profile.denied_write_paths:
             denied_writes.extend(_all_path_forms(p))
         denied_writes = list(dict.fromkeys(denied_writes))
@@ -101,12 +101,7 @@ class MacOsSeatbeltSandbox:
             lines.append("(allow file-read*)")
         for p in denied_reads:
             lit = json.dumps(str(p), ensure_ascii=True)
-            lines.append(f"(deny file-read* file-write* (subpath {lit}))")
-            # JaegerAI invariant: block moving an ancestor away to swap a symlink
-            for anc in p.parents:
-                if anc == Path("/"):
-                    break
-                lines.append(f"(deny file-write-unlink (literal {json.dumps(str(anc), ensure_ascii=True)}))")
+            lines.append(f"(deny file-read* (subpath {lit}))")
 
         # Preserve read-only execution of Jaeger's canonical venv (`~/.jaeger/venv`)
         # while keeping ~/.jaeger/secrets.env, instances, grants, and SQLite stores denied!
@@ -122,9 +117,15 @@ class MacOsSeatbeltSandbox:
         for p in writable:
             lines.append(f"(allow file-write* (subpath {json.dumps(str(p), ensure_ascii=True)}))")
 
-        lines.append("; Re-lock .git / .jaeger / explicit read-only subpaths inside workspace")
+        lines.append("; Re-lock .git / .jaeger / secret stores / explicit read-only subpaths (last-match-wins)")
         for p in denied_writes:
             lines.append(f"(deny file-write* (subpath {json.dumps(str(p), ensure_ascii=True)}))")
+        for p in denied_reads:
+            # JaegerAI invariant: block moving an ancestor away to swap a symlink
+            for anc in p.parents:
+                if anc == Path("/"):
+                    break
+                lines.append(f"(deny file-write-unlink (literal {json.dumps(str(anc), ensure_ascii=True)}))")
 
         if profile.allow_network and not self.workspace_only:
             lines.append("(allow network*)")
@@ -199,7 +200,10 @@ class LinuxBwrapSandbox:
         for root in dict.fromkeys([ws, *(p.expanduser().resolve(strict=False) for p in profile.writable_roots)]):
             argv.extend(["--bind", str(root), str(root)])
 
-        for ro in _default_ro_subpaths(profile):
+        ro_paths = list(_default_ro_subpaths(profile))
+        for p in profile.denied_write_paths:
+            ro_paths.extend(_all_path_forms(p))
+        for ro in dict.fromkeys(ro_paths):
             if _safe_exists(ro):
                 argv.extend(["--ro-bind", str(ro), str(ro)])
 

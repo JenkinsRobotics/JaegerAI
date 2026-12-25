@@ -38,7 +38,8 @@ from .codex_oauth import (
     read_codex_rate_limits,
 )
 from .grok_cli import discover_grok_subscription_models
-from .providers import _emit_delta, check_cancelled
+from .http_transport import ModelCallCancelled
+from .providers import PartialModelStreamError, _emit_delta, check_cancelled
 from .structured_tools import (
     ToolTagStreamFilter,
     extract_structured_tool_calls_with_error,
@@ -641,6 +642,8 @@ class CliSubscriptionModel:
                 res.setdefault("finish_reason", "tool_calls" if res.get("tool_calls") else "stop")
                 return res
             except CodexOAuthFallbackError as exc:
+                if getattr(exc, "emitted_delta", False):
+                    raise PartialModelStreamError(str(exc)) from exc
                 logger.warning("Direct ChatGPT/Codex OAuth failed for %s (%s); falling back to `codex exec` CLI", self.model_id, exc)
         if self._provider in ("agy", "agy-gemini", "agy-claude") and os.environ.get("JAEGER_AGY_TRANSPORT", "").strip().lower() == "acp":
             from .antigravity_acp import AntigravityAcpModel
@@ -655,6 +658,8 @@ class CliSubscriptionModel:
                     session_id=raw_sid or explicit_cache_key,
                     reasoning_effort=effort,
                 )
+            except ModelCallCancelled:
+                raise
             except RuntimeError:
                 logger.warning("`agy acp` failed for %s; falling back to `agy stream-json` CLI", self.model_id, exc_info=True)
         sys_parts = [
@@ -747,12 +752,28 @@ class CliSubscriptionModel:
             if not content and stdout.strip():
                 content, usage = self._parse_buffered_output(stdout, has_tools=bool(tools))
         else:
+            done_ns = threading.Event()
+            def _watch_cancel() -> None:
+                while not done_ns.wait(0.15):
+                    if cancel_event is not None and cancel_event.is_set():
+                        try:
+                            proc.kill()
+                        except OSError:
+                            logger.debug("Subprocess already exited before cancel kill", exc_info=True)
+                        return
+            watch_ns = threading.Thread(target=_watch_cancel, daemon=True) if cancel_event is not None else None
+            if watch_ns is not None:
+                watch_ns.start()
             try:
                 stdout, stderr = proc.communicate(timeout=self.timeout_s)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.communicate()
                 raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s") from None
+            finally:
+                done_ns.set()
+                if watch_ns is not None:
+                    watch_ns.join(timeout=1.0)
             check_cancelled(cancel_event)
             content, usage = self._parse_buffered_output(stdout, has_tools=bool(tools))
         if proc.returncode != 0 and not content:

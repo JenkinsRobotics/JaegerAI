@@ -181,8 +181,11 @@ async function handleAction(body) {
     throw new Error('Unknown or closed page_id');
   }
 
-  if (body?.approved_origin !== undefined) {
-    const origin = validateOrigin(body.approved_origin);
+  const existingPin = pinnedOrigin.get(pid);
+  if (body?.approved_origin !== undefined || existingPin) {
+    const origin = body?.approved_origin !== undefined
+      ? validateOrigin(body.approved_origin)
+      : existingPin.origin;
     if (!['navigate', 'scroll', 'snapshot', 'content', 'screenshot', 'click', 'type'].includes(action)) {
       throw new Error('Supervised tabs only allow navigate, scroll, snapshot, screenshot, click, type, and close');
     }
@@ -271,6 +274,15 @@ async function handleAction(body) {
   throw new Error(`Unsupported action: ${action}`);
 }
 
+const MAX_BODY_BYTES = 4 * 1024 * 1024;
+let actionQueue = Promise.resolve();
+
+function enqueueAction(fn) {
+  const run = actionQueue.then(fn, fn);
+  actionQueue = run.catch(() => {});
+  return run;
+}
+
 const server = http.createServer(async (req, res) => {
   if (req.headers.authorization !== `Bearer ${token}`) {
     res.writeHead(401, { 'Content-Type': 'application/json' });
@@ -284,10 +296,20 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'POST' && req.url === '/jaeger/action') {
     const chunks = [];
-    for await (const c of req) chunks.push(c);
+    let totalBytes = 0;
+    for await (const c of req) {
+      totalBytes += c.length;
+      if (totalBytes > MAX_BODY_BYTES) {
+        res.writeHead(413, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'Request body too large' }));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    }
     try {
       const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
-      const result = await handleAction(body);
+      const result = await enqueueAction(() => handleAction(body));
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(result));
     } catch (err) {

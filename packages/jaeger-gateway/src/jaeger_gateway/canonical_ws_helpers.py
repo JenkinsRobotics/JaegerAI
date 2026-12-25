@@ -221,10 +221,20 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             max(1, gen),
         )
-    if raw_event in ("worldview.eventSelected", "worldview.command"):
+    if raw_event == "worldview.eventSelected":
         if not sid:
             return None
-        return (raw_event, {"session_id": sid, **dict(payload)}, gen)
+        allowed = {k: v for k, v in payload.items() if k in ("request_id", "event_id", "event", "camera")}
+        return (raw_event, {"session_id": sid, **allowed}, gen)
+    if raw_event == "worldview.command":
+        if not sid:
+            return None
+        allowed = {
+            k: v
+            for k, v in payload.items()
+            if k in ("request_id", "command_id", "command", "event_id", "event", "camera", "layer_id", "visible")
+        }
+        return (raw_event, {"session_id": sid, **allowed}, gen)
     if raw_event == "settings.updated":
         raw_keys = payload.get("changed_keys")
         keys = [str(k) for k in raw_keys if str(k).strip()] if isinstance(raw_keys, (list, tuple)) else []

@@ -70,6 +70,7 @@ def test_ollama_openai_anthropic_incremental_streaming() -> None:
                     {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hmm "}},
                     {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Done"}},
                     {"type": "message_delta", "usage": {"output_tokens": 7}},
+                    {"type": "message_stop"},
                 ]
                 for ev in events:
                     self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode("utf-8"))

@@ -167,6 +167,58 @@ def _handle_group_peer_ws_rpc(
     return None
 
 
+def _handle_group_attachment_rpc(
+    method: str,
+    params: Mapping[str, Any],
+    *,
+    gid: str,
+    grp: Any,
+    state: PhoneBridgeState,
+    workspace_root: Path,
+) -> dict[str, Any]:
+    import base64 as _b64
+    import hashlib as _hl
+
+    if method == "groups.attachment.upload":
+        if not isinstance(grp, dict):
+            raise ContractValidationError(4004, f"Group '{gid}' not found")
+        fname = Path(str(params.get("filename") or f"att_{uuid.uuid4().hex[:6]}.bin")).name
+        b64_payload = params.get("data_base64")
+        if isinstance(b64_payload, str) and b64_payload.strip():
+            try:
+                raw_bytes = _b64.b64decode(b64_payload.strip(), validate=True)
+            except ValueError as exc:
+                raise ContractValidationError(4001, f"Invalid base64 attachment payload: {exc}") from exc
+        else:
+            raw_bytes = str(params.get("content") or "").encode("utf-8")
+        if len(raw_bytes) > 262144:
+            raise ContractValidationError(4001, "Attachment exceeds 256KB WS limit")
+        att_id = f"gatt_{uuid.uuid4().hex[:8]}"
+        dest = _safe_group_dir(workspace_root) / f"{att_id}_{fname}"
+        dest.write_bytes(raw_bytes)
+        now = time.time()
+        meta = {
+            "id": att_id, "attachment_id": att_id, "kind": "file", "name": fname, "filename": fname,
+            "path": str(dest), "size": len(raw_bytes), "mime": str(params.get("mime") or "application/octet-stream"),
+            "sha256": _hl.sha256(raw_bytes).hexdigest(), "state": "ready", "created_at": now, "idempotent": False,
+        }
+        state.update_section("group_attachments", lambda s: {**s, att_id: meta})
+        return {"ok": True, **meta, "attachment": meta}
+
+    att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
+    meta = (state.get_section("group_attachments") or {}).get(att_id)
+    if not isinstance(meta, dict):
+        raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
+    p = Path(str(meta["path"])).resolve()
+    p.relative_to(_safe_group_dir(workspace_root))
+    raw_b = p.read_bytes()
+    return {
+        "ok": True, **meta, "attachment": meta,
+        "content": raw_b.decode("utf-8", errors="replace"),
+        "data_base64": _b64.b64encode(raw_b).decode("ascii"),
+    }
+
+
 def handle_groups_ws_rpc(
     method: str,
     params: Mapping[str, Any],
@@ -241,8 +293,28 @@ def handle_groups_ws_rpc(
     if method == "groups.disband":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
+        existing_disband = grp.get("disbanded_at")
+        if existing_disband:
+            return {
+                "ok": True,
+                "disbanded": gid,
+                "room_id": gid,
+                "tombstone": {"room_id": gid, "disbanded_at": float(existing_disband), "idempotent": True},
+            }
         now = time.time()
-        state.update_section("groups", lambda s: {k: v for k, v in s.items() if k != gid})
+        state.update_section(
+            "groups",
+            lambda s: {
+                **s,
+                gid: {
+                    **s[gid],
+                    "status": "disbanded",
+                    "disbanded_at": now,
+                    "revision": int(s[gid].get("revision") or 1) + 1,
+                    "updated_at": now,
+                },
+            },
+        )
         return {
             "ok": True,
             "disbanded": gid,
@@ -319,8 +391,23 @@ def handle_groups_ws_rpc(
         new_status = {"stop": "stopped", "continue": "active", "retry": "active", "discard": "discarded", "approve": "approved", "promote": "promoted"}[action]
         auth_gw = normalize_authority_gateway_id(authority_gateway_id)
         prev_epoch = int(grp.get("authority_epoch") or 1)
+        next_epoch = prev_epoch + 1 if method == "groups.promote" else prev_epoch
         next_seq = int(grp.get("latest_seq") or 0) + 1
-        updated = state.update_section("groups", lambda s: {**s, gid: {**s[gid], "status": new_status, "last_action": action, "latest_seq": next_seq, "updated_at": time.time()}})
+        updated = state.update_section(
+            "groups",
+            lambda s: {
+                **s,
+                gid: {
+                    **s[gid],
+                    "status": new_status,
+                    "last_action": action,
+                    "latest_seq": next_seq,
+                    "authority_epoch": next_epoch,
+                    "authority_gateway_id": auth_gw if method == "groups.promote" else s[gid].get("authority_gateway_id", auth_gw),
+                    "updated_at": time.time(),
+                },
+            },
+        )
         if method == "groups.stop":
             return {"ok": True, "group_id": gid, "status": new_status, "cancelled": 0}
         if method == "groups.approve":
@@ -343,52 +430,8 @@ def handle_groups_ws_rpc(
             "latest_seq": next_seq,
         }
 
-    if method == "groups.attachment.upload":
-        if not isinstance(grp, dict):
-            raise ContractValidationError(4004, f"Group '{gid}' not found")
-        import hashlib as _hl
-        fname = Path(str(params.get("filename") or f"att_{uuid.uuid4().hex[:6]}.bin")).name
-        content = str(params.get("content") or params.get("data_base64") or "")
-        raw_bytes = content.encode("utf-8")
-        if len(raw_bytes) > 262144:
-            raise ContractValidationError(4001, "Attachment exceeds 256KB WS limit")
-        att_id = f"gatt_{uuid.uuid4().hex[:8]}"
-        dest = _safe_group_dir(workspace_root) / f"{att_id}_{fname}"
-        dest.write_bytes(raw_bytes)
-        now = time.time()
-        meta = {
-            "id": att_id,
-            "attachment_id": att_id,
-            "kind": "file",
-            "name": fname,
-            "filename": fname,
-            "path": str(dest),
-            "size": len(raw_bytes),
-            "mime": str(params.get("mime") or "application/octet-stream"),
-            "sha256": _hl.sha256(raw_bytes).hexdigest(),
-            "state": "ready",
-            "created_at": now,
-            "idempotent": False,
-        }
-        state.update_section("group_attachments", lambda s: {**s, att_id: meta})
-        return {"ok": True, **meta, "attachment": meta}
-
-    if method == "groups.attachment.download":
-        import base64 as _b64
-        att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
-        meta = (state.get_section("group_attachments") or {}).get(att_id)
-        if not isinstance(meta, dict):
-            raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
-        p = Path(str(meta["path"])).resolve()
-        p.relative_to(_safe_group_dir(workspace_root))
-        raw_b = p.read_bytes()
-        return {
-            "ok": True,
-            **meta,
-            "attachment": meta,
-            "content": raw_b.decode("utf-8", errors="replace"),
-            "data_base64": _b64.b64encode(raw_b).decode("ascii"),
-        }
+    if method in ("groups.attachment.upload", "groups.attachment.download"):
+        return _handle_group_attachment_rpc(method, params, gid=gid, grp=grp, state=state, workspace_root=workspace_root)
 
     if method.startswith("groups.peer."):
         return _handle_group_peer_ws_rpc(
@@ -625,21 +668,51 @@ def handle_ops_and_interaction_ws_rpc(
 
     if method == "cron.manage":
         action = str(params.get("action") or "list").strip().lower()
+        has_list = store is not None and hasattr(store, "list_scheduled_jobs")
+        has_store = has_list and hasattr(store, "create_scheduled_job")
         if action == "list":
-            jobs = store.list_scheduled_jobs() if (store is not None and hasattr(store, "list_scheduled_jobs")) else []
+            jobs = store.list_scheduled_jobs() if has_list else list((state.get_section("cron_jobs") or {}).values())
             return {"jobs": jobs or [], "count": len(jobs or [])}
         if action == "create":
             prompt = str(params.get("prompt") or "").strip()
             if not prompt:
                 raise ContractValidationError(4001, "prompt is required")
+            sched = str(params.get("schedule") or "").strip()
+            if has_store:
+                sid = str(params.get("session_id") or "").strip()
+                if not sid and hasattr(store, "list_sessions"):
+                    existing = store.list_sessions(limit=1)
+                    sid = str(existing[0]["session_id"]) if existing else "sess_jaeger_chat"
+                rec_spec = {"cron_expr": sched} if len(sched.split()) == 5 else None
+                try:
+                    created = store.create_scheduled_job(
+                        session_id=sid or "sess_jaeger_chat",
+                        prompt=prompt,
+                        due_at=None if rec_spec else (time.time() + 3600.0),
+                        recurrence=rec_spec,
+                        metadata={"schedule": sched, "source": "phone_ws"},
+                    )
+                except ValueError as exc:
+                    raise ContractValidationError(4001, str(exc)) from exc
+                return {"ok": True, "job": created}
             jid = f"cron_{uuid.uuid4().hex[:8]}"
-            rec = {"job_id": jid, "prompt": prompt, "schedule": str(params.get("schedule") or ""), "enabled": True, "created_at": time.time()}
+            rec = {"job_id": jid, "prompt": prompt, "schedule": sched, "enabled": True, "created_at": time.time()}
             state.update_section("cron_jobs", lambda s: {**s, jid: rec})
             return {"ok": True, "job": rec}
         if action in ("pause", "resume", "cancel", "delete"):
             jid = str(params.get("job_id") or params.get("id") or "").strip()
             if not jid:
                 raise ContractValidationError(4001, "job_id is required")
+            if has_store:
+                jobs = store.list_scheduled_jobs() or []
+                match = next((j for j in jobs if str(j.get("job_id") or j.get("id") or "") == jid), None)
+                if match is not None:
+                    sid = str(match.get("session_id") or "sess_jaeger_chat")
+                    if action in ("cancel", "delete") and hasattr(store, "cancel_pending_job"):
+                        store.cancel_pending_job(jid, sid)
+                    elif action in ("pause", "resume") and hasattr(store, "manage_routine"):
+                        store.manage_routine(sid, jid, action, {})
+                    return {"ok": True, "job_id": jid, "action": action}
             cjobs = state.get_section("cron_jobs") or {}
             if jid in cjobs:
                 if action in ("cancel", "delete"):

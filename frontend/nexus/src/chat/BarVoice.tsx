@@ -66,11 +66,7 @@ export function useBarVoice(state:ChatState,api:Gateway['composer'],notice:(s:st
     if(!output){notice('No local speech voice available.');stop();return;}
     const token=++generation.current;
     async function play(answer:string){
-    const devices=await navigator.mediaDevices?.enumerateDevices().catch(()=>[]);
     if(token!==generation.current||document.hidden)return;
-    if(!devices?.some(d=>d.kind==='audiooutput'&&d.deviceId==='default'&&/Mac Studio Speakers/i.test(d.label))){
-      stop();notice('Cannot confirm Mac Studio Speakers as the default output. No audio played.');return;
-    }
     const speech=new SpeechSynthesisUtterance(answer);speech.voice=output;
     const controller=active.current;const resume=mode==='talk';
     speaking.current=true;if(resume)setPhase('Speaking…');

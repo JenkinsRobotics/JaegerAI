@@ -51,6 +51,16 @@ SKILL_WRITE_TOOL_IDS: frozenset[str] = frozenset({
     "skill_patch",
     "skill_delete",
     "write_skill",
+    "save_workspace_skill",
+})
+
+_READ_ONLY_TOOL_IDS: frozenset[str] = frozenset({
+    "read_file",
+    "search_files",
+    "glob",
+    "list_dir",
+    "grep_search",
+    "view_file",
 })
 
 _MEMORY_PATH_BASENAMES: frozenset[str] = frozenset({"memory.md", "user.md"})
@@ -428,15 +438,20 @@ class WriteGate:
 
 
 def classify_write_subsystem(proposal: ActionProposal) -> str | None:
-    """Identify whether an ActionProposal targets a gated memory or skills subsystem."""
+    """Identify whether a mutating ActionProposal targets a gated memory or skills subsystem."""
     tool = canonical_tool_id(proposal.tool_name)
     if tool in MEMORY_WRITE_TOOL_IDS:
         return MEMORY
     if tool in SKILL_WRITE_TOOL_IDS:
         return SKILLS
+    if proposal.tier == "read_only" or tool in _READ_ONLY_TOOL_IDS:
+        return None
 
     target = proposal.target_path or str(
-        proposal.arguments.get("path") or proposal.arguments.get("TargetFile") or ""
+        proposal.arguments.get("path")
+        or proposal.arguments.get("file_path")
+        or proposal.arguments.get("TargetFile")
+        or ""
     )
     if target:
         base = Path(target).name.lower()

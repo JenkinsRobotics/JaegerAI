@@ -28,6 +28,16 @@ async def handle_channel_inbound(
     auto_reply_owner: bool = False,
 ) -> None:
     """Ingest inbound message from an in-process poller into GatewayStore (and optionally reply)."""
+    pairing = getattr(getattr(rt, "channels", None), "pairing", None)
+    if pairing is not None:
+        try:
+            auth_check = await asyncio.to_thread(pairing.check_inbound, channel, sender)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Inbound channel message rejected by pairing check (%s/%s): %s", channel, sender, exc, exc_info=True)
+            return
+        if not auth_check.get("authorized"):
+            logger.info("Inbound channel message blocked by pairing policy (%s/%s): %s", channel, sender, auth_check.get("policy"))
+            return
     res = await asyncio.to_thread(
         rt.store.ingest_channel_message,
         channel,
@@ -142,6 +152,7 @@ def register_configured_channels(rt: Any) -> None:
                         auto_reply_owner=bool(dc_cfg.get("auto_reply_owner", False)),
                         api_base=dc_base,
                         mention_tokens=mentions or None,
+                        skip_initial_backlog=True,
                     ),
                 )
         except Exception:  # noqa: BLE001
@@ -169,6 +180,7 @@ def register_configured_channels(rt: Any) -> None:
                         allowed_user_ids=allowed_u or None,
                         auto_reply_owner=bool(sl_cfg.get("auto_reply_owner", False)),
                         api_base=sl_base,
+                        skip_initial_backlog=True,
                     ),
                 )
         except Exception:  # noqa: BLE001
@@ -198,6 +210,7 @@ def register_configured_channels(rt: Any) -> None:
                         allowed_senders=allowed_s or None,
                         bot_user_id=bot_uid,
                         auto_reply_owner=bool(mx_cfg.get("auto_reply_owner", False)),
+                        skip_initial_backlog=True,
                     ),
                 )
         except Exception:  # noqa: BLE001
@@ -229,6 +242,7 @@ def agent_bus_prompt_notice(rt: Any) -> str:
     try:
         unread = rt.store.count_unread_agent_messages("jaeger")
     except Exception:  # noqa: BLE001
+        logger.debug("count_unread_agent_messages failed", exc_info=True)
         unread = 0
     if unread > 0:
         parts.append(f"{unread} unread peer-agent message(s) on `agent_bus` — call `agent_bus(action='inbox')` to read/reply.")

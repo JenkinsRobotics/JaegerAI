@@ -21,6 +21,7 @@ export class ChatController {
   private flushRaf: number | null = null;
   private pendingNotify = false;
   private sessionSeq = 0; // only the latest openSession result may become the transcript
+  private historySeq = 0;
   private localSeq = 0;
   private started = false;
   private startPromise: Promise<void> | null = null;
@@ -132,6 +133,7 @@ export class ChatController {
       }
       return;
     }
+    if (event.type === 'history') this.historySeq++;
     const tagged = event as GatewayEvent & { sessionId?: string };
     this.dispatch({ ...tagged, sessionId: tagged.sessionId ?? this.state.sessionId ?? undefined } as ChatAction);
   }
@@ -240,10 +242,13 @@ export class ChatController {
   async openSession(sessionId: string): Promise<void> {
     if (this.state.sessionId !== sessionId) return;
     const seq = ++this.sessionSeq;
+    const histBefore = this.historySeq;
     try {
       const messages = await this.gateway.openSession(sessionId);
       if (seq !== this.sessionSeq || this.state.sessionId !== sessionId) return; // a slower reply for a session we left
-      this.dispatch({ type: 'history', messages, sessionId });
+      if (this.historySeq === histBefore) {
+        this.dispatch({ type: 'history', messages, sessionId });
+      }
     } catch (e) {
       if (seq !== this.sessionSeq) return;
       this.dispatch({ type: 'error', message: `Could not open the conversation: ${errorMessage(e)}`, sessionId });

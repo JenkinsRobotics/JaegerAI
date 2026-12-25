@@ -45,6 +45,7 @@ def _as_date_block(var_name: str, dt: _dt.datetime) -> str:
     """Build locale-independent AppleScript date construction statements."""
     return (
         f"set {var_name} to current date\n"
+        f"set day of {var_name} to 1\n"
         f"set year of {var_name} to {dt.year}\n"
         f"set month of {var_name} to {dt.month}\n"
         f"set day of {var_name} to {dt.day}\n"

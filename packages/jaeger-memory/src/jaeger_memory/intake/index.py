@@ -464,8 +464,12 @@ class KnowledgeIndex:
         lexical: dict[str, float]
         vector: dict[str, tuple[float, int]]
         with self._store._session() as conn:  # noqa: SLF001 - same-package store
-            lexical_rows = self._lexical_rows(conn, tokens, want_items, names, since_ts, limit * 4)
-            vector = self._vector_rows(conn, query_vector, want_items, names, since_ts, limit * 4)
+            if want_items is not None and not want_items:
+                lexical_rows = []
+                vector = {}
+            else:
+                lexical_rows = self._lexical_rows(conn, tokens, want_items, names, since_ts, limit * 4)
+                vector = self._vector_rows(conn, query_vector, want_items, names, since_ts, limit * 4)
             wiki_rows = self._wiki_rows(conn, tokens, limit * 4) if want_wiki else []
         lexical = {row[0]: float(row[6]) for row in lexical_rows}
         fused = _rrf({"lexical": list(lexical), "vector": list(vector)})
@@ -672,13 +676,16 @@ def _source_filters(sources: Sequence[str] | str | None) -> tuple[set[str] | Non
     wanted = {str(s).strip().lower() for s in items if str(s).strip()}
     if not wanted:
         return None, True
-    return {s for s in wanted if s != "wiki"} or None, ("wiki" in wanted)
+    return {s for s in wanted if s != "wiki"}, ("wiki" in wanted)
 
 
 def _item_filters(sql: str, args: list[Any], want_items: set[str] | None, since_ts: float | None, limit: int) -> tuple[str, list[Any]]:
     if want_items is not None:
-        sql += " AND i.source IN (" + ",".join("?" for _ in want_items) + ")"
-        args.extend(sorted(want_items))
+        if not want_items:
+            sql += " AND 1=0"
+        else:
+            sql += " AND i.source IN (" + ",".join("?" for _ in want_items) + ")"
+            args.extend(sorted(want_items))
     if since_ts is not None:
         sql += " AND i.ts >= ?"
         args.append(float(since_ts))

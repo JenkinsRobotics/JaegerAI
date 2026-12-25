@@ -232,12 +232,26 @@ def _register_kanban_board_and_task_routes(
     async def import_board(req: web.Request) -> web.Response:
         await require_auth(req)
         body = await _json_body(req)
-        slug = str(body.get("slug") or f"imported_{uuid.uuid4().hex[:6]}").strip()
+        src = body.get("board") if isinstance(body.get("board"), Mapping) else (
+            body.get("export", {}).get("board")
+            if isinstance(body.get("export"), Mapping) and isinstance(body["export"].get("board"), Mapping)
+            else body
+        )
+        slug = str(body.get("slug") or src.get("slug") or f"imported_{uuid.uuid4().hex[:6]}").strip()
+        raw_tasks = src.get("tasks")
+        tasks_map: dict[str, Any] = {}
+        if isinstance(raw_tasks, Mapping):
+            tasks_map = dict(raw_tasks)
+        elif isinstance(raw_tasks, list):
+            for idx, item in enumerate(raw_tasks):
+                if isinstance(item, Mapping):
+                    tid = str(item.get("id") or f"task_{idx}_{uuid.uuid4().hex[:6]}")
+                    tasks_map[tid] = {**dict(item), "id": tid}
         with ks._lock:
             ks._data.setdefault("boards", {})[slug] = {
-                "slug": slug, "name": str(body.get("name") or slug),
-                "columns": list(body.get("columns") or ["backlog", "ready", "in_progress", "review", "done"]),
-                "tasks": dict(body.get("tasks") or {}), "links": list(body.get("links") or []),
+                "slug": slug, "name": str(body.get("name") or src.get("name") or slug),
+                "columns": list(src.get("columns") or ["backlog", "ready", "in_progress", "review", "done"]),
+                "tasks": tasks_map, "links": list(src.get("links") or []),
                 "attachments": {}, "created_at": time.time(),
             }
             ks._save()
@@ -278,12 +292,13 @@ def _register_kanban_board_and_task_routes(
     async def task_attachments(req: web.Request) -> web.Response:
         await require_auth(req)
         tid = req.match_info["task_id"]
-        with ks._lock:
-            b = ks.board()
-            atts = b.setdefault("attachments", {})
-            if req.method == "GET":
+        if req.method == "GET":
+            with ks._lock:
+                atts = ks.board().setdefault("attachments", {})
                 return _ok({"ok": True, "attachments": [a for a in atts.values() if a.get("task_id") == tid]})
-            body = await _json_body(req)
+        body = await _json_body(req)
+        with ks._lock:
+            atts = ks.board().setdefault("attachments", {})
             aid = f"att_{uuid.uuid4().hex[:8]}"
             rec = {"id": aid, "task_id": tid, "name": str(body.get("name") or "attachment"), "mime": str(body.get("mime") or "text/plain"), "ts": time.time()}
             atts[aid] = rec

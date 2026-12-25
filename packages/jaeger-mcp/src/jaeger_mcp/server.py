@@ -318,12 +318,21 @@ class JaegerMCPServer:
         args_copy = dict(arguments)
 
         async def _call() -> Any:
-            if inspect.iscoroutinefunction(self._tool_executor):
-                try:
-                    return await self._tool_executor(name, args_copy, actor="owner:loopback", session_id=session_id)
-                except TypeError:
-                    return await self._tool_executor(name, args_copy)
+            accepts_ctx = False
             try:
+                sig = inspect.signature(self._tool_executor)
+                params = sig.parameters
+                accepts_ctx = (
+                    ("actor" in params and "session_id" in params)
+                    or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+                )
+            except (TypeError, ValueError):
+                accepts_ctx = False
+            if inspect.iscoroutinefunction(self._tool_executor):
+                if accepts_ctx:
+                    return await self._tool_executor(name, args_copy, actor="owner:loopback", session_id=session_id)
+                return await self._tool_executor(name, args_copy)
+            if accepts_ctx:
                 return await asyncio.to_thread(
                     self._tool_executor,
                     name,
@@ -331,8 +340,7 @@ class JaegerMCPServer:
                     actor="owner:loopback",
                     session_id=session_id,
                 )
-            except TypeError:
-                return await asyncio.to_thread(self._tool_executor, name, args_copy)
+            return await asyncio.to_thread(self._tool_executor, name, args_copy)
 
         try:
             raw = await asyncio.wait_for(_call(), timeout=timeout_s)
@@ -465,7 +473,8 @@ class JaegerMCPServer:
                         {"ok": False, "code": "invalid_arguments", "error": "'arguments' must be a JSON object."},
                         is_error=True,
                     )
-                effective_session = str(args.get("session_id") or session_id or "mcp").strip() or "mcp"
+                # Always enforce transport-bound session_id for budgets/approvals; never trust caller-supplied session_id.
+                effective_session = str(session_id or "mcp").strip() or "mcp"
                 result = await self._execute_tool(target, target_args, effective_session)
             else:
                 result = await self._execute_tool(name, args, session_id or "mcp")

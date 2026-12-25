@@ -998,11 +998,12 @@ class TaskBoard:
             elif act == "wake":
                 if item.state != "working" or item.later_at is None or not is_disp:
                     raise BoardError("board_bad_move", "Item is not scheduled for check-back.")
+                who = str(bot_id or item.holder).strip()
                 conn.execute(
                     """UPDATE board_items
-                       SET later_at = NULL, holder_since = ?, updated_at = ?
+                       SET later_at = NULL, holder = ?, holder_since = ?, updated_at = ?
                        WHERE item_id = ?""",
-                    (now, now, item_id),
+                    (who, now, now, item_id),
                 )
             elif act in ("submit_review", "for_review", "request_review"):
                 if item.state == "working":
@@ -2044,7 +2045,7 @@ class TaskBoardDispatcher:
                     continue
                 note = item.later_note or "Scheduled check-back is due."
                 try:
-                    woken_item = self._board.move(item.item_id, "wake", actor_kind="dispatcher")
+                    woken_item = self._board.move(item.item_id, "wake", actor_kind="dispatcher", bot_id=bot)
                 except BoardError:
                     continue
                 if self._start_item(woken_item, bot, note):

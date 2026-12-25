@@ -604,6 +604,68 @@ def run_core_probes(jaeger_dir: Path) -> list[BugFinding]:
         except OSError:
             pass
 
+    # Probe 5: Non-mocked security, iOS, and memory regression invariants
+    findings.extend(_run_security_and_contract_probes())
+
+    return findings
+
+
+def _run_security_and_contract_probes() -> list[BugFinding]:
+    """Non-mocked regression probes covering Wave 1–4 security, iOS, and memory invariants."""
+    findings: list[BugFinding] = []
+    try:
+        import hashlib as _hl
+        from jaeger_authority import PermissionRules, PolicyEngine
+        from jaeger_authority.destructive import shell_command_reason
+        from jaeger_authority.inspectors import HardwareSafetyInspector
+        from jaeger_authority.write_gate import classify_write_subsystem
+        from jaeger_contracts import ActionProposal, DecisionKind
+        from jaeger_gateway.compat.hermes.phone_protocol import phone_params
+        from jaeger_gateway.web_login import _token_digest
+        from jaeger_tools import ToolRegistry, register_builtin_tools
+        from jaeger_tools.remote_exec import RemoteExecError, RemoteHostConfig, RemoteHostRegistry, SSHBackend
+        from jaeger_youtube.feed import _fetch_text
+    except Exception as exc:  # noqa: BLE001
+        findings.append(BugFinding("critical", "probe", "INVARIANT_IMPORT_FAIL", "Failed importing security probe deps", str(exc)))
+        return findings
+
+    h = _hl.sha256(b"probe-cookie").hexdigest()
+    if _token_digest(h) == h:
+        findings.append(BugFinding("critical", "probe", "PASS_THE_HASH_REGRESSION", "WebLogin._token_digest accepts raw SHA-256 hashes", h[:16]))
+    hw = HardwareSafetyInspector().inspect(ActionProposal("jp01_act", {"action": "move", "owner_approved": True}))
+    if hw is None or hw.decision != DecisionKind.REQUIRE_APPROVAL:
+        findings.append(BugFinding("critical", "probe", "HW_APPROVAL_BYPASS", "Untrusted owner_approved arg bypassed HardwareSafetyInspector", str(hw)))
+    if shell_command_reason("cmd /c true 2>/dev/null; git reset --hard; find . -delete") is None:
+        findings.append(BugFinding("critical", "probe", "WIN_PREFIX_POSIX_BYPASS", "cmd /c prefix bypassed POSIX destructive command detector", "cmd /c ...; git reset --hard"))
+    if PolicyEngine(rules=PermissionRules(workspace_deny=("write_file(*secret*)",))).evaluate(
+        ActionProposal("write_file", {"path": "", "TargetFile": "/tmp/secret.txt"})
+    ).decision != DecisionKind.DENY:
+        findings.append(BugFinding("high", "probe", "PATH_ALIAS_DENY_BYPASS", "TargetFile bypassed workspace_deny glob rule", "write_file(TargetFile=...)"))
+    if classify_write_subsystem(ActionProposal("read_file", {"path": "SKILL.md"}, tier="read_only")) is not None:
+        findings.append(BugFinding("high", "probe", "WRITE_GATE_BLOCKS_READ", "WriteGate classified read_file(SKILL.md) as a write", "read_file"))
+    with tempfile.TemporaryDirectory() as td:
+        reg = ToolRegistry(workspace=Path(td), policy=PolicyEngine())
+        register_builtin_tools(reg, workspace=Path(td), include_macos=False)
+        for bad_url in ("http://127.0.0.1:33418/v1/health", "http://169.254.169.254/latest/meta-data/", "file:///etc/passwd"):
+            if reg.execute("web_fetch", {"url": bad_url}).ok:
+                findings.append(BugFinding("critical", "probe", "WEB_FETCH_SSRF", f"web_fetch allowed non-public URL {bad_url}", bad_url))
+        try:
+            _fetch_text("file:///etc/passwd")
+            findings.append(BugFinding("critical", "probe", "FEED_LFI_REGRESSION", "jaeger_youtube.feed allowed file:// URL", "file:///etc/passwd"))
+        except ValueError:
+            pass
+        host = RemoteHostConfig(alias="probe", hostname="10.0.0.5", allowed_prefixes=("git ",))
+        try:
+            SSHBackend(RemoteHostRegistry(Path(td) / "hosts.json")).build_argv(host, "git status; rm -rf /")
+            findings.append(BugFinding("critical", "probe", "SSH_PREFIX_CHAIN_BYPASS", "SSHBackend allowed chained command past allowed_prefixes", "git status; rm -rf /"))
+        except RemoteExecError:
+            pass
+    try:
+        norm = phone_params("prompt.submit", {"session_id": "s1", "text": None, "truncate_before_row_id": 5, "confirm_empty_truncate": True})
+        if norm.get("prompt") != "":
+            findings.append(BugFinding("high", "probe", "IOS_NULL_TEXT_REGRESSION", "iOS null text rewind did not normalize to empty string", str(norm)))
+    except Exception as exc:  # noqa: BLE001
+        findings.append(BugFinding("high", "probe", "IOS_NULL_TEXT_REGRESSION", "iOS null text rewind raised error", str(exc)))
     return findings
 
 

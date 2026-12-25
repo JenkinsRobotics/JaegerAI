@@ -151,8 +151,8 @@ class PtySessionManager:
                 try:
                     chunk = os.read(fd, 4096)
                 except OSError as exc:
-                    if exc.errno in (errno.EIO, errno.EBADF):
-                        break
+                    if exc.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                        continue
                     break
                 if not chunk:
                     break
@@ -375,20 +375,19 @@ class PtySessionManager:
         if enter and not payload.endswith(("\n", "\r")):
             payload += "\n"
         try:
-            data = payload.encode("utf-8")
-            if owner is None and not getattr(self._sandbox, "workspace_only", False):
-                os.write(rec.master_fd, data)
-            else:
-                # A full terminal input queue must never stall owner revocation.
-                deadline = time.monotonic() + 0.5
-                while data:
-                    left = deadline - time.monotonic()
-                    if left <= 0 or not select.select([], [rec.master_fd], [], left)[1]:
-                        raise PtySessionError("Terminal input queue is full.")
-                    with self._lock:
-                        if self._sessions.get(pty_id) is not rec:
-                            raise PtySessionError("Terminal closed.")
-                        data = data[os.write(rec.master_fd, data):]
+            raw_bytes = payload.encode("utf-8")
+            deadline = time.monotonic() + 0.5
+            while raw_bytes:
+                left = deadline - time.monotonic()
+                if left <= 0 or not select.select([], [rec.master_fd], [], left)[1]:
+                    raise PtySessionError("Terminal input queue is full.")
+                with self._lock:
+                    if rec.closed or self._sessions.get(pty_id) is not rec:
+                        raise PtySessionError("Terminal closed.")
+                    written = os.write(rec.master_fd, raw_bytes)
+                    if written <= 0:
+                        raise PtySessionError("Terminal closed.")
+                    raw_bytes = raw_bytes[written:]
         except OSError as exc:
             raise PtySessionError(f"Failed writing to PTY {pty_id!r}: {exc}") from exc
         rec.last_activity = time.time()

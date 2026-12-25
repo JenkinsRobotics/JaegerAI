@@ -40,11 +40,14 @@ def _synthesize_mp3_local(text: str, *, voice: str = "") -> bytes:
     if not say_bin or not ffmpeg_bin:
         raise RuntimeError("Local speech synthesis requires macOS `say` and `ffmpeg`.")
     chosen_voice = (voice or os.environ.get("JAEGER_VOICE_TTS_VOICE") or "Tom").strip()
+    if not chosen_voice or chosen_voice.startswith("-") or any(c in chosen_voice for c in "\r\n\x00"):
+        raise ValueError("Invalid speech synthesis voice.")
     with tempfile.TemporaryDirectory(prefix="jaeger-chat-tts-") as folder:
         aiff = Path(folder) / "out.aiff"
         mp3 = Path(folder) / "out.mp3"
         subprocess.run(
-            [say_bin, "-v", chosen_voice, "-o", str(aiff), clean],
+            [say_bin, "-v", chosen_voice, "-o", str(aiff), "-f", "-"],
+            input=clean.encode("utf-8"),
             capture_output=True, check=True, timeout=45,
         )
         subprocess.run(

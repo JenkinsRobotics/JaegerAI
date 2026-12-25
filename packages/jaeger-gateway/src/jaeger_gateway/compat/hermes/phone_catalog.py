@@ -63,9 +63,9 @@ def _ok_model(s):
 
 
 def _parts(mid):
-    if not isinstance(mid, str) or mid.count(":") != 1:
+    if not isinstance(mid, str) or ":" not in mid:
         return None
-    a, b = mid.split(":")
+    a, b = mid.split(":", 1)
     return (a, b) if _ok(a) and _ok_model(b) else None
 
 
@@ -163,7 +163,7 @@ _CLOUD_PROVIDERS = frozenset({
 
 
 def local_choice(data, provider, model):
-    if not _ok(provider) or not _ok_model(model) or provider not in ("omlx", "gguf"):
+    if not _ok(provider) or not _ok_model(model) or provider not in ("omlx", "gguf", "ollama"):
         raise ValueError("invalid")
     want = "%s:%s" % (provider, model)
     for m in (data or {}).get("models") or ():
@@ -215,7 +215,7 @@ def selectable_choice(data, provider, model):
     provider = _resolve_provider_slug(data, provider, model)
     if not _ok(provider):
         raise ValueError("invalid")
-    if provider in ("omlx", "gguf"):
+    if provider in ("omlx", "gguf", "ollama"):
         return local_choice(data, provider, model)
     if provider not in _CLOUD_PROVIDERS:
         raise ValueError("invalid")

@@ -115,6 +115,7 @@ export type GatewayEvent =
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
   | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string }
   | { type: 'request.open'; requestId: string; kind: string; prompt?: string; toolName?: string; command?: string; choices?: RequestApprovalChoice[] }
+  | { type: 'request.answered'; requestId: string }
   | { type: 'message.complete'; requestId: string; content: string }
   | { type: 'turn.state'; state: string }
   | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
