@@ -65,15 +65,17 @@ def test_p0_extract_turn_evidence_parses_loop_arguments_key() -> None:
     assert ev.readonly_poll_only is False
 
 
-def test_p0_subagent_loop_creates_isolated_scratch_and_injects_goal_id(tmp_path: Path) -> None:
+def test_p0_subagent_loop_creates_isolated_scratch_and_injects_goal_id(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("JAEGER_CACHE_DIR", str(tmp_path / "cache"))
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     try:
         (tmp_path / "ws").mkdir(parents=True, exist_ok=True)
         rt._subagent_meta["sub_test_1"] = {"agent_id": "sub_test_1", "role": "coder", "goal_id": "goal_alpha"}  # noqa: SLF001
         loop = rt._build_subagent_loop("sub_test_1", "coder", None, is_autonomous=True)  # noqa: SLF001
-        expected_scratch = tmp_path / "state" / "agent-workspaces" / "coder"
+        expected_scratch = tmp_path / "cache" / "agent-workspaces" / "coder"
         assert expected_scratch.is_dir()
         assert str(expected_scratch) in loop._system_prompt  # noqa: SLF001
+        assert str(tmp_path / "state" / "agent-workspaces") not in loop._system_prompt  # noqa: SLF001
 
         res = loop._tools.execute("check_back", {"when": "in 10 minutes", "note": "Check build status"})  # noqa: SLF001
         assert res.ok is True

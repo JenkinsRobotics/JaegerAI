@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -157,9 +158,18 @@ class WorkspaceSkillStore:
 
     # -- safety gates ----------------------------------------------------
 
-    def _lint_ok(self, skill_md: Path) -> None:
+    def _lint_ok(self, skill_md: Path, *, allow_title_slug: bool = False) -> None:
         findings = lint_skill(skill_md)
         errors = [f for f in findings if f.severity == ERROR]
+        if allow_title_slug and errors:
+            dir_slug = skill_md.parent.name.strip().lower()
+            raw_text = skill_md.read_text(encoding="utf-8-sig")
+            fm = parse_frontmatter(raw_text)
+            fm_dict = fm[0] if isinstance(fm, tuple) else fm
+            fm_name = str((fm_dict or {}).get("name") or "").strip().strip("\"'")
+            fm_slug = re.sub(r"[^a-z0-9]+", "-", fm_name.lower()).strip("-")
+            if fm_slug and fm_slug == dir_slug:
+                errors = [f for f in errors if f.rule not in ("name-format", "name-dir-mismatch")]
         if errors:
             detail = "; ".join(f"{f.rule}: {f.message}" for f in errors[:3])
             raise SkillStoreError(f"skill failed lint: {detail}")
@@ -209,7 +219,7 @@ class WorkspaceSkillStore:
         text = validate_skill_markdown(clean, raw)  # validator recheck
         staging, staged_md = self._stage_snapshot(clean, text)
         try:
-            self._lint_ok(staged_md)  # lint the exact returned bytes
+            self._lint_ok(staged_md, allow_title_slug=self._allow_symlinks)  # lint the exact returned bytes
             self._scan_safe(staged_md)  # scan the exact returned bytes
         finally:
             shutil.rmtree(staging, ignore_errors=True)  # clean only owned staging

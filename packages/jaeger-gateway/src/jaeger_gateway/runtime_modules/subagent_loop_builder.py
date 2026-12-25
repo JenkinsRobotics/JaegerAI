@@ -589,11 +589,12 @@ def build_subagent_loop(
     register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
 
     safe_role_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", (role or "worker").strip().lower()).strip("._-") or "worker"
-    scratch_dir = rt.state_dir / "agent-workspaces" / safe_role_slug
+    cache_root = Path(os.environ.get("JAEGER_CACHE_DIR") or (Path.home() / ".cache" / "jaeger")).expanduser()
+    scratch_dir = cache_root / "agent-workspaces" / safe_role_slug
     try:
         scratch_dir.mkdir(parents=True, exist_ok=True)
     except Exception:  # noqa: BLE001
-        logger.debug("Suppressed exception", exc_info=True)
+        logger.debug("Could not create subagent scratch dir %s", scratch_dir, exc_info=True)
 
     def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
         msg = str(args.get("message") or "").strip()[:1200]
@@ -679,11 +680,12 @@ def build_subagent_loop(
             + (f"{child_skills_index}\n" if child_skills_index else "")
             + f"Primary workspace root (read project files & write required deliverables here): `{child_workspace}`\n"
             + f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
-            "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root.\n"
+            "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root, and NEVER write inside `~/.jaeger`.\n"
             "Complete your assigned task end-to-end using your tools, settle Task Board items with "
             "`task_board_update` (`done`, `later`, `ask`, or `failed`), use `report_to_parent` for major "
             "mid-run milestones, honor any live `[Message from ...]` steering messages immediately, "
-            "and return a concise, evidence-backed result with zero filler."
+            "and NEVER claim a file was created, a command succeeded, or a task is done if a tool returned an error or `[deny]` — "
+            "report the exact failure with `status='blocked'` instead. Return a concise, evidence-backed result with zero filler."
         ),
     )
     # The roster or permissions may change while tools and the model are prepared.

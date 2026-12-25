@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from pathlib import Path
 from typing import Any, Mapping
@@ -72,11 +73,13 @@ def resolve_artifact_file(rt: Any, raw_path: str) -> Path | None:
     name_lower = resolved.name.lower()
     if name_lower in blocked_names or name_lower.startswith(".env.") or any(name_lower.endswith(ext) for ext in blocked_exts):
         return None
+    cache_root = Path(os.environ.get("JAEGER_CACHE_DIR") or (Path.home() / ".cache" / "jaeger")).expanduser()
     allowed_roots = [
         rt.workspace.resolve(),
         (rt.state_dir / "reports").resolve(),
         (rt.state_dir / "artifacts").resolve(),
         (rt.state_dir / "agent-workspaces").resolve(),
+        (cache_root / "agent-workspaces").resolve(),
     ]
     matched_rel: Path | None = None
     for root in allowed_roots:
