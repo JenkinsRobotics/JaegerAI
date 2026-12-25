@@ -122,7 +122,7 @@ def _ctx_window_for(agent: Any) -> int:
             if window > 0:
                 return window
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return 0
 
 
@@ -138,7 +138,7 @@ def _used_tokens_for(agent: Any, messages: list[dict[str, Any]]) -> int:
                 )
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return estimate_compactor_tokens(
         messages,
         system_prompt=getattr(agent, "system_prompt", "") or "",

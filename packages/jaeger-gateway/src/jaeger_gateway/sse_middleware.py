@@ -16,6 +16,9 @@ from jaeger_tools.arg_coercion import extract_tool_call
 
 from .global_events import GlobalEventBus
 from .stream import SessionEventHub
+import logging
+
+logger = logging.getLogger(__name__)
 
 _TRUSTED_SUPERVISED_SESSION: ContextVar[str | None] = ContextVar(
     "jaeger_trusted_supervised_session", default=None
@@ -284,12 +287,12 @@ class _CheckpointDiffMiddleware:
                 cp = self._shadow_store.snapshot(self._workspace, label=label)
                 self.last_checkpoint_id = getattr(cp, "checkpoint_id", None)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             if self._checkpoint_manager is not None:
                 try:
                     self._checkpoint_manager.ensure_checkpoint(self._workspace, reason=label)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
         target_path, rel_path = self._resolve_target(arguments)
         before_text = self._read_text_bounded(target_path) if target_path is not None else None
@@ -300,7 +303,7 @@ class _CheckpointDiffMiddleware:
                 try:
                     self._turn_diff.record_edit(rel_path, before=before_text, after=after_text)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return result
 
 

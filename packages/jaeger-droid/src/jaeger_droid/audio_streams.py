@@ -23,6 +23,9 @@ import subprocess
 import threading
 import time
 from typing import Any, Callable
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class AudioStreamSource(str, Enum):
@@ -205,7 +208,7 @@ class MacPlaybackTapCapture:
                     try:
                         self._on_pcm_window(payload, win_start, win_end)
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
                     win_start = win_end
         finally:
             if proc.stderr is not None:
@@ -214,7 +217,7 @@ class MacPlaybackTapCapture:
                     if err_txt:
                         self.last_error = err_txt
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
     def stop(self) -> None:
         self._stop.set()
@@ -280,7 +283,7 @@ class DualStreamAudioHub:
             try:
                 self._on_media_segment(seg)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return seg
 
     def evaluate_room_mic(

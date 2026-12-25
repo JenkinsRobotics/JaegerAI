@@ -9,6 +9,9 @@ from typing import Any
 from jaeger_orchestration import TaskBoardItem
 
 from .store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def build_office_state(self) -> dict[str, Any]:
@@ -59,10 +62,6 @@ def build_office_state(self) -> dict[str, Any]:
     # Live & recently active subagents from SubagentOrchestrator (unified with autonomous workers)
     all_subagents = self.subagents.list_agents(include_completed=True, limit=12)
     running_subagents = [a for a in all_subagents if a.get("status") == "running"]
-    recent_subagents = [
-        a for a in all_subagents
-        if a.get("status") != "running" and float(a.get("finished_at") or 0.0) >= (now - 180.0)
-    ][:2]
 
     primary_activity = "idle"
     primary_status = f"Standing by ({cog.get('mode') or 'ready'})"
@@ -299,7 +298,7 @@ def build_office_state(self) -> dict[str, Any]:
                 "summary": str(am.get("content") or "")[:180],
             })
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
     # Live spawned subagents & autonomous workers (skip roles already represented on persistent specialist desks)
     subagent_seats = ["seat-eng-3", "seat-eng-4", "seat-eng-2", "seat-studio-4"]
@@ -393,7 +392,7 @@ def build_office_state(self) -> dict[str, Any]:
                         [str(t).lower() for t in (c.get("tags") or ())],
                     ))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
         def _assign_role(title_s: str, domain_s: str, tags_l: list[str]) -> list[str]:
             blob = f"{title_s} {domain_s} {' '.join(tags_l)}".lower()

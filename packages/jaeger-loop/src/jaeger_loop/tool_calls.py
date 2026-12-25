@@ -102,3 +102,31 @@ def unwrap_bridge_calls(
                 call = {**call, "name": target, "arguments": args}
         out.append(call)
     return out
+
+
+def maybe_retry_tool_parse_error(
+    loop: Any,
+    ctx: Any,
+    resp: Mapping[str, Any],
+    *,
+    step: int,
+    total_steps: int,
+    parse_retries: int,
+) -> int | None:
+    """Queue an in-turn correction prompt when `<jaeger_tool_calls>` JSON fails to parse."""
+    parse_err = str(resp.get("tool_call_parse_error") or "").strip()
+    if not parse_err or parse_retries >= 2 or step >= total_steps:
+        return None
+    attempt = parse_retries + 1
+    loop._emit("turn.tool_parse_retry", {"step": step, "attempt": attempt, "error": parse_err})
+    ctx.messages.pop()
+    ctx.messages.append({
+        "role": "user",
+        "content": (
+            f"TOOL CALL FORMAT ERROR ({parse_err}). No tools were executed. "
+            "Re-emit a single valid <jaeger_tool_calls> JSON array now. "
+            "For large file writes, split into smaller write_file/edit_file calls or ensure all quotes, "
+            "backslashes, and newlines are properly JSON-escaped."
+        ),
+    })
+    return attempt

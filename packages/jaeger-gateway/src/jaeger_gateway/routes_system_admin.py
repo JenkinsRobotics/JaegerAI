@@ -434,17 +434,17 @@ def register_system_admin_routes(
                 try:
                     live_vision_controller["stop"](reason=f"estop:{reason}")
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             if headless_voice is not None:
                 try:
                     headless_voice.stop(reason=f"estop:{reason}")
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             if expr_sync is not None:
                 try:
                     expr_sync.on_estop(reason=reason)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         else:
             scopes = request.get(SCOPES_KEY, frozenset())
             if not is_owner_actor(request) or ("*" not in scopes and "estop:release" not in scopes):

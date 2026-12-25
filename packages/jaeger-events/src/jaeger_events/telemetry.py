@@ -19,6 +19,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -142,7 +145,7 @@ class TelemetryEmitter:
                 self._sink(item)
                 self._delivered += 1
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             finally:
                 self._q.task_done()
 
@@ -208,10 +211,10 @@ def _configure_otel() -> Any:
                         from opentelemetry.sdk.trace.export import BatchSpanProcessor
                         provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
                 trace.set_tracer_provider(provider)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         _otel_tracer = trace.get_tracer("jaeger_events")
         return _otel_tracer
 
@@ -240,13 +243,13 @@ def span(name: str, **attributes: Any) -> Iterator[Any]:
             from opentelemetry.trace import Status, StatusCode
             current.set_status(Status(StatusCode.ERROR, type(exc).__name__))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         raise
     finally:
         try:
             cm.__exit__(*exc_info)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
 
 def agent_span(agent: str, conversation_id: str | None, request_id: str | None, mode: str | None = None):
@@ -280,4 +283,4 @@ def mark(current: Any, **attributes: Any) -> None:
             if v is not None:
                 current.set_attribute(k, v)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)

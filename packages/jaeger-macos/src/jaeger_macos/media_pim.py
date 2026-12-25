@@ -167,7 +167,7 @@ def music_control(action: str, *, timeout_s: float = 6.0) -> dict[str, Any]:
 def check_find_my_shortcut(shortcut_name: str = "Find My Location", *, timeout_s: float = 12.0) -> dict[str, Any]:
     """Run an owner-configured Apple Shortcut for location / Find My checks (no private APIs)."""
     clean = str(shortcut_name or "").strip() or "Find My Location"
-    res = run_shortcut(clean, timeout_seconds=timeout_s)
+    res = run_shortcut(clean, timeout_s=timeout_s)
     if not res.get("ok"):
         return {
             **res,

@@ -223,38 +223,12 @@ class IdentityStore:
             self._save_locked(p)
             return p
 
-    def reset_persona(self) -> IdentityProfile:
-        """Reset editable persona fields (mission, style, custom instructions) to clean defaults."""
-        with self._lock:
-            p = self._load_locked()
-            defaults = IdentityProfile()
-            p.personality = defaults.personality
-            p.mission = defaults.mission
-            p.custom_instructions = defaults.custom_instructions
-            p.start_mode = defaults.start_mode
-            p.start_traits = []
-            self._save_locked(p)
-            return p
-
     def set_active_character(self, character_id: str | None, *, allow_external: bool = False) -> IdentityProfile:
         with self._lock:
             p = self._load_locked()
             if character_id and not allow_external and character_id not in p.characters:
                 raise KeyError(f"Unknown character: {character_id}")
             p.active_character_id = character_id or None
-            self._save_locked(p)
-            return p
-
-    def reset_persona(self) -> IdentityProfile:
-        """Reset editable persona fields (mission, style, custom instructions) to clean defaults."""
-        with self._lock:
-            p = self._load_locked()
-            defaults = IdentityProfile()
-            p.personality = defaults.personality
-            p.mission = defaults.mission
-            p.custom_instructions = defaults.custom_instructions
-            p.start_mode = defaults.start_mode
-            p.start_traits = []
             self._save_locked(p)
             return p
 

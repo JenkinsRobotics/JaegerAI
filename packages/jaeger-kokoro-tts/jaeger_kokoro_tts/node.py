@@ -33,6 +33,9 @@ import time
 from typing import Any, Protocol
 
 from ._bus_compat import Bus, Node, topics
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class Synthesizer(Protocol):
@@ -377,7 +380,7 @@ class TTSNode(Node):
                     correlation_id=cid_for_chunks,
                 ))
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         # Stop may arrive after the engine's return but before this node
         # releases active ownership. Do not turn that cancellation into a
         # successful receipt, including engines with best-effort stop only.

@@ -477,6 +477,7 @@ class OllamaModel:
                 else:
                     cancel_event.wait(delays[attempt])
                     check_cancelled(cancel_event)
+        raise RuntimeError("The model connection is still unavailable after three retries.")
 
     def _complete_once(
         self,

@@ -26,6 +26,9 @@ import urllib.parse
 import urllib.request
 
 from .safety import EStopLatch
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -48,7 +51,7 @@ def _validate_station_url(base_url: str, *, allow_remote: bool = False) -> urlli
         if not allow_remote:
             raise PermissionError(
                 f"remote NexusUI host {host!r} blocked by default; pass allow_remote=True to allow non-local hosts"
-            )
+            ) from None
         return parsed
     if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
         raise PermissionError(f"unsafe NexusUI host IP blocked: {host}")
@@ -470,7 +473,7 @@ class NexusStationBridge:
                         ws.send_json({"t": "release", "id": "jaeger-release"})
                         self._wait_for_ack(ws, "jaeger-release")
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
 
     @staticmethod
     def _wait_for_type(ws: _StdlibWSClient, expected_type: str, max_msgs: int = 30) -> dict[str, Any]:

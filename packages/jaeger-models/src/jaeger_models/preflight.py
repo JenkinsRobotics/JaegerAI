@@ -415,6 +415,7 @@ class PreflightGate:
 
                 cloud_alts = subscription_bucket_fallbacks(mid)
             except Exception:  # noqa: BLE001
+                logger.debug("Subscription failover lookup failed for %s", mid, exc_info=True)
                 cloud_alts = []
             for alt_id in cloud_alts:
                 alt_provider = infer_provider_key(alt_id)

@@ -9,6 +9,9 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+import logging
+
+logger = logging.getLogger(__name__)
 
 PROFILE_CATEGORIES = frozenset({
     "goals", "values", "preferences", "routines", "constraints", "skills",
@@ -65,7 +68,7 @@ class OwnerModel:
                     subject="owner",
                 )
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if self._graph is not None:
             try:
                 import hashlib
@@ -82,7 +85,7 @@ class OwnerModel:
                                 "status": "reported"},
                 )
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def _read(self) -> dict:
         try:

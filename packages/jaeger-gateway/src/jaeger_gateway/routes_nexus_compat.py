@@ -33,6 +33,9 @@ from .routes_helpers import (
 )
 from .routes_perception_controls import capture_enabled, policy_capture_enabled
 from .stream import format_sse
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def register_nexus_compat_routes(
@@ -92,7 +95,7 @@ def register_nexus_compat_routes(
             try:
                 ai_name = str(identity_store.get().ai_name or "Jaeger")
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         faces = (avatar_packs_provider() or {}).get("packs", []) if avatar_packs_provider is not None else []
         return web.json_response({"name": ai_name, "title": "Jaeger AI", "platform": "JaegerAI", "faces": faces, "suggestions": []})
 
@@ -179,7 +182,7 @@ def register_nexus_compat_routes(
                     if getattr(resp, "body", None):
                         return json.loads(resp.body.decode("utf-8"))
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return modules_registry.snapshot(_module_runtime_overlay())
 
     async def _module_result(request: web.Request | None, changed: dict[str, bool], *, action: str | None = None) -> dict[str, Any]:

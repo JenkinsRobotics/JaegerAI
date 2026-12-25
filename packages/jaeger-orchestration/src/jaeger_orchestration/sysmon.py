@@ -17,6 +17,9 @@ from collections import deque
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "PressureAction",
@@ -140,7 +143,7 @@ def _probe_macos_thermal() -> str:
         code = int(Foundation.NSProcessInfo.processInfo().thermalState())
         return _THERMAL_NAMES.get(code, "nominal")
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     raw = _run_cmd(["pmset", "-g", "therm"], timeout=1.0).lower()
     if "cpu_speed_limit" in raw:
         m = re.search(r"cpu_speed_limit\s*=\s*(\d+)", raw)
@@ -303,7 +306,7 @@ def _probe_linux_memory() -> dict[str, float]:
                     if toks and toks[0].isdigit():
                         info[k] = int(toks[0])
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     total_gb = round(info.get("MemTotal", 0) / (1024**2), 2)
     avail_gb = round(info.get("MemAvailable", info.get("MemFree", 0)) / (1024**2), 2)
     used_gb = round(max(0.0, total_gb - avail_gb), 2)
@@ -472,7 +475,7 @@ class SystemMonitor:
             try:
                 self._on_sample(snap)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if snap.pressure_level in ("high", "critical") and self._on_pressure is not None:
             now = time.time()
             # Avoid thrashing relief hooks: at most once every 30s
@@ -491,7 +494,7 @@ class SystemMonitor:
                                 )
                             )
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return snap
 
     def record_action(self, *, level: str, action: str, detail: str) -> None:
@@ -518,5 +521,5 @@ class SystemMonitor:
             try:
                 self.sample_now()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             self._stop.wait(self._interval_s)

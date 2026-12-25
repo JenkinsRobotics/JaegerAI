@@ -7,6 +7,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
+import logging
+
+logger = logging.getLogger(__name__)
 
 MAX_TOOL_SCHEMA_BYTES = 8 * 1024   # 8 KB per tool (Codex budget)
 MAX_TOTAL_SCHEMA_BYTES = 64 * 1024  # 64 KB total across an MCP server / catalog
@@ -190,7 +193,7 @@ class MCPConnectionPool:
             try:
                 close_fn()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
 
 __all__ = [

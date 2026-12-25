@@ -29,6 +29,9 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, Sequence
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ASSIGNMENT_TERMINAL_STATES",
@@ -276,7 +279,7 @@ class AssignmentRuntime:
             try:
                 self._on_change(rec)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def enqueue(
         self,
@@ -717,7 +720,7 @@ class AssignmentRuntime:
             try:
                 self._on_wake(parent_rec, inbox_items)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return {"ok": True, "assignment": rec.to_dict(), "woke_parent": wake_parent is not None}
 
     def answer_question(self, assignment_id: str, answer: str, *, answered_by: str = "owner") -> dict[str, Any]:
@@ -810,7 +813,7 @@ class AssignmentRuntime:
             try:
                 self._on_wake(*wake_parent)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return {"ok": True, "cancelled_ids": cancelled_ids, "assignment": rec.to_dict()}
 
     def cancel_for_goal(self, goal_id: str, *, reason: str = "Goal paused or completed") -> list[str]:

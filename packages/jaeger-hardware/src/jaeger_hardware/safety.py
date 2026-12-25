@@ -23,6 +23,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from jaeger_contracts import ActuatorCommand, ActuatorCommandState, ActuatorReceipt
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _atomic_write_json(path: Path, payload: Mapping[str, Any]) -> None:
@@ -314,7 +317,7 @@ class EStopLatch:
                     with open(self._receipt_log_path, "a", encoding="utf-8") as fh:
                         fh.write(json.dumps(item, separators=(",", ":")) + "\n")
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return item
 
     def recent_receipts(self, *, limit: int = 30) -> list[dict[str, Any]]:

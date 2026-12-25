@@ -12,6 +12,9 @@ from .routes_perception_controls import capture_enabled
 
 from .droid_voice import detect_voice_intent
 from .routes_helpers import emit_global, governor_estop_active, is_owner_actor, optional_json_body, owner_local_only
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def register_embodiment_routes(
@@ -154,7 +157,7 @@ def register_embodiment_routes(
                     "tracking": False, "scanning": False, "live_vision": False, "pose": dict(res.get("pose") or {}), "ts": time.time(),
                 })
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return web.json_response(dict(res), status=200)
 
     async def droid_wake(request: web.Request) -> web.Response:
@@ -179,7 +182,7 @@ def register_embodiment_routes(
                     "tracking": False, "scanning": False, "live_vision": False, "pose": dict(res.get("pose") or {}), "ts": time.time(),
                 })
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return web.json_response(dict(res), status=200 if res.get("ok") else 409)
 
     async def droid_act_route(request: web.Request) -> web.Response:

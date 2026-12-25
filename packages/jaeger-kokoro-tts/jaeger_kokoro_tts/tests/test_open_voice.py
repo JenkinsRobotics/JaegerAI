@@ -106,7 +106,7 @@ def test_a_cut_edge_fades_so_it_does_not_click_and_uncut_sound_is_untouched():
 
     whole = np.full(1000, 0.5)
     for sound in (whole, np.zeros(1000)):                   # voice from edge to edge, or no voice at all: nothing to cut
-        (chunk,) = _voice(lambda text, voice, speed: iter([SimpleNamespace(audio=sound)])).synth("mom")
+        (chunk,) = _voice(lambda text, voice, speed, _s=sound: iter([SimpleNamespace(audio=_s)])).synth("mom")
         np.testing.assert_array_equal(chunk, sound.astype(np.float32))
 
 

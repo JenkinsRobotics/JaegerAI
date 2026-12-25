@@ -29,6 +29,9 @@ from typing import Any
 from urllib.request import Request, urlopen
 
 from .camera import CameraFrame, RollingFrameBuffer
+import logging
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_VISION_MODEL = "qwen3-vl:8b-instruct"
 DEFAULT_PROMPT = (
@@ -158,7 +161,7 @@ class CameraStream:
                 try:
                     proc.kill()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
             if self._stop.is_set() or not self._auto_reconnect or not ffmpeg:
                 return
@@ -180,7 +183,7 @@ class CameraStream:
                     try:
                         new_proc.terminate()
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
                     return
                 self._proc = new_proc
                 self.restart_count += 1
@@ -217,7 +220,7 @@ class CameraStream:
                 try:
                     proc.kill()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=1.5)
 
@@ -291,7 +294,7 @@ def _unload_ollama_model(model: str, base_url: str = "http://127.0.0.1:11434") -
         with urlopen(req, timeout=3.0):
             pass
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 class LiveVisionReasoner:
@@ -415,7 +418,7 @@ class LiveVisionReasoner:
             try:
                 unsub()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if stream is not None:
             stream.stop()
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
@@ -425,14 +428,14 @@ class LiveVisionReasoner:
                 try:
                     self._unload_fn()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             elif not self._custom_describe:
                 _unload_ollama_model(self._model)
             if self._governor is not None and hasattr(self._governor, "release_heavy_model"):
                 try:
                     self._governor.release_heavy_model(self._model)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             self._publish("vision.stopped", {"reason": reason, "ts": self._clock()})
         return self.status()
 
@@ -513,7 +516,7 @@ class LiveVisionReasoner:
                         return None, True
                     lease_acquired = True
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         try:
             return self._describe_fn(raw), False
         finally:
@@ -521,7 +524,7 @@ class LiveVisionReasoner:
                 try:
                     gov.release_heavy_model(self._model)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
     def step_once(self, device_index: str = "0", *, run_epoch: int | None = None) -> dict[str, Any] | None:
         """Process a single frame synchronously through scene gate, governor, and provenance publishing."""
@@ -609,7 +612,7 @@ class LiveVisionReasoner:
             try:
                 self._on_observation(obs_payload)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return obs_payload
 
     def _loop(self, device_index: str, run_epoch: int = 0) -> None:
@@ -709,7 +712,7 @@ class LiveVisionReasoner:
                 try:
                     self._on_observation(obs_payload)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             self._publish("vision.observation", obs_payload)
             self._stop.wait(self._poll_interval_s)
 

@@ -12,6 +12,9 @@ import threading
 import time
 from collections import deque
 from typing import Any, Mapping
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class GlobalEventBus:
@@ -98,7 +101,7 @@ class GlobalEventBus:
                     pass
             queue.put_nowait(rec)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def recent(self, *, after_seq: int = 0, limit: int = 40) -> list[dict[str, Any]]:
         with self._lock:

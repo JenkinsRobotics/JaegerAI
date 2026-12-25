@@ -57,6 +57,9 @@ from .._base import (
     segments_text,
     _warm_stt,
 )
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class WhisperSTTContinuous(WakeMissNotifier):
@@ -192,7 +195,7 @@ class WhisperSTTContinuous(WakeMissNotifier):
         try:
             self.mic.stop()
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         thread = self._loop_thread
         if thread is not None and thread.is_alive() \
                 and threading.current_thread() is not thread:
@@ -302,7 +305,7 @@ class WhisperSTTContinuous(WakeMissNotifier):
                             try:
                                 self._on_speech_detected()
                             except Exception:
-                                pass
+                                logger.debug("Suppressed exception", exc_info=True)
                     self._in_speech = True
         except queue.Empty:
             return

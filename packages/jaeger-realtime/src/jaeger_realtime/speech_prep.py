@@ -12,6 +12,9 @@ from dataclasses import asdict, dataclass
 import re
 from typing import Any, Callable
 import urllib.parse
+import logging
+
+logger = logging.getLogger(__name__)
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
 _EXPRESSION_TAG_RE = re.compile(r"\[([a-zA-Z][a-zA-Z0-9_-]{1,24})\]")
@@ -305,7 +308,7 @@ class TurnEndJudge:
                     "llm_judge_incomplete",
                 )
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if pause_ms >= self._base_pause_ms and len(words) >= 2:
             return TurnEndDecision(True, 0, "base_pause_complete")
         return TurnEndDecision(

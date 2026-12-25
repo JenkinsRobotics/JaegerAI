@@ -559,7 +559,10 @@ class JevRoutedModel:
                     )
                 ):
                     call_kwargs["think"] = False
-                res = invoke_model_attempt(lambda: complete_model(model, messages, **call_kwargs), reject_partial_fallback=True)
+                res = invoke_model_attempt(
+                    lambda _m=model, _kw=call_kwargs: complete_model(_m, messages, **_kw),
+                    reject_partial_fallback=True,
+                )
                 self._last_responder = model
                 self.last_attempts.append(ModelRequestAttempt(model_name=model.name, ok=True))
                 if self.rests is not None:

@@ -16,6 +16,9 @@ from .conversation_archive import MAX_ZIP, ConversationArchive
 from .routes_helpers import emit_global, owner_local_only, strict_json_object
 from jaeger_memory.transparency import make_fact_record_id, make_learning_record_id
 from .routes_memory_transparency import emit_memory_updated, register_memory_transparency_routes
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def register_memory_research_routes(
@@ -352,7 +355,7 @@ def register_memory_research_routes(
                 if cascade:
                     response["cascade_cancelled"] = cascade
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return web.json_response(response, status=status)
 
     async def upsert_goal(request: web.Request) -> web.Response:

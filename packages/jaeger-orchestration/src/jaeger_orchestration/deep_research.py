@@ -24,6 +24,9 @@ from typing import Any, Callable
 import urllib.parse
 import urllib.request
 import uuid
+import logging
+
+logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript|svg)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
@@ -239,7 +242,7 @@ class DeepResearchEngine:
                 if uniq:
                     return uniq[:cap]
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         base = topic.strip()
         defaults = [base, f"{base} architecture comparison", f"{base} benchmarks limitations"]
         return defaults[:cap]
@@ -267,7 +270,7 @@ class DeepResearchEngine:
                 if body:
                     return body
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         # Deterministic offline/fallback structured report
         lines = [

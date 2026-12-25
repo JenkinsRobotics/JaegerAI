@@ -38,6 +38,9 @@ from typing import Any
 import numpy as np
 
 from ._bus_compat import log, topics
+import logging
+
+logger = logging.getLogger(__name__)
 
 #: How long to keep waiting after the last chunk is sent before giving
 #: up on ever hearing "idle". Covers the driver's own buffering; long
@@ -107,7 +110,7 @@ class BusPlayer:
                 self.bus.unsubscribe(topics.ACT_SPEAKER_STATE,
                                      self._on_speaker_state)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             self._subscribed = False
         self._open = False
 

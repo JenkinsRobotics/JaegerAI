@@ -29,6 +29,9 @@ from .canonical import (
 from .destructive import destructive_reason, evasion_reason
 from .detectors.suite import ShellDetectorSuite, default_evasion_suite
 from .safety_floor import catastrophic_reason
+import logging
+
+logger = logging.getLogger(__name__)
 
 _SENSITIVE_HOME_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".jaeger")
 _ALWAYS_DENIED_HOME_DIRS = (".ssh", ".aws", ".gnupg", ".kube")
@@ -357,7 +360,7 @@ class DestructiveAndEvasionInspector:
                             proposal_id=proposal.proposal_id,
                         )
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         cat_reason = catastrophic_reason(proposal.tool_name, proposal.arguments)
         if cat_reason:

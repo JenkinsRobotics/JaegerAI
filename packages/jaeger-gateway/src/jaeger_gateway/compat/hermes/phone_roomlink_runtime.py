@@ -239,7 +239,7 @@ def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
         if not query:
             return {"ok": False, "error": "query is required."}
         try:
-            items = search_videos_hybrid(query, limit=limit, state_dir=state_dir)
+            items = search_videos_hybrid(state_dir, query, limit=limit)
             return {"ok": True, "results": items}
         except Exception as exc:  # noqa: BLE001
             logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)

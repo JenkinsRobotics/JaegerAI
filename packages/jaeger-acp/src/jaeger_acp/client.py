@@ -365,7 +365,7 @@ class AcpSession:
                 if self._proc is not None and self._proc.poll() is not None and self._inbox.empty():
                     if cancel_sent:
                         return {"stopReason": "cancelled", "_jaeger_cancelled": True}
-                    raise self._collect_early_exit(method=method, dispatched=is_prompt_turn)
+                    raise self._collect_early_exit(method=method, dispatched=is_prompt_turn) from None
                 continue
 
             if msg is None:

@@ -117,7 +117,7 @@ class SharedCameraHub:
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.device_id = str(device_id or "primary_camera")
-        self.buffer = buffer or RollingFrameBuffer(max_frames=6, max_bytes=24 * 1024 * 1024)
+        self.buffer = buffer or RollingFrameBuffer(max_frames=6, max_total_mb=24.0)
         self._producer = producer
         self._poll_interval_s = max(0.01, float(poll_interval_s))
         self._auto_tracking_disabled = bool(auto_tracking_disabled)

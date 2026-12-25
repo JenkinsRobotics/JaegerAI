@@ -24,7 +24,6 @@ import contextlib
 import contextvars
 import hashlib
 import re
-from typing import Any
 import threading
 
 from .ansi_c import _is_shell_comment_start

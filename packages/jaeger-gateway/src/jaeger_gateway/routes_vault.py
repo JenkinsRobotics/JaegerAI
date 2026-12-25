@@ -13,6 +13,9 @@ from aiohttp import web
 
 from .routes_helpers import owner_local_only, strict_json_object
 from .vault import VaultService
+import logging
+
+logger = logging.getLogger(__name__)
 
 VAULT_KEY: web.AppKey[VaultService] = web.AppKey("vault", VaultService)
 
@@ -33,7 +36,7 @@ def register_vault_routes(
             try:
                 global_bus.publish(event, payload)
             except Exception:  # health: allow JH001 -- best-effort event-bus broadcast
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     async def list_entries(request: web.Request) -> web.Response:
         denied = _require_owner(request)

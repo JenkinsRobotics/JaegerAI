@@ -19,6 +19,9 @@ from .knowledge import KnowledgeWriter
 from .readers.base import Batch, Reader
 from .store import IntakeStore, TRIAGE_ERROR, TRIAGE_PENDING
 from .triage import TriageEngine, TriageResult
+import logging
+
+logger = logging.getLogger(__name__)
 
 #: Backfill order follows the spec: mail history first, then the rest.
 BACKFILL_ORDER = ("mail", "messages", "calendar", "notes", "reminders", "documents", "desktop", "downloads", "nas_personal", "nas_robotics", "gdrive", "icloud", "onedrive", "ai_chats")
@@ -205,7 +208,7 @@ class IntakeScheduler:
                 try:
                     self._knowledge.record_identities(item)
                 except Exception:  # noqa: BLE001 - identity bookkeeping must not break intake  # health: allow JH001 -- read-only best-effort intake/probe fallback; skip malformed or unavailable local source
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             if item.get("triage_state") not in (TRIAGE_PENDING, TRIAGE_ERROR):
                 continue
             if self._triage is None:

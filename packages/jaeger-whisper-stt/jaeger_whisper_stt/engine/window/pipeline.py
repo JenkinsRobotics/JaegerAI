@@ -70,6 +70,9 @@ from .._base import (
     offer_latest,
     segments_text,
 )
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 _WORD_RE = re.compile(r"[A-Za-z0-9']+")
@@ -301,7 +304,7 @@ class WhisperSTTWindow(WakeMissNotifier):
         try:
             self.mic.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         thread = self._loop_thread
         if thread is not None and thread.is_alive() \
                 and threading.current_thread() is not thread:
@@ -391,7 +394,7 @@ class WhisperSTTWindow(WakeMissNotifier):
                         try:
                             self._on_speech_detected()
                         except Exception:  # noqa: BLE001
-                            pass
+                            logger.debug("Suppressed exception", exc_info=True)
                     self._in_speech = True
         except queue.Empty:
             return
@@ -450,7 +453,7 @@ class WhisperSTTWindow(WakeMissNotifier):
         except Exception:  # noqa: BLE001
             # A partial is a display convenience — never let a slow or
             # broken consumer wedge the decode loop.
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     # ── Commit policies ────────────────────────────────────────────────
     def _commit_from(self, text: str, t_decoded: float) -> None:

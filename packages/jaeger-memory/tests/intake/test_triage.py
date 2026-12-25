@@ -126,7 +126,7 @@ def test_duplicate_content_is_linked_not_retriaged(store) -> None:
 
 
 def test_triage_prompt_contains_only_redacted_truncated_text(store, fake_model) -> None:
-    item = _seed(store, source_id="s1", text=f"token sk-PLANTEDSECRET1234567890 end " + "x" * 20_000, ts=time.time())
+    item = _seed(store, source_id="s1", text="token sk-PLANTEDSECRET1234567890 end " + "x" * 20_000, ts=time.time())
     engine = TriageEngine(store, client=fake_model)
     engine.triage_item(item)
     prompt = fake_model.calls[0]["prompt"]

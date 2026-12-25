@@ -22,6 +22,9 @@ from .event_journal_repo import unknown_tool_outcome
 from .store import GatewayStore
 from .stream import SessionEventHub, StaleWriterError
 from .visuals import extract_reply_visuals, merge_reply_media
+import logging
+
+logger = logging.getLogger(__name__)
 
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
@@ -176,7 +179,7 @@ class RunCoordinator:
         try:
             self._hub.publish(session_id, "queue.updated", snap, generation=gen)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def steer(self, session_id: str, prompt: str, *, existing_only: bool = False, expected_generation: int | None = None) -> dict[str, Any]:
         """Inject a live STEER message into the running turn's TurnMailbox.
@@ -236,7 +239,7 @@ class RunCoordinator:
                 generation=active_gen,
             )
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return {
             "ok": True,
             "mode": "steered",
@@ -768,7 +771,7 @@ class RunCoordinator:
                 }
                 self._hub.publish(item.session_id, "run.failed", failed_evt, generation=gen)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             self._release_run(item)
             item.future.set_result(review) if review else item.future.set_exception(exc)
 

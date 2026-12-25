@@ -10,6 +10,9 @@ from pathlib import Path
 import threading
 import time
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 # Standard 80 COCO object labels (YOLO11n / YOLOv8n output order)
 COCO_CLASSES: tuple[str, ...] = (
@@ -247,7 +250,7 @@ class PersonOverlay:
                     try:
                         self._on_detections(self.snapshot())
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
 
             draw_objects = list(self.objects)
             draw_boxes = list(self.boxes)

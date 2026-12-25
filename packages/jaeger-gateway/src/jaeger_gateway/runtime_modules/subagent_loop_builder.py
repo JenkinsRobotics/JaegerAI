@@ -571,14 +571,15 @@ def build_subagent_loop(
             def _journal_effect(
                 args: Mapping[str, Any], _handler: Any = spec.handler, _name: str = name,
                 _potentially_outward: bool = potentially_outward,
+                _assignment_id: str = assignment_id,
             ) -> ToolResult:
                 if rt.governor.snapshot().get("estop_active"):
                     return ToolResult(_name, False, error="E-Stop is active.")
-                record = rt.assignments.get(assignment_id)
+                record = rt.assignments.get(_assignment_id)
                 if not record or record.status != "running" or record.agent_id != child_id:
                     return ToolResult(_name, False, error="Assignment has no active execution lease.")
                 if _potentially_outward and not rt.assignments.record_outward_action(
-                    assignment_id, f"attempt:{_name}", agent_id=child_id,
+                    _assignment_id, f"attempt:{_name}", agent_id=child_id,
                 ):
                     return ToolResult(_name, False, error="Assignment has no active execution lease.")
                 return _handler(args)

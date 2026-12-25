@@ -27,6 +27,8 @@ import numpy as np
 
 import logging as _logging
 
+logger = _logging.getLogger(__name__)
+
 _LOGGER = _logging.getLogger("jaeger_kokoro_tts")
 
 
@@ -118,7 +120,7 @@ def ensure_hf_offline_if_cached(
         import huggingface_hub.constants as _hf_constants
         _hf_constants.HF_HUB_OFFLINE = True
     except Exception:  # noqa: BLE001 — env var alone still helps
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     # `info`, not `debug`: "is the network on my boot critical path?" is
     # a once-per-boot fact an operator needs on a robot that may have no
     # network at all. Its counterpart below (NOT fully cached) warns, so
@@ -579,7 +581,7 @@ class KokoroTTS:
             try:
                 player.close()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     # ── pipeline lifecycle ────────────────────────────────────────────
     def _ensure_pipeline(self) -> Any:
@@ -625,7 +627,7 @@ class KokoroTTS:
                                 import huggingface_hub.constants as _c
                                 _c.HF_HUB_OFFLINE = False
                             except Exception:  # noqa: BLE001
-                                pass
+                                logger.debug("Suppressed exception", exc_info=True)
                         log("kokoro", f"MLX not usable ({type(exc).__name__}: "
                             f"{exc}); using PyTorch, which is 3-4x slower on "
                             "a Mac. `pip install mlx-audio` restores the GPU "
@@ -925,7 +927,7 @@ class KokoroTTS:
         if cancellation.is_set():
             return {"spoken": False, "reason": "interrupted", "text": cleaned, "samples": 0}
         try:
-            pipe = self._ensure_pipeline()
+            self._ensure_pipeline()
         except Exception as exc:  # noqa: BLE001
             return {
                 "spoken": False,
@@ -953,7 +955,7 @@ class KokoroTTS:
                     ref = _resample_to_reference_rate(chunk_24k)
                     self.reference_buffer.write(ref)
                 except Exception:  # noqa: BLE001 — best effort
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             player.enqueue(chunk_24k)
             queued_samples += int(chunk_24k.size)
 
@@ -1023,7 +1025,7 @@ class KokoroTTS:
                 try:
                     player.close()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 self._player = None
             return {
                 "spoken": False,
@@ -1056,6 +1058,6 @@ class KokoroTTS:
             try:
                 player.cancel()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if self.reference_buffer is not None:
             self.reference_buffer.clear()

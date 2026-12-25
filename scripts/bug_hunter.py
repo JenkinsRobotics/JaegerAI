@@ -23,7 +23,9 @@ import ast
 import json
 import os
 import re
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import time
 from dataclasses import asdict, dataclass
@@ -346,36 +348,26 @@ def scan_static_defects(repo_root: Path) -> list[BugFinding]:
                             )
                         )
 
-        # Pattern 2: Silent bare `except Exception: pass` or `except Exception: return None/""` in core loop/models/gateway
-        is_core = any(
-            seg in rel
-            for seg in (
-                "packages/jaeger-loop/src/",
-                "packages/jaeger-models/src/",
-                "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/",
-                "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/",
-            )
-        )
-        if is_core:
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ExceptHandler):
-                    if (
-                        isinstance(node.type, ast.Name)
-                        and node.type.id == "Exception"
-                        and len(node.body) == 1
-                        and isinstance(node.body[0], ast.Pass)
-                    ):
-                        findings.append(
-                            BugFinding(
-                                severity="medium",
-                                category="static",
-                                code="SILENT_EXCEPT_PASS",
-                                title="Silent `except Exception: pass` hides runtime failures",
-                                evidence=lines[node.lineno - 1].strip() if node.lineno <= len(lines) else "",
-                                location=f"{rel}:{node.lineno}",
-                                fix_hint="Catch specific exceptions and log at debug/warning level.",
-                            )
-                        )
+        # Pattern 2: Silent bare `except Exception: pass` across ALL packages
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.ExceptHandler)
+                and isinstance(node.type, ast.Name)
+                and node.type.id == "Exception"
+                and len(node.body) == 1
+                and isinstance(node.body[0], ast.Pass)
+            ):
+                findings.append(
+                    BugFinding(
+                        severity="medium",
+                        category="static",
+                        code="SILENT_EXCEPT_PASS",
+                        title="Silent `except Exception: pass` hides runtime failures",
+                        evidence=lines[node.lineno - 1].strip() if node.lineno <= len(lines) else "",
+                        location=f"{rel}:{node.lineno}",
+                        fix_hint="Catch specific exceptions and log at debug/warning level.",
+                    )
+                )
 
         # Pattern 3: Hardcoded tiny max_steps (<= 16) in gateway/runtime callers
         if "packages/jaeger-gateway/src/" in rel:
@@ -419,6 +411,49 @@ def scan_static_defects(repo_root: Path) -> list[BugFinding]:
                             fix_hint=f"Check available methods on {cls_name}: {sorted(class_methods.get(cls_name, set()))}",
                         )
                     )
+
+    # Pattern 5: Run ruff high-signal bug rules across packages/, jaeger_ai/, scripts/
+    ruff_bin = shutil.which("ruff") or str(Path(os.environ.get("JAEGER_VENV") or Path.home() / ".jaeger/venv") / "bin/ruff")
+    if Path(ruff_bin).is_file():
+        proc = subprocess.run(
+            [
+                ruff_bin,
+                "check",
+                "--no-cache",
+                "--output-format",
+                "json",
+                "--select",
+                "E9,F821,F822,F823,F811,F402,B023,B039,B904",
+                str(repo_root / "packages"),
+                str(repo_root / "jaeger_ai"),
+                str(repo_root / "scripts"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.stdout.strip().startswith("["):
+            try:
+                for item in json.loads(proc.stdout):
+                    fname = str(item.get("filename") or "")
+                    try:
+                        rel_f = str(Path(fname).resolve().relative_to(repo_root.resolve()))
+                    except ValueError:
+                        rel_f = fname
+                    row = (item.get("location") or {}).get("row", 0)
+                    code = str(item.get("code") or "RUFF")
+                    findings.append(
+                        BugFinding(
+                            severity="high" if code in {"E9", "F821", "F822", "F823", "B023", "B039"} else "medium",
+                            category="static",
+                            code=f"RUFF_{code}",
+                            title=str(item.get("message") or code),
+                            evidence=f"{rel_f}:{row}",
+                            location=f"{rel_f}:{row}",
+                        )
+                    )
+            except ValueError:
+                pass
 
     return findings
 

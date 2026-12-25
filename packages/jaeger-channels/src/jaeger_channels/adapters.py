@@ -27,6 +27,9 @@ from typing import Any, Awaitable, Callable, Mapping
 
 from .discord_guard import AmbientRoomBuffer, BotLoopGuard, is_mentioned
 from .webhook import _NoRedirect, _validate_token, _validate_webhook_url
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "ChannelConfigError",
@@ -512,7 +515,7 @@ class TelegramPoller:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             await asyncio.sleep(self._poll_interval_s)
 
 
@@ -628,7 +631,7 @@ class DiscordChannelPoller:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             await asyncio.sleep(self._poll_interval_s)
 
 
@@ -708,7 +711,7 @@ class SlackChannelPoller:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             await asyncio.sleep(self._poll_interval_s)
 
 
@@ -814,7 +817,7 @@ class MatrixChannelPoller:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             await asyncio.sleep(self._poll_interval_s)
 
 

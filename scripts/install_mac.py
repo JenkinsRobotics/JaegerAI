@@ -33,9 +33,9 @@ def check_http(port: int, pid: int, state: Path) -> None:
                 raise RuntimeError("Another Gateway is serving this port. Quit it before continuing.")
             token = (state / "run/gateway-client.key").read_text().strip()
 
-            def authorized(path: str):
+            def authorized(path: str, _token: str = token):
                 req = urllib.request.Request(base + path)
-                req.add_unredirected_header("Authorization", f"Bearer {token}")
+                req.add_unredirected_header("Authorization", f"Bearer {_token}")
                 return urllib.request.urlopen(req, timeout=4)
 
             with authorized("/") as response:

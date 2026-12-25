@@ -11,6 +11,9 @@ import os
 from pathlib import Path
 import tempfile
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def assess_state_dir(state_dir: str | Path) -> dict[str, Any]:
@@ -69,7 +72,7 @@ def build_capability_truth(runtime: Any) -> dict[str, Any]:
             droid_awake = bool(obs.get("awake"))
             droid_estop = bool(obs.get("estop_latched"))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     homekit_tools = 0
     registry = getattr(runtime, "tools", None)
@@ -80,7 +83,7 @@ def build_capability_truth(runtime: Any) -> dict[str, Any]:
                 if nm.startswith(("homekit_", "home_", "mcp_homeclaw")) or nm == "desk_light":
                     homekit_tools += 1
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     return {
         "state": state_info,

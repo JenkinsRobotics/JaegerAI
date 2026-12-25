@@ -28,6 +28,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from jaeger_contracts import HiveEnvelope, NodeIdentity, SensorPacket
+import logging
+
+logger = logging.getLogger(__name__)
 
 ALLOWED_HIVE_KINDS = frozenset({
     "observation",
@@ -180,7 +183,7 @@ class HiveMeshNode:
                 )
                 return ident, secret
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         nid = str(node_id or f"node_{uuid.uuid4().hex[:10]}")
         secret = secrets.token_hex(32)
         pub = hashlib.sha256(secret.encode("utf-8")).hexdigest()
@@ -512,7 +515,7 @@ class HiveMeshNode:
             try:
                 fn(envelope)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return {"ok": True, "accepted": True, "duplicate": False, "event_id": envelope.event_id}
 
     def sync_to_peer(self, target_node: "HiveMeshNode") -> dict[str, Any]:

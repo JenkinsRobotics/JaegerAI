@@ -10,6 +10,9 @@ import urllib.request
 from typing import Any
 
 from .capture_indicator import HeadlightsController
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def screen_wear(screen: Any, face_id: str, shell_mod: Any) -> dict[str, Any]:
@@ -23,7 +26,7 @@ def screen_wear(screen: Any, face_id: str, shell_mod: Any) -> dict[str, Any]:
     try:
         screen.bridge.gw.call("POST", f"/v1/characters/{clean}/activate", timeout=2.0)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {"worn": clean}
 
 
@@ -37,7 +40,7 @@ def screen_live_config(screen: Any) -> dict[str, Any]:
             if ai:
                 name = ai
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         screen._identity_name_cache = (now, name)
     return {**screen.config, "name": name, "platform": "JaegerAI"}
 
@@ -74,7 +77,7 @@ def screen_set_voice_engine(screen: Any, shell_mod: Any, engine: str, *, voice: 
     try:
         screen.bridge.gw.call("PUT", "/v1/identity", {"voice_engine": ce, "voice_id": cv}, timeout=2.0)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     sample = (screen.host_duplex.speak_direct(test_phrase) if screen.host_duplex.running else screen.speak(test_phrase, voice=cv)) if test_phrase else None
     return {"ok": True, "voice": rep, "ms": res.get("ms"), "sample": sample}
 
@@ -90,7 +93,7 @@ def screen_active_voice_id(screen: Any, shell_mod: Any) -> str:
                 if c.get("character_id") == cid and c.get("voice_id"):
                     return str(c["voice_id"])
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return str(shell_mod.load().get("voice_id") or "").strip() or str((next((f for f in screen.config.get("faces", []) if f.get("id") == cid), None) or {}).get("voice") or "default")
 
 

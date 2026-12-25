@@ -3,7 +3,6 @@
 import shlex
 import sys
 
-import sys
 import pytest
 from jaeger_contracts import ToolResult
 from jaeger_loop import AgentLoop

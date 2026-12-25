@@ -231,7 +231,7 @@ def _cmd_onboard() -> int:
     ident = st.get("identity") or {}
     routing = st.get("model_routing") or {}
     print(f"{_BOLD}{_CYAN}JaegerAI Day-1 Setup Wizard{_RESET}")
-    print(f"Press Enter to keep the value in [brackets].\n")
+    print("Press Enter to keep the value in [brackets].\n")
     owner = input(f"Your name [{ident.get('owner_name') or 'Owner'}]: ").strip()
     ai_name = input(f"Assistant name [{ident.get('ai_name') or 'Jaeger'}]: ").strip()
     mission = input(f"What should {ai_name or ident.get('ai_name') or 'Jaeger'} help you with? [{ident.get('mission') or ''}]: ").strip()

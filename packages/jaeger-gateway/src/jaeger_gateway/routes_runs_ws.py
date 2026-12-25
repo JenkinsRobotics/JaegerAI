@@ -24,6 +24,9 @@ from .routes_helpers import (
 )
 from .store import MAIN_CHAT_SESSION_ID, RequestConflictError
 from .stream import format_sse
+import logging
+
+logger = logging.getLogger(__name__)
 
 MAX_RUN_IMAGES = 6
 MAX_RUN_IMAGE_BYTES = 4 * 1024 * 1024
@@ -420,7 +423,7 @@ def register_runs_ws_routes(
             try:
                 on_approvals_polled()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         approvals = store.list_pending_approvals(session_id=request.query.get("session_id"))
         approvals = [row for row in approvals if audience.accepts(row)
                      and external_session_guard(store, request, str(row["session_id"])) is None]
@@ -472,7 +475,7 @@ def register_runs_ws_routes(
             try:
                 on_approval_resolved(aid, notify_dec, str(row.get("session_id") or ""))
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return web.json_response({"ok": True, "approval": row, "always": always})
 
     async def list_evidence_route(request: web.Request) -> web.Response:

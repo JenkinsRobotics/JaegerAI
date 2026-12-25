@@ -389,7 +389,7 @@ class XaiOAuthModel:
     ) -> dict[str, Any]:
         token = self.token_provider()
         client = self._get_client(token)
-        result = client.complete(messages, tools=tools, temperature=temperature, max_tokens=max_tokens, **kwargs)
+        result = dict(client.complete(messages, tools=tools, temperature=temperature, max_tokens=max_tokens, **kwargs))
         result.setdefault("served_model", self.slug)
         result["model"] = self.model_id
         result["provider"] = "xai-oauth"

@@ -17,6 +17,9 @@ import threading
 import time
 from typing import Any
 from xml.sax.saxutils import escape as _xml_escape
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -219,7 +222,7 @@ class SleepAwareSupervisor:
                             {"service": svc.name, "total_restarts": svc.total_restarts, "ts": ts},
                         )
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
         return {"ok": True, "suppressed": None, "restarted": restarted}
 
     def start(self, *, interval_s: float = 3.0) -> None:

@@ -69,7 +69,7 @@ class RoundtableReport:
         }
 
     def to_markdown(self) -> str:
-        lines = [f"# Roundtable Comparison", "", f"**Prompt:** {self.prompt}", ""]
+        lines = ["# Roundtable Comparison", "", f"**Prompt:** {self.prompt}", ""]
         for r in self.responses:
             heading = r.label if self.blind else f"{r.label} ({r.model_name})"
             lines.append(f"## {heading} — {r.latency_ms} ms")

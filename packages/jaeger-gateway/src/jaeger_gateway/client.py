@@ -13,6 +13,9 @@ from typing import Any, Mapping
 import urllib.error
 import urllib.parse
 import urllib.request
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class JaegerClientError(RuntimeError):
@@ -68,7 +71,7 @@ class JaegerClient:
             try:
                 detail = exc.read(4096).decode("utf-8", errors="replace")
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             raise JaegerClientError(f"HTTP {exc.code} on {method} {path}: {detail or exc.reason}", status=int(exc.code)) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise JaegerClientError(f"Cannot reach JaegerAI Gateway at {self.base_url}: {exc}") from exc

@@ -154,7 +154,7 @@ def attach_tool_plugin_hooks(rt: Any, registry: ToolRegistry) -> ToolRegistry:
         return result
 
     registry.execute = _hooked_execute  # type: ignore[method-assign]
-    setattr(registry, "_plugin_hook_wrapped", True)
+    registry._plugin_hook_wrapped = True
     return registry
 
 

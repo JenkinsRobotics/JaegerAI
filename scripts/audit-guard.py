@@ -200,7 +200,7 @@ def c_no_hermes_webui():
 def c_no_stale_tasks():
     cutoff = time.time() - STALE_HOURS * 3600
     try:
-        with _db() as db:
+        with _db():
             # durable_tasks was replaced by task_board.sqlite3 board_items (modular store).
             tb = sqlite3.connect(str(JAEGER / "task_board.sqlite3"), timeout=5)
             try:

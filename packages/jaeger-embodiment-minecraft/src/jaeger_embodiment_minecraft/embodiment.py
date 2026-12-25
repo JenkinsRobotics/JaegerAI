@@ -26,6 +26,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Mapping
+import logging
+
+logger = logging.getLogger(__name__)
 
 MINEFLAYER_DIR = Path(__file__).resolve().parent / "mineflayer"
 
@@ -377,7 +380,7 @@ class MinecraftEmbodiment:
             if _tcp_open(self._bridge_host, self._bridge_port, timeout=0.25):
                 self._bridge_post("/stop", {}, timeout=5.0)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         with self._lock:
             self._state["connected"] = False
             self._paused = True
@@ -561,7 +564,7 @@ class MinecraftEmbodiment:
                 try:
                     return self._bridge_get(f"/join-guide?java_port={self._mc_port}&bedrock_port={int(p.get('bedrock_port') or 19132)}", timeout=5.0)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             return {
                 "ok": True,
                 "guide": {
@@ -727,7 +730,7 @@ class MinecraftEmbodiment:
                 try:
                     self._proc.kill()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         self._proc = None
 
     def close(self) -> None:

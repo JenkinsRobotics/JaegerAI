@@ -429,10 +429,10 @@ class TaskBoard:
                 raise BoardError("board_bad_input", "Every template item needs a title.", status=400)
             if not isinstance(needs, list) or len(needs) > _MAX_NEEDS or any(not isinstance(n, str) for n in needs):
                 raise BoardError("board_bad_input", "Template needs must be a short list of template item keys.", status=400)
-            for field, cap in (("brief", 3000), ("for_bot", 64)):
-                value = raw.get(field, "")
+            for field_name, cap in (("brief", 3000), ("for_bot", 64)):
+                value = raw.get(field_name, "")
                 if not isinstance(value, str) or len(value) > cap:
-                    raise BoardError("board_bad_input", f"Invalid template {field}.", status=400)
+                    raise BoardError("board_bad_input", f"Invalid template {field_name}.", status=400)
             priority = raw.get("priority", 2)
             if type(priority) is not int or not 1 <= priority <= 3:
                 raise BoardError("board_bad_input", "Template priority must be 1, 2 or 3.", status=400)
@@ -653,7 +653,7 @@ class TaskBoard:
             try:
                 fn()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def _all_items_unlocked(self, conn: sqlite3.Connection) -> dict[str, TaskBoardItem]:
         rows = conn.execute("SELECT * FROM board_items").fetchall()
@@ -2106,7 +2106,7 @@ class TaskBoardDispatcher:
             try:
                 await asyncio.to_thread(self.tick_once)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def start(self) -> asyncio.Task[None]:
         if self._task is not None and not self._task.done():

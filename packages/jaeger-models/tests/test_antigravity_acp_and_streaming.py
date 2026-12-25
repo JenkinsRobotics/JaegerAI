@@ -118,5 +118,7 @@ def test_agy_acp_respects_cancel_event() -> None:
     cancel = threading.Event()
     cancel.set()
     model = AntigravityAcpModel("agy-acp:gemini-4-neon-high", client=MagicMock())
-    with pytest.raises(Exception):
+    from jaeger_models.http_transport import ModelCallCancelled
+
+    with pytest.raises(ModelCallCancelled):
         model.complete([{"role": "user", "content": "Stop immediately"}], cancel_event=cancel)

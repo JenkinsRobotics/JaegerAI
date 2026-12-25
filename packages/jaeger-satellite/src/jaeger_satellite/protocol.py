@@ -20,6 +20,9 @@ import threading
 import time
 from typing import Any
 import zlib
+import logging
+
+logger = logging.getLogger(__name__)
 
 AUDIO_MAGIC = b"JG"
 CODEC_PCM16 = 1
@@ -291,7 +294,7 @@ class SatelliteRegistry:
                 try:
                     self._on_estop_trip(reason)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return healthy, reason
 
     def dispatch_command(
@@ -327,7 +330,7 @@ class SatelliteRegistry:
                 try:
                     sender(frame)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             sent += 1
         return sent
 

@@ -278,7 +278,7 @@ def web_search(
                     if sx_res.get("results"):
                         return sx_res
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             ddgs_res = _search_ddgs(q, cap, timeout)
             if ddgs_res is not None and ddgs_res.get("results"):
                 return ddgs_res
@@ -287,7 +287,7 @@ def web_search(
                 if ddg_res.get("results"):
                     return ddg_res
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             try:
                 bing_res = _search_bing_rss(q, cap, timeout)
                 if bing_res.get("results"):

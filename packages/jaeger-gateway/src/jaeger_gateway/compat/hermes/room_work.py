@@ -1,9 +1,12 @@
 """Room-only evidence checks. A discussion settlement is not a work receipt."""
 from __future__ import annotations
 
+import logging
 import re
 import shlex
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def _inspection(row: dict[str, Any]) -> bool:
@@ -30,6 +33,7 @@ def _ran_script(row: dict[str, Any]) -> bool:
     try:
         parts = shlex.split(command)
     except ValueError:
+        logger.debug("Ignoring unparseable shell command in room_work", exc_info=True)
         return False
     if parts and parts[0] == "nohup":
         parts.pop(0)

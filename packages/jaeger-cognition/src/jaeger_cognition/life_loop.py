@@ -25,6 +25,9 @@ from datetime import datetime
 from typing import Any
 
 from .world_model import PerceptionEvent, WorldModelStore
+import logging
+
+logger = logging.getLogger(__name__)
 
 try:  # optional: tick-driven cron (hermes-agent pattern) for scheduled proactive work
     from jaeger_orchestration import CronScheduler
@@ -226,7 +229,7 @@ class CognitiveLifeLoop:
             try:
                 self._on_state_change(self._state.to_dict())
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return self._state
 
     def _enqueue(self, item: PerceptionEvent | str) -> None:

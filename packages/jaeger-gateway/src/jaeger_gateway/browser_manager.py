@@ -22,6 +22,9 @@ from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["BrowserWorkerManager"]
 
@@ -156,7 +159,7 @@ class BrowserWorkerManager:
                     if proc.poll() is not None and proc.stderr:
                         err_tail = proc.stderr.read().decode("utf-8", errors="replace")[-300:]
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 try:
                     proc.terminate()
                     proc.wait(timeout=2.0)

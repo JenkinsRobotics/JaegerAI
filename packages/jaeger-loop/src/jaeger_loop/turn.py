@@ -18,7 +18,7 @@ from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceControl
 from .liveness import TurnLivenessWatchdog
 from .skill_hints import attach_request_skill_hints
 from .task_evidence import unchanged_write
-from .tool_calls import normalize_tool_calls, unwrap_bridge_calls
+from .tool_calls import maybe_retry_tool_parse_error, normalize_tool_calls, unwrap_bridge_calls
 from .verification_receipt import TurnVerificationReceipt
 
 if TYPE_CHECKING:
@@ -685,20 +685,8 @@ def execute_turn(
             if not tool_calls:
                 if cancel_scope is not None and cancel_scope.is_cancelled:
                     return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": content or "Cancelled.", "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
-                parse_err = str(resp.get("tool_call_parse_error") or "").strip()
-                if parse_err and parse_retries < 2 and step < total_steps:
-                    parse_retries += 1
-                    loop._emit("turn.tool_parse_retry", {"step": step, "attempt": parse_retries, "error": parse_err})
-                    ctx.messages.pop()
-                    ctx.messages.append({
-                        "role": "user",
-                        "content": (
-                            f"TOOL CALL FORMAT ERROR ({parse_err}). No tools were executed. "
-                            "Re-emit a single valid <jaeger_tool_calls> JSON array now. "
-                            "For large file writes, split into smaller write_file/edit_file calls or ensure all quotes, "
-                            "backslashes, and newlines are properly JSON-escaped."
-                        ),
-                    })
+                if (retry := maybe_retry_tool_parse_error(loop, ctx, resp, step=step, total_steps=total_steps, parse_retries=parse_retries)) is not None:
+                    parse_retries = retry
                     continue
                 if not content.strip():
                     ctx.messages.pop()

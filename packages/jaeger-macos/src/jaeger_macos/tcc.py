@@ -8,6 +8,9 @@ import threading
 from collections.abc import Callable
 
 from .appleevents import run_applescript
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class _AEDesc(ctypes.Structure):
@@ -130,12 +133,12 @@ def request_tcc_permissions(
         import ApplicationServices as _AX
         _AX.AXIsProcessTrustedWithOptions({_AX.kAXTrustedCheckOptionPrompt: True})
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     try:
         import Quartz
         Quartz.CGRequestScreenCaptureAccess()
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     for target in automation_targets:
         run_applescript(
             f'tell application "{target}" to count windows',

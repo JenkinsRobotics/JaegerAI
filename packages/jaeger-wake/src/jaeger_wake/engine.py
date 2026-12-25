@@ -21,6 +21,9 @@ import struct
 import threading
 import time
 from typing import Any, Protocol
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -337,7 +340,7 @@ class WakeWordGate:
             try:
                 cb(det)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return det
 
     def check_transcript_alias(self, text: str, *, now: float | None = None) -> tuple[bool, str]:
@@ -381,7 +384,7 @@ class WakeWordGate:
                     try:
                         cb(det)
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
                 return True, rest or cleaned
         with self._lock:
             self.standby_drops += 1

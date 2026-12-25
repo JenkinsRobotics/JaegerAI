@@ -29,6 +29,9 @@ from .patterns import (
 from .wrappers import (
     _long_option, _option_kind, _short_bundle, _skip_redirects, _wrapper_prefix_end, hardline_detection_variants,
 )
+import logging
+
+logger = logging.getLogger(__name__)
 
 SUDO_STDIN_DESCRIPTION = "sudo password guessing via stdin (sudo -S/--stdin)"
 
@@ -177,7 +180,7 @@ def check_sudo_stdin_guard(
             if sudo_password_configured():
                 return (False, None)
         except Exception:  # health: allow JH001 -- fail-closed shell parser/detector fallback on malformed input
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     try:
         with _parser_budget.parser_budget(command):
             return _scan(command)

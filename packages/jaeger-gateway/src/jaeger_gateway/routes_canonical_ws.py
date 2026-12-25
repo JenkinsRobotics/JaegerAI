@@ -1256,7 +1256,7 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                                 pending=pending_subs,
                             )
                     else:
-                        result = authority.dispatch(method, params, lambda s, c: pending_subs.append((s, c)), caller=caller)
+                        result = authority.dispatch(method, params, lambda s, c, _ps=pending_subs: _ps.append((s, c)), caller=caller)
                 await subscriptions.send({"jsonrpc": "2.0", "id": req_id, "result": result})
                 for sub_sid, sub_cursor in pending_subs:
                     subscriptions.subscribe(sub_sid, sub_cursor)

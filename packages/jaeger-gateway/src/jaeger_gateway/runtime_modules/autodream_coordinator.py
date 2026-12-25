@@ -378,7 +378,7 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
             if isinstance(f, Mapping):
                 facts.append(dict(f))
             elif hasattr(f, "key") and hasattr(f, "value"):
-                facts.append({"key": getattr(f, "key"), "value": getattr(f, "value")})
+                facts.append({"key": f.key, "value": f.value})
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
     return rt.autodream.run_cycle(

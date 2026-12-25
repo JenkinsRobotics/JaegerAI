@@ -28,6 +28,9 @@ from __future__ import annotations
 from difflib import SequenceMatcher
 
 from ..continuous.pipeline import WhisperSTTContinuous
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class WhisperSTTPhraseWord(WhisperSTTContinuous):
@@ -75,7 +78,7 @@ class WhisperSTTPhraseWord(WhisperSTTContinuous):
         except Exception:  # noqa: BLE001
             # A partial is a display convenience — a broken consumer
             # must not wedge the decode loop.
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def set_paused(self, paused: bool) -> None:
         super().set_paused(paused)

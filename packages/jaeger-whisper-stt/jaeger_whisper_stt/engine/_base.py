@@ -42,6 +42,9 @@ import numpy as np
 #: below has always been unconditional.
 from .._bus_compat import is_non_speech_marker as is_non_speech_marker
 from .._bus_compat import log as log
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 _WAKE_PREFIXES = ("ok", "okay", "hey")
@@ -148,7 +151,7 @@ class WakeMissNotifier:
         try:
             callback(text)
         except Exception:  # noqa: BLE001 — a listener never kills decode
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
 
 def offer_latest(target: queue.Queue, item: Any) -> bool:

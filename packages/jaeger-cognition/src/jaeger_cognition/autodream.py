@@ -25,6 +25,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .autodream_sandbox_gate import SkillProbeProtocol, run_sandbox_probe_gate
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "AutoDreamEngine",
@@ -288,7 +291,7 @@ class AutoDreamEngine:
                 )
                 nodes += 1
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return nodes, edges
 
     def _draft_friction_proposals(self) -> int:
@@ -371,7 +374,7 @@ class AutoDreamEngine:
                         notes=f"Proposal ID: {pid}\n{rationale}\nDry-run: {dry_status}\nApprove via POST /v1/cognition/autodream/proposals/{pid}/approve",
                     )
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return created
 
     def _draft_workflow_proposals(self) -> int:
@@ -512,7 +515,7 @@ class AutoDreamEngine:
                 preds = self._graph.synthesize_predictions(context=dict(synthesis_context or {}))
                 predictions_count = len(preds)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         agenda = parse_heartbeat_agenda(self._heartbeat_path)
         open_agenda = [i for i in agenda if not i["done"]]
@@ -525,7 +528,7 @@ class AutoDreamEngine:
                     source="autodream",
                 )
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         proposals_created = self._draft_friction_proposals() + self._draft_workflow_proposals()
 

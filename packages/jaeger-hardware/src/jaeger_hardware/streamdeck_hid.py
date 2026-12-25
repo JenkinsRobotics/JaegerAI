@@ -361,7 +361,7 @@ class MacIOKitStreamDeckV2:
                     try:
                         self._on_key_down(k)
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
 
         self._cb_ref = CB_TYPE(_on_report)
         rl = cf.CFRunLoopGetCurrent()
@@ -380,7 +380,7 @@ class MacIOKitStreamDeckV2:
             try:
                 iokit.IOHIDDeviceUnscheduleFromRunLoop(dev, rl, mode)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def set_brightness(self, percent: int) -> bool:
         with self._lock:
@@ -422,7 +422,7 @@ class MacIOKitStreamDeckV2:
             try:
                 self._cf.CFRunLoopStop(rl)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if self._reader_thread is not None and self._reader_thread.is_alive():
             self._reader_thread.join(timeout=1.5)
         with self._lock:
@@ -981,7 +981,7 @@ class NativeStreamDeckController:
         try:
             self._action_handler(action, {})
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def _render_tile_for_key(self, key_index: int, state: dict[str, Any], frame: int) -> bytes:
         layout = self._settings.key_layout

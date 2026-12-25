@@ -19,6 +19,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -580,7 +583,7 @@ def diagnose_file(
                     for d in lsp_rep.diagnostics
                 ]
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
     elif suffix == ".json":
         try:
             from jaeger_lsp.diagnostics import check_file_diagnostics as _lsp_check
@@ -598,7 +601,7 @@ def diagnose_file(
                 for d in lsp_rep.diagnostics
             ]
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     elif suffix == ".swift":
         ext = _diagnose_swift(target, timeout_s)
         if ext is not None:

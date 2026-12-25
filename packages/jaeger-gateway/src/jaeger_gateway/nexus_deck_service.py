@@ -9,6 +9,9 @@ from pathlib import Path
 from typing import Any
 
 from .nexus_screen_helpers import HeadlightsController
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _wallpapers_dir(state_dir: Path) -> Path:
@@ -269,7 +272,7 @@ def audio_output_snapshot(screen: Any, *, force: bool = False) -> dict[str, Any]
             "outputs": [{"id": d.get("id"), "name": d.get("name"), "transport": d.get("transport"), "is_virtual": bool(d.get("is_virtual")), "is_default": d.get("id") == def_id} for d in outputs],
         }
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     screen._audio_out_cache = (now, snap)
     return snap
 

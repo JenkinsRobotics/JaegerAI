@@ -13,6 +13,9 @@ from __future__ import annotations
 from typing import Any, Callable
 
 from .offline import TranscriptSegment, _convert_segment
+import logging
+
+logger = logging.getLogger(__name__)
 
 SAMPLE_RATE = 16000
 
@@ -33,7 +36,7 @@ class Hearing:
         try:    # the first decode pays the GPU warm-up, not the first clip
             self._model.transcribe(np.zeros(SAMPLE_RATE, dtype=np.float32), language="en")
         except Exception:  # noqa: BLE001 — priming is best-effort
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def transcribe(
         self,

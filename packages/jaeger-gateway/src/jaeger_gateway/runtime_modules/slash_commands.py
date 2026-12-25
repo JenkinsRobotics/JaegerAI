@@ -410,7 +410,7 @@ def try_slash_command(
     if stripped in ("/health", "/health repair"):
         health_action = "repair" if stripped == "/health repair" else "diagnose"
         report = self_health(rt, action=health_action, restart_if_stale=(health_action == "repair"))
-        r = report.get("report") if health_action == "repair" else report
+        r = (report.get("report") if health_action == "repair" else report) or report
         issues = r.get("issues") or []
         lines = [
             f"**Jaeger Self-Health:** {'Healthy' if r.get('healthy') else 'Needs attention'} "

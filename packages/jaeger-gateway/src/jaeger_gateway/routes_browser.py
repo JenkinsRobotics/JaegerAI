@@ -18,6 +18,9 @@ from .supervised_browser import (
     NoActiveGrant,
     SupervisedBrowserError,
 )
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _error_response(exc: Exception, fallback: str) -> web.Response:
@@ -42,7 +45,7 @@ def _emit(global_bus: Any, kind: str, payload: dict[str, Any]) -> None:
     try:
         global_bus.publish(kind, payload)
     except Exception:  # noqa: BLE001  # health: allow JH001 -- merged from master G10/H28 browser routes
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def register_browser_routes(

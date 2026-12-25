@@ -25,6 +25,9 @@ from __future__ import annotations
 from typing import Any
 
 from ._bus_compat import AudioSession, Bus, Node, STTAdapter, topics
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class AudioSessionNode(Node):
@@ -120,18 +123,18 @@ class AudioSessionNode(Node):
         try:
             self.session.set_on_speech_detected(None)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         try:
             self.session.set_on_gate_decision(None)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         for target in (self.session, getattr(self.session, "adapter", None)):
             setter = getattr(target, "set_on_partial", None)
             if setter is not None:
                 try:
                     setter(None)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 break
         try:
             self.session.stop()
@@ -198,7 +201,7 @@ class AudioSessionNode(Node):
                 reason="no_wake",
             ))
         except Exception:  # noqa: BLE001 — telemetry never kills decode
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def _publish_partial(self, text: str) -> None:
         """Forward live text as a non-final transcript.
@@ -221,14 +224,14 @@ class AudioSessionNode(Node):
         except Exception:  # noqa: BLE001
             # A caption is a display convenience. Never let publishing
             # one wedge the decode loop that also produces the finals.
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def _publish_user_speech_start(self) -> None:
         try:
             self.publish(topics.UserSpeechStart(node_id=self.name))
             self._speech_starts += 1
         except Exception:  # a notification must not kill the VAD worker
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def _publish_gate_decision(self, decision) -> None:
         """Forward gate decisions to the bus so interfaces can render
@@ -245,7 +248,7 @@ class AudioSessionNode(Node):
             self._gate_decisions += 1
         except Exception:  # noqa: BLE001
             # Logging callback must never wedge the audio loop.
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def _engine_health(self) -> dict[str, Any]:
         """Return adapter telemetry without requiring it from test doubles."""

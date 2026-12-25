@@ -15,6 +15,9 @@ import re
 import threading
 import time
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 _VISUAL_PROMPT_RE = re.compile(
     r"\b(?:what\s+do\s+you\s+see|see\s+right\s+now|look\s+at|on\s+my\s+desk|in\s+the\s+room|"
@@ -60,7 +63,7 @@ def attach_hot_vision_frame(
             if obs.get("sleeping") or obs.get("estop_latched") or obs.get("privacy_off"):
                 return existing, False, "droid_sleeping_or_privacy_off"
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     raw_jpeg: bytes | None = None
     hub = getattr(runtime, "camera_hub", None)

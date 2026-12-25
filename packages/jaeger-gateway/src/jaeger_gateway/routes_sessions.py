@@ -22,6 +22,9 @@ from .routes_helpers import (
     strict_json_object,
 )
 from .store import MAIN_CHAT_SESSION_ID
+import logging
+
+logger = logging.getLogger(__name__)
 
 _ARTIFACT_ATTACHMENT_EXTS = frozenset({".html", ".htm", ".xhtml", ".svg", ".xml", ".js", ".mjs"})
 _MEDIA_MIMES: dict[str, str] = {
@@ -295,7 +298,7 @@ def register_session_routes(
                     "detail": "Smart checkpoints updated", "duration_ms": 4200, "ts": time.time(),
                 })
             except Exception:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return web.json_response({"ok": True, "mode": mode, "total_messages": len(all_msgs), **saved})
 
     async def pin_checkpoint(request: web.Request) -> web.Response:

@@ -13,6 +13,9 @@ from html import unescape
 from typing import Any, NamedTuple
 
 from .engine import repair_arguments, repair_json_string
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class RepairedToolCall(NamedTuple):
@@ -29,7 +32,7 @@ def _safe_parse_json(raw: str) -> Any | None:
     try:
         return json.loads(raw)
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     try:
         return json.loads(repair_json_string(raw))
     except Exception:

@@ -24,6 +24,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from jaeger_contracts import DroidPowerTier, PowerSnapshot
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def _probe_host_battery() -> PowerSnapshot:
@@ -328,7 +331,7 @@ class PowerManager:
             try:
                 fn(classified.tier, classified)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return classified
 
     def status(self) -> Mapping[str, Any]:

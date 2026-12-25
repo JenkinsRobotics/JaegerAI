@@ -10,16 +10,16 @@ import contextlib
 from contextvars import ContextVar
 from typing import Any, Iterator, Mapping
 
-_model_overlay_var: ContextVar[dict[str, Any]] = ContextVar("jaeger_model_overlay", default={})
+_model_overlay_var: ContextVar[dict[str, Any] | None] = ContextVar("jaeger_model_overlay", default=None)
 
 
 def current_model_overlay() -> dict[str, Any]:
-    return dict(_model_overlay_var.get())
+    return dict(_model_overlay_var.get() or {})
 
 
 def resolve_overlaid_model(model_id: str, *, role: str | None = None) -> Any:
     """Resolve an active overlay for ``role`` or ``model_id`` (falls back to ``model_id``)."""
-    overlay = _model_overlay_var.get()
+    overlay = _model_overlay_var.get() or {}
     if not overlay:
         return model_id
     if role and f"role:{role}" in overlay:
@@ -36,7 +36,7 @@ def resolve_overlaid_model(model_id: str, *, role: str | None = None) -> Any:
 @contextlib.contextmanager
 def model_overlay(overrides: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     """Temporarily override model resolution inside this context/task."""
-    merged = {**_model_overlay_var.get(), **dict(overrides)}
+    merged = {**(_model_overlay_var.get() or {}), **dict(overrides)}
     token = _model_overlay_var.set(merged)
     try:
         yield merged

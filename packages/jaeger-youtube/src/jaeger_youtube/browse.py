@@ -173,7 +173,7 @@ class YouTubeBrowserSession:
         """Scroll exactly one step, then return a read-only snapshot of what is visible."""
         if direction not in {"up", "down"}:
             raise ValueError("direction must be 'up' or 'down'")
-        result = self._act({"action": "scroll", "direction": direction}, approval=approval)
+        self._act({"action": "scroll", "direction": direction}, approval=approval)
         return self.observe()
 
     # -- read-only observation -------------------------------------------

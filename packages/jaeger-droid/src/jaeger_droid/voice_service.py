@@ -19,6 +19,9 @@ import uuid
 from typing import Any, Callable, Mapping, Sequence
 
 from .avaudio_duplex import OwnVoiceGuard
+import logging
+
+logger = logging.getLogger(__name__)
 
 _NON_SPEECH_RE = re.compile(r"^\s*(?:\[[^\]]+\]|\([^)]+\)|\*[^*]+\*|[.,!?;:\-—\s]+)+\s*$")
 
@@ -245,7 +248,7 @@ class HeadlessVoiceService:
             try:
                 self._cancel_turn_fn(self._session_id)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         cancel_res = self._duplex.cancel_playback(reason=reason)
         elapsed_ms = round((time.monotonic() - t0) * 1000.0, 3)
         with self._lock:

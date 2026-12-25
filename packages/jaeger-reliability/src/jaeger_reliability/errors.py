@@ -17,6 +17,9 @@ from dataclasses import dataclass
 from typing import Callable, TypeVar
 
 from .engine import FailoverReason, classify_error
+import logging
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -213,7 +216,7 @@ def retry_call(
                 try:
                     on_retry(attempt, cls, delay)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             sleep_fn(delay)
     raise RuntimeError("unreachable: retry_call exhausted without raising")
 

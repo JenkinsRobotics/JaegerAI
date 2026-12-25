@@ -274,7 +274,7 @@ class PostTaskReflector:
                 try:
                     self._world.observe(domain="system", key="reflector_error", value=err, source="reflector")
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             return False, err
 
     def _feed_graph(
@@ -615,13 +615,13 @@ class PostTaskReflector:
                     salience=0.85 if is_failure or is_correction else (0.75 if skill_captured else 0.55),
                 )
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         if lesson_recorded and self._memory_sync is not None:
             try:
                 self._memory_sync()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         reason = (
             "captured_skill" if skill_captured
@@ -647,7 +647,7 @@ class PostTaskReflector:
             try:
                 self._publish("cognition.reflection", outcome.to_dict())
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         return outcome
 

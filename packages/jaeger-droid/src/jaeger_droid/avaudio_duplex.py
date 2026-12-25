@@ -34,6 +34,9 @@ except ImportError:  # pragma: no cover — optional on headless / Portable Core
     np = None  # type: ignore[assignment]
 
 from .sensory_gate import VETO, CrossSensorSurpriseGate
+import logging
+
+logger = logging.getLogger(__name__)
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
 _ECHO_STOPWORDS = frozenset({
@@ -667,7 +670,7 @@ class NativeFullDuplexAudio:
                 self._engine.inputNode().removeTapOnBus_(0)
                 self._engine.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         finally:
             self._engine = None
             self._play_engine = None
@@ -788,12 +791,12 @@ class NativeFullDuplexAudio:
                         eng_in.inputNode().removeTapOnBus_(0)
                         eng_in.stop()
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
                 if eng_out is not None:
                     try:
                         eng_out.stop()
                     except Exception:  # noqa: BLE001
-                        pass
+                        logger.debug("Suppressed exception", exc_info=True)
 
         def _build_engine(*, enable_vp: bool) -> tuple[Any, Any, Any, Any, Any, bool]:
             eng = av.AVAudioEngine.alloc().init()
@@ -849,7 +852,7 @@ class NativeFullDuplexAudio:
                                 in_node.setVoiceProcessingOtherAudioDuckingConfiguration_(cfg)
                                 self._other_audio_ducking = "min"
                         except Exception:  # noqa: BLE001
-                            pass
+                            logger.debug("Suppressed exception", exc_info=True)
                 except Exception as exc:  # noqa: BLE001
                     self._aec_error = str(exc)
                     print(f"[avaudio-duplex] voice processing unavailable: {exc}", file=sys.stderr)
@@ -897,7 +900,7 @@ class NativeFullDuplexAudio:
                     engine.stop()
                     engine.reset()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
                 time.sleep(0.25)
             if started:
                 break
@@ -933,7 +936,7 @@ class NativeFullDuplexAudio:
         try:
             self.interrupt_playback()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         if self._play_worker is not None and self._play_worker.is_alive():
             self._play_worker.join(timeout=1.5)
         if self._watchdog_thread is not None and self._watchdog_thread.is_alive() and self._watchdog_thread is not threading.current_thread():
@@ -1010,7 +1013,6 @@ class NativeFullDuplexAudio:
         sr = self.playback_rate
         dur_s = 0.095
         n = max(1, int(sr * dur_s))
-        t = np.arange(n, dtype=np.float32) / float(sr)
         half = n // 2
         env = np.maximum(0.0, np.sin(np.linspace(0.0, math.pi, n, dtype=np.float32))) ** 1.4
         f = np.where(np.arange(n) < half, 523.25, 659.25).astype(np.float32)
@@ -1197,7 +1199,7 @@ class NativeFullDuplexAudio:
                         try:
                             self._on_barge_in()
                         except Exception:  # noqa: BLE001
-                            pass
+                            logger.debug("Suppressed exception", exc_info=True)
                 self._in_speech = True
                 self._endpoint_revision += 1
                 self._endpoint_sent = False
@@ -1265,7 +1267,7 @@ class NativeFullDuplexAudio:
         try:
             cb(pcm16)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     def _set_vad_state(self, state: str) -> None:
         if state != self._vad_state:
@@ -1274,7 +1276,7 @@ class NativeFullDuplexAudio:
                 try:
                     self._on_vad_state(state)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
     def status(self) -> dict[str, Any]:
         return {

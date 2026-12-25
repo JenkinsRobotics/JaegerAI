@@ -20,6 +20,9 @@ from jaeger_contracts import (
     DeviceDescriptor,
     DeviceHealthState,
 )
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -162,7 +165,7 @@ class PySerialTransport:
                 if isinstance(parsed, Mapping):
                     return parsed
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return {"ok": True, "confirmed": False, "pose": None, "currents_ma": {}}
 
     def read_telemetry(self) -> Mapping[str, Any]:
@@ -395,7 +398,7 @@ class AnimatronicBustDriver:
                 try:
                     self._transport.send_frame({"op": "halt", "reason": reason})
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             return ActuatorReceipt(
                 command_id=f"halt_{self._device_id}_{self._safe_stop_count}",
                 device_id=self._device_id,

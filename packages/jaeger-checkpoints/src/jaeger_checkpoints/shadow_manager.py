@@ -221,7 +221,7 @@ def _register(store: Path, working_dir: Any, dir_hash: str) -> None:
                 existing = json.loads(meta.read_text(encoding="utf-8"))
                 payload["created_at"] = existing.get("created_at", now)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         meta.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     except OSError as exc:
         logger.debug("checkpoints: could not register project: %s", exc)

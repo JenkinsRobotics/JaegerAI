@@ -12,6 +12,9 @@ from __future__ import annotations
 import threading
 import time
 from typing import Any, Callable, Mapping
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class DroidReflexController:
@@ -92,7 +95,7 @@ class DroidReflexController:
                     self.touch("active_session", now=ts)
                     return {"acted": False, "reason": "active_session"}
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         with self._lock:
             enabled = self._auto_park_enabled
             threshold = self._idle_park_s
@@ -113,7 +116,7 @@ class DroidReflexController:
                     {"idle_s": round(idle_s, 1), "idle_park_s": int(threshold), "timestamp": ts},
                 )
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return {"acted": True, "action": "auto_park_sleep", "idle_s": round(idle_s, 1)}
 
     def start(self) -> None:
@@ -139,7 +142,7 @@ class DroidReflexController:
             try:
                 self.evaluate_once()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
 
 __all__ = ["DroidReflexController"]

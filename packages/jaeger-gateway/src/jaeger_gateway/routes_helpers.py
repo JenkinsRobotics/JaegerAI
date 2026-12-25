@@ -9,6 +9,9 @@ from typing import Any, Mapping
 from aiohttp import web
 
 from .session_visibility import SessionVisibility
+import logging
+
+logger = logging.getLogger(__name__)
 
 ACTOR_KEY: Any = web.RequestKey("actor", str) if hasattr(web, "RequestKey") else "actor"
 SCOPES_KEY: Any = web.RequestKey("scopes", frozenset) if hasattr(web, "RequestKey") else "scopes"
@@ -131,7 +134,7 @@ def emit_global(global_bus: Any, event: str, payload: Mapping[str, Any] | None =
         try:
             global_bus.publish(event, dict(payload or {}))
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
 
 def governor_estop_active(governor: Any) -> bool:

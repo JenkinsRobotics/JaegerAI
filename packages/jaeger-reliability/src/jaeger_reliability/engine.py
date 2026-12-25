@@ -20,6 +20,9 @@ import time
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Iterator, Mapping, Sequence
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class FailoverReason(str, Enum):
@@ -259,14 +262,14 @@ def _parse_loose_mapping(raw: Any) -> dict[str, Any]:
             if isinstance(parsed, dict):
                 return parsed
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     # Python literal fallback (single quotes, True/False/None)
     try:
         lit = ast.literal_eval(text)
         if isinstance(lit, dict):
             return lit
     except Exception:
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     raise ValueError(f"Unable to parse malformed tool arguments: {text[:120]!r}")
 
 

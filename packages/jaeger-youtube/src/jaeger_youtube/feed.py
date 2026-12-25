@@ -21,6 +21,9 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+import logging
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "FeedItem",
@@ -240,7 +243,7 @@ def resolve_feed_url(raw_input: str, *, fetch_html: bool = True) -> dict[str, st
                 title = _clean_text(m_t.group(1), 80) if m_t else host
                 return {"kind": "rss", "title": title or host, "url": raw, "feed_url": href}
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     return {"kind": "rss", "title": host or raw, "url": raw, "feed_url": raw}
 

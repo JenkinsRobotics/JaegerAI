@@ -22,6 +22,9 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Mapping
 
 from .reflex import DroidReflexController
+import logging
+
+logger = logging.getLogger(__name__)
 
 PARK_PAN_DEG: float = 0.0
 PARK_TILT_DEG: float = -85.0
@@ -116,7 +119,7 @@ def discover_host_peripherals(*, probe_system: bool = True) -> dict[str, Any]:
                 if props.get("Output Channels"):
                     audio_outputs.append(dev)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
 
     gimbal = next((c for c in cameras if c.get("gimbal_capable")), None)
     return {
@@ -285,7 +288,7 @@ class HostDroidEmbodiment:
             try:
                 self._vision.clear()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         self._latest_detections.update({"faces": [], "objects": [], "ts": 0.0})
 
     def sync_hardware_state(self) -> dict[str, Any] | None:
@@ -332,7 +335,7 @@ class HostDroidEmbodiment:
                     with self._lock:
                         snap = dict(self._latest_detections)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         return snap
 
     def _semantic_snapshot(self) -> dict[str, Any]:
@@ -585,7 +588,7 @@ class HostDroidEmbodiment:
                     if was_sleeping:
                         time.sleep(0.25)
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             hw_dispatched = False
             if self._motion_enabled and self.motion_armed:
                 hw_dispatched = self._dispatch_gimbal_hw(pan=0.0, tilt=0.0, zoom=1.0, reset=True)

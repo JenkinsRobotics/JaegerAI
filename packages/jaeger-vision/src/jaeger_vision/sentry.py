@@ -11,6 +11,9 @@ from dataclasses import dataclass
 import threading
 import time
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -138,12 +141,12 @@ class PresenceSentry:
             try:
                 self._on_stranger(stranger_prompt)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         if sentry_alert is not None and self._on_sentry_alert is not None:
             try:
                 self._on_sentry_alert(sentry_alert, snapshot_jpeg)
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         return {
             "ok": True,

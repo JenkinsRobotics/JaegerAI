@@ -160,7 +160,7 @@ def service(root, origin=None):
         try:
             data = await request.json()
         except ValueError:
-            raise web.HTTPBadRequest()
+            raise web.HTTPBadRequest() from None
         if not isinstance(data, dict) or not all(
             isinstance(v, str) for v in data.values()
         ):

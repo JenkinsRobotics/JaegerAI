@@ -40,6 +40,9 @@ from .._base import (
     segments_text,
     _warm_stt,
 )
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 class _VadWorker(threading.Thread):
@@ -202,7 +205,7 @@ class _VadWorker(threading.Thread):
                 try:
                     self.on_speech_detected()
                 except Exception:
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
             # Short utterances commit on the shorter hangover — they
             # don't carry mid-sentence pauses, so waiting out the full
@@ -377,7 +380,7 @@ class WhisperSTTTwoPass(WakeMissNotifier):
         try:
             self.mic.stop()
         except Exception:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         if self._worker.is_alive() and threading.current_thread() is not self._worker:
             self._worker.join(timeout=5.0)
         if self._worker.is_alive():

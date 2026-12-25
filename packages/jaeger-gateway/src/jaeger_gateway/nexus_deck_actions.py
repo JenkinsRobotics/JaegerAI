@@ -7,6 +7,9 @@ import time
 from typing import Any
 
 from .nexus_deck_service import audio_output_snapshot, autonomy_and_approvals_snapshot
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 def schedule_app_restart(*, reason: str = "estop") -> dict[str, Any]:
@@ -20,12 +23,12 @@ def _wake_ritual(screen: Any, act: str, params: dict[str, Any]) -> dict[str, Any
         payload = {"modules": {"voice_duplex": True, "camera_gimbal": True, "people_recognition": True}} if with_camera else {"preset": "voice"}
         screen.bridge.gw.call("POST", "/v1/system/modules", payload, timeout=3.0)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     hl_res = screen.headlights.status(enabled=screen._is_module_enabled("headlights", default=False))
     try:
         screen.bridge.gw.call("POST", "/v1/system/warm", {"keep_alive": "15m"}, timeout=1.5)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     duplex_res = screen.host_duplex.start() if not screen.host_duplex.running else screen.host_duplex.status()
     screen.host_duplex.play_wake_chime()
     custom_line = str(params.get("prompt") or "").strip()
@@ -75,7 +78,7 @@ def _wake_ritual(screen: Any, act: str, params: dict[str, Any]) -> dict[str, Any
             "metadata": {"source": "droid.wake_ritual", "room_scan": scan, "room_summary": str(scan.get("summary") or "").strip()},
         }, timeout=2.0)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     return {"ok": code_w == 200, "action": "droid.wake_ritual", "mode": "first_boot" if first_boot else "live_wake",
             "line": full_line, "beat1": beat1, "beat2": beat2, "scan": scan,
             "spoken": {"beat1": spoken_1, "beat2": spoken_2}, "wake": wake_d, "headlights": hl_res, "duplex": duplex_res}
@@ -90,12 +93,12 @@ def _estop_restart(screen: Any, params: dict[str, Any]) -> dict[str, Any]:
         try:
             fn()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     hl_res = None
     try:
         hl_res = screen.headlights.status()
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     for ep, body, to in (
         ("/v1/droid/live-vision/stop", {}, 2.5),
         ("/v1/droid/act", {"action": "camera_off"}, 4.0),
@@ -103,17 +106,17 @@ def _estop_restart(screen: Any, params: dict[str, Any]) -> dict[str, Any]:
         try:
             screen.bridge.gw.call("POST", ep, body, timeout=to)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     code, data = screen.bridge.gw.call("POST", "/v1/system/estop", {"active": True, "reason": str(params.get("reason") or "estop_reset")}, timeout=4.0)
     try:
         screen.bridge.gw.call("POST", "/v1/system/modules", {"preset": "privacy", "modules": {"minecraft": False}}, timeout=3.0)
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     if screen.native_deck is not None:
         try:
             screen.native_deck.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     want_restart = params.get("restart") is not False
     restart_info = schedule_app_restart(reason="estop") if want_restart else {"scheduled": False, "reason": "disabled_by_param"}
     return {"ok": code == 200 or bool(restart_info.get("scheduled")), "action": "estop.restart", "estop_latched": True,
@@ -292,7 +295,7 @@ def execute_deck_action(screen: Any, action: str, args: dict[str, Any] | None = 
         try:
             screen.bridge.gw.call("POST", "/v1/system/modules", {"preset": "privacy", "modules": {"minecraft": False}}, timeout=3.0)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         voice_sleep = None
         if screen.bridge.voice is not None and screen.bridge.voice.ready:
             try:
@@ -313,7 +316,7 @@ def execute_deck_action(screen: Any, action: str, args: dict[str, Any] | None = 
             try:
                 _wb.open(str(params.get("url") or screen.url or "http://127.0.0.1:8799/").strip())
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return {"ok": True, "action": "webui.toggle", "webui_live": screen._webui_enabled}
     if act in ("system.status", "droid.sysmon"):
         st = screen.deck_state()

@@ -33,6 +33,9 @@ from ctypes import POINTER, byref, c_int, c_uint32, c_void_p, sizeof
 from typing import Any, Optional
 
 import numpy as np
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 # ── live macOS default output lookup ──────────────────────────────────
@@ -304,7 +307,7 @@ class PersistentKokoroPlayer:
             if self._engine is not None:
                 self._engine.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         finally:
             with self._drain_lock:
                 self._pending_callbacks.clear()
@@ -330,11 +333,11 @@ class PersistentKokoroPlayer:
         try:
             self._stream.stop()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         try:
             self._stream.close()
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         self._stream = None
         # Clear residual queue state.
         self._current = np.zeros(0, dtype=np.float32)
@@ -357,7 +360,7 @@ class PersistentKokoroPlayer:
                 try:
                     self._player.stop()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             with self._drain_lock:
                 self._pending_callbacks.clear()
                 self._drained_count = self._scheduled_count
@@ -366,7 +369,7 @@ class PersistentKokoroPlayer:
                 try:
                     self._player.play()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             return
 
         self._current = np.zeros(0, dtype=np.float32)

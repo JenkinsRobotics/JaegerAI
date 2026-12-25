@@ -27,6 +27,9 @@ from dataclasses import asdict, dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any, Callable, Mapping
+import logging
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_OAUTH_TIMEOUT_S = 300.0
 DEFAULT_REFRESH_LEEWAY_S = 120.0
@@ -157,7 +160,7 @@ def _http_json(
         try:
             raw = exc.read().decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         try:
             parsed = json.loads(raw) if raw.strip() else {"error": raw[:240]}
         except Exception:  # noqa: BLE001
@@ -365,7 +368,7 @@ class MCPOAuthTokenStore:
             if isinstance(data, dict) and isinstance(data.get("tokens"), dict):
                 return data
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return {"version": 1, "tokens": {}}
 
     def _save_raw(self, data: Mapping[str, Any]) -> None:
@@ -639,7 +642,7 @@ class MCPOAuthFlowManager:
                 try:
                     httpd.server_close()
                 except Exception:  # noqa: BLE001
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
 
         threading.Thread(target=_serve, name=f"jaeger-mcp-oauth-{clean_name}", daemon=True).start()
 
@@ -819,7 +822,7 @@ class MCPOAuthFlowManager:
             try:
                 srv.server_close()
             except Exception:  # noqa: BLE001
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             flow.server = None
 
     def _cleanup_expired(self, *, timeout_s: float = DEFAULT_OAUTH_TIMEOUT_S) -> None:

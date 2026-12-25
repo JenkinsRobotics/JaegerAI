@@ -21,6 +21,9 @@ from typing import List, Tuple
 
 from .skills_guard_credentials import SKILL_ONLY_PATTERNS, code_views, raise_provider_key_reads
 from .threat_patterns import FORGET_RULES_RAW_RE, mask_negated_forget
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 SCANNER_VERSION = "skills-guard-v16"
@@ -939,7 +942,7 @@ def scan_skill(skill_path: Path, source: str = "community", *, trust_level: str 
                 )
             )
     except Exception:  # noqa: BLE001
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
     if trust == "community":
         findings = [_community_note(f) for f in findings]
     verdict = _determine_verdict(findings)

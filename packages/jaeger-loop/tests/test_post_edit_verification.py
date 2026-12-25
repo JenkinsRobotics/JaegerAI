@@ -2,7 +2,6 @@
 
 import sys
 
-import sys
 import pytest
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
 from jaeger_contracts import ToolResult

@@ -23,7 +23,6 @@ import stat
 
 import fnmatch
 import io
-import hashlib
 import os
 import re
 import stat as statmod

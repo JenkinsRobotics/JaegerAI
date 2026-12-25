@@ -23,7 +23,7 @@ def test_contacts_photos_music_and_find_my_shortcut_bridges(monkeypatch) -> None
         return {"ok": False, "error": "unexpected"}
 
     monkeypatch.setattr(media_pim, "run_applescript", fake_as)
-    monkeypatch.setattr(media_pim, "run_shortcut", lambda name, timeout_seconds=12.0: {"ok": True, "stdout": f"Home ({name})"})
+    monkeypatch.setattr(media_pim, "run_shortcut", lambda name, timeout_s=12.0: {"ok": True, "stdout": f"Home ({name})"})
 
     c = media_pim.search_contacts("Alex")
     assert c["ok"] is True and c["contacts"][0]["email"] == "alex@example.com"
