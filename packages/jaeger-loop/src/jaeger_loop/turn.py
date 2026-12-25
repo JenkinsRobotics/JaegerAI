@@ -283,6 +283,7 @@ class _TurnState:
                     ))
                 ),
                 read_only=loop._is_read_only(t_name),
+                has_check_back=bool(ctx.metadata.get("has_check_back")),
                 has_edit_tool=self.has_edit_tool,
                 has_verify_tool=self.has_verify_tool,
                 verify_edits=loop._verify_after_edit,

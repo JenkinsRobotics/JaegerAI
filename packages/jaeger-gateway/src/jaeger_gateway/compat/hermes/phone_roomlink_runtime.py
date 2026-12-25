@@ -371,11 +371,16 @@ def run_jaeger_peer_turn(
         missing = work.missing(outcome)
         if report:
             receipt = outcome.get("verification_receipt") or {}
-            report({"work_status": "incomplete" if missing else "answered",
+            status = "executed_unverified" if work.start else "answered"
+            report({"work_status": "incomplete" if missing else status,
                     "edits": len(receipt.get("edited_files", [])),
                     "tests_passed": bool(receipt.get("unit_tests_passed"))})
         if missing:
+            if missing == "the changes have not been verified":
+                return "Work incomplete: edits were recorded, but no passing check was recorded after the last edit."
             return f"Work incomplete: {missing}."
+        if work.start:
+            return content + "\n\nA script ran. Its exit status alone does not verify the full task."
         if not content:
             raise RuntimeError("Room execution returned no answer")
         return content

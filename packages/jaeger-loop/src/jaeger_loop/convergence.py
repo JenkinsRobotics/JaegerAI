@@ -252,6 +252,7 @@ class TaskConvergenceController:
         self._edit_alarm_fired: bool = False
         self._shell_alarm_fired: bool = False
         self.poll_calls_in_row: int = 0
+        self._last_poll: tuple[str, str] | None = None
         self._poll_alarm_fired: bool = False
         self.check_back_scheduled: bool = False
         self.calls_after_check_back: int = 0
@@ -296,6 +297,7 @@ class TaskConvergenceController:
         has_edit_tool: bool = True,
         has_verify_tool: bool = True,
         verify_edits: bool = True,
+        has_check_back: bool = False,
         missing_python: bool = False,
         shell_receipt: ToolResult | None = None,
     ) -> str | None:
@@ -341,6 +343,10 @@ class TaskConvergenceController:
         else:
             self._print_probes = 0
 
+        if not ok or name not in _VERIFY_TOOLS | {"remote_exec"}:
+            self._last_poll = None
+            self.poll_calls_in_row = 0
+            self._poll_alarm_fired = False
         if self.check_back_scheduled:
             self.calls_after_check_back += 1
             if name == "check_back":
@@ -421,6 +427,14 @@ class TaskConvergenceController:
                 is_poll_cmd = not self.mutated_files and bool(_SHELL_POLL_CMD_RE.search(command))
                 self.shell_failures_in_row = 0
                 self._shell_alarm_fired = False
+                # Distinct inspections are not repeated status polls.
+                # Rotating log/checkpoint sequence numbers must not evade the bound.
+                signature = re.sub(r"\d+", "#", command.strip()) if is_poll_cmd else ""
+                key = (name, signature) if is_poll_cmd else None
+                if key != self._last_poll:
+                    self.poll_calls_in_row = 0
+                    self._poll_alarm_fired = False
+                self._last_poll = key
                 if is_poll_cmd:
                     self.poll_calls_in_row += 1
                     self.read_calls_since_edit += 1
@@ -428,8 +442,9 @@ class TaskConvergenceController:
                         self._poll_alarm_fired = True
                         return (
                             f"STRATEGY SHIFT (polling loop): You ran {self.poll_calls_in_row} consecutive "
-                            "read/poll shell commands without taking action or answering. Stop polling — "
-                            "if a long job is running, call `check_back` once and answer the user now."
+                            "repeated checks. Stop polling. Continue any independent authorized work now. "
+                            + ("If only waiting remains, use `check_back` once if authorized."
+                               if has_check_back else "If only waiting remains, report the blocker without promising a follow-up.")
                         )
                 else:
                     self.poll_calls_in_row = 0

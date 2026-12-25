@@ -144,3 +144,48 @@ def test_edit_and_rerun_needs_both_receipts():
     proof["edited_files"] = ["example.py"]
     assert not guard.missing({"verification_receipt": proof})
     assert not guard.may_continue({"verdict": "complete", "steps": 1, "content": "Approval needed"})
+
+
+def test_numbered_room_assignment_keeps_all_steps():
+    from jaeger_gateway.compat.hermes.room_work import RoomWork
+
+    job = RoomWork("[Current Turn]\n@jaeger, here are the independent steps:\n\n"
+                   "1. **Start the Studio Desktop inventory independently now**.\n"
+                   "2. Run the isolated tests.\n\nRules for this Discussion:\n(pass)")
+    assert "inventory" in job.request and job.tests and job.start
+    assert job.missing({"verification_receipt": {"unit_tests_passed": True}})
+    assert job.may_continue({"verdict": "complete", "steps": 3, "tool_calls": [
+        {"tool": "shell", "arguments": {"command": "ps -p 123"}, "ok": True}]})
+    for command in ("ps -p 123; echo dangerous", "ls > out", "cat $(other)", "sh job.sh"):
+        assert not job.may_continue({"verdict": "complete", "steps": 3, "tool_calls": [
+            {"tool": "shell", "arguments": {"command": command}, "ok": True}]})
+
+
+def test_no_action_from_superseded_assignment():
+    from jaeger_gateway.compat.hermes.room_work import RoomWork
+
+    job = RoomWork("@jaeger, start the scan.\n  User (user): Cancel. Do not start it.")
+    assert not job.may_continue({"verdict": "complete", "steps": 1})
+
+
+def test_room_can_finish_tests_after_shell_inspection(tmp_path, monkeypatch):
+    (tmp_path / "test_ok.py").write_text("import unittest\nclass Good(unittest.TestCase):\n    def test_ok(self): pass\n")
+    model = setup_model(monkeypatch, tmp_path,
+        {"tool_calls": [{"id": "check", "name": "shell", "arguments": {"command": "ls"}}]},
+        "No check_back available.",
+        {"tool_calls": [{"id": "test", "name": "shell", "arguments": {"command": "python3 -m unittest test_ok"}}]},
+        "Verification finished.")
+    reply = run_jaeger_peer_turn(REQUEST, tmp_path)
+    assert "Verification finished" in reply and model.calls == 4
+
+
+def test_start_requires_real_command_and_does_not_imply_completion(tmp_path, monkeypatch):
+    (tmp_path / "worker.py").write_text("from pathlib import Path\nPath('marker').write_text('ok')\n")
+    setup_model(monkeypatch, tmp_path, "(pass)",
+                {"tool_calls": [{"id": "start", "name": "shell", "arguments": {"command": "python3 worker.py"}}]},
+                "Worker returned.")
+    updates = []
+    reply = run_jaeger_peer_turn("@jaeger, start the worker.", tmp_path, report=updates.append)
+    assert (tmp_path / "marker").read_text() == "ok"
+    assert "Worker returned" in reply
+    assert updates[-1]["work_status"] == "executed_unverified"

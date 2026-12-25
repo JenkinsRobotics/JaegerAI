@@ -504,6 +504,7 @@ class AgentLoop:
                     schema for schema in tool_schemas
                     if str(schema.get("name") or "").strip().lower() in allowed_tool_names
                 ]
+            c.metadata["has_check_back"] = any(t.get("name") == "check_back" for t in tool_schemas)
             return complete_model(
                 self._model,
                 c.messages,
