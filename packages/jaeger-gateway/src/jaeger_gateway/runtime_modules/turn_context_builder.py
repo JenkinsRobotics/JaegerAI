@@ -74,7 +74,7 @@ def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
         f"- Current task workspace: {workspace or rt.workspace}\n"
         f"{host_line}"
         f"- Clock: Always check the live local date/time in `<system-reminder>` (never claim you lack clock access).\n"
-        f"- Chief of Staff (`sess_jaeger_chat`): Keep Main Chat clean; worker logs stay in `sess_jaeger_agents`. "
+        f"- Chief of Staff (`{getattr(getattr(rt, 'store', None), 'dispatch_id', MAIN_CHAT_SESSION_ID)}`): Keep Main Chat clean; worker logs stay in `sess_jaeger_agents`. "
         f"{delegation_note}"
         "When you call `check_back(...)` for a long job, STOP polling immediately and reply to the owner.\n"
         f"{roster_line}"
@@ -191,7 +191,7 @@ def volatile_turn_tail(
     hint = rt.nudges.consume_hint(session_id)
     if hint:
         parts.append(hint)
-    owner_queue = share_owner_context and session_id == MAIN_CHAT_SESSION_ID
+    owner_queue = share_owner_context and session_id == getattr(getattr(rt, "store", None), "dispatch_id", MAIN_CHAT_SESSION_ID)
     shown_agent_ids: set[str] = set()
     try:
         now_ts = time.time()

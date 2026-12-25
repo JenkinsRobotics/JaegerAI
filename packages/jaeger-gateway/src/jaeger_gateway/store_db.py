@@ -91,6 +91,10 @@ CREATE TABLE IF NOT EXISTS nexus_preferences (
     id INTEGER PRIMARY KEY CHECK(id = 1),
     payload TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS dispatch_home (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE RESTRICT
+);
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
     title TEXT NOT NULL,

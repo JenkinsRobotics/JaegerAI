@@ -115,6 +115,7 @@ class PhoneDirectory:
             raise ContractValidationError(4004, "invalid search")
         if title is not None and not isinstance(title, str):
             raise ContractValidationError(4004, "invalid title")
+        home = home_id(profile, self.store)
         filtered = []
         start = 0
         while True:
@@ -137,7 +138,7 @@ class PhoneDirectory:
                 if exclude_sources and row_src in exclude_sources:
                     continue
                 if title == "Bot Chat":
-                    if row["session_id"] != home_id(profile):
+                    if row["session_id"] != home:
                         continue
                     row = {**row, "title": "Bot Chat"}
                 elif title and row.get("title") != title:
@@ -156,7 +157,8 @@ class PhoneDirectory:
                     handle = dict(handle)
                 if handle.get("execution_state", "idle") == "idle":
                     continue
-                handle["profile"] = profile
+                handle = dict(handle, profile=profile, is_home=row["session_id"] == home,
+                              is_dispatch=profile == "default" and row["session_id"] == home)
                 handle["source"] = "bot_room" if self._is_group_room_session(row) else str((row.get("metadata") or {}).get("source") or "local")
                 live_sessions.append(handle)
             return {"sessions": live_sessions[:limit], "scope": "live", "next_offset": None, "next_cursor": None, "total": len(live_sessions)}
@@ -165,7 +167,8 @@ class PhoneDirectory:
             handle = self.authority._session_handle(row, caller=caller)
             if not isinstance(handle, dict):
                 handle = dict(handle)
-            handle["profile"] = profile
+            handle = dict(handle, profile=profile, is_home=row["session_id"] == home,
+                          is_dispatch=profile == "default" and row["session_id"] == home)
             handle["source"] = "bot_room" if self._is_group_room_session(row) else str((row.get("metadata") or {}).get("source") or "local")
             sessions.append(handle)
         next_offset = cursor + limit if len(filtered) > cursor + limit else None

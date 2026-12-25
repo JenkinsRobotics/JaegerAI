@@ -226,6 +226,12 @@ class GatewayStore:
     ) -> dict[str, Any]:
         return self._sessions.create_session(title=title, workspace=workspace, metadata=metadata, session_id=session_id)
 
+    @property
+    def dispatch_id(self) -> str:
+        from .dispatch import current
+        with self._connect() as conn:
+            return current(conn)
+
     def main_chat_session(self) -> dict[str, Any]:
         return self._sessions.main_chat_session()
 

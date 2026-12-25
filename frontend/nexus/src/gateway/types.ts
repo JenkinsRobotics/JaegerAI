@@ -39,6 +39,7 @@ export type SessionSummary = {
   archived?: boolean;
   status?: string;
   isGroup?: boolean;
+  isDispatch?: boolean;
   worktree?: string | null;
   agentId?: string | null;
   isDispatcher?: boolean;

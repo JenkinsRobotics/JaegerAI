@@ -71,9 +71,9 @@ def session_profile(row):
         return "default"
     return None
 
-def home_id(profile):
+def home_id(profile, store=None):
     if profile == "default":
-        return "sess_jaeger_chat"
+        return getattr(store, "dispatch_id", "sess_jaeger_chat")
     p = _id(profile)
     if not p:
         raise ValueError("invalid profile")

@@ -291,7 +291,7 @@ class ModularGatewayRuntime:
         return _turn_ctx.live_runtime_truth_block(self, workspace)
 
     def _volatile_turn_tail(self, session_id: str, prompt: str) -> str:
-        return _turn_ctx.volatile_turn_tail(self, session_id, prompt, share_owner_context=session_id == MAIN_CHAT_SESSION_ID)
+        return _turn_ctx.volatile_turn_tail(self, session_id, prompt, share_owner_context=session_id == getattr(self.store, "dispatch_id", MAIN_CHAT_SESSION_ID))
 
     def _update_routing(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         return _models_cat.update_routing(self, payload)

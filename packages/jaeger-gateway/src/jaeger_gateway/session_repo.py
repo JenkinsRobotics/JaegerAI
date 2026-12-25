@@ -8,11 +8,11 @@ import time
 import uuid
 from typing import Any, Mapping
 
+from .dispatch import current
 from .session_visibility import FULL_JOURNAL, SessionVisibility
 from .store_db import (
     _FTS_TOKEN_RE,
     AGENT_SESSION_ID,
-    MAIN_CHAT_SESSION_ID,
     TEST_LOG_SESSION_ID,
     StoreDatabase,
 )
@@ -45,14 +45,15 @@ class SessionRepository:
 
     def main_chat_session(self) -> dict[str, Any]:
         with self._db._lock, self._db.connect() as conn:
+            sid = current(conn)
             now = time.time()
             conn.execute(
                 """INSERT OR IGNORE INTO sessions(
                     session_id, title, workspace, status, metadata_json, created_at, updated_at
                 ) VALUES (?, 'Jaeger Chat', '', 'idle', '{}', ?, ?)""",
-                (MAIN_CHAT_SESSION_ID, now, now),
+                (sid, now, now),
             )
-        return self.get_session(MAIN_CHAT_SESSION_ID) or {}
+        return self.get_session(sid) or {}
 
     def test_log_session(self) -> dict[str, Any]:
         """Single dedicated testing & diagnostics log, kept strictly separate from the master chat."""
@@ -201,6 +202,8 @@ class SessionRepository:
         if not sid:
             return False
         with self._db._lock, self._db.connect() as conn:
+            if sid == current(conn):
+                return False
             # The external-content FTS index has no session_id. Its messages_fts_ad trigger
             # removes each indexed row in the same transaction as the source message.
             conn.execute("DELETE FROM messages WHERE session_id = ?", (sid,))

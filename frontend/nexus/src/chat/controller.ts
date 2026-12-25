@@ -107,7 +107,8 @@ export class ChatController {
     if (this.options.startBlank && !this.state.sessionId) return;
     const current = this.state.sessionId;
     if (current) { await this.selectSession(current); return; } // a session id given by the host is trusted even if the list has not caught up
-    const latest = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const latest = this.state.sessions.find(s => s.isDispatch && !s.archived)
+      ?? [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (latest) { await this.selectSession(latest.sessionId); return; }
     if (this.state.sessionsLoaded) await this.newSession(); // an empty account: start a first conversation
   }
@@ -410,7 +411,8 @@ export class ChatController {
     }
     this.dispatch({ type: 'session.removed', sessionId });
     if (!wasOpen) return;
-    const latest = [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    const latest = this.state.sessions.find(s => s.isDispatch && !s.archived)
+      ?? [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (latest) await this.selectSession(latest.sessionId);
     else { this.dispatch({ type: 'session.selected', sessionId: '' }); await this.newSession(); }
   }

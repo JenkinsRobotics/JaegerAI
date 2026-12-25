@@ -26,7 +26,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID):
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         store.main_chat_session()
         if request.query.get("view") == "routines":
@@ -50,7 +50,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not local_control(request):
             return web.json_response({"error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID):
             return web.json_response({"error": "session not found"}, status=404)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
@@ -90,7 +90,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID):
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
@@ -166,7 +166,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID or store.get_session(sid) is None:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID) or store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         job = store.get_scheduled_job(request.match_info["job_id"])
         if job is None or job.get("session_id") != sid:
@@ -200,7 +200,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID or store.get_session(sid) is None:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID) or store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
@@ -216,7 +216,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID or store.get_session(sid) is None:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID) or store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         series_id = request.match_info["series_id"]
         fires = store.list_series_jobs(series_id)
@@ -228,7 +228,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Scheduled jobs are owner-local only."}, status=403)
         sid = request.match_info["session_id"]
-        if sid != MAIN_CHAT_SESSION_ID or store.get_session(sid) is None:
+        if sid != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID) or store.get_session(sid) is None:
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         series_id = request.match_info["series_id"]
         body = await strict_json_object(request)
@@ -253,7 +253,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         allowed = local_control(request) if control else owner_local_only(request)
         if not allowed:
             return web.json_response({"ok": False, "error": "Routine history is owner-local only."}, status=403)
-        if request.match_info["session_id"] != MAIN_CHAT_SESSION_ID:
+        if request.match_info["session_id"] != getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID):
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         return None
 
@@ -273,7 +273,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if limit is None:
             return web.json_response({"ok": False, "error": "limit must be 1 to 500"}, status=400)
         history = await asyncio.to_thread(
-            store.routine_runs, MAIN_CHAT_SESSION_ID, request.match_info["job_id"], limit=limit,
+            store.routine_runs, request.match_info["session_id"], request.match_info["job_id"], limit=limit,
         )
         if history is None:
             return web.json_response({"ok": False, "error": "job not found"}, status=404)
@@ -287,7 +287,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
             return web.json_response({"ok": False, "error": "limit must be 1 to 500"}, status=400)
         try:
             incidents = await asyncio.to_thread(
-                store.list_routine_incidents, MAIN_CHAT_SESSION_ID,
+                store.list_routine_incidents, request.match_info["session_id"],
                 state=request.query.get("state", "open"), limit=limit,
             )
         except ValueError as error:
@@ -303,7 +303,7 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
         if not isinstance(note, str):
             return web.json_response({"ok": False, "error": "note must be text"}, status=400)
         incident = await asyncio.to_thread(
-            store.close_routine_incident, MAIN_CHAT_SESSION_ID, request.match_info["incident_id"], note=note,
+            store.close_routine_incident, request.match_info["session_id"], request.match_info["incident_id"], note=note,
         )
         if incident is None:
             return web.json_response({"ok": False, "error": "incident not found"}, status=404)
@@ -312,14 +312,14 @@ def register_jobs_routines_routes(app: web.Application, *, store: Any, workspace
     async def routine_catch_up_status_route(request: web.Request) -> web.Response:
         if (denied := owner_main_session(request)) is not None:
             return denied
-        status = await asyncio.to_thread(store.routine_catch_up_status, MAIN_CHAT_SESSION_ID)
+        status = await asyncio.to_thread(store.routine_catch_up_status, request.match_info["session_id"])
         return web.json_response({"ok": True, **status}, headers={"Cache-Control": "no-store"})
 
     async def routine_catch_up_run_route(request: web.Request) -> web.Response:
         """Plan catch-up now instead of waiting for the next scheduler scan. Never fires a run itself."""
         if (denied := owner_main_session(request, control=True)) is not None:
             return denied
-        planned = await asyncio.to_thread(store.plan_routine_catch_up, session_id=MAIN_CHAT_SESSION_ID)
+        planned = await asyncio.to_thread(store.plan_routine_catch_up, session_id=request.match_info["session_id"])
         return web.json_response({"ok": True, "planned": planned, "count": len(planned)})
 
     app.router.add_get("/v1/sessions/{session_id}/jobs", list_scheduled_jobs_route)

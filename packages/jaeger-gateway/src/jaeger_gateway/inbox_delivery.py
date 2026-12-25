@@ -13,7 +13,8 @@ def inbox_for(store):
 
 def deliver_completed_job(store, delivery: Mapping) -> str | None:
     """Post-commit scheduler callback. Mirror only the persisted owner handoff."""
-    if delivery.get('session_id') != MAIN_CHAT_SESSION_ID:
+    sid = getattr(store, 'dispatch_id', MAIN_CHAT_SESSION_ID)
+    if delivery.get('session_id') != sid:
         return None
     job_id = delivery.get('job_id')
     message_id = delivery.get('message_id')
@@ -44,8 +45,8 @@ def deliver_completed_job(store, delivery: Mapping) -> str | None:
               AND json_extract(m.metadata_json,'$.job_id')=j.job_id
               AND json_extract(m.metadata_json,'$.background_session_id')=
                   'sess_job_' || coalesce(j.series_id,j.job_id)
-        ''', (message_id, job_id, MAIN_CHAT_SESSION_ID)).fetchone()
+        ''', (message_id, job_id, sid)).fetchone()
     if row is None:
         return None
-    return inbox_for(store).deliver(delivery_id=f'scheduled:{job_id}', session_id=MAIN_CHAT_SESSION_ID,
+    return inbox_for(store).deliver(delivery_id=f'scheduled:{job_id}', session_id=sid,
                                     job_name=job_id, delivered_at=row['created_at'], result=row['content'])

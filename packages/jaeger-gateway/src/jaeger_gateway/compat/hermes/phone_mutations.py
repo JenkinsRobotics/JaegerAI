@@ -19,7 +19,7 @@ def mutate(directory, caller, method, params, profile):
     if method == "session.title" and "title" not in params:
         return {"title": row.get("title"), "session_key": sid}
     handle = directory.authority._session_handle(row, caller=caller)
-    if sid == home_id(profile):
+    if sid == home_id(profile, directory.store):
         raise ContractValidationError(4003, "cannot mutate canonical home session")
     state = handle.get("execution_state") if handle else None
     if str(state or "").lower() != "idle":

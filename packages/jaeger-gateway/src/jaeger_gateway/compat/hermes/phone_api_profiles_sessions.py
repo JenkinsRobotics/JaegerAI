@@ -279,7 +279,7 @@ def register_phone_profile_session_routes(
     )
 
     def _is_home(sid: str) -> bool:
-        return sid == "sess_jaeger_chat" or sid.startswith("sess_phone_home_")
+        return sid == getattr(store, "dispatch_id", "sess_jaeger_chat") or sid.startswith("sess_phone_home_")
 
     async def set_active_profile(request: web.Request) -> web.Response:
         await require_auth(request)

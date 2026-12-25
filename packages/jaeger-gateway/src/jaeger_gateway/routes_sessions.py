@@ -138,6 +138,27 @@ def register_session_routes(
 ) -> None:
     """Register `/v1/sessions*`, `/v1/chat/*`, `/v1/artifacts*`, and `/v1/media*` routes."""
 
+    async def dispatch_home(request: web.Request) -> web.Response:
+        from .dispatch import promote
+
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Local owner required"}, status=403)
+        if request.method == "POST":
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            if set(body) != {"session_id", "expected"} or not all(isinstance(v, str) and v for v in body.values()):
+                return web.json_response({"ok": False, "error": "Provide session_id and expected"}, status=400)
+            try:
+                await asyncio.to_thread(promote, store, body["session_id"], expected=body["expected"])
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        sid = await asyncio.to_thread(lambda: store.dispatch_id)
+        return web.json_response({"ok": True, "session_id": sid})
+
+    app.router.add_get("/v1/chat/session/dispatch", dispatch_home)
+    app.router.add_post("/v1/chat/session/dispatch", dispatch_home)
+
     async def list_sessions(request: web.Request) -> web.Response:
         from .routes_worktree_pool import WORKTREE_POOL_KEY
         from .session_listing_policy import list_aligned_web_sessions
@@ -217,7 +238,7 @@ def register_session_routes(
 
     async def delete_session(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
-        if sid in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}:
+        if sid in {store.dispatch_id, "sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}:
             return web.json_response({"ok": False, "error": "Protected core session cannot be deleted."}, status=400)
         guard = external_session_guard(store, request, sid)
         if guard is not None:
