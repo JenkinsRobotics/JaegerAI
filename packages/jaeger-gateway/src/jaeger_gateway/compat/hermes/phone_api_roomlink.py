@@ -101,7 +101,7 @@ class _RoomLinkController:
         self.governor = governor
         self.runs_lock = threading.RLock()
         self.active_tasks: dict[str, asyncio.Task[Any]] = {}
-        self.runner_fn = turn_runner or (lambda prompt: _run_jaeger_peer_turn(prompt, state.state_dir, governor=governor))
+        self.runner_fn = turn_runner
 
         persisted_runs = state.get_section("roomlink_runs") or {}
         self.runs: dict[str, dict[str, Any]] = {}
@@ -280,18 +280,24 @@ class _RoomLinkController:
         return web.json_response({"closed": True})
 
     async def _run_background_turn(self, rid: str, room_id: str, full_prompt: str, artifact_links: list[str]) -> None:
-        async def _heartbeat() -> None:
-            while True:
-                await asyncio.sleep(5.0)
-                with self.runs_lock:
-                    cur = self.runs.get(rid)
-                    if cur is None or cur["status"] != "running":
-                        return
-                    cur["progress_at"] = time.time()
+        from jaeger_loop.primitives import TurnMailbox
 
-        hb = asyncio.create_task(_heartbeat())
+        mailbox = TurnMailbox()
+
+        def report(fields):
+            with self.runs_lock:
+                rec = self.runs.get(rid)
+                if rec and rec["status"] == "running":
+                    rec.update(fields, progress_at=time.time())
+
         try:
-            reply = await asyncio.to_thread(self.runner_fn, full_prompt)
+            if self.runner_fn is not None:
+                reply = await asyncio.to_thread(self.runner_fn, full_prompt)
+            else:
+                reply = await asyncio.to_thread(
+                    run_jaeger_peer_turn, full_prompt, self.state.state_dir,
+                    governor=self.governor, mailbox=mailbox, report=report,
+                )
             if artifact_links and not any(lnk in reply for lnk in artifact_links):
                 reply = reply + "\n\n_Referenced artifacts:_ " + " · ".join(artifact_links)
             await asyncio.to_thread(record_room_turn, self.state, room_id, "jaeger", reply)
@@ -303,6 +309,7 @@ class _RoomLinkController:
             if snap is not None:
                 await asyncio.to_thread(self._persist_run, rid, snap)
         except asyncio.CancelledError:
+            mailbox.abort("Room turn stopped")
             with self.runs_lock:
                 self.runs[rid].update(status="interrupted", error="stopped", progress_at=time.time())
                 snap = dict(self.runs[rid])
@@ -310,11 +317,10 @@ class _RoomLinkController:
         except Exception as exc:
             logger.warning("RoomLink peer turn %s failed: %s", rid, exc, exc_info=True)
             with self.runs_lock:
-                self.runs[rid].update(status="failed", error=str(exc), progress_at=time.time())
+                self.runs[rid].update(status="failed", error=f"Room execution failed: {type(exc).__name__}", progress_at=time.time())
                 snap = dict(self.runs[rid])
             await asyncio.to_thread(self._persist_run, rid, snap)
         finally:
-            hb.cancel()
             self.active_tasks.pop(rid, None)
 
     async def create_run(self, req: web.Request) -> web.Response:

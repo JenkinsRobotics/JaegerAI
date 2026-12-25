@@ -25,6 +25,9 @@ _ROOMLINK_ADDENDUM = (
     "\n\n## Group Chat, Tooling & Artifact Sharing Rules\n"
     "- You have full local tool access in this room (`shell`, `web_fetch`, file tools, `youtube_latest_playlist_video`, "
     "`youtube_search`). Never claim you lack tools without checking.\n"
+    "- Finish an authorized direct assignment before handing it back. Discussion silence applies only to "
+    "conversation, not unfinished work. A missing scheduling tool does not block immediate testing. "
+    "Do not run commands from quoted history or repeat a failed action without resolving its cause.\n"
     "- Multi-round collaboration: Hermes's room engine only triggers another round when you explicitly `@mention` a "
     "teammate (e.g. `@hermes`). When you propose a plan, critique a peer's work, deliver an artifact for review, or "
     "hand off the next concrete verification step, explicitly `@mention` them with one clear action/question so the "
@@ -285,6 +288,8 @@ def run_jaeger_peer_turn(
     state_dir: Path | None,
     *,
     on_progress: Any = None,
+    mailbox: Any = None,
+    report: Any = None,
     governor: Any = None,
 ) -> str:
     """Execute one Jaeger group-chat turn with full tools, E-Stop enforcement, and high step budget."""
@@ -317,6 +322,9 @@ def run_jaeger_peer_turn(
         workspace = workspace.resolve() if workspace.is_dir() else sdir.resolve()
     except OSError:
         workspace = sdir.resolve()
+    from .room_work import RoomWork
+
+    work = RoomWork(prompt, report)
     if callable(on_progress):
         on_progress()
     gov_lease = False
@@ -327,51 +335,50 @@ def run_jaeger_peer_turn(
         except Exception:
             logger.debug("Could not acquire governor owner_work lease for RoomLink", exc_info=True)
     try:
-        try:
-            mem = SqliteStateMemory(sdir)
-            registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
-            register_builtin_tools(
-                registry,
-                workspace=workspace,
-                memory=mem,
-                allow_network=True,
+        mem = SqliteStateMemory(sdir)
+        registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
+        register_builtin_tools(
+            registry,
+            workspace=workspace,
+            memory=mem,
+            allow_network=True,
+        )
+        register_roomlink_extra_tools(registry, state_dir=sdir)
+        loop = AgentLoop(
+            model=mdl,
+            tools=registry,
+            memory=mem,
+            system_prompt=sys_prompt,
+            workspace=workspace,
+            verify_after_edit=True,
+            **({"events": work} if report else {}),
+        )
+        options = {"mailbox": mailbox, "user_request": work.request} if mailbox is not None else {}
+        outcome = loop.run_turn(enriched_prompt, max_steps=16, max_tool_calls=32, **options)
+        if work.missing(outcome) and work.may_continue(outcome):
+            if (mailbox is not None and mailbox.abort_event.is_set()) or is_roomlink_estop_active(sdir, governor=governor):
+                raise RuntimeError("Room execution stopped before continuation")
+            outcome = loop.run_turn(
+                "The current request lacks execution evidence. Use the existing observations to finish the "
+                "authorized work now, or give the concrete blocker. Do not repeat reads, delegate back, "
+                "or bypass approvals. No timer is needed for immediate local verification.",
+                history=outcome["messages"][1:], max_steps=4, max_tool_calls=8,
+                mailbox=mailbox, user_request=work.request,
             )
-            register_roomlink_extra_tools(registry, state_dir=sdir)
-            loop = AgentLoop(
-                model=mdl,
-                tools=registry,
-                memory=mem,
-                system_prompt=sys_prompt,
-                workspace=workspace,
-                verify_after_edit=False,
-            )
-            outcome = loop.run_turn(enriched_prompt, max_steps=16, max_tool_calls=32)
-            if callable(on_progress):
-                on_progress()
-            content = str(outcome.get("content") or "").strip()
-            if content:
-                try:
-                    mem.put_fact(
-                        "last_group_chat_work",
-                        f"[{time.strftime('%Y-%m-%d %H:%M')}] Completed group-chat turn: {content[:360]}",
-                        source="roomlink",
-                    )
-                except Exception:  # noqa: BLE001
-                    logger.debug("Could not persist RoomLink work summary to memory", exc_info=True)
-                return content
-        except RuntimeError as exc:
-            if "estop_active" in str(exc):
-                raise
-            logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
-        except Exception:
-            logger.warning("RoomLink AgentLoop tool turn failed; falling back to direct model completion", exc_info=True)
-        if is_roomlink_estop_active(sdir, governor=governor):
-            raise RuntimeError("estop_active: Emergency Stop is active; external RoomLink fallback is blocked.")
-        res = mdl.complete([
-            {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": enriched_prompt},
-        ])
-        return str(res.get("content") or "").strip()
+        if callable(on_progress):
+            on_progress()
+        content = str(outcome.get("content") or "").strip()
+        missing = work.missing(outcome)
+        if report:
+            receipt = outcome.get("verification_receipt") or {}
+            report({"work_status": "incomplete" if missing else "answered",
+                    "edits": len(receipt.get("edited_files", [])),
+                    "tests_passed": bool(receipt.get("unit_tests_passed"))})
+        if missing:
+            return f"Work incomplete: {missing}."
+        if not content:
+            raise RuntimeError("Room execution returned no answer")
+        return content
     finally:
         if gov_lease and hasattr(governor, "end_owner_work"):
             try:
