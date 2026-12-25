@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",
+    "build:standard": "tsc --noEmit && vite build --config vite.standard.ts",
+    "test:standard": "node --test src/gateway/standard.test.ts && node scripts/standard-browser.mjs",
     "test": "node --test \"src/**/*.test.ts\" && node scripts/check-boundary.mjs"
   },
   "dependencies": {

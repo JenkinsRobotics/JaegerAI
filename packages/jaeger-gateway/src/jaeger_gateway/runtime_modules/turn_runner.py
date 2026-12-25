@@ -60,6 +60,7 @@ from ..model_failure import ProviderBoundary, ProviderFailed, failure, provider_
 from ..multimodal_turn import attach_hot_vision_frame
 from ..prompt_composer import (
     compose_capability_tail,
+    compose_self_assessment,
     compose_core_prompt,
     compose_domain_prompt,
 )
@@ -616,6 +617,8 @@ def _execute_turn_inner(
             " If a requested path or action is denied, explain the boundary and stop without substituting another destination or action."
             if offline else compose_capability_tail(build_capability_truth(rt))
         )
+        if share_owner_context and not guest and not offline:
+            capability_tail += compose_self_assessment(prompt, available_tool_names)
         landmarks_summary = rt.room_landmarks.summarize_room() if share_owner_context and hasattr(rt, "room_landmarks") else ""
         if landmarks_summary:
             capability_tail = capability_tail + "\n" + landmarks_summary

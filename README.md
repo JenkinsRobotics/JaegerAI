@@ -21,11 +21,12 @@
 <p align="center">
   <a href="#meet-jaeger">Meet Jaeger</a> ·
   <a href="#architecture">Architecture</a> ·
+  <a href="docs/EXTENSION_GUIDE.md">Workspace Extensions</a> ·
   <a href="#developer-install">Developer Install</a> ·
   <a href="#verified-benchmarks">Benchmarks</a> ·
-  <a href="#built-with-jaeger">Built with Jaeger</a> ·
-  <a href="#capability-classification-009">0.0.9 Status</a> ·
-  <a href="https://github.com/JenkinsRobotics/JaegerAI/releases">Release Notifications</a>
+  <a href="docs/release-0.0.9/HANDOFF_SIGN_OFF.md">0.0.9 Handoff</a> ·
+  <a href="docs/website/index.html">Web Preview</a> ·
+  <a href="https://github.com/JenkinsRobotics/JaegerAI/releases">Releases</a>
 </p>
 
 ---

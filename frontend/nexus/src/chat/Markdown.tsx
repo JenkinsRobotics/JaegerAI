@@ -1,8 +1,10 @@
 // Renders the parser's tree from markdown.ts with plain React elements. There is no HTML string anywhere in this
 // module, so nothing from a reply can become markup. Code blocks get a language label and a Copy button.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Check, Copy, PanelRight } from 'lucide-react';
 import { parseMarkdown, type MdBlock, type MdInline } from './markdown.ts';
+
+export const MarkdownImages = createContext(true);
 
 export function Markdown({ text, className, onPopOut }: { text: string; className?: string; onPopOut?: (lang: string, code: string) => void }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
@@ -10,6 +12,7 @@ export function Markdown({ text, className, onPopOut }: { text: string; classNam
 }
 
 function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: string, code: string) => void }) {
+  const images = useContext(MarkdownImages);
   switch (block.type) {
     case 'heading': {
       const Tag = (`h${Math.min(6, Math.max(1, block.level))}`) as 'h1';
@@ -24,6 +27,7 @@ function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: stri
     case 'code':
       return <CodeBlock lang={block.lang} code={block.code} onPopOut={onPopOut} />;
     case 'image':
+      if (!images) return <p>{block.alt}</p>;
       return <figure className="nx-chat-figure"><img src={block.src} alt={block.alt || 'image'} loading="lazy" referrerPolicy="no-referrer" /><figcaption>{block.alt}</figcaption></figure>;
     default:
       return <p><Inline nodes={block.children} /></p>;
@@ -31,6 +35,7 @@ function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: stri
 }
 
 export function Inline({ nodes }: { nodes: MdInline[] }): ReactNode {
+  const images = useContext(MarkdownImages);
   return nodes.map((node, i) => {
     switch (node.type) {
       case 'text': return node.text;
@@ -43,7 +48,7 @@ export function Inline({ nodes }: { nodes: MdInline[] }): ReactNode {
             <Inline nodes={node.children} />
           </a>
         );
-      case 'image': return <img key={i} className="nx-chat-image" src={node.src} alt={node.alt || 'image'} loading="lazy" referrerPolicy="no-referrer" />;
+      case 'image': return !images ? node.alt : <img key={i} className="nx-chat-image" src={node.src} alt={node.alt || 'image'} loading="lazy" referrerPolicy="no-referrer" />;
       case 'break': return <br key={i} />;
       default: return null;
     }

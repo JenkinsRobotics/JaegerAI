@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { AudioLines, ChevronDown, Mic, Plus, ArrowUp, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
+import { AudioLines, ChevronDown, Mic, Plus, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
+import { ComposerLens, SendButton } from './ChatSurface.tsx';
 import { createPortal } from 'react-dom';
 import type { Gateway } from '../gateway/index.ts';
 import { BarModels } from './BarModels.tsx';
@@ -408,27 +409,18 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
         </div>
       )}
 
-      {/* Layer 1 Floating Liquid Glass Composer Lens */}
-      <div
-        className="nx-chat-composer-row composer-lens jg-glass-material jg-optical-lens"
-        data-slot="composer-surface"
-        data-voice={voice.mode ? 'true' : undefined}
-        data-streaming={streaming ? 'true' : undefined}
-      >
-        <button
-          className="nx-chat-icon-button nx-chat-composer-add"
-          aria-label="Add files or options"
-          title="Add files or options"
-          disabled={lock}
-          {...options('attach')}
-        >
-          <Plus size={19} />
-        </button>
-        <textarea
-          ref={textarea}
-          className="nx-chat-input"
-          aria-label={`Message ${agentName}`}
-          rows={1}
+      <ComposerLens agentName={agentName} textarea={textarea} voice={!!voice.mode} streaming={streaming}
+        leading={
+          <button
+            className="nx-chat-icon-button nx-chat-composer-add"
+            aria-label="Add files or options"
+            title="Add files or options"
+            disabled={lock}
+            {...options('attach')}
+          >
+            <Plus size={19} />
+          </button>
+        }
           value={text}
           readOnly={sending}
           disabled={offline}
@@ -438,8 +430,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           onKeyUp={(e) => recordCaret(e.currentTarget)}
           onKeyDown={onKeyDown}
           onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); void add(Array.from(e.clipboardData.files)); } }}
-        />
-        <div className="nx-chat-composer-controls">
+      >
           <div className="nx-chat-model">
             <button
               className="nx-chat-model-pill"
@@ -484,15 +475,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
               <Square size={15} />
             </button>
           ) : prompt || offline ? (
-            <button
-              aria-label="Send"
-              title="Send (Enter)"
-              className="nx-chat-send"
-              disabled={lock}
-              onClick={() => void submit()}
-            >
-              <ArrowUp size={18} />
-            </button>
+            <SendButton disabled={lock} onSend={() => void submit()} />
           ) : (
             <button
               className="nx-chat-send nx-chat-send-voice"
@@ -504,8 +487,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
               {voice.mode === 'dictate' ? <Mic size={17} /> : <AudioLines size={17} />}
             </button>
           )}
-        </div>
-      </div>
+      </ComposerLens>
       {(notice || reading) && <div role="status" className="nx-chat-notice">{reading ? 'Reading files…' : notice}</div>}
     </div>
   );
@@ -518,4 +500,3 @@ export function currentModel(models: ModelInfo[], routing: RoutingInfo | null): 
   if (!id || id === 'auto') return models.length ? 'Auto' : 'Model';
   return id;
 }
-

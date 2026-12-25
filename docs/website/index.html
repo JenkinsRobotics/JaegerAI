@@ -4,69 +4,136 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>JaegerAI for Mac · 0.0.9 preview</title>
-<meta name="description" content="Preview JaegerAI for Mac. Explore guided tasks, plan setup and permission controls while the beta is being tested.">
+<title>Jaeger AI · 0.0.9 Extensible Personal AI Foundation</title>
+<meta name="description" content="Jaeger AI 0.0.9 preview: local-first personal AI foundation with modular Python workspace extensions, Nexus Workbench, and Hermes iPhone compatibility.">
 <style>
-:root{color-scheme:dark;--ink:#f7f6ff;--muted:#babacf;--line:#343447;--accent:#b2aaff;--base:#0c0c17}
-*{box-sizing:border-box}html{scroll-padding-top:2rem}body{margin:0;background:var(--base);color:var(--ink);font:17px/1.58 system-ui,sans-serif}
-main,header,footer{width:min(1180px,89%);margin:auto}a{color:inherit;text-underline-offset:.3em}a:hover{color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:6px}
+:root{color-scheme:dark;--ink:#f7f6ff;--muted:#babacf;--line:#2d2f45;--accent:#5cb2ff;--accent-2:#a89bff;--base:#0b0d17;--panel:#131626}
+*{box-sizing:border-box}html{scroll-padding-top:2rem}body{margin:0;background:var(--base);color:var(--ink);font:17px/1.6 system-ui,-apple-system,sans-serif}
+main,header,footer{width:min(1180px,90%);margin:auto}a{color:inherit;text-underline-offset:.3em}a:hover{color:var(--accent)}:focus-visible{outline:3px solid var(--accent);outline-offset:5px}
 header,footer,nav,.brand{display:flex;align-items:center;justify-content:space-between;gap:24px}
-header,footer{padding:26px 0;font-size:15px}header{border-bottom:1px solid var(--line)}nav a,.brand{text-decoration:none}
-.brand{font-weight:760;font-size:21px;letter-spacing:-.05em;gap:.55em}.logo{display:grid;place-items:center;width:29px;height:32px;background:#d33b37;border-radius:8px 8px 13px 13px;font-size:18px}
-.hero{display:grid;grid-template-columns:44fr 56fr;gap:4%;align-items:center;padding:96px 0 105px}
+header,footer{padding:24px 0;font-size:15px}header{border-bottom:1px solid var(--line)}nav a,.brand{text-decoration:none}
+.brand{font-weight:760;font-size:21px;letter-spacing:-.04em;gap:.55em}.logo{display:grid;place-items:center;width:30px;height:32px;background:linear-gradient(135deg,#168bff,#42e8ff);color:#08101c;font-weight:800;border-radius:8px;font-size:17px}
+.hero{display:grid;grid-template-columns:46fr 54fr;gap:4%;align-items:center;padding:84px 0 92px}
 .eyebrow,small{font:600 12px/1.5 ui-monospace,monospace;letter-spacing:.12em;text-transform:uppercase;color:var(--accent)}
-h1,h2,h3{line-height:1.07;letter-spacing:-.052em;margin:.36em 0}
-h1{font-size:clamp(48px,5.5vw,80px)}h2{font-size:clamp(36px,4.2vw,59px)}h3{font-size:clamp(26px,2.7vw,36px)}
-p{margin:1.15em 0;color:var(--muted);max-width:53ch}.hero p{font-size:clamp(17px,1.5vw,21px);max-width:37ch}
-.action{display:inline-block;text-decoration:none;font-size:16px;border-radius:11px;background:#c6bfff;color:#15132c;padding:13px 21px;font-weight:670;margin-top:8px}
-.action:hover{background:white;color:var(--base)}
-figure{margin:0;min-width:0}img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid #484860;box-shadow:0 26px 74px #02020991}
-figcaption{color:var(--muted);font-size:14px;margin-top:16px}section,footer{border-top:1px solid var(--line)}section{padding:70px 0}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:5%;align-items:start;margin-top:44px}.grid img{margin:0 0 26px;box-shadow:none}
-details{padding:22px 0;border-bottom:1px solid var(--line)}summary{font-size:20px;font-weight:600;cursor:pointer}details p{max-width:76ch}
+h1,h2,h3{line-height:1.08;letter-spacing:-.045em;margin:.36em 0}
+h1{font-size:clamp(44px,5.2vw,74px)}h2{font-size:clamp(32px,3.8vw,52px)}h3{font-size:clamp(22px,2.3vw,30px)}
+p{margin:1.1em 0;color:var(--muted);max-width:56ch}.hero p{font-size:clamp(17px,1.45vw,20px);max-width:42ch}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:20px}
+.action{display:inline-block;text-decoration:none;font-size:15px;border-radius:10px;background:var(--accent);color:#08101c;padding:12px 20px;font-weight:680}
+.action:hover{background:#fff;color:var(--base)}
+.action.secondary{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.action.secondary:hover{border-color:var(--accent);color:var(--accent)}
+figure{margin:0;min-width:0}img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid var(--line);box-shadow:0 24px 64px #02020991}
+figcaption{color:var(--muted);font-size:14px;margin-top:14px}section,footer{border-top:1px solid var(--line)}section{padding:64px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:36px}.grid.three{grid-template-columns:repeat(3,1fr)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+.card p{margin:.6em 0 0;font-size:15px}
+.grid img{margin:0 0 22px;box-shadow:none}
+pre{background:#090b12;border:1px solid var(--line);border-radius:12px;padding:18px 20px;overflow-x:auto;font:14px/1.6 ui-monospace,SFMono-Regular,monospace;color:#dce8ff}
+blockquote{margin:24px 0 0;padding:18px 22px;border-left:3px solid var(--accent-2);background:var(--panel);border-radius:0 12px 12px 0;color:var(--ink)}
+details{padding:20px 0;border-bottom:1px solid var(--line)}summary{font-size:19px;font-weight:600;cursor:pointer}details p{max-width:76ch}
 footer{color:var(--muted)}footer a{color:var(--ink)}
-@media(max-width:850px){.hero,.grid{display:flex;flex-direction:column;gap:42px;align-items:stretch}.hero,section{padding:46px 0}.hero h1{max-width:12ch}header,footer,nav{gap:16px;flex-wrap:wrap}header,footer{font-size:14px}footer{padding-bottom:45px}nav{gap:18px}.brand{font-size:19px}}
+@media(max-width:860px){.hero,.grid,.grid.three{display:flex;flex-direction:column;gap:28px;align-items:stretch}.hero,section{padding:44px 0}header,footer,nav{gap:16px;flex-wrap:wrap}header,footer{font-size:14px}}
 </style>
 </head>
 <body>
 <header>
-<a class="brand" href="#top"><span class="logo" aria-hidden="true">J</span>JaegerAI</a>
-<nav aria-label="Main"><a href="#inside">Inside the app</a><a href="#faq">Beta FAQ</a></nav>
+  <a class="brand" href="#top"><span class="logo" aria-hidden="true">J</span>Jaeger AI</a>
+  <nav aria-label="Main">
+    <a href="#extensions">Workspace Extensions</a>
+    <a href="#inside">Inside the App</a>
+    <a href="#quickstart">Install &amp; Verify</a>
+    <a href="#faq">FAQ</a>
+  </nav>
 </header>
 <main id="top">
-<div class="hero">
-<div>
-<div class="eyebrow">Apple Silicon · 0.0.9 preview</div>
-<h1>Bring your own intelligence.</h1>
-<p>Start with a task on your Mac. JaegerAI helps you shape the request, choose what to share and review the work.</p>
-<a class="action" href="#inside">Explore setup <span aria-hidden="true">↓</span></a>
-</div>
-<figure>
-<img width="1280" height="850" src="images/welcome.png" alt="JaegerAI's Mac welcome screen with setup and guided tasks above the chat composer.">
-<figcaption>Private beta preview. Public downloads are on hold while we test the full setup.</figcaption>
-</figure>
-</div>
-<section id="inside">
-<small>Inside the Mac app</small>
-<h2>From a blank chat to a plan.</h2>
-<div class="grid">
-<article><img loading="lazy" width="1280" height="850" src="images/setup.png" alt="Connection test details, usage and separate camera and microphone controls in the off position.">
-<h3>Choose what to connect.</h3>
-<p>Review how the experimental plan check works and what it uses. Camera and microphone access start off. You can try a text task without enabling either one.</p></article>
-<article><img loading="lazy" width="1280" height="850" src="images/plan.png" alt="An editable Plan my day request asking the agent to seek permission before changes.">
-<h3>Make the task yours.</h3>
-<p>Choose <strong>Plan my day</strong>, add your errands and ask for a schedule. Edit the request before sending it. You decide whether to save the result.</p></article>
-</div>
-</section>
-<section id="faq">
-<small>Before you try it</small>
-<h2>Beta questions</h2>
-<details open><summary>When can I download JaegerAI?</summary><p>The team is testing a guided installer on Apple Silicon Macs. A public download will follow the clean Mac, subscription and iPhone trials. The test installer opens Terminal and downloads its prerequisites.</p></details>
-<details><summary>Which plans work?</summary><p>No plan has finished qualification yet. The preview includes an experimental ChatGPT sign-in. We'll list eligible plans here after we verify connection, tool use, billing and recovery. API keys can carry separate charges.</p></details>
-<details><summary>Can I use Hermes on my iPhone?</summary><p>We're testing the App Store client on home Wi-Fi and away from home over a private connection. Your Mac will need to stay awake and online. Compatibility is still under review.</p></details>
-<details><summary>What does the cloud receive?</summary><p>A cloud request can include your prompt, conversation context and tool results. Review files and permissions before sharing. Live audio, video and identification are experimental.</p></details>
-</section>
+  <div class="hero">
+    <div>
+      <div class="eyebrow">Apple Silicon · 0.0.9 Release Handoff</div>
+      <h1>A personal AI that grows with you.</h1>
+      <p>Jaeger AI is a local-first foundation on your own Mac. Start with persistent identity, multi-model routing, and fail-closed safety—then let Jaeger build, test, and maintain modular workspace extensions as your daily needs evolve.</p>
+      <div class="actions">
+        <a class="action" href="#quickstart">Install &amp; Verify ↓</a>
+        <a class="action secondary" href="../release-0.0.9/HANDOFF_SIGN_OFF.md">Handoff Sign-Off Guide</a>
+        <a class="action secondary" href="../EXTENSION_GUIDE.md">Extension Guide</a>
+      </div>
+    </div>
+    <figure>
+      <img width="1280" height="850" src="images/welcome.png" alt="Jaeger AI Nexus Workbench welcome screen on macOS with guided setup and chat composer.">
+      <figcaption>Jaeger AI 0.0.9 Developer Preview — built by Jenkins Robotics. SQLite WAL + asyncio, zero external daemons.</figcaption>
+    </figure>
+  </div>
+
+  <section id="extensions">
+    <small>Core Philosophy</small>
+    <h2>Extensible by design, not hardcoded.</h2>
+    <p>Instead of shipping a rigid bundle of every possible personal workflow, Jaeger AI releases a rock-solid core with a complete modular Python workspace-extension lifecycle. Specialized capabilities live in your workspace—never modifying the shared core.</p>
+    <blockquote>
+      <strong>You:</strong> “Can you watch me work out and help me improve my form?”<br>
+      <strong>Jaeger:</strong> “I have the underlying camera and voice capabilities, but I don't currently have a dedicated exercise coaching extension. I can build one in your workspace, test it, and present it for your approval.”
+    </blockquote>
+    <div class="grid three">
+      <div class="card">
+        <h3>1. Create &amp; Test</h3>
+        <p>Jaeger scaffolds modular Python extensions under <code>~/.jaeger/plugins/&lt;id&gt;/</code> and validates manifests, isolated imports, and pytest suites before activation.</p>
+      </div>
+      <div class="card">
+        <h3>2. Approve &amp; Operate</h3>
+        <p>New workspace extensions start disabled. Only after your explicit approval does Jaeger bind their callable tools and lifecycle hooks into your workspace.</p>
+      </div>
+      <div class="card">
+        <h3>3. Upgrade &amp; Roll Back</h3>
+        <p>Every upgrade runs tests first and saves an automatic rollback snapshot. Disable an extension or restore any prior known-good version in one step.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="inside">
+    <small>Inside the Foundation</small>
+    <h2>One Jaeger across Mac and iPhone.</h2>
+    <div class="grid">
+      <article>
+        <img loading="lazy" width="1280" height="850" src="images/setup.png" alt="Provider routing, usage visibility, and fail-closed camera and microphone controls in the off position.">
+        <h3>Bring your own intelligence.</h3>
+        <p>Switch cleanly across local Apple Silicon <code>oMLX</code> models and connected cloud subscriptions with live quota visibility and zero silent fallback to metered API keys. Camera and microphone start OFF by default.</p>
+      </article>
+      <article>
+        <img loading="lazy" width="1280" height="850" src="images/plan.png" alt="Editable guided task with explicit approval controls before writing files.">
+        <h3>Real execution with fail-closed safety.</h3>
+        <p>Recursive split-pane Nexus Workbench with LSP diagnostics, diff review, isolated git worktrees, scoped owner approvals, and an Emergency Stop latch—plus private Hermes iOS app compatibility.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="quickstart">
+    <small>Developer Install &amp; Verification</small>
+    <h2>Up and running in five commands.</h2>
+    <pre><code>git clone https://github.com/JenkinsRobotics/JaegerAI.git
+cd JaegerAI
+./install.sh --profile full
+./jaeger web-password
+./jaeger start &amp;&amp; ./jaeger doctor</code></pre>
+    <p>Run <code>./jaeger verify ci</code> for the full local CI preflight (package layering, health ratchet, isolated pytest suites, Core wheels, and Nexus WebUI tests/build). See the <a href="../release-0.0.9/HANDOFF_SIGN_OFF.md">0.0.9 Handoff Sign-Off Guide</a> and <a href="../release-0.0.9/INSTALL_AND_ROLLBACK.md">Install &amp; Rollback Guide</a> for complete instructions.</p>
+  </section>
+
+  <section id="faq">
+    <small>Release Questions</small>
+    <h2>Before you sign off</h2>
+    <details open><summary>What is in the 0.0.9 core vs. optional extensions?</summary><p>Core ships the local-first Gateway, Nexus Workbench, multi-provider routing, Hermes iOS compatibility, fail-closed approvals, and the modular Python workspace-extension lifecycle. Specialized experiences (workout companion, Apple Fitness+, Mail Steward, Worldview, Droid hardware adapters) are preserved as optional extensions or reference modules rather than mandatory core blockers.</p></details>
+    <details><summary>Does Jaeger require Docker, Redis, or Postgres?</summary><p>No. Jaeger runs on embedded SQLite WAL and in-process Python <code>asyncio</code>, respecting a 32 GB Apple Silicon memory budget with zero external infrastructure daemons.</p></details>
+    <details><summary>Where do virtualenvs, builds, and extensions live?</summary><p>Zero in-repo runtime junk: Python virtual environments live at <code>~/.jaeger/venv</code>, WebUI builds live under <code>~/.cache/jaeger/web</code>, and workspace extensions live under <code>~/.jaeger/plugins/</code>.</p></details>
+    <details><summary>How do I roll back an update or extension?</summary><p>Workspace extensions support instant rollback via <code>extension_manage(action="rollback")</code> or <code>POST /v1/plugins/{id}/rollback</code>. For full Gateway rollback, check out the prior known-good commit and run <code>./jaeger update &amp;&amp; ./jaeger doctor</code>.</p></details>
+  </section>
 </main>
-<footer><span>JaegerAI for Mac · Private preview</span><a href="https://github.com/JenkinsRobotics/JaegerAI">View the repository ↗</a></footer>
+<footer>
+  <span>Jaeger AI 0.0.9 · Built by Jenkins Robotics</span>
+  <nav aria-label="Footer">
+    <a href="../../README.md">README</a>
+    <a href="../EXTENSION_GUIDE.md">Extension Guide</a>
+    <a href="../release-0.0.9/HANDOFF_SIGN_OFF.md">Handoff Sign-Off</a>
+    <a href="../../RELEASE-NOTES.md">Release Notes</a>
+    <a href="https://github.com/JenkinsRobotics/JaegerAI">GitHub ↗</a>
+  </nav>
+</footer>
 </body>
 </html>

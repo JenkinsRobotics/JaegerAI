@@ -1,6 +1,14 @@
 # Jaeger AI 0.0.9 — product scope and acceptance checklist
 
-20 Dec 2026 · Development: `0.0.9-dev`. Release: **HOLD**. This is a requirements record, not a list of shipped features. The [beta plan](../../RELEASE-PLAN-0.0.9.md) controls qualification; references to `release/0.0.9` in historical evidence identify that build, not a direction to switch branches. [Release decision](RELEASE_DECISION_REPORT.md) and [evidence](EVIDENCE_LEDGER.md) remain separate from design intent.
+24 Dec 2026 · Development: `0.0.9-dev`. Core feature expansion: **FROZEN** for release handoff. This is a requirements record, not a list of shipped features. The [beta plan](../../RELEASE-PLAN-0.0.9.md) controls qualification; see [0.0.9 Handoff Sign-Off](HANDOFF_SIGN_OFF.md) for the consolidated branch inventory and sign-off checklist. [Release decision](RELEASE_DECISION_REPORT.md) and [evidence](EVIDENCE_LEDGER.md) remain separate from design intent.
+
+## Final release scope clarification — core freeze & workspace extensions
+
+**Core feature expansion is frozen.** The product we are releasing is the **foundation for a continuously extensible personal AI**, not a fixed collection of every conceivable application.
+
+- **Not mandatory core release blockers:** Project Presence, the workout companion, Apple Fitness+ coordination, exercise coaching, specialized personal workflows, and similar domain experiences are **optional workspace extensions / reference implementations** that Jaeger should be capable of developing and evolving during ordinary daily use. Do **not** delay the release to complete them.
+- **Preserve all existing work in place:** Retain existing specialized modules (`workout_session.py`, `routes_presence_workout.py`, `tools_workout.py`, `skills/workout-companion/SKILL.md`, `jaeger-worldview`, Mail Steward, Apple PIM, etc.) as optional extensions, reference implementations, or starter modules. Do **not** introduce destabilizing architectural refactors during the release freeze merely to relocate existing code.
+- **Foundational priority:** Jaeger must reliably **discover capability gaps in conversation**, offer to build the missing capability in the user's workspace, and independently **create, test, register (with owner approval), operate, maintain, upgrade (with snapshotting), disable, and roll back** modular Python workspace extensions (`<state_dir>/plugins/<id>/`) without modifying or rebuilding the shared Jaeger AI core. See [Extension Guide](../EXTENSION_GUIDE.md).
 
 ## Identity contract — decided
 

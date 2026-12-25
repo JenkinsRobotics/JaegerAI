@@ -75,6 +75,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     from .tools_orchestration_schedule import register_orchestration_schedule_tools
     from .tools_personal_life import register_personal_life_tools
     from .tools_remote_nodes import register_remote_nodes_tools
+    from .tools_workspace_extensions import register_workspace_extension_tools
     from .tools_workspace_intelligence import register_workspace_intelligence_tools
     from .tools_workout import register_workout_tools
     from .tools_worldview import register_worldview_tools
@@ -96,6 +97,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_orchestration_schedule_tools(runtime, reg)
     register_grokbot_team_tools(runtime, reg)
     register_worldview_tools(runtime, reg)
+    register_workspace_extension_tools(runtime, reg)
     register_workspace_intelligence_tools(runtime, reg)
     register_workout_tools(runtime, reg)
 

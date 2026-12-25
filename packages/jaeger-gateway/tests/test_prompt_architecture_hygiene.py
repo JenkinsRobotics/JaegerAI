@@ -76,3 +76,29 @@ def test_coding_turn_loads_project_context_block(tmp_path: Path) -> None:
         assert "Golden Rules" in sys_text
     finally:
         rt.close()
+
+
+def test_fresh_hermes_comparison_has_capability_evidence(tmp_path: Path) -> None:
+    rt = ModularGatewayRuntime(state_dir=tmp_path / 'state', workspace=tmp_path)
+    try:
+        rt.model = ReplayModel([{'content': 'Checking.', 'tool_calls': []}])
+        sid = rt.store.main_chat_session()['session_id']
+        _, fut = rt.coordinator.submit(sid, 'Mwhat’s your thoughts against Herme’s agents')
+        fut.result(timeout=15)
+        tail = rt.model.calls[-1]['messages'][-1]['content']
+        assert 'Capability evidence:' in tail
+        assert 'search_workspace_skills' in tail.split('Capability evidence:')[1]
+    finally:
+        rt.close()
+
+
+def test_assessment_respects_scope_and_skips_unrelated_chat() -> None:
+    from jaeger_gateway.prompt_composer import compose_self_assessment
+
+    assert not compose_self_assessment('Compare two camera lenses', ['memory_list'])
+    for question in ('What can you do?', 'Jaeger vs Hermes', 'I thought you had those skills', 'Do you already have those skills?'):
+        text = compose_self_assessment(question, ['memory_list', 'private_extension'])
+        assert 'memory_list' in text
+        assert 'private_extension' not in text
+        assert 'search_workspace_skills' not in text
+        assert 'unknown' in text

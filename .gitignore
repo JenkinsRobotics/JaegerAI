@@ -8,3 +8,4 @@ __pycache__/
 # 0.0.9-dev exclusions
 node_modules/
 *.bak
+.worktrees/

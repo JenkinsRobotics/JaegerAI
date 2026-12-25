@@ -173,6 +173,37 @@ def compose_domain_prompt(
     return "<active_domain_guidance>\n" + "\n".join(lines) + "\n</active_domain_guidance>"
 
 
+_SELF_ASSESSMENT = re.compile(
+    r"\b(?:your (?:own )?(?:capabilities|limitations|skills|tools|strengths|weaknesses)|"
+    r"you (?:already )?had those skills|what (?:skills|tools|capabilities) do you have|"
+    r"what can (?:you|jaeger(?:ai)?) do|(?:do|don't|didn't|can|can't) you (?:already |still )?(?:have|support|learn|remember|access|use)|"
+    r"(?:you|jaeger(?:ai)?) (?:vs\.?|versus|compared to|stack up)|"
+    r"compare (?:yourself|jaeger(?:ai)?)|(?:against|vs\.?|versus|compare[ds]? (?:to|with)) .{0,45}?(?:agents?|hermes))\b",
+    re.IGNORECASE,
+)
+_EVIDENCE_TOOLS = (
+    "search_workspace_skills", "load_workspace_skill", "save_workspace_skill",
+    "update_workspace_skill", "memory_list", "memory_recall", "memory_remember",
+    "self_health", "search_files", "code_diagnostics", "git_worktree", "web_search",
+)
+
+
+def compose_self_assessment(prompt: str, available_tools: Iterable[str]) -> str:
+    """Use only names permitted by this turn's tool gate, never global inventory."""
+    if not _SELF_ASSESSMENT.search(prompt):
+        return ""
+    allowed = set(available_tools)
+    evidence = ", ".join(name for name in _EVIDENCE_TOOLS if name in allowed)
+    return (
+        "\nCapability evidence: registered for this turn (selected, not exhaustive): "
+        + (evidence or "none in this selection")
+        + ". Registration does not prove successful or automatic use. Before claiming gaps "
+        "or recommending features, verify relevant skills, implementation and recent results "
+        "within permissions. Treat missing evidence as unknown. Check current primary sources "
+        "for competitors; don't rank reliability without comparable tests."
+    )
+
+
 def compose_capability_tail(capability_truth: Mapping[str, Any] | None) -> str:
     """Return compact Tier 3 truthful runtime state (state_dir, droid-ptz, camera, HomeKit)."""
     if not capability_truth:
@@ -193,6 +224,7 @@ def compose_capability_tail(capability_truth: Mapping[str, Any] | None) -> str:
 
 
 __all__ = [
+    "compose_self_assessment",
     "compose_capability_tail",
     "compose_core_prompt",
     "compose_domain_prompt",

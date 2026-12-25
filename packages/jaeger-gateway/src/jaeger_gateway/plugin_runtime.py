@@ -423,6 +423,7 @@ class PluginContext:
         self.config = dict(config)
         self.hooks: dict[str, list[Callable[[dict[str, Any]], Any]]] = {}
         self.tools: list[str] = []
+        self.tool_entries: dict[str, Any] = {}
 
     def on(self, hook_name: str, callback: Callable[[dict[str, Any]], Any]) -> None:
         if hook_name not in _SUPPORTED_HOOK_SET:
@@ -431,10 +432,31 @@ class PluginContext:
             raise TypeError(f"Hook callback for {hook_name!r} must be callable")
         self.hooks.setdefault(hook_name, []).append(callback)
 
-    def register_tool(self, name: str) -> None:
+    def register_tool(
+        self,
+        name: str,
+        handler: Callable[[Any], Any] | None = None,
+        *,
+        description: str = "",
+        parameters: dict[str, Any] | None = None,
+        read_only: bool = False,
+    ) -> None:
         clean = str(name or "").strip()
         if not clean or len(clean) > 128:
             raise ValueError("Tool name must be 1-128 characters")
+        if handler is not None:
+            if not callable(handler):
+                raise TypeError(f"Tool handler for {clean!r} must be callable")
+            from .workspace_extensions import PluginToolEntry
+
+            self.tool_entries[clean] = PluginToolEntry(
+                plugin_id=self.plugin_id,
+                name=clean,
+                handler=handler,
+                description=str(description or "").strip(),
+                parameters=dict(parameters) if isinstance(parameters, dict) else None,
+                read_only=bool(read_only),
+            )
         if clean not in self.tools:
             self.tools.append(clean)
 
@@ -1047,3 +1069,6 @@ def register_plugin_routes(app: web.Application, runtime: PluginRuntime) -> None
     app.router.add_post("/v1/plugins/{plugin_id}/reload", reload_plugin)
     app.router.add_put("/v1/plugins/{plugin_id}/settings", update_plugin_settings)
     app.router.add_post("/v1/plugins/hooks/{hook_name}/test", test_hook)
+    from .workspace_extensions import register_workspace_extension_routes
+
+    register_workspace_extension_routes(app, runtime)

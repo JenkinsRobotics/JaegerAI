@@ -1,0 +1,43 @@
+@layer components {
+  .standard-chat > .nx-rail { flex: 0 0 min(32vw, 340px); border-right: 1px solid var(--border-subtle); }
+  .standard-chat .nx-chat-main { container: chatstage / inline-size; }
+  .standard-chat .nx-chat-bar { min-height: 60px; gap: 8px; padding: 8px 12px; }
+  .standard-chat .nx-chat-bar button, .standard-panel button {
+    display: inline-flex; gap: 8px; align-items: center; justify-content: center;
+    min-height: 44px; min-width: 44px; padding: 8px 12px; border-radius: var(--radius-md);
+  }
+  .standard-chat .nx-chat-bar button:hover, .standard-panel button:hover { background: var(--control-hover); }
+  .standard-chat .nx-chat-start { margin: auto; padding: 16px; overflow: auto; }
+  .standard-chat .nx-chat-transcript { min-width: 0; overflow-wrap: anywhere; padding-bottom: 16px; }
+  .standard-chat .nx-chat-jump { bottom: 16px; }
+  .standard-chat .nx-chat-composer {
+    position: static; width: 100%; padding: 8px 16px; border: none;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .standard-chat .nx-chat-composer .nx-chat-input { padding-left: 12px; max-height: min(220px, 32dvh); }
+  .standard-status { padding: 12px; text-align: center; color: var(--ink-secondary); }
+  .standard-status button { text-decoration: underline; padding: 8px; }
+  .standard-login { overflow: auto; padding: 16px; }
+  .standard-panel {
+    box-sizing: border-box; width: min(100%, 400px); max-height: 94dvh; overflow: auto; margin: auto;
+    padding: clamp(16px, 5vw, 28px); color: var(--ink-primary); background: var(--elevated-background);
+    border: 1px solid var(--border-subtle); border-radius: var(--radius-frame); box-shadow: var(--shadow-popover);
+  }
+  .standard-panel::backdrop { background: color-mix(in srgb, var(--recessed-background) 72%, transparent); }
+  .standard-panel h1, .standard-panel h2 { margin: 0; font: 600 1.5rem/1.25 var(--font-display); overflow-wrap: anywhere; }
+  .standard-panel header { display: flex; align-items: center; justify-content: space-between; }
+  form.standard-panel, .standard-panel form, .standard-panel label { display: grid; gap: 16px; }
+  .standard-panel form { margin-block: 20px; }
+  .standard-panel label { gap: 6px; color: var(--ink-secondary); }
+  .standard-panel input, .standard-panel textarea {
+    font: inherit; font-size: 16px; width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px;
+    color: var(--ink-primary); background: var(--recessed-background); resize: vertical;
+    border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+  }
+  .standard-panel button[type=submit] { color: var(--jg-on-accent); background: var(--accent-primary); font-weight: 600; }
+  .standard-panel button[type=submit]:hover { background: var(--accent-hover); }
+  @container chatstage (max-width: 520px) {
+    .standard-chat .nx-chat-bar button span { display: none; }
+    .standard-chat .nx-chat-composer .nx-chat-input { font-size: 16px; }
+  }
+}

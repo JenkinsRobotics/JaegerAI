@@ -1,60 +1,88 @@
-# Jaeger extension guide
+# Jaeger Extension Guide
 
-Add capabilities, providers, tools, verifiers, and devices through **public
-contracts**. Do not modify `EntityRuntime` for a new skill.
+Jaeger AI is a **continuously extensible personal AI foundation**. Add specialized personal workflows, tools, hooks, providers, and device adapters through **modular workspace extensions** — never by modifying Jaeger AI core packages for a personal workflow.
 
-Status of this surface: **IMPLEMENTED** for validation CLI and manifests.
-Installing a third-party capability into the live Gateway OWNER is
-**EXPERIMENTAL**.
+Status of this surface: **IMPLEMENTED & VERIFIED** for modular Python workspace extensions (`PluginRuntime` + `workspace_extensions` + authorized agent tools + HTTP API).
 
-## Contracts
+---
 
-| Extension | Contract | Validate |
-| :--- | :--- | :--- |
-| Capability package | `jaeger_ai.core.capabilities.manifest.CapabilityManifest` | `jaeger capability validate <dir>` |
-| Provider / model | `canonical_runtime_inventory()` + `CognitionProfile` | `jaeger provider doctor` |
-| Device / node | `jaeger_ai.contract.schemas.Device` + `DeviceRegistry` | `jaeger device inspect` |
-| Tool | `jaeger_agent` `ToolDef` + Authority tier | existing tool tests |
-| Verifier | Effect verification pipeline | `dev/scripts/run_tests.sh --production-path` |
-| Client | Gateway REST/SSE or AF_UNIX bridge | WebUI/CLI as ATTACHED_CLIENT |
+## 1. Modular Python Workspace Extensions (Primary Path)
 
-## Capability package layout
+Every user's workspace extensions live under `<state_dir>/plugins/<plugin_id>/` (typically `~/.jaeger/plugins/<plugin_id>/`) and never require modifying or rebuilding the shared Jaeger AI core.
+
+### Layout
 
 ```text
-my-capability/
-  manifest.yaml
-  executor.py          # run(arguments, context=None)
-  verifier.py          # optional verify(result, context=None)
-  rollback.py          # optional revert(result, context=None)
+~/.jaeger/plugins/exercise-coach/
+  plugin.json          # Manifest (id, name, version, description, entry, hooks, tools, settings_schema)
+  extension.py         # Entry module exposing register(ctx) and optional teardown()
+  test_extension.py    # Isolated pytest suite run before enabling or upgrading
 ```
 
-`manifest.yaml` must include `capability_id`, `name`, `version`, and an
-`execution_entrypoint` of the form `file.py:function` when `is_executable`
-is true.
+Rollback snapshots are stored automatically under `~/.jaeger/plugins/.snapshots/<plugin_id>/<snapshot_id>/` (retaining the latest 10 known-good versions).
 
-```bash
-jaeger capability validate ./my-capability
+### Extension Python Contract
+
+```python
+def register(ctx):
+    ctx.register_tool(
+        "coach_cue",
+        _coach_cue,
+        description="Return a form cue for an exercise.",
+        parameters={"type": "object", "properties": {"exercise": {"type": "string"}}},
+        read_only=True,
+    )
+    ctx.on("on_config_change", _on_config_change)
+
+def _coach_cue(arguments):
+    exercise = str((arguments or {}).get("exercise") or "squat").strip()
+    return {"exercise": exercise, "cue": f"Keep a neutral spine during {exercise}."}
+
+def teardown():
+    pass
 ```
 
-Procedural skills (`is_executable: false`) are playbooks, not code the
-runtime should import.
+Supported lifecycle hooks: `on_session_start`, `on_message`, `on_tool_call`, `on_routine_run`, `on_config_change`.
 
-## Provider honesty
+---
 
-`jaeger provider doctor` prints the **canonical runtime inventory** used by
-WebUI `/api/models`. Providers that exist only in code appear as
-`SUPPORTED — NOT LIVE TESTED`. Missing credentials are not a command failure.
+## 2. Full Extension Lifecycle (Agent Tools & HTTP API)
 
-## Device honesty
+| Lifecycle Stage | Authorized Agent Tool | Gateway HTTP Endpoint | Safety Guarantee |
+| :--- | :--- | :--- | :--- |
+| **Discover** | `extension_list` | `GET /v1/plugins`, `GET /v1/plugins/tools` | Owner-scoped read-only |
+| **Create / Scaffold** | `extension_scaffold` | `POST /v1/plugins/create` | Starts **disabled** (`enabled: false`); strict path & manifest validation |
+| **Test (Isolated)** | `extension_test` | `POST /v1/plugins/{id}/test` | Runs isolated import + `pytest` in a subprocess without mutating live state |
+| **Enable (Approve)** | `extension_manage(action="enable", owner_approved=True)` | `PUT /v1/plugins/{id}` | **Fail-closed:** requires explicit owner approval before activating |
+| **Operate** | `extension_call` | `POST /v1/plugins/{id}/tools/{tool}` | Callable only while enabled & loaded; faults isolated to extension health |
+| **Upgrade** | `extension_manage(action="upgrade", version=...)` | `POST /v1/plugins/{id}/upgrade` | Runs tests first; auto-snapshots prior version; auto-rolls back if live reload fails |
+| **Disable** | `extension_manage(action="disable")` | `PUT /v1/plugins/{id}` | Immediately calls `teardown()` and unbinds all hooks and tools |
+| **Roll Back** | `extension_manage(action="rollback", snapshot_id=...)` | `POST /v1/plugins/{id}/rollback` | Restores prior known-good files + config from `.snapshots/` |
 
-Mac, Web, and phone are **clients**. `DeviceRegistry` is an experimental
-in-memory contract for future sensors and robots. `jaeger device inspect`
-says so.
+---
 
-## What you must not do
+## 3. Conversational Capability-Gap Workflow
 
-- Write Gateway SQLite from a client.
-- Treat a unit test of your class as production verification.
-- Promote agent-generated code into the kernel without the capability
-  lifecycle (sandbox → tests → review).
-- Claim a provider is available because the import exists.
+Guided by [skills/workspace-extension-builder/SKILL.md](../skills/workspace-extension-builder/SKILL.md):
+
+1. When a user asks for a specialized capability Jaeger lacks (for example, *"Can you watch me work out and help me improve my form?"*), Jaeger checks `extension_list` and its available primitives.
+2. Jaeger honestly states what underlying capabilities exist (e.g., local camera and voice) and offers to build, test, and present a workspace extension for approval.
+3. On confirmation, Jaeger scaffolds the extension, runs `extension_test`, reports results, and enables it only after explicit owner approval.
+
+---
+
+## 4. Other Platform Extension Contracts
+
+| Extension Surface | Contract | Validate |
+| :--- | :--- | :--- |
+| Built-in Gateway adapters | `jaeger_gateway.extensions.ExtensionRegistry` (`/v1/extensions*`) | `packages/jaeger-gateway/tests/test_extensions.py` |
+| Capability package manifest | `jaeger_ai.core.capabilities.manifest.CapabilityManifest` | `jaeger capability validate <dir>` |
+| Provider / model | `canonical_runtime_inventory()` + `CognitionProfile` | `jaeger provider doctor` |
+| Device / node | `jaeger_ai.contract.schemas.Device` + `DeviceRegistry` | `jaeger device inspect` |
+
+## What You Must Not Do
+
+- Do not modify Jaeger AI core packages for a personal workflow — build a workspace extension instead.
+- Do not write Gateway SQLite directly from a client.
+- Do not bypass owner approval when activating a newly created workspace extension.
+- Do not store secrets or API keys in `settings_schema` (blocked automatically by `SENSITIVE_KEY_RE`).

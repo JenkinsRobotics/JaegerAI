@@ -4,7 +4,8 @@
 // and delete (a confirm step: the first click asks, the second confirms; anything else cancels).
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, MessageSquare, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X } from 'lucide-react';
+import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X } from 'lucide-react';
+import { RailFrame, NewChat, SessionButton } from './ChatSurface.tsx';
 import { relativeTime } from './format.ts';
 import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
 import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
@@ -37,7 +38,6 @@ export type ConversationRailProps = {
   agentName?: string;
 };
 
-const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function ConversationRail({ api,onStart,onDetails,sessions, runningSessionIds, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onLoadArchived, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
   // The latest callback, so an inline prop does not restart the debounced search on every render.
@@ -299,10 +299,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
   ];
 
   return (
-    <aside className="nx-chat-rail nx-rail" aria-label="Chats">
-      <div className="nx-chat-rail-head nx-rail-head">
-        <h1 className="nx-chat-rail-heading nx-rail-wordmark">Chats</h1>
-        <div className="nx-rail-head-actions">
+    <RailFrame actions={<>
           <button type="button" className="nx-rail-icon-button" aria-label="Show all chats" title="Show all chats" onClick={() => { setFilter(NO_FILTER); setRunningOnly(false); if (searchOpen) closeSearch(); }}>
             <CheckCheck size={16} />
           </button>
@@ -322,8 +319,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
               ))}
             </div>
           ) : null}
-        </div>
-      </div>
+    </>}>
       {searchOpen ? (
         <label className="nx-rail-search">
           <Search size={16} />
@@ -351,19 +347,12 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
         </section>
       ) : null}
       <div className="nx-chat-rail-list nx-rail-list" aria-label="Conversation list">
-        <div className="nx-chat-new nx-rail-new" role="group" aria-label="New chat">
-          <button type="button" className="nx-rail-new-main" onClick={() => void newChat()} disabled={creating} title="New chat (⌃⌘N / Ctrl+K)">
-            <MessageSquare size={16} className="nx-rail-new-icon" />
-            <span className="nx-rail-new-label">New chat</span>
-            <span className="nx-rail-keys" aria-hidden="true">
-              {MAC ? <><kbd>⌃</kbd><kbd>⌘</kbd><kbd>N</kbd></> : <><kbd>Ctrl</kbd><kbd>K</kbd></>}
-            </span>
-          </button>
+        <NewChat shortcuts onNew={() => void newChat()} disabled={creating}>
           <button type="button" className="nx-rail-new-agent" aria-label={`New chat in: ${agentName}`} title={`New chat in: ${agentName}`} aria-expanded={panel==='choose'} onClick={()=>pick(panel==='choose'?null:'choose')}>
             <span className="nx-rail-tag">{tag}</span>
             <ChevronDown size={12} className="nx-rail-chevron" />
           </button>
-        </div>
+        </NewChat>
         {panel&&<div className="nx-agent-actions" onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();pick(null);}}}>
           <button aria-label="Close actions" style={{float:'right'}} onClick={()=>pick(null)}>×</button>
           {panel==='choose'&&<><strong>New chat in</strong><button onClick={()=>{pick(null);void newChat();}}>{agentName} · This device</button>
@@ -476,15 +465,8 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                             }
                             return (
                               <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} data-confirming={confirming === s.sessionId || undefined} role="option" aria-selected={active}>
-                                <button type="button" className="nx-chat-rail-select" onClick={() => { setConfirming(null); onSelect(s.sessionId); }} title={s.title}>
-                                  {s.pinned ? <Pin size={12} className="nx-chat-rail-pin-badge" aria-label="Pinned" /> : null}
-                                  <span className="nx-chat-rail-title">{s.title || 'Untitled'}</span>
-                                  {isRunning ? (
-                                    <span className="nx-run-dots" aria-label="Running session"><i /><i /><i /><i /></span>
-                                  ) : (
-                                    <span className="nx-chat-rail-time">{relativeTime(s.updatedAt)}</span>
-                                  )}
-                                </button>
+                                <SessionButton session={s} running={isRunning}
+                                  onSelect={() => { setConfirming(null); onSelect(s.sessionId); }} />
                                 {confirming === s.sessionId ? (
                                   <span className="nx-chat-rail-confirm" role="group" aria-label="Delete this conversation?">
                                     <button type="button" className="nx-chat-icon-button nx-chat-icon-danger" title="Yes, delete" aria-label="Yes, delete" onClick={() => { setConfirming(null); onDelete(s.sessionId); }}><Check size={14} /></button>
@@ -682,6 +664,6 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
           </button>
         ) : null}
       </div>
-    </aside>
+    </RailFrame>
   );
 }
