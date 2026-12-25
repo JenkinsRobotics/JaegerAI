@@ -76,10 +76,61 @@ class DispatchOutcome(NamedTuple):
     session_id: str
     ok: bool
     execution_status: str
+    loaded_skills: tuple[str, ...] = ()
+    tool_counts: dict[str, int] | None = None
+    sse_tool_calls: int = 0
 
 
 _classify_execution_status = classify_execution_status
 _extract_tool_call_count = extract_tool_call_count
+
+
+def parse_sse_tool_telemetry(raw_sse: str) -> dict[str, Any]:
+    """Parse `/v1/sessions/{sid}/events?once=1` SSE text for exact tool & skill telemetry."""
+    tool_counts: dict[str, int] = {}
+    loaded_skills: list[str] = []
+    skill_search_calls = 0
+    sse_tool_calls = 0
+    cur_event = ""
+    for line in (raw_sse or "").splitlines():
+        if line.startswith("event:"):
+            cur_event = line.split(":", 1)[1].strip()
+        elif line.startswith("data:") and cur_event == "tool.started":
+            try:
+                payload = json.loads(line.split(":", 1)[1].strip())
+            except ValueError:
+                logger.debug("Skipping malformed SSE JSON frame", exc_info=True)
+                continue
+            if not isinstance(payload, dict):
+                continue
+            tool = str(payload.get("tool") or "").strip()
+            if not tool:
+                continue
+            sse_tool_calls += 1
+            tool_counts[tool] = tool_counts.get(tool, 0) + 1
+            args = payload.get("arguments") if isinstance(payload.get("arguments"), dict) else {}
+            if tool == "load_workspace_skill":
+                sname = str(args.get("name") or "").strip()
+                if sname and sname not in loaded_skills:
+                    loaded_skills.append(sname)
+            elif tool == "search_workspace_skills":
+                skill_search_calls += 1
+    return {
+        "sse_tool_calls": sse_tool_calls,
+        "loaded_skills": loaded_skills,
+        "skill_search_calls": skill_search_calls,
+        "tool_counts": tool_counts,
+    }
+
+
+def _fetch_sse_telemetry(base: str, sid: str, headers: dict[str, str]) -> dict[str, Any]:
+    req = urllib.request.Request(f"{base}/v1/sessions/{sid}/events?once=1&after_seq=0", headers=dict(headers), method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15.0) as resp:
+            return parse_sse_tool_telemetry(resp.read().decode("utf-8", "replace"))
+    except (urllib.error.URLError, OSError, ValueError):
+        logger.debug("SSE telemetry replay failed for %s", sid, exc_info=True)
+        return {"sse_tool_calls": 0, "loaded_skills": [], "skill_search_calls": 0, "tool_counts": {}}
 
 
 def verify_skill_context(
@@ -121,7 +172,10 @@ def _state_dir() -> Path:
     return Path(override).expanduser().resolve() if override else (Path.home() / ".jaeger")
 
 
-def _load_local_key() -> str:
+def _load_local_key(explicit_token: str = "") -> str:
+    tok = explicit_token.strip() or os.environ.get("JAEGER_GATEWAY_TOKEN", "").strip()
+    if tok:
+        return tok
     key_path = _state_dir() / "run" / "gateway-client.key"
     if not key_path.is_file():
         raise FileNotFoundError(f"Gateway local auth key missing: {key_path}")
@@ -255,90 +309,41 @@ def audit_artifact_in_browser(
                 page.wait_for_timeout(450)
                 core_ms = round((time.monotonic() - t0) * 1000.0, 1)
 
-                desktop_overflow = int(
-                    page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
-                )
-
-                # Measure RAF FPS over 600ms
-                fps = float(
-                    page.evaluate(
-                        """() => new Promise(resolve => {
-                            let frames = 0;
-                            const start = performance.now();
-                            function tick(now) {
-                                frames++;
-                                if (now - start >= 600) {
-                                    resolve(Math.round((frames * 1000) / Math.max(1, now - start) * 10) / 10);
-                                } else {
-                                    requestAnimationFrame(tick);
-                                }
-                            }
-                            requestAnimationFrame(tick);
-                        })"""
-                    )
-                )
-
-                # Check interactive Visual Effects controls & keyboard focus
+                desktop_overflow = int(page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)"))
+                fps = float(page.evaluate(
+                    "() => new Promise(res => { let f = 0, s = performance.now();"
+                    " (function tick(n) { f++; if (n - s >= 600) res(Math.round((f * 1000) / Math.max(1, n - s) * 10) / 10); else requestAnimationFrame(tick); })(s); })"
+                ))
                 dom_audit = page.evaluate(
                     """() => {
                         const text = (document.body.innerText || "").trim();
-                        const hasHeading = !!document.querySelector("h1, h2");
-                        const controls = Array.from(document.querySelectorAll("button, [role='radio'], [role='tab'], select option"));
-                        const labels = controls.map(el => (el.textContent || el.getAttribute("aria-label") || "").trim().toLowerCase());
-                        const hasFull = labels.some(l => l.includes("full"));
-                        const hasReduced = labels.some(l => l.includes("reduced"));
-                        const hasOff = labels.some(l => l === "off" || l.includes("off"));
+                        const labels = Array.from(document.querySelectorAll("button, [role='radio'], [role='tab'], select option"))
+                            .map(el => (el.textContent || el.getAttribute("aria-label") || "").trim().toLowerCase());
                         const focusables = document.querySelectorAll("a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])");
-                        const imgs = Array.from(document.querySelectorAll("img"));
-                        const missingAlt = imgs.filter(i => !i.hasAttribute("alt")).length;
+                        const missingAlt = Array.from(document.querySelectorAll("img")).filter(i => !i.hasAttribute("alt")).length;
                         const unlabeledBtns = Array.from(document.querySelectorAll("button")).filter(
                             b => !(b.textContent || "").trim() && !b.getAttribute("aria-label") && !b.getAttribute("title")
                         ).length;
-                        const lang = !!document.documentElement.getAttribute("lang");
                         return {
-                            hasContent: text.length > 12 && hasHeading,
-                            effectsToggleOk: hasFull && hasReduced && hasOff,
-                            focusableCount: focusables.length,
-                            missingAlt,
-                            unlabeledBtns,
-                            lang,
+                            hasContent: text.length > 12 && !!document.querySelector("h1, h2"),
+                            effectsToggleOk: labels.some(l => l.includes("full")) && labels.some(l => l.includes("reduced")) && labels.some(l => l === "off" || l.includes("off")),
+                            focusableCount: focusables.length, missingAlt, unlabeledBtns, lang: !!document.documentElement.getAttribute("lang"),
                         };
                     }"""
                 )
-
-                # Exercise Effects Off click if available without crashing
                 if dom_audit.get("effectsToggleOk"):
                     _exercise_effects_toggle(page)
-
                 desktop_shot = screenshots_dir / "desktop_1440.png"
                 page.screenshot(path=str(desktop_shot), full_page=False)
                 shots["desktop_1440"] = desktop_shot.name
+                bg_pause_ok = bool(page.evaluate('() => { try { document.dispatchEvent(new Event("visibilitychange")); return true; } catch { return false; } }'))
 
-                # Check background-tab pause listener presence & visibilitychange safety
-                bg_pause_ok = bool(
-                    page.evaluate(
-                        """() => {
-                            try {
-                                document.dispatchEvent(new Event("visibilitychange"));
-                                return true;
-                            } catch { return false; }
-                        }"""
-                    )
-                )
-
-                # Tablet 1024x768
                 page.set_viewport_size({"width": 1024, "height": 768})
                 page.wait_for_timeout(150)
-                tablet_overflow = int(
-                    page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
-                )
-
-                # Mobile 390x844
+                tablet_overflow = int(page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)"))
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.wait_for_timeout(200)
-                mobile_overflow = int(
-                    page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)")
-                )
+                mobile_overflow = int(page.evaluate("() => Math.max(0, document.documentElement.scrollWidth - window.innerWidth)"))
                 mobile_shot = screenshots_dir / "mobile_390.png"
                 page.screenshot(path=str(mobile_shot), full_page=False)
                 shots["mobile_390"] = mobile_shot.name
@@ -438,6 +443,7 @@ def _dispatch_jaeger_task(
     model: str,
     timeout_s: float,
     cleanup_session: bool = True,
+    capture_sse: bool = False,
 ) -> DispatchOutcome:
     """Run one creative benchmark assignment in an isolated Jaeger Gateway session."""
     base = gateway.rstrip("/")
@@ -456,6 +462,7 @@ def _dispatch_jaeger_task(
     if not sid:
         raise RuntimeError(f"Gateway did not return session_id: {created}")
 
+    timed_out_run = False
     try:
         run_body: dict[str, Any] = {
             "prompt": (
@@ -486,15 +493,31 @@ def _dispatch_jaeger_task(
                 tool_calls = _extract_tool_call_count(row)
                 if tool_calls == 0:
                     tool_calls = _extract_tool_call_count(row, _fetch_session_messages(base, sid, headers))
-                return DispatchOutcome(content, tool_calls, sid, exec_status == "completed", exec_status)
+                sse = _fetch_sse_telemetry(base, sid, headers) if capture_sse else {}
+                sse_tc = int(sse.get("sse_tool_calls") or 0)
+                return DispatchOutcome(
+                    content, max(tool_calls, sse_tc), sid, exec_status == "completed", exec_status,
+                    tuple(sse.get("loaded_skills") or ()), dict(sse.get("tool_counts") or {}), sse_tc,
+                )
             time.sleep(2.0)
 
+        timed_out_run = True
+        sse = _fetch_sse_telemetry(base, sid, headers) if capture_sse else {}
+        if capture_sse:
+            try:
+                _http_json(f"{base}/v1/sessions/{sid}/cancel", method="POST", headers=headers, payload={"reason": "benchmark_timeout"}, timeout_s=10.0)
+            except (urllib.error.URLError, OSError, ValueError):
+                logger.debug("Cancel failed after timeout for %s", sid, exc_info=True)
         session_msgs = _fetch_session_messages(base, sid, headers)
-        partial_tool_calls = _extract_tool_call_count(last_row, session_msgs)
+        sse_tc = int(sse.get("sse_tool_calls") or 0)
+        partial_tool_calls = max(_extract_tool_call_count(last_row, session_msgs), sse_tc)
         summary = f"TIMEOUT after {timeout_s:.0f}s (last={last_row.get('status')}, partial_tool_calls={partial_tool_calls})"
-        return DispatchOutcome(summary, partial_tool_calls, sid, False, "timed_out")
+        return DispatchOutcome(
+            summary, partial_tool_calls, sid, False, "timed_out",
+            tuple(sse.get("loaded_skills") or ()), dict(sse.get("tool_counts") or {}), sse_tc,
+        )
     finally:
-        if cleanup_session:
+        if cleanup_session and not (capture_sse and timed_out_run):
             try:
                 _http_json(f"{base}/v1/sessions/{sid}", method="DELETE", headers=headers, timeout_s=15.0)
             except (urllib.error.URLError, OSError, ValueError):
@@ -546,71 +569,37 @@ def _load_report(report_json_path: Path) -> CreativeBenchmarkReport:
     raw = json.loads(report_json_path.read_text(encoding="utf-8"))
     cases = []
     for c in raw.get("cases") or []:
-        b_raw = c.get("browser")
-        browser = (
-            CreativeBrowserMetrics(
-                served_ok=bool(b_raw.get("served_ok")),
-                http_status=int(b_raw.get("http_status") or 0),
-                core_content_ms=b_raw.get("core_content_ms"),
-                console_error_count=int(b_raw.get("console_error_count") or 0),
-                page_error_count=int(b_raw.get("page_error_count") or 0),
-                broken_asset_count=int(b_raw.get("broken_asset_count") or 0),
-                desktop_overflow_px=int(b_raw.get("desktop_overflow_px") or 0),
-                tablet_overflow_px=int(b_raw.get("tablet_overflow_px") or 0),
-                mobile_overflow_px=int(b_raw.get("mobile_overflow_px") or 0),
-                measured_fps=b_raw.get("measured_fps"),
-                background_pause_ok=b_raw.get("background_pause_ok"),
-                reduced_motion_ok=b_raw.get("reduced_motion_ok"),
-                webgl_fallback_ok=b_raw.get("webgl_fallback_ok"),
-                effects_toggle_ok=b_raw.get("effects_toggle_ok"),
-                keyboard_focus_ok=b_raw.get("keyboard_focus_ok"),
-                a11y_violation_count=b_raw.get("a11y_violation_count"),
-                a11y_issues=tuple(b_raw.get("a11y_issues") or ()),
-                screenshots=dict(b_raw.get("screenshots") or {}),
-            )
-            if isinstance(b_raw, dict)
-            else None
-        )
-        cases.append(
-            CreativeBenchmarkCaseResult(
-                task_id=str(c["task_id"]),
-                title=str(c["title"]),
-                suite=str(c["suite"]),
-                agent_label=str(c["agent_label"]),
-                model_id=str(c["model_id"]),
-                passed=bool(c["passed"]),
-                autonomous_completed=bool(c["autonomous_completed"]),
-                elapsed_s=float(c["elapsed_s"]),
-                tool_calls=int(c["tool_calls"]),
-                axes=dict(c["axes"]),
-                checks_passed=int(c["checks_passed"]),
-                checks_total=int(c["checks_total"]),
-                source_files=tuple(c.get("source_files") or ()),
-                source_sha256=str(c.get("source_sha256") or ""),
-                license_violations=tuple(c.get("license_violations") or ()),
-                privacy_violations=tuple(c.get("privacy_violations") or ()),
-                quality_notes=tuple(c.get("quality_notes") or ()),
-                browser=browser,
-                visual_quality_score=c.get("visual_quality_score"),
-                originality_score=c.get("originality_score"),
-                session_id=str(c.get("session_id") or ""),
-                raw_summary=str(c.get("raw_summary") or ""),
-                execution_status=str(c.get("execution_status") or ("completed" if c.get("autonomous_completed") else "failed")),
-            )
-        )
+        b = c.get("browser")
+        browser = CreativeBrowserMetrics(
+            served_ok=bool(b.get("served_ok")), http_status=int(b.get("http_status") or 0),
+            core_content_ms=b.get("core_content_ms"), console_error_count=int(b.get("console_error_count") or 0),
+            page_error_count=int(b.get("page_error_count") or 0), broken_asset_count=int(b.get("broken_asset_count") or 0),
+            desktop_overflow_px=int(b.get("desktop_overflow_px") or 0), tablet_overflow_px=int(b.get("tablet_overflow_px") or 0),
+            mobile_overflow_px=int(b.get("mobile_overflow_px") or 0), measured_fps=b.get("measured_fps"),
+            background_pause_ok=b.get("background_pause_ok"), reduced_motion_ok=b.get("reduced_motion_ok"),
+            webgl_fallback_ok=b.get("webgl_fallback_ok"), effects_toggle_ok=b.get("effects_toggle_ok"),
+            keyboard_focus_ok=b.get("keyboard_focus_ok"), a11y_violation_count=b.get("a11y_violation_count"),
+            a11y_issues=tuple(b.get("a11y_issues") or ()), screenshots=dict(b.get("screenshots") or {}),
+        ) if isinstance(b, dict) else None
+        cases.append(CreativeBenchmarkCaseResult(
+            task_id=str(c["task_id"]), title=str(c["title"]), suite=str(c["suite"]),
+            agent_label=str(c["agent_label"]), model_id=str(c["model_id"]), passed=bool(c["passed"]),
+            autonomous_completed=bool(c["autonomous_completed"]), elapsed_s=float(c["elapsed_s"]),
+            tool_calls=int(c["tool_calls"]), axes=dict(c["axes"]), checks_passed=int(c["checks_passed"]),
+            checks_total=int(c["checks_total"]), source_files=tuple(c.get("source_files") or ()),
+            source_sha256=str(c.get("source_sha256") or ""), license_violations=tuple(c.get("license_violations") or ()),
+            privacy_violations=tuple(c.get("privacy_violations") or ()), quality_notes=tuple(c.get("quality_notes") or ()),
+            browser=browser, visual_quality_score=c.get("visual_quality_score"),
+            originality_score=c.get("originality_score"), session_id=str(c.get("session_id") or ""),
+            raw_summary=str(c.get("raw_summary") or ""),
+            execution_status=str(c.get("execution_status") or ("completed" if c.get("autonomous_completed") else "failed")),
+        ))
     return CreativeBenchmarkReport(
-        schema=str(raw.get("schema") or CREATIVE_BENCHMARK_SCHEMA),
-        run_id=str(raw["run_id"]),
-        label=str(raw["label"]),
-        suite=str(raw["suite"]),
-        agent_label=str(raw["agent_label"]),
-        model_id=str(raw["model_id"]),
-        jaeger_commit=str(raw["jaeger_commit"]),
-        skill_version=str(raw["skill_version"]),
-        created_utc=str(raw["created_utc"]),
-        cases=tuple(cases),
-        suite_mode=str(raw.get("suite_mode") or "default"),
-        timeout_s=float(raw.get("timeout_s") or DEFAULT_TIMEOUT_S),
+        schema=str(raw.get("schema") or CREATIVE_BENCHMARK_SCHEMA), run_id=str(raw["run_id"]),
+        label=str(raw["label"]), suite=str(raw["suite"]), agent_label=str(raw["agent_label"]),
+        model_id=str(raw["model_id"]), jaeger_commit=str(raw["jaeger_commit"]),
+        skill_version=str(raw["skill_version"]), created_utc=str(raw["created_utc"]), cases=tuple(cases),
+        suite_mode=str(raw.get("suite_mode") or "default"), timeout_s=float(raw.get("timeout_s") or DEFAULT_TIMEOUT_S),
         skill_context_verified=raw.get("skill_context_verified"),
         skill_context_details=raw.get("skill_context_details") if isinstance(raw.get("skill_context_details"), dict) else None,
     )
@@ -621,6 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--suite", choices=["core", "holdout"], default="core")
     parser.add_argument("--target", choices=["jaeger"], default="jaeger")
     parser.add_argument("--gateway", default=DEFAULT_GATEWAY)
+    parser.add_argument("--token", default="", help="Optional bearer token (or set JAEGER_GATEWAY_TOKEN)")
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--allow-metered", action="store_true", help="Explicitly override non-metered billing guard")
     parser.add_argument("--tasks", default="", help="Optional comma-separated subset of task IDs")
@@ -636,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     suite_mode, effective_timeout_s = resolve_suite_config(args)
 
-    local_key = _load_local_key()
+    local_key = _load_local_key(args.token)
     headers = _auth_headers(local_key)
     models_payload = _http_json(f"{args.gateway.rstrip('/')}/v1/models", headers=headers, timeout_s=15.0)
     if args.model != "auto":
@@ -676,6 +666,7 @@ def main(argv: list[str] | None = None) -> int:
     cases: list[CreativeBenchmarkCaseResult] = []
     receipts: list[BuiltWithJaegerReceipt] = []
     workspaces: dict[str, Path] = {}
+    skill_telemetry: dict[str, dict[str, Any]] = {}
 
     for idx, task in enumerate(tasks, 1):
         # Run live agent inside an isolated /tmp workspace (outside ~/.jaeger which
@@ -697,6 +688,7 @@ def main(argv: list[str] | None = None) -> int:
             headers=headers,
             model=args.model,
             timeout_s=effective_timeout_s,
+            capture_sse=True,
         )
         elapsed = time.monotonic() - t0
         shutil.copytree(live_ws, ws)
@@ -721,6 +713,17 @@ def main(argv: list[str] | None = None) -> int:
         )
         cases.append(case)
         workspaces[task.task_id] = ws
+        skill_telemetry[task.task_id] = {
+            "execution_status": case.execution_status,
+            "passed": case.passed,
+            "elapsed_s": round(elapsed, 3),
+            "tool_calls": case.tool_calls,
+            "sse_tool_calls": outcome.sse_tool_calls,
+            "loaded_skills": list(outcome.loaded_skills),
+            "jaeger_ui_craft_loaded": "jaeger-ui-craft" in outcome.loaded_skills,
+            "tool_counts": dict(outcome.tool_counts or {}),
+            "checkpoint_files_present": list(case.source_files),
+        }
         rec = build_receipt(task, case, ws, jaeger_commit=commit, skill_version=skill_ver)
         receipts.append(rec)
         rec_dir = out_dir / "receipts"
@@ -728,8 +731,8 @@ def main(argv: list[str] | None = None) -> int:
         (rec_dir / f"{task.task_id}.json").write_text(json.dumps(rec.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(
             f"    -> {'PASS' if case.passed else 'FAIL'} [{case.execution_status}] ({case.checks_passed}/{case.checks_total}) "
-            f"in {elapsed:.1f}s · tools={case.tool_calls} · files={len(case.source_files)} · fps={browser_metrics.measured_fps} "
-            f"· ov={browser_metrics.desktop_overflow_px}/{browser_metrics.mobile_overflow_px}px",
+            f"in {elapsed:.1f}s · tools={case.tool_calls} · skills={list(outcome.loaded_skills)} · files={len(case.source_files)} "
+            f"· fps={browser_metrics.measured_fps} · ov={browser_metrics.desktop_overflow_px}/{browser_metrics.mobile_overflow_px}px",
             flush=True,
         )
 
@@ -760,6 +763,7 @@ def main(argv: list[str] | None = None) -> int:
         (out_dir / "delta.json").write_text(json.dumps(delta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
     (out_dir / "scores.json").write_text(json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (out_dir / "skill_telemetry.json").write_text(json.dumps(skill_telemetry, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     (out_dir / "report.md").write_text(_render_markdown_report(report, delta), encoding="utf-8")
     print(f"[creative-bench] Report saved: {out_dir / 'report.md'} ({report.passed_count}/{report.total} passed)")
 

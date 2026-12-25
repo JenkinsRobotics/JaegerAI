@@ -466,3 +466,34 @@ def test_extended_duration_suite_mode_and_skill_context_verification(tmp_path: P
     assert "`extended`" in md
     assert "`timed_out`" in md
     assert "**Skill Context Verified:** `True`" in md
+
+
+def test_isolated_gateway_token_and_sse_skill_telemetry(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner = _load_runner_module()
+    monkeypatch.setenv("JAEGER_GATEWAY_TOKEN", "ephemeral-env-tok")
+    assert runner._load_local_key() == "ephemeral-env-tok"
+    assert runner._load_local_key("explicit-cli-tok") == "explicit-cli-tok"
+
+    raw_sse = "\n".join([
+        "id: 1",
+        "event: tool.started",
+        'data: {"tool":"search_workspace_skills","arguments":{"query":"webgl"}}',
+        "",
+        "id: 2",
+        "event: tool.started",
+        'data: {"tool":"load_workspace_skill","arguments":{"name":"jaeger-ui-craft"}}',
+        "",
+        "id: 3",
+        "event: tool.started",
+        'data: {"tool":"write_file","arguments":{"path":"index.html"}}',
+        "",
+    ])
+    parsed = runner.parse_sse_tool_telemetry(raw_sse)
+    assert parsed["sse_tool_calls"] == 3
+    assert parsed["loaded_skills"] == ["jaeger-ui-craft"]
+    assert parsed["skill_search_calls"] == 1
+    assert parsed["tool_counts"] == {
+        "search_workspace_skills": 1,
+        "load_workspace_skill": 1,
+        "write_file": 1,
+    }

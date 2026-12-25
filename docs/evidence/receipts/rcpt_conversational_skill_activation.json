@@ -1,0 +1,29 @@
+{
+  "artifact_refs": [
+    {
+      "kind": "qualification_report",
+      "path": "docs/evidence/skill_activation_qualification_report.json",
+      "sha256": "643f9f20ce9df5848f72a4f922b3b3cb0662f77966dca977c26890477913bfda"
+    }
+  ],
+  "environment_class": "isolated_runtime",
+  "evidence_tier": "conversational_model_execution",
+  "executed_utc": "2026-12-25T01:19:04.267069Z",
+  "git_commit": "042e7ff76d0bea3ec13c2da6f5e45b0fc056cf66",
+  "integrity_sha256": "9bd787a13b8330075b0d0d647ebdf7ac2d9e61ee48c3c48e755223cff8550ef5",
+  "methodology": "Booted isolated ephemeral Jaeger Gateways (127.0.0.1:0, disposable JAEGER_STATE_DIR) with a read-only copy of 60 real installed skills vs. 0-skill baseline on included subscription route codex:gpt-6.3-astra ($0 metered). Executed genuine natural-language conversational turns (never naming target skills) across 3 categories (jaeger-ui-craft, accessibility-engineering, condition-based-waiting), verifying <relevant_skills> discovery, load_workspace_skill invocation, independent Playwright/WCAG/pytest validation, WITH vs. NO-SKILL deltas, disabled-skill exclusion via PUT /v1/sessions/{sid}/context, and unrelated casual prompt zero-skill-load control.",
+  "outcome": "partial",
+  "owner_acceptance": "pending",
+  "receipt_id": "rcpt_conversational_skill_activation",
+  "remaining_limitations": [
+    "cat2_a11y_audit (accessibility-engineering): discovered=True, loaded=True, completed=False, validated=False",
+    "Disabled-skill exclusion control failed to block target skill."
+  ],
+  "requirement_ids": [
+    "A-09",
+    "B-05"
+  ],
+  "runtime_build_id": "0.0.9+042e7ff76d0b (codex:gpt-6.3-astra)",
+  "schema": "jaeger-verification-receipt/v1",
+  "test_identity": "scripts/qualify_skill_activation.py::live_conversational_skill_activation"
+}

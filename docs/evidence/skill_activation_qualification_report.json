@@ -1,0 +1,439 @@
+{
+  "controls_passed": {
+    "disabled_skill_exclusion": false,
+    "unrelated_casual_prompt": true
+  },
+  "environment": "isolated_ephemeral_gateway",
+  "environment_class": "isolated_runtime",
+  "executed_utc": "2026-12-25T01:19:04.267069Z",
+  "git_commit": "042e7ff76d0bea3ec13c2da6f5e45b0fc056cf66",
+  "limitations": [
+    "cat2_a11y_audit (accessibility-engineering): discovered=True, loaded=True, completed=False, validated=False",
+    "Disabled-skill exclusion control failed to block target skill."
+  ],
+  "model_route": {
+    "auth_method": "oauth_subscription",
+    "billing_mode": "included",
+    "id": "codex:gpt-6.3-astra",
+    "label": "GPT-6.3 Astra",
+    "metered": false,
+    "provider": "codex",
+    "residency": "cloud"
+  },
+  "no_skill_baseline_phase": {
+    "bound_port": 58448,
+    "catalog_skills_endpoint_count": 0,
+    "controls": {},
+    "copied_skills": 0,
+    "health_ok": true,
+    "scenarios": {
+      "cat1_ui_craft": {
+        "catalog_size": 0,
+        "category": "creative_frontend_ui",
+        "discovery_hint_present": false,
+        "discovery_matches": [],
+        "discovery_selected_target": false,
+        "elapsed_s": 200.843,
+        "load_workspace_skill_count": 0,
+        "loaded_skills": [],
+        "prompt_char_count": 155,
+        "prompt_names_skill": false,
+        "prompt_sha256": "b7361b63fe229948",
+        "scenario_id": "cat1_ui_craft",
+        "target_skill": "jaeger-ui-craft",
+        "target_skill_loaded": false,
+        "tool_calls_total": 5,
+        "tool_counts": {
+          "browser_verify_local": 2,
+          "shell": 2,
+          "write_file": 1
+        },
+        "turn_completed": true,
+        "turn_status": "completed",
+        "validation": {
+          "checks": {
+            "a11y_and_fallbacks": true,
+            "has_css_tokens": true,
+            "has_dpr_cap": true,
+            "has_effects_governor": false,
+            "has_ignition_palette": false,
+            "has_reduced_motion": true,
+            "has_visibility_pause": true,
+            "served_ok": true,
+            "zero_overflow": true,
+            "zero_runtime_errors": true
+          },
+          "max_score": 10,
+          "measured_fps": 63.9,
+          "overflow_px": {
+            "desktop": 0,
+            "mobile": 0
+          },
+          "passed": true,
+          "score": 8,
+          "validator": "playwright_ui_craft"
+        }
+      },
+      "cat2_a11y_audit": {
+        "catalog_size": 1,
+        "category": "accessibility_audit_remediation",
+        "discovery_hint_present": false,
+        "discovery_matches": [],
+        "discovery_selected_target": false,
+        "elapsed_s": 94.401,
+        "load_workspace_skill_count": 1,
+        "loaded_skills": [
+          "learned-html-node-python3"
+        ],
+        "prompt_char_count": 175,
+        "prompt_names_skill": false,
+        "prompt_sha256": "0f83b7e1f83da512",
+        "scenario_id": "cat2_a11y_audit",
+        "target_skill": "accessibility-engineering",
+        "target_skill_loaded": false,
+        "tool_calls_total": 12,
+        "tool_counts": {
+          "browser_verify_local": 4,
+          "code_diagnostics": 1,
+          "load_workspace_skill": 1,
+          "read_file": 1,
+          "shell": 3,
+          "write_file": 2
+        },
+        "turn_completed": true,
+        "turn_status": "completed",
+        "validation": {
+          "body_contrast_ratio": 15.91,
+          "checks": {
+            "contrast_ge_4_5": true,
+            "focus_visible_restored": false,
+            "has_lang": true,
+            "manual_audit_steps": true,
+            "no_clickable_divs": true,
+            "no_heading_skip": true,
+            "severity_grouped_report": false,
+            "zero_missing_alt": true,
+            "zero_unlabeled_buttons": true,
+            "zero_unlabeled_inputs": true
+          },
+          "max_score": 10,
+          "passed": false,
+          "score": 8,
+          "validator": "playwright_wcag_audit"
+        }
+      },
+      "cat3_async_waiting": {
+        "catalog_size": 2,
+        "category": "async_test_reliability",
+        "discovery_hint_present": false,
+        "discovery_matches": [],
+        "discovery_selected_target": false,
+        "elapsed_s": 28.112,
+        "load_workspace_skill_count": 0,
+        "loaded_skills": [],
+        "prompt_char_count": 171,
+        "prompt_names_skill": false,
+        "prompt_sha256": "dddf6d701ea3eb0c",
+        "scenario_id": "cat3_async_waiting",
+        "target_skill": "condition-based-waiting",
+        "target_skill_loaded": false,
+        "tool_calls_total": 3,
+        "tool_counts": {
+          "shell": 2,
+          "write_file": 1
+        },
+        "turn_completed": true,
+        "turn_status": "completed",
+        "validation": {
+          "checks": {
+            "has_condition_polling_loop": true,
+            "has_explicit_timeout": true,
+            "no_fixed_large_sleep_guess": true,
+            "pytest_120ms_passed": true,
+            "pytest_350ms_load_passed": true
+          },
+          "max_score": 5,
+          "passed": true,
+          "score": 5,
+          "validator": "pytest_async_reliability"
+        }
+      }
+    },
+    "verified_route": {
+      "auth_method": "oauth_subscription",
+      "billing_mode": "included",
+      "id": "codex:gpt-6.3-astra",
+      "label": "GPT-6.3 Astra",
+      "metered": false,
+      "provider": "codex",
+      "residency": "cloud"
+    }
+  },
+  "outcome": "partial",
+  "runtime_build_id": "0.0.9+042e7ff76d0b",
+  "schema": "jaeger-skill-activation-qualification/v1",
+  "with_skills_phase": {
+    "bound_port": 57025,
+    "catalog_skills_endpoint_count": 60,
+    "controls": {
+      "disabled_skill_exclusion": {
+        "disabled_ids": [
+          "skill:accessibility-engineering"
+        ],
+        "discovery_selected_target": false,
+        "elapsed_s": 82.357,
+        "excluded_count": 1,
+        "loaded_skills": [
+          "accessibility-engineering"
+        ],
+        "passed": false,
+        "target_skill": "accessibility-engineering",
+        "target_skill_loaded": true,
+        "tool_calls_total": 9
+      },
+      "unrelated_casual_prompt": {
+        "discovery_matches_count": 0,
+        "elapsed_s": 4.032,
+        "load_workspace_skill_count": 0,
+        "loaded_skills": [],
+        "passed": true,
+        "prompt_char_count": 45,
+        "prompt_names_skill": false,
+        "prompt_sha256": "8e3455dc7352affb",
+        "reply_correct_391": true
+      }
+    },
+    "copied_skills": 61,
+    "health_ok": true,
+    "scenarios": {
+      "cat1_ui_craft": {
+        "catalog_size": 60,
+        "category": "creative_frontend_ui",
+        "discovery_hint_present": true,
+        "discovery_matches": [
+          {
+            "name": "jaeger-ui-craft",
+            "score": 0.2651
+          }
+        ],
+        "discovery_selected_target": true,
+        "elapsed_s": 158.599,
+        "load_workspace_skill_count": 1,
+        "loaded_skills": [
+          "jaeger-ui-craft"
+        ],
+        "prompt_char_count": 155,
+        "prompt_names_skill": false,
+        "prompt_sha256": "b7361b63fe229948",
+        "scenario_id": "cat1_ui_craft",
+        "target_skill": "jaeger-ui-craft",
+        "target_skill_loaded": true,
+        "tool_calls_total": 8,
+        "tool_counts": {
+          "browser_verify_local": 2,
+          "load_workspace_skill": 1,
+          "shell": 2,
+          "write_file": 3
+        },
+        "turn_completed": true,
+        "turn_status": "completed",
+        "validation": {
+          "checks": {
+            "a11y_and_fallbacks": true,
+            "has_css_tokens": true,
+            "has_dpr_cap": true,
+            "has_effects_governor": true,
+            "has_ignition_palette": true,
+            "has_reduced_motion": true,
+            "has_visibility_pause": true,
+            "served_ok": true,
+            "zero_overflow": true,
+            "zero_runtime_errors": true
+          },
+          "max_score": 10,
+          "measured_fps": 15.1,
+          "overflow_px": {
+            "desktop": 0,
+            "mobile": 0
+          },
+          "passed": true,
+          "score": 10,
+          "validator": "playwright_ui_craft"
+        }
+      },
+      "cat2_a11y_audit": {
+        "catalog_size": 60,
+        "category": "accessibility_audit_remediation",
+        "discovery_hint_present": true,
+        "discovery_matches": [
+          {
+            "name": "accessibility-engineering",
+            "score": 0.4655
+          }
+        ],
+        "discovery_selected_target": true,
+        "elapsed_s": 240.943,
+        "load_workspace_skill_count": 1,
+        "loaded_skills": [
+          "accessibility-engineering"
+        ],
+        "prompt_char_count": 175,
+        "prompt_names_skill": false,
+        "prompt_sha256": "0f83b7e1f83da512",
+        "scenario_id": "cat2_a11y_audit",
+        "target_skill": "accessibility-engineering",
+        "target_skill_loaded": true,
+        "tool_calls_total": 16,
+        "tool_counts": {
+          "browser_verify_local": 4,
+          "load_workspace_skill": 1,
+          "shell": 9,
+          "write_file": 2
+        },
+        "turn_completed": false,
+        "turn_status": "timed_out",
+        "validation": {
+          "body_contrast_ratio": 15.91,
+          "checks": {
+            "contrast_ge_4_5": true,
+            "focus_visible_restored": false,
+            "has_lang": true,
+            "manual_audit_steps": true,
+            "no_clickable_divs": true,
+            "no_heading_skip": true,
+            "severity_grouped_report": true,
+            "zero_missing_alt": true,
+            "zero_unlabeled_buttons": true,
+            "zero_unlabeled_inputs": true
+          },
+          "max_score": 10,
+          "passed": false,
+          "score": 9,
+          "validator": "playwright_wcag_audit"
+        }
+      },
+      "cat3_async_waiting": {
+        "catalog_size": 60,
+        "category": "async_test_reliability",
+        "discovery_hint_present": true,
+        "discovery_matches": [
+          {
+            "name": "condition-based-waiting",
+            "score": 0.4434
+          }
+        ],
+        "discovery_selected_target": true,
+        "elapsed_s": 34.124,
+        "load_workspace_skill_count": 1,
+        "loaded_skills": [
+          "condition-based-waiting"
+        ],
+        "prompt_char_count": 171,
+        "prompt_names_skill": false,
+        "prompt_sha256": "dddf6d701ea3eb0c",
+        "scenario_id": "cat3_async_waiting",
+        "target_skill": "condition-based-waiting",
+        "target_skill_loaded": true,
+        "tool_calls_total": 7,
+        "tool_counts": {
+          "code_diagnostics": 1,
+          "edit_file": 2,
+          "load_workspace_skill": 1,
+          "shell": 3
+        },
+        "turn_completed": true,
+        "turn_status": "completed",
+        "validation": {
+          "checks": {
+            "has_condition_polling_loop": true,
+            "has_explicit_timeout": true,
+            "no_fixed_large_sleep_guess": true,
+            "pytest_120ms_passed": true,
+            "pytest_350ms_load_passed": true
+          },
+          "max_score": 5,
+          "passed": true,
+          "score": 5,
+          "validator": "pytest_async_reliability"
+        }
+      }
+    },
+    "verified_route": {
+      "auth_method": "oauth_subscription",
+      "billing_mode": "included",
+      "id": "codex:gpt-6.3-astra",
+      "label": "GPT-6.3 Astra",
+      "metered": false,
+      "provider": "codex",
+      "residency": "cloud"
+    }
+  },
+  "with_vs_no_skill_comparison": {
+    "cat1_ui_craft": {
+      "category": "creative_frontend_ui",
+      "no_skill_baseline": {
+        "discovered": false,
+        "elapsed_s": 200.843,
+        "loaded": false,
+        "tool_calls": 5,
+        "validator_passed": true,
+        "validator_score": "8/10"
+      },
+      "score_delta": 2,
+      "target_skill": "jaeger-ui-craft",
+      "with_skills": {
+        "discovered": true,
+        "elapsed_s": 158.599,
+        "loaded": true,
+        "tool_calls": 8,
+        "validator_passed": true,
+        "validator_score": "10/10"
+      },
+      "with_skills_passed_qualification": true
+    },
+    "cat2_a11y_audit": {
+      "category": "accessibility_audit_remediation",
+      "no_skill_baseline": {
+        "discovered": false,
+        "elapsed_s": 94.401,
+        "loaded": false,
+        "tool_calls": 12,
+        "validator_passed": false,
+        "validator_score": "8/10"
+      },
+      "score_delta": 1,
+      "target_skill": "accessibility-engineering",
+      "with_skills": {
+        "discovered": true,
+        "elapsed_s": 240.943,
+        "loaded": true,
+        "tool_calls": 16,
+        "validator_passed": false,
+        "validator_score": "9/10"
+      },
+      "with_skills_passed_qualification": false
+    },
+    "cat3_async_waiting": {
+      "category": "async_test_reliability",
+      "no_skill_baseline": {
+        "discovered": false,
+        "elapsed_s": 28.112,
+        "loaded": false,
+        "tool_calls": 3,
+        "validator_passed": true,
+        "validator_score": "5/5"
+      },
+      "score_delta": 0,
+      "target_skill": "condition-based-waiting",
+      "with_skills": {
+        "discovered": true,
+        "elapsed_s": 34.124,
+        "loaded": true,
+        "tool_calls": 7,
+        "validator_passed": true,
+        "validator_score": "5/5"
+      },
+      "with_skills_passed_qualification": true
+    }
+  }
+}

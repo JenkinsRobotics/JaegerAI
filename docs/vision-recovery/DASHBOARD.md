@@ -86,3 +86,16 @@
 | `M-01` | `ignition_website` | `public_distribution` | `integration_tested` | `integration_tested` | 0 | `W2-IGNITION` | Owner visual acceptance of all 4 previews before any publish |
 | `M-02` | `github_brand_redesign` | `public_distribution` | `integration_tested` | `integration_tested` | 0 | `W2-IGNITION` | Owner review of GitHub brand/README, marketing claims alignment, and 4-tier provenance display |
 | `M-03` | `original_vision_recovery` | `software_hermes` | `integration_tested` | `unit_tested` | 0 | `Governance` | Complete 7-day owner-approved software-only Hermes replacement trial |
+
+## 5. Project Presence — 27-Check Additive Acceptance Ledger
+
+> **Source:** `docs/project-presence/presence_checks.json` (tracked separately; does NOT alter or inflate A–E / M / `software_hermes` scores).
+> **Totals:** 27 checks (20 mapped to `A-05, A-09, A-11, B-01, B-02, B-05, C-09, E-01, E-04`; 7 unmapped Fitness/pose feasibility checks) — **PASS:** 3, **PARTIAL:** 4, **FAIL:** 0, **NOT_RUN:** 20.
+
+| Phase | Total | PASS | PARTIAL | FAIL | NOT_RUN | Mapped | Unmapped |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Phase 0** | 7 | 3 | 4 | 0 | 0 | 7 | 0 |
+| **Phase 1** | 8 | 0 | 0 | 0 | 8 | 8 | 0 |
+| **Phase 2** | 4 | 0 | 0 | 0 | 4 | 0 | 4 |
+| **Phase 3** | 6 | 0 | 0 | 0 | 6 | 3 | 3 |
+| **Phase 4** | 2 | 0 | 0 | 0 | 2 | 2 | 0 |
