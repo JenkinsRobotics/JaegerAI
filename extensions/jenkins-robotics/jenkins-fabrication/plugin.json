@@ -1,0 +1,24 @@
+{
+  "id": "jenkins-fabrication",
+  "name": "Jenkins Robotics — CNC, 3D Fabrication & Field Robots",
+  "version": "0.1.0",
+  "description": "Connects Jaeger to the 7 Jenkins Robotics fabrication, CNC, Duet2, 3D/SLA printing, autonomous rover, and UR robot repositories.",
+  "author": "Jenkins Robotics",
+  "category": "connectors",
+  "entry": "extension.py",
+  "slot_type": "connector",
+  "tools": [
+    "jenkins_fabrication_status",
+    "jenkins_fabrication_probe_repo",
+    "jenkins_fabrication_plan_install"
+  ],
+  "hooks": [],
+  "tags": [
+    "jenkins-robotics",
+    "cnc",
+    "fabrication",
+    "3d-printing",
+    "connector"
+  ],
+  "license": "Apache-2.0"
+}
