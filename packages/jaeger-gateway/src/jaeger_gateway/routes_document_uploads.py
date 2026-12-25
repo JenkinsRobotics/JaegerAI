@@ -214,7 +214,7 @@ def register_document_upload_routes(
         blocked = external_session_guard(store, request, sid)
         if blocked is not None:
             return blocked
-        item = await asyncio.to_thread(active_service.get_attachment, aid, session_id=sid)
+        item = await asyncio.to_thread(active_service.get_attachment, sid, aid)
         if item is None:
             return web.json_response({"ok": False, "error": "Attachment not found."}, status=404)
         return web.json_response({"ok": True, "attachment": item}, headers={"Cache-Control": "no-store"})

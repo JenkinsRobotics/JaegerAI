@@ -691,7 +691,7 @@ def _run_phase2_invariant_probes() -> list[BugFinding]:
     except ValueError:
         pass
     latch = EStopLatch(boot_id="boot-a")
-    latch.arm(source="probe")
+    latch.arm(source="operator")
     if latch.validate_command(ActuatorCommand(command_id="c1", device_id="d1", capability="move", boot_id="", arm_epoch=0), require_armed=True, require_boot_match=True, require_epoch_match=True) is None:
         findings.append(BugFinding("high", "probe", "ESTOP_EMPTY_FENCE_BYPASS", "EStopLatch.validate_command accepted empty boot_id/arm_epoch=0", "safety.py"))
     try:
