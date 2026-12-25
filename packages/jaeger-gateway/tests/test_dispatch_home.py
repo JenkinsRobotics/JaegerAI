@@ -70,3 +70,24 @@ def test_dispatch_api(tmp_path):
 
     role = 'guest'
     asyncio.run(run())
+
+
+def test_phone_dispatch_listing(tmp_path):
+    from types import SimpleNamespace as NS
+    from jaeger_gateway.compat.hermes.phone_directory import PhoneDirectory
+
+    store = GatewayStore(tmp_path / 'gateway.db')
+    old = store.main_chat_session()['session_id']
+    new = store.create_session()['session_id']
+    for sid in (old, new):
+        store.append_message(sid, 'user', sid)
+    authority = NS(_session_handle=lambda row, caller: dict(id=row['session_id'], execution_state='running'))
+    directory = PhoneDirectory(store, authority, None)
+    from jaeger_gateway.session_visibility import FULL_JOURNAL
+    caller = NS(approvals=NS(sessions=FULL_JOURNAL))
+    for previous, target in ((old, new), (new, old)):
+        promote(store, target, expected=previous)
+        for scope in ('stored', 'live'):
+            rows = directory.listing(caller, 'default', dict(scope=scope, archived='include'))['sessions']
+            assert [r['id'] for r in rows if r['is_dispatch']] == [target]
+            assert [r['id'] for r in rows if r['is_home']] == [target]
