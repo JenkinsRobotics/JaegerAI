@@ -142,9 +142,11 @@ struct LocalServices {
     func start(defaults: UserDefaults = .standard, run: ([String]) -> Bool = launchctl) {
         let resume = defaults.stringArray(forKey: resumeKey) ?? []
         for job in jobs.reversed() where job.label == Self.primary || resume.contains(job.label) {
-            if !run(["print", domain + "/" + job.label]) {
+            let target = domain + "/" + job.label
+            if !run(["print", target]) {
                 _ = run(["bootstrap", domain, job.path])
             }
+            _ = run(["kickstart", target])
         }
     }
 

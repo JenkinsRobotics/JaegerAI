@@ -100,9 +100,10 @@ def install(stage: Path, command: list[str], settings: dict[str, str]) -> None:
         service = dict(Label=LABEL, ProgramArguments=command, WorkingDirectory=str(workspace),
                        EnvironmentVariables={**settings, "JAEGER_WORKSPACE": str(workspace)},
                        StandardErrorPath=str(stage / "gateway.log"), StandardOutPath=str(stage / "gateway.log"),
-                       RunAtLoad=True, KeepAlive={"SuccessfulExit": False})
+                       RunAtLoad=False, KeepAlive={"SuccessfulExit": False})
         AGENT.write_bytes(plistlib.dumps(service))
         subprocess.run(["launchctl", "bootstrap", DOMAIN, str(AGENT)], check=True)
+        subprocess.run(["launchctl", "kickstart", f"{DOMAIN}/{LABEL}"], check=True)
         started = True
         pid = None
         for _ in range(25):

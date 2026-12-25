@@ -134,16 +134,15 @@ def c_launchd_running():
 
 
 def c_stack_boot_wait():
-    # The boot stack-up job and its --wait flag were removed with the old stack manager (966fd4235).
-    # launchd now starts the Gateway itself (RunAtLoad) and restarts it (KeepAlive), so boot no longer
-    # depends on a timed stack-up. Same intent: the Gateway comes back at boot without a timeout exit.
+    # JaegerAI.app owns the Gateway lifecycle: launchd supervises crash recovery (KeepAlive),
+    # while RunAtLoad=False prevents an invisible headless Gateway from running when the Mac app is closed.
     import plistlib
     pl = HOME / "Library/LaunchAgents/com.jenkinsrobotics.jaeger-gateway.plist"
     if not pl.exists():
         return False, "gateway launchd plist missing"
     d = plistlib.loads(pl.read_bytes())
-    ok = bool(d.get("RunAtLoad")) and bool(d.get("KeepAlive"))
-    return ok, f"launchd gateway RunAtLoad={d.get('RunAtLoad')} KeepAlive={d.get('KeepAlive')} (boot start owned by launchd)"
+    ok = (d.get("RunAtLoad") is False) and bool(d.get("KeepAlive"))
+    return ok, f"launchd gateway RunAtLoad={d.get('RunAtLoad')} KeepAlive={d.get('KeepAlive')} (lifecycle owned by JaegerAI.app)"
 
 
 def c_single_turn_path():
