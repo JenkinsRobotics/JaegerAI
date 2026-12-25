@@ -34,3 +34,39 @@ def test_reject(tmp_path):
             promote(store, new, expected=expected)
     assert store.dispatch_id == MAIN_CHAT_SESSION_ID
     assert store.get_session(old)["status"] == "idle"
+
+
+def test_dispatch_api(tmp_path):
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway.routes_helpers import ACTOR_KEY
+    from jaeger_gateway.routes_sessions import register_session_routes
+
+    store = GatewayStore(tmp_path / 'gateway.db')
+    old = store.main_chat_session()['session_id']
+    new = store.create_session()['session_id']
+    path = '/v1/chat/session/dispatch'
+    body = {'expected': old, 'session_id': new}
+
+    @web.middleware
+    async def actor(request, handler):
+        request[ACTOR_KEY] = role
+        return await handler(request)
+
+    async def run():
+        nonlocal role
+        app = web.Application(middlewares=[actor])
+        register_session_routes(app, store=store, coordinator=None, hub=None)
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.post(path, json=body)).status == 403
+            role = 'owner:loopback'
+            assert (await (await client.get(path)).json())['session_id'] == old
+            assert (await client.post(path, json={})).status == 400
+            assert (await client.post(path, json=body)).status == 200
+            assert (await client.post(path, json=body)).status == 409
+            assert store.dispatch_id == new
+            assert store.get_session(old)['status'] == 'archived'
+
+    role = 'guest'
+    asyncio.run(run())

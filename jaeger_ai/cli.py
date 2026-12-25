@@ -674,6 +674,8 @@ def _print_help() -> None:
         f"""{_BOLD}JaegerAI Operator CLI{_RESET}
 
 Usage:
+  ./jaeger backup list | create [--label TEXT] | verify ID | restore ID --confirm | prune --confirm
+  ./jaeger dispatch status | promote SESSION_ID
   ./jaeger ask "<prompt>"           Run a single prompt against the live Gateway
   ./jaeger start                    Start the Gateway and installed WebUI
   ./jaeger web-password             Set or change your Jaeger web login
@@ -849,6 +851,48 @@ def _cmd_soak(rest: list[str]) -> int:
     return 0
 
 
+def _admin_command(cmd: str, args: list[str]) -> int:
+    import re
+    import urllib.error
+
+    path = "/v1/system/backups" if cmd == "backup" else "/v1/chat/session/dispatch"
+    body = None
+    try:
+        match (cmd, args):
+            case ("backup", [] | ["list"]) | ("dispatch", [] | ["status"]):
+                pass
+            case ("backup", ["create"] | ["create", "--label", _]):
+                body = {"verify": True, "label": args[2] if len(args) == 3 else ""}
+            case ("backup", ["verify", bid] | ["restore", bid, "--confirm"]):
+                if not re.fullmatch(r"[a-zA-Z0-9_-]+", bid):
+                    return 2
+                path += f"/{bid}/{args[0]}"
+                body = {"full": True} if args[0] == "verify" else {"confirm": True}
+            case ("backup", ["prune", "--confirm"]):
+                path += "/prune"
+                body = {"keep_last": 10}
+            case ("dispatch", ["promote", target]):
+                status = _api_json("GET", path)
+                if status.get("ok") is not True or not status.get("session_id"):
+                    return 1
+                body = {"expected": status["session_id"], "session_id": target}
+            case _:
+                _print_help()
+                return 2
+        result = _api_json("GET" if body is None else "POST", path, body, timeout=300)
+        print(json.dumps(result, indent=2))
+        if args[:1] == ["verify"] and result.get("valid") is not True:
+            return 1
+        if args[:1] == ["promote"] and result.get("session_id") != args[1]:
+            return 1
+        return 0 if result.get("ok") is True else 1
+    except urllib.error.HTTPError as exc:
+        print(f"Gateway HTTP {exc.code}: {exc.read(512).decode(errors='replace')}", file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        print(f"Gateway request failed: {exc}", file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     cmd = args[0] if args else "help"
@@ -857,6 +901,8 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("-h", "--help", "help"):
         _print_help()
         return 0
+    if cmd in ("backup", "dispatch"):
+        return _admin_command(cmd, rest)
     if cmd == "web-password":
         from jaeger_gateway.runtime_modules.instance_lock import resolve_effective_state_dir
         from jaeger_gateway.web_login import configure

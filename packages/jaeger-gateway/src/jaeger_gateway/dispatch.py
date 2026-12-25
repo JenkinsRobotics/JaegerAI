@@ -1,4 +1,4 @@
-"""Owner Dispatch selection. Promotion is an offline administrative operation."""
+"""Owner Dispatch selection. Promotion is an owner-local administrative operation."""
 
 import json
 import re
