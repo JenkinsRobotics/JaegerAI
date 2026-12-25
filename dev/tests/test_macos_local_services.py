@@ -122,7 +122,13 @@ def test_main_swift_retries_failed_load_only_during_startup_window():
         "didFailProvisionalNavigation",
         "func webView(_ webView: WKWebView, didFinish",
     )
-    assert "(error as? URLError)?.code == .cannotConnectToHost, Date() < retryUntil" in failed
+    assert (
+        "(error as? URLError)?.code == .cannotConnectToHost, Date() < retryUntil" in failed
+        or (
+            "let code = (error as? URLError)?.code" in failed
+            and "code == .cannotConnectToHost, Date() < retryUntil" in failed
+        )
+    )
     assert "Date() < self.retryUntil, !webView.isLoading" in failed
     assert "webView.load(URLRequest(url: self.gateway))" in failed
     finished = _section(
