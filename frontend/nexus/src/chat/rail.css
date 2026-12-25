@@ -603,3 +603,72 @@
 
 /* Narrow window rail visibility is controlled by Workbench.tsx and EdgeSheet. */
 }
+
+/* Antigravity-style Needs Input / Running / Idle session grouping & status pills */
+.nx-rail-state-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 6px;
+  flex-wrap: wrap;
+}
+
+.nx-rail-state-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill, 999px);
+  background: var(--control-background);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.nx-rail-state-chip:hover {
+  background: var(--control-hover);
+  color: var(--ink-primary);
+}
+
+.nx-rail-state-chip[aria-selected='true'] {
+  background: var(--control-active);
+  border-color: var(--accent-border);
+  color: var(--ink-primary);
+}
+
+.nx-rail-state-chip[data-tone='warn'][aria-selected='true'] {
+  background: var(--status-warn-soft);
+  border-color: var(--status-warn);
+  color: var(--status-warn);
+}
+
+.nx-rail-state-chip[data-tone='active'][aria-selected='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.nx-rail-group-caption[data-state='needs_input'] {
+  color: var(--status-warn);
+}
+
+.nx-rail-group-caption[data-state='running'] {
+  color: var(--accent-text);
+}
+
+.nx-needs-input-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--status-warn-soft);
+  color: var(--status-warn);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}

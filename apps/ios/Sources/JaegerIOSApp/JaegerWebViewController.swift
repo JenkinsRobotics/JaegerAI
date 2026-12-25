@@ -10,15 +10,18 @@ import JaegerIOSShellCore
 /// any other scene resize (§D.3 state preservation). Those changes only forward
 /// the new geometry and safe-area insets to the page.
 final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
-    let gateway: URL
+    private(set) var gateway: URL
+    private let config: GatewayConfig
     private(set) var webView: WKWebView!
     private let bridge = JaegerBridge()
     private var scene = SceneState()
     private var retry = StartupRetry()
     private var lastForwarded: String?
+    private var showingConnectionAlert = false
 
-    init(gateway: URL) {
+    init(gateway: URL, config: GatewayConfig = GatewayConfig()) {
         self.gateway = gateway
+        self.config = config
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -50,6 +53,11 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(pullToReload(_:)), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
+
+        let switcherGesture = UILongPressGestureRecognizer(target: self, action: #selector(handleGatewaySwitcherGesture(_:)))
+        switcherGesture.numberOfTouchesRequired = 3
+        switcherGesture.minimumPressDuration = 0.6
+        root.addGestureRecognizer(switcherGesture)
 
         root.addSubview(webView)
         NSLayoutConstraint.activate([
@@ -136,6 +144,26 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         }
     }
 
+    func switchGateway(to next: URL) {
+        gateway = next
+        lastForwarded = nil
+        retry.begin(at: Date())
+        webView.load(URLRequest(url: next))
+    }
+
+    @objc private func handleGatewaySwitcherGesture(_ recognizer: UILongPressGestureRecognizer) {
+        guard recognizer.state == .began else { return }
+        presentGatewaySwitcher()
+    }
+
+    func presentGatewaySwitcher() {
+        guard presentedViewController == nil else { return }
+        let modal = GatewayConnectViewController(config: config) { [weak self] next in
+            self?.switchGateway(to: next)
+        }
+        present(modal, animated: true)
+    }
+
     // MARK: Navigation
 
     private func isGateway(_ url: URL) -> Bool { GatewayURL.isSameOrigin(url, as: gateway) }
@@ -170,14 +198,36 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
-        let cannotConnect = (error as? URLError)?.code == .cannotConnectToHost
-        guard retry.shouldRetry(isCannotConnectToHost: cannotConnect, isLoading: webView.isLoading, at: Date()) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + StartupRetry.delay) { [weak self] in
-            guard let self,
-                  self.retry.shouldRetry(isCannotConnectToHost: true, isLoading: self.webView.isLoading, at: Date())
-            else { return }
-            self.webView.load(URLRequest(url: self.gateway))
+        let code = (error as? URLError)?.code
+        let cannotConnect = code == .cannotConnectToHost
+        if retry.shouldRetry(isCannotConnectToHost: cannotConnect, isLoading: webView.isLoading, at: Date()) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + StartupRetry.delay) { [weak self] in
+                guard let self,
+                      self.retry.shouldRetry(isCannotConnectToHost: true, isLoading: self.webView.isLoading, at: Date())
+                else { return }
+                self.webView.load(URLRequest(url: self.gateway))
+            }
+            return
         }
+        guard code != .cancelled, !showingConnectionAlert, presentedViewController == nil else { return }
+        showingConnectionAlert = true
+        let alert = UIAlertController(
+            title: "Cannot Reach Jaeger Gateway",
+            message: "\(gateway.host ?? gateway.absoluteString)\n\n\(error.localizedDescription)\n\nCheck that Tailscale is enabled and your Primary Mac Gateway is running.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Retry", style: .default) { [weak self] _ in
+            self?.showingConnectionAlert = false
+            self?.reloadGateway()
+        })
+        alert.addAction(UIAlertAction(title: "Switch Gateway…", style: .default) { [weak self] _ in
+            self?.showingConnectionAlert = false
+            self?.presentGatewaySwitcher()
+        })
+        alert.addAction(UIAlertAction(title: "Dismiss", style: .cancel) { [weak self] _ in
+            self?.showingConnectionAlert = false
+        })
+        present(alert, animated: true)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

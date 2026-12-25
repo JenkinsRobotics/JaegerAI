@@ -19,15 +19,16 @@ final class JaegerSceneDelegate: UIResponder, UIWindowSceneDelegate {
                options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
         let raw = Bundle.main.object(forInfoDictionaryKey: "JaegerGatewayURL") as? String
+        let config = GatewayConfig(defaultRaw: raw)
         let gateway: URL
         do {
-            gateway = try GatewayURL.resolve(raw)
+            gateway = try config.activeGatewayURL()
         } catch {
             fatalError("Jaeger iOS needs a valid Gateway URL (http on loopback, https elsewhere).")
         }
         let window = UIWindow(windowScene: windowScene)
         window.backgroundColor = JaegerShellChrome.background
-        window.rootViewController = JaegerWebViewController(gateway: gateway)
+        window.rootViewController = JaegerWebViewController(gateway: gateway, config: config)
         window.makeKeyAndVisible()
         self.window = window
     }

@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom';
 import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X } from 'lucide-react';
 import { RailFrame, NewChat, SessionButton } from './ChatSurface.tsx';
 import { relativeTime } from './format.ts';
-import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, type AgeBucket } from './rail-helpers.ts';
+import { AGE_BUCKETS, agentTag, chatCountLabel, filterSessions, isFiltering, machineLabel, NO_FILTER, partitionSessionsByRunState, type AgeBucket, type SessionBucketFilter } from './rail-helpers.ts';
 import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
 import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
 import type { ConnectionState } from './state.ts';
@@ -30,6 +30,8 @@ export type ConversationRailProps = {
   onLoadArchived?: () => Promise<SessionSummary[]>;
   /** Full-text message search across chats (GET /v1/chat/search); null means unavailable. */
   onSearchMessages?: (query: string) => Promise<ChatSearchHit[] | null>;
+  /** Session IDs waiting on owner approval or clarification (Antigravity Needs Input bucket). */
+  needsInputSessionIds?: ReadonlySet<string>;
   /** Session IDs with a genuinely active run/turn (never faked for idle selections). */
   runningSessionIds?: ReadonlySet<string>;
   /** The gateway socket's state: "Connected" while it is open, "Offline" otherwise. Defaults to "open" when not supplied. */
@@ -39,7 +41,7 @@ export type ConversationRailProps = {
 };
 
 
-export function ConversationRail({ api,onStart,onDetails,sessions, runningSessionIds, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onLoadArchived, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
+export function ConversationRail({ api,onStart,onDetails,sessions, needsInputSessionIds, runningSessionIds, selectedId, loaded, onNew, onSelect, onRename, onDelete, onPin, onBranch, onLoadArchived, onSearchMessages, connection = 'open', agentName = 'Jaeger' }: ConversationRailProps) {
   // The latest callback, so an inline prop does not restart the debounced search on every render.
   const searchMessages = useRef(onSearchMessages);
   searchMessages.current = onSearchMessages;
@@ -89,7 +91,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
   const [agentOpen, setAgentOpen] = useState(true);
   const [peerOpenMap, setPeerOpenMap] = useState<Record<string, boolean>>({});
   const [showAllSessions, setShowAllSessions] = useState(false);
-  const [runningOnly, setRunningOnly] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<SessionBucketFilter>('all');
   const [archivedOpen, setArchivedOpen] = useState(false);
   const [archivedSessions, setArchivedSessions] = useState<SessionSummary[] | null>(null);
   useEffect(() => {
@@ -242,7 +244,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
       .catch(() => {});
     return () => { active = false; };
   }, [api, sessions.length, connection]);
-  const filtering = isFiltering(filter) || runningOnly;
+  const filtering = isFiltering(filter) || statusFilter !== 'all';
   const tag = agentTag(agentName);
   const rawOtherAgents = agents.filter((a) => a.id.toLowerCase() !== 'jaeger' && a.name.toLowerCase() !== agentName.toLowerCase());
   const hiddenPeerAgents = rawOtherAgents.filter((a) => Boolean(agentPrefs[a.id]?.hidden));
@@ -300,7 +302,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
 
   return (
     <RailFrame actions={<>
-          <button type="button" className="nx-rail-icon-button" aria-label="Show all chats" title="Show all chats" onClick={() => { setFilter(NO_FILTER); setRunningOnly(false); if (searchOpen) closeSearch(); }}>
+          <button type="button" className="nx-rail-icon-button" aria-label="Show all chats" title="Show all chats" onClick={() => { setFilter(NO_FILTER); setStatusFilter('all'); if (searchOpen) closeSearch(); }}>
             <CheckCheck size={16} />
           </button>
           <button type="button" className="nx-rail-icon-button" aria-label="Filter chats" title="Filter chats" aria-haspopup="menu" aria-expanded={filterOpen} onClick={() => { setFilterOpen((o) => !o); }}>
@@ -441,18 +443,15 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                         {loaded && directSessions.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
                         {loaded && directSessions.length > 0 && visible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
                         {(() => {
-                          const isRunningSession = (s: SessionSummary) => {
-                            if (runningSessionIds?.has(s.sessionId)) return true;
-                            const st = String((s as { status?: string }).status || '').toLowerCase();
-                            return st === 'running' || st === 'streaming' || st === 'busy' || st === 'working';
-                          };
-                          const runningList = visible.filter(isRunningSession);
-                          const idleList = visible.filter((s) => !isRunningSession(s));
-                          const idlePreviewCap = Math.max(0, 25 - runningList.length);
-                          const shownIdle = showAllSessions || isFiltering(filter) ? idleList : idleList.slice(0, idlePreviewCap);
+                          const { needsInput: needsInputList, running: runningList, idle: idleList } = partitionSessionsByRunState(visible, {
+                            needsInputIds: needsInputSessionIds,
+                            runningIds: runningSessionIds,
+                          });
+                          const idlePreviewCap = Math.max(0, 25 - needsInputList.length - runningList.length);
+                          const shownIdle = showAllSessions || isFiltering(filter) || statusFilter === 'idle' ? idleList : idleList.slice(0, idlePreviewCap);
                           const hiddenIdleCount = idleList.length - shownIdle.length;
 
-                          const renderRow = (s: SessionSummary, isRunning: boolean) => {
+                          const renderRow = (s: SessionSummary, stateKind: 'needs_input' | 'running' | 'idle') => {
                             const active = s.sessionId === selectedId;
                             if (renaming === s.sessionId) {
                               return (
@@ -464,8 +463,8 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                               );
                             }
                             return (
-                              <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} data-confirming={confirming === s.sessionId || undefined} role="option" aria-selected={active}>
-                                <SessionButton session={s} running={isRunning}
+                              <div key={s.sessionId} className={`nx-chat-rail-item nx-rail-row${active ? ' nx-chat-rail-item-active' : ''}`} data-run-state={stateKind} data-confirming={confirming === s.sessionId || undefined} role="option" aria-selected={active}>
+                                <SessionButton session={s} needsInput={stateKind === 'needs_input'} running={stateKind === 'running'}
                                   onSelect={() => { setConfirming(null); onSelect(s.sessionId); }} />
                                 {confirming === s.sessionId ? (
                                   <span className="nx-chat-rail-confirm" role="group" aria-label="Delete this conversation?">
@@ -493,45 +492,76 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                             );
                           };
 
+                          const showNeedsInput = statusFilter === 'all' || statusFilter === 'needs_input';
+                          const showRunning = statusFilter === 'all' || statusFilter === 'running';
+                          const showIdle = statusFilter === 'all' || statusFilter === 'idle';
+                          const showStatusChips = needsInputList.length > 0 || runningList.length > 0 || statusFilter !== 'all';
+
                           return (
                             <>
-                              {(runningList.length > 0 || runningOnly) ? (
+                              {showStatusChips ? (
+                                <div className="nx-rail-state-chips" role="tablist" aria-label="Filter sessions by run state">
+                                  <button type="button" role="tab" aria-selected={statusFilter === 'all'} className="nx-rail-state-chip" onClick={() => setStatusFilter('all')}>
+                                    All <span>{visible.length}</span>
+                                  </button>
+                                  <button type="button" role="tab" aria-selected={statusFilter === 'needs_input'} className="nx-rail-state-chip" data-tone="warn" onClick={() => setStatusFilter(statusFilter === 'needs_input' ? 'all' : 'needs_input')}>
+                                    Input <span>{needsInputList.length}</span>
+                                  </button>
+                                  <button type="button" role="tab" aria-selected={statusFilter === 'running'} className="nx-rail-state-chip" data-tone="active" onClick={() => setStatusFilter(statusFilter === 'running' ? 'all' : 'running')}>
+                                    Running <span>{runningList.length}</span>
+                                  </button>
+                                  <button type="button" role="tab" aria-selected={statusFilter === 'idle'} className="nx-rail-state-chip" onClick={() => setStatusFilter(statusFilter === 'idle' ? 'all' : 'idle')}>
+                                    Idle <span>{idleList.length}</span>
+                                  </button>
+                                </div>
+                              ) : null}
+                              {showNeedsInput && (needsInputList.length > 0 || statusFilter === 'needs_input') ? (
                                 <>
-                                  <div className="nx-rail-group-caption">
-                                    <span>Running</span>
-                                    <button type="button" className="nx-rail-group-filter" aria-label={runningOnly ? 'Show all sessions' : 'Show running sessions only'} aria-pressed={runningOnly} title={runningOnly ? 'Show Running & Idle' : 'Filter Running only'} onClick={() => setRunningOnly((v) => !v)}>
+                                  <div className="nx-rail-group-caption" data-state="needs_input">
+                                    <span>Needs input · {needsInputList.length}</span>
+                                  </div>
+                                  {needsInputList.length > 0
+                                    ? needsInputList.map((s) => renderRow(s, 'needs_input'))
+                                    : <div className="nx-chat-rail-empty">No sessions waiting for input.</div>}
+                                </>
+                              ) : null}
+                              {showRunning && (runningList.length > 0 || statusFilter === 'running') ? (
+                                <>
+                                  <div className="nx-rail-group-caption" data-state="running">
+                                    <span>Running · {runningList.length}</span>
+                                    <button type="button" className="nx-rail-group-filter" aria-label={statusFilter === 'running' ? 'Show all sessions' : 'Show running sessions only'} aria-pressed={statusFilter === 'running'} title={statusFilter === 'running' ? 'Show all states' : 'Filter Running only'} onClick={() => setStatusFilter((v) => (v === 'running' ? 'all' : 'running'))}>
                                       <ListFilter size={12} />
                                     </button>
                                   </div>
                                   {runningList.length > 0
-                                    ? runningList.map((s) => renderRow(s, true))
+                                    ? runningList.map((s) => renderRow(s, 'running'))
                                     : <div className="nx-chat-rail-empty">No running sessions right now.</div>}
                                 </>
                               ) : null}
-                              {!runningOnly && shownIdle.length > 0 ? (
+                              {showIdle && shownIdle.length > 0 ? (
                                 <>
-                                  <div className="nx-rail-group-caption">
-                                    <span>Idle</span>
-                                    {runningList.length === 0 ? (
-                                      <button type="button" className="nx-rail-group-filter" aria-label="Show running sessions only" aria-pressed={false} title="Filter Running only" onClick={() => setRunningOnly(true)}>
+                                  <div className="nx-rail-group-caption" data-state="idle">
+                                    <span>Idle · {idleList.length}</span>
+                                    {runningList.length === 0 && needsInputList.length === 0 ? (
+                                      <button type="button" className="nx-rail-group-filter" aria-label="Show running sessions only" aria-pressed={false} title="Filter Running only" onClick={() => setStatusFilter('running')}>
                                         <ListFilter size={12} />
                                       </button>
                                     ) : null}
                                   </div>
-                                  {shownIdle.map((s) => renderRow(s, false))}
+                                  {shownIdle.map((s) => renderRow(s, 'idle'))}
                                 </>
                               ) : null}
-                              {!runningOnly && !isFiltering(filter) && hiddenIdleCount > 0 ? (
+                              {statusFilter === 'all' && !isFiltering(filter) && hiddenIdleCount > 0 ? (
                                 <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(true)}>
                                   Show {hiddenIdleCount} more
                                 </button>
                               ) : null}
-                              {!runningOnly && !isFiltering(filter) && showAllSessions && idleList.length > idlePreviewCap ? (
+                              {statusFilter === 'all' && !isFiltering(filter) && showAllSessions && idleList.length > idlePreviewCap ? (
                                 <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(false)}>
                                   Show fewer chats
                                 </button>
                               ) : null}
-                              {!runningOnly && onLoadArchived ? (
+                              {statusFilter === 'all' && onLoadArchived ? (
                                 <>
                                   <button type="button" className="nx-rail-show-more" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((v) => !v)}>
                                     {archivedOpen ? 'Hide archived chats' : 'Archived chats'}
@@ -544,7 +574,7 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
                                       ) : filterSessions(archivedSessions, filter).length === 0 ? (
                                         <div className="nx-chat-rail-empty">No archived chats.</div>
                                       ) : (
-                                        filterSessions(archivedSessions, filter).map((s) => renderRow(s, false))
+                                        filterSessions(archivedSessions, filter).map((s) => renderRow(s, 'idle'))
                                       )}
                                     </>
                                   ) : null}
@@ -659,8 +689,8 @@ export function ConversationRail({ api,onStart,onDetails,sessions, runningSessio
           );
         })(), document.body) : null}
         {filtering ? (
-          <button type="button" className="nx-rail-clear" onClick={() => { setFilter(NO_FILTER); setRunningOnly(false); if (!searchOpen) closeSearch(); }}>
-            <X size={12} /> Clear {runningOnly && !isFiltering(filter) ? 'running filter' : filter.bucket !== 'all' ? AGE_BUCKETS.find((b) => b.id === filter.bucket)?.label : 'search'}{filter.bucket !== 'all' && filter.query.trim() ? ' and search' : ''}
+          <button type="button" className="nx-rail-clear" onClick={() => { setFilter(NO_FILTER); setStatusFilter('all'); if (!searchOpen) closeSearch(); }}>
+            <X size={12} /> Clear {statusFilter !== 'all' && !isFiltering(filter) ? `${statusFilter.replace('_', ' ')} filter` : filter.bucket !== 'all' ? AGE_BUCKETS.find((b) => b.id === filter.bucket)?.label : 'search'}{filter.bucket !== 'all' && filter.query.trim() ? ' and search' : ''}
           </button>
         ) : null}
       </div>

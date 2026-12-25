@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ageBucket, filterSessions, isFiltering, chatCountLabel, agentTag, machineLabel, NO_FILTER, AGE_BUCKET_LABELS } from './rail-helpers.ts';
+import { ageBucket, filterSessions, isFiltering, chatCountLabel, agentTag, machineLabel, NO_FILTER, AGE_BUCKET_LABELS, classifySessionRunBucket, partitionSessionsByRunState } from './rail-helpers.ts';
 
 // Local noon on a fixed day, and the local start of that day, so the tests do not depend on the clock.
 const NOW = new Date(2026, 11, 14, 12, 0, 0).getTime();
@@ -88,4 +88,27 @@ test('agent tag is the first three letters, uppercased', () => {
 test('the machine is Connected only while the socket is open', () => {
   assert.equal(machineLabel('open'), 'Connected');
   for (const s of ['unknown', 'connecting', 'closed']) assert.equal(machineLabel(s), 'Offline');
+});
+
+test('classifySessionRunBucket prioritizes needs_input > running > idle', () => {
+  const needsInputIds = new Set(['s1']);
+  const runningIds = new Set(['s1', 's2']);
+  assert.equal(classifySessionRunBucket({ sessionId: 's1', status: 'running' }, { needsInputIds, runningIds }), 'needs_input');
+  assert.equal(classifySessionRunBucket({ sessionId: 's2', status: 'idle' }, { needsInputIds, runningIds }), 'running');
+  assert.equal(classifySessionRunBucket({ sessionId: 's3', status: 'waiting_approval' }), 'needs_input');
+  assert.equal(classifySessionRunBucket({ sessionId: 's4', status: 'streaming' }), 'running');
+  assert.equal(classifySessionRunBucket({ sessionId: 's5', status: 'idle' }), 'idle');
+});
+
+test('partitionSessionsByRunState splits sessions into needsInput, running, and idle while preserving order', () => {
+  const list = [
+    { sessionId: 'a', status: 'idle' },
+    { sessionId: 'b', status: 'running' },
+    { sessionId: 'c', status: 'needs_input' },
+    { sessionId: 'd', status: 'idle' },
+  ];
+  const parts = partitionSessionsByRunState(list, { needsInputIds: new Set(['d']) });
+  assert.deepEqual(parts.needsInput.map((s) => s.sessionId), ['c', 'd']);
+  assert.deepEqual(parts.running.map((s) => s.sessionId), ['b']);
+  assert.deepEqual(parts.idle.map((s) => s.sessionId), ['a']);
 });
