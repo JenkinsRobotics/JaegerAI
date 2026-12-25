@@ -74,3 +74,65 @@ export function agentTag(name: string): string {
 export function machineLabel(connection: string): 'Connected' | 'Offline' {
   return connection === 'open' ? 'Connected' : 'Offline';
 }
+
+export type SessionRunBucket = 'needs_input' | 'running' | 'idle';
+export type SessionBucketFilter = 'all' | SessionRunBucket;
+
+const NEEDS_INPUT_STATUSES = new Set([
+  'needs_input',
+  'waiting_input',
+  'waiting_approval',
+  'pending_approval',
+  'action_required',
+  'clarify',
+  'blocked',
+]);
+
+const RUNNING_STATUSES = new Set([
+  'running',
+  'streaming',
+  'busy',
+  'working',
+  'canceling',
+  'subagents_running',
+]);
+
+/**
+ * Classifies a conversation into Antigravity-style priority buckets:
+ * Needs Input (approval/clarification) > Running (active turn/subagents) > Idle.
+ */
+export function classifySessionRunBucket(
+  session: { sessionId: string; status?: string },
+  sets?: {
+    needsInputIds?: ReadonlySet<string>;
+    runningIds?: ReadonlySet<string>;
+  },
+): SessionRunBucket {
+  const normalized = String(session.status || '').trim().toLowerCase();
+  if (sets?.needsInputIds?.has(session.sessionId) || NEEDS_INPUT_STATUSES.has(normalized)) {
+    return 'needs_input';
+  }
+  if (sets?.runningIds?.has(session.sessionId) || RUNNING_STATUSES.has(normalized)) {
+    return 'running';
+  }
+  return 'idle';
+}
+
+export function partitionSessionsByRunState<T extends { sessionId: string; status?: string }>(
+  sessions: T[],
+  sets?: {
+    needsInputIds?: ReadonlySet<string>;
+    runningIds?: ReadonlySet<string>;
+  },
+): { needsInput: T[]; running: T[]; idle: T[] } {
+  const needsInput: T[] = [];
+  const running: T[] = [];
+  const idle: T[] = [];
+  for (const s of sessions) {
+    const bucket = classifySessionRunBucket(s, sets);
+    if (bucket === 'needs_input') needsInput.push(s);
+    else if (bucket === 'running') running.push(s);
+    else idle.push(s);
+  }
+  return { needsInput, running, idle };
+}

@@ -16,6 +16,8 @@ import { ChatController } from './controller.ts';
 import { installShortcuts, matchShortcut } from './shortcuts.ts';
 import { Composer, currentModel } from './Composer.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
+import { WorkspaceWorktreeBar } from './WorkspaceWorktreeBar.tsx';
+import { classifySessionRunBucket } from './rail-helpers.ts';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
 import type { SubagentRun } from '../gateway/types.ts';
@@ -205,6 +207,22 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
 
   // A hidden dock cannot host the narrow drawer. Mount only one conversation list at a time.
   const railOverlay = drawer === 'chats';
+  const needsInputSessionIds = useMemo(() => {
+    const ids = new Set<string>();
+    const hasWaitingSubagent = activeSubagents.some((s) => {
+      const st = String(s.status || '').toLowerCase();
+      return st === 'waiting_input' || st === 'needs_input' || st === 'clarify';
+    });
+    if ((Boolean(state.openRequest) || hasWaitingSubagent) && state.sessionId) {
+      ids.add(state.sessionId);
+    }
+    for (const s of state.sessions) {
+      if (classifySessionRunBucket(s) === 'needs_input') {
+        ids.add(s.sessionId);
+      }
+    }
+    return ids;
+  }, [state.openRequest, state.sessionId, state.sessions, activeSubagents]);
   const runningSessionIds = useMemo(() => {
     const ids = new Set<string>();
     const currentRunning =
@@ -226,6 +244,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         connection={state.connection}
         agentName={name}
         sessions={state.sessions}
+        needsInputSessionIds={needsInputSessionIds}
         runningSessionIds={runningSessionIds}
         selectedId={state.sessionId}
         loaded={state.sessionsLoaded}
@@ -397,6 +416,20 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         </WelcomeOptions>
       )}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
+        {!simple && (
+          <WorkspaceWorktreeBar
+            gateway={gateway}
+            sessionId={state.sessionId}
+            sessionDiff={sessionDiff}
+            offline={offline}
+            onOpenFiles={() => {
+              if (view?.openPanel && view.wide) view.openPanel('files');
+              else setDrawer('files');
+            }}
+            onOpenReview={handleOpenReview}
+            onToggleBrowser={onTogglePane}
+          />
+        )}
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">

@@ -35,16 +35,18 @@ export function NewChat({ onNew, disabled, children, shortcuts }: {
   );
 }
 
-export function SessionButton({ session, running, current, disabled, onSelect }: {
+export function SessionButton({ session, running, needsInput, current, disabled, onSelect }: {
   session: { title: string; updatedAt: number; pinned?: boolean };
-  running?: boolean; current?: boolean; disabled?: boolean; onSelect: () => void;
+  running?: boolean; needsInput?: boolean; current?: boolean; disabled?: boolean; onSelect: () => void;
 }) {
   return (
     <button type="button" className="nx-chat-rail-select" onClick={onSelect} title={session.title}
       aria-current={current} disabled={disabled}>
       {session.pinned ? <Pin size={12} className="nx-chat-rail-pin-badge" aria-label="Pinned" /> : null}
       <span className="nx-chat-rail-title">{session.title || 'Untitled'}</span>
-      {running ? (
+      {needsInput ? (
+        <span className="nx-needs-input-pill" aria-label="Session needs input">Input</span>
+      ) : running ? (
         <span className="nx-run-dots" aria-label="Running session"><i /><i /><i /><i /></span>
       ) : (
         <span className="nx-chat-rail-time">{relativeTime(session.updatedAt)}</span>
