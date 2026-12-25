@@ -21,6 +21,13 @@ from .computer_use import (
     MacOSQuartzBackend,
 )
 from .dispatch import dispatch_apple_tool
+from .health_export import (
+    HEALTH_TAINT_LABELS,
+    HealthExportResult,
+    HealthExportStatus,
+    WorkoutSummaryRecord,
+    parse_apple_health_workouts,
+)
 from .home import (
     HOMECLAW_APP_STORE_URL,
     HOMECLAW_HTTP_MCP_URL,
@@ -118,6 +125,11 @@ __all__ = [
     "MacOSQuartzBackend",
     "check_app_automation_allowed",
     "dispatch_apple_tool",
+    "HEALTH_TAINT_LABELS",
+    "HealthExportResult",
+    "HealthExportStatus",
+    "WorkoutSummaryRecord",
+    "parse_apple_health_workouts",
     "HOMECLAW_APP_STORE_URL",
     "HOMECLAW_HTTP_MCP_URL",
     "HOMECLAW_MAS_ID",

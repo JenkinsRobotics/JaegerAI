@@ -14,5 +14,10 @@ interface conventions inspired by Hermes Agent (MIT License, Copyright (c)
 2025 Nous Research) and OpenClaw (MIT License, Copyright (c) 2026 OpenClaw
 Foundation).
 
+This product adapts information-flow taint tracking, credential stripping,
+document upload extraction, local Apple Health XML parsing, and local
+execution trace/cost-savings telemetry patterns from OpenJarvis Contributors
+(Stanford Hazy Research / Scaling Intelligence Lab, Apache License, Version 2.0).
+
 Additional third-party attributions and license notices are listed in
 THIRD_PARTY_NOTICES.md and the licenses/ directory.

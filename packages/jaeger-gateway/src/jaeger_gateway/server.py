@@ -45,6 +45,7 @@ from .routes_canonical_ws import register_canonical_ws_routes
 from .routes_chat_audio import register_chat_audio_routes
 from .routes_channels_remote import register_channels_remote_routes
 from .routes_droid_os import register_droid_os_routes
+from .routes_document_uploads import register_document_upload_routes
 from .routes_embodiment import register_embodiment_routes
 from .routes_feed_youtube import register_feed_youtube_routes
 from .routes_grokbot import register_grokbot_routes
@@ -452,6 +453,7 @@ def create_gateway_app(
         routing_provider=routing_provider, session_resetter=session_resetter,
         artifacts_getter=artifacts_getter, artifact_file_resolver=artifact_file_resolver, media_archive=media_archive,
     )
+    register_document_upload_routes(app, store=store, state_dir=store.db_path.parent)
     register_openai_api_routes(app, store=store, coordinator=coordinator)
     web_push = web_push_service or WebPushService(store.db_path.parent / "web_push.db")
     app[WEB_PUSH_KEY] = web_push
