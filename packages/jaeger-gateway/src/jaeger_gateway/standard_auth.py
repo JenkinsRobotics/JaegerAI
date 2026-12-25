@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import logging
 import re
 import secrets
 from collections.abc import Awaitable, Callable
@@ -61,6 +62,7 @@ def _loopback(uri: str) -> str | None:
         url = urlsplit(uri)
         port = url.port
     except ValueError:
+        logging.getLogger(__name__).debug('Invalid loopback redirect')
         return None
     if url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1"):
         return None
@@ -126,7 +128,7 @@ async def _body(request: web.Request) -> dict:
         if isinstance(data, dict):
             return data
     except (ValueError, RecursionError):
-        pass
+        logging.getLogger(__name__).debug('Malformed login JSON')
     raise web.HTTPBadRequest(text='{"detail":"Invalid JSON"}', content_type="application/json",
                              headers=_HEADERS)
 
@@ -337,7 +339,7 @@ def register(app: web.Application, origin: str | Callable[[web.Request], str], l
                 try:
                     return issue(code.session, resolve(code.session.key))
                 except web.HTTPUnauthorized:
-                    pass
+                    logging.getLogger(__name__).debug('Authorization code session expired')
             revoke(code.session.key)
         return _json({"detail": "Invalid or expired authorization code."}, 400)
 

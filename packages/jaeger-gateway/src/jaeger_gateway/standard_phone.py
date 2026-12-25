@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import secrets
 import time
 from collections import Counter, deque
@@ -432,6 +433,7 @@ class _Socket:
         except web.HTTPUnauthorized:
             raise
         except Exception:  # noqa: BLE001 - never expose store/provider exception text on the wire
+            logging.getLogger(__name__).debug('Member RPC failed', exc_info=True)
             reply["error"] = {"code": -32603, "message": "Chat unavailable"}
         self.verify()
         await self.ws.send_json(reply)
@@ -584,6 +586,7 @@ class _Socket:
             except web.HTTPUnauthorized:
                 raise
             except Exception:  # noqa: BLE001 - always terminate an admitted turn with a public error
+                logging.getLogger(__name__).debug('Member turn failed', exc_info=True)
                 await self.event("message.complete", {"text": "", "status": "error", "error": "Chat failed"}, sid)
                 return
             await self.event("message.delta", {"text": answer}, sid)
@@ -591,7 +594,7 @@ class _Socket:
         except web.HTTPUnauthorized:
             await self.ws.close(code=1008)
         except ConnectionError:
-            pass
+            logging.getLogger(__name__).debug('Member socket disconnected')
         finally:
             self.busy = None
 

@@ -23,10 +23,8 @@ _log = logging.getLogger(__name__)
 
 def _load_basic_auth_config(hermes_config_path: Path | None = None) -> dict[str, str]:
     """Read dashboard.basic_auth (username, password_hash, secret) without exposing secrets."""
-    if hermes_config_path is None:
-        return {}
     cfg_path = hermes_config_path
-    if not cfg_path.is_file():
+    if cfg_path is None or not cfg_path.is_file():
         return {}
     try:
         import yaml  # type: ignore[import-untyped]
@@ -115,21 +113,16 @@ _HERMES_UNAUTH_BODY = json.dumps({
 
 def _hermes_unauthorized() -> web.HTTPUnauthorized:
     return web.HTTPUnauthorized(
-        text=_HERMES_UNAUTH_BODY,
-        content_type="application/json",
+        text=_HERMES_UNAUTH_BODY, content_type="application/json",
         headers={"Cache-Control": "no-store"},
     )
 
-LOGIN_PAGE = """<!DOCTYPE html>
-<html lang="en">
-<meta charset="utf-8">
+LOGIN_PAGE = """<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Jaeger</title>
-<style>
+<title>Jaeger</title><style>
 body{font:16px system-ui;margin:1.5rem;max-width:18rem}
 label,input,button{display:block;width:100%;box-sizing:border-box}
-input{margin:.3rem 0 1rem;padding:.5rem}
-button{padding:.6rem}
+input{margin:.3rem 0 1rem;padding:.5rem}button{padding:.6rem}
 </style>
 <body>
 <h1>Jaeger</h1><p id="status" role="status"></p>

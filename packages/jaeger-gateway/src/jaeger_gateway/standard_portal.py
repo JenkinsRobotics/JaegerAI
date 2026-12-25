@@ -197,9 +197,8 @@ def service(root, origin=None):
                 )
                 resolve(token)
                 db.execute("UPDATE members SET verifier=? WHERE name=?", (value, name))
-                for other, session in list(sessions.items()):
-                    if session[0] == name:
-                        revoke(other)
+                for other in [key for key, session in sessions.items() if session[0] == name]:
+                    revoke(other)
         elif path == "/memory":
             if role == 'guest':
                 raise web.HTTPForbidden()
@@ -207,11 +206,11 @@ def service(root, origin=None):
             if len(memory) > 1600:
                 raise web.HTTPBadRequest()
             db.execute("UPDATE members SET memory=? WHERE name=?", (memory, name))
-        elif path == "/threads":
+        if path == "/threads":
             return web.json_response({"threads": chats.threads(name)})
-        elif path == "/new":
+        if path == "/new":
             return web.json_response({"id": chats.new(name)})
-        elif path in ("/state", "/chat"):
+        if path in ("/state", "/chat"):
             key = data.get("id")
             if key is None:
                 rows = chats.threads(name)
@@ -302,7 +301,7 @@ def app(root, origin):
 
 
 async def complete(memory, history, turn):
-    settings = json.loads((Path.home() / ".omlx/settings.json").read_text())
+    settings = json.loads(await asyncio.to_thread((Path.home() / ".omlx/settings.json").read_text))
     key = settings["auth"]["api_key"]
     system = (
         "You are Jaeger, a local chat assistant without tools, files or system access. User preferences: "

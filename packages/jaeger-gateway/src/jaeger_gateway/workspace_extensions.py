@@ -349,6 +349,7 @@ def test_extension(
     try:
         manifest = runtime._parse_manifest_dir(plugin_dir)
     except Exception as exc:  # noqa: BLE001
+        logger.debug('Extension manifest parse failed', exc_info=True)
         return {
             "ok": False,
             "plugin_id": plugin_id,
@@ -427,6 +428,7 @@ def list_snapshots(runtime: PluginRuntime, plugin_id: str) -> list[dict[str, Any
             if isinstance(meta, dict):
                 out.append(meta)
         except ValueError:
+            logger.debug('Skipping malformed extension metadata')
             continue
     return out
 
