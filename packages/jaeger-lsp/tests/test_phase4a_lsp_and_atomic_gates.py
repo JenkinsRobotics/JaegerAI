@@ -74,7 +74,15 @@ _CONCURRENT_MOCK_LSP = textwrap.dedent(
             docs[uri] = msg["params"]["contentChanges"][-1]["text"]
         elif method == "textDocument/diagnostic":
             uri = msg["params"]["textDocument"]["uri"]
-            if delay_ms > 0:
+            if "ERR_DEFERRED_LOOP" in docs.get(uri, ""):
+                # Hold this diagnostic until the scripted model attempts to finish.
+                # Otherwise a busy runner can drain it before step two begins.
+                from pathlib import Path
+                release = Path(__file__).with_name("release-turn-end")
+                deadline = time.monotonic() + 2.0
+                while not release.exists() and time.monotonic() < deadline:
+                    time.sleep(0.005)
+            elif delay_ms > 0:
                 time.sleep(delay_ms / 1000.0)
             send({"jsonrpc": "2.0", "id": msg["id"], "result": {"kind": "full", "items": diags_for(docs.get(uri, ""))}})
     """
@@ -231,7 +239,7 @@ def test_agent_loop_propagates_session_owner_and_drains_deferred_lsp_at_turn_end
             def complete(self, messages: list[dict[str, Any]], **_kw: Any) -> dict[str, Any]:
                 turn_idx[0] += 1
                 if turn_idx[0] == 1:
-                    # Step 1: edit_file introduces ERR_DEFERRED_LOOP (LSP takes 140ms > 80ms -> deferred under session_id).
+                    # Step 1: the server defers this diagnostic until step two.
                     return {
                         "content": "",
                         "tool_calls": [{
@@ -242,6 +250,7 @@ def test_agent_loop_propagates_session_owner_and_drains_deferred_lsp_at_turn_end
                     }
                 if turn_idx[0] == 2:
                     # Step 2: model attempts to finish immediately without fixing the deferred LSP error.
+                    (tmp_path / "release-turn-end").touch()
                     return {"content": "Finished editing app.py.", "tool_calls": []}
                 # Step 3: turn.py turn-end stop gate MUST have injected the deferred LSP diagnostic!
                 joined = "\n".join(str(m.get("content") or "") for m in messages)
