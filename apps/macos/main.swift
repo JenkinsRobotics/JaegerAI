@@ -3,7 +3,7 @@ import OSLog
 import WebKit
 
 final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate {
-    private let gateway: URL
+    private var gateway: URL
     private let services: LocalServices?
     private var startup: Task<Void, Never>?
     private var retryUntil = Date.distantPast
@@ -14,6 +14,15 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
     private var webView: WKWebView?
+    private var gatewayStatusMenuItem: NSMenuItem?
+    private static let iconKey = "JaegerSelectedAppIcon"
+    private static let iconChoices: [(title: String, resource: String)] = [
+        ("Jenkins Shield (White)", "AppIcon"),
+        ("Jenkins Shield (Dark)", "AppIconDark"),
+        ("Jenkins Shield (Blue)", "AppIconBlue"),
+        ("Ares Spartan (Desert)", "AppIconAresDesert"),
+        ("Ares Spartan (Crest)", "AppIconAresCrest"),
+    ]
 
     init(gateway: URL) {
         self.gateway = gateway
@@ -22,9 +31,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        if let appIcon = Bundle.main.image(forResource: NSImage.Name("AppIcon")) {
-            NSApp.applicationIconImage = appIcon
-        }
+        applySavedAppIcon()
         installMainMenu()
         if let services {
             retryUntil = Date().addingTimeInterval(30)
@@ -65,6 +72,9 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         let fileMenu = NSMenu(title: "File")
         let openItem = fileMenu.addItem(withTitle: "Show Jaeger AI Window", action: #selector(showWindow), keyEquivalent: "0")
         openItem.target = self
+        let switchItem = fileMenu.addItem(withTitle: "Connect to Self-Hosted Gateway…", action: #selector(connectGateway), keyEquivalent: "G")
+        switchItem.keyEquivalentModifierMask = [.command, .shift]
+        switchItem.target = self
         let browserItem = fileMenu.addItem(withTitle: "Open in Browser", action: #selector(openBrowser), keyEquivalent: "o")
         browserItem.target = self
         fileMenu.addItem(.separator())
@@ -116,8 +126,13 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         companion.views.onDashboard = { [weak self] in self?.showPanel("jaeger:activity") }
         companion.onSetup = { [weak self] in self?.showWindow() }
         companion.install(menu, button: statusItem.button)
+        let gwInfo = NSMenuItem(title: "Gateway: \(GatewayConfig.displayHost(for: gateway))", action: nil, keyEquivalent: "")
+        gwInfo.isEnabled = false
+        menu.addItem(gwInfo)
+        self.gatewayStatusMenuItem = gwInfo
         for (title, action, key) in [
             ("Open JaegerAI", #selector(showWindow), ""),
+            ("Connect to Self-Hosted Gateway…", #selector(connectGateway), ""),
             ("Awake Settings and Journal…", #selector(awakeSettings), ""),
             ("Open in Browser", #selector(openBrowser), ""),
             ("Reload", #selector(reloadWindow), "r"),
@@ -125,6 +140,9 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
             item.target = self
         }
+        let iconMenuItem = NSMenuItem(title: "App Icon", action: nil, keyEquivalent: "")
+        iconMenuItem.submenu = makeIconSubmenu()
+        menu.addItem(iconMenuItem)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit JaegerAI", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
@@ -149,7 +167,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false
             )
-            window.title = "Jaeger AI"
+            window.title = windowTitle(for: gateway)
             window.isReleasedWhenClosed = false
             window.contentView = view
             ShellChrome.apply(to: window, webView: view)
@@ -196,6 +214,58 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             NSSound.beep()
             log.error("The local workbench did not acknowledge menu navigation")
         }
+    }
+
+    private func makeIconSubmenu() -> NSMenu {
+        let sub = NSMenu(title: "App Icon")
+        let selected = UserDefaults.standard.string(forKey: Self.iconKey) ?? "AppIcon"
+        for choice in Self.iconChoices {
+            let item = sub.addItem(withTitle: choice.title, action: #selector(selectAppIcon(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = choice.resource
+            item.state = (choice.resource == selected) ? .on : .off
+        }
+        return sub
+    }
+
+    private func applySavedAppIcon() {
+        let selected = UserDefaults.standard.string(forKey: Self.iconKey) ?? "AppIcon"
+        if let url = Bundle.main.url(forResource: selected, withExtension: "png", subdirectory: "Icons"),
+           let img = NSImage(contentsOf: url) {
+            NSApp.applicationIconImage = img
+        } else if let appIcon = Bundle.main.image(forResource: NSImage.Name("AppIcon")) {
+            NSApp.applicationIconImage = appIcon
+        }
+    }
+
+    @objc private func selectAppIcon(_ sender: NSMenuItem) {
+        guard let resource = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(resource, forKey: Self.iconKey)
+        applySavedAppIcon()
+        if let menu = sender.menu {
+            for item in menu.items {
+                item.state = ((item.representedObject as? String) == resource) ? .on : .off
+            }
+        }
+    }
+
+    private func windowTitle(for url: URL) -> String {
+        GatewayConfig.isLoopback(url) ? "Jaeger AI" : "Jaeger AI — \(GatewayConfig.displayHost(for: url))"
+    }
+
+    @objc private func connectGateway() {
+        guard let next = GatewayConfig.promptForGateway(current: gateway, parentWindow: window) else { return }
+        switchGateway(to: next)
+    }
+
+    private func switchGateway(to next: URL) {
+        gateway = next
+        retryUntil = Date().addingTimeInterval(10)
+        window?.title = windowTitle(for: next)
+        gatewayStatusMenuItem?.title = "Gateway: \(GatewayConfig.displayHost(for: next))"
+        statusItem?.button?.toolTip = windowTitle(for: next)
+        showWindow()
+        webView?.load(URLRequest(url: next))
     }
 
     @objc private func openBrowser() {
@@ -264,10 +334,27 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
                  withError error: Error) {
-        guard (error as? URLError)?.code == .cannotConnectToHost, Date() < retryUntil else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            guard let self, Date() < self.retryUntil, !webView.isLoading else { return }
-            webView.load(URLRequest(url: self.gateway))
+        let code = (error as? URLError)?.code
+        if code == .cannotConnectToHost, Date() < retryUntil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, Date() < self.retryUntil, !webView.isLoading else { return }
+                webView.load(URLRequest(url: self.gateway))
+            }
+            return
+        }
+        guard code != .cancelled, !GatewayConfig.isLoopback(gateway) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Cannot Reach Jaeger Gateway"
+        alert.informativeText = "\(gateway.absoluteString)\n\n\(error.localizedDescription)\n\nCheck that Tailscale is connected and the Gateway is running."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Retry")
+        alert.addButton(withTitle: "Switch Gateway…")
+        alert.addButton(withTitle: "Dismiss")
+        let response = alert.runModal()
+        if response == .alertFirstButtonReturn {
+            reloadWindow()
+        } else if response == .alertSecondButtonReturn {
+            connectGateway()
         }
     }
 
@@ -310,10 +397,7 @@ if CommandLine.arguments.contains("--check-mail-automation") {
     exit(0)
 }
 
-guard let rawURL = Bundle.main.object(forInfoDictionaryKey: "JaegerGatewayURL") as? String,
-      let gateway = URL(string: rawURL),
-      ["http", "https"].contains(gateway.scheme),
-      gateway.host != nil, gateway.user == nil, gateway.password == nil else {
+guard let gateway = GatewayConfig.activeGatewayURL() else {
     fatalError("JaegerAI needs a valid Gateway URL.")
 }
 let app = NSApplication.shared

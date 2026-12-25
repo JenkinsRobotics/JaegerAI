@@ -175,3 +175,36 @@ final class ThemeAndRetryTests: XCTestCase {
         XCTAssertFalse(r.shouldRetry(isCannotConnectToHost: true, isLoading: false, at: t0.addingTimeInterval(1)))
     }
 }
+
+
+final class GatewayConfigTests: XCTestCase {
+    private func makeDefaults() -> UserDefaults {
+        let suite = "com.jenkinsrobotics.jaeger.ios.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    func testFallsBackToBundleDefaultThenPersistsOverride() throws {
+        let defaults = makeDefaults()
+        let config = GatewayConfig(defaults: defaults, defaultRaw: "https://hub.example.ts.net:8445/")
+        XCTAssertEqual(try config.activeGatewayURL().absoluteString, "https://hub.example.ts.net:8445/?host=ios")
+        XCTAssertEqual(config.editableGatewayString(), "https://hub.example.ts.net:8445/")
+
+        let saved = try config.saveGateway("https://mac-studio.tailnet.ts.net:8445")
+        XCTAssertEqual(saved.absoluteString, "https://mac-studio.tailnet.ts.net:8445?host=ios")
+        XCTAssertEqual(try config.activeGatewayURL().absoluteString, "https://mac-studio.tailnet.ts.net:8445?host=ios")
+        XCTAssertEqual(config.savedGateways().first, "https://mac-studio.tailnet.ts.net:8445")
+
+        config.resetToDefault()
+        XCTAssertEqual(try config.activeGatewayURL().absoluteString, "https://hub.example.ts.net:8445/?host=ios")
+    }
+
+    func testRejectsInsecureRemoteSave() {
+        let defaults = makeDefaults()
+        let config = GatewayConfig(defaults: defaults)
+        XCTAssertThrowsError(try config.saveGateway("http://mac-studio.tailnet.ts.net:8445")) {
+            XCTAssertEqual($0 as? GatewayURL.ValidationError, .insecureRemoteHost)
+        }
+    }
+}

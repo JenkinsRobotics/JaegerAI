@@ -116,6 +116,8 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     info = plistlib.dumps(plist)
     sources = sorted(source.glob("*.swift"))
     icon = source / "AppIcon.icns"
+    alt_icons_dir = source / "Icons"
+    alt_icons = sorted(alt_icons_dir.glob("*.png")) if alt_icons_dir.is_dir() else []
     digest = hashlib.sha256(info)
     for file in sources:
         digest.update(file.name.encode())
@@ -123,6 +125,9 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     if icon.is_file():
         digest.update(b"AppIcon.icns")
         digest.update(hashlib.sha256(icon.read_bytes()).digest())
+    for alt in alt_icons:
+        digest.update(alt.name.encode())
+        digest.update(hashlib.sha256(alt.read_bytes()).digest())
     entitlements = (
         plistlib.dumps(
             {
@@ -158,6 +163,11 @@ def build_app(gateway_url: str, cache: Path) -> Path:
             resources = staged / "Contents" / "Resources"
             resources.mkdir(parents=True, exist_ok=True)
             shutil.copy2(icon, resources / "AppIcon.icns")
+        if alt_icons:
+            icons_dest = staged / "Contents" / "Resources" / "Icons"
+            icons_dest.mkdir(parents=True, exist_ok=True)
+            for alt in alt_icons:
+                shutil.copy2(alt, icons_dest / alt.name)
         subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True, timeout=180.0)
         if identity is not None and entitlements is not None:
             entitlements_path = Path(temp) / "entitlements.plist"
