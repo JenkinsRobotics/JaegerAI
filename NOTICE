@@ -19,5 +19,15 @@ document upload extraction, local Apple Health XML parsing, and local
 execution trace/cost-savings telemetry patterns from OpenJarvis Contributors
 (Stanford Hazy Research / Scaling Intelligence Lab, Apache License, Version 2.0).
 
+This product also adapts duplex voice turn-taking, barge-in interruption,
+symbolic desk-companion choreography, and streaming sentence-chunked TTS
+queue patterns inspired by:
+- Pipecat (https://github.com/pipecat-ai/pipecat, BSD 2-Clause License,
+  Copyright (c) 2024-2026, Daily)
+- reachy_mini_conversation_app (https://github.com/pollen-robotics/reachy_mini_conversation_app,
+  Apache License, Version 2.0, Copyright Pollen Robotics)
+- speech-to-speech (https://github.com/huggingface/speech-to-speech,
+  Apache License, Version 2.0, Copyright Hugging Face Contributors)
+
 Additional third-party attributions and license notices are listed in
 THIRD_PARTY_NOTICES.md and the licenses/ directory.
