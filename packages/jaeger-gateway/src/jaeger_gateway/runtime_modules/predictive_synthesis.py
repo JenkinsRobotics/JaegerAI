@@ -14,7 +14,6 @@ from jaeger_orchestration import BoardError
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
-from ..store import MAIN_CHAT_SESSION_ID
 import logging
 
 logger = logging.getLogger(__name__)
@@ -54,8 +53,8 @@ def owner_plan_forecast(rt: Any) -> dict[str, Any]:
 def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = ctx.get("session_id")
-    if not ctx.get("owner_local") or sid != MAIN_CHAT_SESSION_ID or _TRUSTED_SUPERVISED_SESSION.get() != sid:
-        raise PermissionError("Work plan proposals require an interactive local owner turn in Main Chat.")
+    if not ctx.get("owner_local") or not sid or sid != rt.store.dispatch_id or _TRUSTED_SUPERVISED_SESSION.get() != sid:
+        raise PermissionError("Work plan proposals require an interactive local owner turn in the active Dispatch.")
     if rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
         raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")
     prompt = str(ctx.get("owner_prompt") or "").strip()
@@ -70,6 +69,9 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("Choose requested or inferred for the proposal kind.")
     if kind == "inferred" and not plan_discovery_enabled(rt):
         raise PermissionError("Inferred suggestions are disabled in the current initiative settings.")
+    review_only = args.get("review_only", False)
+    if not isinstance(review_only, bool):
+        raise ValueError("review_only must be a boolean.")
     plan = rt.task_board.suggest_plan(
         source={"kind": kind, "session_id": sid, "message_id": ctx.get("message_id"),
                 "request_id": ctx.get("request_id"), "excerpt": " ".join(prompt.split())[:220]},
@@ -77,6 +79,7 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     )
     auto_run = (
         kind == "requested"
+        and not review_only
         and plan.get("state") == "suggested"
         and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
         and rt.authorized_grants.get_settings().owner_autonomy

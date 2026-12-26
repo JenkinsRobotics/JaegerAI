@@ -258,3 +258,33 @@ def test_review_outcomes_have_real_horizons_and_exclude_other_sources(tmp_path, 
     assert TaskBoard(tmp_path).plan_review_outcomes(now=start + 26 * hour) == {
         "approve": 1, "dismiss": 1, "no_decision": 2,
     }
+
+
+@pytest.mark.parametrize('case', ['review', 'auto', 'old', 'unsupervised', 'remote', 'linked', 'invalid', 'scheduled'])
+def test_promoted_dispatch_admission(tmp_path, case):
+    from types import SimpleNamespace as NS
+    from jaeger_gateway.runtime_modules import predictive_synthesis as ps
+    from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+    active = 'sess_123456789abc'
+    sid = MAIN_CHAT_SESSION_ID if case == 'old' else active
+    board = TaskBoard(tmp_path / 'state')
+    rt = NS(global_bus=NS(publish=lambda *_: None), store=NS(dispatch_id=active), task_board=board, workspace=tmp_path,
+            _workspace_for_session=lambda _: tmp_path / 'other' if case == 'linked' else tmp_path,
+            authorized_grants=NS(get_settings=lambda: NS(owner_autonomy=True)))
+    context = ps.ACTIVE_RUN_CONTEXT.set(dict(session_id=sid, owner_local=case != 'remote', message_id=1,
+        request_id='r1', owner_prompt='[SCHEDULED JOB]' if case == 'scheduled' else 'Build this plan'))
+    token = ps._TRUSTED_SUPERVISED_SESSION.set(None if case == 'unsupervised' else sid)
+    args = dict(PLAN, kind='requested', review_only='false' if case == 'invalid' else case != 'auto')
+    try:
+        if case in ('review', 'auto'):
+            assert ps.propose_work_plan(rt, args)['ok']
+            assert len(board.list_items()) == (2 if case == 'auto' else 0)
+            assert board.list_plans()[0]['state'] == ('active' if case == 'auto' else 'suggested')
+        else:
+            with pytest.raises(ValueError if case in ('invalid', 'scheduled') else PermissionError):
+                ps.propose_work_plan(rt, args)
+            assert not board.list_plans()
+    finally:
+        ps._TRUSTED_SUPERVISED_SESSION.reset(token)
+        ps.ACTIVE_RUN_CONTEXT.reset(context)
