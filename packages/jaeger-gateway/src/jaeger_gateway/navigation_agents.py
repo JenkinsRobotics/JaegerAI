@@ -16,6 +16,11 @@ def read_agents(store, params, *, runtime) -> dict:
                 if agent.read_only:
                     overview['limits'] = 'Read only'
                 return dict(agentId=key, overview=overview)
+        if key.startswith('profile-'):
+            from .native_identity import load
+            result = load(store, key)
+            if result:
+                return dict(agentId=key, overview=dict(name=result[0].name, style='Custom identity'))
         raise KeyError(key)
     # Specialist definitions have no host, default-profile or section binding.
     return {

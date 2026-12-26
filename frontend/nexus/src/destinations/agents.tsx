@@ -5,6 +5,7 @@ import type {PageProps} from './shared';
 import type {BotDmThreadResult, BotExchangeRecord, BotProfileRecord, SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
 import {ObjectivesSection} from './objectives';
 import './agents.css';
+import {IdentityEditor, IdentityFields} from './native-identity';
 
 type Agent = {id:string; name:string};
 type RecordData = Record<string,unknown>;
@@ -2107,6 +2108,7 @@ export default function Page({gateway,go,back}:PageProps) {
   const [mode,setMode]=useState<'agent'|'section'>('agent');
   const [name,setName]=useState('');
   const [machineName,setMachineName]=useState('Local machine');
+  const [draft,setDraft]=useState<Record<string,string>>({});
   const dialog=useRef<HTMLDialogElement>(null);
   const page=useRef<HTMLDivElement>(null);
   const generation=useRef(0);
@@ -2147,7 +2149,7 @@ export default function Page({gateway,go,back}:PageProps) {
   useEffect(()=>{if(page.current) page.current.scrollTop=0},[selected]);
   function open(id:string){setError(''); select(id)}
   function promptFor(kind:typeof mode){
-    setMode(kind);setName('');setError('');dialog.current?.showModal();
+    setDraft({});setMode(kind);setName('');setError('');dialog.current?.showModal();
   }
   async function run(kind:'agent'|'section'|'import'|'chat'){
     if(busy) return;
@@ -2164,7 +2166,7 @@ export default function Page({gateway,go,back}:PageProps) {
       }
       let id='';
       if(kind==='agent'){
-        const created=await nav?.createAgent(label);
+        const created=Object.keys(draft).length ? await nav?.createAgent(label,draft) : await nav?.createAgent(label);
         if(!created?.id || created.name!==label) throw Error();
         id=created.id;
       } else if(kind==='import'){
@@ -2213,6 +2215,7 @@ export default function Page({gateway,go,back}:PageProps) {
         {roster?.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
       </select></h1>{prefs}<button className="agent-open-chat" disabled={busy} onClick={()=>void run('chat')}>{busy?'Opening…':'Open chat'}</button></header>
       {error && <p role="alert">{error}</p>}
+      {nav?.agentIdentity && <IdentityEditor key={current.id} id={current.id} request={nav.agentIdentity}/>}
       <Overview key={current.id} gateway={gateway} agent={current}/>
     </> : <>
       <header><div><h1>Agents</h1><p>Every agent on {machineName} and the machines you connect. Open one to see and change its settings.</p></div>
@@ -2234,6 +2237,10 @@ export default function Page({gateway,go,back}:PageProps) {
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>
         <h2>Create {mode}</h2><input required autoFocus aria-label="Name" placeholder="Name" value={name} disabled={busy} onChange={e=>setName(e.target.value)}/>
+        {mode==='agent' && nav?.agentIdentity && <details><summary>Customize identity</summary>
+          <p>Enter an area of expertise to guide the template, or leave fields untouched for automatic defaults.</p>
+          <IdentityFields data={draft} change={setDraft} busy={busy}/>
+        </details>}
         {error && <p role="alert">{error}</p>}
         <footer><button type="button" disabled={busy} onClick={()=>dialog.current?.close()}>Cancel</button><button className="agent-open-chat" disabled={busy||!name.trim()}>{busy?'Creating…':'Create'}</button></footer>
       </form>

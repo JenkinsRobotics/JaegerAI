@@ -252,7 +252,7 @@ export class RestClient {
     const response = await this.fetchImpl(this.base + path, {
       method,
       // Never replay profile creation on a redirected route (307/308).
-      ...(path === '/v1/agent-profiles' ? {redirect: 'error' as const} : {}),
+      ...(path.startsWith('/v1/agent-profiles') ? {redirect: 'error' as const} : {}),
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -995,8 +995,15 @@ export class RestClient {
       if(!Array.isArray(r.agents))throw Error('Agent list unavailable');
       return r.agents.filter(isRecord).map(x=>({id:text(x.agent_id)||text(x.id),name:text(x.name)})).filter(a=>a.name&&a.id);
     },
-    createAgent:async(name:string)=>{
-      const result=await this.call<Json>('POST','/v1/agent-profiles',{name});
+    agentIdentity:async(id:string,identity?:Record<string,string>)=>{
+      const path=`/v1/agent-profiles/${encodeURIComponent(id)}/identity`;
+      const r=await this.call<Json>(identity?'POST':'GET',path,identity?{identity}:undefined);
+      if(r.ok!==true||r.agent_id!==id||!isRecord(r.identity)||typeof r.identity.backstory!=='string'||
+         !Object.values(r.identity).every(v=>typeof v==='string')) throw Error('Identity not confirmed');
+      return r.identity as Record<string,string>;
+    },
+    createAgent:async(name:string,identity?:Record<string,string>)=>{
+      const result=await this.call<Json>('POST','/v1/agent-profiles',identity?{name,identity}:{name});
       const {agent}=result;
       if(result.ok!==true||result.error||result.supported===false||result.unsupported===true||
          result.code==='unsupported'||'role' in result||!isRecord(agent)||agent.name!==name||

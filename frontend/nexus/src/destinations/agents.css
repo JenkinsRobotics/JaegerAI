@@ -793,3 +793,15 @@ SOFTWARE.
 .nd-agents .objective-error { padding: 8px 10px; border-radius: var(--radius-md); background: var(--status-danger-soft); color: var(--status-danger); font-size: 12px; margin: 0; }
 .nd-agents .objective-notice { padding: 8px 10px; border-radius: var(--radius-md); background: var(--status-ok-soft); color: var(--status-ok); font-size: 12px; margin: 0; }
 }
+
+.nd-agents .native-identity { margin-block: 1.5rem; overflow-wrap: anywhere; }
+.nd-agents .native-identity dl, .nd-agents .native-identity-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem 1.5rem;
+  margin-block: 1rem;
+}
+.nd-agents .native-identity dt, .nd-agents .native-identity-fields label { font-size: .875rem; font-weight: 600; }
+.nd-agents .native-identity dd { margin: .35rem 0 0; line-height: 1.5; white-space: pre-wrap; }
+.nd-agents .native-identity-fields textarea { box-sizing: border-box; resize: vertical; margin-top: .375rem; font-weight: 400; }
+.nd-agents dialog:has(.native-identity-fields) { width: min(42rem, 92%); max-height: 85dvh; overflow: auto; box-sizing: border-box; }

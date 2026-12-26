@@ -65,7 +65,8 @@ def resolve_run_character_and_agent(
     spec_agent: SpecialistAgent | None = None
     if agent_id:
         clean_aid = str(agent_id).strip().lower()
-        spec_agent = next((a for a in BUILTIN_SPECIALIST_AGENTS if a.agent_id == clean_aid), None)
+        from ..native_identity import for_turn
+        spec_agent = for_turn(getattr(rt, 'store', None), clean_aid)
     return char_card, spec_agent
 
 

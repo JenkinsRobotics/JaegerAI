@@ -336,7 +336,8 @@ export interface Gateway {
   };
   navigation?:{
     status():Promise<{inbox?:number;routineAlert?:boolean}>;
-    createAgent(name:string):Promise<{id:string;name:string}>;
+    agentIdentity?(id:string,identity?:Record<string,string>):Promise<Record<string,string>>;
+    createAgent(name:string,identity?:Record<string,string>):Promise<{id:string;name:string}>;
     createGroup(title:string,agentIds:string[]):Promise<SessionSummary>;
     listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number}>>;
     agents():Promise<{id:string;name:string}[]>;
