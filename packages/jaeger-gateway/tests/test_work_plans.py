@@ -322,3 +322,52 @@ def test_plan_cancel_keeps_completed_history(tmp_path):
     board.move_plan(pid, 'cancel', is_owner=True)
     assert board.get(first).result == 'receipt' and board.get(first).state == 'done'
     assert board.get(second).state == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_cancel_http_owner_only_and_terminal(tmp_path):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / 'state')
+    try:
+        pid = rt.task_board.suggest_plan(source=SOURCE, **PLAN)['id']
+        ids = rt.task_board.move_plan(pid, 'run')['item_ids']
+        route = f'/v1/autonomy/board/plans/{pid}'
+        auth = GatewayAuthPolicy(tokens={'fixture-owner': 'owner:loopback', 'fixture-agent': 'agent:reader'})
+        async with TestClient(TestServer(rt.build_app(auth=auth))) as client:
+            for who, move, code in [('agent', 'cancel', 403), ('owner', 'cancel', 200),
+                                    ('owner', 'cancel', 200), ('owner', 'resume', 409)]:
+                response = await client.post(route, headers={'Authorization': f'Bearer fixture-{who}'},
+                                             json={'move': move})
+                assert response.status == code, await response.text()
+                states = [rt.task_board.get(i).state for i in ids]
+                assert states == (['ready', 'waiting'] if code == 403 else ['cancelled'] * 2)
+    finally:
+        rt.close()
+
+
+def test_paused_due_wake_and_lost_worker(tmp_path):
+    from jaeger_orchestration.task_board import TaskBoardDispatcher
+
+    board = TaskBoard(tmp_path)
+    pid = board.suggest_plan(source=SOURCE, **PLAN)['id']
+    root, child = board.move_plan(pid, 'run')['item_ids']
+    board.move(root, 'take', actor_kind='dispatcher', bot_id='researcher')
+    due = board.move(root, 'later', actor_kind='dispatcher', minutes=1, text='check receipt').later_at
+    board.move_plan(pid, 'pause')
+    board = TaskBoard(tmp_path)
+    starts = []
+    dispatcher = TaskBoardDispatcher(board=board, list_bots=lambda: ['researcher'],
+        is_bot_free=lambda _: True, is_item_active=lambda _: False,
+        start_item=lambda item, bot, note: starts.append((item.item_id, note)) is None)
+    assert dispatcher.tick_once(now=due + 1)['woken'] == 0
+    assert not starts and board.get(root).later_at == due
+    board.move_plan(pid, 'resume')
+    assert dispatcher.tick_once(now=due + 2)['woken'] == 1
+    assert starts == [(root, 'check receipt')]
+    board.move_plan(pid, 'pause')
+    assert dispatcher.tick_once(now=board.get(root).holder_since + 26)['reconciled'] == 1
+    assert board.get(root).state == 'ready' and len(starts) == 1
+    board.move_plan(pid, 'resume')
+    assert dispatcher.tick_once()['started'] == 1
+    assert starts[-1][0] == root and board.get(child).state == 'waiting'
