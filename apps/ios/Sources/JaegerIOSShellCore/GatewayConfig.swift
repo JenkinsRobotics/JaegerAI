@@ -1,17 +1,83 @@
 import Foundation
 
-/// Persists the user's configured self-hosted Gateway URL in `UserDefaults`,
+/// Minimal key-value backing protocol so `GatewayConfig` can sync with
+/// `NSUbiquitousKeyValueStore` on Apple devices while staying 100% unit-testable.
+public protocol GatewayCloudStore: AnyObject {
+    func string(forKey aKey: String) -> String?
+    func array(forKey aKey: String) -> [Any]?
+    func set(_ aString: String?, forKey aKey: String)
+    func set(_ anArray: [Any]?, forKey aKey: String)
+    func removeObject(forKey aKey: String)
+    @discardableResult func synchronize() -> Bool
+}
+
+extension NSUbiquitousKeyValueStore: GatewayCloudStore {}
+
+/// Persists the user's configured self-hosted Gateway URL in `UserDefaults` AND
+/// syncs it across iPhone/iPad devices via iCloud Key-Value Store (`NSUbiquitousKeyValueStore`),
 /// falling back to `Info.plist` (`JaegerGatewayURL`) and `GatewayURL.defaultGateway`.
 public final class GatewayConfig {
     public static let configuredURLKey = "JaegerConfiguredGatewayURL"
     public static let savedURLsKey = "JaegerSavedGatewayURLs"
 
     private let defaults: UserDefaults
+    private let cloud: GatewayCloudStore?
     private let defaultRaw: String?
 
-    public init(defaults: UserDefaults = .standard, defaultRaw: String? = nil) {
+    public init(
+        defaults: UserDefaults = .standard,
+        cloud: GatewayCloudStore? = nil,
+        defaultRaw: String? = nil
+    ) {
         self.defaults = defaults
+        self.cloud = cloud
         self.defaultRaw = defaultRaw
+        pullFromCloud()
+    }
+
+    /// Convenience factory used by the iOS/iPadOS app with live iCloud Key-Value sync enabled.
+    public static func withICloudSync(defaultRaw: String? = nil) -> GatewayConfig {
+        GatewayConfig(defaults: .standard, cloud: NSUbiquitousKeyValueStore.default, defaultRaw: defaultRaw)
+    }
+
+    /// Pulls any newer Gateway URL & saved history from iCloud into local `UserDefaults`.
+    /// Returns true if the active configured URL changed.
+    @discardableResult
+    public func pullFromCloud() -> Bool {
+        guard let cloud else { return false }
+        cloud.synchronize()
+        var activeChanged = false
+
+        if let cloudURL = cloud.string(forKey: Self.configuredURLKey),
+           let parsed = try? GatewayURL.configuredServer(cloudURL) {
+            let normalized = parsed.absoluteString
+            let current = defaults.string(forKey: Self.configuredURLKey)
+            if current != normalized {
+                defaults.set(normalized, forKey: Self.configuredURLKey)
+                activeChanged = true
+            }
+        } else if let localURL = defaults.string(forKey: Self.configuredURLKey),
+                  let parsed = try? GatewayURL.configuredServer(localURL) {
+            // Seed iCloud from an existing local configuration on first upgrade.
+            cloud.set(parsed.absoluteString, forKey: Self.configuredURLKey)
+            cloud.synchronize()
+        }
+
+        let cloudHistory = (cloud.array(forKey: Self.savedURLsKey) as? [String]) ?? []
+        if !cloudHistory.isEmpty {
+            let localHistory = defaults.stringArray(forKey: Self.savedURLsKey) ?? []
+            var merged: [String] = []
+            var seen = Set<String>()
+            for raw in localHistory + cloudHistory {
+                if let parsed = try? GatewayURL.configuredServer(raw),
+                   seen.insert(parsed.absoluteString).inserted {
+                    merged.append(parsed.absoluteString)
+                }
+            }
+            defaults.set(Array(merged.prefix(8)), forKey: Self.savedURLsKey)
+        }
+
+        return activeChanged
     }
 
     /// Returns the active Gateway URL (with `?host=ios` marker).
@@ -35,7 +101,8 @@ public final class GatewayConfig {
         return GatewayURL.defaultGateway
     }
 
-    /// Validates and saves a new self-hosted Gateway URL, returning the resolved URL with `?host=ios`.
+    /// Validates and saves a new self-hosted Gateway URL locally and to iCloud,
+    /// returning the resolved URL with `?host=ios`.
     @discardableResult
     public func saveGateway(_ raw: String) throws -> URL {
         let server = try GatewayURL.configuredServer(raw)
@@ -48,6 +115,12 @@ public final class GatewayConfig {
             history = Array(history.prefix(8))
         }
         defaults.set(history, forKey: Self.savedURLsKey)
+
+        if let cloud {
+            cloud.set(normalized, forKey: Self.configuredURLKey)
+            cloud.set(history, forKey: Self.savedURLsKey)
+            cloud.synchronize()
+        }
         return GatewayURL.withHostMarker(server)
     }
 
@@ -70,8 +143,10 @@ public final class GatewayConfig {
         return list
     }
 
-    /// Clears the user override so the app falls back to the bundled `Info.plist` default.
+    /// Clears the user override locally and in iCloud so the app falls back to the bundled default.
     public func resetToDefault() {
         defaults.removeObject(forKey: Self.configuredURLKey)
+        cloud?.removeObject(forKey: Self.configuredURLKey)
+        cloud?.synchronize()
     }
 }

@@ -8,7 +8,7 @@ from typing import Any
 
 from jaeger_orchestration import TaskBoardItem
 
-from .store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+from .store import AGENT_SESSION_ID, resolve_dispatch_session_id
 import logging
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ def build_office_state(self) -> dict[str, Any]:
     pending_count = len(pending_approvals)
 
     # Inspect recent main-session hub events for live tool activity & feed
-    recent_events = self.hub.replay_after(MAIN_CHAT_SESSION_ID)[-25:]
+    recent_events = self.hub.replay_after(resolve_dispatch_session_id(self))[-25:]
     active_tool = ""
     open_tools: dict[str, str] = {}
     feed: list[dict[str, Any]] = []

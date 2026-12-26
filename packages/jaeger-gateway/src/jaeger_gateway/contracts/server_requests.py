@@ -45,6 +45,7 @@ class ClarifyOption(Result):
     id: str
     label: str
     description: str = ""
+    recommended: bool = False
 
 
 class ClarifyRequestParams(Params):

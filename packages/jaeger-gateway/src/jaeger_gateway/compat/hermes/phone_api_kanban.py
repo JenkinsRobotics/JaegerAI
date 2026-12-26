@@ -81,10 +81,78 @@ class _KanbanStore:
                 boards[key] = self._default()["boards"]["default"]
         return boards[key]
 
+    def _task_board(self) -> Any | None:
+        if self._path is None:
+            return None
+        tb_db = self._path.parent / "task_board.sqlite3"
+        if not tb_db.is_file():
+            return None
+        try:
+            from jaeger_orchestration import TaskBoard
+
+            return TaskBoard(self._path.parent)
+        except Exception:  # noqa: BLE001
+            logger.debug("TaskBoard unavailable in _KanbanStore", exc_info=True)
+            return None
+
+    @staticmethod
+    def _tb_to_kanban_task(it: Any) -> dict[str, Any]:
+        state_to_col = {
+            "waiting": "backlog",
+            "ready": "ready",
+            "working": "in_progress",
+            "needs_person": "review",
+            "for_review": "review",
+            "done": "done",
+            "failed": "backlog",
+            "cancelled": "backlog",
+        }
+        prio_map = {1: "high", 2: "medium", 3: "low"}
+        return {
+            "id": it.item_id,
+            "title": it.title,
+            "description": it.brief,
+            "status": state_to_col.get(it.state, "backlog"),
+            "state": it.state,
+            "human_status": it.human_status(),
+            "priority": prio_map.get(it.priority, "medium"),
+            "assignee": it.holder or it.for_bot or "jaeger",
+            "for_bot": it.for_bot,
+            "holder": it.holder,
+            "goal_id": it.goal_id,
+            "result": it.result,
+            "tags": [f"{k}:{v}" for k, v in (it.labels or {}).items()],
+            "comments": [],
+            "log": [{"ts": it.created_at, "event": it.state}],
+            "home_channels": [],
+            "estimate": None,
+            "created_at": it.created_at,
+            "updated_at": it.updated_at,
+        }
+
     def snapshot(self, slug: str | None = None) -> dict[str, Any]:
         with self._lock:
             b = self.board(slug)
             tasks = list(b.get("tasks", {}).values())
+            board_slug = str(b.get("slug") or slug or "default")
+            if board_slug == "default":
+                tb = self._task_board()
+                if tb is not None:
+                    seen_ids = {str(t.get("id") or "") for t in tasks}
+                    seen_titles = {str(t.get("title") or "").strip().lower() for t in tasks}
+                    for it in tb.list_items(limit=120):
+                        if it.item_id not in seen_ids and it.state != "cancelled":
+                            tasks.append(self._tb_to_kanban_task(it))
+                            seen_ids.add(it.item_id)
+                            seen_titles.add(it.title.strip().lower())
+                    try:
+                        from jaeger_orchestration import KanbanBoard
+
+                        for c in KanbanBoard(self._path.parent).list_cards(limit=80):
+                            if c.card_id not in seen_ids and c.title.strip().lower() not in seen_titles:
+                                tasks.append({"id": c.card_id, "title": c.title, "description": c.notes, "status": "done" if c.column == "done" else "backlog", "priority": {1: "high", 2: "medium"}.get(c.priority, "low"), "assignee": "jaeger", "tags": list(c.tags), "comments": [], "log": [], "home_channels": [], "estimate": None, "created_at": c.created_at, "updated_at": c.updated_at})
+                    except Exception:  # noqa: BLE001
+                        logger.debug("Legacy KanbanBoard projection skipped", exc_info=True)
             return {
                 "ok": True,
                 "active_board": self._data.get("active_board", "default"),
@@ -117,13 +185,57 @@ class _KanbanStore:
             return dict(task)
 
     def get_task(self, tid: str) -> dict[str, Any] | None:
+        if tid.startswith("tb_"):
+            tb = self._task_board()
+            if tb is not None:
+                it = tb.get(tid)
+                if it is not None:
+                    out = self._tb_to_kanban_task(it)
+                    out["comments"] = tb.list_comments(tid, limit=50)
+                    return out
         with self._lock:
             for b in self._data.get("boards", {}).values():
                 if tid in b.get("tasks", {}):
                     return dict(b["tasks"][tid])
             return None
 
+    def _update_task_board_item(self, tb: Any, tid: str, patch: Mapping[str, Any]) -> dict[str, Any] | None:
+        prio_to_int = {"high": 1, "urgent": 1, "1": 1, "medium": 2, "2": 2, "low": 3, "3": 3}
+        raw_prio = patch.get("priority")
+        prio_int = prio_to_int.get(str(raw_prio).strip().lower()) if raw_prio is not None else None
+        new_bot = str(patch["for_bot"] if "for_bot" in patch else patch["assignee"]) if ("for_bot" in patch or "assignee" in patch) else None
+        if new_bot == "jaeger":
+            new_bot = ""
+        if any(x is not None for x in (new_bot, prio_int)) or "title" in patch or "description" in patch or "spec" in patch:
+            tb.reassign_item(
+                tid,
+                for_bot=new_bot,
+                priority=prio_int,
+                title=str(patch["title"]) if "title" in patch else None,
+                brief=str(patch["description"] if "description" in patch else patch["spec"]) if ("description" in patch or "spec" in patch) else None,
+            )
+        if "status" in patch:
+            st = str(patch["status"] or "").strip().lower()
+            cur = tb.get(tid)
+            try:
+                if st == "done" and cur is not None and cur.state != "done":
+                    tb.move(tid, "done", actor_kind="owner", text="Marked done on Kanban")
+                elif st in ("ready", "in_progress") and cur is not None and cur.state in ("failed", "cancelled", "done"):
+                    tb.move(tid, "reopen", actor_kind="owner")
+                elif st == "ready" and cur is not None and cur.state == "working":
+                    tb.move(tid, "release", actor_kind="dispatcher")
+                elif st == "backlog" and cur is not None and cur.state not in ("cancelled", "done"):
+                    tb.move(tid, "cancel", actor_kind="owner", text="Moved to backlog")
+            except Exception:  # noqa: BLE001
+                logger.debug("TaskBoard status transition skipped for %s -> %s", tid, st, exc_info=True)
+        updated_it = tb.get(tid)
+        return self._tb_to_kanban_task(updated_it) if updated_it is not None else None
+
     def update_task(self, tid: str, patch: Mapping[str, Any]) -> dict[str, Any] | None:
+        if tid.startswith("tb_"):
+            tb = self._task_board()
+            if tb is not None and tb.get(tid) is not None:
+                return self._update_task_board_item(tb, tid, patch)
         with self._lock:
             for b in self._data.get("boards", {}).values():
                 tasks = b.get("tasks", {})
@@ -139,6 +251,14 @@ class _KanbanStore:
             return None
 
     def delete_task(self, tid: str) -> bool:
+        if tid.startswith("tb_"):
+            tb = self._task_board()
+            if tb is not None and tb.get(tid) is not None:
+                try:
+                    tb.move(tid, "cancel", actor_kind="owner", text="Removed from Kanban")
+                except Exception:  # noqa: BLE001
+                    logger.debug("TaskBoard cancel skipped for deleted Kanban task %s", tid, exc_info=True)
+                return True
         with self._lock:
             for b in self._data.get("boards", {}).values():
                 if tid in b.get("tasks", {}):
@@ -257,9 +377,50 @@ def _register_kanban_board_and_task_routes(
             ks._save()
         return _ok({"ok": True, "slug": slug})
 
+    def _poke_rt(req: web.Request) -> Any | None:
+        from .phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+
+        rt = req.app.get(PHONE_RUNTIME_KEY)
+        if rt is not None and getattr(rt, "board_dispatcher", None) is not None:
+            try:
+                rt.board_dispatcher.poke()
+            except Exception:  # noqa: BLE001
+                logger.debug("TaskBoardDispatcher poke skipped on Kanban mutation", exc_info=True)
+        return rt
+
     async def post_task(req: web.Request) -> web.Response:
         await require_auth(req)
-        return _ok({"ok": True, "task": ks.create_task(await _json_body(req))}, status=201)
+        body = await _json_body(req)
+        from .phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+
+        rt = req.app.get(PHONE_RUNTIME_KEY)
+        if rt is not None and hasattr(rt, "task_board") and (
+            body.get("sync_task_board")
+            or body.get("for_bot")
+            or (body.get("assignee") and str(body.get("assignee")) not in ("", "jaeger"))
+            or str(body.get("status") or "").lower() == "ready"
+        ):
+            prio_to_int = {"high": 1, "urgent": 1, "1": 1, "medium": 2, "2": 2, "low": 3, "3": 3}
+            p_int = prio_to_int.get(str(body.get("priority") or "medium").lower(), 2)
+            raw_bot = str(body.get("for_bot") or body.get("assignee") or "").strip()
+            if raw_bot == "jaeger":
+                raw_bot = ""
+            spec: dict[str, Any] = {
+                "title": str(body.get("title") or "Untitled task").strip()[:140],
+                "brief": str(body.get("description") or body.get("brief") or body.get("title") or "").strip()[:3000],
+                "for_bot": raw_bot,
+                "priority": p_int,
+            }
+            if body.get("goal_id"):
+                spec["goal_id"] = str(body["goal_id"])
+            if isinstance(body.get("needs"), list):
+                spec["needs"] = body["needs"]
+            if isinstance(body.get("completion"), Mapping):
+                spec["completion"] = dict(body["completion"])
+            created = rt.task_board.add_batch([spec], created_by="owner")
+            _poke_rt(req)
+            return _ok({"ok": True, "task": ks._tb_to_kanban_task(created[0])}, status=201)
+        return _ok({"ok": True, "task": ks.create_task(body)}, status=201)
 
     async def get_task(req: web.Request) -> web.Response:
         await require_auth(req)
@@ -269,17 +430,30 @@ def _register_kanban_board_and_task_routes(
     async def patch_task(req: web.Request) -> web.Response:
         await require_auth(req)
         t = ks.update_task(req.match_info["task_id"], await _json_body(req))
+        if t:
+            _poke_rt(req)
         return _ok({"ok": True, "task": t}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)
 
     async def delete_task(req: web.Request) -> web.Response:
         await require_auth(req)
         ok = ks.delete_task(req.match_info["task_id"])
+        if ok:
+            _poke_rt(req)
         return _ok({"ok": ok}, status=200 if ok else 404)
 
     async def post_comment(req: web.Request) -> web.Response:
         await require_auth(req)
         tid = req.match_info["task_id"]
         body = await _json_body(req)
+        if tid.startswith("tb_"):
+            tb = ks._task_board()
+            if tb is not None and tb.get(tid) is not None:
+                cmt = tb.add_comment(
+                    tid,
+                    str(body.get("body") or body.get("text") or ""),
+                    author=str(body.get("author") or "owner"),
+                )
+                return _ok({"ok": True, "comment": cmt}, status=201)
         with ks._lock:
             for b in ks._data.get("boards", {}).values():
                 if tid in b.get("tasks", {}):
@@ -288,6 +462,42 @@ def _register_kanban_board_and_task_routes(
                     ks._save()
                     return _ok({"ok": True, "comment": c}, status=201)
         return _ok({"ok": False, "error": "Task not found"}, status=404)
+
+    app.router.add_get("/api/plugins/kanban/board", get_board)
+    app.router.add_post("/api/plugins/kanban/boards", create_board)
+    app.router.add_patch("/api/plugins/kanban/boards/{slug}", patch_board)
+    app.router.add_delete("/api/plugins/kanban/boards/{slug}", delete_board)
+    app.router.add_post("/api/plugins/kanban/boards/{slug}/export", export_board)
+    app.router.add_post("/api/plugins/kanban/boards/import", import_board)
+    app.router.add_post("/api/plugins/kanban/boards/{slug}/switch", switch_board)
+    app.router.add_post("/api/plugins/kanban/tasks", post_task)
+    app.router.add_get("/api/plugins/kanban/tasks/{task_id}", get_task)
+    app.router.add_patch("/api/plugins/kanban/tasks/{task_id}", patch_task)
+    app.router.add_delete("/api/plugins/kanban/tasks/{task_id}", delete_task)
+    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/comments", post_comment)
+    _register_kanban_attachment_and_link_routes(app, ks, require_auth)
+
+
+def _register_kanban_attachment_and_link_routes(
+    app: web.Application,
+    ks: _KanbanStore,
+    require_auth: Callable[[web.Request], Awaitable[Any]],
+) -> None:
+    async def list_boards(req: web.Request) -> web.Response:
+        await require_auth(req)
+        with ks._lock:
+            boards = [
+                {
+                    "slug": str(b.get("slug") or slug),
+                    "name": str(b.get("name") or slug),
+                    "task_count": len(b.get("tasks") or {}),
+                    "columns": list(b.get("columns") or []),
+                }
+                for slug, b in (ks._data.get("boards") or {}).items()
+                if isinstance(b, dict)
+            ]
+            current = str(ks._data.get("active_board") or (boards[0]["slug"] if boards else "default"))
+            return _ok({"boards": boards, "current": current})
 
     async def task_attachments(req: web.Request) -> web.Response:
         await require_auth(req)
@@ -332,35 +542,7 @@ def _register_kanban_board_and_task_routes(
             ks._save()
             return _ok({"ok": True})
 
-    async def list_boards(req: web.Request) -> web.Response:
-        await require_auth(req)
-        with ks._lock:
-            boards = [
-                {
-                    "slug": str(b.get("slug") or slug),
-                    "name": str(b.get("name") or slug),
-                    "task_count": len(b.get("tasks") or {}),
-                    "columns": list(b.get("columns") or []),
-                }
-                for slug, b in (ks._data.get("boards") or {}).items()
-                if isinstance(b, dict)
-            ]
-            current = str(ks._data.get("active_board") or (boards[0]["slug"] if boards else "default"))
-            return _ok({"boards": boards, "current": current})
-
-    app.router.add_get("/api/plugins/kanban/board", get_board)
     app.router.add_get("/api/plugins/kanban/boards", list_boards)
-    app.router.add_post("/api/plugins/kanban/boards", create_board)
-    app.router.add_patch("/api/plugins/kanban/boards/{slug}", patch_board)
-    app.router.add_delete("/api/plugins/kanban/boards/{slug}", delete_board)
-    app.router.add_post("/api/plugins/kanban/boards/{slug}/export", export_board)
-    app.router.add_post("/api/plugins/kanban/boards/import", import_board)
-    app.router.add_post("/api/plugins/kanban/boards/{slug}/switch", switch_board)
-    app.router.add_post("/api/plugins/kanban/tasks", post_task)
-    app.router.add_get("/api/plugins/kanban/tasks/{task_id}", get_task)
-    app.router.add_patch("/api/plugins/kanban/tasks/{task_id}", patch_task)
-    app.router.add_delete("/api/plugins/kanban/tasks/{task_id}", delete_task)
-    app.router.add_post("/api/plugins/kanban/tasks/{task_id}/comments", post_comment)
     app.router.add_get("/api/plugins/kanban/tasks/{task_id}/attachments", task_attachments)
     app.router.add_post("/api/plugins/kanban/tasks/{task_id}/attachments", task_attachments)
     app.router.add_get("/api/plugins/kanban/attachments/{attachment_id}", attachment_item)
@@ -407,6 +589,12 @@ def _register_kanban_ops_routes(
             subtasks = [ks.create_task({"title": f"Subtask for {tid}", "status": "backlog"})]
             return _ok({"ok": True, "task_id": tid, "subtasks": subtasks})
         t = ks.update_task(tid, patch)
+        if t:
+            from .phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+
+            rt = req.app.get(PHONE_RUNTIME_KEY)
+            if rt is not None and getattr(rt, "board_dispatcher", None) is not None:
+                rt.board_dispatcher.poke()
         return _ok({"ok": True, "task": t}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)
 
     async def home_subscribe(req: web.Request) -> web.Response:
@@ -426,22 +614,31 @@ def _register_kanban_ops_routes(
 
     async def simple_meta(req: web.Request) -> web.Response:
         await require_auth(req)
+        from .phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+
+        rt = req.app.get(PHONE_RUNTIME_KEY)
         tail = req.path.removeprefix("/api/plugins/kanban/")
         if tail == "stats":
-            tasks = list(ks.board().get("tasks", {}).values())
+            tasks = list(ks.snapshot()["board"].get("tasks") or [])
             by_status: dict[str, int] = {}
             for t in tasks:
                 s = str(t.get("status") or "backlog")
                 by_status[s] = by_status.get(s, 0) + 1
             return _ok({"ok": True, "total": len(tasks), "by_status": by_status})
-        if tail == "assignees":
-            return _ok({"ok": True, "assignees": list(ks._data.get("profiles", {}).values())})
-        if tail == "profiles":
-            return _ok({"ok": True, "profiles": list(ks._data.get("profiles", {}).values())})
+        if tail in ("assignees", "profiles"):
+            profs = dict(ks._data.get("profiles", {}))
+            if rt is not None:
+                from ...runtime_modules.assignment_coordinator import list_dispatchable_specialists
+
+                for b in list_dispatchable_specialists(rt):
+                    profs.setdefault(b.bot_id, {"name": b.bot_id, "display_name": b.name, "role": b.specialty, "description": b.specialty})
+            key = "assignees" if tail == "assignees" else "profiles"
+            return _ok({"ok": True, key: list(profs.values())})
         if tail == "diagnostics":
             return _ok({"ok": True, "healthy": True, "boards": len(ks._data.get("boards", {}))})
         if tail == "workers/active":
-            return _ok({"ok": True, "workers": []})
+            workers = rt.subagents.list_agents(include_completed=False, limit=24) if rt is not None and hasattr(rt, "subagents") else []
+            return _ok({"ok": True, "workers": workers})
         if tail == "config":
             return _ok({"ok": True, "config": {"active_board": ks._data.get("active_board", "default"), "workflow": ks._data.get("workflow", {})}})
         if tail == "home-channels":
@@ -465,10 +662,26 @@ def _register_kanban_ops_routes(
         if tail == "dispatch":
             body = await _json_body(req)
             rid = f"run_{uuid.uuid4().hex[:8]}"
+            tid = str(body.get("task_id") or "").strip()
             with ks._lock:
-                ks._data.setdefault("runs", {})[rid] = {"run_id": rid, "task_id": body.get("task_id"), "status": "queued", "ts": time.time()}
+                ks._data.setdefault("runs", {})[rid] = {"run_id": rid, "task_id": tid or None, "status": "queued", "ts": time.time()}
                 ks._save()
-            return _ok({"ok": True, "run_id": rid, "status": "queued"})
+            if rt is not None and getattr(rt, "board_dispatcher", None) is not None:
+                if tid and not tid.startswith("tb_"):
+                    stored = ks.get_task(tid)
+                    if stored is not None:
+                        raw_bot = str(body.get("for_bot") or stored.get("assignee") or "").strip()
+                        if raw_bot == "jaeger":
+                            raw_bot = ""
+                        created = rt.task_board.add_batch([{
+                            "title": str(stored.get("title") or tid)[:140],
+                            "brief": str(stored.get("description") or stored.get("title") or "")[:3000],
+                            "for_bot": raw_bot,
+                            "priority": 1 if str(stored.get("priority")) == "high" else 2,
+                        }], created_by="owner")
+                        tid = created[0].item_id
+                rt.board_dispatcher.poke()
+            return _ok({"ok": True, "run_id": rid, "task_id": tid or body.get("task_id"), "status": "queued"})
         return _ok({"ok": True})
 
     async def runs_handler(req: web.Request) -> web.Response:

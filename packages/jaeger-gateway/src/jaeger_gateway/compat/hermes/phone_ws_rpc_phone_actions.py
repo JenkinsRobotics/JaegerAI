@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import time
-from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from ...contracts import ContractValidationError
@@ -79,21 +78,58 @@ def _handle_slash_exec(
     state: PhoneBridgeState | None = None,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
+    runtime: Any = None,
+    authority: Any = None,
+    caller: Any = None,
+    subscribe: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any]:
     raw_cmd = str(params.get("command") or params.get("text") or "").strip()
     if not raw_cmd:
         raise ContractValidationError(4001, "command is required")
-    from ...runtime_modules.slash_commands import execute_phone_slash_command
+    # Hermes desktop/iOS strips the leading "/" before calling slash.exec (e.g. "agents", "plan build X", "goal status").
+    if not raw_cmd.startswith("/"):
+        raw_cmd = "/" + raw_cmd
+    from ...runtime_modules.slash_commands import execute_phone_slash_command, extract_inline_slash_commands
 
-    session_id = str(params.get("session_id") or "").strip() or "sess_jaeger_chat"
-    return execute_phone_slash_command(
+    session_id = (
+        str(params.get("session_id") or params.get("session_key") or "").strip()
+        or str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
+    )
+    parts = raw_cmd.split(maxsplit=1)
+    verb = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    parsed_inline = extract_inline_slash_commands(raw_cmd, rt=runtime)
+    is_workflow_turn = (
+        verb in ("/teamwork", "/swarm", "/boost", "/grill-me", "/review", "/schedule", "/learn")
+        or (verb == "/plan" and bool(arg))
+        or (verb == "/goal" and bool(arg) and arg.lower() != "status")
+        or parsed_inline is not None
+    )
+    if is_workflow_turn:
+        # Return Hermes's native `type: "send"` dispatch envelope so the app posts the user turn
+        # via `prompt.submit` and streams Jaeger's live reply inline in the conversation.
+        return {
+            "ok": True,
+            "type": "send",
+            "message": raw_cmd,
+            "display": raw_cmd,
+            "command": raw_cmd,
+            "session_id": session_id,
+            "output": f"Running `{raw_cmd}`…",
+            "text": f"Running `{raw_cmd}`…",
+        }
+    executed = execute_phone_slash_command(
         raw_cmd,
         store=store,
         state=state,
         tools_provider=tools_provider,
         models_provider=models_provider,
+        rt=runtime,
         session_id=session_id,
     )
+    if executed.get("ok"):
+        return {"type": "exec", **executed}
+    return executed
 
 
 def _handle_slash_and_oneshot(
@@ -104,6 +140,10 @@ def _handle_slash_and_oneshot(
     state: PhoneBridgeState | None = None,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
+    runtime: Any = None,
+    authority: Any = None,
+    caller: Any = None,
+    subscribe: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any] | None:
     if method == "slash.exec":
         return _handle_slash_exec(
@@ -112,6 +152,10 @@ def _handle_slash_and_oneshot(
             state=state,
             tools_provider=tools_provider,
             models_provider=models_provider,
+            runtime=runtime,
+            authority=authority,
+            caller=caller,
+            subscribe=subscribe,
         )
     if method != "llm.oneshot":
         return None
@@ -215,6 +259,10 @@ def handle_phone_actions_and_probes_ws_rpc(
     state: PhoneBridgeState,
     tools_provider: Callable[[], dict[str, Any]] | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
+    runtime: Any = None,
+    authority: Any = None,
+    caller: Any = None,
+    subscribe: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any] | None:
     """Dispatch live probes, slash commands, one-shot LLM, voice, and wake phone WS RPCs."""
     if method not in LIVE_PROBE_AND_ACTION_WS_METHODS:
@@ -229,6 +277,10 @@ def handle_phone_actions_and_probes_ws_rpc(
         state=state,
         tools_provider=tools_provider,
         models_provider=models_provider,
+        runtime=runtime,
+        authority=authority,
+        caller=caller,
+        subscribe=subscribe,
     )
     if res is not None:
         return res

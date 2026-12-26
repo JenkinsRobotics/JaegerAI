@@ -178,15 +178,20 @@ class HeadlightsController:
                 ValueError,
                 subprocess.SubprocessError,
             ) as exc:
-                if self.last_error != str(exc) or shutdown:
-                    log.warning(
-                        "Droid indicator %s unverified: %s",
-                        "on" if want else "off",
-                        exc,
-                    )
+                err_str = str(exc)
+                is_homeclaw_offline = "homeclaw is not running" in err_str.lower()
+                if self.last_error != err_str or shutdown:
+                    if is_homeclaw_offline and not want:
+                        log.debug("Droid indicator off check skipped (HomeClaw not running): %s", err_str)
+                    else:
+                        log.warning(
+                            "Droid indicator %s unverified: %s",
+                            "on" if want else "off",
+                            err_str,
+                        )
                 self.lit = None
-                self.last_error = str(exc)
-                error = str(exc).lower()
+                self.last_error = err_str
+                error = err_str.lower()
                 if "unreachable" in error or "not reachable" in error:
                     self._verification = "unreachable"
                 elif "stale" in error:
@@ -194,7 +199,8 @@ class HeadlightsController:
                 else:
                     self._verification = "unknown"
                 self._failures += 1
-                self._next_check = time.monotonic() + (1, 3, 6, 10)[min(3, self._failures - 1)]
+                backoff = (5, 15, 30, 60) if is_homeclaw_offline and not want else (1, 3, 6, 10)
+                self._next_check = time.monotonic() + backoff[min(3, self._failures - 1)]
 
     def _run(self) -> None:
         while not self._stop.is_set():

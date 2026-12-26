@@ -57,6 +57,7 @@ class _QueuedRun:
     embodiment: str | None = None
     client_controls: dict[str, Any] = field(default_factory=dict)
     voice_mode: bool = False
+    system_wake: bool = False
     mailbox: TurnMailbox | None = None
 
 
@@ -318,6 +319,7 @@ class RunCoordinator:
         embodiment: str | None = None,
         client_controls: dict[str, Any] | None = None,
         voice_mode: bool = False,
+        system_wake: bool = False,
         fingerprint_prompt: str | None = None,
         fingerprint_extra: Mapping[str, Any] | None = None,
         materialize_submission: Callable[[str], tuple[str, list[str] | None, list[dict[str, Any]] | None]] | None = None,
@@ -418,6 +420,7 @@ class RunCoordinator:
                 embodiment=embodiment,
                 client_controls=dict(client_controls or {}),
                 voice_mode=bool(voice_mode),
+                system_wake=bool(system_wake),
             )
             self._queues.setdefault(session_id, deque()).append(item)
             queued_behind = session_id in self._active_sessions
@@ -449,6 +452,7 @@ class RunCoordinator:
         embodiment: str | None = None,
         client_controls: dict[str, Any] | None = None,
         voice_mode: bool = False,
+        system_wake: bool = False,
         fingerprint_prompt: str | None = None,
         fingerprint_extra: Mapping[str, Any] | None = None,
         materialize_submission: Callable[[str], tuple[str, list[str] | None, list[dict[str, Any]] | None]] | None = None,
@@ -469,6 +473,7 @@ class RunCoordinator:
             embodiment=embodiment,
             client_controls=client_controls,
             voice_mode=voice_mode,
+            system_wake=system_wake,
             fingerprint_prompt=fingerprint_prompt,
             fingerprint_extra=fingerprint_extra,
             materialize_submission=materialize_submission,
@@ -515,6 +520,9 @@ class RunCoordinator:
         self._store.settle_request(item.request_id, "running", {})
         self._store.set_session_status(item.session_id, "running")
         user_metadata: dict[str, Any] = {"request_id": item.request_id}
+        if item.system_wake:
+            user_metadata["source"] = "subagent_handoff"
+            user_metadata["reactive_wake"] = True
         if item.voice_mode:
             user_metadata["channel"] = "voice"
             user_metadata["voice_mode"] = True
@@ -595,6 +603,7 @@ class RunCoordinator:
                 "embodiment": item.embodiment,
                 "client_controls": item.client_controls,
                 "voice_mode": bool(item.voice_mode),
+                "reactive_wake": bool(item.system_wake),
                 "image_attachments": [dict(img) for img in item.image_attachments],
                 "outbound_media": [],
             }
@@ -744,10 +753,7 @@ class RunCoordinator:
             if review:
                 error = review["error"]
             content = f"Run interrupted. {error}"
-            parts = (
-                [{"type": "text", "text": content}] if review
-                else self._hub.transcript_parts(item.session_id, item.request_id, content)
-            )
+            parts = [{"type": "text", "text": content}] if review else self._hub.transcript_parts(item.session_id, item.request_id, content)
             for part in parts:
                 if part["type"] == "tool" and part["status"] == "running":
                     part.update(status="failed", error="Interrupted before a result was confirmed.")
@@ -755,18 +761,16 @@ class RunCoordinator:
                 item.session_id, "assistant", content,
                 metadata={"request_id": item.request_id, "verdict": "outcome_unknown" if review else "failed", "presentation": parts},
             )
-            err_payload = {"ok": False, "error": error, "presentation": parts}
-            settle("failed", err_payload)
+            settle("failed", {"ok": False, "error": error, "presentation": parts})
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._safe_set_status(item.session_id, "queued" if next_q else "idle")
             try:
-                failed_evt = {
+                self._hub.publish(item.session_id, "run.failed", {
                     "request_id": item.request_id, "error": error, "content": content,
                     **({"verdict": review["verdict"]} if review else {}),
                     "queue_remaining": len(next_q), "queue": next_q,
-                }
-                self._hub.publish(item.session_id, "run.failed", failed_evt, generation=gen)
+                }, generation=gen)
             except Exception:  # noqa: BLE001
                 logger.debug("Suppressed exception", exc_info=True)
             if not item.future.done():

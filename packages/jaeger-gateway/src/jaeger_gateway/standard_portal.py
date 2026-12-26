@@ -25,7 +25,9 @@ def database(root):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.stat().st_mode & 0o077:
         raise PermissionError("Private directory required")
-    db = sqlite3.connect(root / "members.db", isolation_level=None)
+    db = sqlite3.connect(root / "members.db", timeout=15.0, isolation_level=None)
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=5000")
     db.execute(
         "CREATE TABLE IF NOT EXISTS members(name TEXT PRIMARY KEY, verifier BLOB NOT NULL, memory TEXT DEFAULT '', history TEXT DEFAULT '[]')"
     )

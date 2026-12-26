@@ -439,7 +439,7 @@ def create_gateway_app(
     register_agent_profile_routes(app, store)
     from .navigation_market import read_market
     register_navigation_routes(app, store, inbox=inbox, readers={
-        'market': partial(read_market, extensions=extensions, plugin_runtime=plugins),
+        'market': partial(read_market, extensions=extensions, plugin_runtime=plugins, runtime=navigation_runtime),
         'agents': partial(read_agents, runtime=navigation_runtime),
         'connections': partial(read_connections, runtime=navigation_runtime),
         'routines': partial(read_routines, runtime=navigation_runtime),
@@ -526,6 +526,10 @@ def create_gateway_app(
                 SubsystemSpec(name="integrations", start_fn=channel_ingress.start, stop_fn=channel_ingress.stop)
             )
 
+    if isinstance(grokbot_team, Mapping) and grokbot_team.get("agent_runtime") is not None:
+        from .compat.hermes.phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+
+        app[PHONE_RUNTIME_KEY] = grokbot_team["agent_runtime"]
     register_canonical_ws_routes(
         app,
         store=store,
@@ -666,6 +670,16 @@ def create_gateway_app(
     register_paperclip_adapter_routes(app)
     register_worldview_routes(app, store=store, hub=hub, worldview_provider=worldview_provider)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
+    app["state_dir"] = _parity_state_dir
+    if global_bus is not None and hasattr(global_bus, "on_event"):
+        from .routes_nexus_v1 import sync_approval_mode_from_autonomy
+
+        def _on_policy_changed(ev: Any) -> None:
+            pl = ev.get("payload") if isinstance(ev, Mapping) and "payload" in ev else getattr(ev, "payload", ev)
+            if isinstance(pl, Mapping) and pl.get("autonomy_mode"):
+                sync_approval_mode_from_autonomy(app, _parity_state_dir, str(pl["autonomy_mode"]))
+
+        global_bus.on_event("approval.policy_changed", _on_policy_changed)
     register_core_groups_routes(app, store, governor=governor, state_dir=_parity_state_dir, global_bus=global_bus)
     register_personal_life_routes(app, state_dir=_parity_state_dir)
     register_intelligence_routes(

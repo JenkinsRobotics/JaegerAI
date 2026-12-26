@@ -1,14 +1,5 @@
 # health: allow JH009 -- pre-existing 1300-line module on origin/master; split tracked separately
-"""Per-bot stateful Routines (with Progress Notes), Silent Follow-Ups, and Async Bot Exchanges.
-
-Clean-room Python / SQLite WAL implementation inspired by Codync (Apache-2.0) and Rakazo (Apache-2.0):
-- Every routine belongs to a specific bot, supports cron/interval/webhook/event triggers, optional folder
-  binding, and carries a durable whole-replacement Progress Note (<= 2,000 tokens, injection/secret scanned).
-- Bots can schedule one-shot Follow-Ups directly in their chat/room with `(pass)` silent suppression and
-  configurable chain/waiting brakes.
-- Bot-to-bot `message_bot` exchanges are strictly asynchronous, persisted in SQLite WAL, and collapsible
-  into compact pair conversation sheets (`"3 messages with @ops"`).
-"""
+"""Per-bot stateful Routines (with Progress Notes), Silent Follow-Ups, and Async Bot Exchanges."""
 
 from __future__ import annotations
 
@@ -1198,6 +1189,7 @@ class BotExchangeStore:
         text: str,
         hops: int = 0,
         hop_chain: Sequence[str] | None = None,
+        agent_created_at: float | None = None,
     ) -> dict[str, Any]:
         src = str(source_bot_id or "").strip().lower()
         dst = str(target_bot_id or "").strip().lower()
@@ -1212,7 +1204,7 @@ class BotExchangeStore:
         if not chain:
             chain = [src, dst]
         eid = f"bx_{uuid.uuid4().hex[:10]}"
-        now = time.time()
+        now = max(time.time(), float(agent_created_at or 0.0))
         with self._lock, self._connect() as conn:
             conn.execute(
                 """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain, created_at, updated_at)
@@ -1255,25 +1247,27 @@ class BotExchangeStore:
             row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
         return self._row_to_dict(row)
 
-    def agent_history(self, bot_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+    def agent_history(self, bot_id: str, *, limit: int = 100, since: float | None = None) -> list[dict[str, Any]]:
         """Recent incoming and outgoing handoffs, including late replies."""
-        agent = bot_id.strip().lower()
-        with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                """SELECT * FROM bot_exchanges WHERE source_bot_id = ? OR target_bot_id = ?
-                   ORDER BY updated_at DESC, rowid DESC LIMIT ?""",
-                (agent, agent, max(1, min(limit, 200))),
-            ).fetchall()
-        return [self._row_to_dict(row) for row in reversed(rows)]
-
-    def pair_conversation(self, bot_a: str, bot_b: str, *, limit: int = 200) -> list[dict[str, Any]]:
-        a, b = str(bot_a).strip().lower(), str(bot_b).strip().lower()
+        agent, cap, min_ts = bot_id.strip().lower(), max(1, min(limit, 200)), (float(since) if since is not None else -1.0)
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 """SELECT * FROM bot_exchanges
-                   WHERE (source_bot_id = ? AND target_bot_id = ?) OR (source_bot_id = ? AND target_bot_id = ?)
+                   WHERE (source_bot_id = ? OR target_bot_id = ?) AND created_at >= ?
+                   ORDER BY updated_at DESC, rowid DESC LIMIT ?""",
+                (agent, agent, min_ts, cap),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in reversed(rows)]
+
+    def pair_conversation(self, bot_a: str, bot_b: str, *, limit: int = 200, since: float | None = None) -> list[dict[str, Any]]:
+        a, b, cap, min_ts = str(bot_a).strip().lower(), str(bot_b).strip().lower(), max(1, min(int(limit), 200)), (float(since) if since is not None else -1.0)
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM bot_exchanges
+                   WHERE ((source_bot_id = ? AND target_bot_id = ?) OR (source_bot_id = ? AND target_bot_id = ?))
+                     AND created_at >= ?
                    ORDER BY created_at ASC LIMIT ?""",
-                (a, b, b, a, max(1, min(int(limit), 200))),
+                (a, b, b, a, min_ts, cap),
             ).fetchall()
         return [self._row_to_dict(r) for r in rows]
 

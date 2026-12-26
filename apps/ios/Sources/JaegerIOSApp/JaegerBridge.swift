@@ -3,10 +3,13 @@ import WebKit
 import JaegerIOSShellCore
 
 /// Receives `window.webkit.messageHandlers.jaegerIOS` messages and forwards
-/// scene / safe-area facts to the page. Holds no UI.
+/// scene / safe-area / keyboard / network / Apple Intelligence facts to the page. Holds no UI.
 final class JaegerBridge: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
     var onReload: (() -> Void)?
+    var onOpenGatewaySwitcher: (() -> Void)?
+    var onLiveActivity: ((String, String, String, String, Double?, Bool) -> Void)?
+    var onHandoff: ((String, String) -> Void)?
     private(set) var pageReady = false
 
     static func makeUserScripts() -> [WKUserScript] {
@@ -25,9 +28,48 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
         switch BridgeCodec.decode(message.body) {
         case .ready:
             pageReady = true
-            (webView?.navigationDelegate as? JaegerWebViewController)?.forwardScene(force: true)
+            let controller = webView?.navigationDelegate as? JaegerWebViewController
+            controller?.forwardScene(force: true)
+            controller?.forwardCapabilitiesAndNetwork()
         case .reload:
             onReload?()
+        case .haptic(let style):
+            Task { @MainActor in JaegerHaptics.trigger(style) }
+        case .openGatewaySwitcher:
+            onOpenGatewaySwitcher?()
+        case .notify(let title, let body):
+            JaegerNotifications.post(title: title, body: body)
+        case .appleIntelligence(let requestId, let prompt):
+            Task { [weak self] in
+                let result = await JaegerAppleIntelligence.respond(to: prompt)
+                await MainActor.run {
+                    self?.sendAppleIntelligenceResult(
+                        requestId: requestId,
+                        ok: result.ok,
+                        text: result.text,
+                        error: result.error
+                    )
+                }
+            }
+        case .appleIntelligenceStream(let requestId, let prompt):
+            Task { [weak self] in
+                await JaegerAppleIntelligence.stream(prompt: prompt) { chunk, done, error in
+                    await MainActor.run {
+                        self?.sendAppleIntelligenceChunk(
+                            requestId: requestId,
+                            chunk: chunk,
+                            done: done,
+                            error: error
+                        )
+                    }
+                }
+            }
+        case .liveActivity(let action, let sessionId, let title, let step, let progress, let needsApproval):
+            onLiveActivity?(action, sessionId, title, step, progress, needsApproval)
+        case .audioSession(let mode):
+            JaegerAudioSession.configure(mode: mode)
+        case .handoff(let sessionId, let title):
+            onHandoff?(sessionId, title)
         case .unknown, .none:
             break
         }
@@ -39,5 +81,54 @@ final class JaegerBridge: NSObject, WKScriptMessageHandler {
 
     func sendScene(_ payload: BridgeCodec.ScenePayload) {
         webView?.evaluateJavaScript(BridgeCodec.sceneScript(payload), completionHandler: nil)
+    }
+
+    func sendKeyboard(height: Double, visible: Bool) {
+        webView?.evaluateJavaScript(BridgeCodec.keyboardScript(height: height, visible: visible), completionHandler: nil)
+    }
+
+    func sendNetwork(_ snap: JaegerNetworkMonitor.Snapshot) {
+        webView?.evaluateJavaScript(
+            BridgeCodec.networkScript(
+                online: snap.online,
+                interface: snap.interface,
+                constrained: snap.constrained,
+                expensive: snap.expensive
+            ),
+            completionHandler: nil
+        )
+    }
+
+    func sendCapabilities() {
+        webView?.evaluateJavaScript(
+            BridgeCodec.capabilitiesScript(
+                appleIntelligence: JaegerAppleIntelligence.isAvailable,
+                haptics: true,
+                notifications: true
+            ),
+            completionHandler: nil
+        )
+    }
+
+    func sendAppleIntelligenceResult(requestId: String, ok: Bool, text: String?, error: String?) {
+        webView?.evaluateJavaScript(
+            BridgeCodec.appleIntelligenceResultScript(requestId: requestId, ok: ok, text: text, error: error),
+            completionHandler: nil
+        )
+    }
+
+    func sendAppleIntelligenceChunk(requestId: String, chunk: String, done: Bool, error: String?) {
+        webView?.evaluateJavaScript(
+            BridgeCodec.appleIntelligenceChunkScript(requestId: requestId, chunk: chunk, done: done, error: error),
+            completionHandler: nil
+        )
+    }
+
+    func sendSharedPayload(text: String?, url: String?) {
+        webView?.evaluateJavaScript(BridgeCodec.sharePayloadScript(text: text, url: url), completionHandler: nil)
+    }
+
+    func sendIntentAction(action: String, prompt: String?) {
+        webView?.evaluateJavaScript(BridgeCodec.intentActionScript(action: action, prompt: prompt), completionHandler: nil)
     }
 }

@@ -187,6 +187,8 @@ def close_runtime(rt: Any, *, hook_timeout_s: float = 3.0) -> None:
         rt._scheduler_thread.join(timeout=min(3.0, hook_timeout_s))
     if getattr(rt, "cognition", None) is not None and hasattr(rt.cognition, "stop"):
         _run_bounded_close("cognition", rt.cognition.stop, timeout_s=hook_timeout_s)
+    if getattr(rt, "reactive_wake", None) is not None and hasattr(rt.reactive_wake, "close"):
+        _run_bounded_close("reactive_wake", rt.reactive_wake.close, timeout_s=hook_timeout_s)
     if getattr(rt, "board_dispatcher", None) is not None and hasattr(rt.board_dispatcher, "stop"):
         _run_bounded_close("board_dispatcher", rt.board_dispatcher.stop, timeout_s=hook_timeout_s)
     if getattr(rt, "pty", None) is not None:

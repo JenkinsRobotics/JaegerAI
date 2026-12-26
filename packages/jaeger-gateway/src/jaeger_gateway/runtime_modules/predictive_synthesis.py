@@ -14,7 +14,7 @@ from jaeger_orchestration import BoardError
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
-from ..store import MAIN_CHAT_SESSION_ID
+from ..store import MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
 import logging
 
 logger = logging.getLogger(__name__)
@@ -54,12 +54,15 @@ def owner_plan_forecast(rt: Any) -> dict[str, Any]:
 def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = ctx.get("session_id")
-    if not ctx.get("owner_local") or sid != MAIN_CHAT_SESSION_ID or _TRUSTED_SUPERVISED_SESSION.get() != sid:
+    dispatch_sid = resolve_dispatch_session_id(rt)
+    allowed_sids = {MAIN_CHAT_SESSION_ID, dispatch_sid}
+    if not ctx.get("owner_local") or sid not in allowed_sids or _TRUSTED_SUPERVISED_SESSION.get() != sid:
         raise PermissionError("Work plan proposals require an interactive local owner turn in Main Chat.")
     if rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
         raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")
     prompt = str(ctx.get("owner_prompt") or "").strip()
-    if not prompt or prompt.startswith(("/", "[SCHEDULED JOB")):
+    has_slash_workflow = bool(ctx.get("slash_workflows"))
+    if not prompt or prompt.startswith("[SCHEDULED JOB") or (prompt.startswith("/") and not has_slash_workflow):
         raise ValueError("A plan needs a conversational owner request or signal.")
     if re.search(r"\b(?:do not|don't|don’t|never)\s+(?:start|build|run|execute|change|do|save|queue|propose)\b|"
                  r"\b(?:cancel (?:that|it)|never mind|already (?:done|finished)|just (?:answer|explain))\b",
@@ -70,13 +73,24 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("Choose requested or inferred for the proposal kind.")
     if kind == "inferred" and not plan_discovery_enabled(rt):
         raise PermissionError("Inferred suggestions are disabled in the current initiative settings.")
+    goal_link = str(args.get("goal_id") or ctx.get("goal_id") or "").strip()[:80]
+    source_payload: dict[str, Any] = {
+        "kind": kind,
+        "session_id": sid,
+        "message_id": ctx.get("message_id"),
+        "request_id": ctx.get("request_id"),
+        "excerpt": " ".join(prompt.split())[:220],
+    }
+    if goal_link:
+        source_payload["goal_id"] = goal_link
     plan = rt.task_board.suggest_plan(
-        source={"kind": kind, "session_id": sid, "message_id": ctx.get("message_id"),
-                "request_id": ctx.get("request_id"), "excerpt": " ".join(prompt.split())[:220]},
+        source=source_payload,
         title=args.get("title"), reason=args.get("reason"), items=args.get("items"),
     )
+    review_only = bool(ctx.get("slash_plan_review_only") or args.get("review_only"))
     auto_run = (
-        kind == "requested"
+        not review_only
+        and kind == "requested"
         and plan.get("state") == "suggested"
         and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
         and rt.authorized_grants.get_settings().owner_autonomy
@@ -100,7 +114,15 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
                 "auto_queued": False,
                 "message": f"Saved for review in Assignments & autonomy (could not auto-queue: {exc}).",
             }
-    result = {"ok": True, "plan": plan, "message": "Saved for review in Assignments & autonomy. No work was queued."}
+    rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
+    result = {
+        "ok": True,
+        "plan": plan,
+        "message": (
+            "Plan saved for your review. Click **Proceed** on the plan card in chat (or in Assignments & autonomy) "
+            "to approve and execute all steps continuously."
+        ),
+    }
     if kind == "inferred":
         try:
             result["review_forecast"] = owner_plan_forecast(rt)

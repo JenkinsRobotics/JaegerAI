@@ -21,8 +21,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.*/
 import {useCallback, useEffect, useState} from 'react';
-import {ArrowLeft, Check, LayoutGrid, List, Mail, Package, Plus, Search, SlidersHorizontal} from 'lucide-react';
-import type {MailStewardStatusSnapshot} from '../gateway/types';
+import {ArrowLeft, Check, Cpu, LayoutGrid, List, Mail, Package, Plus, Search, SlidersHorizontal} from 'lucide-react';
+import type {MailStewardStatusSnapshot, SystemModuleEntry, SystemModulesSnapshot} from '../gateway/types';
 import {deriveMarketAddonState, formatMailStewardError} from '../settings/mail-steward-model';
 import type {MarketProps} from './shared';
 import './market.css';
@@ -227,6 +227,130 @@ function AutomatedEmailAddon({gateway, go, matches}: Pick<MarketProps, 'gateway'
   );
 }
 
+function SystemModulesSection({gateway, matches}: Pick<MarketProps, 'gateway'> & {matches:(text:string)=>boolean}) {
+  const [snap, setSnap] = useState<SystemModulesSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [savingId, setSavingId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    if (!gateway.getSystemModules) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    try {
+      setSnap(await gateway.getSystemModules());
+    } catch {
+      setError('Could not load Jaeger feature modules.');
+    } finally {
+      setLoading(false);
+    }
+  }, [gateway]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  if (!gateway.getSystemModules) return null;
+
+  const visible = (snap?.modules ?? []).filter(m =>
+    matches(`${m.label} ${m.description} ${m.id} ${m.kind}`)
+  );
+
+  async function onToggle(mod: SystemModuleEntry) {
+    if (savingId || !gateway.setSystemModule) return;
+    setSavingId(mod.id);
+    setError('');
+    try {
+      setSnap(await gateway.setSystemModule(mod.id, !mod.enabled));
+    } catch {
+      setError(`Could not update ${mod.label}.`);
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function onPreset(presetId: string) {
+    if (savingId || !gateway.applyModulePreset) return;
+    setSavingId(`preset:${presetId}`);
+    setError('');
+    try {
+      setSnap(await gateway.applyModulePreset(presetId));
+    } catch {
+      setError(`Could not apply ${presetId} preset.`);
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  const kindLabel = (k: string) =>
+    k === 'input' ? 'Sense / Input' : k === 'interface' ? 'Hardware & Interface' : 'Platform Capability';
+
+  return (
+    <section className="nm-addons" aria-label="Jaeger features and modules">
+      <div className="nm-section-head">
+        <h2>Features &amp; modules</h2>
+        <p>Every Jaeger capability, hardware interface, and sense is listed here—toggle any feature on or off at runtime.</p>
+      </div>
+      {!!snap?.presets.length && (
+        <div className="nm-presets" role="group" aria-label="Module presets">
+          {snap.presets.map(p => (
+            <button
+              key={p.id}
+              type="button"
+              disabled={!!savingId}
+              aria-pressed={snap.preset === p.id}
+              title={p.description}
+              onClick={() => void onPreset(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="nm-addon-error" role="alert">
+          {error}{' '}
+          <button type="button" onClick={() => void load()}>Retry</button>
+        </p>
+      )}
+      {loading && !snap && <p role="status">Loading Jaeger modules…</p>}
+      {snap && !!visible.length && (
+        <div className="nm-grid">
+          {visible.map(mod => {
+            const busy = savingId === mod.id;
+            const status = mod.enabled
+              ? (mod.running ? 'Enabled · Running' : 'Enabled')
+              : 'Off';
+            return (
+              <article key={mod.id} className="nm-addon-card" data-enabled={mod.enabled}>
+                <div className="nm-name"><Cpu size={18}/>{mod.label}</div>
+                <p>{mod.description}</p>
+                <p className="nm-addon-meta">
+                  <strong>{status}</strong> · {kindLabel(mod.kind)}
+                  {mod.requires_hardware ? ' · Hardware' : ''}
+                </p>
+                <div className="nm-addon-actions">
+                  <button
+                    type="button"
+                    role="switch"
+                    disabled={!!savingId}
+                    aria-checked={mod.enabled}
+                    aria-label={mod.enabled ? `Turn off ${mod.label}` : `Turn on ${mod.label}`}
+                    onClick={() => void onToggle(mod)}
+                  >
+                    {busy ? 'Saving…' : mod.enabled ? 'Turn off' : 'Turn on'}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function NoResults({clear}:{clear:()=>void}) {
   return <p role="status">No matches. <button onClick={clear}>Clear search</button></p>;
 }
@@ -258,6 +382,7 @@ export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:Mar
       </div>
     </div>
     {tab!=='tools' ? <Catalog key={tab} kind={tab} gateway={gateway} matches={matches} clear={clear}/> : <>
+      <SystemModulesSection gateway={gateway} matches={matches}/>
       <AutomatedEmailAddon gateway={gateway} go={go} matches={matches}/>
       <div className="nm-section-head">
         <h2>Sidebar shortcuts</h2>

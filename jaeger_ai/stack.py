@@ -150,6 +150,10 @@ def _gateway_pidfile() -> Path:
     return _state_dir() / "run" / "gateway.pid"
 
 
+def _gateway_lockfile() -> Path:
+    return _state_dir() / "run" / "gateway.lock"
+
+
 def _user_domain() -> str:
     return f"gui/{os.getuid()}"
 
@@ -292,6 +296,67 @@ def _read_pidfile(path: Path) -> int | None:
         return pid if pid > 1 else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _read_lockfile_pid(path: Path) -> int | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8").strip())
+        if isinstance(data, dict) and isinstance(data.get("pid"), int) and data["pid"] > 1:
+            return int(data["pid"])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _pid_matches_jaeger(pid: int) -> bool:
+    """Verify a live OS PID belongs to Jaeger before signaling a potentially recycled pidfile entry."""
+    if pid <= 1:
+        return False
+    try:
+        proc = subprocess.run(
+            ["ps", "-p", str(pid), "-o", "command="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        cmd = (proc.stdout or "").strip()
+        if proc.returncode == 0 and cmd:
+            return "jaeger" in cmd.lower()
+    except Exception:  # noqa: BLE001
+        pass
+    return True
+
+
+def _find_orphaned_standard_portal_pids() -> list[int]:
+    """Locate legacy detached `jaeger_gateway.standard_portal` processes owned by the current user."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return []
+    out: list[int] = []
+    try:
+        proc = subprocess.run(
+            ["ps", "-u", str(os.getuid()), "-o", "pid=,command="],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+        if proc.returncode != 0:
+            return []
+        me = os.getpid()
+        for line in (proc.stdout or "").splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) != 2:
+                continue
+            try:
+                pid = int(parts[0])
+            except ValueError:
+                continue
+            if pid > 1 and pid != me and "jaeger_gateway.standard_portal" in parts[1]:
+                out.append(pid)
+    except Exception:  # noqa: BLE001
+        return []
+    return out
 
 
 def _spawn_detached_gateway() -> int:
@@ -722,10 +787,19 @@ def _stop_service(service: ServiceDef, *, wait_timeout: float = 5.0) -> tuple[bo
 
     if service.id == "gateway":
         pidfile = _gateway_pidfile()
-        pid = _read_pidfile(pidfile)
-        if pid is not None and pid > 1 and pid not in tracked_pids and _pid_alive(pid):
-            tracked_pids.append(pid)
-            _signal_pid(pid, signal.SIGTERM)
+        lock_pid = _read_lockfile_pid(_gateway_lockfile())
+        file_pid = _read_pidfile(pidfile)
+        for cand_pid in (lock_pid, file_pid):
+            if (
+                cand_pid is not None
+                and cand_pid > 1
+                and cand_pid != os.getpid()
+                and cand_pid not in tracked_pids
+                and _pid_alive(cand_pid)
+                and _pid_matches_jaeger(cand_pid)
+            ):
+                tracked_pids.append(cand_pid)
+                _signal_pid(cand_pid, signal.SIGTERM)
         # Also detect an unmanaged Gateway live on :33418 (e.g., started via `./jaeger start`).
         gw_ok, gw_payload = _probe_http(
             f"http://{_gateway_host()}:{_gateway_port()}/health",
@@ -735,6 +809,10 @@ def _stop_service(service: ServiceDef, *, wait_timeout: float = 5.0) -> tuple[bo
         if isinstance(live_pid, int) and live_pid > 1 and live_pid != os.getpid() and live_pid not in tracked_pids and _pid_alive(live_pid):
             tracked_pids.append(live_pid)
             _signal_pid(live_pid, signal.SIGTERM)
+        for portal_pid in _find_orphaned_standard_portal_pids():
+            if portal_pid not in tracked_pids and _pid_alive(portal_pid):
+                tracked_pids.append(portal_pid)
+                _signal_pid(portal_pid, signal.SIGTERM)
         if not booted_out:
             try:
                 pidfile.unlink(missing_ok=True)

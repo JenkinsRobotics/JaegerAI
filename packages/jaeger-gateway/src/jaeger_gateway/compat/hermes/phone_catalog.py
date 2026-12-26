@@ -1,5 +1,6 @@
 import logging
 import re
+from typing import Any
 
 from jaeger_models import model_capabilities
 from jaeger_models.antigravity_cli import strip_agy_effort_suffix
@@ -12,21 +13,166 @@ _SMART_DASH_FLAG_RE = re.compile(r"[\u2012\u2013\u2014\u2015](provider|reasoning
 
 _PROVIDER_PRIORITY: tuple[str, ...] = (
     "codex",
+    "openai-codex",
     "chatgpt",
+    "anthropic",
+    "claude",
     "xai-oauth",
     "grok",
+    "xai",
     "agy-gemini",
     "agy-claude",
     "agy-acp",
+    "gemini",
+    "gemini-cli",
+    "openai",
+    "openai-api",
+    "openrouter",
+    "deepseek",
+    "zai",
+    "kimi-coding",
+    "minimax",
     "omlx",
     "gguf",
-    "ollama_cloud",
     "ollama",
-    "openai",
+    "ollama_cloud",
+)
+
+_HERMES_PROVIDER_META: dict[str, dict[str, Any]] = {
+    "codex": {
+        "name": "ChatGPT or Codex Subscription",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["openai-codex", "chatgpt", "chatgpt-codex"],
+    },
+    "openai-codex": {
+        "name": "ChatGPT or Codex Subscription",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["codex", "chatgpt"],
+    },
+    "chatgpt": {
+        "name": "ChatGPT or Codex Subscription",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["openai-codex", "codex"],
+    },
+    "openai": {
+        "name": "OpenAI API",
+        "auth_type": "api_key",
+        "key_env": "OPENAI_API_KEY",
+        "source": "canonical",
+        "aliases": ["openai-api"],
+    },
+    "anthropic": {
+        "name": "Anthropic",
+        "auth_type": "api_key",
+        "key_env": "ANTHROPIC_API_KEY",
+        "source": "canonical",
+        "aliases": ["claude"],
+    },
+    "claude": {
+        "name": "Claude Code",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["anthropic"],
+    },
+    "xai-oauth": {
+        "name": "xAI Grok OAuth (SuperGrok / Premium+)",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["xai", "x-ai", "grok", "grok-oauth"],
+    },
+    "grok": {
+        "name": "xAI Grok (Subscription)",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["xai-oauth", "xai"],
+    },
+    "xai": {
+        "name": "xAI",
+        "auth_type": "api_key",
+        "key_env": "XAI_API_KEY",
+        "source": "canonical",
+        "aliases": ["x-ai"],
+    },
+    "agy-gemini": {
+        "name": "Gemini (Antigravity)",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["antigravity", "google"],
+    },
+    "agy-claude": {
+        "name": "Claude (Antigravity)",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["antigravity"],
+    },
+    "agy-acp": {
+        "name": "Antigravity",
+        "auth_type": "oauth",
+        "source": "canonical",
+        "aliases": ["antigravity"],
+    },
+    "gemini": {
+        "name": "Google Gemini",
+        "auth_type": "api_key",
+        "key_env": "GEMINI_API_KEY",
+        "source": "canonical",
+        "aliases": ["google"],
+    },
+    "openrouter": {
+        "name": "OpenRouter",
+        "auth_type": "api_key",
+        "key_env": "OPENROUTER_API_KEY",
+        "source": "canonical",
+        "aliases": [],
+    },
+    "omlx": {
+        "name": "oMLX (Local)",
+        "auth_type": "local",
+        "source": "local",
+        "aliases": ["omlx_local", "local"],
+    },
+    "gguf": {
+        "name": "Local GGUF",
+        "auth_type": "local",
+        "source": "local",
+        "aliases": ["local_gguf", "local"],
+    },
+    "ollama": {
+        "name": "Ollama (Local)",
+        "auth_type": "local",
+        "source": "local",
+        "aliases": ["ollama_local"],
+    },
+    "ollama_cloud": {
+        "name": "Ollama Cloud",
+        "auth_type": "api_key",
+        "key_env": "OLLAMA_API_KEY",
+        "source": "canonical",
+        "aliases": ["ollama-cloud"],
+    },
+    "deepseek": {
+        "name": "DeepSeek",
+        "auth_type": "api_key",
+        "key_env": "DEEPSEEK_API_KEY",
+        "source": "canonical",
+        "aliases": [],
+    },
+}
+
+_UNCONFIGURED_SKELETON_ORDER: tuple[str, ...] = (
+    "codex",
     "anthropic",
+    "xai-oauth",
+    "xai",
+    "openai",
     "gemini",
     "openrouter",
-    "xai",
+    "ollama_cloud",
+    "omlx",
+    "ollama",
 )
 
 _PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
@@ -108,19 +254,39 @@ def _display_bare_model(slug: str, bare: str) -> str:
     return bare
 
 
+def _extract_slug_and_bare(m: dict) -> tuple[str, str] | None:
+    """Resolve (provider_slug, bare_model_name) from a Jaeger inventory model dict."""
+    mid = m.get("id")
+    if not isinstance(mid, str) or not mid:
+        return None
+    raw_prov = str(m.get("provider") or "").strip()
+    if raw_prov == "ollama_cloud":
+        return ("ollama_cloud", mid) if _ok_model(mid) else None
+    if raw_prov in ("ollama", "ollama_local", "ollama_remote"):
+        bare = mid.split(":", 1)[1] if mid.startswith("ollama:") else mid
+        return ("ollama", bare) if _ok_model(bare) else None
+    if raw_prov in ("omlx_local", "omlx_remote"):
+        raw_prov = "omlx"
+    elif raw_prov == "local_gguf":
+        raw_prov = "gguf"
+    p = _parts(mid)
+    if p:
+        slug, bare = p
+        return slug, _display_bare_model(slug, bare)
+    if raw_prov and raw_prov not in ("default", "active") and _ok(raw_prov) and _ok_model(mid):
+        return raw_prov, _display_bare_model(raw_prov, mid)
+    return None
+
+
 def options(data, selected):
     groups, labels = {}, {}
     for m in (data or {}).get("models") or ():
         if not isinstance(m, dict) or m.get("chat_capable") is not True:
             continue
-        p = _parts(m.get("id"))
-        if not p:
+        extracted = _extract_slug_and_bare(m)
+        if not extracted:
             continue
-        if m.get("provider") == "ollama_cloud":
-            slug, bare = "ollama_cloud", m["id"]
-        else:
-            slug, bare = p
-            bare = _display_bare_model(slug, bare)
+        slug, bare = extracted
         bucket = groups.setdefault(slug, [])
         if bare not in bucket:
             bucket.append(bare)
@@ -128,10 +294,18 @@ def options(data, selected):
             lab = _label(m.get("provider_label"))
             if lab:
                 labels[slug] = lab
-    sel = (("ollama_cloud", selected) if selected in groups.get("ollama_cloud", ())
-           else _parts(selected))
+    sel_raw = str(selected or "").strip()
+    if sel_raw.lower() == "default":
+        sel_raw = str((data or {}).get("active") or (data or {}).get("selected_model") or "").strip()
+    sel = (("ollama_cloud", sel_raw) if sel_raw in groups.get("ollama_cloud", ())
+           else _parts(sel_raw))
+    if not sel and sel_raw:
+        for slug, mods in groups.items():
+            if sel_raw in mods:
+                sel = (slug, sel_raw)
+                break
     cur_p, cur_m = ("", "") if not sel else (sel[0], _display_bare_model(sel[0], sel[1]))
-    if sel:
+    if sel and cur_p not in ("default", "active"):
         bucket = groups.setdefault(cur_p, [])
         if cur_m not in bucket:
             bucket.append(cur_m)
@@ -139,7 +313,14 @@ def options(data, selected):
     for slug in sorted(groups, key=_provider_sort_key):
         # Preserve curated newest-first catalog ordering instead of alphabetical scrambling.
         mods = list(groups[slug])
-        providers.append({"slug": slug, "name": labels.get(slug, slug), "is_current": slug == cur_p, "models": mods, "total_models": len(mods)})
+        meta = _HERMES_PROVIDER_META.get(slug, {})
+        providers.append({
+            "slug": slug,
+            "name": labels.get(slug) or meta.get("name") or slug,
+            "is_current": slug == cur_p,
+            "models": mods,
+            "total_models": len(mods),
+        })
     return {"model": cur_m, "provider": cur_p, "providers": providers}
 
 _CLOUD_PROVIDERS = frozenset({
@@ -169,8 +350,13 @@ def local_choice(data, provider, model):
     for m in (data or {}).get("models") or ():
         if not isinstance(m, dict):
             continue
-        if m.get("id") == want and m.get("chat_capable") is True and m.get("is_cloud") is False:
-            return want
+        mid = m.get("id")
+        mprov = str(m.get("provider") or "")
+        matched = mid == want or (
+            provider == "ollama" and mid == model and mprov in ("ollama", "ollama_local")
+        )
+        if matched and m.get("chat_capable") is True and m.get("is_cloud") is False:
+            return mid
     raise ValueError("unmatched")
 
 
@@ -291,24 +477,67 @@ def _model_caps_for_phone(data, slug: str, name: str) -> dict:
     return entry
 
 
-def picker(data, selected):
+def _format_provider_usage(raw_usage: dict) -> dict:
+    """Format usage in Hermes `ProviderUsage` shape (`windows`) while retaining `remaining_percent`."""
+    remaining = max(0.0, min(100.0, float(raw_usage["remaining_percent"])))
+    used = round(100.0 - remaining, 2)
+    window: dict[str, Any] = {
+        "label": str(raw_usage.get("label") or "Allowance"),
+        "used_percent": used,
+        "scope": "account",
+    }
+    resets_at = raw_usage.get("resets_at")
+    if resets_at:
+        window["resets_at"] = str(resets_at)
+    out: dict[str, Any] = {
+        "windows": [window],
+        "remaining_percent": remaining,
+    }
+    if resets_at:
+        out["resets_at"] = str(resets_at)
+    return out
+
+
+def _extract_model_pricing(m: dict) -> dict | None:
+    raw = m.get("pricing")
+    if not isinstance(raw, dict):
+        return None
+    inp = raw.get("input_per_1m") if "input_per_1m" in raw else raw.get("input")
+    out = raw.get("output_per_1m") if "output_per_1m" in raw else raw.get("output")
+    is_free = bool(raw.get("free")) or (inp == 0 and out == 0)
+    if inp is None and out is None and not is_free:
+        return None
+    return {
+        "input": f"${inp}/M" if isinstance(inp, (int, float)) else str(inp or ""),
+        "output": f"${out}/M" if isinstance(out, (int, float)) else str(out or ""),
+        "free": is_free,
+    }
+
+
+def picker(data, selected, *, include_unconfigured: bool = False):
     result = dict(options(data, selected))
-    usage_by_slug = {}
+    usage_by_slug: dict[str, dict] = {}
+    pricing_by_slug: dict[str, dict[str, dict]] = {}
     for m in (data or {}).get("models") or ():
         if not isinstance(m, dict):
             continue
-        p = _parts(m.get("id"))
-        slug = "ollama_cloud" if m.get("provider") == "ollama_cloud" else (p[0] if p else "")
+        extracted = _extract_slug_and_bare(m)
+        if not extracted:
+            continue
+        slug, bare = extracted
         u = m.get("provider_usage")
         if slug and slug not in usage_by_slug and isinstance(u, dict) and isinstance(u.get("remaining_percent"), (int, float)):
-            usage_by_slug[slug] = {
-                "remaining_percent": float(u["remaining_percent"]),
-                **({"resets_at": str(u["resets_at"])} if u.get("resets_at") else {}),
-            }
+            usage_by_slug[slug] = _format_provider_usage(u)
+        pr = _extract_model_pricing(m)
+        if pr is not None:
+            pricing_by_slug.setdefault(slug, {})[bare] = pr
     rows = []
+    seen_slugs: set[str] = set()
     for row in result.get("providers") or []:
         item = dict(row)
-        slug = item.get("slug")
+        slug = str(item.get("slug") or "")
+        seen_slugs.add(slug)
+        meta = _HERMES_PROVIDER_META.get(slug, {})
         models = list(item.get("models") or [])
         selectable = []
         for name in models:
@@ -320,12 +549,57 @@ def picker(data, selected):
             selectable.append(name)
         item["selectable_models"] = selectable
         item["authenticated"] = bool(selectable)
+        item["is_user_defined"] = bool(meta.get("is_user_defined", False))
+        item["source"] = str(meta.get("source") or ("local" if slug in ("omlx", "gguf", "ollama") else "canonical"))
+        if meta.get("auth_type"):
+            item["auth_type"] = meta["auth_type"]
+        if meta.get("key_env"):
+            item["key_env"] = meta["key_env"]
+        if meta.get("aliases"):
+            item["aliases"] = list(meta["aliases"])
+        item["featured_models"] = []
         if slug in usage_by_slug:
             item["usage"] = usage_by_slug[slug]
+        if slug in pricing_by_slug:
+            item["pricing"] = pricing_by_slug[slug]
         item["capabilities"] = {
             name: _model_caps_for_phone(data, slug, name) for name in models
         }
         rows.append(item)
+    if include_unconfigured:
+        for slug in _UNCONFIGURED_SKELETON_ORDER:
+            if slug in seen_slugs:
+                continue
+            meta = _HERMES_PROVIDER_META.get(slug)
+            if not meta:
+                continue
+            auth_type = str(meta.get("auth_type") or "api_key")
+            key_env = str(meta.get("key_env") or "")
+            warning = (
+                f"paste {key_env} to activate"
+                if auth_type == "api_key" and key_env
+                else f"configure {meta['name']} in Jaeger Settings ({auth_type})"
+            )
+            skeleton: dict[str, Any] = {
+                "slug": slug,
+                "name": meta["name"],
+                "is_current": False,
+                "is_user_defined": False,
+                "source": str(meta.get("source") or "canonical"),
+                "auth_type": auth_type,
+                "authenticated": False,
+                "models": [],
+                "selectable_models": [],
+                "total_models": 0,
+                "featured_models": [],
+                "capabilities": {},
+                "warning": warning,
+            }
+            if key_env:
+                skeleton["key_env"] = key_env
+            if meta.get("aliases"):
+                skeleton["aliases"] = list(meta["aliases"])
+            rows.append(skeleton)
     result["providers"] = rows
     return result
 
@@ -480,8 +754,10 @@ def provider_config(pick):
             {
                 "id": row["slug"],
                 "label": row["name"],
-                "aliases": [],
+                "aliases": list(row.get("aliases") or []),
                 "authenticated": row["authenticated"],
+                **({"auth_type": row["auth_type"]} if row.get("auth_type") else {}),
+                **({"source": row["source"]} if row.get("source") else {}),
             }
             for row in pick.get("providers") or []
         ],

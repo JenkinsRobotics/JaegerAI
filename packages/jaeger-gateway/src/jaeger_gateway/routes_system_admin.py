@@ -726,7 +726,11 @@ def register_system_admin_routes(
         }
 
     async def diagnostics_summary(request: web.Request) -> web.Response:
-        from .routes_nexus_v1 import APPROVAL_MODE_KEY
+        from .routes_nexus_v1 import (
+            APPROVAL_MODE_KEY,
+            approval_mode_matches_autonomy,
+            autonomy_to_approval_mode,
+        )
 
         approval_mode_state = request.app.get(APPROVAL_MODE_KEY)
         approval_mode = (
@@ -734,6 +738,16 @@ def register_system_admin_routes(
             if isinstance(approval_mode_state, dict)
             else "ask"
         )
+        if runtime_info is not None:
+            try:
+                info = await asyncio.to_thread(runtime_info)
+                live_autonomy = str(info.get("autonomy_mode") or "").strip() if isinstance(info, Mapping) else ""
+                if live_autonomy and not approval_mode_matches_autonomy(approval_mode, live_autonomy):
+                    approval_mode = autonomy_to_approval_mode(live_autonomy)
+                    if isinstance(approval_mode_state, dict):
+                        approval_mode_state["mode"] = approval_mode
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not inspect live autonomy mode for diagnostics summary", exc_info=True)
         payload = await asyncio.to_thread(_build_diagnostics_summary, approval_mode)
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
 

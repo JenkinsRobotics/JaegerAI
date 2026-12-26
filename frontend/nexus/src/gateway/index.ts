@@ -23,6 +23,7 @@ import {
   asPromptControl,
   asRequestRespondResult,
   asSessionSnapshot,
+  type ClarifyChoiceOption,
   type Gateway,
   type GatewayEvent,
   type GatewayOptions,
@@ -30,7 +31,10 @@ import {
   type RequestApprovalChoice,
   type PendingPrompt,
   type RequestDecision,
+  type SessionInteractiveMode,
   type SessionSummary,
+  type TodoStep,
+  type TodoStepStatus,
   type WireEvent,
 } from './types.ts';
 
@@ -92,7 +96,7 @@ export function pendingPromptText(prompt: PendingPrompt): string | undefined {
   return text(prompt.approval?.summary) || text(prompt.approval?.command) || undefined;
 }
 
-/** Builds a request.open GatewayEvent, preserving optional approval scope metadata only when present. */
+/** Builds a request.open GatewayEvent, preserving optional approval/clarify metadata only when present. */
 export function toRequestOpenEvent(prompt: PendingPrompt): Extract<GatewayEvent, { type: 'request.open' }> {
   const kind = text(prompt.kind) || 'approval';
   const promptText = pendingPromptText(prompt);
@@ -102,7 +106,25 @@ export function toRequestOpenEvent(prompt: PendingPrompt): Extract<GatewayEvent,
     kind,
     ...(promptText !== undefined ? { prompt: promptText } : {}),
   };
-  if (kind !== 'clarify' && prompt.approval) {
+  if (kind === 'clarify' && prompt.clarify) {
+    if (Array.isArray(prompt.clarify.options) && prompt.clarify.options.length > 0) {
+      const options: ClarifyChoiceOption[] = [];
+      for (const item of prompt.clarify.options) {
+        if (!isRecord(item)) continue;
+        const id = text(item.id).trim();
+        const label = text(item.label).trim();
+        if (!id || !label) continue;
+        const opt: ClarifyChoiceOption = { id, label };
+        const desc = text(item.description).trim();
+        if (desc) opt.description = desc;
+        if (item.recommended === true) opt.recommended = true;
+        options.push(opt);
+      }
+      if (options.length > 0) event.options = options;
+    }
+    if (prompt.clarify.multi_select === true) event.multiSelect = true;
+    if (prompt.clarify.allow_freeform === false) event.allowFreeform = false;
+  } else if (kind !== 'clarify' && prompt.approval) {
     const toolName = text(prompt.approval.tool_name);
     if (toolName) event.toolName = toolName;
     const command = text(prompt.approval.command);
@@ -148,6 +170,29 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'turn.recovery_wait':
       // A visible backoff is the gateway's `recovering` state (`ExecutionState`, `contracts/events.py:18`).
       return [{ type: 'turn.state', state: 'recovering' }];
+    case 'todo.updated': {
+      const rawSteps = Array.isArray(p.steps) ? p.steps : [];
+      const validStatuses = new Set<TodoStepStatus>(['pending', 'in_progress', 'done', 'skipped', 'failed']);
+      const steps: TodoStep[] = [];
+      for (let i = 0; i < rawSteps.length; i++) {
+        const item = rawSteps[i];
+        if (!isRecord(item)) continue;
+        const title = text(item.title).trim();
+        if (!title) continue;
+        const rawStatus = text(item.status).trim().toLowerCase() as TodoStepStatus;
+        steps.push({
+          id: text(item.id).trim() || `step_${i + 1}`,
+          title,
+          status: validStatuses.has(rawStatus) ? rawStatus : 'pending',
+        });
+      }
+      return [{ type: 'todo.updated', steps, ...(requestId ? { requestId } : {}) }];
+    }
+    case 'session.mode_changed': {
+      const rawMode = text(p.mode).trim().toLowerCase();
+      const mode: SessionInteractiveMode = rawMode === 'plan' || rawMode === 'chat' ? rawMode : 'agent';
+      return [{ type: 'session.mode_changed', mode, ...(typeof p.override === 'boolean' ? { override: p.override } : {}) }];
+    }
     case 'scheduled.result':
       return [{ type: 'scheduled.result', summary: text(p.summary) || text(p.title) || text(p.content) || undefined, payload: p }];
     case 'worldview.eventSelected':
@@ -322,16 +367,17 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (!result.ok && result.detail !== 'no_active_run') throw new Error(result.detail || 'The gateway could not stop the turn.');
     },
 
-    async respond(requestId: string, decision: RequestDecision, value?: string): Promise<void> {
+    async respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void> {
       await socket.connect();
       const prompt = openRequests.get(requestId) ?? null;
       const sessionId = prompt?.session_id || activeSessionId;
       if (!sessionId) throw new Error('No session is open; open a session before answering a request.');
       const generation = Math.max(1, prompt?.execution_generation ?? ensureGeneration(sessionId));
       const trimmedNote = typeof value === 'string' ? value.trim() : '';
+      const cleanIds = Array.isArray(selectedIds) ? selectedIds.map((id) => String(id).trim()).filter(Boolean) : [];
       const payload: Record<string, unknown> =
         decision === 'answer'
-          ? { selected_ids: [], freeform_text: value ?? '' }
+          ? { selected_ids: cleanIds, freeform_text: value ?? '' }
           : trimmedNote
             ? { decision, note: trimmedNote }
             : { decision };
@@ -468,6 +514,9 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     getPageRevisions: (slug) => rest.getPageRevisions(slug),
     pageRenderUrl: (slug) => rest.pageRenderUrl(slug),
     getMonitoringInsights: (opts) => rest.getMonitoringInsights(opts),
+    getSystemModules: () => rest.getSystemModules(),
+    setSystemModule: (moduleId, enabled) => rest.setSystemModule(moduleId, enabled),
+    applyModulePreset: (presetId) => rest.applyModulePreset(presetId),
     listPlugins: () => rest.listPlugins(),
     listPluginCatalog: (opts) => rest.listPluginCatalog(opts),
     installPlugin: (pluginId) => rest.installPlugin(pluginId),
@@ -609,6 +658,12 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     recordMemoryCitations: (input) => rest.recordMemoryCitations(input),
     getProjectMemoryScope: (projectId) => rest.getProjectMemoryScope(projectId),
     setProjectMemoryScope: (projectId, mode) => rest.setProjectMemoryScope(projectId, mode),
+    listWorkPlans: () => rest.listWorkPlans(),
+    moveWorkPlan: (planId, move) => rest.moveWorkPlan(planId, move),
+    listSlashCommands: () => rest.listSlashCommands(),
+    getSessionMode: (sessionId) => rest.getSessionMode(sessionId),
+    setSessionMode: (sessionId, mode) => rest.setSessionMode(sessionId, mode),
+    listSkillCommands: () => rest.listSkillCommands(),
     worldview: createWorldviewClient(origin, options.authToken),
 
     onEvent(handler: (event: GatewayEvent) => void): () => void {

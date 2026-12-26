@@ -158,7 +158,11 @@ class PhoneDirectory:
                     row = {**row, "title": "Bot Chat"}
                 elif title and row.get("title") != title:
                     continue
-                if not include_hidden and not title and (self._is_group_room_session(row) or self._is_automated_probe(row)):
+                if not include_hidden and not title and (
+                    row["session_id"] == home
+                    or self._is_group_room_session(row)
+                    or self._is_automated_probe(row)
+                ):
                     continue
                 filtered.append(row)
             if len(raw) < 200 or start >= 2000:
@@ -226,6 +230,7 @@ class PhoneDirectory:
                     "resolved_id": sid,
                     "is_home": True,
                     "is_dispatch": key == "default",
+                    "hidden": True,
                     "title": title,
                     "root_title": title,
                     "started_at": chat.get("created_at"),

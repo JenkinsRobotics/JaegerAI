@@ -11,6 +11,7 @@ from typing import Any, Mapping
 
 from . import routine_history
 from .awake import AwakeRepository
+from .dispatch import resolve_dispatch_session_id
 from .channel_agent_repo import ChannelAgentRepository
 from .checkpoint_repo import CheckpointRepository
 from .clarifications import Clarifications
@@ -465,10 +466,11 @@ class GatewayStore:
 
     def search_messages(
         self, query: str, *, session_id: str | None = None, limit: int = 15, include_external: bool = False,
-        visibility: SessionVisibility = FULL_JOURNAL,
+        include_archived: bool = True, visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         return self._sessions.search_messages(
-            query, session_id=session_id, limit=limit, include_external=include_external, visibility=visibility,
+            query, session_id=session_id, limit=limit, include_external=include_external,
+            include_archived=include_archived, visibility=visibility,
         )
 
     def list_messages(
@@ -724,4 +726,5 @@ __all__ = [
     "_is_complete_result",
     "_normalize_missed_runs",
     "_result_json_is_complete",
+    "resolve_dispatch_session_id",
 ]

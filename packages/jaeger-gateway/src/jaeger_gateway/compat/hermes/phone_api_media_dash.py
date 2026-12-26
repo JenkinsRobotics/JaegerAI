@@ -274,7 +274,7 @@ def _register_git_cron_local_routes(
         now = time.time()
         created = await asyncio.to_thread(
             store.create_scheduled_job,
-            session_id=str(row.get("session_id") or "sess_jaeger_chat"),
+            session_id=str(row.get("session_id") or getattr(store, "dispatch_id", "sess_jaeger_chat")),
             prompt=str(row.get("prompt") or ""),
             due_at=now,
             recurrence=None,

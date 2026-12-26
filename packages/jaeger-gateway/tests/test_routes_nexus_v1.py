@@ -67,10 +67,27 @@ async def test_nexus_v1_routes_roundtrip(tmp_path: Path) -> None:
         assert resp.status == 200
         assert (await resp.json())["pinned"] is True
 
-        # 3. Create chat with agent
+        # 3. Create chat with agent (fresh chat vs persistent home session)
         resp = await client.post("/v1/sessions/with-agent", json={"agent_id": "coder"})
         assert resp.status == 201
         assert (await resp.json())["session"]["agent_id"] == "coder"
+
+        p_jaeger_1 = await client.post("/v1/sessions/with-agent", json={"agent_id": "jaeger", "persistent": True})
+        assert p_jaeger_1.status == 200
+        pj1 = (await p_jaeger_1.json())["session"]
+        assert pj1["session_id"] == store.dispatch_id
+        assert pj1["is_dispatcher"] is True and pj1["is_home"] is True
+
+        p_spec_1 = await client.post("/v1/sessions/with-agent", json={"agent_id": "systems_principal", "persistent": True})
+        assert p_spec_1.status == 200
+        ps1 = (await p_spec_1.json())["session"]
+        assert ps1["session_id"] == "sess_phone_home_systems_principal"
+        assert ps1["is_home"] is True
+
+        p_spec_2 = await client.post("/v1/sessions/with-agent", json={"agent_id": "systems_principal", "persistent": True})
+        assert p_spec_2.status == 200
+        assert (await p_spec_2.json())["session"]["session_id"] == ps1["session_id"]
+        assert ps1["session_id"] not in store.auto_archive_sessions(now=9_000_000_000)
 
         # 4. Composer model selection (session-scoped preserves global primary; global updates primary)
         resp = await client.put(

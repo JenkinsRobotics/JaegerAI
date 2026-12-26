@@ -68,15 +68,27 @@ def ensure_bot_dm_session(rt: Any, bot_id: str) -> str:
     if clean == "chief":
         rt.store.agent_session()
         return AGENT_SESSION_ID
+    roster = getattr(rt, "bot_roster", None)
+    bot = roster.get(clean) if roster is not None else None
+    bot_created_at = float(getattr(bot, "created_at", 0.0) or 0.0) if bot is not None else 0.0
     sid = f"sess_bot_{clean}"
-    if rt.store.get_session(sid) is None:
-        bot = rt.bot_roster.get(clean)
+    existing = rt.store.get_session(sid)
+    if existing is not None and bot_created_at > 0.0:
+        meta = existing.get("metadata") if isinstance(existing.get("metadata"), Mapping) else {}
+        sess_epoch = float(meta.get("bot_created_at") or existing.get("created_at") or 0.0)
+        if bot_created_at > sess_epoch + 1e-6:
+            sid = f"sess_bot_{clean}_{int(bot_created_at * 1_000_000)}"
+            existing = rt.store.get_session(sid)
+    if existing is None:
         label = bot.name if bot is not None else f"@{clean}"
+        meta_out: dict[str, Any] = {"kind": "bot_dm", "bot_id": clean, "internal": True}
+        if bot_created_at > 0.0:
+            meta_out["bot_created_at"] = bot_created_at
         try:
             rt.store.create_session(
                 title=f"Direct Chat · {label}",
                 session_id=sid,
-                metadata={"kind": "bot_dm", "bot_id": clean, "internal": True},
+                metadata=meta_out,
             )
         except Exception:  # noqa: BLE001
             if rt.store.get_session(sid) is None:

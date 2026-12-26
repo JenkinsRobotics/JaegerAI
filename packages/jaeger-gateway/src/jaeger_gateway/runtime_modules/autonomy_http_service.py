@@ -64,6 +64,17 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
                     })
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
+    try:
+        for tb_item in rt.task_board.list_items(state="needs_person", limit=20):
+            needs_decision_cards.append({
+                "card_id": tb_item.item_id,
+                "title": tb_item.title,
+                "priority": tb_item.priority,
+                "column": "needs_person",
+                "notes": (tb_item.question or tb_item.brief or "")[:300],
+            })
+    except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception reading needs_person items", exc_info=True)
     autodream_st = rt.autodream.status()
     raw_proposals = autodream_st.get("pending_proposals")
     if raw_proposals is None:
@@ -322,6 +333,8 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             plan = rt.task_board.move_plan(str(payload.get("plan_id") or ""), move)
         except BoardError as exc:
             return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
+        if move == "run" and hasattr(rt, "board_dispatcher"):
+            rt.board_dispatcher.poke()
         rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
         return {"ok": True, "plan": plan}
     if action == "objective_plan":
@@ -398,7 +411,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             {"objective_id": objective_id, "status": res["rollup"]["status"], "summary": res["rollup"]["summary"]},
         )
         return res
-    if action == "board_add":
+    if action in ("board_add", "board_create"):
         raw_items = payload.get("items")
         if not isinstance(raw_items, list):
             raw_items = [payload]
@@ -430,6 +443,19 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             actor_kind="owner", text=str(payload.get("text") or ""),
             minutes=float(payload["minutes"]) if payload.get("minutes") is not None else None,
         )
+    if action == "board_reassign":
+        try:
+            updated = rt.task_board.reassign_item(
+                str(payload.get("item_id") or "").strip(),
+                for_bot=str(payload["for_bot"]) if "for_bot" in payload else None,
+                priority=int(payload["priority"]) if payload.get("priority") is not None else None,
+                title=str(payload["title"]) if "title" in payload else None,
+                brief=str(payload["brief"]) if "brief" in payload else None,
+            )
+            rt.board_dispatcher.poke()
+            return {"ok": True, "item": updated.to_dict()}
+        except BoardError as exc:
+            return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
     if action == "board_get_by_key":
         task_key = str(payload.get("task_key") or "").strip()
         item = rt.task_board.get_by_key(task_key)

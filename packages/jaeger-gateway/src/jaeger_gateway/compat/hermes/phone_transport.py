@@ -254,10 +254,12 @@ class PhoneListener:
         if source_filter:
             sources_filter.add(source_filter)
         exclude_sources = {s.strip() for s in (request.query.get("exclude_sources") or "").split(",") if s.strip()}
+        include_hidden = (request.query.get("include_hidden") or "").strip().lower() in ("1", "true", "yes")
         try:
             profile = self.request_profile(request)
             listing = await asyncio.to_thread(self.session_list, did, "session.list", dict(
-                limit=500, offset=0, profile=profile, archived=archived_mode, search=request.query.get("search", "")))
+                limit=500, offset=0, profile=profile, archived=archived_mode,
+                include_hidden=include_hidden, search=request.query.get("search", "")))
         except ContractValidationError as exc:
             raise web.HTTPNotFound() from exc
         now = time.time()
@@ -434,7 +436,8 @@ class PhoneListener:
                 canon_id = chat["session_id"]
                 msg_count = chat.get("message_count") or 0
                 profile["canonical_session"] = dict(
-                    id=canon_id, resolved_id=canon_id, is_home=True, is_dispatch=True, root_title=chat["title"],
+                    id=canon_id, resolved_id=canon_id, is_home=True, is_dispatch=True, hidden=True,
+                    root_title=chat["title"],
                     title=chat["title"], started_at=self._as_epoch(chat["created_at"]),
                     last_active=self._as_epoch(chat["updated_at"]),
                     message_count=msg_count, live_message_count=msg_count, preview=str(chat.get("preview") or ""))

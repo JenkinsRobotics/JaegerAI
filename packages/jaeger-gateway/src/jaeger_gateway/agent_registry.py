@@ -13,6 +13,11 @@ import sqlite3
 from typing import Any
 
 from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
+from jaeger_orchestration.roster import (
+    KNOWN_RUNNER_IDS,
+    bot_priority_tier as worker_priority_tier,
+    sort_bots_by_priority as sort_workers_by_priority,
+)
 
 from . import native_identity
 
@@ -21,9 +26,13 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "CANONICAL_CALLSIGN_ALIASES",
     "KNOWN_RUNNER_IDS",
+    "LEGACY_ROLE_ALIASES",
     "get_canonical_agent",
     "list_canonical_agents",
     "resolve_agent_id",
+    "resolve_role_or_agent_id",
+    "sort_workers_by_priority",
+    "worker_priority_tier",
 ]
 
 CANONICAL_CALLSIGN_ALIASES: dict[str, str] = {
@@ -34,7 +43,12 @@ CANONICAL_CALLSIGN_ALIASES: dict[str, str] = {
     "lumen": "creative_producer",
 }
 
-KNOWN_RUNNER_IDS: frozenset[str] = frozenset({"hermes", "antigravity", "codex"})
+LEGACY_ROLE_ALIASES: dict[str, str] = {
+    "coder": "systems_principal",
+    "ops": "reliability_auditor",
+    "researcher": "research_strategist",
+    "creator": "creative_producer",
+}
 
 _SECRET_RE = re.compile(
     r"(?i)"
@@ -51,6 +65,12 @@ def resolve_agent_id(raw_id: str) -> str:
     if not norm:
         return ""
     return CANONICAL_CALLSIGN_ALIASES.get(norm, norm)
+
+
+def resolve_role_or_agent_id(raw_id: str) -> str:
+    """Resolve callsigns AND legacy starter role slugs (coder/ops/researcher/creator) to canonical IDs."""
+    norm = resolve_agent_id(raw_id)
+    return LEGACY_ROLE_ALIASES.get(norm, norm)
 
 
 def _aliases_for(canonical_id: str) -> list[str]:

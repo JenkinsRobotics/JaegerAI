@@ -587,8 +587,26 @@ def process_playlist_batch(
     client_path = state_dir / "secrets" / "youtube_oauth_client.json"
 
     already_ingested = load_ingested_video_ids(refs_db)
-    batch = fetch_playlist_batch(state_dir, playlist_id, max_items=min(50, max(limit * 4, 15)))
-    candidates = [v for v in batch["videos"] if v.video_id not in already_ingested][:limit]
+    page_size = min(50, max(limit * 4, 15))
+    candidates: list[VideoMetadata] = []
+    seen_vids: set[str] = set(already_ingested)
+    seen_tokens: set[str] = set()
+    page_token = ""
+    total_results = 0
+    for _ in range(20):
+        batch = fetch_playlist_batch(state_dir, playlist_id, max_items=page_size, page_token=page_token)
+        total_results = max(total_results, int(batch.get("total_results") or 0))
+        for v in batch.get("videos") or []:
+            if v.video_id not in seen_vids:
+                seen_vids.add(v.video_id)
+                candidates.append(v)
+                if len(candidates) >= limit:
+                    break
+        next_tok = str(batch.get("next_page_token") or "").strip()
+        if len(candidates) >= limit or not next_tok or next_tok in seen_tokens:
+            break
+        seen_tokens.add(next_tok)
+        page_token = next_tok
     session_id = _create_internal_session(endpoint_url) if (llm_fn is None and endpoint_url) else ""
 
     write_token = load_youtube_write_token(token_path, client_path) if remove_verified else None
@@ -624,17 +642,18 @@ def process_playlist_batch(
         card_path = knowledge_dir / f"{meta.video_id}-{_slugify(meta.title)}.md"
         card_path.write_text(card_text, encoding="utf-8")
         card_ok = verify_card_complete(card_path)
-        index_card_sqlite(
-            refs_db,
-            meta,
-            card_path=card_path,
-            synthesis_mode=synthesis_mode,
-            coverage=list(extracted.get("coverage") or []),
-            assets=list(extracted.get("assets") or []),
-            card_text=card_text,
-            shared_brain_db=shared_brain_db,
-        )
-        removal_status = "kept_in_playlist"
+        if card_ok:
+            index_card_sqlite(
+                refs_db,
+                meta,
+                card_path=card_path,
+                synthesis_mode=synthesis_mode,
+                coverage=list(extracted.get("coverage") or []),
+                assets=list(extracted.get("assets") or []),
+                card_text=card_text,
+                shared_brain_db=shared_brain_db,
+            )
+        removal_status = "kept_in_playlist" if card_ok else "card_verification_failed"
         if remove_verified and card_ok:
             if write_token and removed_count < max_deletes:
                 ok_del, detail = delete_playlist_item_verified(meta.playlist_item_id, write_token)
@@ -678,7 +697,7 @@ def process_playlist_batch(
     return {
         "ok": True,
         "playlist_id": playlist_id,
-        "playlist_total_results": batch["total_results"],
+        "playlist_total_results": total_results,
         "ingested_count": len(ingested),
         "removed_count": removed_count,
         "write_oauth_connected": write_token is not None,

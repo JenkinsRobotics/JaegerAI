@@ -185,6 +185,12 @@ class ModularGatewayRuntime:
             val = _exec_mode.load_autonomy_mode(self)
             self.__dict__[name] = val
             return val
+        if name == "reactive_wake":
+            from .runtime_modules.reactive_wake_coordinator import ReactiveWakeCoordinator
+
+            val = ReactiveWakeCoordinator(self)
+            self.__dict__[name] = val
+            return val
         from importlib import import_module
         specs: dict[str, tuple[str, str, Any]] = {
             "store": ("jaeger_gateway.store", "GatewayStore", lambda: ((sd / "modular_gateway.sqlite3",), {})),
@@ -199,7 +205,7 @@ class ModularGatewayRuntime:
             "remote_hosts": ("jaeger_tools", "RemoteHostRegistry", lambda: ((sd / "remote_hosts.json",), {})),
             "authorized_grants": ("jaeger_gateway.authorized_tasks", "AuthorizedGrantStore", lambda: ((sd,), {"default_workspace": self.workspace})),
             "authorized_tasks": ("jaeger_gateway.authorized_tasks", "AuthorizedTaskEngine", lambda: ((), {"grants": self.authorized_grants, "remote_hosts": self.remote_hosts, "workspace": self.workspace})),
-            "board": ("jaeger_orchestration", "KanbanBoard", lambda: ((sd / "board.sqlite3",), {})),
+            "board": ("jaeger_orchestration", "KanbanBoard", lambda: ((sd / "task_board.sqlite3",), {"legacy_db_path": sd / "board.sqlite3"})),
             "task_board": ("jaeger_orchestration", "TaskBoard", lambda: ((sd,), {})),
             "initiative": ("jaeger_cognition", "InitiativeEngine", lambda: ((sd,), {"goal_provider": self._list_autonomous_work_items, "enabled": False})),
             "sysmon": ("jaeger_orchestration", "SystemMonitor", lambda: ((), {"interval_s": 3.0, "history_size": 60})),
@@ -209,7 +215,7 @@ class ModularGatewayRuntime:
             "world": ("jaeger_cognition", "WorldModelStore", lambda: ((sd,), {})),
             "identity": ("jaeger_cognition", "IdentityStore", lambda: ((sd,), {})),
             "modules": ("jaeger_gateway.modules", "ModuleToggleRegistry", lambda: ((sd,), {})),
-            "reminders": ("jaeger_orchestration", "OneShotReminderStore", lambda: ((sd / "board.sqlite3",), {})),
+            "reminders": ("jaeger_orchestration", "OneShotReminderStore", lambda: ((sd / "task_board.sqlite3",), {"legacy_db_path": sd / "board.sqlite3"})),
             "workflows": ("jaeger_orchestration", "WorkflowEngine", lambda: ((sd / "workflows.sqlite3",), {})),
             "dry_run": ("jaeger_orchestration", "DryRunSimulator", lambda: ((), {})),
             "cognition_graph": ("jaeger_cognition", "CognitiveGraphEngine", lambda: ((sd,), {})),

@@ -356,9 +356,22 @@ def _cmd_skills(args: list[str]) -> int:
     return 0
 
 
+def _resolve_cli_dispatch_session_id() -> str:
+    try:
+        rows = _api_json("GET", "/v1/sessions").get("sessions") or []
+        for r in rows:
+            if isinstance(r, dict) and r.get("is_dispatch"):
+                sid = str(r.get("session_id") or "").strip()
+                if sid:
+                    return sid
+    except Exception:  # noqa: BLE001
+        pass
+    return "sess_jaeger_chat"
+
+
 def _cmd_cron(args: list[str]) -> int:
     sub = args[0] if args else "list"
-    sid = "sess_jaeger_chat"
+    sid = _resolve_cli_dispatch_session_id()
     if sub == "list":
         jobs = _api_json("GET", f"/v1/sessions/{sid}/jobs").get("jobs") or []
         print(f"{_BOLD}Scheduled Jobs ({len(jobs)}){_RESET}")
@@ -640,7 +653,8 @@ def _cmd_reset(args: list[str]) -> int:
     out: dict[str, Any] = {"ok": True}
     if do_chat:
         try:
-            out["chat"] = _api_json("POST", "/v1/sessions/sess_jaeger_chat/reset", {"reason": "cli_reset"})
+            dispatch_sid = _resolve_cli_dispatch_session_id()
+            out["chat"] = _api_json("POST", f"/v1/sessions/{dispatch_sid}/reset", {"reason": "cli_reset"})
         except Exception as exc:  # noqa: BLE001
             out["chat"] = {"ok": False, "error": str(exc)}
             out["ok"] = False
@@ -957,12 +971,9 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             print(str(exc), file=sys.stderr)
             return 2
-        if ui_root is not None:
-            os.environ.setdefault("JAEGER_DISABLE_EMBODIMENT", "1")
         if cmd == "core" or (ui_root is not None and sys.platform == "win32"):
             os.environ.setdefault("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
-        elif ui_root is not None and "JAEGER_DISABLE_ALL_OPTIONAL_WORKERS" not in os.environ:
-            # Keep integrations and board dispatch opt-in. Only Awake has a desktop handler.
+        elif "--workbench-only" in rest:
             os.environ.setdefault("JAEGER_WORKBENCH_ONLY", "1")
         asyncio.run(serve_modular_gateway(
             portable_core=cmd == "core" or sys.platform == "win32",

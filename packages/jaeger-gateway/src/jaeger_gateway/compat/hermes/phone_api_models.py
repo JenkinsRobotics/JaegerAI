@@ -145,9 +145,13 @@ def register_phone_model_routes(
         model = str(main.get("model") or "").strip()
         base_url = str(main.get("base_url") or "").strip()
         ctx_override = int(main.get("context_length") or 0) if str(main.get("context_length") or "").isdigit() else 0
+        selected = str(data.get("selected_model") or data.get("active_model") or data.get("active") or data.get("model") or "").strip()
+        if profile in ("default", "jaeger", "") and selected:
+            sp, sm = _split_model_id(selected)
+            if sm:
+                return sp or provider, sm, base_url, ctx_override
         if model:
             return provider, model, base_url, ctx_override
-        selected = str(data.get("selected_model") or data.get("active_model") or data.get("model") or "").strip()
         p, m = _split_model_id(selected)
         if not m:
             for item in data.get("models") or ():
@@ -188,11 +192,12 @@ def register_phone_model_routes(
     async def get_model_options(request: web.Request) -> web.Response:
         await require_auth(request)
         profile = _profile_key(request)
+        include_unconfigured = (request.query.get("include_unconfigured") or "").strip().lower() in ("1", "true", "yes")
         data = await _inventory()
         provider, model, _base_url, _ctx = _current_main(data, profile)
         selected = f"{provider}:{model}" if provider and model else model
-        payload = picker(data, selected)
-        if provider and model:
+        payload = picker(data, selected, include_unconfigured=include_unconfigured)
+        if provider and model and not payload.get("provider"):
             payload["provider"] = provider
             payload["model"] = model
         return no_store_json(payload)

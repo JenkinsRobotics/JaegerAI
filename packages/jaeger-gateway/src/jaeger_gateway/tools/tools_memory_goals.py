@@ -84,12 +84,13 @@ def register_memory_goals_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "session_search",
-        "Search earlier messages in the active chat. The owner can browse other chats in history.",
+        "Full-text search across earlier messages in the active chat or across all stored sessions (including archived conversations when session_id is omitted).",
         {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "minLength": 1, "maxLength": 200},
                 "session_id": {"type": "string"},
+                "include_archived": {"type": "boolean", "default": True},
                 "limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50},
             },
             "required": ["query"],
@@ -98,6 +99,7 @@ def register_memory_goals_tools(runtime: Any, reg: ToolRegFn) -> None:
             "results": runtime.store.search_messages(
                 str(args["query"]),
                 session_id=str(args["session_id"]) if args.get("session_id") else None,
+                include_archived=bool(args.get("include_archived", True)),
                 limit=int(args.get("limit") or 10),
             )
         },

@@ -1,5 +1,4 @@
-# XcodeGen spec for the Jaeger iOS / iPadOS thin WKWebView shell (0.0.9-dev).
-# xcodegen is optional: `xcodegen generate` in apps/ios, then open JaegerIOS.xcodeproj.
+# XcodeGen spec for the Jaeger iOS / iPadOS universal app + WidgetKit/Live Activities + Share Extension.
 name: JaegerIOS
 options:
   deploymentTarget:
@@ -15,21 +14,68 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: Sources/JaegerIOSApp
-        excludes: [Info.plist]
+        excludes: [Info.plist, JaegerIOS.entitlements]
       - path: ../../packages/jaeger-design-tokens/dist/JaegerTheme.swift
     dependencies:
       - package: JaegerIOS
         product: JaegerIOSShellCore
-    info:
-      path: Sources/JaegerIOSApp/Info.plist
+      - target: JaegerWidgetExtension
+        embed: true
+      - target: JaegerShareExtension
+        embed: true
     settings:
       base:
+        INFOPLIST_FILE: Sources/JaegerIOSApp/Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.ios
         PRODUCT_NAME: JaegerIOS
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS: YES
-        MARKETING_VERSION: 0.0.9-dev
-        CURRENT_PROJECT_VERSION: 0.0.9-dev
+        MARKETING_VERSION: 0.0.9
+        CURRENT_PROJECT_VERSION: 1
         TARGETED_DEVICE_FAMILY: "1,2"
         SWIFT_VERSION: "5.9"
         GENERATE_INFOPLIST_FILE: NO
+
+  JaegerWidgetExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources/JaegerWidgetExtension
+        excludes: [Info.plist]
+    dependencies:
+      - package: JaegerIOS
+        product: JaegerIOSShellCore
+    settings:
+      base:
+        INFOPLIST_FILE: Sources/JaegerWidgetExtension/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.ios.widgets
+        PRODUCT_NAME: JaegerWidgetExtension
+        MARKETING_VERSION: 0.0.9
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+
+  JaegerShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: Sources/JaegerShareExtension
+        excludes: [Info.plist]
+    dependencies:
+      - package: JaegerIOS
+        product: JaegerIOSShellCore
+    settings:
+      base:
+        INFOPLIST_FILE: Sources/JaegerShareExtension/Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.jenkinsrobotics.jaeger.ios.share
+        PRODUCT_NAME: JaegerShareExtension
+        MARKETING_VERSION: 0.0.9
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.9"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES

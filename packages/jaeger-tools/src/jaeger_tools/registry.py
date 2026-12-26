@@ -160,10 +160,14 @@ class ToolRegistry:
         proposal_context: Mapping[str, Any] | None = None,
         name: str = "jaeger_tools",
         allowed_tools: frozenset[str] | None = None,
+        extra_writable_roots: Sequence[Path] = (),
     ) -> None:
         self._name = name
         self._allowed_tools = allowed_tools
         self._workspace = workspace.expanduser().resolve()
+        self._extra_writable_roots: tuple[Path, ...] = tuple(
+            dict.fromkeys(Path(p).expanduser().resolve() for p in extra_writable_roots)
+        )
         self._policy = policy
         self._sandbox = sandbox
         self._autonomy_mode = autonomy_mode
@@ -358,7 +362,10 @@ class ToolRegistry:
                 except (OSError, RuntimeError, ValueError):
                     return ToolResult("shell", False, error="Cannot resolve the working directory. Command did not run.")
                 allow_outside = not restricted and (self._autonomy_mode == AutonomyMode.FULL_ACCESS or unsandboxed)
-                if not allow_outside and not cand.is_relative_to(self._workspace):
+                in_extra = (not restricted) and any(
+                    cand == root or cand.is_relative_to(root) for root in self._extra_writable_roots
+                )
+                if not allow_outside and not in_extra and not cand.is_relative_to(self._workspace):
                     return ToolResult("shell", False, error="Working directory is outside the workspace. Command did not run.")
                 if not cand.is_dir():
                     return ToolResult("shell", False, error="Working directory is missing or inaccessible. Command did not run.")
@@ -371,7 +378,12 @@ class ToolRegistry:
             original = tuple(argv)
             backend = ""
             if self._sandbox is not None and not unsandboxed:
-                profile = SandboxProfile(workspace=self._workspace if restricted else run_cwd, allow_network=allow_network)
+                extra_roots = () if restricted else self._extra_writable_roots
+                profile = SandboxProfile(
+                    workspace=self._workspace if restricted else run_cwd,
+                    writable_roots=extra_roots,
+                    allow_network=allow_network,
+                )
                 spec = self._sandbox.prepare(argv, profile)
                 argv = list(spec.argv)
                 backend = getattr(spec, "backend", "")
@@ -384,6 +396,8 @@ class ToolRegistry:
             }
             if restricted:
                 env = workspace_shell_env(self._workspace)
+            elif self._sandbox is not None and not unsandboxed:
+                env["TMPDIR"] = str(self._extra_writable_roots[0] if self._extra_writable_roots else Path("/tmp"))
             env["PYTHONDONTWRITEBYTECODE"] = "1"
             raw_timeout = args.get("timeout_s")
             effective_timeout = timeout_s

@@ -235,6 +235,49 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             if k in ("request_id", "command_id", "command", "event_id", "event", "camera", "layer_id", "visible")
         }
         return (raw_event, {"session_id": sid, **allowed}, gen)
+    if raw_event == "todo.updated":
+        if not sid:
+            return None
+        raw_steps = payload.get("steps")
+        steps: list[dict[str, Any]] = []
+        if isinstance(raw_steps, (list, tuple)):
+            for idx, item in enumerate(raw_steps[:12]):
+                if not isinstance(item, Mapping):
+                    continue
+                title = str(item.get("title") or "").strip()
+                if not title:
+                    continue
+                status = str(item.get("status") or "pending").strip().lower()
+                if status not in ("pending", "in_progress", "done", "skipped", "failed"):
+                    status = "pending"
+                steps.append({
+                    "id": str(item.get("id") or f"step_{idx + 1}"),
+                    "title": title[:200],
+                    "status": status,
+                })
+        return (
+            "todo.updated",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "steps": steps,
+            },
+            gen,
+        )
+    if raw_event == "session.mode_changed":
+        if not sid:
+            return None
+        return (
+            "session.mode_changed",
+            {
+                "session_id": sid,
+                "mode": str(payload.get("mode") or "agent"),
+                "override": bool(payload.get("override", False)),
+                "global_mode": str(payload.get("global_mode") or "agent"),
+            },
+            gen,
+        )
     if raw_event == "settings.updated":
         raw_keys = payload.get("changed_keys")
         keys = [str(k) for k in raw_keys if str(k).strip()] if isinstance(raw_keys, (list, tuple)) else []

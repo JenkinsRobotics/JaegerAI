@@ -75,9 +75,16 @@
       width: var(--drawer-width);
       z-index: 1;
       box-sizing: border-box;
-      padding-right: env(safe-area-inset-right, 0px);
+      padding-right: var(--safe-right);
       background: var(--inspector-background);
       border-left: 1px solid var(--border-hairline);
+    }
+  }
+
+  /* In short landscape, .jg-main already owns --safe-right so avoid double-insetting the drawer */
+  @media (max-height: 499px) and (max-width: 960px) {
+    .jg-wb-canvas[data-drawer] > .jg-wb-split > .jg-wb-branch:last-child {
+      padding-right: 0;
     }
   }
 

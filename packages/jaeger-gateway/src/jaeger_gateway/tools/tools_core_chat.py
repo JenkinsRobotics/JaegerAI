@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from jaeger_authority import evaluate_cloud_egress
 
 from ..runtime_modules.business_support import business_available
 from . import ToolRegFn
+
+logger = logging.getLogger(__name__)
 
 
 def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
@@ -417,6 +420,79 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
         lambda args: runtime._get_current_time_tool(args),
         read_only=True,
         source="jaeger-cognition",
+    )
+    from ..coordinator import ACTIVE_RUN_CONTEXT
+    from ..store import resolve_dispatch_session_id
+
+    def _update_steps_tool(args: dict[str, Any]) -> dict[str, Any]:
+        raw_steps = args.get("steps")
+        if not isinstance(raw_steps, list) or not raw_steps:
+            raise ValueError("steps must be a non-empty list of {title, status} items (at most 12)")
+        normalized: list[dict[str, str]] = []
+        valid_statuses = {"pending", "in_progress", "done", "skipped", "failed"}
+        for idx, item in enumerate(raw_steps[:12]):
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            status = str(item.get("status") or "pending").strip().lower()
+            if status not in valid_statuses:
+                status = "pending"
+            normalized.append({
+                "id": str(item.get("id") or f"step_{idx + 1}"),
+                "title": title[:200],
+                "status": status,
+            })
+        if not normalized:
+            raise ValueError("steps must contain at least one item with a non-empty title")
+        ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        sid = str(ctx.get("session_id") or "") or resolve_dispatch_session_id(runtime)
+        req_id = str(ctx.get("request_id") or "")
+        gen = int(ctx.get("generation") or 0)
+        payload = {"session_id": sid, "request_id": req_id, "steps": normalized}
+        try:
+            runtime.hub.publish(sid, "todo.updated", payload, generation=gen if gen > 0 else None)
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not publish todo.updated to SessionEventHub for %s", sid, exc_info=True)
+        runtime.global_bus.publish("todo.updated", payload)
+        completed = sum(1 for s in normalized if s["status"] in ("done", "skipped"))
+        return {
+            "ok": True,
+            "session_id": sid,
+            "completed": completed,
+            "total": len(normalized),
+            "steps": normalized,
+        }
+
+    reg(
+        "update_steps",
+        "Publish a live ordered step checklist (3 to 12 short imperative steps) to the UI while executing a multi-step task, plan, or `/goal`. "
+        "Always send the full list; mark the active step 'in_progress' and finished steps 'done' (or 'skipped'/'failed').",
+        {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "description": "Full ordered list of steps (at most 12). Replaces any previous list.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "title": {"type": "string", "description": "Short imperative step title (2-8 words)."},
+                            "status": {
+                                "type": "string",
+                                "enum": ["pending", "in_progress", "done", "skipped", "failed"],
+                            },
+                        },
+                        "required": ["title", "status"],
+                    },
+                },
+            },
+            "required": ["steps"],
+        },
+        _update_steps_tool,
+        read_only=True,
+        source="jaeger-gateway",
     )
     reg(
         "minecraft_status",

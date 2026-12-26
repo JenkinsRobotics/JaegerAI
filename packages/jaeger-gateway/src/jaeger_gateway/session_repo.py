@@ -84,6 +84,7 @@ class SessionRepository:
 
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         with self._db._lock, self._db.connect() as conn:
+            dispatch_sid = current(conn)
             row = conn.execute("SELECT * FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
         if row is None:
             return None
@@ -92,6 +93,7 @@ class SessionRepository:
             "title": row["title"],
             "workspace": row["workspace"],
             "status": row["status"],
+            "is_dispatch": row["session_id"] == dispatch_sid,
             "metadata": json.loads(row["metadata_json"] or "{}"),
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
@@ -107,6 +109,7 @@ class SessionRepository:
 
     def list_sessions(self, *, limit: int = 50, visibility: SessionVisibility = FULL_JOURNAL) -> list[dict[str, Any]]:
         with self._db._lock, self._db.connect() as conn:
+            dispatch_sid = current(conn)
             rows = conn.execute(
                 f"SELECT s.* FROM sessions s WHERE {visibility.sql('s')} ORDER BY updated_at DESC LIMIT ?",
                 (max(1, int(limit)),),
@@ -117,6 +120,7 @@ class SessionRepository:
                 "title": r["title"],
                 "workspace": r["workspace"],
                 "status": r["status"],
+                "is_dispatch": r["session_id"] == dispatch_sid,
                 "metadata": json.loads(r["metadata_json"] or "{}"),
                 "created_at": r["created_at"],
                 "updated_at": r["updated_at"],
@@ -129,6 +133,7 @@ class SessionRepository:
         include_archived: bool = True, include_external: bool = True, visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         with self._db._lock, self._db.connect() as conn:
+            dispatch_sid = current(conn)
             rows = conn.execute(
                 f"""SELECT s.session_id, s.title, s.workspace, s.status, s.metadata_json,
                           s.created_at, s.updated_at, COUNT(m.id) AS message_count
@@ -153,6 +158,7 @@ class SessionRepository:
                 "title": r["title"],
                 "workspace": r["workspace"],
                 "status": r["status"],
+                "is_dispatch": r["session_id"] == dispatch_sid,
                 "message_count": int(r["message_count"] or 0),
                 "metadata": json.loads(r["metadata_json"] or "{}"),
                 "created_at": r["created_at"],
@@ -218,7 +224,9 @@ class SessionRepository:
     ) -> list[str]:
         """Automatically prune abandoned empty drafts and week-old one-shot job logs (never touches primary/real chats)."""
         now = time.time()
-        protected = {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}
+        with self._db._lock, self._db.connect() as conn:
+            dispatch_sid = current(conn)
+        protected = {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test", dispatch_sid}
         generic_titles = {"", "new session", "new chat", "new conversation"}
         pruned: list[str] = []
         rows = self.list_sessions_with_counts(limit=500)
@@ -282,8 +290,9 @@ class SessionRepository:
                 (session_id, role, content, json.dumps(dict(metadata or {}), default=str), now),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE session_id = ?", (now, session_id))
+            dispatch_sid = current(conn)
             # Auto-title generic focus sessions from the first real user prompt and restore auto-archived chats on resume
-            if role == "user" and session_id not in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"} and not session_id.startswith(("sess_bot_", "sess_job_")):
+            if role == "user" and session_id not in {"sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test", dispatch_sid} and not session_id.startswith(("sess_bot_", "sess_job_")):
                 srow = conn.execute("SELECT title, status, metadata_json FROM sessions WHERE session_id = ?", (session_id,)).fetchone()
                 if srow is not None:
                     cur_title = str(srow["title"] or "").strip().lower()
@@ -328,9 +337,10 @@ class SessionRepository:
         session_id: str | None = None,
         limit: int = 15,
         include_external: bool = False,
+        include_archived: bool = True,
         visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
-        """Full-text search (SQLite FTS5) across past session transcripts."""
+        """Full-text search (SQLite FTS5) across past session transcripts (including archived chats by default)."""
         cleaned = (query or "").strip()
         if not cleaned:
             return []
@@ -347,11 +357,14 @@ class SessionRepository:
                     params.append(session_id)
                 if not include_external:
                     filters.append("json_extract(s.metadata_json, '$.source') IS NOT 'external_channel'")
+                if not include_archived:
+                    filters.append("COALESCE(s.status, 'idle') != 'archived'")
                 filters.append(visibility.sql("m"))
                 where = " AND ".join(filters)
                 try:
                     rows = conn.execute(
-                        f"""SELECT m.id, m.session_id, s.title AS session_title, m.role,
+                        f"""SELECT m.id, m.session_id, s.title AS session_title,
+                                   COALESCE(s.status, 'idle') AS session_status, m.role,
                                    snippet(messages_fts, 0, '[', ']', '...', 24) AS excerpt,
                                    substr(m.content, 1, 500) AS content,
                                    m.created_at
@@ -373,9 +386,12 @@ class SessionRepository:
                     params2.append(session_id)
                 if not include_external:
                     filters2.append("json_extract(s.metadata_json, '$.source') IS NOT 'external_channel'")
+                if not include_archived:
+                    filters2.append("COALESCE(s.status, 'idle') != 'archived'")
                 filters2.append(visibility.sql("m"))
                 rows = conn.execute(
-                    f"""SELECT m.id, m.session_id, s.title AS session_title, m.role,
+                    f"""SELECT m.id, m.session_id, s.title AS session_title,
+                               COALESCE(s.status, 'idle') AS session_status, m.role,
                                substr(m.content, 1, 300) AS excerpt,
                                substr(m.content, 1, 500) AS content,
                                m.created_at
@@ -390,6 +406,7 @@ class SessionRepository:
                 "id": int(r["id"]),
                 "session_id": r["session_id"],
                 "session_title": r["session_title"],
+                "session_status": r["session_status"],
                 "role": r["role"],
                 "excerpt": r["excerpt"],
                 "content": r["content"],

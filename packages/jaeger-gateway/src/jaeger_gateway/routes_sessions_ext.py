@@ -22,6 +22,7 @@ from .session_branch_export import (
     render_sessions_export,
     session_lineage,
 )
+from .store import MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
 
 
 def _render_markdown_export(session: Mapping[str, Any], messages: list[dict[str, Any]], *, redact: bool) -> str:
@@ -102,8 +103,13 @@ def register_session_ext_routes(
 
     branch_keys = BranchIdempotency()
 
+    def _resolve_sid(raw_sid: str) -> str:
+        if raw_sid == MAIN_CHAT_SESSION_ID and store.get_session(raw_sid) is None:
+            return resolve_dispatch_session_id(store)
+        return raw_sid
+
     async def get_session_diff(request: web.Request) -> web.Response:
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -118,7 +124,7 @@ def register_session_ext_routes(
     async def post_session_rewind(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Session rewind requires owner access."}, status=403)
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -169,7 +175,7 @@ def register_session_ext_routes(
         ``idempotency_key`` makes a retried branch return the same child instead of a duplicate."""
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Session fork requires owner access."}, status=403)
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -206,7 +212,7 @@ def register_session_ext_routes(
         return web.json_response(res, status=201 if res.get("ok") else 400)
 
     async def get_session_lineage(request: web.Request) -> web.Response:
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -275,7 +281,7 @@ def register_session_ext_routes(
     async def post_session_compress(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Session compression requires owner access."}, status=403)
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -290,7 +296,7 @@ def register_session_ext_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def get_session_export(request: web.Request) -> web.StreamResponse:
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -335,7 +341,7 @@ def register_session_ext_routes(
         )
 
     async def get_session_mode(request: web.Request) -> web.Response:
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard
@@ -349,7 +355,7 @@ def register_session_ext_routes(
     async def post_session_mode(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Changing session mode requires owner access."}, status=403)
-        sid = request.match_info["session_id"]
+        sid = _resolve_sid(request.match_info["session_id"])
         guard = external_session_guard(request, sid)
         if guard is not None:
             return guard

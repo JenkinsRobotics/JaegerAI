@@ -1,7 +1,7 @@
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
-import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionLineage, SessionCompressResult, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
+import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionInteractiveMode, SessionLineage, SessionCompressResult, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import type { Effort } from './composer-model.ts';
 import { emptyState, reduce, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
@@ -260,7 +260,32 @@ export class ChatController {
   async selectSession(sessionId: string): Promise<void> {
     if (!sessionId) return;
     this.dispatch({ type: 'session.selected', sessionId });
+    void this.refreshSessionMode(sessionId);
     await this.openSession(sessionId);
+  }
+
+  async refreshSessionMode(sessionId?: string): Promise<void> {
+    const sid = sessionId ?? this.state.sessionId;
+    if (!sid || !this.gateway.getSessionMode) return;
+    try {
+      const info = await this.gateway.getSessionMode(sid);
+      this.dispatch({ type: 'session.mode.loaded', sessionId: sid, mode: info.mode });
+    } catch {
+      // keep current mode if endpoint is unreachable
+    }
+  }
+
+  async setSessionMode(mode: SessionInteractiveMode | 'default'): Promise<boolean> {
+    const sid = this.state.sessionId;
+    if (!sid || !this.gateway.setSessionMode) return false;
+    try {
+      const info = await this.gateway.setSessionMode(sid, mode);
+      this.dispatch({ type: 'session.mode.loaded', sessionId: sid, mode: info.mode });
+      return true;
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not change session mode: ${errorMessage(e)}` });
+      return false;
+    }
   }
 
   async newSession(title?: string): Promise<SessionSummary | null> {
@@ -283,6 +308,37 @@ export class ChatController {
     const session=title?await nav.createGroup(title,agentIds):await nav.chat(agentIds[0]);
     this.dispatch({type:'session.added',session});
     await this.selectSession(session.sessionId);
+  }
+
+  async openPersistentAgentSession(agentId: string): Promise<void> {
+    const normalized = agentId.trim().toLowerCase() || 'jaeger';
+    const isPrimary = normalized === 'jaeger' || normalized === 'default';
+    const nav = this.gateway.navigation;
+    if (nav?.openPersistent) {
+      try {
+        const session = await nav.openPersistent(agentId);
+        if (!this.state.sessions.some((s) => s.sessionId === session.sessionId)) {
+          this.dispatch({ type: 'session.added', session });
+        }
+        await this.selectSession(session.sessionId);
+        return;
+      } catch (e) {
+        this.dispatch({ type: 'error', message: `Could not open persistent chat: ${errorMessage(e)}` });
+        return;
+      }
+    }
+    const existing = isPrimary
+      ? this.state.sessions.find((s) => !s.archived && (s.isDispatcher || s.isDispatch || s.isHome || s.sessionId === 'sess_jaeger_chat'))
+      : this.state.sessions.find((s) => !s.archived && (s.sessionId === `sess_phone_home_${normalized}` || (s.isHome && (s.agentId || '').trim().toLowerCase() === normalized)));
+    if (existing) {
+      await this.selectSession(existing.sessionId);
+      return;
+    }
+    if (isPrimary) {
+      await this.newSession();
+    } else if (nav) {
+      await this.startWithAgent([agentId]);
+    }
   }
   async pinChat(sessionId:string,pinned:boolean){
     if(!this.gateway.pinChat)return false;
@@ -472,9 +528,9 @@ export class ChatController {
   }
 
   /** Answer an approval or question the agent raised. */
-  async respond(requestId: string, decision: RequestDecision, value?: string): Promise<void> {
+  async respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void> {
     try {
-      await this.gateway.respond(requestId, decision, value);
+      await this.gateway.respond(requestId, decision, value, selectedIds);
       this.dispatch({ type: 'request.answered', requestId });
     } catch (e) {
       this.dispatch({ type: 'error', message: `Could not send the decision: ${errorMessage(e)}` });

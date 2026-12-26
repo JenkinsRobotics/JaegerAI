@@ -13,13 +13,17 @@ import re
 import time
 from typing import Any, Mapping
 
-from .turn_telemetry_warmup import record_turn_telemetry, warm_primary_model
+from .turn_telemetry_warmup import (
+    efficiency_report,
+    install_jev_engine,
+    jev_engine_status,
+    record_turn_telemetry,
+    warm_primary_model,
+)
 
 from jaeger_models import (
     BUILTIN_JEV_DECIDER_ID,
     CLI_SUBSCRIPTION_PREFIXES,
-    JEVOS_RELEASE_VERSION,
-    JEVOS_VARIANTS,
     DecisionRouter,
     HybridRoutingConfig,
     JevRoutedModel,
@@ -32,16 +36,13 @@ from jaeger_models import (
     discover_jev_gguf,
     evaluate_route_governance,
     get_cached_llamacpp_scorer,
-    install_jevos_gguf,
     infer_capability_tier,
     is_capability_tier,
     is_cloud_model_id,
     normalize_capability_tier,
     normalize_reasoning_effort,
     resolve_capability_tier,
-    is_quiet_hour,
     llamacpp_available,
-    peek_cached_llamacpp_scorer,
     subscription_bucket_fallbacks,
 )
 
@@ -148,39 +149,6 @@ def evaluate_resource_route(
     )
 
 
-def efficiency_report(rt: Any) -> dict[str, Any]:
-    """Live Time-Efficiency, Resource, Provider Budget & Fleet Utilization summary."""
-    cfg = rt.routing.load()
-    snap = (rt.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
-    spend_24h = rt.model_ledger.spend_in_window(window_s=86400.0)
-    summary_24h = rt.model_ledger.summarize(window_days=1.0)
-    models = list(summary_24h.get("models") or [])
-    local_calls = sum(int(m.get("calls") or 0) for m in models if "local" in str(m.get("provider") or ""))
-    cloud_calls = sum(int(m.get("calls") or 0) for m in models if "local" not in str(m.get("provider") or ""))
-    total_calls = local_calls + cloud_calls
-    owner_preview = evaluate_resource_route(rt, {"target": "cloud", "is_autonomous": False})
-    gov_preview = evaluate_resource_route(rt, {"target": "cloud", "is_autonomous": True})
-    return {
-        "ok": True,
-        "jev_active": isinstance(rt.model, JevRoutedModel),
-        "routing_mode": cfg.routing_mode,
-        "autonomy_mode": rt.initiative.get_config().get("auto_goal_mode", "balanced"),
-        "is_quiet_hours": is_quiet_hour(datetime.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour),
-        "quiet_window": f"{cfg.quiet_start_hour:02d}:00-{cfg.quiet_end_hour:02d}:00",
-        "cloud_spend_24h_usd": round(spend_24h, 4),
-        "daily_cloud_budget_usd": cfg.daily_cloud_budget_usd,
-        "autonomous_cloud_budget_usd": cfg.autonomous_cloud_budget_usd,
-        "local_calls_24h": local_calls,
-        "cloud_calls_24h": cloud_calls,
-        "local_share_pct": round((local_calls / total_calls) * 100.0, 1) if total_calls else 0.0,
-        "ram_used_pct": float(snap.get("ram_used_pct") or 0.0),
-        "pressure_level": str(snap.get("pressure_level") or "nominal"),
-        "fleet_hosts_enabled": sum(1 for h in rt.remote_hosts.list_public() if h.get("enabled")),
-        "owner_route_preview": owner_preview,
-        "autonomous_route_preview": gov_preview,
-    }
-
-
 def resolve_jev_scorer(
     rt: Any,
     decider_id: str,
@@ -219,44 +187,6 @@ def resolve_jev_scorer(
     )
     ollama_host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
     return OllamaScorer(model=ollama_tag, host=ollama_host, samples=samples, use_logprobs=use_logprobs), ollama_tag
-
-
-def jev_engine_status(rt: Any) -> dict[str, Any]:
-    gguf_path = discover_jev_gguf(rt.state_dir)
-    has_llamacpp = llamacpp_available()
-    live_stats = None
-    if gguf_path is not None:
-        cached = peek_cached_llamacpp_scorer(gguf_path)
-        if cached is not None:
-            live_stats = cached.stats()
-    return {
-        "ok": True,
-        "llamacpp_available": has_llamacpp,
-        "gguf_installed": gguf_path is not None,
-        "engine_ready": bool(has_llamacpp and gguf_path is not None),
-        "gguf_path": str(gguf_path) if gguf_path is not None else None,
-        "gguf_name": gguf_path.name if gguf_path is not None else None,
-        "gguf_size_mb": round(gguf_path.stat().st_size / (1024 * 1024), 1) if gguf_path is not None else None,
-        "release_version": JEVOS_RELEASE_VERSION,
-        "default_decider_id": BUILTIN_JEV_DECIDER_ID,
-        "uses_ollama": False,
-        "variants": JEVOS_VARIANTS,
-        "live_stats": live_stats,
-    }
-
-
-def install_jev_engine(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
-    variant = str(payload.get("variant") or "q4_k_m").strip().lower()
-    result = install_jevos_gguf(rt.state_dir, variant=variant)
-    warmed = False
-    if llamacpp_available() and result.get("path"):
-        get_cached_llamacpp_scorer(result["path"])
-        warmed = True
-    return {
-        **result,
-        "warmed": warmed,
-        "status": jev_engine_status(rt),
-    }
 
 
 def check_jev_upstream() -> dict[str, Any]:
@@ -627,11 +557,18 @@ def resolve_turn_model(
         route_kind = "research"
     if not chosen_id:
         return rt.model, "default"
+    primary_cfg = str(getattr(cfg, "primary", "") or "").strip()
+    # Never silently hijack an interactive turn onto an external Tier-3 ACP bridge unless primary itself is agy-acp.
+    if chosen_id.lower().startswith("agy-acp:") and not primary_cfg.lower().startswith("agy-acp:"):
+        return rt.model, "default"
     eff = resolve_model_reasoning_effort(rt, chosen_id, default_effort=cfg.reasoning_effort)
-    cache_key = (chosen_id, str(eff or "medium"))
+    eff_key = str(eff or "medium")
+    cache_key = (chosen_id, eff_key, bool(allow_fallback))
     cached = rt._task_model_cache.get(cache_key)
     if cached is None:
-        cached = rt._build_active_model(explicit_model_id=chosen_id, allow_fallback=False)
+        cached = rt._task_model_cache.get((chosen_id, eff_key))
+    if cached is None:
+        cached = rt._build_active_model(explicit_model_id=chosen_id, allow_fallback=allow_fallback)
         rt._task_model_cache[cache_key] = cached
     return cached, route_kind
 
@@ -679,15 +616,24 @@ def background_model(
         or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
         or (cfg.background if cfg.background and not is_cloud_model_id(cfg.background) else "")
     ).strip()
+    primary_cfg = str(getattr(cfg, "primary", "") or "").strip()
+    allow_agy_acp = primary_cfg.lower().startswith("agy-acp:")
+
+    def _bg_model_ok(mid: str) -> str:
+        val = str(mid or "").strip()
+        if not val or (val.lower().startswith("agy-acp:") and not allow_agy_acp):
+            return ""
+        return val
+
     cloud_bg_id = (
-        (cfg.background if cfg.background and is_cloud_model_id(cfg.background) else "")
-        or (cfg.coding_model if cfg.coding_model and is_cloud_model_id(cfg.coding_model) else "")
-        or (cfg.jev_cloud_model if cfg.jev_cloud_model and is_cloud_model_id(cfg.jev_cloud_model) else "")
-        or (cfg.primary if cfg.primary and is_cloud_model_id(cfg.primary) else "")
-        or cfg.background
-        or cfg.coding_model
-        or cfg.jev_cloud_model
-        or cfg.primary
+        (_bg_model_ok(cfg.background) if cfg.background and is_cloud_model_id(cfg.background) else "")
+        or (_bg_model_ok(cfg.jev_cloud_model) if cfg.jev_cloud_model and is_cloud_model_id(cfg.jev_cloud_model) else "")
+        or (_bg_model_ok(cfg.primary) if cfg.primary and is_cloud_model_id(cfg.primary) else "")
+        or (_bg_model_ok(cfg.coding_model) if cfg.coding_model and is_cloud_model_id(cfg.coding_model) else "")
+        or _bg_model_ok(cfg.background)
+        or _bg_model_ok(cfg.jev_cloud_model)
+        or _bg_model_ok(cfg.primary)
+        or _bg_model_ok(cfg.coding_model)
         or ""
     ).strip()
     if is_autonomous:
@@ -745,7 +691,18 @@ def infer_model_provider(model_id: str) -> str:
         ("openai:", "openai"),
         ("openrouter:", "openrouter"),
         ("xai:", "xai"),
+        ("xai-oauth:", "xai_oauth"),
+        ("grok:", "xai"),
         ("deepseek:", "deepseek"),
+        ("chatgpt:", "openai_oauth"),
+        ("codex:", "codex_cli"),
+        ("claude:", "claude_cli"),
+        ("gemini-cli:", "gemini_cli"),
+        ("agy-acp:", "antigravity_acp"),
+        ("agy-claude:", "antigravity"),
+        ("agy-gemini:", "antigravity"),
+        ("agy:", "antigravity"),
+        ("google-ai-ultra:", "google_ai_ultra"),
         ("ollama:", "ollama_local"),
     ):
         if raw.startswith(prefix):

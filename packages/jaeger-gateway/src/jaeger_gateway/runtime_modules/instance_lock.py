@@ -49,6 +49,7 @@ class GatewayInstanceLock:
         # Keyed strictly by state_dir (not port) so two Gateways on different ports
         # cannot open the same gateway.sqlite3 database simultaneously.
         self._lock_path = self._state_dir / "run" / "gateway.lock"
+        self._pid_path = self._state_dir / "run" / "gateway.pid"
         self._fd: int | None = None
 
     @property
@@ -108,6 +109,10 @@ class GatewayInstanceLock:
             os.ftruncate(fd, 0)
             os.lseek(fd, 0, os.SEEK_SET)
             os.write(fd, (payload + "\n").encode("utf-8"))
+            try:
+                self._pid_path.write_text(f"{os.getpid()}\n", encoding="utf-8")
+            except OSError as exc:
+                logger.debug("Could not sync Gateway pidfile at %s: %s", self._pid_path, exc)
             self._fd = fd
         except Exception:
             try:
@@ -122,6 +127,11 @@ class GatewayInstanceLock:
         if fd is None:
             return
         try:
+            try:
+                if self._pid_path.is_file() and self._pid_path.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                    self._pid_path.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.debug("Failed to unlink Gateway pidfile %s: %s", self._pid_path, exc)
             if fcntl is not None:
                 try:
                     fcntl.flock(fd, fcntl.LOCK_UN)

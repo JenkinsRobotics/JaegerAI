@@ -559,8 +559,18 @@ class TaskBoard:
     def list_open_goal_ids(self) -> set[str]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("""SELECT DISTINCT goal_id FROM board_items
-                WHERE goal_id != '' AND state IN ('waiting', 'ready', 'working', 'needs_person')""")
-            return {row[0] for row in rows}
+                WHERE goal_id != '' AND state IN ('waiting', 'ready', 'working', 'needs_person', 'for_review')""").fetchall()
+            out = {str(row[0]) for row in rows if row[0]}
+            plan_ids = [gid for gid in out if gid.startswith("plan_")]
+            if plan_ids:
+                placeholders = ",".join("?" for _ in plan_ids)
+                for prow in conn.execute(
+                    f"SELECT json_extract(source_json, '$.goal_id') FROM work_plans WHERE plan_id IN ({placeholders})",
+                    plan_ids,
+                ).fetchall():
+                    if prow[0]:
+                        out.add(str(prow[0]))
+            return out
 
     def plan_review_outcomes(self, *, now: float | None = None) -> dict[str, int]:
         """Use completed forecast windows only. Late decisions count as no decision within 24h."""
@@ -629,7 +639,7 @@ class TaskBoard:
                         p.casefold() for existing in conn.execute("""SELECT specs_json FROM work_plans AS p
                             WHERE p.state IN ('active', 'paused') AND EXISTS (
                                 SELECT 1 FROM board_items WHERE goal_id = p.plan_id
-                                AND state IN ('waiting', 'ready', 'working', 'needs_person'))""")
+                                AND state IN ('waiting', 'ready', 'working', 'needs_person', 'for_review'))""")
                         for step in json.loads(existing["specs_json"]) for p in step["completion"]["artifacts"]
                     }
                     if planned & claimed:
@@ -1910,6 +1920,35 @@ class TaskBoard:
             ).fetchall()
         return [self._review_row_to_dict(r) for r in rows]
 
+    def reassign_item(
+        self,
+        item_id: str,
+        for_bot: str | None = None,
+        *,
+        priority: int | None = None,
+        title: str | None = None,
+        brief: str | None = None,
+    ) -> TaskBoardItem:
+        """Update mutable routing/metadata fields (`for_bot`, `priority`, `title`, `brief`) on an item."""
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
+            if row is None:
+                raise BoardError("board_not_found", f"No such board item: {item_id}", status=404)
+            new_bot = str(for_bot).strip()[:64] if for_bot is not None else str(row["for_bot"])
+            new_prio = max(1, min(int(priority), 3)) if priority is not None else int(row["priority"] or 2)
+            new_title = (" ".join(str(title).split()).strip()[:140] or str(row["title"])) if title is not None else str(row["title"])
+            new_brief = str(brief).strip()[:3000] if brief is not None else str(row["brief"])
+            conn.execute(
+                "UPDATE board_items SET for_bot = ?, priority = ?, title = ?, brief = ?, updated_at = ? WHERE item_id = ?",
+                (new_bot, new_prio, new_title, new_brief, now, item_id),
+            )
+            updated_row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
+            item = _row_to_item(updated_row)
+        self._emit_change()
+        return item
+
     def list_items(
         self,
         *,
@@ -1970,6 +2009,7 @@ class TaskBoardDispatcher:
         start_item: Callable[[TaskBoardItem, str, str], bool],
         can_dispatch: Callable[[], bool] | None = None,
         preferred_bot: Callable[[TaskBoardItem], str | None] | None = None,
+        resolve_bot: Callable[[str], str | None] | None = None,
         max_concurrent: int = 2,
         lease_grace_s: float = 25.0,
         poll_interval_s: float = 10.0,
@@ -1981,6 +2021,7 @@ class TaskBoardDispatcher:
         self._start_item = start_item
         self._can_dispatch = can_dispatch or (lambda: True)
         self._preferred_bot = preferred_bot
+        self._resolve_bot = resolve_bot
         self._max_concurrent = max(1, int(max_concurrent))
         self._lease_grace_s = max(5.0, float(lease_grace_s))
         self._poll_interval_s = max(2.0, float(poll_interval_s))
@@ -2034,13 +2075,26 @@ class TaskBoardDispatcher:
             busy_bots = {it.holder for it in working_now if it.holder}
             all_bots = list(self._list_bots())
 
+            def _match_bot(raw_bot: str) -> str:
+                clean = str(raw_bot or "").strip()
+                if not clean:
+                    return ""
+                if clean in all_bots:
+                    return clean
+                if self._resolve_bot is not None:
+                    resolved = self._resolve_bot(clean)
+                    if resolved and resolved in all_bots:
+                        return resolved
+                return ""
+
             # 2. Wake due `later` items back to their holder
             for item in self._board.list_items(state="working"):
                 if active_slots >= self._max_concurrent:
                     break
                 if item.later_at is None or item.later_at > t:
                     continue
-                bot = item.holder if (item.holder and item.holder in all_bots) else (all_bots[0] if all_bots else "")
+                matched_holder = _match_bot(item.holder)
+                bot = matched_holder if matched_holder else (all_bots[0] if all_bots else "")
                 if not bot or bot in busy_bots or not self._is_bot_free(bot):
                     continue
                 note = item.later_note or "Scheduled check-back is due."
@@ -2066,9 +2120,11 @@ class TaskBoardDispatcher:
                     continue
                 pinned = self._preferred_bot(item) if self._preferred_bot is not None else None
                 if pinned:
-                    candidates = [pinned] if pinned in all_bots else []
+                    matched_pin = _match_bot(pinned)
+                    candidates = [matched_pin] if matched_pin else []
                 else:
-                    candidates = [item.for_bot] if (item.for_bot and item.for_bot in all_bots) else all_bots
+                    matched_for = _match_bot(item.for_bot)
+                    candidates = [matched_for] if matched_for else all_bots
                 chosen = ""
                 for bot in candidates:
                     if bot not in busy_bots and self._is_bot_free(bot):
@@ -2098,8 +2154,11 @@ class TaskBoardDispatcher:
         while self._running:
             try:
                 await asyncio.wait_for(self._wake_event.wait(), timeout=self._poll_interval_s)
-                self._wake_event.clear()
-                await asyncio.sleep(0.15)  # brief debounce for batch adds
+                for _ in range(4):
+                    if not (self._running and self._wake_event.is_set()):
+                        break
+                    self._wake_event.clear()
+                    await asyncio.sleep(0.15)  # bounded trailing-edge debounce for burst transitions
             except asyncio.TimeoutError:
                 pass
             if not self._running:

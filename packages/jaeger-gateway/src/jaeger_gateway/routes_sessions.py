@@ -186,7 +186,9 @@ def register_session_routes(
             for row in rows:
                 row["worktree"] = _resolve_session_worktree(row, leases)
                 row["agent_id"] = _resolve_session_agent_id(row)
-                row["is_dispatcher"] = row.get("session_id") == dispatch_sid
+                sid = str(row.get("session_id") or "")
+                row["is_dispatcher"] = sid == dispatch_sid
+                row["is_home"] = sid == dispatch_sid or sid.startswith("sess_phone_home_")
             return rows
 
         sessions = await asyncio.to_thread(_fetch_and_enrich)
@@ -232,7 +234,7 @@ def register_session_routes(
 
     async def delete_session(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
-        if sid in {store.dispatch_id, "sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"}:
+        if sid in {store.dispatch_id, "sess_jaeger_chat", "sess_jaeger_agents", "sess_jaeger_test"} or sid.startswith("sess_phone_home_"):
             return web.json_response({"ok": False, "error": "Protected core session cannot be deleted."}, status=400)
         guard = external_session_guard(store, request, sid)
         if guard is not None:
@@ -300,8 +302,10 @@ def register_session_routes(
                 raise ValueError("Choose one message cursor")
         except ValueError:
             return web.json_response({"ok": False, "error": "Invalid message cursor."}, status=400)
-        scope = None if sid == MAIN_CHAT_SESSION_ID else sid
-        exclude_internal = sid == MAIN_CHAT_SESSION_ID
+        dispatch_sid = getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID)
+        is_dispatch_chat = sid in {MAIN_CHAT_SESSION_ID, dispatch_sid}
+        scope = None if is_dispatch_chat else sid
+        exclude_internal = is_dispatch_chat
         if after is not None:
             rows = store.list_messages(
                 scope, limit=60, after_id=after, include_presentation=True, exclude_internal=exclude_internal,

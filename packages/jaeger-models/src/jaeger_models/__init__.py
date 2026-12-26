@@ -196,12 +196,15 @@ from .provider_telemetry import (
     parse_rate_limit_headers,
 )
 from .providers import (
+    ActivityHeartbeat,
     AnthropicModel,
     OllamaModel,
     OpenAICompatModel,
     StreamSink,
+    bind_activity_heartbeat,
     bind_stream_sink,
     build_default_model,
+    emit_activity_heartbeat,
     is_cloud_model_id,
     list_hosted_ollama_cloud_models,
     resolve_ollama_cloud_key,
@@ -243,6 +246,9 @@ from .xai_oauth import (
 
 __all__ = [
     "AGY_ACP_PREFIX",
+    "ActivityHeartbeat",
+    "bind_activity_heartbeat",
+    "emit_activity_heartbeat",
     "AntigravityAcpClient",
     "AntigravityAcpModel",
     "close_shared_agy_acp_client",

@@ -17,19 +17,50 @@ from typing import Any, Mapping, Sequence
 
 __all__ = [
     "BotRoster",
+    "KNOWN_RUNNER_IDS",
     "SpecialistBot",
     "DEFAULT_SPECIALISTS",
     "VALID_APPROVAL_LEVELS",
     "VALID_BOT_BACKENDS",
     "VALID_BOT_KINDS",
     "VALID_SEND_POLICIES",
+    "bot_priority_tier",
+    "sort_bots_by_priority",
 ]
 
 _SLUG_RE = re.compile(r"[^a-z0-9_-]+")
+KNOWN_RUNNER_IDS = frozenset({"hermes", "antigravity", "codex"})
 VALID_APPROVAL_LEVELS = frozenset({"ask_on_write", "auto_accept_edits", "workspace_sandbox", "full_access"})
 VALID_SEND_POLICIES = frozenset({"ask", "allow_connected"})
 VALID_BOT_BACKENDS = frozenset({"jaeger_loop", "acp"})
 VALID_BOT_KINDS = frozenset({"agent", "runner"})
+
+
+def bot_priority_tier(bot: Any) -> tuple[int, str]:
+    """Return ``(priority_tier, tier_label)`` enforcing native built-in agents before runners.
+
+    Tier 1 (``native_agent``): built-in or custom ``jaeger_loop`` agents using Jaeger's configured providers.
+    Tier 2 (``overflow_runner``): in-process runner profiles (secondary overflow / explicit use).
+    Tier 3 (``external_runner``): external third-party ACP/CLI runners (quota fallback / explicit use).
+    """
+    if isinstance(bot, Mapping):
+        bid = str(bot.get("bot_id") or bot.get("agent_id") or bot.get("id") or "").strip().lower()
+        kind = str(bot.get("kind") or "agent").strip().lower()
+        backend = str(bot.get("backend") or "jaeger_loop").strip().lower()
+    else:
+        bid = str(getattr(bot, "bot_id", "") or getattr(bot, "agent_id", "") or "").strip().lower()
+        kind = str(getattr(bot, "kind", "agent") or "agent").strip().lower()
+        backend = str(getattr(bot, "backend", "jaeger_loop") or "jaeger_loop").strip().lower()
+    if backend == "acp":
+        return (3, "external_runner")
+    if kind == "runner" or bid in KNOWN_RUNNER_IDS:
+        return (2, "overflow_runner")
+    return (1, "native_agent")
+
+
+def sort_bots_by_priority(bots: Sequence[Any]) -> list[Any]:
+    """Stable-sort workers by delegation priority tier (Tier 1 native agents first)."""
+    return sorted(bots, key=lambda b: bot_priority_tier(b)[0])
 
 
 def _clean_kind(raw: Any, default: str = "agent") -> str:
@@ -386,25 +417,61 @@ class BotRoster:
             return removed
 
     def pick_best_bot(self, text: str) -> SpecialistBot | None:
-        """Simple deterministic router picking the best enabled specialist for a task description."""
+        """Deterministic router prioritizing Tier 1 native Jaeger agents before overflow/external runners."""
         low = str(text or "").lower()
-        bots = self.list_bots(enabled_only=True)
-        by_id = {b.bot_id: b for b in bots}
+        ordered = sort_bots_by_priority(self.list_bots(enabled_only=True))
+        if not ordered:
+            return None
+        # Prefer Tier 1 built-in/custom native agents by default; fall back to runners only if none are enabled.
+        native = [b for b in ordered if bot_priority_tier(b)[0] == 1]
+        pool = native or ordered
+        by_id = {b.bot_id: b for b in pool}
+
+        def _first(*ids: str) -> SpecialistBot | None:
+            for candidate in ids:
+                if candidate in by_id:
+                    return by_id[candidate]
+            return None
+
+        if any(k in low for k in ("robot", "robotics", "cad", "servo", "kinematics", "esp32", "firmware", "hardware", "fixture", "mechanical", "gimbal", "droid")):
+            hit = _first("robotics_architect", "coder")
+            if hit is not None:
+                return hit
+        if any(k in low for k in ("reliability", "audit", "regression", "security", "qa", "soak", "stability", "verify", "verification", "watchdog")):
+            hit = _first("reliability_auditor", "researcher")
+            if hit is not None:
+                return hit
         if any(k in low for k in ("ssh", "rackpc", "comfyui", "gpu", "render", "unas", "unifi", "nas", "docker", "server", "network", "vram", "tailscale", "download", "model")):
-            if "ops" in by_id:
-                return by_id["ops"]
+            hit = _first("ops", "systems_principal", "coder")
+            if hit is not None:
+                return hit
         if any(k in low for k in ("code", "bug", "test", "pytest", "script", "refactor", "build", "python", "typescript", "api", "backend", "frontend", "pipeline", "fix")):
-            if "coder" in by_id:
-                return by_id["coder"]
-        if any(k in low for k in ("storyboard", "video", "youtube", "script", "draft", "blog", "post", "creative", "avatar", "voice", "media")):
-            if "creator" in by_id:
-                return by_id["creator"]
-        if any(k in low for k in ("research", "compare", "audit", "analyze", "investigate", "docs", "survey")):
-            if "researcher" in by_id:
-                return by_id["researcher"]
-        return bots[0] if bots else None
+            hit = _first("systems_principal", "coder")
+            if hit is not None:
+                return hit
+        if any(k in low for k in ("storyboard", "video", "youtube", "draft", "blog", "post", "creative", "avatar", "voice", "media")):
+            hit = _first("creative_producer", "creator")
+            if hit is not None:
+                return hit
+        if any(k in low for k in ("research", "compare", "analyze", "investigate", "docs", "survey", "strategy")):
+            hit = _first("research_strategist", "researcher")
+            if hit is not None:
+                return hit
+        return pool[0]
 
     def render_prompt_roster(self) -> str:
-        bots = self.list_bots(enabled_only=True)
-        lines = [f"- `{b.bot_id}` ({b.name}): {b.specialty}" for b in bots]
+        ordered = sort_bots_by_priority(self.list_bots(enabled_only=True))
+        native = [b for b in ordered if bot_priority_tier(b)[0] == 1]
+        runners = [b for b in ordered if bot_priority_tier(b)[0] > 1]
+        lines: list[str] = []
+        if native:
+            lines.append("Native Agents (Tier 1 — default, prefer first using configured providers & per-agent models):")
+            for b in native:
+                model_note = f" [model={b.model_override}]" if b.model_override else ""
+                lines.append(f"- `{b.bot_id}` ({b.name}): {b.specialty}{model_note}")
+        if runners:
+            lines.append("Runners (Tier 2–3 — secondary overflow/quota fallback or explicit owner request only):")
+            for b in runners:
+                tier, label = bot_priority_tier(b)
+                lines.append(f"- `{b.bot_id}` ({b.name}, tier={tier}/{label}, backend={b.backend}): {b.specialty}")
         return "\n".join(lines)

@@ -46,7 +46,12 @@ def _as_epoch(value: Any) -> float:
     return 0.0
 
 
-def _format_session_row(row: dict[str, Any], *, now: float | None = None) -> dict[str, Any] | None:
+def _format_session_row(
+    row: dict[str, Any],
+    *,
+    now: float | None = None,
+    dispatch_id: str = "sess_jaeger_chat",
+) -> dict[str, Any] | None:
     prof = session_profile(row)
     if prof is None:
         return None
@@ -62,7 +67,10 @@ def _format_session_row(row: dict[str, Any], *, now: float | None = None) -> dic
     unread = bool(row.get("unread") or md.get("unread"))
     exec_state = str(row.get("execution_state") or row.get("status") or "idle")
     is_active = exec_state not in ("idle", "archived", "closed") or (not archived and last_active > 0 and (ts_now - last_active) < 300)
-    title_str = str(row.get("title") or "Untitled")
+    is_home = (sid == dispatch_id) or sid.startswith("sess_phone_home_")
+    is_dispatch = prof == "default" and is_home
+    hidden = bool(is_home or row.get("hidden") or md.get("hidden"))
+    title_str = "Bot Chat" if is_home else str(row.get("title") or "Untitled")
     is_room = md.get("source") == "bot_room" or bool(md.get("room_id")) or ("· group only" in title_str.lower())
     source = "bot_room" if is_room else str(md.get("source") or "local")
     return with_session_usage({
@@ -82,6 +90,9 @@ def _format_session_row(row: dict[str, Any], *, now: float | None = None) -> dic
         "ended_at": None,
         "is_active": is_active,
         "archived": archived,
+        "is_home": is_home,
+        "is_dispatch": is_dispatch,
+        "hidden": hidden,
         "pinned": pinned,
         "unread": unread,
         "preview": str(row.get("preview") or ""),
@@ -102,9 +113,13 @@ def _load_filtered_session_rows(
     search: str,
     exclude_sources: set[str],
     order: str,
+    include_hidden: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, dict[str, float]]]:
     if store is None:
         return [], {}, {}
+    from ...session_listing_policy import is_automated_probe_session
+
+    dispatch_id = str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
     raw = (
         store.list_sessions_with_counts(limit=500, include_archived=(archived_mode != "exclude"))
         if hasattr(store, "list_sessions_with_counts")
@@ -118,8 +133,10 @@ def _load_filtered_session_rows(
     for item in raw or ():
         if not isinstance(item, dict):
             continue
-        formatted = _format_session_row(item, now=now)
+        formatted = _format_session_row(item, now=now, dispatch_id=dispatch_id)
         if formatted is None:
+            continue
+        if not include_hidden and (formatted.get("hidden") or is_automated_probe_session(item)):
             continue
         prof = formatted["profile"]
         if prof_filter and prof_filter != "all" and prof != prof_filter:
@@ -168,6 +185,7 @@ def _register_profile_session_listing_routes(
         prof_filter = str(request.query.get("profile") or "all").strip() or "all"
         search = str(request.query.get("search") or "").strip()
         exclude_sources = {s.strip() for s in str(request.query.get("exclude_sources") or "").split(",") if s.strip()}
+        include_hidden = str(request.query.get("include_hidden") or "").strip().lower() in ("1", "true", "yes")
         rows, profile_totals, _usage = await asyncio.to_thread(
             _load_filtered_session_rows,
             store,
@@ -177,6 +195,7 @@ def _register_profile_session_listing_routes(
             search=search,
             exclude_sources=exclude_sources,
             order=order,
+            include_hidden=include_hidden,
         )
         window = rows[offset : offset + limit] if limit > 0 else []
         payload: dict[str, Any] = {
@@ -212,6 +231,7 @@ def _register_profile_session_listing_routes(
             search="",
             exclude_sources=exclude_sources,
             order="recent",
+            include_hidden=False,
         )
         window = rows[:recents_limit]
         seen_ids = {r["id"] for r in window}
@@ -261,26 +281,12 @@ def _register_profile_session_listing_routes(
     app.router.add_get("/api/chat/workspaces", chat_workspaces)
 
 
-def register_phone_profile_session_routes(
+def _register_profile_mutation_routes(
     app: web.Application,
     *,
     require_auth: Callable[[web.Request], Any],
     state: PhoneBridgeState,
-    store: Any = None,
-    workspace_root: Path | None = None,
 ) -> None:
-    """Register extended profile and session endpoints backed by Jaeger's store."""
-    _register_profile_session_listing_routes(
-        app,
-        require_auth=require_auth,
-        state=state,
-        store=store,
-        workspace_root=workspace_root,
-    )
-
-    def _is_home(sid: str) -> bool:
-        return sid == getattr(store, "dispatch_id", "sess_jaeger_chat") or sid.startswith("sess_phone_home_")
-
     async def set_active_profile(request: web.Request) -> web.Response:
         await require_auth(request)
         body = await read_json_object(request)
@@ -343,6 +349,34 @@ def register_phone_profile_session_routes(
 
         state.update_section("model_assignments", _upd)
         return no_store_json({"ok": True, "profile": name, "provider": provider, "model": model})
+
+    app.router.add_post("/api/profiles/active", set_active_profile)
+    app.router.add_get("/api/profiles/{name}/soul", get_profile_soul)
+    app.router.add_put("/api/profiles/{name}/soul", put_profile_soul)
+    app.router.add_put("/api/profiles/{name}/description", put_profile_description)
+    app.router.add_put("/api/profiles/{name}/model", put_profile_model)
+
+
+def register_phone_profile_session_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    state: PhoneBridgeState,
+    store: Any = None,
+    workspace_root: Path | None = None,
+) -> None:
+    """Register extended profile and session endpoints backed by Jaeger's store."""
+    _register_profile_session_listing_routes(
+        app,
+        require_auth=require_auth,
+        state=state,
+        store=store,
+        workspace_root=workspace_root,
+    )
+    _register_profile_mutation_routes(app, require_auth=require_auth, state=state)
+
+    def _is_home(sid: str) -> bool:
+        return sid == getattr(store, "dispatch_id", "sess_jaeger_chat") or sid.startswith("sess_phone_home_")
 
     async def search_sessions(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -407,23 +441,91 @@ def register_phone_profile_session_routes(
         row = await asyncio.to_thread(store.get_session, sid)
         if not isinstance(row, dict):
             return json_error(404, "Session not found")
-        return no_store_json(_format_session_row(row, now=time.time()))
+        dispatch_id = str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
+        return no_store_json(_format_session_row(row, now=time.time(), dispatch_id=dispatch_id))
 
     async def rename_session(request: web.Request) -> web.Response:
         await require_auth(request)
         sid = request.match_info["session_id"]
         body = await read_json_object(request)
-        title = str(body.get("title") or "").strip()
-        if not 1 <= len(title) <= 200:
-            return json_error(400, "title must be 1..200 characters")
-        if _is_home(sid):
-            return json_error(403, "Cannot rename canonical home session")
-        if store is None or not hasattr(store, "rename_session"):
+        has_title = "title" in body
+        has_archived = "archived" in body
+        has_pinned = "pinned" in body
+        has_unread = "unread" in body
+        if not (has_title or has_archived or has_pinned or has_unread):
+            return json_error(400, "Provide at least one of: title, archived, pinned, unread")
+
+        title: str | None = None
+        if has_title:
+            raw_title = body.get("title")
+            if not isinstance(raw_title, str):
+                return json_error(400, "title must be 1..200 characters")
+            title = raw_title.strip()
+            if not 1 <= len(title) <= 200:
+                return json_error(400, "title must be 1..200 characters")
+
+        archived: bool | None = None
+        if has_archived:
+            raw_archived = body.get("archived")
+            if not isinstance(raw_archived, bool):
+                return json_error(400, "archived must be a boolean")
+            archived = raw_archived
+
+        pinned: bool | None = None
+        if has_pinned:
+            raw_pinned = body.get("pinned")
+            if not isinstance(raw_pinned, bool):
+                return json_error(400, "pinned must be a boolean")
+            pinned = raw_pinned
+
+        unread: bool | None = None
+        if has_unread:
+            raw_unread = body.get("unread")
+            if not isinstance(raw_unread, bool):
+                return json_error(400, "unread must be a boolean")
+            unread = raw_unread
+
+        if _is_home(sid) and (title is not None or archived is not None):
+            return json_error(403, "Cannot rename or archive canonical home session")
+        if store is None:
             return json_error(404, "Session not found")
-        updated = await asyncio.to_thread(store.rename_session, sid, title)
-        if updated is None:
+
+        if hasattr(store, "update_session_preferences"):
+            ok = await asyncio.to_thread(
+                store.update_session_preferences,
+                sid,
+                model=None,
+                workspace=None,
+                pinned=pinned,
+                unread=unread,
+                title=title,
+                archived=archived,
+            )
+            if not ok:
+                return json_error(404, "Session not found")
+        elif title is not None and not (has_archived or has_pinned or has_unread) and hasattr(store, "rename_session"):
+            updated = await asyncio.to_thread(store.rename_session, sid, title)
+            if updated is None:
+                return json_error(404, "Session not found")
+        else:
             return json_error(404, "Session not found")
-        return no_store_json({"ok": True, "id": sid, "title": title})
+
+        refreshed = await asyncio.to_thread(store.get_session, sid) if hasattr(store, "get_session") else None
+        md = refreshed.get("metadata") if isinstance(refreshed, dict) and isinstance(refreshed.get("metadata"), dict) else {}
+        resp: dict[str, Any] = {
+            "ok": True,
+            "id": sid,
+            "session_id": sid,
+            "title": str(refreshed.get("title") or "") if isinstance(refreshed, dict) else (title or ""),
+            "archived": bool(
+                (refreshed.get("status") == "archived" or md.get("archived"))
+                if isinstance(refreshed, dict)
+                else (archived or False)
+            ),
+            "pinned": bool(md.get("pinned") if isinstance(refreshed, dict) else (pinned or False)),
+            "unread": bool(md.get("unread") if isinstance(refreshed, dict) else (unread or False)),
+        }
+        return no_store_json(resp)
 
     async def delete_session(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -446,7 +548,8 @@ def register_phone_profile_session_routes(
         if not isinstance(row, dict):
             return json_error(404, "Session not found")
         msgs = await asyncio.to_thread(store.list_messages, sid, limit=500) if hasattr(store, "list_messages") else []
-        payload = {"session": _format_session_row(row, now=time.time()), "messages": msgs}
+        dispatch_id = str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
+        payload = {"session": _format_session_row(row, now=time.time(), dispatch_id=dispatch_id), "messages": msgs}
         return web.Response(
             text=json.dumps(payload, indent=2),
             content_type="application/json",
@@ -455,12 +558,6 @@ def register_phone_profile_session_routes(
                 "Cache-Control": "no-store",
             },
         )
-
-    app.router.add_post("/api/profiles/active", set_active_profile)
-    app.router.add_get("/api/profiles/{name}/soul", get_profile_soul)
-    app.router.add_put("/api/profiles/{name}/soul", put_profile_soul)
-    app.router.add_put("/api/profiles/{name}/description", put_profile_description)
-    app.router.add_put("/api/profiles/{name}/model", put_profile_model)
 
     app.router.add_get("/api/sessions/search", search_sessions)
     app.router.add_get("/api/sessions/stats", session_stats)

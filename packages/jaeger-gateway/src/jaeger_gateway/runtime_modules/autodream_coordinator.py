@@ -7,9 +7,9 @@ import time
 from typing import Any, Mapping
 
 from jaeger_cognition.initiative import text_overlap_ratio
-from jaeger_contracts import SandboxProfile
+from jaeger_contracts import AutonomyMode, SandboxProfile
 
-from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+from ..store import AGENT_SESSION_ID, resolve_dispatch_session_id
 from .assignment_coordinator import extract_turn_evidence, on_goal_status_changed
 from .bot_dm_service import post_proactive_chat_briefing
 from .memory_wiki_service import sync_memory_md
@@ -86,7 +86,8 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
     init_cfg = rt.initiative.get_config()
     auto_mode = str(init_cfg.get("auto_goal_mode") or "proactive").strip().lower()
     owner_autonomy = rt.authorized_grants.get_settings().owner_autonomy
-    allow_writes = owner_autonomy and auto_mode in ("proactive", "balanced")
+    autonomy_allows_writes = getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
+    allow_writes = owner_autonomy and autonomy_allows_writes and auto_mode in ("proactive", "balanced")
     child_profile = SandboxProfile(
         workspace=rt.workspace,
         allow_network=allow_writes,
@@ -367,7 +368,7 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
     """Execute one safe AutoDream consolidation, graph-seeding, HEARTBEAT.md & skill-proposal cycle."""
     checkpoints: list[dict[str, Any]] = []
     try:
-        cp_data = rt.store.get_session_checkpoints(MAIN_CHAT_SESSION_ID)
+        cp_data = rt.store.get_session_checkpoints(resolve_dispatch_session_id(rt))
         checkpoints = list(cp_data.get("checkpoints") or [])
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)

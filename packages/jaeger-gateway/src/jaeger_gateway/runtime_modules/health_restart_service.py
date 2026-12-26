@@ -11,7 +11,7 @@ import threading
 import time
 from typing import Any
 
-from ..store import MAIN_CHAT_SESSION_ID
+from ..store import resolve_dispatch_session_id
 from .mcp_registry_service import reload_mcp_servers
 from .model_catalog_service import runtime_info
 from .runtime_config_helpers import probe_git_commit
@@ -34,11 +34,17 @@ def restart_argv() -> list[str]:
 def launchd_gateway_plist(rt: Any) -> Path | None:
     if sys.platform != "darwin" or rt.portable_core:
         return None
-    cand = rt.state_dir / "launchd" / "com.jenkinsrobotics.jaeger-gateway.plist"
-    try:
-        return cand if cand.is_file() else None
-    except OSError:
-        return None
+    candidates = (
+        rt.state_dir / "launchd" / "com.jenkinsrobotics.jaeger-gateway.plist",
+        Path.home() / "Library" / "LaunchAgents" / "com.jenkinsrobotics.jaeger-gateway.plist",
+    )
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    return None
 
 
 def gateway_restart(
@@ -72,7 +78,7 @@ def gateway_restart(
             "error": f"Pre-flight check failed; refusing to restart into broken code: {err[:400]}",
         }
 
-    for db in (rt.store, rt.memory):
+    for db in (rt.store, rt.memory, getattr(rt, "task_board", None), getattr(rt, "learning", None)):
         conn_fn = getattr(db, "_connect", None)
         if callable(conn_fn):
             try:
@@ -132,6 +138,10 @@ def gateway_restart(
                 close_fds=True,
             )
         else:
+            try:
+                rt.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("Runtime close before execv ignored error", exc_info=True)
             try:
                 os.execv(sys.executable, argv)
             except Exception:  # noqa: BLE001
@@ -198,7 +208,7 @@ def _collect_extended_runtime_diagnostics(
     open_incidents: list[dict[str, Any]] = []
     if hasattr(rt.store, "list_routine_incidents"):
         try:
-            for inc in rt.store.list_routine_incidents(MAIN_CHAT_SESSION_ID) or []:
+            for inc in rt.store.list_routine_incidents(resolve_dispatch_session_id(rt)) or []:
                 if isinstance(inc, dict):
                     open_incidents.append({
                         "incident_id": inc.get("incident_id"),
@@ -272,7 +282,7 @@ def self_health(
             mem_ok = False
             mem_integrity = f"error: {exc}"
 
-        ctx_stats = rt.store.count_messages_since_reset(MAIN_CHAT_SESSION_ID)
+        ctx_stats = rt.store.count_messages_since_reset(resolve_dispatch_session_id(rt))
         gov = rt.governor.snapshot()
         rt_inf = runtime_info(rt)
         ollama_ok = bool(((rt_inf.get("checks") or {}).get("ollama") or {}).get("ok", True))
@@ -446,7 +456,7 @@ def self_health(
     if reset_chat:
         reset_result = reset_session_context(
             rt,
-            session_id or MAIN_CHAT_SESSION_ID,
+            session_id or resolve_dispatch_session_id(rt),
             reason="self_health_repair",
         )
         actions_taken.append(f"reset_chat_context:{reset_result['session_id']}")

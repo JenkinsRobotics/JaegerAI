@@ -11,7 +11,7 @@ import asyncio
 import threading
 import time
 from collections import deque
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 import logging
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ class GlobalEventBus:
         self._seq = 0
         self._history: deque[dict[str, Any]] = deque(maxlen=max(20, int(max_history)))
         self._subscribers: list[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = []
+        self._listeners: list[tuple[str, Callable[[dict[str, Any]], None]]] = []
         self._chat_latest_rev: dict[str, int] = {}
         self._chat_read_rev: dict[str, int] = {}
         self._chat_waiting_cards: dict[str, int] = {}
@@ -53,7 +54,13 @@ class GlobalEventBus:
                 elif event == "approval.resolved":
                     self._chat_waiting_cards[chat_id] = max(0, self._chat_waiting_cards.get(chat_id, 0) - 1)
             subs = list(self._subscribers)
+            listeners = [fn for ev_name, fn in self._listeners if ev_name in ("*", event)]
 
+        for fn in listeners:
+            try:
+                fn(rec)
+            except Exception:  # noqa: BLE001
+                logger.debug("GlobalEventBus listener error on %s", event, exc_info=True)
         for loop, queue in subs:
             try:
                 if not loop.is_closed():
@@ -111,6 +118,18 @@ class GlobalEventBus:
     def latest_seq(self) -> int:
         with self._lock:
             return self._seq
+
+    def on_event(self, event: str, handler: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        """Register an in-process callback for ``event`` (or ``'*'``); returns an unsubscribe callable."""
+        entry = (str(event or "*"), handler)
+        with self._lock:
+            self._listeners.append(entry)
+
+        def _remove() -> None:
+            with self._lock:
+                self._listeners = [it for it in self._listeners if it != entry]
+
+        return _remove
 
     def subscribe(self) -> tuple[asyncio.Queue[dict[str, Any]], int]:
         loop = asyncio.get_running_loop()

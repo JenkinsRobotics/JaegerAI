@@ -7,12 +7,13 @@ import re
 import time
 from typing import Any, Mapping
 
-from jaeger_contracts import SandboxProfile
+from jaeger_contracts import AutonomyMode, SandboxProfile
 from jaeger_orchestration import BoardError, TaskBoardItem
 
 from ..store import AGENT_SESSION_ID, _is_complete_result
-from .assignment_coordinator import enabled_specialist, extract_turn_evidence, publish_assignment_start
+from .assignment_coordinator import enabled_specialist, extract_turn_evidence, publish_assignment_start, sync_goal_from_task_board
 from .bot_dm_service import append_agent_session, append_bot_dm_message
+from .reactive_wake_coordinator import detect_unexecuted_prose_diff
 from .subagent_delegator import capture_worker_route
 from .turn_model_router import record_turn_telemetry
 
@@ -165,26 +166,14 @@ def run_board_item_worker(rt: Any, item: TaskBoardItem, bot_id: str, wake_note: 
     return launch_board_assignment(rt, item, bot_id, assignment_id, wake_note=wake_note)
 
 
-def launch_board_assignment(
+def _build_board_task_prompt(
     rt: Any,
     item: TaskBoardItem,
     bot_id: str,
-    assignment_id: str,
     *,
     wake_note: str = "",
     continuation_note: str = "",
-) -> bool:
-    bot = enabled_specialist(rt, bot_id)
-    if bot is None:
-        return False
-    route = capture_worker_route(rt, bot, is_autonomous=True)
-    owner_autonomy = rt.authorized_grants.get_settings().owner_autonomy
-    allow_writes = owner_autonomy and str(rt.initiative.get_config().get("auto_goal_mode") or "proactive").lower() in ("proactive", "balanced")
-    child_profile = SandboxProfile(
-        workspace=rt.workspace,
-        allow_network=allow_writes,
-        read_only_default=not allow_writes,
-    )
+) -> str:
     fleet_aliases = [str(h.get("alias")) for h in rt.remote_hosts.list_public() if h.get("enabled")]
     fleet_line = f"SSH hosts available: {', '.join(fleet_aliases)}." if fleet_aliases else "SSH hosts: none."
     dossier_block = rt.dossiers.render_prompt_block(item.goal_id, title=item.title, domain=bot_id) if item.goal_id else ""
@@ -198,8 +187,7 @@ def launch_board_assignment(
                   for p in dep.completion.get("artifacts", [])]
         if inputs:
             extra_context += "\nVerified inputs from prerequisites (read, do not modify): " + ", ".join(inputs) + "\n"
-
-    prompt = (
+    return (
         f"BOARD TASK [{item.item_id} · assigned to @{bot_id} · P{item.priority}]: {item.title}\n"
         f"Brief: {item.brief}\n"
         f"{('Required files: ' + ', '.join(item.completion['artifacts']) + chr(10)) if item.completion else ''}"
@@ -220,6 +208,34 @@ def launch_board_assignment(
         "   ARTIFACT: <file path or job ID>\n"
         "   NEXT: <exact next step if any>"
     )
+
+
+def launch_board_assignment(
+    rt: Any,
+    item: TaskBoardItem,
+    bot_id: str,
+    assignment_id: str,
+    *,
+    wake_note: str = "",
+    continuation_note: str = "",
+) -> bool:
+    bot = enabled_specialist(rt, bot_id)
+    if bot is None:
+        return False
+    route = capture_worker_route(rt, bot, is_autonomous=True)
+    owner_autonomy = rt.authorized_grants.get_settings().owner_autonomy
+    autonomy_allows_writes = getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
+    allow_writes = (
+        owner_autonomy
+        and autonomy_allows_writes
+        and str(rt.initiative.get_config().get("auto_goal_mode") or "proactive").lower() in ("proactive", "balanced")
+    )
+    child_profile = SandboxProfile(
+        workspace=rt.workspace,
+        allow_network=allow_writes,
+        read_only_default=not allow_writes,
+    )
+    prompt = _build_board_task_prompt(rt, item, bot_id, wake_note=wake_note, continuation_note=continuation_note)
     t0 = time.monotonic()
 
     def _on_complete(result: Mapping[str, Any]) -> None:
@@ -248,6 +264,14 @@ def launch_board_assignment(
             if cur_item and cur_item.state in ("failed", "cancelled"):
                 verdict = cur_item.state
             error = str(res.get("error") or "")
+            fake_diff_err = detect_unexecuted_prose_diff(
+                full_content,
+                read_only=not allow_writes,
+                mutating_tool_calls=ev.mutating_tool_calls,
+            )
+            if fake_diff_err and not needs_q:
+                error = error or fake_diff_err
+                verdict = "failed"
             if verdict == "complete" and not _is_complete_result(res):
                 error = error or "Worker returned an incomplete or uncertain outcome."
             if verdict == "complete" and not error and not needs_q:
@@ -332,6 +356,8 @@ def launch_board_assignment(
                 ):
                     rt.task_board.move(item.item_id, "done", actor_kind="dispatcher",
                                          text=summary[:1200], verification=ev.verification)
+                    if item.goal_id:
+                        sync_goal_from_task_board(rt, item.goal_id)
                 elif asg.get("status") not in ("waiting", "resume", "cancelled"):
                     rt.task_board.move(
                         item.item_id,
@@ -348,6 +374,15 @@ def launch_board_assignment(
                 ev=ev,
                 summary=summary,
             )
+            settled_item = rt.task_board.get(item.item_id)
+            if settled_item is not None and item.goal_id and getattr(rt, "reactive_wake", None) is not None:
+                rt.reactive_wake.on_board_group_settled(
+                    goal_id=item.goal_id,
+                    item_id=item.item_id,
+                    title=item.title,
+                    state=settled_item.state,
+                    summary=summary,
+                )
         except Exception as exc:
             logger.exception("Board worker settlement failed for item %s", item.item_id)
             try:

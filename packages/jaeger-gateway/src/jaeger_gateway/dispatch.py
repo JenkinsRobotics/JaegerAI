@@ -1,9 +1,19 @@
 """Owner Dispatch selection. Promotion is an owner-local administrative operation."""
 
+from typing import Any
 import json
 import re
 
 from .store_db import MAIN_CHAT_SESSION_ID
+
+
+def resolve_dispatch_session_id(target: Any = None) -> str:
+    """Resolve the active owner dispatch session ID across promoted or default stores."""
+    if target is None:
+        return MAIN_CHAT_SESSION_ID
+    store = getattr(target, "store", target)
+    sid = str(getattr(store, "dispatch_id", "") or "").strip()
+    return sid or MAIN_CHAT_SESSION_ID
 
 
 def current(conn):

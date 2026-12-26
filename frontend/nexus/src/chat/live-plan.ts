@@ -3,7 +3,7 @@
 import type { SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import type { ChatRow, ChatState } from './state.ts';
 
-export type LivePlanStepState = 'done' | 'active' | 'failed';
+export type LivePlanStepState = 'done' | 'active' | 'failed' | 'pending' | 'skipped';
 
 export type LivePlanStep = {
   id: string;
@@ -16,16 +16,50 @@ export type LivePlanSummary = {
   completed: number;
   total: number;
   steps: LivePlanStep[];
+  explicitChecklist?: boolean;
 };
 
 const FILE_TOOL_RE = /^(?:read_file|edit_file|write_file|apply_patch|create_file|delete_file|list_dir|search_files|diff)$/i;
 
-/** Build a live execution checklist strictly from real active-turn tool calls & subagents (null when idle). */
+/** Build a live execution checklist from `update_steps` (when active) or real active-turn tool calls & subagents. */
 export function buildLivePlan(
-  state: Pick<ChatState, 'pending' | 'turnState'>,
+  state: Pick<ChatState, 'pending' | 'turnState'> & Partial<Pick<ChatState, 'todoSteps'>>,
   activeSubagents: readonly SubagentRun[] = [],
 ): LivePlanSummary | null {
   const pending = state.pending;
+  const todoSteps = Array.isArray(state.todoSteps) ? state.todoSteps : [];
+  const hasIncompleteTodos = todoSteps.some((s) => s.status === 'in_progress' || s.status === 'pending' || s.status === 'failed');
+
+  if (todoSteps.length > 0 && (pending || activeSubagents.length > 0 || hasIncompleteTodos)) {
+    const steps: LivePlanStep[] = todoSteps.map((s) => ({
+      id: `todo:${s.id}`,
+      title: s.title,
+      state:
+        s.status === 'done' ? 'done'
+        : s.status === 'in_progress' ? 'active'
+        : s.status === 'failed' ? 'failed'
+        : s.status === 'skipped' ? 'skipped'
+        : 'pending',
+    }));
+    for (const sub of activeSubagents) {
+      const label = (sub.title || sub.role || sub.agentId).trim();
+      steps.push({
+        id: `sub:${sub.agentId}`,
+        title: `Subagent · ${label.slice(0, 72)}`,
+        state: 'active',
+      });
+    }
+    const completed = steps.filter((s) => s.state === 'done' || s.state === 'skipped').length;
+    const active = steps.find((s) => s.state === 'active') ?? steps.find((s) => s.state === 'pending') ?? steps[steps.length - 1];
+    return {
+      headline: active.title,
+      completed,
+      total: steps.length,
+      steps,
+      explicitChecklist: true,
+    };
+  }
+
   if (!pending && activeSubagents.length === 0) return null;
 
   const steps: LivePlanStep[] = [];

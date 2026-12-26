@@ -6,6 +6,7 @@
     "code_diagnostics",
     "edit_file",
     "glob",
+    "inspect_image",
     "load_workspace_skill",
     "memory_forget",
     "memory_list",
@@ -19,6 +20,7 @@
     "tool_call",
     "tool_describe",
     "tool_search",
+    "update_steps",
     "web_fetch",
     "web_search",
     "write_file"
@@ -67,8 +69,9 @@
       ]
     },
     {
-      "description": "Live camera vision, 2-axis PTZ gimbal control, gestures, people recognition & standby",
+      "description": "Live camera vision, screenshot/image inspection, 2-axis PTZ gimbal control, gestures, people recognition & standby",
       "exact_tools": [
+        "inspect_image",
         "droid_look",
         "droid_act",
         "identify_room_people",
@@ -84,7 +87,53 @@
       "prefixes": [
         "droid_",
         "live_vision_",
-        "jp01_"
+        "jp01_",
+        "avatar_"
+      ]
+    },
+    {
+      "description": "Chrome DevTools MCP, supervised browser automation, DOM snapshots, console/network diagnostics, and local web UI verification",
+      "exact_tools": [
+        "supervised_browser",
+        "browser_gotchas",
+        "browser_verify_local",
+        "open_in_browser",
+        "inspect_image",
+        "mcp__chrome-devtools__navigate_page",
+        "mcp__chrome-devtools__take_snapshot",
+        "mcp__chrome-devtools__take_screenshot",
+        "mcp__chrome-devtools__list_console_messages",
+        "mcp__chrome-devtools__list_network_requests",
+        "mcp__chrome-devtools__click",
+        "mcp__chrome-devtools__fill",
+        "mcp__chrome-devtools__evaluate_script"
+      ],
+      "name": "browser_devtools",
+      "prefixes": [
+        "browser_",
+        "mcp__chrome-devtools__",
+        "mcp__chrome_devtools__"
+      ]
+    },
+    {
+      "description": "Deep multi-source research, Context7 library docs, Shared Brain MCP, knowledge graph, owner timeline, and commitments",
+      "exact_tools": [
+        "deep_research",
+        "knowledge_search",
+        "wiki_knowledge",
+        "cognition_graph",
+        "owner_timeline",
+        "commitments_list",
+        "decision_digest",
+        "intake_search",
+        "web_search",
+        "web_fetch"
+      ],
+      "name": "research_knowledge",
+      "prefixes": [
+        "mcp__context7__",
+        "mcp__shared-brain__",
+        "mcp__shared_brain__"
       ]
     },
     {
@@ -94,6 +143,7 @@
         "open_in_browser",
         "send_chat_media",
         "watch_along_recall",
+        "media_archive",
         "web_search",
         "youtube_latest_playlist_video",
         "youtube_watch_video",
@@ -106,22 +156,60 @@
       ]
     },
     {
-      "description": "Native macOS Apple Mail, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music & Shortcuts",
+      "description": "Native macOS Apple Mail, Mail Steward triage, Calendar, Reminders, Notes, Messages, Contacts, Photos, Music, Shortcuts & Life OS",
       "exact_tools": [
         "apple_mail",
+        "mail_steward",
+        "mail_list",
+        "mail_read",
+        "plan_mail_triage",
         "apple_calendar",
         "apple_reminders",
+        "quick_reminder",
         "apple_notes",
         "apple_messages",
         "apple_contacts",
         "apple_photos",
         "apple_music",
-        "apple_shortcuts"
+        "apple_shortcuts",
+        "finance_overview",
+        "shopping_watchlist",
+        "travel_itinerary",
+        "workout_status"
       ],
       "name": "apple_pim",
       "prefixes": [
         "apple_",
-        "macos_"
+        "macos_",
+        "mail_",
+        "finance_",
+        "workout_"
+      ]
+    },
+    {
+      "description": "DAG workflows, custom workspace extensions, model roundtables/evals/telemetry, and Jaeger verification MCP",
+      "exact_tools": [
+        "workflow_create",
+        "workflow_status",
+        "extension_list",
+        "extension_call",
+        "extension_manage",
+        "extension_scaffold",
+        "extension_test",
+        "model_roundtable",
+        "model_telemetry",
+        "model_eval_compare",
+        "model_cookbook",
+        "model_risk_cards",
+        "jaeger_build"
+      ],
+      "name": "workflows_and_extensions",
+      "prefixes": [
+        "workflow_",
+        "extension_",
+        "model_",
+        "mcp__jaeger-verify__",
+        "mcp__jaeger_verify__"
       ]
     },
     {
@@ -173,13 +261,17 @@
         "acp_delegate",
         "acp_agents_list",
         "index_workspace",
-        "search_workspace"
+        "search_workspace",
+        "workspace_get_ui_context",
+        "workspace_open_file",
+        "workspace_focus_pane"
       ],
       "name": "coding_workspace",
       "prefixes": [
         "git_",
         "lsp_",
-        "acp_"
+        "acp_",
+        "workspace_"
       ]
     },
     {
@@ -199,21 +291,23 @@
       ]
     },
     {
-      "description": "Persistent goals, work plans, scheduled jobs, stateful bot routines, follow-ups, live pages, Focus threads, and delegation",
+      "description": "Persistent goals, work plans, task board DAG, scheduled jobs, stateful bot routines, follow-ups, live pages, Focus threads, and delegation",
       "exact_tools": [
         "persistent_goals",
         "propose_work_plan",
+        "task_board_list",
+        "task_board_add",
+        "task_board_update",
+        "list_workers",
+        "update_steps",
         "propose_scheduled_job",
         "list_scheduled_jobs",
         "manage_scheduled_job",
         "save_routine",
         "list_routines",
         "run_routine_now",
-        "save_progress",
-        "read_progress",
         "follow_up",
         "upsert_live_page",
-        "list_live_pages",
         "delegate_task",
         "session_search",
         "session_list",
@@ -224,13 +318,15 @@
       "name": "memory_goals_schedule",
       "prefixes": [
         "session_",
-        "goal_"
+        "goal_",
+        "task_board"
       ]
     },
     {
       "description": "Always-ready core engineering, memory, web research, skill discovery, and overflow tool_search",
       "exact_tools": [
         "ask_user",
+        "update_steps",
         "self_health",
         "read_file",
         "write_file",
@@ -243,6 +339,7 @@
         "browser_verify_local",
         "web_search",
         "web_fetch",
+        "inspect_image",
         "memory_recall",
         "memory_remember",
         "search_workspace_skills",

@@ -59,6 +59,7 @@ from jaeger_orchestration import (
     DryRunSimulator,
     DurableMailbox,
     FollowUpStore,
+    KanbanBoard,
     OneShotReminderStore,
     ResourceGovernor,
     RoutineStore,
@@ -96,7 +97,9 @@ from ..tool_workspace import ToolWorkspace
 from .approval_policy import AutoReviewAuditStore, GatewayApprovalInspector, UndoReceiptStore
 from .assignment_coordinator import (
     check_back_and_assignments_tick,
+    list_dispatchable_specialists,
     on_assignment_parent_wake,
+    resolve_dispatch_bot_id,
 )
 from .autodream_coordinator import autonomous_goal_step, autonomous_maintenance_step
 from .avatar_expression_bridge import on_cognition_state_change
@@ -220,7 +223,8 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.evidence = RetainedEvidenceStore(rt.state_dir / "evidence")
     rt.site_gotchas = SiteGotchasStore(rt.state_dir / "browser_gotchas.json")
     rt.browser_judge = BrowserRunJudge(gotchas_store=rt.site_gotchas)
-    rt.reminders = OneShotReminderStore(rt.state_dir / "board.sqlite3")
+    rt.board = KanbanBoard(rt.state_dir / "task_board.sqlite3", legacy_db_path=rt.state_dir / "board.sqlite3")
+    rt.reminders = OneShotReminderStore(rt.state_dir / "task_board.sqlite3", legacy_db_path=rt.state_dir / "board.sqlite3")
     rt._agent_mode = AgentMode.AGENT
     rt.workflows = WorkflowEngine(rt.state_dir / "workflows.sqlite3")
     rt.dry_run = DryRunSimulator()
@@ -393,14 +397,18 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         max_workers=4,
     )
     rt._subagent_meta = {}
+    from .reactive_wake_coordinator import ReactiveWakeCoordinator
+
+    rt.reactive_wake = ReactiveWakeCoordinator(rt)
     rt.board_dispatcher = TaskBoardDispatcher(
         board=rt.task_board,
-        list_bots=lambda: [b.bot_id for b in rt.bot_roster.list_bots(enabled_only=True)],
+        list_bots=lambda: [b.bot_id for b in list_dispatchable_specialists(rt)],
         is_bot_free=rt._is_specialist_free,
         is_item_active=lambda item_id: is_board_item_active(rt, item_id),
         start_item=lambda item, bot_id, wake_note="": run_board_item_worker(rt, item, bot_id, wake_note),
         can_dispatch=lambda: can_dispatch_board_work(rt),
         preferred_bot=lambda item: preferred_bot_for_board_item(rt, item),
+        resolve_bot=lambda raw_bot: resolve_dispatch_bot_id(rt, raw_bot),
         max_concurrent=2,
         lease_grace_s=25.0,
         poll_interval_s=8.0,

@@ -65,10 +65,10 @@
     --radius-card-outer: 14px;
     --radius-card-inner: 8px;
     --radius-pill: 999px;
-    --safe-top: env(safe-area-inset-top, 0px);
-    --safe-right: env(safe-area-inset-right, 0px);
-    --safe-bottom: env(safe-area-inset-bottom, 0px);
-    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-top: max(env(safe-area-inset-top, 0px), var(--jaeger-native-safe-area-top, 0px));
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--jaeger-native-safe-area-right, 0px));
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--jaeger-native-safe-area-bottom, 0px));
+    --safe-left: max(env(safe-area-inset-left, 0px), var(--jaeger-native-safe-area-left, 0px));
 
     /* Unified 5-tier responsive spacing scale (compact -> wide) */
     --jg-pad-page: 28px;

@@ -62,7 +62,8 @@ def delete_idle_session(
     store: GatewayStore, params: SessionDeleteParams, row: Mapping[str, Any], *, busy: bool,
 ) -> dict[str, Any]:
     sid = params.session_id
-    if sid in {MAIN_CHAT_SESSION_ID, AGENT_SESSION_ID, TEST_LOG_SESSION_ID} or row["metadata"].get("restricted"):
+    dispatch_sid = getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID)
+    if sid in {MAIN_CHAT_SESSION_ID, AGENT_SESSION_ID, TEST_LOG_SESSION_ID, dispatch_sid} or row["metadata"].get("restricted"):
         raise ContractValidationError(4003, "permission_denied: protected conversation.")
     if busy or (params.keep_pinned and row["metadata"].get("pinned")):
         raise ContractValidationError(4009, "session_busy: conversation is active or protected.")

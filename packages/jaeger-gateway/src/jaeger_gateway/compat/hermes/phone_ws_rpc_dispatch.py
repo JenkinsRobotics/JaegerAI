@@ -38,6 +38,7 @@ PHONE_ROUTING_UPDATER_KEY = web.AppKey("phone_routing_updater", object)
 PHONE_MODEL_SELECTOR_KEY = web.AppKey("phone_model_selector", object)
 PHONE_EXECUTION_MODE_GETTER_KEY = web.AppKey("phone_execution_mode_getter", object)
 PHONE_EXECUTION_MODE_SETTER_KEY = web.AppKey("phone_execution_mode_setter", object)
+PHONE_RUNTIME_KEY = web.AppKey("phone_runtime", object)
 
 JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     # Sessions extended (19)
@@ -114,6 +115,7 @@ def dispatch_extended_phone_ws_rpc(
     core_groups: Any = None,
     runtime: Any = None,
     mcp_manager: Any = None,
+    subscribe: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any] | None:
     """Dispatch an extended phone WS RPC method; returns None if not handled here."""
     if method not in EXTENDED_PHONE_WS_METHODS:
@@ -122,7 +124,11 @@ def dispatch_extended_phone_ws_rpc(
     effective_exec_setter = (
         execution_mode_setter
         if callable(execution_mode_setter)
-        else (getattr(runtime, "set_execution_mode", None) if runtime is not None else None)
+        else (
+            (getattr(runtime, "set_execution_mode", None) or getattr(runtime, "_set_execution_mode", None))
+            if runtime is not None
+            else None
+        )
     )
     effective_mcp = (
         mcp_manager
@@ -162,7 +168,10 @@ def dispatch_extended_phone_ws_rpc(
         state=state,
         workspace_root=workspace_root,
         tools_provider=tools_provider,
+        models_provider=models_provider,
         execution_mode_setter=effective_exec_setter,
+        runtime=runtime,
+        subscribe=subscribe,
     )
     if res is not None:
         return res
@@ -172,7 +181,16 @@ def dispatch_extended_phone_ws_rpc(
     if method == "mcp.servers.list" and effective_mcp is not None:
         return {"servers": merge_live_mcp_servers(state, effective_mcp)}
     res = handle_phone_actions_and_probes_ws_rpc(
-        method, p, store=store, state=state, tools_provider=tools_provider, models_provider=models_provider,
+        method,
+        p,
+        store=store,
+        state=state,
+        tools_provider=tools_provider,
+        models_provider=models_provider,
+        runtime=runtime,
+        authority=authority,
+        caller=caller,
+        subscribe=subscribe,
     )
     if res is not None:
         return res

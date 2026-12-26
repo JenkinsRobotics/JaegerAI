@@ -80,6 +80,12 @@ def register_tools_skills_routes(
         items = (await asyncio.to_thread(skills_provider)) if skills_provider is not None else []
         return web.json_response({"ok": True, "skills": items, "count": len(items)})
 
+    async def list_commands(_request: web.Request) -> web.Response:
+        from .runtime_modules.slash_catalog import list_slash_commands
+
+        payload = await asyncio.to_thread(list_slash_commands, skills_provider=skills_provider)
+        return web.json_response(payload)
+
     async def list_importers_route(_request: web.Request) -> web.Response:
         if agent_importer is None:
             return web.json_response({"ok": True, "sources": [], "count": 0})
@@ -317,6 +323,7 @@ def register_tools_skills_routes(
     app.router.add_get("/v1/tools/source", tool_source)
     app.router.add_put("/v1/tools/source", tool_source)
     app.router.add_get("/v1/skills", list_skills)
+    app.router.add_get("/v1/commands", list_commands)
     app.router.add_get("/v1/skills/importers", list_importers_route)
     app.router.add_post("/v1/skills/import", run_importer_route)
     app.router.add_get("/v1/permissions/rules", list_permission_rules)

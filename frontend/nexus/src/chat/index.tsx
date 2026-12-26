@@ -20,7 +20,7 @@ import { WorkspaceWorktreeBar } from './WorkspaceWorktreeBar.tsx';
 import { classifySessionRunBucket } from './rail-helpers.ts';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
-import type { SubagentRun } from '../gateway/types.ts';
+import type { SlashCommandSpec, SlashSkillEntry, SubagentRun, WorkPlanProposal } from '../gateway/types.ts';
 import { selectActiveSubagents } from './handoffs.ts';
 import { ContextMeter } from './ContextMeter.tsx';
 import { LivePlanBar } from './LivePlanBar.tsx';
@@ -31,6 +31,7 @@ import { TaskRoster } from './TaskRoster.tsx';
 import { Transcript } from './Transcript.tsx';
 import { Welcome, WelcomeOptions } from './Welcome.tsx';
 import { composerDraftStore } from './composer-store.ts';
+import { notifyIOS, syncIOSHandoff, syncIOSLiveActivity, triggerIOSHaptic } from '../shell/iosBridge.ts';
 import { SetupChecklist } from './SetupChecklist.tsx';
 import {
   SETUP_CHECKLIST_DISMISSED_KEY,
@@ -89,6 +90,61 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [machineName, setMachineName] = useState<string | undefined>(undefined);
   const [idleHideHours, setIdleHideHours] = useState<number>(24);
   const [activeSubagents, setActiveSubagents] = useState<SubagentRun[]>([]);
+  const [slashCommands, setSlashCommands] = useState<SlashCommandSpec[]>([]);
+  const [slashSkills, setSlashSkills] = useState<SlashSkillEntry[]>([]);
+  const [workPlans, setWorkPlans] = useState<WorkPlanProposal[]>([]);
+  const [planBusy, setPlanBusy] = useState(false);
+
+  // Load canonical slash commands & discovered skills once when connected.
+  useEffect(() => {
+    if (state.connection !== 'open') return;
+    let alive = true;
+    if (gateway.listSlashCommands) {
+      void gateway.listSlashCommands().then((items) => {
+        if (alive) setSlashCommands(items);
+      }).catch(() => {});
+    }
+    const listSkills = gateway.listSkillCommands;
+    if (listSkills) {
+      void listSkills().then((items) => {
+        if (alive) setSlashSkills(items);
+      }).catch(() => {});
+    }
+    return () => { alive = false; };
+  }, [gateway, state.connection]);
+
+  // Poll/refresh proposed work plans so `/plan <task>` surfaces a one-click Proceed card immediately.
+  useEffect(() => {
+    const listPlans = gateway.listWorkPlans;
+    if (!listPlans || state.connection !== 'open') return;
+    let alive = true;
+    const refresh = () => {
+      void listPlans().then((items) => {
+        if (alive) setWorkPlans(items);
+      }).catch(() => {});
+    };
+    refresh();
+    const timer = setInterval(refresh, 6000);
+    return () => { alive = false; clearInterval(timer); };
+  }, [gateway, state.connection, state.pending, state.sessionId]);
+
+  const proposedPlan = useMemo(() => {
+    const suggested = workPlans.filter((p) => p.state === 'suggested');
+    if (suggested.length === 0) return null;
+    const forSession = suggested.find((p) => p.sessionId && p.sessionId === state.sessionId);
+    return forSession ?? suggested[0];
+  }, [workPlans, state.sessionId]);
+
+  const handleMovePlan = (planId: string, move: 'run' | 'dismiss') => {
+    const moveFn = gateway.moveWorkPlan;
+    if (!moveFn || planBusy) return;
+    setPlanBusy(true);
+    void moveFn(planId, move).then(() => {
+      setWorkPlans((prev) => prev.filter((p) => p.id !== planId));
+    }).catch(() => {}).finally(() => {
+      setPlanBusy(false);
+    });
+  };
 
   // Fetch host machine name once when connected
   useEffect(() => {
@@ -298,6 +354,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
         onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(railOverlay)closeDrawer();}}
+        onOpenPersistent={async(agentId)=>{await controller.openPersistentAgentSession(agentId);if(railOverlay)closeDrawer();}}
         connection={state.connection}
         agentName={name}
         machineName={machineName}
@@ -415,8 +472,79 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
 
   const livePlan = useMemo(
     () => buildLivePlan(state, activeSubagents),
-    [state.pending, state.turnState, activeSubagents],
+    [state.pending, state.turnState, state.todoSteps, activeSubagents],
   );
+
+  // Sync active session to Apple Handoff (iPhone/iPad -> Mac)
+  const activeSessionTitle = useMemo(() => {
+    const found = state.sessions.find((s) => s.sessionId === state.sessionId);
+    return found?.title || 'Jaeger Session';
+  }, [state.sessions, state.sessionId]);
+
+  useEffect(() => {
+    if (state.sessionId) {
+      syncIOSHandoff(state.sessionId, activeSessionTitle);
+    }
+  }, [state.sessionId, activeSessionTitle]);
+
+  // Sync running agent progress & approval requests to iOS Dynamic Island / Lock Screen Live Activity & Widgets
+  const liveActivityActiveRef = useRef(false);
+  useEffect(() => {
+    const sid = state.sessionId || 'default';
+    const needsApproval = Boolean(state.openRequest);
+    const isRunning = Boolean(state.pending) || Boolean(livePlan && livePlan.steps.some((s) => s.state === 'active'));
+    if (needsApproval || isRunning) {
+      const doneCount = livePlan ? livePlan.steps.filter((s) => s.state === 'done').length : 0;
+      const totalCount = livePlan ? livePlan.steps.length : 0;
+      const progress = totalCount > 0 ? doneCount / totalCount : undefined;
+      const activeStep = livePlan?.steps.find((s) => s.state === 'active')?.title;
+      const stepLabel = needsApproval
+        ? `Approval needed: ${state.openRequest?.toolName || 'Action'}`
+        : activeStep || (state.pending ? 'Responding…' : 'Working…');
+      syncIOSLiveActivity({
+        action: liveActivityActiveRef.current ? 'update' : 'start',
+        sessionId: sid,
+        title: activeSessionTitle,
+        step: stepLabel,
+        progress,
+        needsApproval,
+      });
+      liveActivityActiveRef.current = true;
+      if (needsApproval && typeof document !== 'undefined' && document.hidden) {
+        notifyIOS('Jaeger Needs Approval', stepLabel);
+      }
+    } else if (liveActivityActiveRef.current) {
+      liveActivityActiveRef.current = false;
+      syncIOSLiveActivity({
+        action: 'end',
+        sessionId: sid,
+        title: activeSessionTitle,
+        step: 'Done',
+        progress: 1,
+        needsApproval: false,
+      });
+    }
+  }, [state.sessionId, state.openRequest, state.pending, livePlan, activeSessionTitle]);
+
+  // Handle Dynamic Island / Lock Screen / Siri "Approve" intent & cellular/Wi-Fi network recovery
+  useEffect(() => {
+    const onApprovePending = () => {
+      if (state.openRequest) {
+        void controller.respond(state.openRequest.requestId, 'approve');
+      }
+    };
+    const onNetworkOnline = () => {
+      if (state.connection !== 'open') {
+        void controller.reconnect();
+      }
+    };
+    window.addEventListener('jaeger:ios-approve-pending', onApprovePending);
+    window.addEventListener('jaeger:ios-network-online', onNetworkOnline);
+    return () => {
+      window.removeEventListener('jaeger:ios-approve-pending', onApprovePending);
+      window.removeEventListener('jaeger:ios-network-online', onNetworkOnline);
+    };
+  }, [controller, state.openRequest, state.connection]);
 
   const handleOpenReview = () => {
     if (view?.openPanel && view.wide) {
@@ -518,7 +646,10 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
             activeSubagents={activeSubagents}
             onStopSubagent={stopSubagent}
             onRetry={(rowId) => void controller.retry(rowId)}
-            onRespond={(requestId, decision, value) => void controller.respond(requestId, decision, value)}
+            onRespond={(requestId, decision, value, selectedIds) => {
+              triggerIOSHaptic(decision === 'deny' ? 'warning' : 'success');
+              void controller.respond(requestId, decision, value, selectedIds);
+            }}
             sessionDiff={sessionDiff}
             onOpenReview={handleOpenReview}
             onOpenRewind={(checkpointId) => {
@@ -538,14 +669,27 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           onDefault={() => controller.followDefault()}
           state={state}
           disabled={offline}
-          onSend={(text, images) => controller.send(text, images)}
-          onStop={() => void controller.stop()}
+          onSend={(text, images) => {
+            triggerIOSHaptic('light');
+            return controller.send(text, images);
+          }}
+          onStop={() => {
+            triggerIOSHaptic('medium');
+            void controller.stop();
+          }}
           onPickModel={(id) => controller.setPrimary(id).then((r) => !!r && (r.primary === id || (id === 'auto' && !r.primaryPinned)))}
           onOpenModels={() => controller.models()}
           onSetEffort={(effort) => controller.setEffort(effort)}
+          onSetSessionMode={(mode) => controller.setSessionMode(mode)}
+          commands={slashCommands}
+          skills={slashSkills}
           planBar={
             <LivePlanBar
               plan={livePlan}
+              proposedPlan={proposedPlan}
+              planBusy={planBusy}
+              onProceedPlan={(planId) => handleMovePlan(planId, 'run')}
+              onDismissPlan={(planId) => handleMovePlan(planId, 'dismiss')}
               estopActive={estopActive}
             />
           }

@@ -461,8 +461,18 @@ class PersistentLearningStore:
     ) -> PersistentGoal:
         gid = goal_id or f"goal_{uuid.uuid4().hex[:10]}"
         now = time.time()
-        cp = dict(checkpoint or {})
         with self._lock, self._connect() as conn:
+            if checkpoint is None and goal_id:
+                prev = conn.execute(
+                    "SELECT checkpoint_json FROM persistent_goals WHERE goal_id = ?",
+                    (gid,),
+                ).fetchone()
+                try:
+                    cp = dict(json.loads(prev[0] or "{}")) if prev and prev[0] else {}
+                except (ValueError, TypeError):
+                    cp = {}
+            else:
+                cp = dict(checkpoint or {})
             conn.execute(
                 """
                 INSERT OR REPLACE INTO persistent_goals

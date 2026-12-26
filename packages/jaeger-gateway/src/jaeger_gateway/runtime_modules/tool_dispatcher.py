@@ -247,9 +247,22 @@ def register_platform_tools_on(rt: Any) -> None:
 def task_board_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     act = str(args.get("action") or "summary").strip().lower()
     if act == "summary":
-        return rt.board.summary()
+        base = dict(rt.board.summary())
+        active_items = [it.to_dict() for it in rt.task_board.list_items(limit=100)]
+        base["active_items"] = active_items
+        base["active_count"] = len(active_items)
+        return base
     if act == "markdown":
-        return {"ok": True, "markdown": rt.board.render_markdown()}
+        md_parts: list[str] = []
+        active_items = rt.task_board.list_items(limit=60)
+        if active_items:
+            md_parts.append("# Active Execution Tasks (DAG Task Board)\n")
+            for it in active_items:
+                who = f" @{it.holder or it.for_bot}" if (it.holder or it.for_bot) else ""
+                md_parts.append(f"- [{it.human_status()}] [P{it.priority}] **{it.title}** (`{it.item_id}`){who}")
+            md_parts.append("")
+        md_parts.append(rt.board.render_markdown())
+        return {"ok": True, "markdown": "\n".join(md_parts).strip()}
     if act == "create":
         card = rt.board.create_card(
             str(args.get("title") or ""),
@@ -260,14 +273,39 @@ def task_board_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         )
         return {"ok": True, "card": card.to_dict()}
     if act == "move":
+        cid = str(args.get("card_id") or "").strip()
+        if cid.startswith("tb_"):
+            from .board_worker_coordinator import task_board_update
+
+            col_to_move = {
+                "done": "done",
+                "backlog": "cancel",
+                "todo": "reopen",
+                "in_progress": "reopen",
+                "review": "ask",
+            }
+            mv = col_to_move.get(str(args.get("column") or "done").strip().lower(), "done")
+            return task_board_update(
+                rt,
+                item_id=cid,
+                move=mv,
+                text=str(args.get("notes") or ""),
+                actor_kind="owner",
+            )
         card = rt.board.move_card(
-            str(args.get("card_id") or ""),
+            cid,
             str(args.get("column") or "in_progress"),
             notes=str(args["notes"]) if args.get("notes") is not None else None,
         )
         return {"ok": True, "card": card.to_dict()}
     if act == "delete":
-        return {"ok": rt.board.delete_card(str(args.get("card_id") or ""))}
+        cid = str(args.get("card_id") or "").strip()
+        if cid.startswith("tb_"):
+            from .board_worker_coordinator import task_board_update
+
+            res = task_board_update(rt, item_id=cid, move="cancel", text="Deleted via task_board tool", actor_kind="owner")
+            return {"ok": bool(res.get("ok")), **res}
+        return {"ok": rt.board.delete_card(cid)}
     raise ValueError(f"unsupported task_board action: {act!r}")
 
 

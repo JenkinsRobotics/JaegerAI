@@ -23,7 +23,7 @@ from ..permissions import (
     is_catastrophic_action,
     is_external_effect_tool,
 )
-from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
 from . import _ACTIVE_TURN_CONTEXT
 from .approval_policy import AutoReviewAuditStore, evaluate_jev_auto_review, resolve_effective_approval_level
 from .execution_mode_service import get_auto_review_config
@@ -378,18 +378,19 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: Worke
         return False
     turn_ctx = _ACTIVE_TURN_CONTEXT.get()
     from_worker = False
+    dispatch_sid = resolve_dispatch_session_id(rt)
     if worker:
         session_id, generation = worker.origin.session_id, worker.origin.generation
         from_worker = True
     elif turn_ctx is None:
         # Never silently drop background approvals in 0ms: persist a non-blocking card on Main Chat!
-        session_id = MAIN_CHAT_SESSION_ID
+        session_id = dispatch_sid
         generation = 0
         from_worker = True
     else:
         session_id, generation = turn_ctx
         if session_id == AGENT_SESSION_ID:
-            session_id = MAIN_CHAT_SESSION_ID
+            session_id = dispatch_sid
             generation = 0
             from_worker = True
 
@@ -410,7 +411,7 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: Worke
         once_only = True
     rule_pattern, rule_label = ("", "") if once_only else derive_permission_pattern(tool_name, args)
     prompt_text = f"{prefix}{reason}\nAction: {tool_name}({preview})"
-    if session_id == MAIN_CHAT_SESSION_ID:
+    if session_id in {MAIN_CHAT_SESSION_ID, dispatch_sid}:
         rt.store.main_chat_session()
     effective_gen = max(1, int(generation))
     env_timeout = os.environ.get("JAEGER_APPROVAL_TIMEOUT_S", "").strip()
@@ -465,10 +466,13 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: Worke
             if not pending.current(rt):
                 return False
         rt.global_bus.publish("approval.requested", payload)
-        while pending.current(rt):
-            remaining = max(0.0, pending.deadline - time.monotonic())
-            if ev.wait(timeout=min(0.25, remaining)):
-                return bool(holder and holder[0] == "approved" and pending.current(rt, reserve_spend=True))
+        from jaeger_loop import pause_active_liveness_watchdog
+
+        with pause_active_liveness_watchdog():
+            while pending.current(rt):
+                remaining = max(0.0, pending.deadline - time.monotonic())
+                if ev.wait(timeout=min(0.25, remaining)):
+                    return bool(holder and holder[0] == "approved" and pending.current(rt, reserve_spend=True))
         return False
     finally:
         with rt._approval_waiters_lock:

@@ -65,10 +65,23 @@ class ToolWorkspace:
                     rows.append({"path": path, "label": SOURCES.get(path, Path(path).stem)})
             except ValueError:
                 continue
-        return {"sources": rows, "slash_commands": [
-            {"name": name, "description": description, "surface": "Terminal Chat"}
-            for name, description in SLASH_COMMANDS
-        ]}
+        from .runtime_modules.slash_catalog import SLASH_COMMAND_SPECS
+
+        slash_rows: list[dict[str, str]] = [
+            {
+                "name": spec["name"],
+                "usage": spec["usage"],
+                "description": spec["description"],
+                "category": spec["category"],
+                "surface": "Chat & WebUI",
+            }
+            for spec in SLASH_COMMAND_SPECS
+        ]
+        seen_names = {r["name"] for r in slash_rows}
+        for name, description in SLASH_COMMANDS:
+            if name not in seen_names:
+                slash_rows.append({"name": name, "description": description, "surface": "Terminal Chat"})
+        return {"sources": rows, "slash_commands": slash_rows}
 
     def read(self, path: str) -> dict[str, str]:
         target = self._path(path)

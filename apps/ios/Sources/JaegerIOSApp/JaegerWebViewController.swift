@@ -18,6 +18,14 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     private var retry = StartupRetry()
     private var lastForwarded: String?
     private var showingConnectionAlert = false
+    private var keyboardObserver: JaegerKeyboardObserver?
+    private var networkMonitor: JaegerNetworkMonitor?
+    private var intentObserver: NSObjectProtocol?
+    private var foregroundObserver: NSObjectProtocol?
+    private var cloudObserver: NSObjectProtocol?
+    private let liveActivityManager = JaegerLiveActivityManager()
+    private let handoffManager = JaegerHandoffManager()
+    private var wasOffline = false
 
     init(gateway: URL, config: GatewayConfig = GatewayConfig()) {
         self.gateway = gateway
@@ -69,11 +77,70 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         self.webView = webView
         bridge.webView = webView
         bridge.onReload = { [weak self] in self?.reloadGateway() }
+        bridge.onOpenGatewaySwitcher = { [weak self] in self?.presentGatewaySwitcher() }
+        bridge.onLiveActivity = { [weak self] action, sessionId, title, step, progress, needsApproval in
+            Task { @MainActor in
+                self?.liveActivityManager.handle(
+                    action: action,
+                    sessionId: sessionId,
+                    title: title,
+                    step: step,
+                    progress: progress,
+                    needsApproval: needsApproval
+                )
+            }
+        }
+        bridge.onHandoff = { [weak self] sessionId, title in
+            guard let self else { return }
+            Task { @MainActor in
+                self.handoffManager.update(sessionId: sessionId, title: title, gateway: self.gateway, responder: self)
+            }
+        }
         view = root
     }
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        JaegerNotifications.requestAuthorizationIfNeeded()
+        keyboardObserver = JaegerKeyboardObserver(hostView: view) { [weak self] height, visible in
+            self?.bridge.sendKeyboard(height: height, visible: visible)
+        }
+        networkMonitor = JaegerNetworkMonitor { [weak self] snap in
+            guard let self else { return }
+            self.bridge.sendNetwork(snap)
+            if !snap.online {
+                self.wasOffline = true
+            } else if self.wasOffline {
+                self.wasOffline = false
+                if self.webView.url == nil || self.showingConnectionAlert {
+                    self.reloadGateway()
+                }
+            }
+        }
+        intentObserver = NotificationCenter.default.addObserver(
+            forName: .jaegerIntentAction,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let action = (note.userInfo?["action"] as? String) ?? "ask"
+            let prompt = note.userInfo?["prompt"] as? String
+            self?.bridge.sendIntentAction(action: action, prompt: prompt)
+        }
+        foregroundObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.deliverPendingSharedCapture()
+            self?.syncGatewayFromCloud()
+        }
+        cloudObserver = NotificationCenter.default.addObserver(
+            forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
+            object: NSUbiquitousKeyValueStore.default,
+            queue: .main
+        ) { [weak self] _ in
+            self?.syncGatewayFromCloud()
+        }
         retry.begin(at: Date())
         webView.load(URLRequest(url: gateway))
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitHorizontalSizeClass.self,
@@ -81,6 +148,65 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
             self.applyChrome()
             self.forwardScene(force: true)
         }
+    }
+
+    deinit {
+        if let intentObserver {
+            NotificationCenter.default.removeObserver(intentObserver)
+        }
+        if let foregroundObserver {
+            NotificationCenter.default.removeObserver(foregroundObserver)
+        }
+        if let cloudObserver {
+            NotificationCenter.default.removeObserver(cloudObserver)
+        }
+    }
+
+    private func syncGatewayFromCloud() {
+        if config.pullFromCloud(), let next = try? config.activeGatewayURL(), next != gateway {
+            switchGateway(to: next)
+        }
+    }
+
+    // MARK: iPad Hardware Keyboard Shortcuts
+
+    override var keyCommands: [UIKeyCommand]? {
+        [
+            UIKeyCommand(title: "Reload Gateway", action: #selector(handleKeyReload), input: "r", modifierFlags: .command),
+            UIKeyCommand(title: "Switch Gateway", action: #selector(handleKeyGatewaySwitcher), input: ",", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "New Chat", action: #selector(handleKeyNewChat), input: "n", modifierFlags: .command),
+            UIKeyCommand(title: "Search", action: #selector(handleKeySearch), input: "k", modifierFlags: .command),
+        ]
+    }
+
+    @objc private func handleKeyReload() { reloadGateway() }
+    @objc private func handleKeyGatewaySwitcher() { presentGatewaySwitcher() }
+    @objc private func handleKeyNewChat() { bridge.sendIntentAction(action: "new_chat", prompt: nil) }
+    @objc private func handleKeySearch() { bridge.sendIntentAction(action: "search", prompt: nil) }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "jaeger" else { return }
+        let host = (url.host ?? "").lowercased()
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let prompt = query.first(where: { $0.name == "prompt" })?.value
+        switch host {
+        case "connect":
+            if let raw = query.first(where: { $0.name == "url" })?.value,
+               let saved = try? config.saveGateway(raw) {
+                switchGateway(to: saved)
+            }
+        case "share":
+            deliverPendingSharedCapture()
+        case "voice", "new", "work", "approve", "estop", "ask":
+            bridge.sendIntentAction(action: host, prompt: prompt)
+        default:
+            break
+        }
+    }
+
+    func deliverPendingSharedCapture() {
+        guard let capture = JaegerSharedStore.consumeSharedCapture() else { return }
+        bridge.sendSharedPayload(text: capture.text, url: capture.url)
     }
 
     override func viewDidLayoutSubviews() {
@@ -230,10 +356,19 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         present(alert, animated: true)
     }
 
+    func forwardCapabilitiesAndNetwork() {
+        bridge.sendCapabilities()
+        if let snap = networkMonitor?.current {
+            bridge.sendNetwork(snap)
+        }
+        deliverPendingSharedCapture()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         retry.finish()
         applyChrome()
         forwardScene(force: true)
+        forwardCapabilitiesAndNetwork()
     }
 }
 

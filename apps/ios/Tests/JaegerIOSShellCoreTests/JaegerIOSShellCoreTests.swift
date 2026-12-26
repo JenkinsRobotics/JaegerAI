@@ -127,10 +127,76 @@ final class BridgeCodecTests: XCTestCase {
     func testDecode() {
         XCTAssertEqual(BridgeCodec.decode(["type": "ready"]), .ready)
         XCTAssertEqual(BridgeCodec.decode("{\"type\":\"reload\"}"), .reload)
+        XCTAssertEqual(BridgeCodec.decode(["type": "haptic", "style": "success"]), .haptic("success"))
+        XCTAssertEqual(BridgeCodec.decode(["type": "openGatewaySwitcher"]), .openGatewaySwitcher)
+        XCTAssertEqual(BridgeCodec.decode(["type": "notify", "title": "Approval", "body": "Run tests?"]), .notify(title: "Approval", body: "Run tests?"))
+        XCTAssertEqual(BridgeCodec.decode(["type": "appleIntelligence", "requestId": "r1", "prompt": "Summarize"]), .appleIntelligence(requestId: "r1", prompt: "Summarize"))
+        XCTAssertEqual(BridgeCodec.decode(["type": "appleIntelligenceStream", "requestId": "r2", "prompt": "Stream"]), .appleIntelligenceStream(requestId: "r2", prompt: "Stream"))
+        XCTAssertEqual(
+            BridgeCodec.decode(["type": "liveActivity", "action": "start", "sessionId": "s1", "title": "Build", "step": "Running tests", "progress": 0.5, "needsApproval": true]),
+            .liveActivity(action: "start", sessionId: "s1", title: "Build", step: "Running tests", progress: 0.5, needsApproval: true)
+        )
+        XCTAssertEqual(BridgeCodec.decode(["type": "audioSession", "mode": "voice"]), .audioSession(mode: "voice"))
+        XCTAssertEqual(BridgeCodec.decode(["type": "handoff", "sessionId": "s1", "title": "Refactor"]), .handoff(sessionId: "s1", title: "Refactor"))
         XCTAssertEqual(BridgeCodec.decode(["type": "launch"]), .unknown("launch"))
         XCTAssertNil(BridgeCodec.decode(["nope": 1]))
         XCTAssertNil(BridgeCodec.decode(42))
         XCTAssertEqual(BridgeCodec.handlerName, "jaegerIOS")
+    }
+
+    func testNativeEventScripts() {
+        let kb = BridgeCodec.keyboardScript(height: 312, visible: true)
+        XCTAssertTrue(kb.contains("--jaeger-keyboard-height"))
+        XCTAssertTrue(kb.contains("jaeger:ios-keyboard"))
+
+        let net = BridgeCodec.networkScript(online: true, interface: "cellular", constrained: false, expensive: true)
+        XCTAssertTrue(net.contains("jaeger:ios-network"))
+        XCTAssertTrue(net.contains("cellular"))
+
+        let cap = BridgeCodec.capabilitiesScript(appleIntelligence: true, haptics: true, notifications: true)
+        XCTAssertTrue(cap.contains("jaeger:ios-capabilities"))
+        XCTAssertTrue(cap.contains("jaegerAppleIntelligence"))
+
+        let ai = BridgeCodec.appleIntelligenceResultScript(requestId: "r1", ok: true, text: "Hello", error: nil)
+        XCTAssertTrue(ai.contains("jaeger:ios-ai-result"))
+        XCTAssertTrue(ai.contains("Hello"))
+
+        let intent = BridgeCodec.intentActionScript(action: "voice", prompt: nil)
+        XCTAssertTrue(intent.contains("jaeger:ios-intent"))
+
+        let chunk = BridgeCodec.appleIntelligenceChunkScript(requestId: "r2", chunk: "Hi ", done: false, error: nil)
+        XCTAssertTrue(chunk.contains("jaeger:ios-ai-chunk"))
+        XCTAssertTrue(chunk.contains("Hi "))
+
+        let share = BridgeCodec.sharePayloadScript(text: "Check this", url: "https://example.com")
+        XCTAssertTrue(share.contains("jaeger:ios-share"))
+        XCTAssertTrue(share.contains("example.com"))
+    }
+
+    func testSharedStoreRoundTrip() {
+        let suite = "com.jenkinsrobotics.jaeger.ios.shared.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+
+        let snap = JaegerSharedStore.WidgetSnapshot(
+            gatewayOnline: true,
+            activeAgents: 2,
+            pendingApprovals: 1,
+            currentTask: "Running verification"
+        )
+        JaegerSharedStore.saveSnapshot(snap, defaults: defaults)
+        let loaded = JaegerSharedStore.loadSnapshot(defaults: defaults)
+        XCTAssertEqual(loaded.gatewayOnline, true)
+        XCTAssertEqual(loaded.activeAgents, 2)
+        XCTAssertEqual(loaded.pendingApprovals, 1)
+        XCTAssertEqual(loaded.currentTask, "Running verification")
+
+        let capture = JaegerSharedStore.SharedCapture(text: "Note", url: "https://jaeger.ai")
+        JaegerSharedStore.saveSharedCapture(capture, defaults: defaults)
+        let first = JaegerSharedStore.consumeSharedCapture(defaults: defaults)
+        XCTAssertEqual(first?.text, "Note")
+        XCTAssertEqual(first?.url, "https://jaeger.ai")
+        XCTAssertNil(JaegerSharedStore.consumeSharedCapture(defaults: defaults))
     }
 
     func testSceneDetailJSON() throws {
@@ -206,5 +272,30 @@ final class GatewayConfigTests: XCTestCase {
         XCTAssertThrowsError(try config.saveGateway("http://mac-studio.tailnet.ts.net:8445")) {
             XCTAssertEqual($0 as? GatewayURL.ValidationError, .insecureRemoteHost)
         }
+    }
+
+    func testICloudKeyValueSyncPropagatesAcrossDevices() throws {
+        final class InMemoryCloud: GatewayCloudStore {
+            var storage: [String: Any] = [:]
+            func string(forKey aKey: String) -> String? { storage[aKey] as? String }
+            func array(forKey aKey: String) -> [Any]? { storage[aKey] as? [Any] }
+            func set(_ aString: String?, forKey aKey: String) { storage[aKey] = aString }
+            func set(_ anArray: [Any]?, forKey aKey: String) { storage[aKey] = anArray }
+            func removeObject(forKey aKey: String) { storage.removeValue(forKey: aKey) }
+            @discardableResult func synchronize() -> Bool { true }
+        }
+
+        let cloud = InMemoryCloud()
+        let duoDefaults = makeDefaults()
+        let ipadDefaults = makeDefaults()
+
+        // Device 1 (iPhone Duo) saves its Tailscale Gateway URL -> pushes to iCloud
+        let duoConfig = GatewayConfig(defaults: duoDefaults, cloud: cloud)
+        try duoConfig.saveGateway("https://my-mac.example.ts.net:8445")
+
+        // Device 2 (iPad mini) boots fresh -> automatically pulls from iCloud
+        let ipadConfig = GatewayConfig(defaults: ipadDefaults, cloud: cloud)
+        XCTAssertEqual(try ipadConfig.activeGatewayURL().absoluteString, "https://my-mac.example.ts.net:8445?host=ios")
+        XCTAssertTrue(ipadConfig.savedGateways().contains("https://my-mac.example.ts.net:8445"))
     }
 }

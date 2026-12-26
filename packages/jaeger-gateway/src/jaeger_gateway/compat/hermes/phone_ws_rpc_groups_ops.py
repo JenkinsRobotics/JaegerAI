@@ -28,26 +28,101 @@ from .phone_ws_rpc_parity import (
 _LOG = logging.getLogger(__name__)
 
 
-def _room_event(room_id: str, seq: int, kind: str, payload: dict[str, Any], *, actor_id: str = "user") -> dict[str, Any]:
+def _room_event(
+    room_id: str,
+    seq: int,
+    kind: str,
+    payload: dict[str, Any],
+    *,
+    actor_id: str = "user",
+    actor: dict[str, Any] | None = None,
+    event_id: str | None = None,
+    authority_epoch: int = 1,
+    idempotent: bool = False,
+) -> dict[str, Any]:
+    resolved_actor = (
+        dict(actor)
+        if isinstance(actor, Mapping)
+        else {"kind": "user" if actor_id == "user" else "gateway", "id": actor_id}
+    )
     return {
         "room_id": room_id,
         "seq": seq,
-        "event_id": f"ev_{uuid.uuid4().hex[:10]}",
+        "event_id": str(event_id or f"ev_{uuid.uuid4().hex[:10]}"),
         "kind": kind,
-        "actor": {"kind": "user" if actor_id == "user" else "gateway", "id": actor_id},
+        "actor": resolved_actor,
+        "authority_epoch": int(authority_epoch or 1),
         "payload": payload,
         "created_at": time.time(),
+        "idempotent": bool(idempotent),
+    }
+
+
+def _seatable_profiles(store: Any) -> list[str]:
+    """Return local Jaeger profiles seatable in a Group Chat (default + registered specialists)."""
+    profiles: list[str] = ["default"]
+    if store is None:
+        return profiles
+    try:
+        from ...agent_registry import AgentRegistry
+
+        reg = AgentRegistry(store)
+        for row in reg.list_agents():
+            aid = str(row.get("agent_id") or "").strip()
+            if aid and aid not in ("jaeger", "default") and aid not in profiles:
+                profiles.append(aid)
+    except Exception:
+        _LOG.debug("Could not enumerate seatable profiles from AgentRegistry", exc_info=True)
+    return profiles
+
+
+def _group_context_dict(grp: Mapping[str, Any]) -> dict[str, Any]:
+    raw = grp.get("context")
+    if isinstance(raw, Mapping):
+        routing = str(raw.get("routing") or "everyone").strip().lower()
+        if routing not in ("everyone", "lead", "auto"):
+            routing = "everyone"
+        return {
+            "purpose": str(raw.get("purpose") or ""),
+            "notes": str(raw.get("notes") or ""),
+            "routing": routing,
+            "lead_member_id": str(raw.get("lead_member_id") or ""),
+        }
+    return {"purpose": str(raw or ""), "notes": "", "routing": "everyone", "lead_member_id": ""}
+
+
+def _group_driver_status(grp: Mapping[str, Any], state: PhoneBridgeState) -> dict[str, Any]:
+    gid = str(grp.get("room_id") or grp.get("id") or "")
+    working = str(grp.get("status") or "idle").strip().lower() == "active"
+    peers_sec = state.get_section("group_peers") or {}
+    peer_routes = []
+    for rec in peers_sec.values():
+        if isinstance(rec, Mapping) and str(rec.get("room_id") or rec.get("group_id") or "") == gid and not rec.get("revoked"):
+            peer_routes.append({
+                "room_id": gid,
+                "member_id": str(rec.get("member_id") or rec.get("peer_name") or "peer"),
+                "status": str(rec.get("status") or "ready"),
+            })
+    return {
+        "running": True,
+        "working": working,
+        "blocked": False,
+        "counts": {"queued": 0, "running": 1 if working else 0, "blocked": 0},
+        "pending_actions": [],
+        "member_activity": [],
+        "last_error": None,
+        "max_rounds": 8,
+        "max_continues": 3,
+        "routing_modes": ["everyone", "lead", "auto"],
+        "peer_routes": peer_routes,
     }
 
 _SECRET_FRAGMENTS = ("key", "secret", "token", "password", "passwd", "oauth", "credential", "cookie")
+from ...runtime_modules.slash_commands import SLASH_COMMAND_SPECS
+
 _SLASH_COMMANDS = [
-    {"name": "/status", "description": "Show Jaeger gateway status"},
-    {"name": "/help", "description": "List available slash commands"},
-    {"name": "/models", "description": "Show available local models"},
-    {"name": "/sessions", "description": "List recent sessions"},
-    {"name": "/skills", "description": "List installed skills"},
-    {"name": "/tools", "description": "List available tools"},
-    {"name": "/clear", "description": "Clear local view marker"},
+    {"name": spec["name"], "usage": spec["usage"], "description": spec["description"], "category": spec["category"]}
+    for spec in SLASH_COMMAND_SPECS
 ]
 
 
@@ -245,60 +320,24 @@ def handle_groups_ws_rpc(
         return build_groups_capabilities(
             authority_gateway_id=authority_gateway_id,
             profile=profile,
-            seatable_profiles=["default"],
+            seatable_profiles=_seatable_profiles(store),
         )
 
     cg_store = resolve_core_groups(core_groups, store) if method.startswith("groups.") else None
 
-    if method in ("groups.list", "groups.list_all"):
-        include_disbanded = method == "groups.list_all" or bool(params.get("include_disbanded", False))
-        merged: dict[str, dict[str, Any]] = {
-            k: dict(v) for k, v in (state.get_section("groups") or {}).items() if isinstance(v, dict)
-        }
-        if cg_store is not None and callable(getattr(cg_store, "list_groups", None)):
-            try:
-                for row in cg_store.list_groups(include_archived=include_disbanded) or []:
-                    if isinstance(row, Mapping):
-                        rec = core_group_to_record(row, authority_gateway_id=authority_gateway_id)
-                        prev = merged.get(rec["id"])
-                        if isinstance(prev, dict) and prev.get("messages"):
-                            rec["messages"] = prev["messages"]
-                        merged[rec["id"]] = rec
-            except Exception:
-                _LOG.debug("Failed to list groups from CoreGroupStore", exc_info=True)
-        items = [v for v in merged.values() if include_disbanded or not v.get("disbanded_at")]
-        rooms = [format_group_room(v, authority_gateway_id=authority_gateway_id) for v in items]
-        rooms.sort(key=lambda r: float(r.get("updated_at") or 0.0), reverse=True)
-        if method == "groups.list_all":
-            return {"groups": items, "rooms": rooms, "count": len(items)}
-        return {"rooms": rooms, "next_offset": None}
+    if method in ("groups.list", "groups.list_all", "groups.create"):
+        from .phone_ws_rpc_tools_cron import handle_groups_list_and_create
 
-    if method == "groups.create":
-        name = str(params.get("name") or params.get("title") or "").strip()
-        if not name:
-            raise ContractValidationError(4001, "Group name is required")
-        gid = str(params.get("room_id") or params.get("group_id") or f"grp_{uuid.uuid4().hex[:8]}").strip()
-        members = [normalize_room_member(m) for m in (params.get("members") or []) if m]
-        now = time.time()
-        rec = {
-            "id": gid, "group_id": gid, "room_id": gid, "name": name[:120], "title": name[:120],
-            "members": members, "authority_gateway_id": authority_gateway_id, "authority_epoch": 1,
-            "revision": 1, "latest_seq": 0, "status": "idle", "messages": [],
-            "created_at": now, "updated_at": now,
-        }
-        if cg_store is not None and callable(getattr(cg_store, "create_group", None)):
-            try:
-                cg_members = [
-                    {"member_id": m["member_id"], "display_name": m.get("display_name") or m["member_id"], "kind": "agent", "role": "member"}
-                    for m in members if m.get("member_id")
-                ]
-                created = cg_store.create_group(name=name[:120], group_id=gid, members=cg_members)
-                if isinstance(created, Mapping):
-                    rec = core_group_to_record(created, authority_gateway_id=authority_gateway_id)
-            except Exception:
-                _LOG.debug("Failed to persist group %s to CoreGroupStore", gid, exc_info=True)
-        state.update_section("groups", lambda s: {**s, rec["id"]: rec})
-        return {"ok": True, "room": format_group_room(rec, authority_gateway_id=authority_gateway_id), "group": rec}
+        return handle_groups_list_and_create(
+            method,
+            params,
+            state=state,
+            authority_gateway_id=authority_gateway_id,
+            cg_store=cg_store,
+            core_group_to_record=core_group_to_record,
+            format_group_room=format_group_room,
+            normalize_room_member=normalize_room_member,
+        )
 
     if not method.startswith("groups."):
         return None
@@ -317,7 +356,13 @@ def handle_groups_ws_rpc(
     if method in ("groups.state", "groups.get"):
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
-        return {"room": format_group_room(grp, authority_gateway_id=authority_gateway_id), "group": grp}
+        return {
+            "room": format_group_room(grp, authority_gateway_id=authority_gateway_id),
+            "driver_status": _group_driver_status(grp, state),
+            "context": _group_context_dict(grp),
+            "change_events": True,
+            "group": grp,
+        }
 
     if method == "groups.disband":
         if not isinstance(grp, dict):
@@ -345,16 +390,51 @@ def handle_groups_ws_rpc(
     if method == "groups.send":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
-        text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
+        raw_payload = params.get("payload") if isinstance(params.get("payload"), Mapping) else {}
+        text = str(
+            raw_payload.get("text")
+            or raw_payload.get("content")
+            or raw_payload.get("message")
+            or params.get("text")
+            or params.get("content")
+            or params.get("message")
+            or ""
+        ).strip()
         if not text:
             raise ContractValidationError(4001, "Message text is required")
-        idem_key = str(params.get("idempotency_key") or "").strip()
+        client_event_id = str(params.get("event_id") or "").strip() or None
+        idem_key = str(params.get("idempotency_key") or client_event_id or "").strip()
         if idem_key:
             for existing_msg in grp.get("messages") or []:
                 if isinstance(existing_msg, Mapping) and str(existing_msg.get("idempotency_key") or "") == idem_key:
+                    existing_ev = next(
+                        (
+                            dict(e, idempotent=True)
+                            for e in (grp.get("log") or [])
+                            if isinstance(e, Mapping)
+                            and (
+                                str(e.get("event_id") or "") == idem_key
+                                or str((e.get("payload") or {}).get("message_id") or "") == str(existing_msg.get("id") or "")
+                            )
+                        ),
+                        _room_event(
+                            gid,
+                            int(existing_msg.get("seq") or 0),
+                            "message.user",
+                            {"text": str(existing_msg.get("text") or ""), "message_id": str(existing_msg.get("id") or "")},
+                            actor_id=str(existing_msg.get("sender") or "user"),
+                            event_id=idem_key,
+                            authority_epoch=int(grp.get("authority_epoch") or 1),
+                            idempotent=True,
+                        ),
+                    )
                     return {
                         "ok": True,
                         "replayed": True,
+                        "accepted": True,
+                        "driver_started": False,
+                        "client_event_id": client_event_id,
+                        "event": existing_ev,
                         "room_id": gid,
                         "group_id": gid,
                         "seq": int(existing_msg.get("seq") or 0),
@@ -367,7 +447,20 @@ def handle_groups_ws_rpc(
         msg: dict[str, Any] = {"id": f"gmsg_{uuid.uuid4().hex[:8]}", "seq": next_seq, "sender": str(params.get("sender") or "user"), "text": text[:16384], "ts": now}
         if idem_key:
             msg["idempotency_key"] = idem_key
-        ev = _room_event(gid, next_seq, "message.user", {"text": msg["text"], "message_id": msg["id"]}, actor_id=msg["sender"])
+        ev_payload: dict[str, Any] = {"text": msg["text"], "message_id": msg["id"]}
+        if isinstance(raw_payload.get("attachments"), list):
+            ev_payload["attachments"] = list(raw_payload["attachments"])
+        if isinstance(raw_payload.get("mentions"), list):
+            ev_payload["mentions"] = list(raw_payload["mentions"])
+        ev = _room_event(
+            gid,
+            next_seq,
+            "message.user",
+            ev_payload,
+            actor_id=msg["sender"],
+            event_id=client_event_id,
+            authority_epoch=int(grp.get("authority_epoch") or 1),
+        )
         updated = state.update_section(
             "groups",
             lambda s: {
@@ -375,7 +468,7 @@ def handle_groups_ws_rpc(
                 gid: {
                     **s[gid],
                     "messages": [*(s[gid].get("messages") or [])[-199:], msg],
-                    "log": [*(s[gid].get("log") or [])[-199:], ev],
+                    "log": [*(s[gid].get("log") or [])[-499:], ev],
                     "latest_seq": next_seq,
                     "revision": int(s[gid].get("revision") or 1) + 1,
                     "status": "active",
@@ -385,6 +478,9 @@ def handle_groups_ws_rpc(
         )
         return {
             "ok": True,
+            "accepted": True,
+            "driver_started": True,
+            "client_event_id": client_event_id,
             "room_id": gid,
             "group_id": gid,
             "seq": next_seq,
@@ -464,6 +560,10 @@ def _handle_interaction_ws_rpc(
     caller: Any,
     state: PhoneBridgeState,
     workspace_root: Path,
+    tools_provider: Callable[[], dict[str, Any]] | None = None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
+    runtime: Any = None,
+    subscribe: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any] | None:
     if method == "complete.path":
         prefix = str(params.get("prefix") or params.get("path") or "").strip()
@@ -488,18 +588,51 @@ def _handle_interaction_ws_rpc(
         return {"matches": matches}
 
     if method == "complete.slash":
-        prefix = str(params.get("prefix") or "/").strip().lower()
+        raw_prefix = str(params.get("text") or params.get("prefix") or "/").strip().lower()
+        prefix = raw_prefix if raw_prefix.startswith("/") else f"/{raw_prefix}"
         matches = [c for c in _SLASH_COMMANDS if c["name"].startswith(prefix)]
-        return {"matches": matches}
+        items = [
+            {
+                "text": c["name"],
+                "display": c["name"],
+                "kind": "command",
+                "meta": c.get("description") or "",
+            }
+            for c in matches
+        ]
+        seen_names = {c["name"] for c in matches}
+        for sdir in (workspace_root / ".agents" / "skills", workspace_root / "skills", Path.home() / ".jaeger" / "skills"):
+            if not sdir.is_dir():
+                continue
+            for entry in sorted(sdir.iterdir()):
+                if entry.name.startswith("."):
+                    continue
+                sname = entry.stem if entry.is_file() else entry.name
+                slash_name = f"/{sname.lower()}"
+                if slash_name not in seen_names and slash_name.startswith(prefix):
+                    seen_names.add(slash_name)
+                    items.append({
+                        "text": f"/{sname}",
+                        "display": f"/{sname}",
+                        "kind": "skill",
+                        "meta": f"Skill ({sname})",
+                    })
+                    if len(items) >= 40:
+                        break
+        return {"items": items, "replace_from": 0, "matches": matches}
 
     if method in ("command.resolve", "command.dispatch"):
-        raw_cmd = str(params.get("command") or params.get("input") or params.get("name") or "").strip()
-        parts = raw_cmd.split()
+        base_cmd = str(params.get("command") or params.get("input") or params.get("name") or "").strip()
+        extra_args = str(params.get("arg") or params.get("args") or params.get("arguments") or "").strip()
+        raw_cmd = f"{base_cmd} {extra_args}".strip() if (base_cmd and extra_args and " " not in base_cmd) else base_cmd
+        parts = raw_cmd.split(maxsplit=1)
         if not parts:
             raise ContractValidationError(4001, "command is required")
         cmd = parts[0].lower()
         if not cmd.startswith("/"):
             cmd = "/" + cmd
+            raw_cmd = "/" + raw_cmd
+        arg = parts[1].strip() if len(parts) > 1 else ""
         match = next((c for c in _SLASH_COMMANDS if c["name"] == cmd), None)
         if match is None:
             raise ContractValidationError(4004, f"Unknown command '{cmd}'")
@@ -508,17 +641,65 @@ def _handle_interaction_ws_rpc(
                 "resolved": True,
                 "canonical": match["name"],
                 "description": match["description"],
-                "category": "system",
+                "category": match.get("category") or "system",
                 "command": match,
             }
+        sid = (
+            str(params.get("session_id") or params.get("session_key") or "").strip()
+            or str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
+        )
+        is_workflow_turn = (
+            cmd in ("/teamwork", "/swarm", "/boost", "/grill-me", "/review", "/schedule", "/learn")
+            or (cmd == "/plan" and bool(arg))
+            or (cmd == "/goal" and bool(arg) and arg.lower() != "status")
+        )
+        if is_workflow_turn:
+            # Hermes Desktop/iOS parses `type: "send"` via Se()/Wa() and submits `message`
+            # through its own `prompt.submit` pipeline so the user turn and streaming reply
+            # render natively in the active conversation.
+            return {
+                "ok": True,
+                "type": "send",
+                "message": raw_cmd,
+                "display": raw_cmd,
+                "command": cmd,
+                "session_id": sid,
+                "output": f"Running `{raw_cmd}`…",
+                "text": f"Running `{raw_cmd}`…",
+                "handled": True,
+            }
+
+        from ...runtime_modules.slash_commands import execute_phone_slash_command
+
+        executed = execute_phone_slash_command(
+            raw_cmd,
+            store=store,
+            state=state,
+            tools_provider=tools_provider,
+            models_provider=models_provider,
+            rt=runtime,
+            session_id=sid,
+        )
+        out_text = str(executed.get("output") or "")
+        resp: dict[str, Any] = {
+            **executed,
+            "ok": bool(executed.get("ok", True)),
+            "type": "exec",
+            "command": cmd,
+            "output": out_text,
+            "text": out_text,
+            "message": out_text,
+            "handled": True,
+        }
         if cmd == "/help":
-            return {"ok": True, "type": "exec", "command": cmd, "commands": _SLASH_COMMANDS}
-        if cmd == "/status":
-            return {"ok": True, "type": "exec", "command": cmd, "status": "ok", "backend": "jaeger"}
-        if cmd == "/sessions":
+            resp["commands"] = _SLASH_COMMANDS
+        elif cmd == "/status":
+            resp["status"] = "ok"
+            resp["backend"] = "jaeger"
+        elif cmd == "/sessions":
             rows = store.list_sessions(limit=20) if store is not None else []
-            return {"ok": True, "type": "exec", "command": cmd, "count": len(rows or [])}
-        return {"ok": True, "type": "exec", "command": cmd, "handled": True}
+            resp["count"] = len(rows or [])
+        return resp
 
     if method == "approval.pending":
         items = merge_store_approvals(store, state)
@@ -545,45 +726,10 @@ def _handle_interaction_ws_rpc(
         )
         return {"ok": True, "mode": method.split(".", 1)[1], "result": res}
 
-    if method == "message.react":
-        sid = str(params.get("session_id") or "").strip()
-        mid = str(params.get("message_id") or "").strip()
-        emoji = str(params.get("emoji") or params.get("reaction") or "").strip()[:16]
-        if not sid or not mid or not emoji:
-            raise ContractValidationError(4001, "session_id, message_id, and emoji are required")
-        rkey = f"{sid}:{mid}"
-        updated = state.update_section("message_reactions", lambda s: {**s, rkey: sorted(set([*(s.get(rkey) or []), emoji]))})
-        react_objs = [{"emoji": e, "author": "user", "count": 1} for e in updated[rkey]]
-        row_id_int = int(mid) if mid.isdigit() else 0
-        return {"ok": True, "session_id": sid, "message_id": mid, "row_id": row_id_int, "reactions": react_objs}
+    if method in ("message.react", "request.answer"):
+        from .phone_ws_rpc_tools_cron import handle_react_and_request_answer
 
-    if method == "request.answer":
-        from .phone_protocol import POLICY_BLOCKED_SERVER_REQUESTS
-        kind = str(params.get("kind") or params.get("request_kind") or params.get("type") or "").strip().lower()
-        if kind in POLICY_BLOCKED_SERVER_REQUESTS:
-            raise ContractValidationError(4003, f"Server request '{kind}' is blocked on the Jaeger phone bridge by fail-closed security policy.")
-        if kind in ("device.authorize", "device.cancel", "device.exec", "device.release"):
-            dev_id = str(params.get("device_id") or params.get("id") or "default").strip()
-            devs = dict(state.get_section("device_bridge") or {})
-            if kind == "device.authorize":
-                approved = bool(params.get("approved", False))
-                devs[dev_id] = {"device_id": dev_id, "authorized": approved, "updated_at": time.time()}
-                state.set_section("device_bridge", devs)
-                return {"ok": True, "kind": kind, "device": devs[dev_id]}
-            if kind == "device.release":
-                devs.pop(dev_id, None)
-                state.set_section("device_bridge", devs)
-                return {"ok": True, "kind": kind, "device_id": dev_id, "released": True}
-            if kind == "device.cancel":
-                return {"ok": True, "kind": kind, "device_id": dev_id, "cancelled": True}
-            if not (devs.get(dev_id) or {}).get("authorized"):
-                raise ContractValidationError(4003, f"Device '{dev_id}' is not authorized; explicit device.authorize approval is required before device.exec.")
-            return {"ok": True, "kind": kind, "device_id": dev_id, "status": "accepted"}
-        if kind in ("setup_beat", "tour"):
-            step = str(params.get("step") or params.get("beat") or "ack").strip()
-            updated = state.update_section("onboarding", lambda s: {**s, f"last_{kind}": step, "updated_at": time.time()})
-            return {"ok": True, "kind": kind, "step": step, "onboarding": updated}
-        return authority.dispatch("request.respond", dict(params), lambda _s, _c: None, caller=caller)
+        return handle_react_and_request_answer(method, params, state=state, authority=authority, caller=caller)
 
     return None
 
@@ -598,183 +744,38 @@ def handle_ops_and_interaction_ws_rpc(
     state: PhoneBridgeState,
     workspace_root: Path,
     tools_provider: Callable[[], dict[str, Any]] | None,
+    models_provider: Callable[[], dict[str, Any]] | None = None,
     execution_mode_setter: Callable[..., Any] | None = None,
+    runtime: Any = None,
+    subscribe: Callable[[str, int], None] | None = None,
 ) -> dict[str, Any] | None:
     """Handle config, skills, tools, cron, plugins, mcp, completions, commands, approvals, prompts, and message reactions."""
-    if method == "config.show":
-        overrides = state.get_section("config_overrides") or {}
-        safe_overrides = {k: v for k, v in overrides.items() if not any(f in k.lower() for f in _SECRET_FRAGMENTS)}
-        return {"version": "0.0.9", "backend": "jaeger", "workspace": str(workspace_root), "overrides": safe_overrides}
+    from .phone_ws_rpc_tools_cron import handle_ops_config_skills_ws_rpc, handle_tools_cron_plugin_ws_rpc
 
-    if method == "config.set":
-        key = str(params.get("key") or "").strip()
-        if not key:
-            raise ContractValidationError(4001, "config key is required")
-        _check_safe_key(key)
-        val = params.get("value")
-        state.update_section("config_overrides", lambda s: {**s, key: val})
-        out: dict[str, Any] = {"ok": True, "key": key, "value": val}
-        exec_mode = resolve_approval_exec_mode(key, val)
-        if exec_mode and callable(execution_mode_setter):
-            try:
-                mode_res = execution_mode_setter(mode=exec_mode)
-                out["autonomy_mode"] = str(mode_res.get("autonomy_mode") or exec_mode) if isinstance(mode_res, Mapping) else exec_mode
-            except Exception as exc:
-                _LOG.warning("execution_mode_setter failed for %s=%r: %s", key, val, exc, exc_info=True)
-                raise ContractValidationError(4003, f"Could not apply {key}: {exc}") from exc
-        return out
+    handled = handle_ops_config_skills_ws_rpc(
+        method,
+        params,
+        state=state,
+        workspace_root=workspace_root,
+        execution_mode_setter=execution_mode_setter,
+        runtime=runtime,
+        check_safe_key=_check_safe_key,
+        resolve_approval_exec_mode=resolve_approval_exec_mode,
+    )
+    if handled is not None:
+        return handled
 
-    if method in ("skills.manage", "skills.reload"):
-        skills_dir = workspace_root / "skills"
-        found = sorted(p.name for p in skills_dir.iterdir() if p.is_dir() or p.suffix == ".md") if skills_dir.exists() else []
-        action = str(params.get("action") or ("reload" if method == "skills.reload" else "list")).strip().lower()
-        sec = dict(state.get_section("skills_state") or {})
-        if action in ("enable", "disable"):
-            sname = str(params.get("name") or params.get("skill") or "").strip()
-            if not sname:
-                raise ContractValidationError(4001, "skill name is required")
-            sec[sname] = {"enabled": action == "enable", "updated_at": time.time()}
-            state.set_section("skills_state", sec)
-            return {"ok": True, "action": action, "skill": sname, "enabled": action == "enable"}
-        if method == "skills.reload":
-            return {"ok": True, "skills": found, "output": f"Reloaded {len(found)} skills.", "result": {"count": len(found), "skills": found}, "count": len(found), "state": sec}
-        return {"ok": True, "skills_list": found, "count": len(found), "state": sec}
-
-    if method == "tools.show":
-        raw_tools = (
-            tools_provider()
-            if callable(tools_provider)
-            else ["read_file", "write_file", "edit_file", "search_files", "shell"]
-        )
-        if isinstance(raw_tools, Mapping):
-            tlist = list(raw_tools["tools"]) if isinstance(raw_tools.get("tools"), list) else list(raw_tools.keys())
-        else:
-            tlist = list(raw_tools) if isinstance(raw_tools, list) else []
-        desc_map: dict[str, str] = {}
-        for t in tlist:
-            if isinstance(t, Mapping) and t.get("name"):
-                desc_map[str(t["name"])] = str(t.get("description") or "")
-            elif isinstance(t, str) and t:
-                desc_map.setdefault(t, "")
-        names = sorted(desc_map.keys())
-        return {
-            "tools": names,
-            "count": len(names),
-            "total": len(names),
-            "sections": [{"name": "core", "tools": [{"name": n, "description": desc_map[n], "enabled": True} for n in names]}],
-            "toolset_config": state.get_section("toolset_config") or {},
-        }
-
-    if method == "tools.configure":
-        toolset = str(params.get("toolset") or params.get("name") or "").strip()
-        if not toolset:
-            raise ContractValidationError(4001, "toolset name is required")
-        for k in params:
-            _check_safe_key(str(k))
-        enabled = bool(params.get("enabled", True))
-        updated = state.update_section("toolset_config", lambda s: {**s, toolset: {**(s.get(toolset) or {}), "enabled": enabled, "updated_at": time.time()}})
-        enabled_list = [k for k, v in updated.items() if isinstance(v, dict) and v.get("enabled", True)]
-        return {
-            "ok": True,
-            "toolset": toolset,
-            "config": updated[toolset],
-            "changed": [toolset],
-            "enabled_toolsets": enabled_list,
-            "missing_servers": [],
-            "reset": False,
-            "unknown": [],
-        }
-
-    if method == "cron.manage":
-        action = str(params.get("action") or "list").strip().lower()
-        has_list = store is not None and hasattr(store, "list_scheduled_jobs")
-        has_store = has_list and hasattr(store, "create_scheduled_job")
-        if action == "list":
-            jobs = store.list_scheduled_jobs() if has_list else list((state.get_section("cron_jobs") or {}).values())
-            return {"jobs": jobs or [], "count": len(jobs or [])}
-        if action == "create":
-            prompt = str(params.get("prompt") or "").strip()
-            if not prompt:
-                raise ContractValidationError(4001, "prompt is required")
-            sched = str(params.get("schedule") or "").strip()
-            if has_store:
-                sid = str(params.get("session_id") or "").strip()
-                if not sid and hasattr(store, "list_sessions"):
-                    existing = store.list_sessions(limit=1)
-                    sid = str(existing[0]["session_id"]) if existing else "sess_jaeger_chat"
-                rec_spec = {"cron_expr": sched} if len(sched.split()) == 5 else None
-                try:
-                    created = store.create_scheduled_job(
-                        session_id=sid or "sess_jaeger_chat",
-                        prompt=prompt,
-                        due_at=None if rec_spec else (time.time() + 3600.0),
-                        recurrence=rec_spec,
-                        metadata={"schedule": sched, "source": "phone_ws"},
-                    )
-                except ValueError as exc:
-                    raise ContractValidationError(4001, str(exc)) from exc
-                return {"ok": True, "job": created}
-            jid = f"cron_{uuid.uuid4().hex[:8]}"
-            rec = {"job_id": jid, "prompt": prompt, "schedule": sched, "enabled": True, "created_at": time.time()}
-            state.update_section("cron_jobs", lambda s: {**s, jid: rec})
-            return {"ok": True, "job": rec}
-        if action in ("pause", "resume", "cancel", "delete"):
-            jid = str(params.get("job_id") or params.get("id") or "").strip()
-            if not jid:
-                raise ContractValidationError(4001, "job_id is required")
-            if has_store:
-                jobs = store.list_scheduled_jobs() or []
-                match = next((j for j in jobs if str(j.get("job_id") or j.get("id") or "") == jid), None)
-                if match is not None:
-                    sid = str(match.get("session_id") or "sess_jaeger_chat")
-                    if action in ("cancel", "delete") and hasattr(store, "cancel_pending_job"):
-                        store.cancel_pending_job(jid, sid)
-                    elif action in ("pause", "resume") and hasattr(store, "manage_routine"):
-                        store.manage_routine(sid, jid, action, {})
-                    return {"ok": True, "job_id": jid, "action": action}
-            cjobs = state.get_section("cron_jobs") or {}
-            if jid in cjobs:
-                if action in ("cancel", "delete"):
-                    state.update_section("cron_jobs", lambda s: {k: v for k, v in s.items() if k != jid})
-                else:
-                    state.update_section("cron_jobs", lambda s: {**s, jid: {**s[jid], "enabled": action == "resume"}})
-                return {"ok": True, "job_id": jid, "action": action}
-            raise ContractValidationError(4004, f"Cron job '{jid}' not found")
-        raise ContractValidationError(4001, f"Unsupported cron action '{action}'")
-
-    if method in ("reload.mcp", "mcp.catalog"):
-        servers = state.get_section("mcp_servers") or {}
-        safe = []
-        for item in servers.values():
-            if isinstance(item, dict):
-                clean = {k: v for k, v in item.items() if not any(f in k.lower() for f in _SECRET_FRAGMENTS)}
-                safe.append({
-                    **clean,
-                    "name": str(clean.get("name") or "mcp"),
-                    "description": str(clean.get("description") or ""),
-                    "installed": True,
-                    "enabled": bool(clean.get("enabled", True)),
-                    "requires": list(clean.get("requires") or []),
-                    "transport": "http" if clean.get("url") else "stdio",
-                })
-        return {"ok": True, "status": "reloaded", "servers": safe, "count": len(safe)}
-
-    if method in ("plugins.catalog.lookup", "plugins.manage"):
-        pdir = workspace_root / "plugins"
-        found = sorted(p.name for p in pdir.iterdir() if not p.name.startswith(".")) if pdir.exists() else []
-        action = str(params.get("action") or "list").strip().lower()
-        if method == "plugins.manage" and action in ("enable", "disable"):
-            pname = str(params.get("name") or params.get("plugin") or "").strip()
-            if not pname:
-                raise ContractValidationError(4001, "plugin name is required")
-            state.update_section("agent_plugins", lambda s: {**s, pname: {**(s.get(pname) or {}), "enabled": action == "enable"}})
-            return {"ok": True, "plugin": pname, "enabled": action == "enable"}
-        query = str(params.get("query") or "").strip().lower()
-        if query:
-            found = [n for n in found if query in n.lower()]
-        if method == "plugins.catalog.lookup":
-            return {"ok": True, "status": "found" if found else "unknown", "plugins": found, "count": len(found)}
-        return {"ok": True, "plugin_names": found, "count": len(found)}
+    handled = handle_tools_cron_plugin_ws_rpc(
+        method,
+        params,
+        store=store,
+        state=state,
+        workspace_root=workspace_root,
+        tools_provider=tools_provider,
+        check_safe_key=_check_safe_key,
+    )
+    if handled is not None:
+        return handled
 
     return _handle_interaction_ws_rpc(
         method,
@@ -784,4 +785,8 @@ def handle_ops_and_interaction_ws_rpc(
         caller=caller,
         state=state,
         workspace_root=workspace_root,
+        tools_provider=tools_provider,
+        models_provider=models_provider,
+        runtime=runtime,
+        subscribe=subscribe,
     )

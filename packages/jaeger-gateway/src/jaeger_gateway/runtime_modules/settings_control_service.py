@@ -19,7 +19,7 @@ from jaeger_models import VALID_ROUTING_MODES, is_cloud_model_id
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..routes_settings import OPTIONS as NEXUS_PREF_OPTIONS
 from ..routes_settings import _preferences as nexus_preferences_io
-from ..store import MAIN_CHAT_SESSION_ID
+from ..store import resolve_dispatch_session_id
 from .model_catalog_service import _canonical_active_model_id, get_routing, models_info
 from .settings_extended_domains import (
     ENV_OVERRIDES_MAP,
@@ -89,14 +89,13 @@ def _infer_auth_and_billing(model_id: str) -> tuple[str, str, str]:
 
 
 def _resolve_session_id(rt: Any, session_id: str | None = None) -> str:
-    _ = rt
     run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
     ctx_sid = str(run_ctx.get("session_id") or "").strip()
     if ctx_sid:
         return ctx_sid
     if session_id and str(session_id).strip():
         return str(session_id).strip()
-    return MAIN_CHAT_SESSION_ID
+    return resolve_dispatch_session_id(rt)
 
 
 def _read_session_metadata(rt: Any, session_id: str) -> dict[str, Any]:

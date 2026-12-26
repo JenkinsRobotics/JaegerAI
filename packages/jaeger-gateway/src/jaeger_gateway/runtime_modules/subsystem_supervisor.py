@@ -274,7 +274,7 @@ class SubsystemSupervisor:
         for rec in items:
             healthy = rec.state == "running"
             detail = rec.detail
-            if healthy and rec.spec.health_fn is not None:
+            if rec.state == "running" and rec.spec.health_fn is not None:
                 try:
                     ok, probe_detail = rec.spec.health_fn()
                     healthy = bool(ok)

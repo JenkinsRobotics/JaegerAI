@@ -164,7 +164,7 @@ def register_phone_profiles_cron_git_routes(
         interval = int(body.get("interval_seconds") or bp["interval_seconds"])
         created = await asyncio.to_thread(
             store.create_scheduled_job,
-            session_id=str(body.get("session_id") or "sess_jaeger_chat"),
+            session_id=str(body.get("session_id") or getattr(store, "dispatch_id", "sess_jaeger_chat")),
             prompt=str(body.get("prompt") or bp["prompt"]),
             due_at=now + interval,
             recurrence={"interval_s": interval},
@@ -190,7 +190,7 @@ def register_phone_profiles_cron_git_routes(
         now = time.time()
         created = await asyncio.to_thread(
             store.create_scheduled_job,
-            session_id=str(row.get("session_id") or "sess_jaeger_chat"),
+            session_id=str(row.get("session_id") or getattr(store, "dispatch_id", "sess_jaeger_chat")),
             prompt=str(row.get("prompt") or ""),
             due_at=now,
             recurrence=None,

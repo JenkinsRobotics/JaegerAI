@@ -91,6 +91,8 @@ class _SseLoopMiddleware:
             liveness_touch = ctx.metadata.get("_liveness_touch")
             if callable(liveness_touch):
                 liveness_touch("stream_delta")
+            if kind == "tool_call":
+                return
             if kind != "thinking" and delta:
                 ctx.metadata["_streamed_answer_on_call"] = True
             # Buffer candidate text only during narrow exact-value or single-artifact verification.

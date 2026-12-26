@@ -325,7 +325,31 @@ class TaskEvidence:
             logger.debug("Cannot match malformed shell arguments")
             return False
         if not self.script:
-            return argv == self.command.split()
+            expected = self.command.split()
+            if argv == expected:
+                return True
+            if len(expected) == 1 and expected[0].lower() == "pytest":
+                if any(ch in raw for ch in "\n\r;&|<>()`$"):
+                    return False
+                core = list(argv)
+                while core and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", core[0]):
+                    core.pop(0)
+                if core[:2] == ["uv", "run"]:
+                    core = core[2:]
+                if not core:
+                    return False
+                exe = Path(core[0]).name
+                rest = core[1:]
+                while rest and rest[0] in {"-B", "-u", "-I"}:
+                    rest = rest[1:]
+                is_pytest = exe == "pytest" or (
+                    bool(re.fullmatch(r"python(?:3(?:\.\d+)?)?", exe))
+                    and rest[:2] == ["-m", "pytest"]
+                )
+                if is_pytest:
+                    cleaned = " ".join(shlex.quote(tok) for tok in core)
+                    return direct_test_command(name, {**args, "command": cleaned}, self.root)
+            return False
         return (
             len(argv) == 2 and argv[0] == self.command.split()[0]
             and argv[1].removeprefix("./") in {self.script, f"{self.root}/{self.script}"}
@@ -333,6 +357,11 @@ class TaskEvidence:
 
     def _run_hint(self) -> str:
         when = "before editing anything" if self.awaiting_run else "to verify the fix"
+        if not self.script and self.command.strip().lower() == "pytest":
+            return (
+                f'Call shell to run pytest on the relevant test file(s) (for example {{"command":"pytest -q <test_file>"}}) {when}. '
+                "The project is already the working directory. Omit cwd, cd, pipes and redirection."
+            )
         return (
             f'Call shell with {{"command":"{self.command}"}} {when}. '
             "The project is already the working directory. Omit cwd, cd, pipes and redirection."
@@ -372,8 +401,13 @@ class TaskEvidence:
         if not self.command and not self.download:
             return call_next(tool_name, arguments)
         direct_run = self.command and self._matches(tool_name, arguments)
-        reading = tool_name in {"read_file", "read_many_files", "search_files", "glob", "repo_map", "ask_user"}
-        if self.awaiting_run and not (direct_run or reading):
+        non_mutating = tool_name in {
+            "read_file", "read_many_files", "search_files", "glob", "repo_map", "ask_user",
+            "task_board_update", "report_to_parent", "update_steps", "tool_search",
+            "load_workspace_skill", "list_workspace_skills", "message_bot", "check_back",
+            "self_health", "session_search", "knowledge_search", "memory_search",
+        }
+        if self.awaiting_run and not (direct_run or non_mutating):
             self.rejected += 1
             return ToolResult(tool_name, False, error=self._run_hint())
         mode = ""
@@ -399,7 +433,7 @@ class TaskEvidence:
                 )
                 self.needs_rerun = code != 0 or not result.ok or self._missing_test_output
         elif (
-            self.command and result.ok and not reading and not unchanged_write(tool_name, result)
+            self.command and result.ok and not non_mutating and not unchanged_write(tool_name, result)
             # A separate direct test neither satisfies nor invalidates a
             # named suite. Preserve the stricter custom script run order.
             and not (

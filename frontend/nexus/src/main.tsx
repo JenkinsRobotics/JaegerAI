@@ -19,6 +19,8 @@ import { matchCommand } from './registry/commands.ts';
 import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
+import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
+import { composerDraftStore } from './chat/composer-store.ts';
 import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
 import { AvatarPanel } from './workbench/AvatarPanel.tsx';
@@ -163,7 +165,6 @@ function App() {
 
   const applyTheme = useCallback(() => {
     applyDocumentTheme();
-installViewportSizeClass();
   }, []);
 
   useSettingsAppearance(gateway, applyTheme);
@@ -171,7 +172,7 @@ installViewportSizeClass();
   // Boot runtime, apply initial theme & hash route, and react to live OS theme changes + browser postMessage.
   useEffect(() => {
     applyDocumentTheme();
-installViewportSizeClass();
+    const disposeSizeClass = installViewportSizeClass();
     runtime.start();
     if (location.hash.startsWith('#/settings')) {
       const tab = location.hash.slice('#/settings'.length).replace(/^\//, '');
@@ -180,7 +181,6 @@ installViewportSizeClass();
     }
     const mq = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
     const onThemeChange = () => applyDocumentTheme();
-installViewportSizeClass();
     mq?.addEventListener?.('change', onThemeChange);
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== location.origin) return;
@@ -189,7 +189,53 @@ installViewportSizeClass();
       }
     };
     window.addEventListener('message', onMessage);
+    const disposeIOSBridge = installIOSBridgeListeners({
+      onIntent: ({ action, prompt }) => {
+        if (action === 'search') {
+          setSearchOpen(true);
+        } else if (action === 'work') {
+          runtime.navigate('work');
+        } else if (action === 'new' || action === 'new_chat') {
+          setChatRequest({});
+          runtime.navigate('chat');
+        } else if (action === 'voice') {
+          runtime.navigate('chat');
+          setIOSAudioSession('voice');
+          triggerIOSHaptic('medium');
+          window.dispatchEvent(new CustomEvent('jaeger:ios-open-voice'));
+        } else if (action === 'estop') {
+          triggerIOSHaptic('warning');
+          void gateway.setEstop?.(true, 'iOS Action / Siri E-Stop').catch(() => undefined);
+        } else if (action === 'approve') {
+          triggerIOSHaptic('success');
+          window.dispatchEvent(new CustomEvent('jaeger:ios-approve-pending'));
+        } else if (action === 'ask' || action === 'routine') {
+          runtime.navigate('chat');
+          if (prompt) {
+            const sid = runtime.getSnapshot().activeSessionId;
+            const text = action === 'routine' ? `/routine ${prompt}` : prompt;
+            composerDraftStore.update(sid, (draft) => ({ ...draft, text, selectionStart: text.length, selectionEnd: text.length }));
+          }
+        }
+      },
+      onShare: (formattedText) => {
+        runtime.navigate('chat');
+        const sid = runtime.getSnapshot().activeSessionId;
+        composerDraftStore.update(sid, (draft) => {
+          const next = draft.text ? `${draft.text}\n\n${formattedText}` : formattedText;
+          return { ...draft, text: next, selectionStart: next.length, selectionEnd: next.length };
+        });
+        triggerIOSHaptic('light');
+      },
+      onNetwork: (net) => {
+        if (net.online) {
+          window.dispatchEvent(new CustomEvent('jaeger:ios-network-online', { detail: net }));
+        }
+      },
+    });
     return () => {
+      disposeSizeClass();
+      disposeIOSBridge();
       mq?.removeEventListener?.('change', onThemeChange);
       window.removeEventListener('message', onMessage);
       runtime.dispose();

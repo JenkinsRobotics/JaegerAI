@@ -8,7 +8,7 @@ from typing import Any, Mapping
 
 from jaeger_memory import export_memory_markdown
 
-from ..store import MAIN_CHAT_SESSION_ID
+from ..store import resolve_dispatch_session_id
 from .memory_wiki_service import discover_skills
 from .model_catalog_service import update_routing
 from .system_soak_service import record_soak_sample
@@ -28,7 +28,7 @@ def cognition_heartbeat(rt: Any, _ctx: dict[str, Any]) -> dict[str, Any]:
             payload={"summary": f"Reminder due: {rem.message[:160]}", **rem.to_dict()},
             salience=0.9,
         )
-    pending = len(rt.store.list_scheduled_jobs(MAIN_CHAT_SESSION_ID, status="pending"))
+    pending = len(rt.store.list_scheduled_jobs(resolve_dispatch_session_id(rt), status="pending"))
     record_soak_sample(rt, min_interval_s=300.0)
     sample_passive_presence(rt, min_interval_s=120.0)
     rt.world.observe(
@@ -141,7 +141,7 @@ def return_briefing(rt: Any) -> dict[str, Any]:
     actions = rt.initiative.list_actions(limit=10)
     goals = [g.to_dict() for g in rt.learning.list_goals(status="active")]
     approvals = rt.store.list_pending_approvals()
-    pending_jobs = rt.store.list_scheduled_jobs(MAIN_CHAT_SESSION_ID, status="pending")
+    pending_jobs = rt.store.list_scheduled_jobs(resolve_dispatch_session_id(rt), status="pending")
     routing = rt.routing.load().to_dict()
     ai_name = str(ident.get("ai_name") or "Jaeger")
     owner_name = str(ident.get("owner_name") or "Owner")

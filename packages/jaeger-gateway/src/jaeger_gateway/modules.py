@@ -9,12 +9,15 @@ runtime without restarting or crashing the Gateway.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -110,6 +113,70 @@ MODULE_CATALOG: tuple[ModuleSpec, ...] = (
         description="Droid light follows live, unmuted Jaeger voice input",
         default_enabled=False,
         requires_hardware=True,
+    ),
+    # Toggleable Platform Capabilities (always visible in Jaeger Market whether ON or OFF)
+    ModuleSpec(
+        id="autodream",
+        kind="capability",
+        label="AutoDream Consolidation",
+        description="Overnight memory curation, knowledge-graph seeding, and HEARTBEAT.md maintenance proposals",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
+    ),
+    ModuleSpec(
+        id="jev_auto_review",
+        kind="capability",
+        label="JEV Local Safety Reviewer",
+        description="In-process Metal jevos-v5 risk classifier for fast local approval gating",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
+    ),
+    ModuleSpec(
+        id="youtube_studio",
+        kind="capability",
+        label="YouTube Knowledge & Studio",
+        description="Playlist ingestion, transcript deduplication, watch-along recall, and episode tools",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
+    ),
+    ModuleSpec(
+        id="worldview",
+        kind="capability",
+        label="Worldview 3D Globe",
+        description="Live geospatial events, seismic feeds, and 3D globe focus tools",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
+    ),
+    ModuleSpec(
+        id="finance_life",
+        kind="capability",
+        label="Finance & Life OS",
+        description="Personal finance overview, shopping watchlist, travel itinerary, and workout tracking",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
+    ),
+    ModuleSpec(
+        id="remote_hosts",
+        kind="capability",
+        label="Remote SSH & Tailscale Fleet",
+        description="Tailscale peer discovery, SSH host management, and remote command execution",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
+    ),
+    ModuleSpec(
+        id="browser_devtools",
+        kind="capability",
+        label="Chrome DevTools & Browser",
+        description="Live browser automation, DOM snapshots, console/network diagnostics, and local UI verification",
+        default_enabled=True,
+        requires_hardware=False,
+        tier=2,
     ),
 )
 
@@ -284,6 +351,27 @@ class ModuleToggleRegistry:
                 "modules": modules_out,
             }
 
+    def _sync_capability_sidecar(self, changed: Mapping[str, bool]) -> None:
+        if "jev_auto_review" not in changed:
+            return
+        em_path = self._path.parent / "execution_mode.json"
+        if not em_path.is_file():
+            return
+        try:
+            data = json.loads(em_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                ar = data.setdefault("auto_review", {})
+                if isinstance(ar, dict):
+                    ar["enabled"] = bool(changed["jev_auto_review"])
+                    if ar["enabled"] and not str(ar.get("decider_id") or "").strip():
+                        ar["decider_id"] = "builtin:jevos"
+                    data["updated_at"] = time.time()
+                    tmp = em_path.with_suffix(".json.tmp")
+                    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+                    os.replace(tmp, em_path)
+        except (OSError, ValueError):
+            logger.debug("Could not sync jev_auto_review to execution_mode.json", exc_info=True)
+
     def set_module(self, module_id: str, enabled: bool | None = None) -> tuple[dict[str, Any], dict[str, bool]]:
         key = str(module_id or "").strip().lower()
         if key not in MODULE_SPECS:
@@ -295,6 +383,7 @@ class ModuleToggleRegistry:
             self._preset = self._infer_preset()
             self._updated_at = time.time()
             self._save_locked()
+            self._sync_capability_sidecar({key: new_val})
         return self.snapshot(), changed
 
     def update_many(self, changes: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, bool]]:
@@ -313,6 +402,7 @@ class ModuleToggleRegistry:
             self._preset = self._infer_preset()
             self._updated_at = time.time()
             self._save_locked()
+            self._sync_capability_sidecar(cleaned)
         return self.snapshot(), changed
 
     def apply_preset(self, preset_id: str) -> tuple[dict[str, Any], dict[str, bool]]:
@@ -329,6 +419,7 @@ class ModuleToggleRegistry:
             self._preset = pid
             self._updated_at = time.time()
             self._save_locked()
+            self._sync_capability_sidecar(overrides)
         return self.snapshot(), changed
 
     def cycle_preset(self) -> tuple[dict[str, Any], dict[str, bool]]:

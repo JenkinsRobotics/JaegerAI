@@ -40,6 +40,7 @@ export type SessionSummary = {
   status?: string;
   isGroup?: boolean;
   isDispatch?: boolean;
+  isHome?: boolean;
   worktree?: string | null;
   agentId?: string | null;
   isDispatcher?: boolean;
@@ -121,15 +122,58 @@ export type RoutingInfo = { primary: string; fallback: string; primaryPinned: bo
 export type RequestApprovalChoice = 'approve' | 'allow_session' | 'allow_always' | 'deny';
 export type RequestDecision = RequestApprovalChoice | 'answer';
 
+export type ClarifyChoiceOption = {
+  id: string;
+  label: string;
+  description?: string;
+  recommended?: boolean;
+};
+
+export type TodoStepStatus = 'pending' | 'in_progress' | 'done' | 'skipped' | 'failed';
+export type TodoStep = {
+  id: string;
+  title: string;
+  status: TodoStepStatus;
+};
+
+export type SessionInteractiveMode = 'agent' | 'plan' | 'chat';
+export type SessionModeInfo = {
+  sessionId: string;
+  mode: SessionInteractiveMode;
+  override: boolean;
+  globalMode?: string;
+};
+
+export type SlashCommandSpec = {
+  name: string;
+  usage: string;
+  summary: string;
+  kind: 'rpc' | 'workflow' | 'mode' | 'skill' | string;
+  takesArgs?: boolean;
+};
+
 export type GatewayEvent =
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
   | { type: 'history'; messages: HistoryMessage[] }
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
   | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string }
-  | { type: 'request.open'; requestId: string; kind: string; prompt?: string; toolName?: string; command?: string; choices?: RequestApprovalChoice[] }
+  | {
+      type: 'request.open';
+      requestId: string;
+      kind: string;
+      prompt?: string;
+      toolName?: string;
+      command?: string;
+      choices?: RequestApprovalChoice[];
+      options?: ClarifyChoiceOption[];
+      multiSelect?: boolean;
+      allowFreeform?: boolean;
+    }
   | { type: 'request.answered'; requestId: string }
   | { type: 'message.complete'; requestId: string; content: string }
   | { type: 'turn.state'; state: string }
+  | { type: 'todo.updated'; steps: TodoStep[]; requestId?: string }
+  | { type: 'session.mode_changed'; mode: SessionInteractiveMode; override?: boolean }
   | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
   | { type: 'worldview.eventSelected'; payload: Record<string, unknown> }
   | { type: 'worldview.command'; payload: Record<string, unknown> }
@@ -352,6 +396,7 @@ export interface Gateway {
     listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number}>>;
     agents():Promise<NavigationAgent[]>;
     chat(agentId:string):Promise<SessionSummary>;
+    openPersistent?(agentId:string):Promise<SessionSummary>;
   };
   sidebarTabs?: { list():Promise<string[]>; set(id:string,added:boolean):Promise<void> };
   pinChat?:(id:string,pinned:boolean)=>Promise<void>;
@@ -509,7 +554,7 @@ export interface Gateway {
   openSession(sessionId: string): Promise<HistoryMessage[]>;
   send(sessionId: string, prompt: string, images?: string[]): Promise<string>; // returns requestId
   stop(sessionId: string): Promise<void>;
-  respond(requestId: string, decision: RequestDecision, value?: string): Promise<void>;
+  respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void>;
   listSessions(opts?: SessionListOptions): Promise<SessionSummary[]>;
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(sessionId: string, title: string): Promise<void>;
@@ -647,6 +692,18 @@ export interface Gateway {
   getObjectiveRollup?(objectiveId: string): Promise<ObjectiveRollup>;
   /** Slice 4: re-evaluate waiting objective steps against permission-tier gate (POST /v1/autonomy/objectives/{objective_id}/advance). */
   advanceObjectiveGate?(objectiveId: string, opts?: { cleared_tiers?: PermissionTier[] }): Promise<ObjectiveAdvanceResult>;
+  /** List executable work plans proposed for owner review or running on TaskBoard (GET /v1/autonomy/board/plans). */
+  listWorkPlans?(): Promise<WorkPlanProposal[]>;
+  /** Approve/run, dismiss, pause, or cancel a work plan (POST /v1/autonomy/board/plans/{plan_id}). */
+  moveWorkPlan?(planId: string, move: 'run' | 'dismiss' | 'pause' | 'cancel'): Promise<WorkPlanProposal | null>;
+  /** List canonical slash commands & skills from the Gateway SSOT (GET /v1/commands). */
+  listSlashCommands?(): Promise<SlashCommandSpec[]>;
+  /** Inspect effective interactive mode ('agent' | 'plan' | 'chat') for a session (GET /v1/sessions/{session_id}/mode). */
+  getSessionMode?(sessionId: string): Promise<SessionModeInfo>;
+  /** Switch per-session interactive mode ('agent' | 'plan' | 'chat' | 'default') (POST /v1/sessions/{session_id}/mode). */
+  setSessionMode?(sessionId: string, mode: SessionInteractiveMode | 'default'): Promise<SessionModeInfo>;
+  /** List discovered skills for inline `/<skill>` autocomplete (GET /v1/skills). */
+  listSkillCommands?(): Promise<SlashSkillEntry[]>;
   /** G10/H28: inspect local Chromium worker status without spawning Chromium (GET /v1/browser/status). */
   getBrowserStatus?(): Promise<BrowserStatusResult>;
   /** G10/H28: inspect local Chromium worker + session supervision status (GET /v1/sessions/{session_id}/browser/status). */
@@ -753,6 +810,12 @@ export interface Gateway {
   getApprovalHistory?(opts?: { limit?: number; status?: 'approved' | 'denied' }): Promise<ApprovalHistoryResult>;
   /** Usage & monitoring insights (`GET /v1/monitoring/insights`). */
   getMonitoringInsights?(opts?: { days?: number; agentId?: string }): Promise<MonitoringInsights>;
+  /** List all toggleable Jaeger modules, senses, hardware interfaces, and capabilities (GET /v1/system/modules). */
+  getSystemModules?(): Promise<SystemModulesSnapshot>;
+  /** Toggle a single Jaeger module on or off (POST /v1/system/modules/{module_id}). */
+  setSystemModule?(moduleId: string, enabled: boolean): Promise<SystemModulesSnapshot>;
+  /** Apply a named module preset (POST /v1/system/modules). */
+  applyModulePreset?(presetId: string): Promise<SystemModulesSnapshot>;
   /** Installed gateway plugins (GET /v1/plugins). */
   listPlugins?(): Promise<InstalledPluginsResult>;
   /** Curated starter plugin catalog (GET /v1/plugins/catalog). */
@@ -863,7 +926,7 @@ export type PendingPrompt = {
   execution_generation: number;
   created_at?: number;
   approval?: { tool_name?: string; summary?: string; command?: string | null; arguments?: Record<string, unknown>; choices?: RequestApprovalChoice[] } | null;
-  clarify?: { question?: string; options?: unknown[]; allow_freeform?: boolean } | null;
+  clarify?: { question?: string; options?: unknown[]; multi_select?: boolean; allow_freeform?: boolean } | null;
 };
 
 /** `SessionSnapshotResult` from `session.create` / `session.resume`. */
@@ -1761,6 +1824,32 @@ export type InstalledPlugin = {
 export type InstalledPluginsResult = {
   plugins: InstalledPlugin[];
   pluginsDir: string;
+};
+
+export type SystemModuleEntry = {
+  id: string;
+  kind: 'input' | 'interface' | 'capability' | string;
+  label: string;
+  description: string;
+  enabled: boolean;
+  requires_hardware: boolean;
+  tier: number;
+  available?: boolean;
+  running?: boolean;
+  reason?: string;
+};
+
+export type SystemModulePreset = {
+  id: string;
+  label: string;
+  description: string;
+};
+
+export type SystemModulesSnapshot = {
+  preset: string;
+  updated_at: number;
+  presets: SystemModulePreset[];
+  modules: SystemModuleEntry[];
 };
 
 export type CatalogPluginEntry = {
@@ -3163,4 +3252,28 @@ export interface ProjectMemoryScope {
   project_id: string;
   mode: ProjectMemoryScopeMode;
   updated_at: number | null;
+}
+
+export interface WorkPlanStepProposal {
+  key: string;
+  title: string;
+  forBot?: string;
+  brief?: string;
+}
+
+export interface WorkPlanProposal {
+  id: string;
+  title: string;
+  reason?: string;
+  state: 'suggested' | 'running' | 'done' | 'failed' | 'dismissed' | 'cancelled' | string;
+  sessionId?: string;
+  items: WorkPlanStepProposal[];
+  itemIds?: string[];
+  createdAt?: number;
+}
+
+export interface SlashSkillEntry {
+  name: string;
+  description?: string;
+  source?: string;
 }

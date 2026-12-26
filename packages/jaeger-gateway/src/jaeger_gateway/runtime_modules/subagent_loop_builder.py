@@ -20,6 +20,7 @@ from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
 from jaeger_models import (
     JevRoutedModel,
     StickyFallbackModel,
+    bind_activity_heartbeat,
     estimate_local_model_gb,
     infer_local_model_backend,
     is_local_heavy_model,
@@ -80,19 +81,39 @@ _ROLE_DEFAULT_DOMAINS: dict[str, tuple[str, ...]] = {
     "infra": ("remote_nodes", "coding_workspace"),
     "sysadmin": ("remote_nodes", "coding_workspace"),
     "coder": ("coding_workspace",),
+    "systems_principal": ("coding_workspace",),
+    "robotics_architect": ("coding_workspace",),
+    "reliability_auditor": ("coding_workspace",),
     "builder": ("coding_workspace",),
     "engineer": ("coding_workspace",),
     "dev": ("coding_workspace",),
     "qa": ("coding_workspace",),
-    "researcher": ("core_chat", "memory_goals_schedule"),
-    "research": ("core_chat", "memory_goals_schedule"),
-    "analyst": ("core_chat", "coding_workspace"),
+    "creative_producer": ("coding_workspace", "media_browser"),
+    "creator": ("coding_workspace", "media_browser"),
+    "research_strategist": ("coding_workspace",),
+    "researcher": ("coding_workspace",),
+    "research": ("coding_workspace",),
+    "analyst": ("coding_workspace",),
     "finance": ("coding_workspace", "apple_pim"),
     "steward": ("coding_workspace", "apple_pim"),
     "life_os": ("apple_pim", "memory_goals_schedule"),
     "mail": ("apple_pim", "memory_goals_schedule"),
     "organizer": ("apple_pim", "memory_goals_schedule"),
 }
+
+
+class _SubagentLivenessMiddleware:
+    """Feed transport activity heartbeats into TurnLivenessWatchdog without altering non-streaming transport."""
+
+    def on_model_call(self, ctx: Any, call_next: Any) -> Mapping[str, Any]:
+        touch_cb = ctx.metadata.get("_liveness_touch")
+        if not callable(touch_cb):
+            return call_next(ctx)
+        with bind_activity_heartbeat(lambda label="": touch_cb(label or "subagent_activity")):
+            return call_next(ctx)
+
+    def on_tool_call(self, ctx: Any, tool_name: str, args: Mapping[str, Any], call_next: Any) -> Any:
+        return call_next(tool_name, args)
 
 
 class _SubagentToolsetRouter:
@@ -144,6 +165,20 @@ class _SubagentToolsetRouter:
         # 1. Always pin compact worker coordination + progressive bridge tools
         for pinned in _SUBAGENT_PINNED_TOOLS:
             _add(pinned)
+
+        # 1b. Pin essential file/execution + research/audit tools before domain bulk-fill crowds them out
+        for core_worker_tool in ("read_file", "write_file", "shell", "load_workspace_skill"):
+            _add(core_worker_tool)
+        if self._role in ("reliability_auditor", "systems_principal", "ops", "devops"):
+            _add("self_health")
+        low_prompt = (prompt_text or "").lower()
+        if (
+            "research" in self._role
+            or self._role in ("analyst", "creative_producer", "creator")
+            or any(k in low_prompt for k in ("research", "web", "http://", "https://", "url", "source"))
+        ):
+            for web_tool in ("web_search", "web_fetch"):
+                _add(web_tool)
 
         # 2. Fill remaining slots from matched role + prompt domain toolsets
         by_name = {ts.name: ts for ts in self._base.toolsets}
@@ -390,6 +425,7 @@ def _prepare_child_tool_registry(
     worker: WorkerDecision | None,
     bot: SpecialistBot | None,
     is_autonomous: bool,
+    extra_writable_roots: tuple[Path, ...] = (),
 ) -> tuple[ToolRegistry, frozenset[str], frozenset[str], bool, bool]:
     child_elevated = (
         (not rt.portable_core)
@@ -404,6 +440,7 @@ def _prepare_child_tool_registry(
         autonomy_mode=child_mode,
         approval_handler=partial(request_tool_approval, rt, worker=worker) if worker else rt._request_tool_approval,
         proposal_context={"bot_id": bot.bot_id} if bot is not None else None,
+        extra_writable_roots=extra_writable_roots,
     )
     read_only_child = bool(effective_profile and effective_profile.read_only_default)
     base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
@@ -424,7 +461,7 @@ def _prepare_child_tool_registry(
         )
     )
     rebound_meta_tools = frozenset({"tool_search", "tool_describe", "tool_call"})
-    confined_override = (child_mode != rt._autonomy_mode) or (child_elevated != rt._elevated_mode)
+    confined_override = (child_mode != rt._autonomy_mode) or (child_elevated != rt._elevated_mode) or bool(extra_writable_roots)
     if confined_override:
         _register_confined_child_builtins(
             rt,
@@ -448,6 +485,21 @@ def _build_child_skills_index(rt: Any, child_workspace: Path, child_tools: Any) 
     return skills_index_prompt_block(
         rt, workspace=child_workspace, share_owner_context=True, max_chars=1400, max_skills=14,
     )
+
+
+def _subagent_scratch_and_roots(role: str, effective_profile: SandboxProfile | None) -> tuple[Path, tuple[Path, ...]]:
+    safe_role_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", (role or "worker").strip().lower()).strip("._-") or "worker"
+    cache_root = Path(os.environ.get("JAEGER_CACHE_DIR") or (Path.home() / ".cache" / "jaeger")).expanduser()
+    scratch_dir = cache_root / "agent-workspaces" / safe_role_slug
+    try:
+        scratch_dir.mkdir(parents=True, exist_ok=True)
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not create subagent scratch dir %s", scratch_dir, exc_info=True)
+    extra = (
+        scratch_dir.resolve(),
+        *(Path(p).expanduser().resolve() for p in (effective_profile.writable_roots if effective_profile is not None else ())),
+    )
+    return scratch_dir, extra
 
 
 def build_subagent_loop(
@@ -484,6 +536,7 @@ def build_subagent_loop(
         )
     if effective_profile is not None and not effective_profile.allow_network and child_mode == AutonomyMode.FULL_ACCESS:
         child_mode = AutonomyMode.WORKSPACE_SANDBOX
+    scratch_dir, extra_writable = _subagent_scratch_and_roots(role, effective_profile)
     origin = meta.get("owner_origin")
     worker = WorkerDecision(rt, origin, child_id, role, child_workspace, bot is not None) if origin else None
     child_tools, excluded, rebound_meta_tools, read_only_child, confined_override = _prepare_child_tool_registry(
@@ -494,6 +547,7 @@ def build_subagent_loop(
         worker=worker,
         bot=bot,
         is_autonomous=is_autonomous,
+        extra_writable_roots=extra_writable,
     )
     for name, spec in source_registry._tools.items():  # noqa: SLF001
         if name in excluded or name in rebound_meta_tools or requires_owner_context(name):
@@ -588,14 +642,6 @@ def build_subagent_loop(
 
     register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
 
-    safe_role_slug = re.sub(r"[^a-zA-Z0-9._-]+", "_", (role or "worker").strip().lower()).strip("._-") or "worker"
-    cache_root = Path(os.environ.get("JAEGER_CACHE_DIR") or (Path.home() / ".cache" / "jaeger")).expanduser()
-    scratch_dir = cache_root / "agent-workspaces" / safe_role_slug
-    try:
-        scratch_dir.mkdir(parents=True, exist_ok=True)
-    except Exception:  # noqa: BLE001
-        logger.debug("Could not create subagent scratch dir %s", scratch_dir, exc_info=True)
-
     def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
         msg = str(args.get("message") or "").strip()[:1200]
         status = str(args.get("status") or "progress").strip().lower()
@@ -671,6 +717,7 @@ def build_subagent_loop(
         memory=rt.memory,
         reliability=rt.reliability,
         events=rt.events,
+        middlewares=[_SubagentLivenessMiddleware()],
         session_id=child_id,
         name=f"jaeger_subagent:{role}",
         progressive_tools=progressive_enabled,

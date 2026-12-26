@@ -3,7 +3,7 @@ from pathlib import Path
 from jaeger_skills import STARTER_SKILLS, parse_frontmatter
 
 
-def read_market(store, params, *, extensions=None, plugin_runtime=None):
+def read_market(store, params, *, extensions=None, plugin_runtime=None, runtime=None):
     if set(params) != {'kind'}:
         raise ValueError
     if params['kind'] == 'plugins' and (extensions is not None or plugin_runtime is not None):
@@ -30,6 +30,27 @@ def read_market(store, params, *, extensions=None, plugin_runtime=None):
         return {'scope': scope, 'catalog_available': plugin_runtime is not None, 'items': items}
     if params['kind'] != 'skills':
         raise NotImplementedError
+    if runtime is not None and callable(getattr(runtime, '_discover_skills', None)):
+        discovered = runtime._discover_skills() or []
+        items = []
+        seen: set[str] = set()
+        for sk in discovered:
+            if not isinstance(sk, dict):
+                continue
+            sid = str(sk.get('name') or sk.get('id') or '').strip()
+            if not sid or sid in seen:
+                continue
+            seen.add(sid)
+            desc = str(sk.get('description') or '').strip() or 'Installed Jaeger skill.'
+            items.append(dict(
+                id=sid,
+                label=sid.replace('-', ' ').replace('_', ' ').title(),
+                description=desc[:260],
+                installed=True,
+                installable=False,
+            ))
+        items.sort(key=lambda row: row['id'].lower())
+        return dict(scope='installed_skills_catalog', catalog_available=False, items=items)
     root = Path(store.db_path).parent / 'skills'
     if root.is_symlink() or not root.is_dir():
         raise NotImplementedError

@@ -161,10 +161,24 @@ export function AppShell({
 
   useEffect(() => {
     const vv = window.visualViewport;
-    if (!vv) return;
-    const onResize = () => setKeyboardOpen(window.innerHeight - vv.height > 140);
-    vv.addEventListener('resize', onResize);
-    return () => vv.removeEventListener('resize', onResize);
+    const onResize = () => {
+      if (vv) setKeyboardOpen(window.innerHeight - vv.height > 140);
+    };
+    const onIosKeyboard = (e: Event) => {
+      const detail = (e as CustomEvent<{ visible?: boolean }>).detail;
+      if (typeof detail?.visible === 'boolean') setKeyboardOpen(detail.visible);
+    };
+    onResize();
+    vv?.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('orientationchange', onResize, { passive: true });
+    window.addEventListener('jaeger:ios-keyboard', onIosKeyboard);
+    return () => {
+      vv?.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+      window.removeEventListener('jaeger:ios-keyboard', onIosKeyboard);
+    };
   }, []);
 
   const select = (id: string) => {

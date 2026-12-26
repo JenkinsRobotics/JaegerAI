@@ -96,6 +96,7 @@
     .nd-market .nm-tabs { gap: 0; }
   }
   .nd-market .nm-addons { margin-bottom: 24px; }
+  .nd-market .nm-presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .nd-market .nm-section-head { margin: 0 0 12px; }
   .nd-market .nm-section-head h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; letter-spacing: 0.01em; color: var(--ink-primary); }
   .nd-market .nm-section-head p { margin: 0; font-size: 12.5px; color: var(--ink-secondary); }

@@ -4,34 +4,23 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import time
 from typing import Any, Callable, Mapping
 
 from ..store import MAIN_CHAT_SESSION_ID
 from ..stream import SessionEventHub
+from .slash_catalog import (
+    SLASH_COMMAND_HELP,
+    SLASH_COMMAND_SPECS,
+    VALID_EFFORT_LEVELS,
+    WORKFLOW_SLASH_VERBS,
+    expand_workflow_slash_command,
+    extract_inline_slash_commands,
+    list_slash_commands,
+)
 
 logger = logging.getLogger(__name__)
-
-VALID_EFFORT_LEVELS: tuple[str, ...] = ("none", "low", "medium", "high", "xhigh")
-
-SLASH_COMMAND_HELP: tuple[tuple[str, str], ...] = (
-    ("/help", "List available slash commands and usage."),
-    ("/status", "Show live JaegerAI Gateway runtime, model, and session status."),
-    ("/model [id]", "Show current model or switch the active model."),
-    ("/effort [level]", "Show or update reasoning effort (none|low|medium|high|xhigh)."),
-    ("/sessions [limit]", "List recent persisted sessions."),
-    ("/search <query>", "Search session message history."),
-    ("/memory [query]", "List or search saved memory facts."),
-    ("/skills [query]", "List discovered skills (optional filter)."),
-    ("/mcp", "Show configured MCP servers and live health."),
-    ("/cron", "List scheduled jobs and active routines."),
-    ("/chat | /agent | /plan", "Switch session execution mode."),
-    ("/diff", "Show uncommitted file edits in the current session."),
-    ("/fork", "Fork the current session into a new Focus thread."),
-    ("/compress", "Compress session context into a structured summary."),
-    ("/reset", "Reset active chat context while preserving searchable history."),
-    ("/health [repair]", "Run Gateway self-health diagnostics (or repair)."),
-)
 
 
 def _format_help() -> str:
@@ -247,6 +236,41 @@ def _handle_skills(arg: str, *, rt: Any = None) -> tuple[str, dict[str, Any]]:
     return "\n".join(lines), {"skills": skills[:20], "count": len(skills)}
 
 
+def _handle_tools(
+    arg: str,
+    *,
+    rt: Any = None,
+    tools_provider: Callable[[], Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    raw_tools: Any = None
+    if callable(tools_provider):
+        try:
+            raw_tools = tools_provider()
+        except Exception:  # noqa: BLE001
+            logger.debug("tools_provider failed during /tools", exc_info=True)
+    elif rt is not None and getattr(rt, "tools", None) is not None and hasattr(rt.tools, "list_tools"):
+        try:
+            raw_tools = list(rt.tools.list_tools(limit=sys.maxsize))
+        except TypeError:
+            raw_tools = list(rt.tools.list_tools())
+        except Exception:  # noqa: BLE001
+            logger.debug("rt.tools.list_tools failed during /tools", exc_info=True)
+    tool_list = (
+        raw_tools.get("tools")
+        if isinstance(raw_tools, Mapping)
+        else (raw_tools if isinstance(raw_tools, list) else [])
+    )
+    names = [str(t.get("name") if isinstance(t, Mapping) else t) for t in (tool_list or []) if (t.get("name") if isinstance(t, Mapping) else t)]
+    query = arg.strip().lower()
+    if query:
+        names = [n for n in names if query in n.lower()]
+    if not names:
+        msg = f"No tools matched `{arg.strip()}`." if query else "No tools available."
+        return msg, {"tools": [], "count": 0}
+    out = f"**Tools available ({len(names)}):** " + ", ".join(f"`{n}`" for n in names[:25]) + ("…" if len(names) > 25 else "")
+    return out, {"tools": names[:50], "count": len(names)}
+
+
 def _handle_mcp(*, rt: Any = None, state: Any = None) -> tuple[str, dict[str, Any]]:
     servers: list[dict[str, Any]] = []
     if rt is not None and getattr(rt, "mcp", None) is not None and hasattr(rt.mcp, "list_servers_health"):
@@ -301,6 +325,71 @@ def _handle_cron(*, rt: Any = None, store: Any = None) -> tuple[str, dict[str, A
     return "\n".join(lines), {"jobs": jobs[:12], "routines": routines[:12], "count": len(jobs) + len(routines)}
 
 
+def _handle_agents(*, rt: Any = None) -> tuple[str, dict[str, Any]]:
+    from ..agent_registry import list_canonical_agents, sort_workers_by_priority, worker_priority_tier
+
+    roster = getattr(rt, "bot_roster", None) if rt is not None else None
+    store = getattr(rt, "store", None) if rt is not None else None
+    if roster is None and store is None:
+        return "Agent roster unavailable in standalone phone state.", {"workers": [], "count": 0}
+    roster_bots = list(roster.list_bots()) if roster is not None and hasattr(roster, "list_bots") else []
+    if roster_bots:
+        ordered: list[Any] = sort_workers_by_priority(roster_bots)
+    else:
+        ordered = sort_workers_by_priority(list_canonical_agents(store=store, roster=roster, include_runners=True))
+    if not ordered:
+        return "No specialist agents configured.", {"workers": [], "count": 0}
+    is_free = getattr(rt, "_is_specialist_free", None)
+    workers: list[dict[str, Any]] = []
+    tier1_lines: list[str] = []
+    runner_lines: list[str] = []
+    for bot in ordered:
+        tier, label = worker_priority_tier(bot)
+        if isinstance(bot, Mapping):
+            bid = str(bot.get("bot_id") or bot.get("agent_id") or bot.get("id") or "")
+            bname = str(bot.get("name") or bid)
+            benabled = bool(bot.get("enabled", True))
+            bmodel = str(bot.get("model_override") or "") or "default provider"
+            bbackend = str(bot.get("backend") or "jaeger_loop")
+            bdict = dict(bot)
+        else:
+            bid = bot.bot_id
+            bname = bot.name
+            benabled = bot.enabled
+            bmodel = bot.model_override or "default provider"
+            bbackend = bot.backend
+            bdict = bot.to_dict()
+        busy = (not is_free(bid)) if callable(is_free) else False
+        entry = {**bdict, "priority_tier": tier, "tier_label": label, "busy": busy}
+        workers.append(entry)
+        state = "busy" if busy else ("ready" if benabled else "disabled")
+        line = f"- `{bid}` ({bname}) — {state} · model=`{bmodel}`"
+        if tier == 1:
+            tier1_lines.append(line)
+        else:
+            runner_lines.append(f"{line} · tier {tier} ({label}, backend=`{bbackend}`)")
+    parts = ["**Jaeger Agent Priority Hierarchy:**"]
+    if tier1_lines:
+        parts.append("\n**Tier 1 — Built-in & Custom Native Agents (default):**")
+        parts.extend(tier1_lines)
+    if runner_lines:
+        parts.append("\n**Tier 2–3 — Overflow & External Runners (explicit request or quota fallback):**")
+        parts.extend(runner_lines)
+    return "\n".join(parts), {"workers": workers, "count": len(workers)}
+
+
+def _handle_goal_status(*, rt: Any = None) -> tuple[str, dict[str, Any]]:
+    goals = rt.learning.list_goals() if rt is not None and hasattr(rt, "learning") and hasattr(rt.learning, "list_goals") else []
+    if goals:
+        lines = ["**Active persistent goals:**"]
+        for g in goals[:10]:
+            gid = getattr(g, "goal_id", "") or (g.get("goal_id", "") if isinstance(g, Mapping) else "")
+            title = getattr(g, "title", "") or (g.get("title", "") if isinstance(g, Mapping) else str(g))
+            lines.append(f"- `{gid}` — {title}")
+        return "\n".join(lines), {"count": len(goals)}
+    return "No active goals. Use `/goal <objective>` to create and drive one.", {"count": 0}
+
+
 def _dispatch_common_slash(
     verb: str,
     arg: str,
@@ -308,6 +397,7 @@ def _dispatch_common_slash(
     rt: Any = None,
     store: Any = None,
     state: Any = None,
+    tools_provider: Callable[[], Any] | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
     session_id: str = MAIN_CHAT_SESSION_ID,
 ) -> tuple[str, dict[str, Any]] | None:
@@ -315,6 +405,8 @@ def _dispatch_common_slash(
         return _format_help(), {"commands": [c for c, _ in SLASH_COMMAND_HELP]}
     if verb == "/status":
         return _handle_status(rt=rt, store=store, session_id=session_id)
+    if verb in ("/agents", "/workers"):
+        return _handle_agents(rt=rt)
     if verb in ("/model", "/models"):
         return _handle_model(arg, rt=rt, models_provider=models_provider)
     if verb == "/effort":
@@ -327,10 +419,16 @@ def _dispatch_common_slash(
         return _handle_memory(arg, rt=rt)
     if verb == "/skills":
         return _handle_skills(arg, rt=rt)
+    if verb == "/tools":
+        return _handle_tools(arg, rt=rt, tools_provider=tools_provider)
+    if verb == "/clear":
+        return "Cleared local view marker.", {"cleared": True}
     if verb == "/mcp":
         return _handle_mcp(rt=rt, state=state)
     if verb == "/cron":
         return _handle_cron(rt=rt, store=store)
+    if verb == "/goal" and (not arg or arg.lower() == "status"):
+        return _handle_goal_status(rt=rt)
     return None
 
 
@@ -360,7 +458,7 @@ def try_slash_command(
         mode_info = set_session_mode(rt, session_id, stripped[1:])
         suffix = {
             "chat": " (conversation only — no tools).",
-            "plan": " (read-only analysis — mutating tools blocked).",
+            "plan": " (read-only analysis — mutating tools blocked). Use `/plan <task>` to draft a step-by-step plan, or `/agent` to return to execution mode.",
         }.get(mode_info["mode"], " (mutating tools enabled).")
         return _finish(f"Session `{session_id}` switched to **{mode_info['mode'].upper()}** mode{suffix}", {"mode": mode_info})
     if stripped == "/diff":
@@ -378,7 +476,7 @@ def try_slash_command(
             f"Forked session `{session_id}` into new Focus thread `{new_sid}` ({fork_info.get('copied_messages', 0)} messages copied).",
             {"fork": fork_info},
         )
-    if stripped == "/compress":
+    if stripped in ("/compress", "/compact"):
         comp_info = session_compress(rt, session_id)
         comp_n = 1 if comp_info.get("compacted") else 0
         text = (
@@ -444,25 +542,26 @@ def execute_phone_slash_command(
 ) -> dict[str, Any]:
     """Execute a Phone WS `slash.exec` command truthfully without fake echo fallbacks."""
     cleaned = str(raw_cmd or "").strip()
+    if cleaned and not cleaned.startswith("/"):
+        cleaned = "/" + cleaned
     head, _, rest = cleaned.partition(" ")
     verb, arg = head.lower(), rest.strip()
 
     common = _dispatch_common_slash(
-        verb, arg, rt=rt, store=store, state=state, models_provider=models_provider, session_id=session_id,
+        verb,
+        arg,
+        rt=rt,
+        store=store,
+        state=state,
+        tools_provider=tools_provider,
+        models_provider=models_provider,
+        session_id=session_id,
     )
     if common is not None:
         text, extra = common
         ok = extra.pop("ok", True)
         return {"ok": bool(ok), "command": cleaned, "output": text, **extra}
-    if verb == "/tools":
-        raw_tools = tools_provider() if callable(tools_provider) else {}
-        tool_list = raw_tools.get("tools") if isinstance(raw_tools, Mapping) else (raw_tools if isinstance(raw_tools, list) else [])
-        names = [str(t.get("name")) for t in (tool_list or []) if isinstance(t, Mapping) and t.get("name")]
-        out = f"{len(names)} tools available: " + ", ".join(names[:20]) + ("..." if len(names) > 20 else "")
-        return {"ok": True, "command": cleaned, "output": out, "count": len(names)}
-    if verb == "/clear":
-        return {"ok": True, "command": cleaned, "output": "Cleared local view marker."}
-    if rt is not None and verb in ("/chat", "/agent", "/plan", "/diff", "/fork", "/compress", "/reset", "/health"):
+    if rt is not None and verb in ("/chat", "/agent", "/plan", "/diff", "/fork", "/compress", "/compact", "/reset", "/health"):
         class _NoopHub:
             def publish(self, *_a: Any, **_kw: Any) -> None:
                 return None
@@ -476,3 +575,16 @@ def execute_phone_slash_command(
         "error": f"Unknown slash command: {verb}. Run /help to see available commands.",
         "output": "",
     }
+
+
+__all__ = [
+    "SLASH_COMMAND_HELP",
+    "SLASH_COMMAND_SPECS",
+    "VALID_EFFORT_LEVELS",
+    "WORKFLOW_SLASH_VERBS",
+    "execute_phone_slash_command",
+    "expand_workflow_slash_command",
+    "extract_inline_slash_commands",
+    "list_slash_commands",
+    "try_slash_command",
+]

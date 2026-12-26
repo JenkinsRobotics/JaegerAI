@@ -214,3 +214,22 @@ def test_approved_alternative_cannot_substitute_a_print_for_assertions(tmp_path,
     receipt = tools.execute("execute_code", args)
     assert receipt.ok and receipt.output == "OK" and receipt.metadata["python_assertions_enabled"]
     assert inline_check("execute_code", args, tmp_path, ["ledger.py"], receipt) is None
+
+
+def test_bare_pytest_request_accepts_scoped_direct_pytest_and_rejects_compounds(tmp_path):
+    proof = TaskEvidence("Create sim.py and run pytest and verify 100% pass.", tmp_path)
+    assert proof.command == "pytest"
+    assert proof._matches("shell", {"command": "pytest"})
+    assert proof._matches("shell", {"command": "pytest -q out/sim/test_sim.py"})
+    assert proof._matches("shell", {"command": "python3 -m pytest -q out/sim/test_sim.py"})
+    assert proof._matches("shell", {"command": "PYTHONDONTWRITEBYTECODE=1 ~/.jaeger/venv/bin/pytest -q out/sim/test_sim.py"})
+    assert not proof._matches("shell", {"command": "pytest --collect-only out/sim/test_sim.py"})
+    assert not proof._matches("shell", {"command": "pytest out/sim/test_sim.py && echo ok"})
+    assert not proof._matches("shell", {"command": "echo 1 passed"})
+    # Settling board or reporting after a passing pytest must NOT invalidate the test receipt.
+    ok_pytest = ToolResult("shell", True, "38 passed in 0.4s", metadata={"returncode": 0})
+    proof.on_tool_call(None, "shell", {"command": "pytest -q out/sim/test_sim.py"}, lambda *_: ok_pytest)
+    assert proof.runs and not proof.needs_rerun
+    proof.on_tool_call(None, "task_board_update", {"item_id": "tb_1", "move": "done"}, lambda *_: ToolResult("task_board_update", True, "ok"))
+    proof.on_tool_call(None, "report_to_parent", {"summary": "done"}, lambda *_: ToolResult("report_to_parent", True, "ok"))
+    assert not proof.needs_rerun

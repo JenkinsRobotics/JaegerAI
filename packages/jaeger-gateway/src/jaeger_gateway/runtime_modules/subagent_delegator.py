@@ -14,10 +14,12 @@ from jaeger_contracts import SandboxProfile
 from jaeger_orchestration import SpecialistBot
 from jaeger_tools import WorktreeManager
 
-from ..agent_registry import resolve_agent_id
+from ..agent_registry import resolve_agent_id, resolve_role_or_agent_id
+from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
-from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
+from ..store import AGENT_SESSION_ID, resolve_dispatch_session_id
 from .bot_dm_service import append_agent_session, append_bot_dm_message
+from .reactive_wake_coordinator import detect_unexecuted_prose_diff
 from .tool_dispatcher import workspace_for_session
 from .turn_model_router import BackgroundRoute, record_turn_telemetry
 from .worker_decisions import owner_origin, workers_in_chat
@@ -54,6 +56,15 @@ def worker_specialist(
     if bot is None and canonical_key:
         bots = rt.bot_roster.list_bots()
         bot = next((b for b in bots if resolve_agent_id(b.bot_id) == canonical_key), None)
+    if bot is None and key:
+        role_canon = resolve_role_or_agent_id(key)
+        if role_canon != canonical_key:
+            bots = rt.bot_roster.list_bots()
+            bot = next((b for b in bots if resolve_role_or_agent_id(b.bot_id) == role_canon), None)
+        if bot is None:
+            from .assignment_coordinator import enabled_specialist
+
+            bot = enabled_specialist(rt, key)
     if bot is not None and not bot.enabled:
         raise ValueError(f"Specialist {bot.bot_id} is disabled.")
     if admission:
@@ -140,6 +151,10 @@ def _append_worktree_diff_summary(
                 f"{summary}\n\nIsolated worktree `{worktree_info['branch']}` (`{worktree_info['path']}`):\n"
                 f"```diff\n{wt_diff_text[:2000]}\n```"
             ).strip()
+        return (
+            f"{summary}\n\nIsolated worktree `{worktree_info['branch']}` (`{worktree_info['path']}`): "
+            "**0 files changed** (no uncommitted or committed edits detected)."
+        ).strip()
     except (RuntimeError, OSError) as exc:
         worktree_info["diff_error"] = str(exc)
     return summary
@@ -183,6 +198,88 @@ def _deliver_subagent_handoff(
             time.sleep(0.05)
 
 
+def _resolve_delegate_workspace(
+    rt: Any,
+    *,
+    supervised: str | None,
+    clean_role: str,
+    task_title: str,
+    isolate_worktree: bool,
+    resume_worktree: Path | None,
+) -> tuple[Path, Path, dict[str, Any] | None, WorktreeManager | None]:
+    base_project = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
+    target_workspace = (
+        resume_worktree.resolve()
+        if (resume_worktree is not None and resume_worktree.is_dir())
+        else base_project
+    )
+    worktree_info: dict[str, Any] | None = None
+    wt_manager: WorktreeManager | None = None
+    if isolate_worktree:
+        if not (target_workspace / ".git").exists():
+            raise RuntimeError("Isolated worktree requires a Git repository root as the workspace")
+        try:
+            wt_manager = WorktreeManager()
+            wt = wt_manager.create(target_workspace, task_name=f"{clean_role}-{task_title[:32]}")
+        except (RuntimeError, OSError) as exc:
+            raise RuntimeError(f"Could not create isolated worktree: {exc}") from exc
+        target_workspace = Path(wt.path)
+        worktree_info = wt.to_dict()
+    if not target_workspace.is_dir():
+        raise RuntimeError("Delegate workspace is unavailable")
+    return base_project, target_workspace, worktree_info, wt_manager
+
+
+def _resolve_card_dispatch_target(rt: Any, card_id: str, target_gid: str) -> tuple[str, str]:
+    clean_cid = str(card_id).strip()
+    if clean_cid.startswith("tb_") and hasattr(rt, "task_board"):
+        tb_item = rt.task_board.get(clean_cid)
+        if tb_item is not None:
+            return f"{tb_item.title}\n{tb_item.brief}".strip(), target_gid or tb_item.goal_id or tb_item.item_id
+    try:
+        for col_cards in rt.board.summary()["columns"].values():
+            for c in col_cards:
+                if str(c.get("card_id") or "") == clean_cid:
+                    title = str(c.get("title") or "").strip()
+                    notes = str(c.get("notes") or "").strip()
+                    if notes:
+                        title = f"{title}\nNotes: {notes[:500]}"
+                    rt.board.move_card(clean_cid, "in_progress")
+                    return title, target_gid or f"card:{clean_cid}"
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not resolve board card %s for dispatch", clean_cid, exc_info=True)
+    return "", target_gid
+
+
+def _record_subagent_telemetry_and_dossier(
+    rt: Any,
+    *,
+    aid: str,
+    clean_role: str,
+    clean_task: str,
+    res: Mapping[str, Any],
+    elapsed_ms: int,
+    goal_id: str,
+    summary: str,
+) -> None:
+    try:
+        bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", clean_role)
+        record_turn_telemetry(
+            rt,
+            model_id=str(bg_model_id),
+            prompt=clean_task[:400],
+            result=res,
+            elapsed_ms=elapsed_ms,
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not record subagent turn telemetry", exc_info=True)
+    if goal_id and summary:
+        try:
+            rt.dossiers.record_run(goal_id, summary=summary[:1200])
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not record subagent dossier run", exc_info=True)
+
+
 def delegate_task(
     rt: Any,
     *,
@@ -217,34 +314,22 @@ def delegate_task(
 
     parent_id = AGENT_SESSION_ID
     supervised = _TRUSTED_SUPERVISED_SESSION.get()
-    origin_session = supervised or MAIN_CHAT_SESSION_ID
+    active_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+    spawn_request_id = str(active_ctx.get("request_id") or "") if not wait else ""
+    origin_session = supervised or resolve_dispatch_session_id(rt)
     destination = rt.store.get_session(origin_session) if not wait else None
     handoff_target = (destination["created_at"], destination["workspace"]) if destination else None
     handoff_id = uuid.uuid4().hex
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
-    base_project = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
-    target_workspace = (
-        resume_worktree.resolve()
-        if (resume_worktree is not None and resume_worktree.is_dir())
-        else base_project
+    project, target_workspace, worktree_info, wt_manager = _resolve_delegate_workspace(
+        rt,
+        supervised=supervised,
+        clean_role=clean_role,
+        task_title=task_title,
+        isolate_worktree=isolate_worktree,
+        resume_worktree=resume_worktree,
     )
-    project = base_project
-    worktree_info: dict[str, Any] | None = None
-    wt_manager: WorktreeManager | None = None
-    if isolate_worktree:
-        # Never widen a selected subdirectory to its containing repository.
-        if not (target_workspace / ".git").exists():
-            raise RuntimeError("Isolated worktree requires a Git repository root as the workspace")
-        try:
-            wt_manager = WorktreeManager()
-            wt = wt_manager.create(target_workspace, task_name=f"{clean_role}-{task_title[:32]}")
-        except (RuntimeError, OSError) as exc:
-            raise RuntimeError(f"Could not create isolated worktree: {exc}") from exc
-        target_workspace = Path(wt.path)
-        worktree_info = wt.to_dict()
-    if not target_workspace.is_dir():
-        raise RuntimeError("Delegate workspace is unavailable")
     origin = owner_origin(rt, supervised, project, target_workspace) if supervised else None
     parent_profile = SandboxProfile(
         workspace=target_workspace,
@@ -282,22 +367,29 @@ def delegate_task(
             target_workspace=target_workspace,
         )
         summary = _append_worktree_diff_summary(wt_manager, worktree_info, target_workspace, summary)
-        try:
-            bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", clean_role)
-            record_turn_telemetry(
-                rt,
-                model_id=str(bg_model_id),
-                prompt=clean_task[:400],
-                result=res,
-                elapsed_ms=elapsed_ms,
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
-        if goal_id and summary:
-            try:
-                rt.dossiers.record_run(goal_id, summary=summary[:1200])
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+        from .assignment_coordinator import extract_turn_evidence
+
+        ev_check = extract_turn_evidence(res)
+        wt_has_changes = bool((worktree_info or {}).get("diff_preview"))
+        fake_diff_err = detect_unexecuted_prose_diff(
+            summary,
+            read_only=bool(read_only),
+            mutating_tool_calls=ev_check.mutating_tool_calls,
+            worktree_has_changes=wt_has_changes,
+        )
+        if fake_diff_err:
+            evidence["unexecuted_diff_warning"] = True
+            summary = f"{summary}\n\n> [HARNESS WARNING] {fake_diff_err}"
+        _record_subagent_telemetry_and_dossier(
+            rt,
+            aid=aid,
+            clean_role=clean_role,
+            clean_task=clean_task,
+            res=res,
+            elapsed_ms=elapsed_ms,
+            goal_id=goal_id,
+            summary=summary,
+        )
         try:
             append_agent_session(
                 rt,
@@ -355,6 +447,19 @@ def delegate_task(
                 rt.hub.publish(origin_session, f"subagent.{status}", done_payload)
             except Exception:  # noqa: BLE001
                 logger.debug("Suppressed exception", exc_info=True)
+        if not wait and spawn_request_id and same_chat and getattr(rt, "reactive_wake", None) is not None:
+            rt.reactive_wake.on_subagent_settled(
+                origin_session=origin_session,
+                origin=origin,
+                spawn_request_id=spawn_request_id,
+                agent_id=aid,
+                role=clean_role,
+                title=task_title,
+                status=status,
+                verdict=verdict,
+                steps=steps,
+                summary=summary,
+            )
 
     def _on_start(agent_id: str) -> None:
         # Install metadata before the thread can resolve its model or finish.
@@ -365,6 +470,7 @@ def delegate_task(
             "read_only": bool(read_only),
             "origin_session": origin_session,
             "owner_origin": origin,
+            "spawn_request_id": spawn_request_id,
             **route,
             "implicit_role": not requested,
             "task": clean_task[:240],
@@ -391,32 +497,23 @@ def delegate_task(
     )
     try:
         append_agent_session(
-            rt,
-            "chief",
-            f"Delegated `{agent_id}` (@{clean_role}, read_only={bool(read_only)}): {task_title}",
-            kind="subagent_spawn",
-            meta={"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only)},
+            rt, "chief", f"Delegated `{agent_id}` (@{clean_role}, read_only={bool(read_only)}): {task_title}",
+            kind="subagent_spawn", meta={"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only)},
         )
         if _can_mirror():
             append_bot_dm_message(
-                rt,
-                clean_role,
-                "user",
-                f"Delegated from Jaeger: {task_title}\n\n{clean_task[:1200]}",
+                rt, clean_role, "user", f"Delegated from Jaeger: {task_title}\n\n{clean_task[:1200]}",
                 meta={"source": "delegate_task", "agent_id": agent_id, "goal_id": goal_id, "read_only": bool(read_only)},
             )
     except Exception:  # noqa: BLE001
-        logger.debug("Suppressed exception", exc_info=True)
+        logger.debug("Could not log subagent spawn mirror", exc_info=True)
     rt.global_bus.publish(
         "subagent.spawned",
         {"agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "read_only": bool(read_only), "task": clean_task[:120]},
     )
     if not wait:
         return {
-            "agent_id": agent_id,
-            "role": clean_role,
-            "goal_id": goal_id,
-            "status": "running",
+            "agent_id": agent_id, "role": clean_role, "goal_id": goal_id, "status": "running",
             **({"worktree": dict(worktree_info)} if worktree_info else {}),
             "message": (
                 f"Background worker {agent_id} accepted the assignment. Its report will appear in this chat. "
@@ -426,10 +523,7 @@ def delegate_task(
         }
     res = rt.subagents.await_result(agent_id, timeout=max(1.0, min(float(timeout_s), 180.0)))
     return {
-        "agent_id": agent_id,
-        "role": clean_role,
-        "goal_id": goal_id,
-        **_worker_result(res),
+        "agent_id": agent_id, "role": clean_role, "goal_id": goal_id, **_worker_result(res),
         **({"worktree": dict(worktree_info)} if worktree_info else {}),
     }
 
@@ -599,20 +693,7 @@ def dispatch_autonomous_work(
     resolved_domain = "general"
 
     if card_id and not resolved_title:
-        try:
-            cols = rt.board.summary()["columns"]
-            for col_cards in cols.values():
-                for c in col_cards:
-                    if str(c.get("card_id") or "") == str(card_id):
-                        resolved_title = str(c.get("title") or "").strip()
-                        notes = str(c.get("notes") or "").strip()
-                        if notes:
-                            resolved_title = f"{resolved_title}\nNotes: {notes[:500]}"
-                        target_gid = target_gid or f"card:{card_id}"
-                        rt.board.move_card(str(card_id), "in_progress")
-                        break
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
+        resolved_title, target_gid = _resolve_card_dispatch_target(rt, card_id, target_gid)
 
     if target_gid and not resolved_title:
         for g in rt.learning.list_goals(status=None):

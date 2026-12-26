@@ -175,7 +175,7 @@ def _auto_archive_reason(
     sid = str(row.get("session_id") or "")
     if not sid or sid in {MAIN_CHAT_SESSION_ID, AGENT_SESSION_ID, TEST_LOG_SESSION_ID}:
         return None
-    if sid.startswith(_INTERNAL_ID_PREFIXES) or is_group_room_carrier(row):
+    if sid.startswith(_INTERNAL_ID_PREFIXES) or sid.startswith("sess_phone_home_") or is_group_room_carrier(row):
         return None
     if is_session_archived(row) or is_session_pinned(row):
         return None

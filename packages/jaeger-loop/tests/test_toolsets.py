@@ -151,3 +151,68 @@ def test_ambiguous_engineering_and_general_prompts_always_keep_core_workspace_to
     general = router.select("Let's plan our approach before editing anything", available_tools=catalog)
     assert {"read_file", "edit_file", "shell", "web_search"} <= set(general.active_tools)
     assert len(general.active_tools) <= 24
+
+
+def test_mcp_and_newly_wired_domains_auto_promote_under_24_cap():
+    router = DomainToolsetRouter()
+    catalog = [
+        "tool_search", "tool_describe", "tool_call", "self_health", "ask_user",
+        "read_file", "write_file", "edit_file", "shell", "web_search", "web_fetch",
+        "inspect_image", "supervised_browser", "browser_verify_local",
+        "mcp__chrome-devtools__navigate_page", "mcp__chrome-devtools__take_snapshot",
+        "mcp__chrome-devtools__list_console_messages", "mcp__chrome-devtools__click",
+        "deep_research", "knowledge_search", "cognition_graph", "commitments_list",
+        "mcp__context7__resolve-library-id", "mcp__context7__query-docs",
+        "mcp__shared-brain__search", "mcp__shared-brain__write",
+        "mail_steward", "mail_list", "quick_reminder", "finance_overview",
+        "workflow_create", "extension_list", "model_roundtable", "mcp__jaeger-verify__check",
+        "workspace_get_ui_context", "workspace_open_file",
+    ]
+    for prompt in (
+        "Open localhost:33418 in chrome-devtools and inspect console errors",
+        "Take a DOM snapshot of the live web page using Playwright browser automation",
+        "Use supervised_browser to inspect network requests on the live UI",
+    ):
+        plan = router.select(prompt, available_tools=catalog)
+        assert "browser_devtools" in plan.domains
+        assert {"mcp__chrome-devtools__navigate_page", "mcp__chrome-devtools__take_snapshot"} <= set(plan.active_tools)
+        assert len(plan.active_tools) <= 24
+
+    for prompt in (
+        "Use context7 to look up the latest React library docs",
+        "Check shared-brain and cognition_graph for our open commitments",
+        "Run deep_research and check the owner timeline and decision digest",
+    ):
+        plan = router.select(prompt, available_tools=catalog)
+        assert "research_knowledge" in plan.domains
+        assert {"deep_research", "mcp__context7__query-docs", "mcp__shared-brain__search"} <= set(plan.active_tools)
+        assert len(plan.active_tools) <= 24
+
+    for prompt in (
+        "Use mail_steward to triage my inbox and set a quick_reminder",
+        "Check my finances and finance_overview",
+        "Triage my unread email and check reminders",
+    ):
+        plan = router.select(prompt, available_tools=catalog)
+        assert "apple_pim" in plan.domains
+        assert {"mail_steward", "quick_reminder"} <= set(plan.active_tools)
+        assert len(plan.active_tools) <= 24
+
+    for prompt in (
+        "Run a model_roundtable to compare models and check model_telemetry",
+        "List custom workspace extensions and workflow_create status",
+        "Run jaeger-verify check on this build",
+    ):
+        plan = router.select(prompt, available_tools=catalog)
+        assert "workflows_and_extensions" in plan.domains
+        assert {"workflow_create", "extension_list", "model_roundtable", "mcp__jaeger-verify__check"} <= set(plan.active_tools)
+        assert len(plan.active_tools) <= 24
+
+    for prompt in (
+        "Inspect this screenshot PNG and tell me what's broken",
+        "What is in this image attachment?",
+        "Call inspect_image on out/preview.png",
+    ):
+        plan = router.select(prompt, available_tools=catalog)
+        assert "inspect_image" in plan.active_tools
+        assert len(plan.active_tools) <= 24

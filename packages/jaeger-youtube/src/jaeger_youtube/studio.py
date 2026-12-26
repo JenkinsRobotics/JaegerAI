@@ -141,15 +141,17 @@ class EpisodeRecord:
 
 def build_default_timeline(title: str, duration_s: int = 480) -> list[dict[str, Any]]:
     """Build a multi-track NLE clip skeleton directly compatible with `@jaeger/ui-kit` StudioTimeline."""
-    dur = max(60, int(duration_s))
-    hook_end = min(20, max(10, dur // 20))
-    body_dur = max(30, dur - hook_end - 30)
+    dur = max(30, int(duration_s))
+    hook_end = min(20, max(5, dur // 10))
+    outro_dur = min(30, max(5, dur // 6))
+    body_dur = max(10, dur - hook_end - outro_dur)
+    outro_dur = max(1, dur - hook_end - body_dur)
     return [
         {"id": "v_hook", "track": "video", "label": f"Cold Open: {title[:28]}", "startSec": 0, "durationSec": hook_end},
         {"id": "v_body", "track": "video", "label": "Main Build & Live Demo", "startSec": hook_end, "durationSec": body_dur},
-        {"id": "v_outro", "track": "video", "label": "Recap & Next Milestone", "startSec": hook_end + body_dur, "durationSec": 30},
-        {"id": "vo_main", "track": "voiceover", "label": "Kokoro MLX Narration + Lip Marks", "startSec": 2, "durationSec": dur - 6},
-        {"id": "broll_1", "track": "broll", "label": "JP01 / Code Close-up B-Roll", "startSec": hook_end + 10, "durationSec": min(45, body_dur // 3)},
+        {"id": "v_outro", "track": "video", "label": "Recap & Next Milestone", "startSec": hook_end + body_dur, "durationSec": outro_dur},
+        {"id": "vo_main", "track": "voiceover", "label": "Kokoro MLX Narration + Lip Marks", "startSec": 2, "durationSec": max(1, dur - 6)},
+        {"id": "broll_1", "track": "broll", "label": "JP01 / Code Close-up B-Roll", "startSec": min(dur - 5, hook_end + min(10, body_dur // 3)), "durationSec": max(4, min(45, body_dur // 3))},
         {"id": "bgm_bed", "track": "music", "label": "Ambient Synth Bed (-24 LUFS)", "startSec": 0, "durationSec": dur},
     ]
 

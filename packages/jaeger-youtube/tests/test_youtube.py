@@ -45,3 +45,13 @@ def test_youtube_episode_studio_approval_gate_and_timeline(tmp_path: Path) -> No
         approval_note="Thumbnail & script look sharp",
     )
     assert ok_pub is True and ep3 is not None and ep3.owner_approved is True and ep3.assigned_role == "publisher"
+
+
+def test_build_default_timeline_matches_exact_duration_bounds() -> None:
+    from jaeger_youtube.studio import build_default_timeline
+
+    for target in (30, 60, 480):
+        clips = build_default_timeline("Short Episode", target)
+        video_clips = [c for c in clips if c["track"] == "video"]
+        assert max(c["startSec"] + c["durationSec"] for c in video_clips) == target
+        assert all(c["startSec"] + c["durationSec"] <= target for c in clips)

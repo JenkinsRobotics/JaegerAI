@@ -523,6 +523,10 @@
   outline-offset: -1px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
 }
+.nx-chat .nx-rail .nx-rail-agent-head[data-selected='true'] {
+  background: var(--nx-rail-fill-5);
+  outline-color: var(--nx-rail-brand);
+}
 .nx-chat .nx-rail .nx-rail-machine-row,
 .nx-chat .nx-rail .nx-rail-machine-status,
 .nx-chat .nx-rail .nx-rail-agent-text {

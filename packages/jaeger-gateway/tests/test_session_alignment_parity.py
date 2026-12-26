@@ -140,8 +140,19 @@ async def test_webui_and_ios_sessions_match_and_auto_archive_cleans_junk_non_des
         web_ids = [s["session_id"] for s in web_sessions]
 
         expected_active = [fresh_draft, recent_chat, main_sid, pinned_chat]
-        assert ios_ids == expected_active, f"Unexpected iOS list: {ios_ids}"
-        assert web_ids == expected_active, f"WebUI /v1/sessions diverged from iOS: web={web_ids} ios={ios_ids}"
+        # Default iOS child session list deduplicates canonical home (`main_sid` lives on the agent tile);
+        # requesting `include_hidden=true` exposes the exact same full active set as WebUI `/v1/sessions`.
+        assert ios_ids == [s for s in expected_active if s != main_sid], f"Unexpected iOS list: {ios_ids}"
+        r_ios_all = await client.get(
+            "/api/sessions?archived=exclude&limit=50&order=recent&include_hidden=true",
+            headers={"Authorization": f"Bearer {phone_token}"},
+        )
+        assert r_ios_all.status == 200
+        ios_all_ids = [s["session_id"] for s in (await r_ios_all.json())["sessions"]]
+        assert main_sid in ios_all_ids and set(expected_active).issubset(set(ios_all_ids)), (
+            f"iOS include_hidden missing active sessions: ios={ios_all_ids} expected={expected_active}"
+        )
+        assert web_ids == expected_active, f"WebUI /v1/sessions diverged from expected: web={web_ids}"
 
         # Top-level `pinned` boolean is exposed on `/v1/sessions` for Nexus `toSessionSummary`
         pinned_row = next(s for s in web_sessions if s["session_id"] == pinned_chat)
@@ -172,4 +183,4 @@ async def test_webui_and_ios_sessions_match_and_auto_archive_cleans_junk_non_des
         resumed_web_ids = [s["session_id"] for s in (await r_web_resumed.json())["sessions"]]
         resumed_ios_ids = [s["session_id"] for s in (await r_ios_resumed.json())["sessions"]]
         assert resumed_web_ids[0] == old_idle
-        assert resumed_web_ids == resumed_ios_ids
+        assert [s for s in resumed_web_ids if s != main_sid] == resumed_ios_ids

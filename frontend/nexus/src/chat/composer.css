@@ -244,5 +244,6 @@
     font-size: 12px;
   }
   .nx-mention-chip span { color: var(--ink-muted); font-size: 11px; }
-  .nx-mention-chip:hover { border-color: var(--accent-primary); background: var(--accent-soft); }
+  .nx-mention-chip:hover,
+  .nx-mention-chip[aria-selected="true"] { border-color: var(--accent-primary); background: var(--accent-soft); }
 }

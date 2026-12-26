@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import is_dataclass, replace
 from typing import Any
 
 from ..coordinator import OWNER_SCHEDULE_PROPOSAL_ALLOWED
@@ -16,8 +18,103 @@ from .turn_model_router import infer_model_provider, record_turn_telemetry
 logger = logging.getLogger(__name__)
 
 
+def configured_remote_aliases(rt: Any) -> tuple[str, ...]:
+    try:
+        hosts_fn = getattr(getattr(rt, "remote_hosts", None), "list_public", None)
+        if not callable(hosts_fn):
+            return ()
+        return tuple(
+            str(h.get("alias") or "").strip()
+            for h in hosts_fn()
+            if isinstance(h, Mapping) and h.get("enabled", True) and str(h.get("alias") or "").strip()
+        )
+    except (AttributeError, TypeError, ValueError, RuntimeError):
+        logger.debug("Could not read configured remote host aliases", exc_info=True)
+        return ()
+
+
+def proactive_initiative_enabled(rt: Any) -> bool:
+    init_obj = getattr(rt, "initiative", None)
+    if init_obj is None:
+        return False
+    if callable(getattr(init_obj, "is_enabled", None)):
+        return bool(init_obj.is_enabled())
+    if callable(getattr(init_obj, "get_config", None)):
+        return bool((init_obj.get_config() or {}).get("enabled"))
+    cfg = getattr(init_obj, "config", None)
+    return bool(getattr(cfg, "enabled", False)) if cfg is not None else False
+
+
+def turn_budget_profile(rt: Any) -> dict[str, int]:
+    """Scale the bounded agent loop with the owner-selected reasoning effort."""
+    effort = str(rt.routing.load().reasoning_effort or "medium").strip().lower()
+    profiles = {
+        "none": {"max_steps": 10, "extra_slices": 0, "max_tool_calls": 10, "max_read_stall": 4, "max_mutating_calls_per_step": 2},
+        "minimal": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4, "max_mutating_calls_per_step": 2},
+        "low": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 4, "max_mutating_calls_per_step": 2},
+        "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8, "max_mutating_calls_per_step": 4},
+        "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
+        "xhigh": {"max_steps": 56, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
+        "max": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
+        "ultra": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
+    }
+    profile = dict(profiles.get(effort, profiles["medium"]))
+    if os.environ.get("JAEGER_MAX_STEPS", "").strip():
+        profile["max_steps"] = max(4, min(int(os.environ["JAEGER_MAX_STEPS"]), 64))
+    if os.environ.get("JAEGER_MAX_TOOL_CALLS", "").strip():
+        profile["max_tool_calls"] = max(4, min(int(os.environ["JAEGER_MAX_TOOL_CALLS"]), 64))
+    return profile
+
+
+def guard_fallback_legs(turn_model: Any, guard: Any) -> Any:
+    """Governor-guard the fallback legs of a local-primary turn model."""
+    wrapper = None
+    target = turn_model
+    if not is_dataclass(target):
+        inner = getattr(target, "_inner", None)
+        if inner is not None and is_dataclass(inner) and not isinstance(inner, type):
+            wrapper, target = target, inner
+    if not is_dataclass(target) or isinstance(target, type):
+        return turn_model
+    fields = set(getattr(target, "__dataclass_fields__", {}))
+    updates: dict[str, Any] = {}
+    if "fallbacks" in fields:
+        updates["fallbacks"] = tuple(guard(fb) for fb in (getattr(target, "fallbacks", ()) or ()))
+    if "overflow_fallbacks" in fields:
+        updates["overflow_fallbacks"] = tuple(guard(fb) for fb in (getattr(target, "overflow_fallbacks", ()) or ()))
+    if not updates:
+        return turn_model
+    guarded = replace(target, **updates)
+    if wrapper is not None:
+        wrapper._inner = guarded
+        return turn_model
+    return guarded
+
+
+def persist_inline_goal(rt: Any, session_id: str, prompt: str, goal_text: str) -> dict[str, Any] | None:
+    """Persist a `/goal` objective durably in `rt.learning` when available on an owner turn."""
+    clean_goal = (goal_text or "").strip()
+    if not clean_goal or len(clean_goal) > 400:
+        return None
+    if not (hasattr(rt, "learning") and hasattr(rt.learning, "upsert_goal")):
+        return None
+    if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get():
+        return None
+    rows = rt.store.list_messages(session_id, latest=True, limit=1) if hasattr(rt, "store") else []
+    source = rows[0] if rows and rows[0]["role"] == "user" and rows[0]["content"] == prompt else {}
+    request_id = source.get("metadata", {}).get("request_id") or f"goal_{uuid.uuid4().hex[:12]}"
+    goal_id = f"goal_{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}:{request_id}').hex}"
+    goal = rt.learning.upsert_goal(
+        goal_id=goal_id,
+        domain="general",
+        title=clean_goal,
+        checkpoint={"source": "chat", "session_id": session_id, "message_id": source.get("id"), "request_id": request_id},
+    )
+    return goal.to_dict()
+
+
 def chat_goal(rt: Any, session_id: str, prompt: str, images: list[str] | None) -> dict[str, Any] | None:
-    """Handle inline `/goal <outcome>` commands in owner chat."""
+    """Handle `/goal` commands (leading or inline anywhere in prompt): persist goal AND launch `/goal` harness mode."""
     command = prompt.strip()
     if command.startswith("[In character: ") and "]\n\n" in command:
         command = command.split("]\n\n", 1)[1].strip()
@@ -28,29 +125,55 @@ def chat_goal(rt: Any, session_id: str, prompt: str, images: list[str] | None) -
     def reply(text: str, verdict: str = "complete") -> dict[str, Any]:
         return {"content": text, "verdict": verdict, "tool_calls": []}
 
-    if not OWNER_SCHEDULE_PROPOSAL_ALLOWED.get():
-        return reply("Creating a goal from chat requires owner access on the local Gateway.", "denied")
-    if images or len(parts) == 1 or len(parts[1]) > 400:
+    if len(parts) == 1 or parts[1].strip().lower() == "status":
+        goals = rt.learning.list_goals() if hasattr(rt, "learning") and hasattr(rt.learning, "list_goals") else []
+        if goals:
+            lines = ["**Active persistent goals:**"]
+            for g in goals[:10]:
+                gid = getattr(g, "goal_id", "") or (g.get("goal_id", "") if isinstance(g, Mapping) else "")
+                title = getattr(g, "title", "") or (g.get("title", "") if isinstance(g, Mapping) else str(g))
+                lines.append(f"- `{gid}` — {title}")
+            lines.append("\nUsage: `/goal <outcome and how to verify it>` to save a goal and drive execution.")
+            return reply("\n".join(lines))
+        return reply("Use `/goal <outcome and how to verify it>` with up to 400 characters of text.")
+    if images or len(parts[1]) > 400:
         return reply("Use `/goal <outcome and how to verify it>` with up to 400 characters of text.")
 
-    rows = rt.store.list_messages(session_id, latest=True, limit=1)
-    source = rows[0] if rows and rows[0]["role"] == "user" and rows[0]["content"] == prompt else {}
-    request_id = source.get("metadata", {}).get("request_id")
-    if not request_id:
-        return reply("The Gateway could not link the goal to a saved chat request. Please try again.", "failed")
-    goal_id = f"goal_{uuid.uuid5(uuid.NAMESPACE_URL, f'{session_id}:{request_id}').hex}"
-    goal = rt.learning.upsert_goal(
-        goal_id=goal_id,
-        domain="general",
-        title=parts[1],
-        checkpoint={"source": "chat", "session_id": session_id, "message_id": source["id"], "request_id": request_id},
+    from .slash_commands import extract_inline_slash_commands
+
+    parsed = extract_inline_slash_commands(command, rt=rt)
+    goal_body = str((parsed or {}).get("goal_text") or parts[1]).strip()
+    goal_dict = persist_inline_goal(rt, session_id, prompt, goal_body)
+    goal_header = (
+        f"[Slash workflow: /goal — saved in Work as `{goal_dict['goal_id']}`]"
+        if goal_dict is not None
+        else "[Slash workflow: /goal]"
     )
-    return {
-        **reply(
-            f"Goal saved in **Work** (`{goal.goal_id}`). Open it there to see its status and return to this message."
-        ),
-        "goal": goal.to_dict(),
-    }
+    if parsed is not None:
+        directive = f"{goal_header}\n{parsed['directive']}"
+        wf_meta = {k: v for k, v in parsed.items() if k != "directive"}
+    else:
+        directive = (
+            f"{goal_header}\n"
+            "You have an owner goal to drive to a verified final deliverable. Do NOT stop after acknowledging the goal.\n"
+            "1. Break the goal into concrete steps with real acceptance criteria and verification commands.\n"
+            "2. If it spans multiple phases/deliverables, submit a structured plan via `propose_work_plan` (targeting Tier-1 native Jaeger agents) "
+            "or start executing step 1 immediately with your tools / Tier-1 native agents (`systems_principal`/Rivet, `reliability_auditor`/Vale, "
+            "`research_strategist`/Folio, `robotics_architect`/Caliper, `creative_producer`/Lumen).\n"
+            "3. Require actual file edits and passing test output before marking any step complete.\n\n"
+            f"Goal:\n{goal_body}"
+        )
+        wf_meta = {
+            "workflow_command": "/goal",
+            "workflows": ("/goal",),
+            "goal_mode": True,
+            "boost_budget": True,
+            "promoted_tools": ("propose_work_plan", "delegate_task", "task_board_add", "list_specialist_bots"),
+        }
+    out: dict[str, Any] = {"delegate_prompt": directive, "workflow_meta": wf_meta}
+    if goal_dict is not None:
+        out["goal"] = goal_dict
+    return out
 
 
 def settle_turn_execution(

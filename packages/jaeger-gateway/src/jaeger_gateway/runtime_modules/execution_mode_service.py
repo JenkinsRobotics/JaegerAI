@@ -252,8 +252,12 @@ def set_session_mode(rt: Any, session_id: str, mode: str) -> dict[str, Any]:
         effective = AgentMode.parse(cleaned)
         rt._session_modes[session_id] = effective
         override = True
-    rt.global_bus.publish(
-        "session.mode_changed",
-        {"session_id": session_id, "mode": effective.value, "override": override},
-    )
-    return {"ok": True, "session_id": session_id, "mode": effective.value, "override": override}
+    payload = {"session_id": session_id, "mode": effective.value, "override": override}
+    rt.global_bus.publish("session.mode_changed", payload)
+    hub = getattr(rt, "hub", None)
+    if hub is not None and hasattr(hub, "publish"):
+        try:
+            hub.publish(session_id, "session.mode_changed", payload)
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not publish session.mode_changed to hub for %s", session_id, exc_info=True)
+    return {"ok": True, **payload}

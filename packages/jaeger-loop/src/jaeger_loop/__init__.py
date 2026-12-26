@@ -11,13 +11,17 @@ from .auto_recovery import (
     resolve_auto_recovery_cycles,
 )
 from .liveness import (
+    ACTIVE_LIVENESS_WATCHDOG,
     ActivitySnapshot,
     AwakeIdleMeter,
     DEFAULT_TURN_LIVENESS_POLL_S,
     DEFAULT_TURN_LIVENESS_TIMEOUT_S,
     TurnLivenessWatchdog,
+    bind_liveness_watchdog,
+    pause_active_liveness_watchdog,
     read_awake_clock,
     resolve_turn_liveness_settings,
+    touch_active_liveness_watchdog,
 )
 from .hooks import (
     HookOutcome,
@@ -95,7 +99,11 @@ from .safety import (
 )
 
 __all__ = [
+    "ACTIVE_LIVENESS_WATCHDOG",
     "ActivitySnapshot",
+    "bind_liveness_watchdog",
+    "pause_active_liveness_watchdog",
+    "touch_active_liveness_watchdog",
     "AgentInterrupted",
     "AgentLoop",
     "AGENT_MODE_VALUES",

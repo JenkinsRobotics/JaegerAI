@@ -1,0 +1,254 @@
+"""Reactive parent-turn wakeup coordinator and unexecuted prose-diff verifier.
+
+Wakes Jaeger automatically (zero polling) when background subagents, root assignments,
+or linked TaskBoard plan/goal batches finish, while enforcing:
+- Sibling barrier (wait until all active workers for that session/group settle)
+- Short debounce window (coalesces simultaneous completions into a single wake)
+- Strict recursion depth cap (``MAX_REACTIVE_WAKE_DEPTH = 3``)
+- Live steer injection if the target session is mid-turn, or ``system_wake=True`` submit when idle
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import threading
+from collections.abc import Mapping
+from typing import Any
+
+from ..store import resolve_dispatch_session_id
+
+logger = logging.getLogger(__name__)
+
+MAX_REACTIVE_WAKE_DEPTH = 3
+DEFAULT_DEBOUNCE_S = 0.25
+
+_UNIFIED_DIFF_RE = re.compile(
+    r"(?:^|\n)(?:diff --git a/\S+\s+b/\S+|---\s+a/\S+\r?\n\+\+\+\s+b/\S+\r?\n@@\s+-\d+)",
+)
+_PROPOSED_OR_BLOCKED_DIFF_RE = re.compile(
+    r"\b(?:proposed diff|suggested diff|example diff|illustrative diff|blocked|permission denied|needs input|could not write)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_unexecuted_prose_diff(
+    content: str,
+    *,
+    read_only: bool,
+    mutating_tool_calls: int,
+    worktree_has_changes: bool = False,
+) -> str | None:
+    """Reject fabricated git diffs printed in prose when zero mutating tools or worktree edits ran."""
+    if read_only or mutating_tool_calls > 0 or worktree_has_changes:
+        return None
+    text = str(content or "").strip()
+    if not text or not _UNIFIED_DIFF_RE.search(text):
+        return None
+    if _PROPOSED_OR_BLOCKED_DIFF_RE.search(text):
+        return None
+    return "Rejected unexecuted prose diff: worker emitted a git diff in text with 0 mutating tool calls."
+
+
+class ReactiveWakeCoordinator:
+    """Event-driven wakeup barrier that resumes Jaeger once background workers settle."""
+
+    def __init__(self, rt: Any, *, debounce_s: float = DEFAULT_DEBOUNCE_S) -> None:
+        self._rt = rt
+        self._debounce_s = max(0.05, float(debounce_s))
+        self._lock = threading.Lock()
+        self._closed = False
+        self._depths: dict[str, int] = {}
+        self._pending_notes: dict[str, list[str]] = {}
+        self._timers: dict[str, threading.Timer] = {}
+        self._delivered_keys: set[str] = set()
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            timers = list(self._timers.values())
+            self._timers.clear()
+            self._pending_notes.clear()
+        for timer in timers:
+            timer.cancel()
+
+    def note_turn_started(self, session_id: str, *, is_reactive: bool) -> None:
+        """Reset recursion depth on real owner turns; preserve incremented depth on reactive turns."""
+        if not session_id:
+            return
+        with self._lock:
+            if not is_reactive:
+                self._depths[session_id] = 0
+
+    def current_depth(self, session_id: str) -> int:
+        with self._lock:
+            return int(self._depths.get(session_id, 0))
+
+    def _can_wake(self, session_id: str) -> bool:
+        if not session_id:
+            return False
+        with self._lock:
+            if self._closed:
+                return False
+            if self._depths.get(session_id, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                logger.info("Reactive wake suppressed for %s (depth cap=%d)", session_id, MAX_REACTIVE_WAKE_DEPTH)
+                return False
+        rt = self._rt
+        if getattr(rt, "_closed", False):
+            return False
+        try:
+            if rt.governor.snapshot().get("estop_active"):
+                return False
+        except Exception:  # noqa: BLE001
+            logger.debug("Governor snapshot unavailable in reactive wake check", exc_info=True)
+        coord = rt.__dict__.get("coordinator")
+        if coord is None or getattr(coord, "_closed", False):
+            return False
+        return rt.store.get_session(session_id) is not None
+
+    def _has_running_siblings_for_session(self, session_id: str, *, exclude_agent_id: str = "") -> bool:
+        rt = self._rt
+        subagents = rt.__dict__.get("subagents")
+        if subagents is None:
+            return False
+        meta_map = getattr(rt, "_subagent_meta", {}) or {}
+        for rec in subagents.list_agents(include_completed=False, limit=32):
+            aid = str(rec.get("agent_id") or "")
+            if not aid or aid == exclude_agent_id or rec.get("status") != "running":
+                continue
+            meta = meta_map.get(aid) or {}
+            if meta.get("origin_session") == session_id and meta.get("spawn_request_id"):
+                return True
+        return False
+
+    def on_subagent_settled(
+        self,
+        *,
+        origin_session: str,
+        origin: Any,
+        spawn_request_id: str,
+        agent_id: str,
+        role: str,
+        title: str,
+        status: str,
+        verdict: str,
+        steps: int,
+        summary: str,
+    ) -> bool:
+        """Schedule a reactive parent wake when an interactive turn's background subagents finish."""
+        if not spawn_request_id or not origin_session:
+            return False
+        if origin is not None and not origin.matches(self._rt):
+            return False
+        dedup_key = f"subagent:{agent_id}"
+        note = f"- @{role} (`{agent_id}`, {status}/{verdict}, {steps} steps) on *{title}*: {summary[:500]}"
+        return self._enqueue_note(
+            origin_session,
+            dedup_key=dedup_key,
+            note=note,
+            barrier_fn=lambda: not self._has_running_siblings_for_session(origin_session, exclude_agent_id=agent_id),
+        )
+
+    def on_assignment_wake(self, *, session_id: str | None, summary_lines: list[str], dedup_key: str) -> bool:
+        """Wake the dispatch chat when root `coordinate_bots` assignments settle."""
+        target_sid = session_id or resolve_dispatch_session_id(self._rt)
+        if not summary_lines:
+            return False
+        return self._enqueue_note(
+            target_sid,
+            dedup_key=f"assignment:{dedup_key}",
+            note="\n".join(summary_lines)[:1600],
+            barrier_fn=lambda: True,
+        )
+
+    def on_board_group_settled(self, *, goal_id: str, item_id: str, title: str, state: str, summary: str) -> bool:
+        """Notify dispatch session when all TaskBoard items for a goal/plan reach a terminal state."""
+        if not goal_id:
+            return False
+        rt = self._rt
+        items = rt.task_board.list_items(goal_id=goal_id, limit=100)
+        if not items or any(it.state in ("waiting", "ready", "working", "for_review") for it in items):
+            return False
+        target_sid = resolve_dispatch_session_id(rt)
+        done_cnt = sum(1 for it in items if it.state == "done")
+        fail_cnt = sum(1 for it in items if it.state == "failed")
+        ask_cnt = sum(1 for it in items if it.state == "needs_person")
+        note = (
+            f"- TaskBoard group `{goal_id}` settled ({done_cnt} done, {fail_cnt} failed, {ask_cnt} needs input). "
+            f"Latest `{item_id}` (*{title}* -> {state}): {summary[:400]}"
+        )
+        return self._enqueue_note(
+            target_sid,
+            dedup_key=f"board_group:{goal_id}:{len(items)}:{done_cnt}:{fail_cnt}:{ask_cnt}",
+            note=note,
+            barrier_fn=lambda: True,
+        )
+
+    def _enqueue_note(
+        self,
+        session_id: str,
+        *,
+        dedup_key: str,
+        note: str,
+        barrier_fn: Any,
+    ) -> bool:
+        if not self._can_wake(session_id):
+            return False
+        with self._lock:
+            if self._closed or dedup_key in self._delivered_keys:
+                return False
+            self._delivered_keys.add(dedup_key)
+            if len(self._delivered_keys) > 2048:
+                self._delivered_keys.clear()
+                self._delivered_keys.add(dedup_key)
+            self._pending_notes.setdefault(session_id, []).append(note)
+            old_timer = self._timers.pop(session_id, None)
+            if old_timer is not None:
+                old_timer.cancel()
+            if not barrier_fn():
+                return False
+            timer = threading.Timer(self._debounce_s, self._fire_session_wake, args=(session_id, barrier_fn))
+            timer.daemon = True
+            self._timers[session_id] = timer
+        timer.start()
+        return True
+
+    def _fire_session_wake(self, session_id: str, barrier_fn: Any) -> None:
+        with self._lock:
+            self._timers.pop(session_id, None)
+            if self._closed or not barrier_fn():
+                return
+            depth = self._depths.get(session_id, 0)
+            if depth >= MAX_REACTIVE_WAKE_DEPTH:
+                self._pending_notes.pop(session_id, None)
+                return
+            notes = list(self._pending_notes.pop(session_id, ()))
+            if not notes:
+                return
+            self._depths[session_id] = depth + 1
+
+        if not self._can_wake(session_id):
+            return
+        wake_body = "\n".join(notes)
+        wake_prompt = (
+            "[Reactive Worker Settlement — background workers finished]\n"
+            f"{wake_body}\n\n"
+            "Synthesize the verified results above for the owner, run any final verification or next step if needed, "
+            "and report concisely. Do NOT re-run work that already succeeded."
+        )
+        coord = self._rt.coordinator
+        try:
+            if coord.active_generation(session_id) > 0:
+                res = coord.steer(session_id, wake_prompt, existing_only=True)
+                if res.get("steered"):
+                    return
+            coord.submit(
+                session_id,
+                wake_prompt,
+                multitask_strategy="enqueue",
+                owner_schedule_proposal_allowed=False,
+                owner_authenticated=False,
+                system_wake=True,
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("Reactive wake dispatch skipped for %s", session_id, exc_info=True)

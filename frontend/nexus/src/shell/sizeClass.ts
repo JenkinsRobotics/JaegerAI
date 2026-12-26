@@ -38,16 +38,34 @@ export function installViewportSizeClass(
     const h = Math.round(vv?.height || window.innerHeight);
     applyViewportSizeClass(root, w, h);
   };
+  const onIosScene = (e: Event) => {
+    const detail = (e as CustomEvent<{ width?: number; height?: number }>).detail;
+    if (detail && typeof detail.width === 'number' && typeof detail.height === 'number') {
+      applyViewportSizeClass(root, Math.round(detail.width), Math.round(detail.height));
+      return;
+    }
+    sync();
+  };
   sync();
   window.addEventListener('resize', sync, { passive: true });
+  window.addEventListener('orientationchange', sync, { passive: true });
+  window.addEventListener('jaeger:ios-scene', onIosScene);
   window.visualViewport?.addEventListener('resize', sync, { passive: true });
   let ro: ResizeObserver | null = null;
   if (typeof ResizeObserver !== 'undefined') {
     ro = new ResizeObserver(sync);
     ro.observe(root);
   }
+  try {
+    const iosHandler = (window as unknown as {
+      webkit?: { messageHandlers?: { jaegerIOS?: { postMessage?: (msg: unknown) => void } } };
+    }).webkit?.messageHandlers?.jaegerIOS;
+    iosHandler?.postMessage?.({ type: 'ready' });
+  } catch { /* non-iOS host */ }
   return () => {
     window.removeEventListener('resize', sync);
+    window.removeEventListener('orientationchange', sync);
+    window.removeEventListener('jaeger:ios-scene', onIosScene);
     window.visualViewport?.removeEventListener('resize', sync);
     ro?.disconnect();
   };

@@ -1,0 +1,164 @@
+"""Goal continuation, liveness watchdog, and mailbox helpers for turn execution."""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING, Any
+
+from .liveness import TurnLivenessWatchdog
+
+if TYPE_CHECKING:
+    from .loop import AgentLoop
+    from .turn import TurnContext
+
+_GOAL_DEFER_RE = re.compile(
+    r"\b(?:"
+    r"would you like me to|want me to go ahead|shall i (?:proceed|continue|implement|start)|"
+    r"let me know if you(?:'d| would)? like|once you (?:confirm|approve)|"
+    r"ready to proceed|i can now (?:implement|proceed|apply|build)|"
+    r"here is a proposed (?:diff|patch|implementation)|"
+    r"if you(?:'d| would) like me to (?:proceed|continue|implement|run)|"
+    r"no files(?:,\s*\w+)*(?:,?\s+or\s+\w+)?\s+were\s+(?:modified|changed|edited|touched)|"
+    r"next step is (?:executing|implementing|running|building|starting)|"
+    r"awaiting (?:your |owner )?(?:confirmation|approval|go-ahead|switch)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _maybe_goal_continuation_nudge(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    content: str,
+    *,
+    step: int,
+    has_tools: bool,
+    goal_continuations: int,
+    max_goal_continuations: int,
+) -> str | None:
+    """Prevent `/goal` turns from stopping early with deferral prose instead of executing & verifying."""
+    if not has_tools or goal_continuations >= max_goal_continuations:
+        return None
+    low = (content or "").strip()
+    if not low:
+        return None
+    low_norm = low.lower()
+    no_tools_yet = len(ctx.tool_history) == 0
+    zero_tool_completion_claim = no_tools_yet and (
+        "<!-- goal_complete -->" in low_norm
+        or "next step" in low_norm
+        or "plan:" in low_norm
+    )
+    deferred = bool(_GOAL_DEFER_RE.search(low))
+    if not deferred and not zero_tool_completion_claim:
+        return None
+    loop._emit("turn.goal_continue", {"step": step, "continuation": goal_continuations + 1, "deferred": deferred})
+    return (
+        "[Goal harness auto-continue] `/goal` mode is active: do NOT stop to ask for confirmation, defer work, "
+        "or emit `<!-- GOAL_COMPLETE -->` with zero tool execution. Execute the concrete steps right now using "
+        "your tools (or Tier-1 native agents), run real verification commands, and only finish once verified."
+    )
+
+
+def _start_liveness_watchdog(
+    loop: AgentLoop, ctx: TurnContext, *, mailbox: Any, cancel_scope: Any
+) -> TurnLivenessWatchdog | None:
+    if loop._liveness_timeout_s is None:
+        return None
+
+    def _on_liveness_timeout(snap: Any, reason: str) -> None:
+        loop._emit(
+            "turn.liveness_timeout",
+            {
+                "generation": snap.generation,
+                "awake_idle_s": round(snap.awake_idle_s, 2),
+                "reason": reason,
+            },
+        )
+        if mailbox is not None and hasattr(mailbox, "abort"):
+            mailbox.abort(reason)
+        if cancel_scope is not None and hasattr(cancel_scope, "cancel"):
+            try:
+                cancel_scope.cancel(reason)
+            except TypeError:
+                cancel_scope.cancel()
+
+    gen = int(ctx.metadata.get("generation") or 1)
+    watchdog = TurnLivenessWatchdog(
+        session_id=loop._session_id,
+        timeout_s=loop._liveness_timeout_s,
+        poll_s=loop._liveness_poll_s,
+        generation=max(1, gen),
+        on_timeout=_on_liveness_timeout,
+    ).start()
+    ctx.metadata["_liveness_touch"] = lambda label="": watchdog.touch(label=label)
+    return watchdog
+
+
+def _drain_step_mailbox(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    state: Any,
+    *,
+    mailbox: Any,
+    abort_priority: Any,
+    step: int,
+    total_steps: int,
+    halted_verdict: str,
+) -> tuple[bool, dict[str, Any] | None]:
+    """Drain stop/steer messages arriving during model output. Returns (should_continue, terminal_result)."""
+    if mailbox is None:
+        return False, None
+    incoming = mailbox.drain()
+    for message in incoming:
+        if message.priority == abort_priority:
+            loop._emit("turn.aborted", {"step": step, "reason": message.content})
+            return False, {
+                "verdict": halted_verdict,
+                "content": f"Aborted: {message.content}",
+                "steps": step,
+                "messages": ctx.messages,
+                "usage": dict(state.usage),
+            }
+        state.apply_steer(message.content)
+        if step < total_steps:
+            message.acknowledge()
+    if not incoming:
+        return False, None
+    if step < total_steps:
+        return True, None
+    loop._emit("turn.steer_expired", {"step": step})
+    text = "The correction arrived at the step limit. The previous action was discarded. Please resume with your correction."
+    return False, {
+        "verdict": "incomplete",
+        "content": text,
+        "steps": step,
+        "messages": ctx.messages,
+        "tool_calls": list(ctx.tool_history),
+        "usage": dict(state.usage),
+    }
+
+
+def _finalize_step_budget_exhausted(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    state: Any,
+    *,
+    prompt: str,
+    total_steps: int,
+    cancel_scope: Any,
+    mailbox: Any,
+) -> dict[str, Any]:
+    loop._emit("turn.budget_exhausted", {"steps": total_steps})
+    content = f"Reached the {total_steps}-step tool limit. The tool results above show what ran."
+    if not (cancel_scope and getattr(cancel_scope, "is_cancelled", False)) and not (
+        mailbox and getattr(mailbox, "has_abort", lambda: False)()
+    ):
+        ctx.step = total_steps + 1
+        content = state.summarize(
+            "The tool-step limit for this turn has been reached. Give a concise answer or progress update "
+            f"specifically for the current user request ({prompt[:300]}) using the tool results already available. "
+            "State what was verified, anything incomplete or blocked, and the next step. Do not ask for or call tools."
+        ) or content
+    ctx.messages.append({"role": "assistant", "content": content})
+    return state.finish(content, total_steps, budget=True)

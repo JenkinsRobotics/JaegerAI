@@ -262,14 +262,15 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     )
     reg(
         "acp_agents_list",
-        "List installed local ACP coding CLI agents (claude, codex, gemini, cursor) available for delegation.",
+        "List installed external Tier-3 ACP coding CLI runners (claude, codex, gemini, cursor) available as explicit or quota-fallback delegation targets.",
         {"type": "object", "properties": {}},
         _acp_agents_list,
         read_only=True,
     )
     reg(
         "acp_delegate",
-        "Delegate a coding, debugging, or engineering task to an installed local ACP CLI agent (claude, codex, gemini, cursor) with optional git worktree isolation.",
+        "Tier-3 fallback / explicit-only external CLI delegation (claude, codex, gemini, cursor). "
+        "Prefer native `delegate_task` with Tier 1 built-in Jaeger agents first; use `acp_delegate` only when the owner explicitly asks for an external CLI runner or native provider quotas are exhausted.",
         {
             "type": "object",
             "properties": {

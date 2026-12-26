@@ -30,6 +30,7 @@ export interface ClarifyOption {
   id: string;
   label: string;
   description?: string;
+  recommended?: boolean;
 }
 
 export interface ClarifyRequestParams {
@@ -307,6 +308,13 @@ export interface SessionListResult {
   next_offset?: number | null;
 }
 
+export interface SessionModeChangedPayload {
+  session_id: string;
+  mode: string;
+  override?: boolean;
+  global_mode?: string;
+}
+
 export interface SessionMutateParams {
   session_id: string;
   expected_revision?: number | null;
@@ -378,6 +386,19 @@ export interface SubsystemStatus {
   healthy: boolean;
   isolated?: boolean;
   detail?: string;
+}
+
+export interface TodoStepItem {
+  id?: string;
+  title: string;
+  status?: "pending" | "in_progress" | "done" | "skipped" | "failed";
+}
+
+export interface TodoUpdatedPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  steps?: Array<TodoStepItem>;
 }
 
 export interface ToolCompletePayload {
@@ -473,8 +494,10 @@ export interface GatewayEventMap {
   "request.cancel": RequestCancelPayload;
   "request.open": RequestOpenPayload;
   "scheduled.result": ScheduledResultPayload;
+  "session.mode_changed": SessionModeChangedPayload;
   "session.updated": SessionUpdatedPayload;
   "settings.updated": SettingsUpdatedPayload;
+  "todo.updated": TodoUpdatedPayload;
   "tool.complete": ToolCompletePayload;
   "tool.start": ToolStartPayload;
   "turn.recovery_wait": TurnRecoveryWaitPayload;

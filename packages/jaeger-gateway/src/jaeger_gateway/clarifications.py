@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time
 import uuid
@@ -37,8 +38,57 @@ class Clarifications:
             """)
             conn.execute("CREATE INDEX IF NOT EXISTS clarifications_open ON clarifications(session_id, status)")
 
+    @staticmethod
+    def _coerce_options(raw_options: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw_options, (list, tuple)):
+            return []
+        coerced: list[dict[str, Any]] = []
+        used_ids: set[str] = set()
+        for idx, item in enumerate(raw_options):
+            if isinstance(item, str):
+                raw_label = item.strip()
+                if not raw_label:
+                    continue
+                rec = False
+                m_rec = re.match(r"^\(recommended\)\s*(.+)$", raw_label, flags=re.IGNORECASE)
+                if m_rec:
+                    rec = True
+                    raw_label = m_rec.group(1).strip()
+                opt_id = f"opt_{idx + 1}"
+                while opt_id in used_ids:
+                    opt_id = f"{opt_id}_{idx + 1}"
+                used_ids.add(opt_id)
+                coerced.append({"id": opt_id, "label": raw_label, "description": "", "recommended": rec})
+            elif isinstance(item, Mapping):
+                entry = dict(item)
+                raw_label = str(entry.get("label") or entry.get("title") or "").strip()
+                rec = bool(entry.get("recommended", False))
+                m_rec = re.match(r"^\(recommended\)\s*(.+)$", raw_label, flags=re.IGNORECASE)
+                if m_rec:
+                    rec = True
+                    raw_label = m_rec.group(1).strip()
+                raw_id = str(entry.get("id") or "").strip()
+                if not raw_id and raw_label:
+                    slug = re.sub(r"[^a-z0-9]+", "_", raw_label.lower()).strip("_")[:32]
+                    raw_id = slug or f"opt_{idx + 1}"
+                    if raw_id in used_ids:
+                        raw_id = f"{raw_id}_{idx + 1}"
+                if raw_id:
+                    used_ids.add(raw_id)
+                coerced.append({
+                    "id": raw_id,
+                    "label": raw_label,
+                    "description": str(entry.get("description") or ""),
+                    "recommended": rec,
+                })
+            else:
+                coerced.append(item)  # Let Pydantic reject malformed types cleanly
+        return coerced
+
     def open(self, session_id: str, generation: int, args: Mapping[str, Any], *, timeout_s: int = 120, worker: Any = None) -> dict[str, Any]:
         values = {key: args[key] for key in ("question", "options", "multi_select", "allow_freeform") if key in args}
+        if "options" in values and isinstance(values["options"], (list, tuple)):
+            values["options"] = self._coerce_options(values["options"])
         prefix = "clarify_worker_" if worker else "clarify_"
         if worker and isinstance(values.get("question"), str) and values["question"].strip():
             values["question"] = f"{worker.label} {values['question']}"
@@ -154,6 +204,7 @@ class Clarifications:
 
 
 def ask_user(runtime: Any, args: Mapping[str, Any], *, worker: Any = None) -> dict[str, Any]:
+    from jaeger_loop import pause_active_liveness_watchdog
     from .coordinator import ACTIVE_RUN_CONTEXT
     from .stream import StaleWriterError
 
@@ -177,7 +228,8 @@ def ask_user(runtime: Any, args: Mapping[str, Any], *, worker: Any = None) -> di
     event_generation = None if worker else generation
     try:
         runtime.hub.publish(session_id, "clarification.requested", {"prompt": entry}, generation=event_generation)
-        return runtime.store.clarifications.wait(prompt_id, mailbox)
+        with pause_active_liveness_watchdog():
+            return runtime.store.clarifications.wait(prompt_id, mailbox)
     except StaleWriterError:
         return {"ok": False, "error": "This turn was superseded."}
     finally:
@@ -223,13 +275,20 @@ def register_clarification_tool(runtime: Any) -> None:
 
     runtime.tools.register(ToolSpec(
         name="ask_user",
-        description="Ask the local user for a decision needed to continue. Offer concise choices where useful. Never ask for secrets or tool approval.",
+        description=(
+            "Ask the local user a concise clickable multiple-choice or free-text question when genuinely blocked on an "
+            "ambiguous requirement. Put a recommended choice first (`recommended: true`). Never ask for secrets or tool approval."
+        ),
         schema={"type": "object", "properties": {
-            "question": {"type": "string"},
+            "question": {"type": "string", "description": "Concise question for the user."},
             "options": {"type": "array", "items": {"type": "object", "properties": {
-                "id": {"type": "string"}, "label": {"type": "string"}, "description": {"type": "string"},
+                "id": {"type": "string"},
+                "label": {"type": "string"},
+                "description": {"type": "string"},
+                "recommended": {"type": "boolean"},
             }, "required": ["id", "label"]}},
-            "multi_select": {"type": "boolean"}, "allow_freeform": {"type": "boolean"},
+            "multi_select": {"type": "boolean"},
+            "allow_freeform": {"type": "boolean"},
         }, "required": ["question"]},
         handler=handle, read_only=True, tier="read_only", source="jaeger-gateway",
     ))

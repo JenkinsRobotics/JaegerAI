@@ -432,11 +432,29 @@ def register_grokbot_routes(
         return web.json_response({"ok": True, "cancelled": True, "follow_up_id": fid})
 
     # ── Async Bot-to-Bot Exchanges ───────────────────────────────────────────
+    def _bot_created_since(request: web.Request, *bot_ids: str) -> float | None:
+        roster = (
+            ctx.get("bot_roster")
+            or getattr(ctx.get("agent_runtime"), "bot_roster", None)
+            or getattr(request.app.get("runtime"), "bot_roster", None)
+        )
+        if roster is None:
+            return None
+        epochs: list[float] = []
+        for bid in bot_ids:
+            bot = roster.get(bid)
+            ts = float(getattr(bot, "created_at", 0.0) or 0.0) if bot is not None else 0.0
+            if ts > 0.0:
+                epochs.append(ts)
+        return max(epochs) if epochs else None
+
     @owner_required
     async def agent_history_route(request: web.Request) -> web.Response:
         if bot_exchanges is None:
             return web.json_response({"ok": False, "error": "Bot exchange store unavailable"}, status=503)
-        rows = bot_exchanges.agent_history(request.match_info["bot_id"])
+        bot_id = request.match_info["bot_id"]
+        since = _bot_created_since(request, bot_id)
+        rows = bot_exchanges.agent_history(bot_id, since=since)
         return web.json_response({"ok": True, "exchanges": rows}, headers={"Cache-Control": "no-store"})
 
     @owner_required
@@ -446,7 +464,8 @@ def register_grokbot_routes(
         bot_a = request.match_info["bot_id"]
         bot_b = request.match_info["peer_id"]
         limit = int(request.query.get("limit") or "100")
-        rows = bot_exchanges.pair_conversation(bot_a, bot_b, limit=limit)
+        since = _bot_created_since(request, bot_a, bot_b)
+        rows = bot_exchanges.pair_conversation(bot_a, bot_b, limit=limit, since=since)
         collapsed = collapse_consecutive_exchanges(bot_a, rows)
         return web.json_response({"ok": True, "exchanges": rows, "collapsed": collapsed, "count": len(rows)})
 

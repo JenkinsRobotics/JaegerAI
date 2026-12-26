@@ -53,6 +53,9 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
     reg(
         "delegate_task",
         "Assign one background task to a specialist or generic worker. Returns immediately with a worker ID. "
+        "Priority order: ALWAYS prefer Tier 1 native Jaeger agents (systems_principal/Rivet, reliability_auditor/Vale, "
+        "research_strategist/Folio, robotics_architect/Caliper, creative_producer/Lumen, or custom agents) running on configured providers. "
+        "Only assign to Tier 2/3 runners (hermes, codex, antigravity) when explicitly requested by the owner or as quota fallback. "
         "Acknowledge the handoff and let the worker finish. Use message_subagent for corrections.",
         {
             "type": "object",
@@ -338,17 +341,30 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
         read_only=False,
         source="jaeger-orchestration",
     )
+    def _list_workers_payload(_args: Mapping[str, Any]) -> dict[str, Any]:
+        from ..agent_registry import sort_workers_by_priority, worker_priority_tier
+
+        ordered = sort_workers_by_priority(runtime.bot_roster.list_bots())
+        workers = []
+        for b in ordered:
+            tier, label = worker_priority_tier(b)
+            workers.append({
+                **b.to_dict(),
+                "priority_tier": tier,
+                "tier_label": label,
+                "busy": not runtime._is_specialist_free(b.bot_id),
+            })
+        return {
+            "ok": True,
+            "priority_policy": "Tier 1 native agents first (built-in/custom on configured providers); Tier 2/3 runners only for explicit request or provider-quota fallback.",
+            "workers": workers,
+        }
+
     reg(
         "list_workers",
-        "List all specialist bots on Jaeger's Chief-of-Staff roster with live busy/free status.",
+        "List all specialist agents and runners ordered by delegation priority (Tier 1 native agents first, Tier 2-3 runners as overflow/fallback) with live busy/free status.",
         {"type": "object", "properties": {}},
-        lambda _args: {
-            "ok": True,
-            "workers": [
-                {**b.to_dict(), "busy": not runtime._is_specialist_free(b.bot_id)}
-                for b in runtime.bot_roster.list_bots()
-            ],
-        },
+        _list_workers_payload,
         read_only=True,
         source="jaeger-orchestration",
     )

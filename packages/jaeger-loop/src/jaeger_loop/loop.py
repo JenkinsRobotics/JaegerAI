@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from pathlib import Path
@@ -36,7 +37,7 @@ from jaeger_memory.compactor import (
 )
 from jaeger_memory.context_guard import ContextBudget, ContextGuard, ContextOverflow
 from jaeger_models.invocation import complete_model
-from jaeger_models.providers import invoke_model_attempt
+from jaeger_models.providers import bind_activity_heartbeat, invoke_model_attempt
 from jaeger_tools.builtins import bind_tool_session
 
 from .auto_recovery import (
@@ -505,13 +506,26 @@ class AgentLoop:
                     if str(schema.get("name") or "").strip().lower() in allowed_tool_names
                 ]
             c.metadata["has_check_back"] = any(t.get("name") == "check_back" for t in tool_schemas)
-            return complete_model(
-                self._model,
-                c.messages,
-                tools=tool_schemas,
-                cancel_event=cancel_event,
-                session_id=c.session_id,
-            )
+            touch_cb = c.metadata.get("_liveness_touch")
+            last_hb = 0.0
+
+            def _heartbeat(label: str = "stream") -> None:
+                nonlocal last_hb
+                if not callable(touch_cb):
+                    return
+                now = time.monotonic()
+                if now - last_hb >= 0.5:
+                    last_hb = now
+                    touch_cb(label)
+
+            with bind_activity_heartbeat(_heartbeat if callable(touch_cb) else None):
+                return complete_model(
+                    self._model,
+                    c.messages,
+                    tools=tool_schemas,
+                    cancel_event=cancel_event,
+                    session_id=c.session_id,
+                )
 
         def base(c: TurnContext) -> Mapping[str, Any]:
             def _should_interrupt() -> bool:
@@ -588,18 +602,25 @@ class AgentLoop:
         for mw in reversed(self._middlewares):
             prev = chain
             chain = lambda n, a, m=mw, nxt=prev: m.on_tool_call(ctx, n, a, nxt)
-        with bind_tool_session(ctx.session_id):
-            # Local-only OTel GenAI tool span (restored from the pre-966fd4235 ToolExecutor wiring).
-            # Records the tool name and ok/error type only, never arguments or results.
-            try:
-                from jaeger_events import mark, tool_span
-            except Exception:  # noqa: BLE001
-                return chain(tool_name, args)
-            with tool_span(tool_name) as current:
-                result = chain(tool_name, args)
-                if getattr(result, "ok", True) is False:
-                    mark(current, **{"error.type": "tool_error"})
-                return result
+        touch_cb = ctx.metadata.get("_liveness_touch")
+        if callable(touch_cb):
+            touch_cb(f"tool_start:{tool_name}")
+        try:
+            with bind_tool_session(ctx.session_id):
+                # Local-only OTel GenAI tool span (restored from the pre-966fd4235 ToolExecutor wiring).
+                # Records the tool name and ok/error type only, never arguments or results.
+                try:
+                    from jaeger_events import mark, tool_span
+                except Exception:  # noqa: BLE001
+                    return chain(tool_name, args)
+                with tool_span(tool_name) as current:
+                    result = chain(tool_name, args)
+                    if getattr(result, "ok", True) is False:
+                        mark(current, **{"error.type": "tool_error"})
+                    return result
+        finally:
+            if callable(touch_cb):
+                touch_cb(f"tool_done:{tool_name}")
 
     def _is_read_only(self, tool_name: str) -> bool:
         resolved = self._resolve_tool_name(tool_name)
@@ -726,10 +747,13 @@ class AgentLoop:
         history: Sequence[Mapping[str, Any]] = (),
         mailbox: Any = None,
         cancel_scope: Any = None,
+        goal_mode: bool = False,
+        max_goal_continuations: int = 2,
     ) -> Mapping[str, Any]:
         return execute_turn(
             self, prompt, user_request=user_request, max_steps=max_steps, extra_slices=extra_slices,
             max_tool_calls=max_tool_calls, max_read_stall=max_read_stall,
             max_mutating_calls_per_step=max_mutating_calls_per_step, pre_slice_guard=pre_slice_guard,
             history=history, mailbox=mailbox, cancel_scope=cancel_scope,
+            goal_mode=goal_mode, max_goal_continuations=max_goal_continuations,
         )

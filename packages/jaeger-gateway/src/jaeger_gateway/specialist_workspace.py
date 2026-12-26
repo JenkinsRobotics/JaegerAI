@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
 from threading import RLock
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _LOCK = RLock()
 _NAME = re.compile(r'[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}')
@@ -60,6 +63,7 @@ def specialist_context(rt: Any, bot: Any) -> str:
     try:
         data = workspace(rt.state_dir, bot, listing=False)
     except (ValueError, OSError, TypeError):
+        logger.debug("Could not load specialist workspace context", exc_info=True)
         return ''
     block = f"\nSpecialist files (subject to existing workspace permissions): {data['directory']}"
     if data['memory']:

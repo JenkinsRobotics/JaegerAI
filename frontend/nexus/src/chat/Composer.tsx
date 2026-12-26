@@ -8,7 +8,7 @@ import { useBarVoice } from './BarVoice.tsx';
 import { type Attachment, safeLink, withAttachments } from './bar.ts';
 import './bar.css';
 import type { ChatState } from './state.ts';
-import type { ModelInfo, RoutingInfo } from '../gateway/index.ts';
+import type { ModelInfo, RoutingInfo, SessionInteractiveMode, SlashCommandSpec } from '../gateway/index.ts';
 import { EFFORTS, effortFromValue, effortLabel, effortNeedsSave, effortTitle, visibleEffort, type Effort, type EffortSave } from './composer-model.ts';
 import { composerDraftStore } from './composer-store.ts';
 import './composer.css';
@@ -34,6 +34,12 @@ export type ComposerProps = {
   onSetEffort?: (effort: Effort) => Promise<boolean> | boolean | void;
   /** Optional pinned delegative plan/steering bar docked cleanly above the floating lens. */
   planBar?: ReactNode;
+  /** Canonical slash commands from `GET /v1/commands` (falls back to built-in SLASH_COMMANDS). */
+  commands?: ReadonlyArray<SlashCommandSpec>;
+  /** Optional discovered workspace/global skills for inline `/<skill>` autocomplete anywhere in a prompt. */
+  skills?: ReadonlyArray<{ name: string; description?: string }>;
+  /** Switch per-session interactive mode ('agent' | 'plan' | 'chat'). */
+  onSetSessionMode?: (mode: SessionInteractiveMode) => Promise<boolean> | void;
 };
 
 const MAX_IMAGES = 4;
@@ -57,7 +63,27 @@ const CONTEXT_MENTIONS: ReadonlyArray<{ token: string; label: string; hint: stri
   { token: '@terminal ', label: '@terminal', hint: 'Reference recent terminal output' },
 ];
 
-export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort, planBar }: ComposerProps) {
+type SlashMenuItem = { token: string; label: string; hint: string; immediate?: boolean };
+
+const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
+  { token: '/goal ', label: '/goal', hint: 'Save goal & drive multi-step execution until verified' },
+  { token: '/plan ', label: '/plan', hint: 'Create a step-by-step plan before coding (or read-only mode)' },
+  { token: '/teamwork ', label: '/teamwork', hint: 'Coordinate Tier-1 native specialist agents in parallel' },
+  { token: '/boost ', label: '/boost', hint: 'Deep-thinking, multi-perspective pass with verification' },
+  { token: '/grill-me ', label: '/grill-me', hint: 'Interactive design interview before building' },
+  { token: '/review ', label: '/review', hint: 'Defect-first code review of diff or target scope' },
+  { token: '/schedule ', label: '/schedule', hint: 'Schedule a recurring or one-shot job / check-back' },
+  { token: '/learn ', label: '/learn', hint: 'Persist a correction, rule, or reusable skill' },
+  { token: '/agents', label: '/agents', hint: 'List Tier-1 native agents & Tier-2/3 runners', immediate: true },
+  { token: '/compact', label: '/compact', hint: 'Compact session context into a summary', immediate: true },
+  { token: '/diff', label: '/diff', hint: 'Show uncommitted file edits', immediate: true },
+  { token: '/model ', label: '/model', hint: 'Show or switch active model' },
+  { token: '/effort ', label: '/effort', hint: 'Show or set reasoning effort' },
+  { token: '/status', label: '/status', hint: 'Show live Gateway, model, and session status', immediate: true },
+  { token: '/help', label: '/help', hint: 'List all slash commands', immediate: true },
+];
+
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort, planBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
   const sid = state.sessionId;
   const draft = useSyncExternalStore(
     composerDraftStore.subscribe,
@@ -96,6 +122,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const [menu, open] = useState('');
   const [url, link] = useState('');
   const [reading, read] = useState(false);
+  const [slashIdx, setSlashIdx] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
 
   const file = useRef<HTMLInputElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -271,8 +299,93 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     }
   }
 
+  const trailingSlashMatch = !offline && !slashDismissed ? text.match(/(?:^|\s)\/([a-z0-9_-]*)$/i) : null;
+  const slashQuery = trailingSlashMatch ? (trailingSlashMatch[1] ?? '').toLowerCase() : null;
+  const slashIsStandalone = trailingSlashMatch !== null && /^\/[a-z0-9_-]*$/i.test(text.trim());
+  const baseSlashCommands: ReadonlyArray<SlashMenuItem> = commands.length > 0
+    ? commands.map((c) => {
+        const takesArgs = c.takesArgs ?? (c.usage.includes('<') || c.usage.includes('['));
+        return {
+          token: takesArgs ? `/${c.name} ` : `/${c.name}`,
+          label: `/${c.name}`,
+          hint: c.summary || c.usage,
+          immediate: !takesArgs && c.kind !== 'workflow' && c.kind !== 'skill',
+        };
+      })
+    : SLASH_COMMANDS;
+  const seenSlashNames = new Set(baseSlashCommands.map((c) => c.label.slice(1).toLowerCase()));
+  const allSlashItems: SlashMenuItem[] = [
+    ...baseSlashCommands,
+    ...skills
+      .filter((s) => s.name && !seenSlashNames.has(s.name.toLowerCase()))
+      .map((s) => ({
+        token: `/${s.name} `,
+        label: `/${s.name}`,
+        hint: s.description ? `Skill · ${s.description.slice(0, 72)}` : 'Skill · load procedure for this turn',
+      })),
+  ];
+  const slashMatches = slashQuery !== null
+    ? allSlashItems.filter((c) => !slashQuery || c.label.slice(1).toLowerCase().includes(slashQuery)).slice(0, 12)
+    : [];
+  const activeSlashIdx = slashMatches.length ? Math.min(slashIdx, slashMatches.length - 1) : 0;
+
+  useEffect(() => {
+    setSlashIdx(0);
+    if (!/(?:^|\s)\/[a-z0-9_-]*$/i.test(text)) setSlashDismissed(false);
+  }, [text]);
+
+  async function pickSlashCommand(c: SlashMenuItem) {
+    if (c.immediate && slashIsStandalone && !streaming && !lock) {
+      setSending(true);
+      try {
+        if ((await onSend(c.token, images)) !== false) clear();
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : 'Could not send.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+    const insertToken = c.token.endsWith(' ') ? c.token : c.token + ' ';
+    setText((prev) => prev.replace(/(?:^|\s)\/[a-z0-9_-]*$/i, (m) => (m.startsWith(' ') || m.startsWith('\n') || m.startsWith('\t') ? m[0] : '') + insertToken));
+    setSlashDismissed(true);
+    textarea.current?.focus();
+  }
+
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.nativeEvent.isComposing) return;
+    if (slashMatches.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setSlashIdx((i) => (i + 1) % slashMatches.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setSlashIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSlashDismissed(true);
+        return;
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const picked = slashMatches[activeSlashIdx];
+        if (picked) void pickSlashCommand(picked);
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const picked = slashMatches[activeSlashIdx];
+        const exactStandalone = slashIsStandalone && picked && text.trim().toLowerCase() === picked.label.toLowerCase();
+        if (picked && (!exactStandalone || !picked.immediate)) {
+          e.preventDefault();
+          void pickSlashCommand(picked);
+          return;
+        }
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
       void submit();
@@ -329,6 +442,9 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             <hr />
             <button onClick={() => { void onOpenModels?.(); open('models'); }}>Model · {current}</button>
             <button onClick={() => open('effort')}>Effort · {effortLabel(shownEffort)}</button>
+            {onSetSessionMode && (
+              <button onClick={() => open('mode')}>Mode · {(state.sessionMode || 'agent').toUpperCase()}</button>
+            )}
             <button onClick={() => open('voice')}><Mic size={14} />Voice options</button>
             <hr />
             <small>Drop files or paste images. Text files are included in the message.</small>
@@ -344,6 +460,28 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           </form>}
           {menu === 'models' && <BarModels api={api} follow={onDefault} effort={shownEffort} setEffort={onSetEffort} state={state} close={close} refresh={onRefresh} pick={handlePickModel} />}
           {menu === 'effort' && <><small>REASONING EFFORT</small><div role="listbox" aria-label="Reasoning effort">{EFFORTS.map((e) => <button role="option" key={e} aria-selected={shownEffort === e} disabled={effortSave?.state === 'saving'} onClick={() => void chooseEffort(e)}>{effortLabel(e)}{shownEffort === e && <Check />}</button>)}</div></>}
+          {menu === 'mode' && onSetSessionMode && (
+            <>
+              <small>SESSION MODE</small>
+              <div role="listbox" aria-label="Session mode">
+                {([
+                  { id: 'agent', label: 'Agent · Full tools & edits' },
+                  { id: 'plan', label: 'Plan · Read-only planning' },
+                  { id: 'chat', label: 'Chat · Conversation only' },
+                ] as const).map((m) => (
+                  <button
+                    key={m.id}
+                    role="option"
+                    aria-selected={(state.sessionMode || 'agent') === m.id}
+                    onClick={() => { close(); void onSetSessionMode(m.id); }}
+                  >
+                    {m.label}
+                    {(state.sessionMode || 'agent') === m.id && <Check />}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
           {menu === 'voice' && <>
             <button onClick={() => { close(); voice.mode === 'dictate' ? voice.finish() : void voice.start('dictate'); }}><Mic size={14} />{voice.mode === 'dictate' ? 'Finish dictation' : 'Dictate message'}</button>
             <button role="switch" aria-checked={voice.mode === 'wake'} disabled={!!voice.mode && voice.mode !== 'wake'} onClick={() => { if (voice.mode === 'wake') voice.stop(); else void voice.start('wake'); }}><i /><span>Wake word<small>Say “Hey Jaeger” and a message to draft it. Listens while this tab is visible.</small></span></button>
@@ -357,8 +495,20 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       <input hidden type="file" multiple ref={file} onChange={(e) => { void add(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
       <input hidden type="file" multiple ref={folder} {...{ webkitdirectory: '' }} onChange={(e) => { void add(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
 
-      {(docs.length > 0 || images.length > 0) && (
+      {(docs.length > 0 || images.length > 0 || (state.sessionMode && state.sessionMode !== 'agent')) && (
         <div className="nx-chat-chips">
+          {state.sessionMode && state.sessionMode !== 'agent' && (
+            <button
+              type="button"
+              className="nx-chat-chip"
+              title="Session is in restricted mode — click to switch back to Agent mode"
+              aria-label={`Exit ${state.sessionMode} mode and return to Agent mode`}
+              onClick={() => { void onSetSessionMode?.('agent'); }}
+            >
+              <span>{state.sessionMode === 'plan' ? 'PLAN · Read-only' : 'CHAT · No tools'}</span>
+              <X size={12} />
+            </button>
+          )}
           {docs.map((d, i) => <button key={i} className="nx-chat-chip" title={d.name === 'Link' ? d.body : d.name} onClick={() => attach((arr) => arr.filter((_, j) => i !== j))}>{d.name === 'Link' ? d.body : d.name}<X size={12} /></button>)}
           {images.map((src, i) => <button key={'img' + i} className="nx-chat-chip" aria-label="Remove image" onClick={() => setImages((arr) => arr.filter((_, j) => i !== j))}><img src={src} alt="" /><X size={12} /></button>)}
         </div>
@@ -384,6 +534,25 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
         </div>
       )}
       {planBar}
+      {slashMatches.length > 0 && (
+        <div className="nx-mention-bar jg-glass-popover" role="listbox" aria-label="Slash commands">
+          {slashMatches.map((c, idx) => (
+            <button
+              key={c.label}
+              type="button"
+              role="option"
+              aria-selected={idx === activeSlashIdx}
+              className="nx-mention-chip"
+              title={c.hint}
+              onMouseEnter={() => setSlashIdx(idx)}
+              onClick={() => { void pickSlashCommand(c); }}
+            >
+              <strong>{c.label}</strong>
+              <span>{c.hint}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {/(?:^|\s)@[a-z]*$/i.test(text) && !offline && (
         <div className="nx-mention-bar jg-glass-popover" role="listbox" aria-label="Context mentions">
           {CONTEXT_MENTIONS.filter((m) => {
@@ -425,7 +594,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           readOnly={sending}
           disabled={offline}
           placeholder={offline ? 'Gateway offline' : streaming ? 'Queue or steer…' : `Ask ${agentName}…`}
-          onChange={(e) => { setText(e.target.value); recordCaret(e.target); }}
+          onChange={(e) => { setSlashDismissed(false); setText(e.target.value); recordCaret(e.target); }}
           onSelect={(e) => recordCaret(e.currentTarget)}
           onKeyUp={(e) => recordCaret(e.currentTarget)}
           onKeyDown={onKeyDown}

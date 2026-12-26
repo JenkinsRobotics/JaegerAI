@@ -39,34 +39,39 @@ def extract_http_urls(text: str, *, max_urls: int = 3) -> list[str]:
 
 def _is_public_url(url: str) -> bool:
     """Reject non-http(s) schemes and any loopback, private, link-local, or reserved IP."""
-    parsed = urllib.parse.urlsplit(url)
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        logger.debug("Invalid URL for link preview", exc_info=True)
+        return False
     if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
         return False
     host = parsed.hostname.rstrip(".").lower()
     if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
         return False
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme.lower() == "https" else 80))
+        infos = socket.getaddrinfo(host, port or (443 if parsed.scheme.lower() == "https" else 80))
     except OSError:
         logger.debug("Could not resolve hostname %s for link preview", host, exc_info=True)
         return False
-    for info in infos:
-        ip_str = info[4][0]
-        try:
-            ip_obj = ipaddress.ip_address(ip_str)
-        except ValueError:
-            logger.debug("Non-IP address returned by getaddrinfo: %r", ip_str)
-            return False
-        if (
-            ip_obj.is_private
-            or ip_obj.is_loopback
-            or ip_obj.is_link_local
-            or ip_obj.is_multicast
-            or ip_obj.is_reserved
-            or ip_obj.is_unspecified
-        ):
-            return False
-    return True
+    return all(_is_public_ip(info[4][0]) for info in infos)
+
+
+def _is_public_ip(ip_str: str | int) -> bool:
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        logger.debug("Non-IP address returned by getaddrinfo: %r", ip_str)
+        return False
+    return not (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
 
 
 def _find_yt_dlp() -> str | None:
@@ -99,7 +104,8 @@ def _fetch_youtube_summary(url: str, *, timeout_s: float = 10.0) -> str | None:
         return None
     title = str(data.get("title") or "").strip()
     uploader = str(data.get("uploader") or data.get("channel") or "").strip()
-    entries = data.get("entries") if isinstance(data.get("entries"), list) else []
+    raw_entries = data.get("entries")
+    entries = raw_entries if isinstance(raw_entries, list) else []
     total = data.get("playlist_count") or len(entries)
     lines = [f"URL: {url}", "Source: live yt-dlp metadata"]
     if title:

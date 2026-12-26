@@ -1,7 +1,7 @@
 // Nexus chat state: a pure reducer from gateway events (and a few local actions) to the chat's state.
 // One transcript of rows (history messages, finished replies, failed rows), plus the single reply being streamed.
 // Answer text and reasoning text grow separately, by deltas. Nothing here touches the gateway; the controller feeds it.
-import type { RequestApprovalChoice, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionSummary } from '../gateway/index.ts';
+import type { ClarifyChoiceOption, RequestApprovalChoice, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionInteractiveMode, SessionSummary, TodoStep } from '../gateway/index.ts';
 import { classifyMessage, type MessageClassification } from './routine-filter.ts';
 
 export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
@@ -12,7 +12,17 @@ export type ToolCall = { callId: string; tool: string; status: ToolStatus; args?
 export type ReplyDraft = { requestId: string; kind: string; prompt?: string; answer: string; reasoning: string; tools: ToolCall[] };
 
 /** A question from the agent awaiting the person's answer: an approval or a clarification. */
-export type OpenRequest = { requestId: string; kind: string; prompt?: string; toolName?: string; command?: string; choices?: RequestApprovalChoice[] };
+export type OpenRequest = {
+  requestId: string;
+  kind: string;
+  prompt?: string;
+  toolName?: string;
+  command?: string;
+  choices?: RequestApprovalChoice[];
+  options?: ClarifyChoiceOption[];
+  multiSelect?: boolean;
+  allowFreeform?: boolean;
+};
 
 /** A message as history returned it, or as the person just typed it. */
 export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[]; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
@@ -35,6 +45,8 @@ export type ChatState = {
   pending: ReplyDraft | null; // the in-progress reply; null when nothing is streaming
   openRequest: OpenRequest | null; // an approval or clarification awaiting an answer; null otherwise
   turnState: string | null; // the last turn.state text, e.g. "thinking"
+  todoSteps: TodoStep[]; // live ordered step checklist from update_steps
+  sessionMode: SessionInteractiveMode; // active interactive mode ('agent' | 'plan' | 'chat')
   sessions: SessionSummary[];
   sessionsLoaded: boolean;
   models: ModelInfo[];
@@ -58,17 +70,20 @@ export type ChatAction =
   | { type: 'session.removed'; sessionId: string }
   | { type: 'health.checked'; health: HealthInfo | null }
   | { type: 'models.loaded'; models: ModelInfo[] }
-  | { type: 'routing.set'; routing: RoutingInfo };
+  | { type: 'routing.set'; routing: RoutingInfo }
+  | { type: 'session.mode.loaded'; sessionId?: string; mode: SessionInteractiveMode };
 
 export function emptyState(): ChatState {
   return {
     sessionId: null, connection: 'unknown', health: null, healthFailed: false, rows: [], pending: null, openRequest: null, turnState: null,
+    todoSteps: [], sessionMode: 'agent',
     sessions: [], sessionsLoaded: false, models: [], routing: null, systemEvents: [],
   };
 }
 
 const SCOPED = new Set<ChatAction['type']>([
-  'connection', 'history', 'message.delta', 'tool.start', 'tool.complete', 'request.open', 'message.complete', 'turn.state', 'error',
+  'connection', 'history', 'message.delta', 'tool.start', 'tool.complete', 'request.open', 'message.complete', 'turn.state',
+  'todo.updated', 'session.mode_changed', 'session.mode.loaded', 'error',
   'sent', 'send.failed', 'resend.failed', 'stopped',
 ]);
 
@@ -232,6 +247,9 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         if (action.toolName !== undefined) openRequest.toolName = action.toolName;
         if (action.command !== undefined) openRequest.command = action.command;
         if (action.choices !== undefined) openRequest.choices = action.choices;
+        if (action.options !== undefined) openRequest.options = action.options;
+        if (action.multiSelect !== undefined) openRequest.multiSelect = action.multiSelect;
+        if (action.allowFreeform !== undefined) openRequest.allowFreeform = action.allowFreeform;
         return { ...state, openRequest };
       }
       // A new request starts a fresh reply: the previous in-progress reply is closed off, not carried over.
@@ -260,6 +278,13 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
 
     case 'turn.state':
       return { ...state, turnState: action.state || null };
+
+    case 'todo.updated':
+      return { ...state, todoSteps: action.steps };
+
+    case 'session.mode_changed':
+    case 'session.mode.loaded':
+      return { ...state, sessionMode: action.mode };
 
     case 'error': {
       const d = state.pending;
@@ -308,7 +333,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };
 
     case 'session.selected':
-      return { ...state, sessionId: action.sessionId, rows: [], pending: null, openRequest: null, turnState: null };
+      return { ...state, sessionId: action.sessionId, rows: [], pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent' };
 
     case 'session.patch':
       return { ...state, sessions: state.sessions.map((s) => (s.sessionId === action.sessionId ? { ...s, ...action.patch } : s)) };

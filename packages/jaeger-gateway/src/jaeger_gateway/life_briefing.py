@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any
 
-from .store_db import MAIN_CHAT_SESSION_ID
+from .dispatch import resolve_dispatch_session_id
 
 logger = logging.getLogger(__name__)
 
@@ -248,9 +248,10 @@ def _collect_routines(*, runtime: Any, routines_source: Any, gateway_store: Any)
 
         store = gateway_store if gateway_store is not None else getattr(runtime, "store", None)
         if store is not None and callable(getattr(store, "list_routines", None)):
-            rows = list(store.list_routines(MAIN_CHAT_SESSION_ID))
+            dispatch_sid = resolve_dispatch_session_id(store)
+            rows = list(store.list_routines(dispatch_sid))
             incidents = (
-                list(store.list_routine_incidents(MAIN_CHAT_SESSION_ID, state="open", limit=25))
+                list(store.list_routine_incidents(dispatch_sid, state="open", limit=25))
                 if callable(getattr(store, "list_routine_incidents", None))
                 else []
             )

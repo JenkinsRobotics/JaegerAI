@@ -405,16 +405,79 @@ def _handle_projects_groups_learning_ws(
             raise ContractValidationError(4004, f"Group '{gid}' not found")
         auth_obj = {"gateway_id": auth_gw, "epoch": int(grp.get("authority_epoch") or 1)}
         if method == "groups.context":
-            ctx_val = grp.get("context") if isinstance(grp.get("context"), dict) else {"purpose": str(grp.get("context") or ""), "notes": ""}
-            ev = {"room_id": gid, "seq": int(grp.get("latest_seq") or 0), "event_id": f"ev_{uuid.uuid4().hex[:8]}", "kind": "room.context_set", "actor": {"kind": "system", "id": "jaeger"}, "payload": ctx_val, "created_at": time.time()}
+            prev_ctx = grp.get("context") if isinstance(grp.get("context"), dict) else {"purpose": str(grp.get("context") or ""), "notes": "", "routing": "everyone", "lead_member_id": ""}
+            has_update = any(k in p for k in ("purpose", "notes", "routing", "lead_member_id"))
+            new_routing = str(p.get("routing") if p.get("routing") is not None else prev_ctx.get("routing") or "everyone").strip().lower()
+            if new_routing not in ("everyone", "lead", "auto"):
+                new_routing = "everyone"
+            ctx_val = {
+                "purpose": str(p["purpose"]) if "purpose" in p and p["purpose"] is not None else str(prev_ctx.get("purpose") or ""),
+                "notes": str(p["notes"]) if "notes" in p and p["notes"] is not None else str(prev_ctx.get("notes") or ""),
+                "routing": new_routing,
+                "lead_member_id": str(p["lead_member_id"]) if "lead_member_id" in p and p["lead_member_id"] is not None else str(prev_ctx.get("lead_member_id") or ""),
+            }
+            now = time.time()
+            next_seq = int(grp.get("latest_seq") or 0) + (1 if has_update else 0)
+            ev = {
+                "room_id": gid,
+                "seq": next_seq,
+                "event_id": str(p.get("event_id") or f"ev_{uuid.uuid4().hex[:8]}"),
+                "kind": "room.context_set",
+                "actor": {"kind": "user" if has_update else "system", "id": "user" if has_update else "jaeger"},
+                "authority_epoch": int(grp.get("authority_epoch") or 1),
+                "payload": ctx_val,
+                "created_at": now,
+                "idempotent": False,
+            }
+            if has_update:
+                state.update_section(
+                    "groups",
+                    lambda s: {
+                        **s,
+                        gid: {
+                            **s[gid],
+                            "context": ctx_val,
+                            "log": [*(s[gid].get("log") or [])[-499:], ev],
+                            "latest_seq": next_seq,
+                            "revision": int(s[gid].get("revision") or 1) + 1,
+                            "updated_at": now,
+                        },
+                    },
+                )
             return {"ok": True, "room_id": gid, "group_id": gid, "context": ctx_val, "event": ev, "members": list(grp.get("members") or [])}
         if method == "groups.rename":
             new_name = str(p.get("name") or p.get("title") or grp.get("name") or gid).strip()[:120]
+            now = time.time()
+            next_seq = int(grp.get("latest_seq") or 0) + 1
+            rename_ev = {
+                "room_id": gid,
+                "seq": next_seq,
+                "event_id": str(p.get("event_id") or f"ev_{uuid.uuid4().hex[:8]}"),
+                "kind": "room.renamed",
+                "actor": {"kind": "user", "id": "user"},
+                "authority_epoch": int(grp.get("authority_epoch") or 1),
+                "payload": {"name": new_name},
+                "created_at": now,
+                "idempotent": False,
+            }
             updated = state.update_section(
                 "groups",
-                lambda s: {**s, gid: {**s[gid], "name": new_name, "revision": int(s[gid].get("revision") or 1) + 1, "updated_at": time.time()}},
+                lambda s: {
+                    **s,
+                    gid: {
+                        **s[gid],
+                        "name": new_name,
+                        "title": new_name,
+                        "log": [*(s[gid].get("log") or [])[-499:], rename_ev],
+                        "latest_seq": next_seq,
+                        "revision": int(s[gid].get("revision") or 1) + 1,
+                        "updated_at": now,
+                    },
+                },
             )
-            return {"ok": True, "room_id": gid, "room": format_hermes_room(updated[gid], authority_gateway_id=auth_gw), "group": updated[gid]}
+            room_out = format_hermes_room(updated[gid], authority_gateway_id=auth_gw)
+            room_out["event"] = rename_ev
+            return {"ok": True, "room_id": gid, "room": room_out, "group": updated[gid]}
         if method == "groups.demote":
             member = str(p.get("member") or p.get("member_id") or "").strip()
             updated = state.update_section(
@@ -431,17 +494,32 @@ def _handle_projects_groups_learning_ws(
                 "group": updated[gid],
             }
         if method == "groups.log":
-            raw_events = list(grp.get("log") or [])[-50:]
-            latest = int(grp.get("latest_seq") or len(raw_events))
+            since_seq = max(0, int(p.get("since_seq") or 0))
+            limit = max(1, min(500, int(p.get("limit") or 100)))
+            epoch_val = int(grp.get("authority_epoch") or 1)
+            all_events = [
+                {
+                    **dict(ev),
+                    "authority_epoch": int(ev.get("authority_epoch") or epoch_val),
+                    "idempotent": bool(ev.get("idempotent", False)),
+                }
+                for ev in (grp.get("log") or [])
+                if isinstance(ev, Mapping) and int(ev.get("seq") or 0) > since_seq
+            ]
+            all_events.sort(key=lambda e: int(e.get("seq") or 0))
+            page_events = all_events[:limit]
+            has_more = len(all_events) > limit
+            latest = int(grp.get("latest_seq") or (int(all_events[-1]["seq"]) if all_events else since_seq))
+            cursor = int(page_events[-1]["seq"]) if page_events else since_seq
             return {
                 "ok": True,
                 "room_id": gid,
                 "group_id": gid,
-                "events": raw_events,
-                "entries": raw_events,
-                "cursor": latest,
+                "events": page_events,
+                "entries": page_events,
+                "cursor": cursor,
                 "latest_seq": latest,
-                "has_more": False,
+                "has_more": has_more,
                 "authority": auth_obj,
             }
         if method == "groups.replica_state":

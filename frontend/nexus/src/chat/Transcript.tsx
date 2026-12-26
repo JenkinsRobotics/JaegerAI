@@ -32,7 +32,7 @@ export function Transcript({
   agentName?: string;
   state: ChatState;
   onRetry: (rowId: string) => void;
-  onRespond?: (requestId: string, decision: RequestDecision, value?: string) => void;
+  onRespond?: (requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]) => void;
   onOpenActivity?: () => void;
   activeSubagents?: readonly SubagentRun[];
   onStopSubagent?: (agentId: string) => void;

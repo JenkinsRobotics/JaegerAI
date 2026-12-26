@@ -153,12 +153,20 @@ def register_builtin_tools(
     def _full_access() -> bool:
         return getattr(registry, "_autonomy_mode", None) == AutonomyMode.FULL_ACCESS
 
+    def _extra_writable() -> tuple[Path, ...]:
+        return tuple(getattr(registry, "_extra_writable_roots", ()) or ())
+
     # 2. read_file (paged line reader)
     def _read_file(args: Mapping[str, Any]) -> ToolResult:
         raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("read_file", False, error="path is required")
-        target = _safe_resolve(ws, raw, extra_read_roots=extra_read_roots, allow_outside_workspace=_full_access())
+        target = _safe_resolve(
+            ws,
+            raw,
+            extra_read_roots=(*extra_read_roots, *_extra_writable()),
+            allow_outside_workspace=_full_access(),
+        )
         if not target.is_file():
             return ToolResult("read_file", False, error=f"File not found: {raw}")
         offset = max(1, int(args.get("offset") or 1))
@@ -199,7 +207,7 @@ def register_builtin_tools(
         if supplied is None:
             return ToolResult("write_file", False, error="content is required")
         content = str(supplied)
-        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
         return write_text_file(target, ws, content, owner=_tool_session.get())
 
     _add(ToolSpec(
@@ -221,7 +229,7 @@ def register_builtin_tools(
         raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("edit_file", False, error="path is required")
-        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
         before = change_snapshot(target, ws)
         edit_payload = dict(args)
         outcome = lint_guarded_edit(
@@ -250,7 +258,7 @@ def register_builtin_tools(
         raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
             return ToolResult("apply_patch", False, error="path is required")
-        target = _safe_resolve(ws, raw, allow_outside_workspace=_full_access())
+        target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
         before = change_snapshot(target, ws)
         outcome = lint_guarded_edit(
             target,
@@ -594,8 +602,9 @@ def register_builtin_tools(
         argv = [py_bin, "-B", "-c", code]
         original = tuple(argv)
         backend = ""
+        extra_roots = () if restricted else _extra_writable()
         if sb is not None:
-            profile = SandboxProfile(workspace=ws, allow_network=False)
+            profile = SandboxProfile(workspace=ws, writable_roots=extra_roots, allow_network=False)
             spec = sb.prepare(argv, profile)
             argv = list(spec.argv)
             backend = getattr(spec, "backend", "")
@@ -608,6 +617,8 @@ def register_builtin_tools(
         }
         if restricted:
             env = workspace_shell_env(ws)
+        elif sb is not None and is_sandboxed:
+            env["TMPDIR"] = str(extra_roots[0] if extra_roots else Path("/tmp"))
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         ws.mkdir(parents=True, exist_ok=True)
         receipt = process_receipt(original, argv, ws, env, backend)

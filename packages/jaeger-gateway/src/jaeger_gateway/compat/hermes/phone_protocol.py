@@ -126,8 +126,17 @@ PHONE_PROMPT_ACCEPTED_PARAMS: frozenset[str] = frozenset({
 
 def post_rpc_push_event(method: str, result: dict, params: dict) -> tuple[str, dict] | None:
     """Build a real WS push event after a mutating phone RPC succeeds."""
-    if method in ("groups.create", "groups.send", "groups.members.update", "groups.disband", "groups.rename"):
-        return ("groups.changed", {"room_id": result.get("room_id") or result.get("group_id") or "", "action": method, "room": result.get("room")})
+    if method in ("groups.create", "groups.send", "groups.members.update", "groups.disband", "groups.rename", "groups.context"):
+        rid = str(result.get("room_id") or result.get("group_id") or (result.get("room") or {}).get("room_id") or "")
+        return (
+            "groups.changed",
+            {
+                "room_ids": [rid] if rid else [],
+                "room_id": rid,
+                "action": method,
+                "room": result.get("room"),
+            },
+        )
     if method in ("session.create", "session.archive", "session.title", "session.set_hidden", "session.branch", "session.branch_stored", "session.branch_whole"):
         return ("sessions.changed", {"action": method, "session_id": result.get("session_id") or params.get("session_id") or ""})
     if method in ("session.cwd.set", "session.workspace.move", "session.status"):
@@ -399,7 +408,7 @@ def phone_params(method, params, *, device_id=""):
                            "room_plumbing", "reasoning_effort", "fast", "service_tier"},
         "session.resume": {"profile", "cols", "source", "lazy", "defer_history", "omit_messages",
                            "eager_build", "close_on_disconnect", "inline_images"},
-        "session.list": {"profile", "include_hidden"},
+        "session.list": {"profile"},
         "session.history": {"profile"},
         "session.events.since": {"profile", "last_seen", "replay_epoch"},
         "prompt.stop": {"profile"},
@@ -479,6 +488,9 @@ def phone_result(method, result, *, model="", hermes_wire=False, effort_info=Non
                     running=row.get("execution_state", "idle") != "idle",
                     pinned=bool(row.get("pinned")), archived=bool(row.get("archived")),
                     unread=bool(row.get("unread")),
+                    is_home=bool(row.get("is_home")),
+                    is_dispatch=bool(row.get("is_dispatch")),
+                    hidden=bool(row.get("hidden") or row.get("is_home")),
                     preview=str(row.get("preview") or ""),
                     started_at=_epoch_ts(row.get("created_at")),
                     last_active=_epoch_ts(row.get("updated_at") or row.get("created_at")),
@@ -575,14 +587,17 @@ CHAT_READS = frozenset({"commands.catalog", "config.get", "process.list", "rollb
                         "session.control.read", "session.usage"})
 
 
+from ...runtime_modules.slash_commands import SLASH_COMMAND_SPECS
+
 _SLASH_CATALOG = {
-    "/status": {"name": "/status", "description": "Show Jaeger gateway status", "category": "system"},
-    "/help": {"name": "/help", "description": "List available slash commands", "category": "system"},
-    "/models": {"name": "/models", "description": "Show available models and subscriptions", "category": "models"},
-    "/sessions": {"name": "/sessions", "description": "List recent sessions", "category": "sessions"},
-    "/skills": {"name": "/skills", "description": "List installed skills", "category": "skills"},
-    "/tools": {"name": "/tools", "description": "List available tools", "category": "tools"},
-    "/clear": {"name": "/clear", "description": "Clear local view marker", "category": "session"},
+    spec["name"]: {
+        "name": spec["name"],
+        "usage": spec["usage"],
+        "description": spec["description"],
+        "category": spec["category"],
+        **({"argument_mode": "text"} if "<" in spec["usage"] or "[" in spec["usage"] else {}),
+    }
+    for spec in SLASH_COMMAND_SPECS
 }
 
 
@@ -609,8 +624,13 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
         skills = _discover_skills_map(workspace_root)
         pairs = [[cmd, meta["description"]] for cmd, meta in _SLASH_CATALOG.items()]
         canon = {cmd: cmd for cmd in _SLASH_CATALOG}
-        cat_names = sorted({meta["category"] for meta in _SLASH_CATALOG.values()})
-        categories = [{"id": c, "name": c, "label": c.title()} for c in cat_names]
+        cat_pairs: dict[str, list[list[str]]] = {}
+        for cmd, meta in _SLASH_CATALOG.items():
+            cat_pairs.setdefault(meta["category"], []).append([cmd, meta["description"]])
+        categories = [
+            {"id": c, "name": c.title(), "label": c.title(), "pairs": cat_pairs[c]}
+            for c in sorted(cat_pairs)
+        ]
         return dict(
             pairs=pairs,
             sub={},
@@ -662,14 +682,21 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
             if key == "service_tier":
                 return {"value": out_tier, "options": ["normal", "fast"]}
             return {"value": out_tier}
-        if key in ("approvals.mode", "approval_mode", "approval", "yolo"):
+        def _resolve_live_approval_mode() -> str:
             mode = None
             if callable(execution_mode_getter):
                 try:
                     raw_exec = execution_mode_getter()
                     em = str(raw_exec.get("autonomy_mode") if isinstance(raw_exec, dict) else raw_exec or "").strip().lower()
                     if em:
-                        mode = "off" if em == "full_access" else ("manual" if em in ("ask_on_write", "supervised") else "smart")
+                        if em == "full_access":
+                            mode = "off"
+                        elif em in ("ask_on_write", "supervised"):
+                            mode = "manual"
+                        elif em in ("auto_accept_edits", "balanced"):
+                            mode = "balanced"
+                        else:
+                            mode = "smart"
                 except Exception:  # noqa: BLE001
                     _LOG.debug("Could not read approval mode from execution_mode_getter", exc_info=True)
                     mode = None
@@ -677,14 +704,18 @@ def chat_read(method, params, model, *, state=None, store=None, workspace_root=N
                 mode = (state.get_section("session_approval_mode") or {}).get(sid)
             if not mode:
                 mode = cfg.get("approval_mode") or cfg.get("approvals.mode")
-            mode_val = str(mode or "smart").strip().lower()
+            return str(mode or "smart").strip().lower()
+
+        if key in ("approvals.mode", "approval_mode", "approval", "yolo"):
+            mode_val = _resolve_live_approval_mode()
             if key == "yolo":
                 return {"value": "1" if mode_val == "off" else "0"}
             return {"value": mode_val}
+        live_mode_val = _resolve_live_approval_mode()
         defaults = {"theme": "auto", "skin": "default", "details_mode": "collapsed",
                     "density": "off", "busy": "queue", "reasoning_effort": effort_val,
-                    "approval_mode": str(cfg.get("approval_mode") or "smart")}
-        merged = {**defaults, **cfg}
+                    "approval_mode": live_mode_val}
+        merged = {**defaults, **cfg, "approval_mode": live_mode_val, "reasoning_effort": effort_val}
         if key == "full":
             return {"config": merged}
         return {"value": merged.get(key)}

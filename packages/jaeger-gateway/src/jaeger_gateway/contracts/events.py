@@ -147,6 +147,26 @@ class SettingsUpdatedPayload(Payload):
     actor: str = "agent_tool"
 
 
+class TodoStepItem(Payload):
+    id: str = ""
+    title: str
+    status: Literal["pending", "in_progress", "done", "skipped", "failed"] = "pending"
+
+
+class TodoUpdatedPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    steps: list[TodoStepItem] = Field(default_factory=list)
+
+
+class SessionModeChangedPayload(Payload):
+    session_id: str
+    mode: str
+    override: bool = False
+    global_mode: str = "agent"
+
+
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
@@ -161,6 +181,8 @@ gateway_event("session.updated", payload=SessionUpdatedPayload, doc="Session met
 gateway_event("worldview.eventSelected", payload=WorldviewEventSelectedPayload, doc="Worldview geographic event selection changed for a session.")
 gateway_event("worldview.command", payload=WorldviewCommandPayload, doc="Gateway-validated Worldview UI command (focusEvent or setLayerVisibility).")
 gateway_event("settings.updated", payload=SettingsUpdatedPayload, doc="Configuration or UI preferences changed via conversation or Settings UI.")
+gateway_event("todo.updated", payload=TodoUpdatedPayload, doc="Live ordered step checklist update from update_steps.")
+gateway_event("session.mode_changed", payload=SessionModeChangedPayload, doc="Per-session execution mode changed (agent, plan, or chat).")
 
 __all__ = [
     "ExecutionState",
@@ -170,8 +192,11 @@ __all__ = [
     "RequestCancelPayload",
     "RequestOpenPayload",
     "ScheduledResultPayload",
+    "SessionModeChangedPayload",
     "SessionUpdatedPayload",
     "SettingsUpdatedPayload",
+    "TodoStepItem",
+    "TodoUpdatedPayload",
     "ToolCompletePayload",
     "ToolStartPayload",
     "TurnRecoveryWaitPayload",

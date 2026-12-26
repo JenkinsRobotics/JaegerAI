@@ -349,7 +349,7 @@ def register_memory_research_routes(
 
     def _goal_response(goal: Any, *, status_changed: bool, status: int) -> web.Response:
         response: dict[str, Any] = {"ok": True, "goal": goal.to_dict()}
-        if status_changed and on_goal_status_change is not None and str(goal.status).lower() in ("paused", "completed"):
+        if status_changed and on_goal_status_change is not None and str(goal.status).lower() in ("paused", "completed", "abandoned"):
             try:
                 cascade = on_goal_status_change(goal.goal_id, goal.status)
                 if cascade:

@@ -372,4 +372,96 @@ async def test_phone_sessions_profile_all_last_session_distinct_and_ws_filters(t
         body = await resp.json()
         ids = [s["id"] for s in body["sessions"]]
         assert other["session_id"] in ids
+        assert main["session_id"] not in ids
         assert empty["session_id"] not in ids
+
+
+@pytest.mark.asyncio
+async def test_patch_session_archive_pin_rename_and_home_dedup(tmp_path: Path) -> None:
+    """PATCH /api/sessions/{id} supports archived/pinned/unread/title, and home Bot Chat never duplicates in child listings."""
+    from jaeger_gateway.phone_binding import prepare
+    from jaeger_gateway.phone_directory import PhoneDirectory
+    from jaeger_gateway.phone_protocol import phone_result
+    from jaeger_gateway.routes_canonical_ws import CallerContext
+
+    store = GatewayStore(tmp_path / "archive_dedup.db")
+    state = PhoneBridgeState(tmp_path)
+    main = store.main_chat_session()
+    store.append_message(main["session_id"], "user", "persistent ping")
+    chat = store.create_session(title="Regular Chat")
+    store.append_message(chat["session_id"], "user", "hello")
+    cid = chat["session_id"]
+
+    app = web.Application()
+    register_phone_profile_session_routes(app, require_auth=_allow_auth, state=state, store=store)
+
+    async with TestClient(TestServer(app)) as client:
+        # 1. Home session MUST NOT leak into sidebar or default /api/profiles/sessions
+        r_sb = await client.get("/api/profiles/sessions/sidebar?recents_profile=all&recents_limit=20")
+        assert r_sb.status == 200
+        sb_ids = [s["id"] for s in (await r_sb.json())["recents"]["sessions"]]
+        assert cid in sb_ids and main["session_id"] not in sb_ids
+
+        r_ps = await client.get("/api/profiles/sessions?profile=all&limit=20")
+        assert r_ps.status == 200
+        ps_ids = [s["id"] for s in (await r_ps.json())["sessions"]]
+        assert cid in ps_ids and main["session_id"] not in ps_ids
+
+        # include_hidden=true returns home marked hidden=1, is_home=True, is_dispatch=True, title="Bot Chat"
+        r_ps_all = await client.get("/api/profiles/sessions?profile=all&limit=20&include_hidden=true")
+        assert r_ps_all.status == 200
+        home_rows = [s for s in (await r_ps_all.json())["sessions"] if s["id"] == main["session_id"]]
+        assert len(home_rows) == 1
+        assert home_rows[0]["hidden"] == 1
+        assert home_rows[0]["is_home"] is True
+        assert home_rows[0]["is_dispatch"] is True
+        assert home_rows[0]["title"] == "Bot Chat"
+
+        # 2. PATCH /api/sessions/{id} archives without requiring title (no HTTP 400!)
+        r_arch = await client.patch(f"/api/sessions/{cid}", json={"archived": True})
+        assert r_arch.status == 200
+        d_arch = await r_arch.json()
+        assert d_arch["ok"] is True and d_arch["archived"] is True
+
+        # Archived chat disappears from default listing and appears in archived=only
+        r_excl = await client.get("/api/profiles/sessions?profile=all&archived=exclude")
+        assert cid not in [s["id"] for s in (await r_excl.json())["sessions"]]
+        r_only = await client.get("/api/profiles/sessions?profile=all&archived=only")
+        assert cid in [s["id"] for s in (await r_only.json())["sessions"]]
+
+        # Unarchive + pin + rename all work via PATCH
+        r_unarch = await client.patch(f"/api/sessions/{cid}", json={"archived": False, "pinned": True})
+        assert r_unarch.status == 200
+        d_unarch = await r_unarch.json()
+        assert d_unarch["archived"] is False and d_unarch["pinned"] is True
+
+        # Validation errors & canonical home protection
+        assert (await client.patch(f"/api/sessions/{cid}", json={})).status == 400
+        assert (await client.patch(f"/api/sessions/{cid}", json={"archived": "yes"})).status == 400
+        assert (await client.patch(f"/api/sessions/{main['session_id']}", json={"archived": True})).status == 403
+        assert (await client.patch(f"/api/sessions/{main['session_id']}", json={"title": "Nope"})).status == 403
+
+    # 3. WS session.list (hermes_wire=True) hides home by default and preserves hidden=1 when include_hidden=True
+    class _AuthStub:
+        def _check_session_visible(self, _caller: Any, _sid: str) -> bool:
+            return True
+
+        def _session_handle(self, row: dict[str, Any], *, caller: Any = None) -> dict[str, Any]:
+            return dict(row, execution_state="idle", revision=1, execution_generation=0)
+
+    directory = PhoneDirectory(store, _AuthStub(), lambda: {"model": "gpt-6-sol", "provider": "codex"})
+    caller = CallerContext("owner:phone:dev1", frozenset({"chat", "phone:approve"}), True, False)
+
+    _, clean_default = prepare(directory, caller, "session.list", {"limit": 20}, "dev1")
+    wire_default = phone_result("session.list", directory.listing(caller, "default", clean_default), hermes_wire=True)
+    assert main["session_id"] not in [s["id"] for s in wire_default["sessions"]]
+    assert cid in [s["id"] for s in wire_default["sessions"]]
+
+    _, clean_hidden = prepare(directory, caller, "session.list", {"limit": 20, "include_hidden": True}, "dev1")
+    assert clean_hidden.get("include_hidden") is True
+    wire_hidden = phone_result("session.list", directory.listing(caller, "default", clean_hidden), hermes_wire=True)
+    ws_home = next(s for s in wire_hidden["sessions"] if s["id"] == main["session_id"])
+    assert ws_home["hidden"] == 1
+    assert ws_home["is_home"] is True
+    assert ws_home["is_dispatch"] is True
+    assert ws_home["title"] == "Bot Chat"

@@ -167,3 +167,103 @@ def test_drain_staged_removal_queue_fail_closed(tmp_path: Path, monkeypatch) -> 
     with sqlite3.connect(refs_db) as conn:
         flag = conn.execute("SELECT removed_from_playlist FROM playlist_kb_cards WHERE video_id='vid_valid_1'").fetchone()[0]
     assert flag == 1
+
+
+def test_process_playlist_batch_paginates_past_known_page_and_skips_unverified_index(tmp_path: Path, monkeypatch) -> None:
+    import jaeger_youtube.playlist_kb as pkb
+
+    def make_meta(vid: str) -> VideoMetadata:
+        return VideoMetadata(
+            playlist_id="PLPAGE",
+            playlist_item_id=f"PI_{vid}",
+            video_id=vid,
+            title=f"Video {vid}",
+            channel="Ch",
+            channel_id="UC",
+            published_at="2026-12-01T12:00:00Z",
+            added_at="2026-12-20T12:00:00Z",
+            duration_seconds=120,
+            view_count=100,
+            like_count=5,
+            comment_count=1,
+            like_rate_pct=5.0,
+            comment_rate_pct=1.0,
+            views_per_day=10.0,
+            tags=[],
+            chapters=[],
+            description="",
+            thumbnail_url="",
+            extracted_urls=[],
+        )
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    kb_dir = tmp_path / "kb"
+    refs_db = state_dir / "youtube_references.sqlite3"
+    seed_card = tmp_path / "seed.md"
+    seed_card.write_text("seed", encoding="utf-8")
+    for idx in range(15):
+        index_card_sqlite(
+            refs_db,
+            make_meta(f"known_{idx}"),
+            card_path=seed_card,
+            synthesis_mode="llm",
+            coverage=[],
+            assets=[],
+            card_text="seed",
+        )
+
+    pages_seen: list[str] = []
+
+    def fake_fetch(_sd, _pl, *, max_items=15, page_token=""):
+        pages_seen.append(page_token)
+        if not page_token:
+            return {
+                "playlist_id": "PLPAGE",
+                "total_results": 17,
+                "next_page_token": "PAGE_2",
+                "videos": [make_meta(f"known_{i}") for i in range(15)],
+            }
+        return {
+            "playlist_id": "PLPAGE",
+            "total_results": 17,
+            "next_page_token": "",
+            "videos": [make_meta("new_16"), make_meta("bad_17")],
+        }
+
+    monkeypatch.setattr(pkb, "fetch_playlist_batch", fake_fetch)
+    monkeypatch.setattr(
+        pkb,
+        "fetch_transcript_and_assets",
+        lambda meta, assets_dir, extract_keyframes=False: {
+            "transcript": "hello",
+            "hook_transcript": "hello",
+            "transcript_status": "ok",
+            "coverage": ["speech_transcript_vtt"],
+            "assets": [],
+        },
+    )
+
+    def fake_synth(meta, _extracted, **_kw):
+        if meta.video_id == "bad_17":
+            return "# Incomplete stub", "stub"
+        return (
+            "## Subject Knowledge\n- A\n\n## Filmmaking & Cinematography\n- B\n\n## YouTuber Metrics & Packaging\n- C\n"
+            + ("detail " * 60),
+            "llm",
+        )
+
+    monkeypatch.setattr(pkb, "synthesize_knowledge_card", fake_synth)
+    res = pkb.process_playlist_batch(
+        state_dir=state_dir,
+        knowledge_dir=kb_dir,
+        playlist_id="PLPAGE",
+        limit=2,
+        llm_fn=lambda _: "",
+    )
+    assert pages_seen == ["", "PAGE_2"]
+    assert res["playlist_total_results"] == 17
+    assert [it["video_id"] for it in res["items"]] == ["new_16", "bad_17"]
+    indexed = pkb.load_ingested_video_ids(refs_db)
+    assert "new_16" in indexed
+    assert "bad_17" not in indexed

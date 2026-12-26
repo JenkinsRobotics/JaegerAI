@@ -46,8 +46,12 @@ def find_grok_binary() -> str | None:
         return found
     for raw_dir in ("~/.grok/bin", "~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"):
         candidate = Path(raw_dir).expanduser() / "grok"
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        try:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+        except OSError:
+            logger.debug("Could not inspect Grok binary candidate %s", candidate, exc_info=True)
+            continue
     return None
 
 

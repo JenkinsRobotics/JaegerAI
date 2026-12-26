@@ -83,6 +83,7 @@ from .compat.hermes.phone_ws_rpc_dispatch import (
     PHONE_INSTALL_ID_KEY,
     PHONE_MODEL_SELECTOR_KEY,
     PHONE_MODELS_PROVIDER_KEY,
+    PHONE_RUNTIME_KEY,
     PHONE_ROUTING_PROVIDER_KEY,
     PHONE_ROUTING_UPDATER_KEY,
     PHONE_TOOLS_PROVIDER_KEY,
@@ -837,6 +838,149 @@ def _session_effort_info(app: web.Application, session_id: str, active_model: st
     }
 
 
+def _extract_group_send_text(params: Mapping[str, Any]) -> str:
+    raw_payload = params.get("payload") if isinstance(params.get("payload"), Mapping) else {}
+    return str(
+        raw_payload.get("text")
+        or raw_payload.get("content")
+        or raw_payload.get("message")
+        or params.get("text")
+        or params.get("content")
+        or params.get("message")
+        or ""
+    ).strip()
+
+
+def _record_group_member_reply(
+    state: Any,
+    gid: str,
+    reply_text: str,
+    *,
+    authority_gateway_id: str,
+    member: Mapping[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Append a Hermes-compatible `message.member` reply event into the group log & messages."""
+    from .compat.hermes.phone_ws_rpc_groups_ops import _room_event
+    from .compat.hermes.phone_ws_rpc_groups_relay import format_hermes_room
+
+    text = str(reply_text or "").strip()
+    if not text or state is None:
+        return None
+    groups = state.get_section("groups") or {}
+    grp = groups.get(gid)
+    if not isinstance(grp, dict):
+        return None
+    members = grp.get("members") or []
+    chosen = dict(member) if isinstance(member, Mapping) else (dict(members[0]) if members and isinstance(members[0], Mapping) else {})
+    profile = str(chosen.get("profile") or "default").strip() or "default"
+    member_id = str(chosen.get("member_id") or profile).strip() or "jaeger"
+    display_name = str(chosen.get("display_name") or ("Jaeger" if profile in ("default", "jaeger") else profile))
+    now = time.time()
+    next_seq = int(grp.get("latest_seq") or len(grp.get("messages") or [])) + 1
+    msg = {
+        "id": f"gmsg_{uuid.uuid4().hex[:8]}",
+        "seq": next_seq,
+        "sender": member_id,
+        "text": text[:16384],
+        "ts": now,
+    }
+    actor = {
+        "kind": "member",
+        "id": member_id,
+        "profile": profile,
+        "display_name": display_name,
+    }
+    ev = _room_event(
+        gid,
+        next_seq,
+        "message.member",
+        {"text": msg["text"], "message_id": msg["id"], "member_id": member_id, "profile": profile},
+        actor=actor,
+        authority_epoch=int(grp.get("authority_epoch") or 1),
+    )
+    updated = state.update_section(
+        "groups",
+        lambda s: {
+            **s,
+            gid: {
+                **s[gid],
+                "messages": [*(s[gid].get("messages") or [])[-199:], msg],
+                "log": [*(s[gid].get("log") or [])[-499:], ev],
+                "latest_seq": next_seq,
+                "revision": int(s[gid].get("revision") or 1) + 1,
+                "status": "idle",
+                "updated_at": now,
+            },
+        },
+    )
+    return {
+        "room_id": gid,
+        "event": ev,
+        "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id),
+    }
+
+
+async def _relay_group_turn_reply(
+    *,
+    gid: str,
+    group_sid: str,
+    baseline_count: int,
+    store: Any,
+    state: Any,
+    authority: Any,
+    subscriptions: Any,
+    authority_gateway_id: str,
+    timeout_s: float = 120.0,
+) -> None:
+    """Wait for the assistant reply on `sess_group_<gid>`, persist `message.member`, and push `groups.changed`."""
+    deadline = time.monotonic() + timeout_s
+    reply_text = ""
+    while time.monotonic() < deadline:
+        try:
+            rows = await asyncio.to_thread(store.list_messages, group_sid)
+        except Exception:
+            logger.debug("Stopped polling group session %s", group_sid, exc_info=True)
+            break
+        if isinstance(rows, list) and len(rows) > baseline_count:
+            for row in reversed(rows[baseline_count:]):
+                if isinstance(row, Mapping) and str(row.get("role") or "").lower() == "assistant":
+                    candidate = str(row.get("content") or "").strip()
+                    if candidate:
+                        reply_text = candidate
+                        break
+            if reply_text:
+                break
+        await asyncio.sleep(0.25)
+    if not reply_text:
+        return
+    recorded = _record_group_member_reply(state, gid, reply_text, authority_gateway_id=authority_gateway_id)
+    if recorded is None or subscriptions is None:
+        return
+    try:
+        await subscriptions.send({
+            "jsonrpc": "2.0",
+            "method": "event",
+            "params": {
+                "event": "groups.changed",
+                "type": "groups.changed",
+                "authority_epoch": getattr(authority, "authority_epoch", 1),
+                "timestamp_ms": _now_ms(),
+                "payload": {
+                    "room_ids": [gid],
+                    "room_id": gid,
+                    "action": "message.member",
+                    "event": recorded["event"],
+                    "room": recorded["room"],
+                },
+            },
+        })
+    except Exception:
+        logger.debug("Could not push groups.changed after member reply for %s", gid, exc_info=True)
+
+
+_GROUP_RELAY_TASKS: set[asyncio.Task[Any]] = set()
+
+
 def _dispatch_group_send_turn(
     ext: Mapping[str, Any],
     params: Mapping[str, Any],
@@ -845,27 +989,41 @@ def _dispatch_group_send_turn(
     authority: Any,
     caller: Any,
     pending: list[tuple[str, int]],
+    state: Any = None,
+    subscriptions: Any = None,
+    authority_gateway_id: str = "jaeger-local",
 ) -> None:
-    """Dispatch a `groups.send` message into its dedicated sanitized `sess_group_*` session."""
+    """Dispatch a `groups.send` message into its dedicated sanitized `sess_group_*` session and relay its reply."""
     if ext.get("replayed") or params.get("no_reply") or store is None:
         return
     gid = str(ext.get("room_id") or ext.get("group_id") or "").strip()
-    user_text = str(params.get("text") or params.get("content") or params.get("message") or "").strip()
+    user_text = _extract_group_send_text(params)
     if not gid or not user_text:
         return
     safe_gid = "".join(c if (c.isalnum() or c in "-_") else "_" for c in gid).strip("_") or "default"
     group_sid = f"sess_group_{safe_gid}"
-    idem = str(params.get("idempotency_key") or "").strip()
+    idem = str(params.get("idempotency_key") or params.get("event_id") or "").strip()
     input_id = f"grp_{safe_gid}_{idem[:32]}" if idem else f"grp_{uuid.uuid4().hex[:10]}"
     try:
         if hasattr(store, "get_session") and hasattr(store, "create_session") and store.get_session(group_sid) is None:
             store.create_session(title=f"Group · {gid}", session_id=group_sid)
+        baseline_count = len(store.list_messages(group_sid) or []) if hasattr(store, "list_messages") else 0
+        prompt_prefix = f"[Group {gid}]"
+        if state is not None:
+            grp = (state.get_section("groups") or {}).get(gid)
+            if isinstance(grp, Mapping):
+                ctx = grp.get("context") if isinstance(grp.get("context"), Mapping) else {}
+                purpose = str(ctx.get("purpose") or "").strip()
+                notes = str(ctx.get("notes") or "").strip()
+                if purpose or notes:
+                    bits = [b for b in (f"Purpose: {purpose}" if purpose else "", f"Notes: {notes}" if notes else "") if b]
+                    prompt_prefix = f"[Group {gid} | {' ; '.join(bits)}]"
         sub = authority.dispatch(
             "prompt.submit",
             {
                 "input_id": input_id,
                 "session_id": group_sid,
-                "prompt": f"[Group {gid}] {user_text}",
+                "prompt": f"{prompt_prefix} {user_text}",
             },
             lambda s, c: pending.append((s, c)),
             caller=caller,
@@ -876,23 +1034,102 @@ def _dispatch_group_send_turn(
                 gid,
                 sub.get("refusal_reason"),
             )
+            return
+        if state is not None and hasattr(store, "list_messages"):
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                loop = None
+            if loop is not None:
+                relay_task = loop.create_task(
+                    _relay_group_turn_reply(
+                        gid=gid,
+                        group_sid=group_sid,
+                        baseline_count=baseline_count,
+                        store=store,
+                        state=state,
+                        authority=authority,
+                        subscriptions=subscriptions,
+                        authority_gateway_id=authority_gateway_id,
+                    )
+                )
+                _GROUP_RELAY_TASKS.add(relay_task)
+                relay_task.add_done_callback(_GROUP_RELAY_TASKS.discard)
     except Exception:
         logging.getLogger(__name__).warning("Could not dispatch group turn for %s", gid, exc_info=True)
 
 
-async def _phone_model_options(listener, directory, caller, profile, params, phone_model, method):
-    if "phone:specialist" not in caller.scopes:
-        return model_options(phone_model())
+async def _phone_model_options(listener, directory, caller, profile, params, phone_model, method, *, app=None):
+    has_specialist = "phone:specialist" in caller.scopes
+    inv = None
+    if has_specialist and hasattr(listener, "model_inventory"):
+        inv = await listener.model_inventory()
+    elif caller.is_owner and app is not None:
+        mprov = app.get(PHONE_MODELS_PROVIDER_KEY)
+        if callable(mprov):
+            inv = await asyncio.to_thread(mprov)
+    if not isinstance(inv, dict) or not inv.get("models"):
+        if not has_specialist:
+            return model_options(phone_model())
+        inv = inv if isinstance(inv, dict) else {}
     from .compat.hermes.phone_catalog import picker
     selected = phone_model()
     if params.get("session_id"):
         row = directory.require_session(caller, params["session_id"], profile)
         selected = (row.get("metadata") or {}).get("model") or selected
-    inv = await listener.model_inventory()
-    picked = picker(inv, selected)
+    if not selected or str(selected).strip().lower() == "default":
+        selected = str(inv.get("active") or inv.get("selected_model") or "")
+    include_unconfigured = bool(params.get("include_unconfigured"))
+    picked = picker(inv, selected, include_unconfigured=include_unconfigured)
     if method == "models.list":
         return {**picked, "active": inv.get("active") or selected, "models": list(inv.get("models") or [])}
     return picked
+
+
+def _phone_clarify_rpc(method, params, app, store, authority, caller, pending):
+    if method == "clarify.lock":
+        sid = str(params.get("session_id") or "")
+        rid = str(params.get("request_id") or params.get("clarify_id") or "default")
+        if not sid:
+            raise ContractValidationError(4000, "session_id is required", field_path="session_id")
+        locks = app.setdefault("_phone_clarify_locks", {})
+        key = f"{sid}:{rid}"
+        owner = str(getattr(caller, "actor_id", "") or "phone")
+        existing = locks.get(key)
+        if existing and existing != owner:
+            raise ContractValidationError(4009, f"Clarify lock already held by {existing}")
+        if params.get("unlock") is True:
+            locks.pop(key, None)
+            return {"ok": True, "locked": False, "session_id": sid, "request_id": rid}
+        locks[key] = owner
+        return {"ok": True, "locked": True, "session_id": sid, "request_id": rid, "owner": owner}
+    sid = str(params.get("session_id") or "")
+    rid = str(params.get("prompt_id") or params.get("request_id") or params.get("clarify_id") or "")
+    (app.get("_phone_clarify_locks") or {}).pop(f"{sid}:{rid or 'default'}", None)
+    row = store.clarifications.get(rid) if (store is not None and rid) else None
+    if not sid and row is not None:
+        sid = str(row.get("session_id") or "")
+    raw_gen = params.get("execution_generation")
+    gen = int(raw_gen) if isinstance(raw_gen, int) and raw_gen > 0 else int((row or {}).get("generation") or 1)
+    raw_payload = params.get("payload")
+    if isinstance(raw_payload, dict):
+        resp_payload = dict(raw_payload)
+    else:
+        sel = params.get("selected_ids")
+        selected_ids = [str(x) for x in sel if str(x).strip()] if isinstance(sel, (list, tuple)) else []
+        text_ans = params.get("freeform_text")
+        if text_ans is None:
+            text_ans = params.get("response") if "response" in params else params.get("answer", "")
+        if isinstance(text_ans, dict):
+            selected_ids = [str(x) for x in (text_ans.get("selected_ids") or selected_ids) if str(x).strip()]
+            text_ans = text_ans.get("freeform_text") or text_ans.get("text") or ""
+        resp_payload = {"selected_ids": selected_ids, "freeform_text": str(text_ans or "")}
+    return authority.dispatch(
+        "request.respond",
+        {"prompt_id": rid, "session_id": sid, "execution_generation": max(1, gen), "payload": resp_payload},
+        lambda s, c: pending.append((s, c)),
+        caller=caller,
+    )
 
 
 async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscriptions, pending, profile):
@@ -940,37 +1177,8 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             lambda s, c: pending.append((s, c)),
             caller=caller,
         )
-    if method == "clarify.lock":
-        sid = str(params.get("session_id") or "")
-        rid = str(params.get("request_id") or params.get("clarify_id") or "default")
-        if not sid:
-            raise ContractValidationError(4000, "session_id is required", field_path="session_id")
-        locks = app.setdefault("_phone_clarify_locks", {})
-        key = f"{sid}:{rid}"
-        owner = str(getattr(caller, "actor_id", "") or "phone")
-        existing = locks.get(key)
-        if existing and existing != owner:
-            raise ContractValidationError(4009, f"Clarify lock already held by {existing}")
-        if params.get("unlock") is True:
-            locks.pop(key, None)
-            return {"ok": True, "locked": False, "session_id": sid, "request_id": rid}
-        locks[key] = owner
-        return {"ok": True, "locked": True, "session_id": sid, "request_id": rid, "owner": owner}
-    if method == "clarify.respond":
-        sid = str(params.get("session_id") or "")
-        rid = str(params.get("request_id") or params.get("clarify_id") or "")
-        locks = app.get("_phone_clarify_locks") or {}
-        locks.pop(f"{sid}:{rid or 'default'}", None)
-        return authority.dispatch(
-            "request.respond",
-            {
-                "session_id": sid,
-                "request_id": rid,
-                "response": params.get("response") if "response" in params else params.get("answer", ""),
-            },
-            lambda s, c: pending.append((s, c)),
-            caller=caller,
-        )
+    if method in ("clarify.lock", "clarify.respond"):
+        return _phone_clarify_rpc(method, params, app, store, authority, caller, pending)
     if method == "session.close":
         # The phone releases only its own subscription. A Mac can still be following the turn.
         return await subscriptions.detach(params.get("session_id"))
@@ -1032,9 +1240,9 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             })
         return res
     if method in ("model.options", "models.list"):
-        return await _phone_model_options(listener, directory, caller, profile, params, phone_model, method)
+        return await _phone_model_options(listener, directory, caller, profile, params, phone_model, method, app=app)
     if method == "session.active_list":
-        listing = directory.listing(caller, profile, {"limit": 100})
+        listing = directory.listing(caller, profile, {"limit": 100, "include_hidden": True})
         return active_sessions(listing["sessions"], params.get("current_session_id"),
                                subscriptions.attached(), phone_model())
     if method == "profiles.list":
@@ -1056,6 +1264,8 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
             tools_provider=_tprov if callable(_tprov) else None,
             models_provider=_mprov if callable(_mprov) else None,
             install_id=str(app.get(PHONE_INSTALL_ID_KEY) or getattr(listener, "install_id", "") or ""),
+            runtime=app.get(PHONE_RUNTIME_KEY),
+            subscribe=lambda s, c: pending.append((s, c)),
         )
         if ext is not None:
             if method == "groups.send" and isinstance(params, Mapping):
@@ -1066,6 +1276,9 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
                     authority=authority,
                     caller=caller,
                     pending=pending,
+                    state=_pstate,
+                    subscriptions=subscriptions,
+                    authority_gateway_id=str(app.get(PHONE_INSTALL_ID_KEY) or getattr(listener, "install_id", "") or "jaeger-local"),
                 )
             push = post_rpc_push_event(method, ext, params if isinstance(params, dict) else {})
             if push is not None:
@@ -1234,7 +1447,7 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                     if profile != "default" and "phone:specialist" not in caller.scopes:
                         raise ContractValidationError(4003, "Profile unavailable on this pairing")
                     result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
-                    if method in ("profiles.list", "session.list", "session.create", "session.resume", "session.active_list"):
+                    if method in ("profiles.list", "session.list", "session.create", "session.resume", "session.active_list", "command.dispatch", "slash.exec"):
                         cnt = len(result.get("sessions") or result.get("profiles") or []) if isinstance(result, dict) else 0
                         logger.warning("[phone-ws] ok method=%s profile=%s pkeys=%s count=%d",
                                        method, profile, sorted(params.keys()) if isinstance(params, dict) else [], cnt)
@@ -1255,6 +1468,8 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                             tools_provider=_tprov if callable(_tprov) else None,
                             models_provider=_mprov if callable(_mprov) else None,
                             install_id=str(app.get(PHONE_INSTALL_ID_KEY) or ""),
+                            runtime=app.get(PHONE_RUNTIME_KEY),
+                            subscribe=lambda s, c, _ps=pending_subs: _ps.append((s, c)),
                         )
                         if method == "groups.send" and isinstance(result, Mapping) and isinstance(params, Mapping):
                             _dispatch_group_send_turn(
@@ -1264,6 +1479,9 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                                 authority=authority,
                                 caller=caller,
                                 pending=pending_subs,
+                                state=_pstate,
+                                subscriptions=subscriptions,
+                                authority_gateway_id=str(app.get(PHONE_INSTALL_ID_KEY) or "jaeger-local"),
                             )
                     else:
                         result = authority.dispatch(method, params, lambda s, c, _ps=pending_subs: _ps.append((s, c)), caller=caller)
@@ -1380,7 +1598,7 @@ def register_canonical_ws_routes(
         caller = CallerContext("owner:phone:" + device_id, frozenset({"chat", "phone:approve"}), True, False)
         if method == "phone.home":
             profile = directory.select(params)
-            hid = home_id(profile)
+            hid = home_id(profile, store)
             info = model_options(phone_model())
             home = dict(model=info["model"], provider=info["provider"], chat=None)
             if profile == "default":

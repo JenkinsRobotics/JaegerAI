@@ -13,7 +13,7 @@ from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_j
 _log = logging.getLogger(__name__)
 
 
-def _jaeger_agent_roster(state: PhoneBridgeState) -> list[dict[str, Any]]:
+def _jaeger_agent_roster(state: PhoneBridgeState, store: Any = None) -> list[dict[str, Any]]:
     descs = state.get_section("profile_descriptions")
     models = state.get_section("model_assignments")
     active = str(state.get_section("profile_overrides").get("active") or "default")
@@ -43,14 +43,14 @@ def _jaeger_agent_roster(state: PhoneBridgeState) -> list[dict[str, Any]]:
 
         for agent in getattr(jaeger_cognition, "BUILTIN_SPECIALIST_AGENTS", ()):
             d = agent.to_dict() if hasattr(agent, "to_dict") else {}
-            aid = str(d.get("id") or d.get("name") or "").strip()
+            aid = str(d.get("agent_id") or d.get("id") or d.get("name") or "").strip()
             if not aid or aid == "default":
                 continue
             ap, am = _model_for(aid)
             roster.append({
                 "id": aid,
                 "name": aid,
-                "display_name": str(d.get("display_name") or d.get("title") or aid.replace("_", " ").title()),
+                "display_name": str(d.get("display_name") or d.get("name") or d.get("title") or aid.replace("_", " ").title()),
                 "description": str(descs.get(aid) or d.get("description") or ""),
                 "active": active == aid,
                 "provider": ap,
@@ -60,6 +60,30 @@ def _jaeger_agent_roster(state: PhoneBridgeState) -> list[dict[str, Any]]:
             })
     except ImportError as exc:
         _log.debug("jaeger_cognition unavailable while building agent roster: %s", exc)
+    if store is not None:
+        try:
+            from ...agent_registry import list_canonical_agents
+
+            seen_so_far = {r["id"] for r in roster}
+            for canon in list_canonical_agents(store=store):
+                cid = str(canon.get("agent_id") or "").strip()
+                if not cid or cid in seen_so_far:
+                    continue
+                seen_so_far.add(cid)
+                cp, cm = _model_for(cid)
+                roster.append({
+                    "id": cid,
+                    "name": cid,
+                    "display_name": str(canon.get("name") or cid),
+                    "description": str(descs.get(cid) or canon.get("description") or ""),
+                    "active": active == cid,
+                    "provider": cp,
+                    "model": cm,
+                    "source": "jaeger",
+                    "backend": "jaeger",
+                })
+        except Exception:  # noqa: BLE001
+            _log.debug("Could not merge store canonical agents into phone roster", exc_info=True)
     seen = {r["id"] for r in roster}
     for cid, citem in state.get_section("custom_profiles").items():
         if not isinstance(citem, dict) or cid in seen:
@@ -93,13 +117,13 @@ def register_phone_agent_history_routes(
 
     async def list_agents(request: web.Request) -> web.Response:
         await require_auth(request)
-        agents = _jaeger_agent_roster(state)
+        agents = _jaeger_agent_roster(state, store=store)
         return no_store_json({"agents": agents, "total": len(agents), "backend": "jaeger"})
 
     async def get_agent_detail(request: web.Request) -> web.Response:
         await require_auth(request)
         aid = request.match_info["agent_id"]
-        for row in _jaeger_agent_roster(state):
+        for row in _jaeger_agent_roster(state, store=store):
             if row["id"] == aid:
                 return no_store_json(row)
         return json_error(404, f"Agent '{aid}' not found.")
@@ -108,7 +132,7 @@ def register_phone_agent_history_routes(
         await require_auth(request)
         name = request.match_info["name"]
         souls = state.get_section("profile_souls")
-        for row in _jaeger_agent_roster(state):
+        for row in _jaeger_agent_roster(state, store=store):
             if row["name"] == name:
                 return no_store_json({**row, "soul": str(souls.get(name) or "")})
         return json_error(404, f"Profile '{name}' not found.")

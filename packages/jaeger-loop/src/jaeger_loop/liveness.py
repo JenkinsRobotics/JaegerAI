@@ -8,12 +8,14 @@ tool subprocess) and aborts them cleanly under a lock-verified
 
 from __future__ import annotations
 
+import contextlib
+from contextvars import ContextVar
 import logging
 import math
 import os
 import threading
 import time
-from typing import Callable, NamedTuple
+from typing import Callable, Iterator, NamedTuple
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +129,7 @@ class TurnLivenessWatchdog:
         self._meter = AwakeIdleMeter(awake_clock=awake_clock)
         self._generation = max(1, int(generation))
         self._activity_ts = self._meter.touch()
+        self._paused_depth = 0
         self._active = True
         self._fired = False
         self._thread: threading.Thread | None = None
@@ -135,6 +138,24 @@ class TurnLivenessWatchdog:
     def fired(self) -> bool:
         with self._lock:
             return self._fired
+
+    @property
+    def is_paused(self) -> bool:
+        with self._lock:
+            return self._paused_depth > 0
+
+    def pause(self) -> None:
+        """Temporarily suspend idle-timeout checks (e.g. while waiting on human approval/clarification)."""
+        with self._lock:
+            self._paused_depth += 1
+            self._activity_ts = self._meter.touch()
+
+    def resume(self) -> None:
+        """Resume idle-timeout checks and reset awake activity baseline."""
+        with self._lock:
+            if self._paused_depth > 0:
+                self._paused_depth -= 1
+            self._activity_ts = self._meter.touch()
 
     def touch(self, *, label: str = "") -> float:
         """Stamp fresh awake activity so an active turn is never aborted."""
@@ -168,6 +189,9 @@ class TurnLivenessWatchdog:
         with self._lock:
             if not self._active or self._fired:
                 return None
+            if self._paused_depth > 0:
+                self._activity_ts = self._meter.touch()
+                return None
             idle_s = self._meter.idle_seconds()
             if idle_s < self._timeout_s:
                 return None
@@ -199,7 +223,44 @@ class TurnLivenessWatchdog:
             self._stop.wait(min(self._poll_s, max(MIN_TURN_LIVENESS_POLL_S, self._timeout_s / 3.0)))
 
 
+ACTIVE_LIVENESS_WATCHDOG: ContextVar[TurnLivenessWatchdog | None] = ContextVar(
+    "jaeger_active_liveness_watchdog", default=None
+)
+
+
+@contextlib.contextmanager
+def bind_liveness_watchdog(watchdog: TurnLivenessWatchdog | None) -> Iterator[None]:
+    """Bind the active TurnLivenessWatchdog to the current execution context."""
+    token = ACTIVE_LIVENESS_WATCHDOG.set(watchdog)
+    try:
+        yield
+    finally:
+        ACTIVE_LIVENESS_WATCHDOG.reset(token)
+
+
+@contextlib.contextmanager
+def pause_active_liveness_watchdog() -> Iterator[None]:
+    """Pause the context-bound TurnLivenessWatchdog while waiting on owner input/approval."""
+    wd = ACTIVE_LIVENESS_WATCHDOG.get()
+    if wd is None:
+        yield
+        return
+    wd.pause()
+    try:
+        yield
+    finally:
+        wd.resume()
+
+
+def touch_active_liveness_watchdog(label: str = "") -> None:
+    """Touch the context-bound TurnLivenessWatchdog if one is active."""
+    wd = ACTIVE_LIVENESS_WATCHDOG.get()
+    if wd is not None:
+        wd.touch(label=label)
+
+
 __all__ = [
+    "ACTIVE_LIVENESS_WATCHDOG",
     "ActivitySnapshot",
     "AwakeIdleMeter",
     "DEFAULT_TURN_LIVENESS_POLL_S",
@@ -207,6 +268,9 @@ __all__ = [
     "ENV_TURN_LIVENESS_POLL_S",
     "ENV_TURN_LIVENESS_TIMEOUT_S",
     "TurnLivenessWatchdog",
+    "bind_liveness_watchdog",
+    "pause_active_liveness_watchdog",
     "read_awake_clock",
     "resolve_turn_liveness_settings",
+    "touch_active_liveness_watchdog",
 ]

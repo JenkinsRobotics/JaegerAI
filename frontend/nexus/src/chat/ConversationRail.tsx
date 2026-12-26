@@ -57,6 +57,7 @@ export type ConversationRailProps = {
   onNew: () => void;
   api?: import('../gateway/index.ts').Gateway['navigation'];
   onStart?: (agents: string[], title?: string) => Promise<void>;
+  onOpenPersistent?: (agentId: string) => Promise<void>;
   onDetails?: () => void;
   onSelect: (sessionId: string) => void;
   onRename: (sessionId: string, title: string) => void;
@@ -86,6 +87,7 @@ export type ConversationRailProps = {
 export function ConversationRail({
   api,
   onStart,
+  onOpenPersistent,
   onDetails,
   sessions,
   needsInputSessionIds,
@@ -187,7 +189,7 @@ export function ConversationRail({
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(true);
-  const [agentOpen, setAgentOpen] = useState(true);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [peerOpenMap, setPeerOpenMap] = useState<Record<string, boolean>>({});
   const [peerOlderOpen, setPeerOlderOpen] = useState<Record<string, boolean>>({});
   const [olderOpen, setOlderOpen] = useState(false);
@@ -624,15 +626,29 @@ export function ConversationRail({
       : partitionIdleByAge(pIdle, idleHideHours, selectedId);
     const isPeerOlderOpen = Boolean(peerOlderOpen[agent.id]);
 
+    const peerPersistent = agentAllSessions.find(
+      (s) => s.isHome || s.sessionId === `sess_phone_home_${normalizedId}`,
+    );
+    const isPeerPersistentSelected = Boolean(
+      selectedId && (
+        (peerPersistent && selectedId === peerPersistent.sessionId) ||
+        selectedId === `sess_phone_home_${normalizedId}`
+      ),
+    );
+
     const openOrStartPeer = () => {
-      const latest = agentAllSessions[0];
-      if (latest) onSelect(latest.sessionId);
+      if (onOpenPersistent) {
+        void onOpenPersistent(agent.id);
+        return;
+      }
+      const target = peerPersistent ?? agentAllSessions[0];
+      if (target) onSelect(target.sessionId);
       else void submit([agent.id]);
     };
 
     return (
       <div key={agent.id} className="nx-rail-agent nx-rail-agent-peer" data-open={isExpanded || undefined}>
-        <div className="nx-rail-agent-head">
+        <div className="nx-rail-agent-head" data-selected={isPeerPersistentSelected ? 'true' : undefined}>
           <span className="nx-rail-orb" style={{ background: orbGradients[(idx + 1) % orbGradients.length] }} aria-hidden="true">
             <Bot size={15} />
           </span>
@@ -640,7 +656,7 @@ export function ConversationRail({
             type="button"
             className="nx-rail-agent-text"
             onClick={openOrStartPeer}
-            title={agentAllSessions[0] ? `Resume chat with ${fullLabel}` : `Chat with ${fullLabel}`}
+            title={`Open ${fullLabel} persistent chat`}
           >
             <span className="nx-rail-agent-name">
               {agentPrefs[agent.id]?.pinned ? <Pin size={11} className="nx-chat-rail-pin-badge" aria-label="Pinned agent" /> : null}
@@ -827,10 +843,30 @@ export function ConversationRail({
             <span className="nx-rail-section-label">Pinned</span>
           </div>
           <div className="nx-rail-pinned-body">
+            {(() => {
+              const primaryPersistent = primaryDirectAll.find(
+                (s) => s.isDispatcher || s.isDispatch || s.isHome || s.sessionId === 'sess_jaeger_chat',
+              );
+              const isPrimaryPersistentSelected = Boolean(
+                selectedId && (
+                  (primaryPersistent && selectedId === primaryPersistent.sessionId) ||
+                  selectedId === 'sess_jaeger_chat'
+                ),
+              );
+              const openPrimaryPersistent = () => {
+                if (onOpenPersistent) {
+                  void onOpenPersistent(primaryAgentId);
+                  return;
+                }
+                const target = primaryPersistent ?? primaryDirectAll[0];
+                if (target) onSelect(target.sessionId);
+                else void newChat();
+              };
+              return (
             <div className="nx-rail-agent" data-open={agentOpen || undefined}>
-              <div className="nx-rail-agent-head nx-rail-agent-head-primary">
+              <div className="nx-rail-agent-head nx-rail-agent-head-primary" data-selected={isPrimaryPersistentSelected ? 'true' : undefined}>
                 <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={16} /></span>
-                <button type="button" className="nx-rail-agent-text" aria-label={`Agent actions: ${agentName}`} onClick={() => pick(panel === 'agent' ? null : 'agent')}>
+                <button type="button" className="nx-rail-agent-text" title={`Open ${agentName} persistent chat`} aria-label={`Open ${agentName} persistent chat`} onClick={openPrimaryPersistent}>
                   <span className="nx-rail-agent-name">
                     <span>{agentName}</span>
                     <span className="nx-dispatcher-badge">Dispatcher</span>
@@ -849,7 +885,7 @@ export function ConversationRail({
                   </button>
                 </span>
                 <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={agentOpen ? `Collapse: ${agentName}` : `Expand: ${agentName}`} aria-expanded={agentOpen} onClick={() => setAgentOpen((o) => !o)}>
-                  <ChevronDown size={14} className="nx-rail-chevron" />
+                  <ChevronDown size={14} className="nx-rail-chevron" data-folded={!agentOpen ? '' : undefined} />
                 </button>
               </div>
               {agentOpen ? (
@@ -984,6 +1020,8 @@ export function ConversationRail({
                 </div>
               ) : null}
             </div>
+              );
+            })()}
             {pinnedPeerAgents.map((agent, idx) => renderPeerAgentCard(agent, idx, visibleOtherAgents.length))}
             {pinnedGroupSessions.length > 0 ? (
               <div className="nx-rail-group-list">

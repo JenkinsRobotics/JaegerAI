@@ -30,7 +30,9 @@ from .http_transport import ModelCallCancelled, check_cancelled, is_loopback, po
 logger = logging.getLogger(__name__)
 
 StreamSink = Callable[[str, str], None]
+ActivityHeartbeat = Callable[[str], None]
 _stream_sink_var: ContextVar[StreamSink | None] = ContextVar("jaeger_model_stream_sink", default=None)
+_activity_heartbeat_var: ContextVar[ActivityHeartbeat | None] = ContextVar("jaeger_model_activity_heartbeat", default=None)
 
 
 @contextlib.contextmanager
@@ -41,6 +43,26 @@ def bind_stream_sink(sink: StreamSink | None) -> Iterator[None]:
         yield
     finally:
         _stream_sink_var.reset(token)
+
+
+@contextlib.contextmanager
+def bind_activity_heartbeat(callback: ActivityHeartbeat | None) -> Iterator[None]:
+    """Bind a lightweight provider activity callback invoked on any streamed chunk/tool-arg frame."""
+    token = _activity_heartbeat_var.set(callback)
+    try:
+        yield
+    finally:
+        _activity_heartbeat_var.reset(token)
+
+
+def emit_activity_heartbeat(label: str = "stream") -> None:
+    """Signal forward progress from any streaming model transport (including tool JSON deltas)."""
+    hb = _activity_heartbeat_var.get()
+    if hb is not None:
+        try:
+            hb(label)
+        except Exception:  # noqa: BLE001
+            logger.debug("Activity heartbeat callback failed", exc_info=True)
 
 
 class PartialModelStreamError(RuntimeError):
@@ -88,6 +110,7 @@ def invoke_model_attempt(
 def _emit_delta(kind: str, delta: str) -> None:
     if not delta:
         return
+    emit_activity_heartbeat(kind)
     sink = _stream_sink_var.get()
     if sink is not None:
         try:
@@ -129,6 +152,7 @@ def _post_stream_lines(
     with post_response(url, payload, headers, timeout_s, cancel_event, _open_http) as resp:
         for raw_line in resp:
             check_cancelled(cancel_event)
+            emit_activity_heartbeat("http_stream_line")
             yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
 
 

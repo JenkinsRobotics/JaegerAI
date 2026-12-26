@@ -11,7 +11,7 @@ import re
 import time
 from collections.abc import Mapping
 from contextlib import suppress
-from dataclasses import is_dataclass, replace
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -65,7 +65,7 @@ from ..prompt_composer import (
     compose_domain_prompt,
 )
 from ..sse_middleware import _CheckpointDiffMiddleware, _SseLoopMiddleware
-from ..store import MAIN_CHAT_SESSION_ID
+from ..store import MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
 from ..stream import SessionEventHub
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
 from . import _ACTIVE_TURN_CONTEXT
@@ -74,7 +74,7 @@ from .character_catalog_service import (
     CharacterUnavailable,
     resolve_run_character_and_agent,
 )
-from .execution_mode_service import get_effective_session_mode
+from .execution_mode_service import get_effective_session_mode, set_session_mode
 from .memory_wiki_service import memory_snapshot_block, skills_index_prompt_block
 from .target_clarification import ClarifyTarget, missing_target
 from .task_continuity import ScopedToolsetRouter as _ScopedToolsetRouter
@@ -88,7 +88,14 @@ from .turn_context_builder import (
     try_slash_command,
     volatile_turn_tail,
 )
-from .turn_execution_settlement import chat_goal, settle_turn_execution
+from .turn_execution_settlement import (
+    chat_goal,
+    configured_remote_aliases as _configured_remote_aliases,
+    guard_fallback_legs as _guard_fallback_legs,
+    proactive_initiative_enabled as _proactive_initiative_enabled,
+    settle_turn_execution,
+    turn_budget_profile,
+)
 from .turn_model_router import (
     UnconfiguredModel,
     guard_with_preflight,
@@ -122,95 +129,6 @@ _VISUAL_PROMPT_RE = re.compile(
     r"compare|comparison|table|chart|benchmark|visuali[sz]e|pipeline\s+flow)\b",
     re.IGNORECASE,
 )
-
-
-def _configured_remote_aliases(rt: Any) -> tuple[str, ...]:
-    try:
-        hosts_fn = getattr(getattr(rt, "remote_hosts", None), "list_public", None)
-        if not callable(hosts_fn):
-            return ()
-        return tuple(
-            str(h.get("alias") or "").strip()
-            for h in hosts_fn()
-            if isinstance(h, Mapping) and h.get("enabled", True) and str(h.get("alias") or "").strip()
-        )
-    except Exception:  # noqa: BLE001
-        return ()
-
-
-def _proactive_initiative_enabled(rt: Any) -> bool:
-    init_obj = getattr(rt, "initiative", None)
-    if init_obj is None:
-        return False
-    if callable(getattr(init_obj, "is_enabled", None)):
-        return bool(init_obj.is_enabled())
-    if callable(getattr(init_obj, "get_config", None)):
-        return bool((init_obj.get_config() or {}).get("enabled"))
-    cfg = getattr(init_obj, "config", None)
-    return bool(getattr(cfg, "enabled", False)) if cfg is not None else False
-
-
-def turn_budget_profile(rt: Any) -> dict[str, int]:
-    """Scale the bounded agent loop with the owner-selected reasoning effort."""
-    effort = str(rt.routing.load().reasoning_effort or "medium").strip().lower()
-    profiles = {
-        "none": {"max_steps": 10, "extra_slices": 0, "max_tool_calls": 10, "max_read_stall": 4,
-                 "max_mutating_calls_per_step": 2},
-        "minimal": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
-                    "max_mutating_calls_per_step": 2},
-        "low": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 4,
-                "max_mutating_calls_per_step": 2},
-        "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
-                   "max_mutating_calls_per_step": 4},
-        "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
-                 "max_mutating_calls_per_step": 8},
-        "xhigh": {"max_steps": 56, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
-                  "max_mutating_calls_per_step": 8},
-        "max": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
-                "max_mutating_calls_per_step": 8},
-        "ultra": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
-                  "max_mutating_calls_per_step": 8},
-    }
-    profile = dict(profiles.get(effort, profiles["medium"]))
-    if os.environ.get("JAEGER_MAX_STEPS", "").strip():
-        profile["max_steps"] = max(4, min(int(os.environ["JAEGER_MAX_STEPS"]), 64))
-    if os.environ.get("JAEGER_MAX_TOOL_CALLS", "").strip():
-        profile["max_tool_calls"] = max(4, min(int(os.environ["JAEGER_MAX_TOOL_CALLS"]), 64))
-    return profile
-
-
-def _guard_fallback_legs(turn_model: Any, guard: Any) -> Any:
-    """Governor-guard the fallback legs of a local-primary turn model.
-
-    guard_with_preflight wraps the turn model in PreflightGuardedModel, which is
-    not a dataclass but forwards fallbacks from the inner model. Calling
-    dataclasses.replace on that wrapper raised "TypeError: replace() should be
-    called on dataclass instances" and interrupted every local chat turn. Guard
-    the legs on the inner dataclass instead and keep the preflight wrapper.
-    """
-    wrapper = None
-    target = turn_model
-    if not is_dataclass(target):
-        inner = getattr(target, "_inner", None)
-        if inner is not None and is_dataclass(inner) and not isinstance(inner, type):
-            wrapper, target = target, inner
-    if not is_dataclass(target) or isinstance(target, type):
-        return turn_model
-    fields = set(getattr(target, "__dataclass_fields__", {}))
-    updates: dict[str, Any] = {}
-    if "fallbacks" in fields:
-        updates["fallbacks"] = tuple(guard(fb) for fb in (getattr(target, "fallbacks", ()) or ()))
-    if "overflow_fallbacks" in fields:
-        updates["overflow_fallbacks"] = tuple(
-            guard(fb) for fb in (getattr(target, "overflow_fallbacks", ()) or ())
-        )
-    if not updates:
-        return turn_model
-    guarded = replace(target, **updates)
-    if wrapper is not None:
-        wrapper._inner = guarded
-        return turn_model
-    return guarded
 
 
 def execute_turn(
@@ -257,6 +175,8 @@ def _execute_turn_inner(
     run_ctx_initial = ACTIVE_RUN_CONTEXT.get()
     if run_ctx_initial is None:
         run_ctx_initial = {}
+    if getattr(rt, "reactive_wake", None) is not None:
+        rt.reactive_wake.note_turn_started(session_id, is_reactive=bool(run_ctx_initial.get("reactive_wake")))
 
     def unavailable(scope: str) -> Mapping[str, Any]:
         run_ctx_initial["journal_excluded"] = True
@@ -341,22 +261,43 @@ def _execute_turn_inner(
     settings = rt.store.awake.chat_settings() if share_owner_context else {}
     recall = settings.get("chat_recall") is True
     reflect = owner_actions and active_char is None and settings.get("turn_reflection") is True
+    workflow_prompt: str | None = None
+    workflow_meta: dict[str, Any] = {}
     goal_reply = rt._chat_goal(session_id, prompt, images) if owner_actions else None
     if goal_reply is not None:
-        hub.publish(session_id, "text.delta", {"delta": goal_reply["content"]}, generation=generation)
-        return goal_reply
+        if isinstance(goal_reply, Mapping) and goal_reply.get("delegate_prompt"):
+            workflow_prompt = str(goal_reply["delegate_prompt"])
+            if isinstance(goal_reply.get("workflow_meta"), Mapping):
+                workflow_meta = dict(goal_reply["workflow_meta"])
+        else:
+            hub.publish(session_id, "text.delta", {"delta": goal_reply["content"]}, generation=generation)
+            return goal_reply
     owner_profile_context = ""
     intake = ACTIVE_RUN_CONTEXT.get() or {}
-    if owner_actions and session_id == getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID) and intake.get("owner_local"):
+    dispatch_sid = resolve_dispatch_session_id(rt)
+    if owner_actions and session_id == dispatch_sid and intake.get("owner_local"):
         try:
             rt.identity.owner_model.observe(prompt, session_id=session_id, message_id=intake.get("message_id"))
             owner_profile_context = rt.identity.owner_model.chat_context()
         except (OSError, ValueError):
             pass
-    if share_owner_context and not offline and prompt.lstrip().startswith("/"):
-        slash_res = try_slash_command(rt, session_id, prompt, generation, hub)
-        if slash_res is not None:
-            return slash_res
+    if share_owner_context and not offline and "/" in prompt and workflow_prompt is None:
+        if prompt.lstrip().startswith("/"):
+            slash_res = try_slash_command(rt, session_id, prompt, generation, hub)
+            if slash_res is not None:
+                return slash_res
+        from .slash_commands import expand_workflow_slash_command
+
+        expanded = expand_workflow_slash_command(prompt, rt=rt)
+        if expanded is not None:
+            workflow_prompt, workflow_meta = expanded
+            if workflow_meta.get("goal_mode") and owner_actions:
+                # Inline `/goal` anywhere in a prompt also persists the goal durably!
+                from .turn_execution_settlement import persist_inline_goal
+
+                goal_obj = persist_inline_goal(rt, session_id, prompt, str(workflow_meta.get("goal_text") or ""))
+                if goal_obj is not None:
+                    workflow_prompt = f"[Saved persistent goal `{goal_obj['goal_id']}`]\n" + workflow_prompt
     bot_override = str(getattr(direct_bot, "model_override", "") or "").strip()
     session_model_override = ""
     session_local_only = False
@@ -447,7 +388,7 @@ def _execute_turn_inner(
     acquired = False
     turn_tools = None
     try:
-        effective_prompt = prompt
+        effective_prompt = workflow_prompt or prompt
         saved_imgs = list((ACTIVE_RUN_CONTEXT.get() or {}).get("image_attachments") or [])
         voice_turn = bool((ACTIVE_RUN_CONTEXT.get() or {}).get("voice_mode"))
         if not offline and not images and share_owner_context:
@@ -539,6 +480,8 @@ def _execute_turn_inner(
             and not (images or saved_imgs or recent_verbatim_newest or digest_prompt_note)
             and effective_prompt == prompt and missing_target(prompt)
         )
+        if workflow_meta.get("force_agent_mode") and get_effective_session_mode(rt, session_id) == AgentMode.PLAN:
+            set_session_mode(rt, session_id, "agent")
         session_mode = get_effective_session_mode(rt, session_id)
         available_tool_names = [
             str(t.get("name") or "")
@@ -559,14 +502,21 @@ def _execute_turn_inner(
             offline=offline, session_id=session_id,
         )
         available_tool_names = [row["name"] for row in tool_gate.list_tools()]
-        is_local_owner_chat = session_id == getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID) and bool(
+        is_local_owner_chat = session_id == dispatch_sid and bool(
             OWNER_SCHEDULE_PROPOSAL_ALLOWED.get() or intake.get("owner_local", False)
         )
-        promoted_tools = (
-            ("propose_work_plan",)
-            if (owner_actions and is_local_owner_chat and "propose_work_plan" in available_tool_names and _proactive_initiative_enabled(rt))
-            else ()
-        )
+        promoted_list: list[str] = []
+        if (
+            owner_actions
+            and is_local_owner_chat
+            and "propose_work_plan" in available_tool_names
+            and (_proactive_initiative_enabled(rt) or bool(workflow_meta.get("workflows")))
+        ):
+            promoted_list.append("propose_work_plan")
+        for tool_name in workflow_meta.get("promoted_tools") or ():
+            if tool_name in available_tool_names and tool_name not in promoted_list:
+                promoted_list.append(tool_name)
+        promoted_tools = tuple(promoted_list)
         remote_aliases = _configured_remote_aliases(rt)
         base_router = DomainToolsetRouter(
             extra_domain_keywords={"remote_nodes": remote_aliases} if remote_aliases else None
@@ -647,6 +597,15 @@ def _execute_turn_inner(
             if (not guest and "load_workspace_skill" in available_tool_names)
             else ""
         )
+        turn_read_only_override = bool(workflow_meta.get("read_only_turn"))
+        turn_extra_allowed_tools = frozenset(workflow_meta.get("extra_allowed_tools") or ())
+        effective_effort = str(rt.routing.load().reasoning_effort or "medium").strip().lower()
+        if workflow_meta.get("elevate_effort") and effective_effort in ("none", "minimal", "low", "medium"):
+            effective_effort = "high"
+        if workflow_meta.get("workflows"):
+            run_ctx_initial["slash_workflows"] = tuple(workflow_meta["workflows"])
+        if workflow_meta.get("plan_review_only"):
+            run_ctx_initial["slash_plan_review_only"] = True
         loop = AgentLoop(
             model=turn_model,
             tools=tool_gate,
@@ -656,7 +615,8 @@ def _execute_turn_inner(
             middlewares=[
                 PlanModeMiddleware(
                     is_read_only=turn_tools.is_read_only,
-                    mode_getter=lambda: get_effective_session_mode(rt, session_id),
+                    mode_getter=lambda: AgentMode.PLAN if turn_read_only_override else get_effective_session_mode(rt, session_id),
+                    extra_allowed_tools=turn_extra_allowed_tools,
                 ),
                 hook_mw,
                 checkpoint_mw,
@@ -683,7 +643,7 @@ def _execute_turn_inner(
                     "xhigh": "\nReasoning effort: extra high. Think thoroughly, examine edge cases, and verify every assumption before answering.",
                     "max": "\nReasoning effort: max. Apply deep systematic analysis and verify every assumption and edge case.",
                     "ultra": "\nReasoning effort: ultra. Apply maximum-depth analysis, double-check all edge cases, and verify rigorously.",
-                }.get(str(rt.routing.load().reasoning_effort or "medium").strip().lower(), "")
+                }.get(effective_effort, "")
                 + static_rules
                 + (("\n" + project_context_block) if project_context_block else "")
                 + skills_index_block
@@ -693,7 +653,19 @@ def _execute_turn_inner(
                 + effective_owner_profile_context
                 + ("\nNo target has been specified. Ask one short question about the goal before using tools."
                    if needs_target else "")
-                + (("\n" + mode_system_note(session_mode)) if session_mode != AgentMode.AGENT else "")
+                + (
+                    "\n" + mode_system_note(session_mode)
+                    if session_mode != AgentMode.AGENT
+                    else (
+                        "\nActive session mode: AGENT — mutating tools are ENABLED (any prior compacted note saying PLAN mode or mutating tools blocked is superseded)."
+                        if (
+                            workflow_meta.get("force_agent_mode")
+                            or "PLAN mode" in digest_prompt_note
+                            or any("PLAN mode" in str(m.get("content") or "") for m in recent_verbatim_newest[-6:])
+                        )
+                        else ""
+                    )
+                )
                 + (authorized_mode_prompt_note(rt) if share_owner_context else "")
             ),
             volatile_system_suffix=(
@@ -729,6 +701,13 @@ def _execute_turn_inner(
             return res_direct
 
         turn_budget = client_controls.budget(turn_budget_profile(rt))
+        if workflow_meta.get("boost_budget"):
+            turn_budget = {
+                **turn_budget,
+                "max_steps": max(int(turn_budget["max_steps"]), 48),
+                "extra_slices": max(int(turn_budget["extra_slices"]), 3 if workflow_meta.get("goal_mode") else 2),
+                "max_tool_calls": max(int(turn_budget["max_tool_calls"]), 96 if workflow_meta.get("goal_mode") else 80),
+            }
         active_mailbox = rt.coordinator.get_active_mailbox(session_id)
         if hook_rules:
             for outcome in hook_mw.fire_event("UserPromptSubmit", {"session_id": session_id, "prompt": prompt}):
@@ -744,7 +723,7 @@ def _execute_turn_inner(
                 # Only the original request can declare a deliverable. Never parse
                 # file mentions, role prompts or attached text as new instructions.
                 user_request=(
-                    "" if client_restricted or is_guest_session(session_id) or session_mode != AgentMode.AGENT
+                    "" if client_restricted or is_guest_session(session_id) or session_mode != AgentMode.AGENT or turn_read_only_override
                     else prompt
                 ),
                 max_steps=turn_budget["max_steps"],
@@ -755,6 +734,7 @@ def _execute_turn_inner(
                 pre_slice_guard=lambda: bool(rt.governor.snapshot().get("estop_active")),
                 history=loop.select_history(prompt, iter(recent_verbatim_newest)),
                 mailbox=active_mailbox,
+                goal_mode=bool(workflow_meta.get("goal_mode")),
             )
         except ProviderFailed as exc:
             return exc.result
@@ -795,3 +775,7 @@ def _execute_turn_inner(
             if acquired:
                 rt.governor.release_heavy_model(model_id)
             rt.governor.end_owner_work()
+            dispatcher = getattr(rt, "board_dispatcher", None)
+            if dispatcher is not None and hasattr(dispatcher, "poke"):
+                with suppress(Exception):
+                    dispatcher.poke()

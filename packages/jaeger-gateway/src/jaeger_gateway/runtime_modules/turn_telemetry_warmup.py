@@ -8,10 +8,97 @@ import os
 import sqlite3
 import time
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 from urllib.request import Request, urlopen
 
+from jaeger_models import (
+    BUILTIN_JEV_DECIDER_ID,
+    JEVOS_RELEASE_VERSION,
+    JEVOS_VARIANTS,
+    JevRoutedModel,
+    discover_jev_gguf,
+    get_cached_llamacpp_scorer,
+    install_jevos_gguf,
+    is_quiet_hour,
+    llamacpp_available,
+    peek_cached_llamacpp_scorer,
+)
+
 logger = logging.getLogger(__name__)
+
+
+def efficiency_report(rt: Any) -> dict[str, Any]:
+    """Live Time-Efficiency, Resource, Provider Budget & Fleet Utilization summary."""
+    from .turn_model_router import evaluate_resource_route
+
+    cfg = rt.routing.load()
+    snap = (rt.sysmon.snapshot_payload(fresh=False) or {}).get("current") or {}
+    spend_24h = rt.model_ledger.spend_in_window(window_s=86400.0)
+    summary_24h = rt.model_ledger.summarize(window_days=1.0)
+    models = list(summary_24h.get("models") or [])
+    local_calls = sum(int(m.get("calls") or 0) for m in models if "local" in str(m.get("provider") or ""))
+    cloud_calls = sum(int(m.get("calls") or 0) for m in models if "local" not in str(m.get("provider") or ""))
+    total_calls = local_calls + cloud_calls
+    owner_preview = evaluate_resource_route(rt, {"target": "cloud", "is_autonomous": False})
+    gov_preview = evaluate_resource_route(rt, {"target": "cloud", "is_autonomous": True})
+    return {
+        "ok": True,
+        "jev_active": isinstance(rt.model, JevRoutedModel),
+        "routing_mode": cfg.routing_mode,
+        "autonomy_mode": rt.initiative.get_config().get("auto_goal_mode", "balanced"),
+        "is_quiet_hours": is_quiet_hour(datetime.now().hour, quiet_start_hour=cfg.quiet_start_hour, quiet_end_hour=cfg.quiet_end_hour),
+        "quiet_window": f"{cfg.quiet_start_hour:02d}:00-{cfg.quiet_end_hour:02d}:00",
+        "cloud_spend_24h_usd": round(spend_24h, 4),
+        "daily_cloud_budget_usd": cfg.daily_cloud_budget_usd,
+        "autonomous_cloud_budget_usd": cfg.autonomous_cloud_budget_usd,
+        "local_calls_24h": local_calls,
+        "cloud_calls_24h": cloud_calls,
+        "local_share_pct": round((local_calls / total_calls) * 100.0, 1) if total_calls else 0.0,
+        "ram_used_pct": float(snap.get("ram_used_pct") or 0.0),
+        "pressure_level": str(snap.get("pressure_level") or "nominal"),
+        "fleet_hosts_enabled": sum(1 for h in rt.remote_hosts.list_public() if h.get("enabled")),
+        "owner_route_preview": owner_preview,
+        "autonomous_route_preview": gov_preview,
+    }
+
+
+def jev_engine_status(rt: Any) -> dict[str, Any]:
+    gguf_path = discover_jev_gguf(rt.state_dir)
+    has_llamacpp = llamacpp_available()
+    live_stats = None
+    if gguf_path is not None:
+        cached = peek_cached_llamacpp_scorer(gguf_path)
+        if cached is not None:
+            live_stats = cached.stats()
+    return {
+        "ok": True,
+        "llamacpp_available": has_llamacpp,
+        "gguf_installed": gguf_path is not None,
+        "engine_ready": bool(has_llamacpp and gguf_path is not None),
+        "gguf_path": str(gguf_path) if gguf_path is not None else None,
+        "gguf_name": gguf_path.name if gguf_path is not None else None,
+        "gguf_size_mb": round(gguf_path.stat().st_size / (1024 * 1024), 1) if gguf_path is not None else None,
+        "release_version": JEVOS_RELEASE_VERSION,
+        "default_decider_id": BUILTIN_JEV_DECIDER_ID,
+        "uses_ollama": False,
+        "variants": JEVOS_VARIANTS,
+        "live_stats": live_stats,
+    }
+
+
+def install_jev_engine(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
+    variant = str(payload.get("variant") or "q4_k_m").strip().lower()
+    result = install_jevos_gguf(rt.state_dir, variant=variant)
+    warmed = False
+    if llamacpp_available() and result.get("path"):
+        get_cached_llamacpp_scorer(result["path"])
+        warmed = True
+    return {
+        **result,
+        "warmed": warmed,
+        "status": jev_engine_status(rt),
+    }
 
 
 def warm_primary_model(rt: Any, *, keep_alive: str = "15m") -> dict[str, Any]:

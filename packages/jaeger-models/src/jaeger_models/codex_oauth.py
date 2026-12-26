@@ -36,7 +36,7 @@ def _get_codex_http_client() -> httpx.Client:
         return _SHARED_HTTP_CLIENT
 
 from .cache_health import compute_prefix_fingerprint, get_prefix_divergence_tracker
-from .providers import PartialModelStreamError, _emit_delta, _to_openai_tools, check_cancelled
+from .providers import PartialModelStreamError, _emit_delta, _to_openai_tools, check_cancelled, emit_activity_heartbeat
 from .reasoning_effort import clamp_reasoning_effort, normalize_reasoning_effort
 
 logger = logging.getLogger(__name__)
@@ -430,8 +430,23 @@ def build_codex_responses_body(
                         "arguments": serialized_args,
                     })
             continue
-        # Default: user message
-        if text.strip():
+        # Default: user message (supports both plain text and OpenAI multimodal content blocks)
+        if isinstance(content, list):
+            parts: list[dict[str, Any]] = []
+            for part in content:
+                if not isinstance(part, Mapping):
+                    continue
+                ptype = str(part.get("type") or "").strip().lower()
+                if ptype in ("text", "input_text") and str(part.get("text") or "").strip():
+                    parts.append({"type": "input_text", "text": str(part["text"])})
+                elif ptype in ("image_url", "input_image"):
+                    raw_url = part.get("image_url")
+                    url = str(raw_url.get("url") if isinstance(raw_url, Mapping) else raw_url or "").strip()
+                    if url:
+                        parts.append({"type": "input_image", "image_url": url})
+            if parts:
+                input_items.append({"role": "user", "content": parts})
+        elif text.strip():
             input_items.append({"role": "user", "content": text})
 
     if not input_items:
@@ -574,6 +589,8 @@ def _consume_codex_sse_line(
     if not isinstance(ev, Mapping):
         return None
     etype = str(ev.get("type") or "")
+    if etype:
+        emit_activity_heartbeat(f"codex_sse:{etype}")
     if etype == "response.output_text.delta":
         delta = str(ev.get("delta") or "")
         if delta:

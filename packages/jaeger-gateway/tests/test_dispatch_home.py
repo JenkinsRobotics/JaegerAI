@@ -90,9 +90,38 @@ def test_phone_dispatch_listing(tmp_path):
     for previous, target in ((old, new), (new, old)):
         promote(store, target, expected=previous)
         for scope in ('stored', 'live'):
-            rows = directory.listing(caller, 'default', dict(scope=scope, archived='include'))['sessions']
+            visible = directory.listing(caller, 'default', dict(scope=scope, archived='include'))['sessions']
+            assert target not in [r['id'] for r in visible]
+            rows = directory.listing(caller, 'default', dict(scope=scope, archived='include', include_hidden=True))['sessions']
             assert [r['id'] for r in rows if r['is_dispatch']] == [target]
             assert [r['id'] for r in rows if r['is_home']] == [target]
+            home_row = next(r for r in rows if r['id'] == target)
+            assert home_row['title'] == 'Bot Chat' and home_row['hidden'] is True
+
+
+def test_phone_home_tracks_promoted_dispatch(tmp_path):
+    from aiohttp import web
+    from jaeger_gateway import RunCoordinator, SessionEventHub
+    from jaeger_gateway.compat.hermes.phone_transport import PHONE_SESSIONS
+    from jaeger_gateway.routes_canonical_ws import register_canonical_ws_routes
+
+    store, hub = GatewayStore(tmp_path / 'gateway.db'), SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda *_a: {"ok": True, "content": ""})
+    try:
+        old = store.main_chat_session()['session_id']
+        new = store.create_session(title='Promoted Main')['session_id']
+        store.append_message(new, 'user', 'hello promoted')
+        promote(store, new, expected=old)
+
+        app = web.Application()
+        register_canonical_ws_routes(app, store=store, coordinator=coordinator, hub=hub)
+        phone_sessions = app[PHONE_SESSIONS]
+        home = phone_sessions('dev1', 'phone.home', {})
+        assert home['chat'] is not None
+        assert home['chat']['session_id'] == new
+        assert home['chat']['message_count'] == 1
+    finally:
+        coordinator.close()
 
 
 def test_phone_http_dispatch(tmp_path):

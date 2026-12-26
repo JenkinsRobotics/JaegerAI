@@ -13,12 +13,15 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import datetime as _dt
 import json
+import logging
 from pathlib import Path
 import sqlite3
 import threading
 import time
 from typing import Any, Iterable
 import uuid
+
+logger = logging.getLogger(__name__)
 
 KANBAN_COLUMNS: tuple[str, ...] = ("backlog", "todo", "in_progress", "review", "done")
 
@@ -55,9 +58,14 @@ class OneShotReminder:
 class KanbanBoard:
     """Embedded SQLite WAL Kanban board for planning and tracking multi-step tasks."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, legacy_db_path: Path | None = None) -> None:
         self._db_path = Path(db_path).expanduser().resolve()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._legacy_db_path = (
+            Path(legacy_db_path).expanduser().resolve()
+            if legacy_db_path is not None
+            else (self._db_path.parent / "board.sqlite3" if self._db_path.name == "task_board.sqlite3" else None)
+        )
         self._lock = threading.RLock()
         self._init_schema()
 
@@ -83,6 +91,28 @@ class KanbanBoard:
                 )
                 """
             )
+            if (
+                self._legacy_db_path is not None
+                and self._legacy_db_path != self._db_path
+                and self._legacy_db_path.is_file()
+            ):
+                try:
+                    with sqlite3.connect(str(self._legacy_db_path), timeout=5.0) as legacy_conn:
+                        has_tbl = legacy_conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='kanban_cards'"
+                        ).fetchone()
+                        if has_tbl:
+                            rows = legacy_conn.execute(
+                                "SELECT card_id, title, col, priority, tags_json, notes, created_at, updated_at FROM kanban_cards"
+                            ).fetchall()
+                            if rows:
+                                conn.executemany(
+                                    "INSERT OR IGNORE INTO kanban_cards (card_id, title, col, priority, tags_json, notes, created_at, updated_at) "
+                                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                                    rows,
+                                )
+                except sqlite3.Error:
+                    logger.debug("Skipping legacy kanban_cards import from %s", self._legacy_db_path, exc_info=True)
 
     @staticmethod
     def _validate_col(column: str) -> str:
@@ -204,9 +234,14 @@ class KanbanBoard:
 class OneShotReminderStore:
     """Native one-shot reminder store supporting ``in_minutes`` or ISO ``at_iso``."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, legacy_db_path: Path | None = None) -> None:
         self._db_path = Path(db_path).expanduser().resolve()
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._legacy_db_path = (
+            Path(legacy_db_path).expanduser().resolve()
+            if legacy_db_path is not None
+            else (self._db_path.parent / "board.sqlite3" if self._db_path.name == "task_board.sqlite3" else None)
+        )
         self._lock = threading.RLock()
         self._init_schema()
 
@@ -230,6 +265,28 @@ class OneShotReminderStore:
                 )
                 """
             )
+            if (
+                self._legacy_db_path is not None
+                and self._legacy_db_path != self._db_path
+                and self._legacy_db_path.is_file()
+            ):
+                try:
+                    with sqlite3.connect(str(self._legacy_db_path), timeout=5.0) as legacy_conn:
+                        has_tbl = legacy_conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='oneshot_reminders'"
+                        ).fetchone()
+                        if has_tbl:
+                            rows = legacy_conn.execute(
+                                "SELECT reminder_id, message, due_at, status, created_at, fired_at FROM oneshot_reminders"
+                            ).fetchall()
+                            if rows:
+                                conn.executemany(
+                                    "INSERT OR IGNORE INTO oneshot_reminders (reminder_id, message, due_at, status, created_at, fired_at) "
+                                    "VALUES (?, ?, ?, ?, ?, ?)",
+                                    rows,
+                                )
+                except sqlite3.Error:
+                    logger.debug("Skipping legacy kanban_cards import from %s", self._legacy_db_path, exc_info=True)
 
     def schedule(
         self,

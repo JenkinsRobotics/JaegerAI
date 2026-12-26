@@ -51,6 +51,8 @@ def autonomy_to_approval_mode(autonomy_mode: str | None) -> str:
         return "off"
     if em in ("ask_on_write", "ask", "supervised"):
         return "manual"
+    if em in ("auto_accept_edits", "auto_edits", "accept_edits", "balanced"):
+        return "balanced"
     return "smart"
 
 
@@ -82,6 +84,7 @@ def sync_approval_mode_from_autonomy(
                 "config_overrides",
                 lambda s: {**s, "approval_mode": mapped, "approvals.mode": mapped, "yolo": mapped == "off"},
             )
+            pstate.set_section("session_approval_mode", {})
     _save_approval_mode(state_dir, mapped)
     return mapped
 _VALID_OPTION_KEYS = frozenset({"effort", "fast", "service_tier", "extended_context"})
@@ -478,9 +481,52 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) 
         agent_id = str(body.get("agent_id") or "").strip()
         if not agent_id:
             return web.json_response({"ok": False, "error": "agent_id is required."}, status=400)
+        persistent = body.get("persistent") is True
+        if persistent:
+            import re as _re
+            import sqlite3 as _sqlite3
+            from .agent_registry import resolve_agent_id
+            from .compat.hermes.phone_profiles import home_id
+
+            resolved = resolve_agent_id(agent_id)
+            if resolved in ("jaeger", "default") or agent_id.lower() in ("jaeger", "default"):
+                sess = await asyncio.to_thread(store.main_chat_session)
+                return web.json_response(
+                    {"ok": True, "session": {**sess, "agent_id": "jaeger", "is_dispatcher": True, "is_home": True}},
+                    status=200,
+                )
+            try:
+                hid = home_id(resolved, store)
+            except ValueError:
+                slug = _re.sub(r"[^a-z0-9_-]+", "_", resolved.lower()).strip("_") or "agent"
+                hid = f"sess_phone_home_{slug}"
+            sess = await asyncio.to_thread(store.get_session, hid)
+            if sess is None:
+                try:
+                    sess = await asyncio.to_thread(
+                        store.create_session,
+                        session_id=hid,
+                        title="Bot Chat",
+                        metadata={"kind": "agent_chat", "bot_id": resolved, "agent_id": resolved},
+                    )
+                except _sqlite3.IntegrityError:
+                    sess = await asyncio.to_thread(store.get_session, hid)
+            if sess is None:
+                return web.json_response({"ok": False, "error": "Could not open persistent session."}, status=500)
+            return web.json_response(
+                {"ok": True, "session": {**sess, "agent_id": agent_id, "is_home": True}},
+                status=200,
+            )
+        from .agent_registry import resolve_agent_id
+
+        resolved = resolve_agent_id(agent_id)
         title = str(body.get("title") or f"Chat · {agent_id}").strip()[:200]
-        sess = store.create_session(title=title, metadata={"agent_id": agent_id})
-        return web.json_response({"ok": True, "session": {**sess, "agent_id": agent_id}}, status=201)
+        if resolved in ("jaeger", "default", "") or agent_id.lower() in ("jaeger", "default"):
+            meta = {"agent_id": "jaeger"}
+        else:
+            meta = {"kind": "agent_chat", "bot_id": resolved, "agent_id": resolved}
+        sess = store.create_session(title=title, metadata=meta)
+        return web.json_response({"ok": True, "session": {**sess, "agent_id": resolved or agent_id}}, status=201)
 
     async def put_session_pin(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]

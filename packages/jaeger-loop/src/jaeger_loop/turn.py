@@ -15,10 +15,17 @@ from jaeger_models.http_transport import ModelCallCancelled
 from .auto_recovery import RecoveryInterruptedError
 from .backstop import MAX_TOOL_CALLS
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
-from .liveness import TurnLivenessWatchdog
+from .liveness import ACTIVE_LIVENESS_WATCHDOG, TurnLivenessWatchdog
 from .skill_hints import attach_request_skill_hints
 from .task_evidence import unchanged_write
 from .tool_calls import maybe_retry_tool_parse_error, normalize_tool_calls, unwrap_bridge_calls
+from .turn_harness import (
+    _GOAL_DEFER_RE,
+    _drain_step_mailbox,
+    _finalize_step_budget_exhausted,
+    _maybe_goal_continuation_nudge,
+    _start_liveness_watchdog,
+)
 from .verification_receipt import TurnVerificationReceipt
 
 if TYPE_CHECKING:
@@ -48,39 +55,6 @@ class TurnContext:
     step: int = 0
     tool_history: list[dict[str, Any]] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
-
-
-def _start_liveness_watchdog(
-    loop: AgentLoop, ctx: TurnContext, *, mailbox: Any, cancel_scope: Any
-) -> TurnLivenessWatchdog | None:
-    if loop._liveness_timeout_s is None:
-        return None
-
-    def _on_liveness_timeout(snap: Any, reason: str) -> None:
-        loop._emit(
-            "turn.liveness_timeout",
-            {
-                "generation": snap.generation,
-                "awake_idle_s": round(snap.awake_idle_s, 2),
-                "reason": reason,
-            },
-        )
-        if mailbox is not None and hasattr(mailbox, "abort"):
-            mailbox.abort(reason)
-        if cancel_scope is not None and hasattr(cancel_scope, "cancel"):
-            try:
-                cancel_scope.cancel(reason)
-            except TypeError:
-                cancel_scope.cancel()
-
-    watchdog = TurnLivenessWatchdog(
-        session_id=loop._session_id,
-        timeout_s=loop._liveness_timeout_s,
-        poll_s=loop._liveness_poll_s,
-        on_timeout=_on_liveness_timeout,
-    ).start()
-    ctx.metadata["_liveness_touch"] = lambda label="": watchdog.touch(label=label)
-    return watchdog
 
 
 @dataclass
@@ -189,6 +163,9 @@ class _TurnState:
 
     def summarize(self, instruction: str, *, recovery: bool = False) -> str | None:
         """Only an actual blank reply qualifies for one retry. Errors and tool proposals do not."""
+        touch_cb = self.ctx.metadata.get("_liveness_touch")
+        if callable(touch_cb):
+            touch_cb("summarize_start")
         self.ctx.messages.append({"role": "user", "content": instruction})
         try:
             reply = self.loop._invoke_model(
@@ -196,6 +173,8 @@ class _TurnState:
                 cancel_event=getattr(self.mailbox, "abort_event", None),
                 mailbox=self.mailbox, cancel_scope=self.cancel_scope,
             )
+            if callable(touch_cb):
+                touch_cb("summarize_done")
             self.record_usage(reply)
             if not reply.get("tool_calls") and not self._interrupted():
                 return str(reply.get("content") or "").strip()
@@ -552,18 +531,22 @@ def execute_turn(
     history: Sequence[Mapping[str, Any]] = (),
     mailbox: Any = None,
     cancel_scope: Any = None,
+    goal_mode: bool = False,
+    max_goal_continuations: int = 2,
 ) -> Mapping[str, Any]:
     from .primitives import MailPriority, instantiate_middlewares_for_run
 
     saved_middlewares = loop._middlewares
     loop._middlewares = instantiate_middlewares_for_run(saved_middlewares, loop._session_id)
     liveness_wd: TurnLivenessWatchdog | None = None
+    liveness_token = None
     try:
         loop._apply_turn_toolset_routing(prompt)
         loop._compactions_in_turn = 0
         ctx, used_call_ids = _initial_context(loop, prompt, history)
         issued_call_ids: set[str] = set()
         liveness_wd = _start_liveness_watchdog(loop, ctx, mailbox=mailbox, cancel_scope=cancel_scope)
+        liveness_token = ACTIVE_LIVENESS_WATCHDOG.set(liveness_wd)
         convergence = TaskConvergenceController(
             prompt if user_request is None else user_request,
             max_read_stall=max_read_stall, workspace=loop._workspace,
@@ -582,7 +565,7 @@ def execute_turn(
         has_shell = "shell" in available_tool_names
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
         attach_request_skill_hints(loop, ctx, prompt if user_request is None else user_request, available_tool_names)
-        tool_calls_made, tool_budget_warned, parse_retries = 0, False, 0
+        tool_calls_made, tool_budget_warned, parse_retries, goal_continuations = 0, False, 0, 0
         lsp_checked, quality_checked, quality_baseline = [False], [False], {}
         state = _TurnState(
             loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
@@ -591,10 +574,11 @@ def execute_turn(
         mutation_limit = max(1, min(int(max_mutating_calls_per_step), 16))
 
         loop._emit("turn.start", {"prompt": prompt, "max_steps": max_steps,
-                                  "max_tool_calls": tool_call_limit, "max_read_stall": max_read_stall})
+                                  "max_tool_calls": tool_call_limit, "max_read_stall": max_read_stall,
+                                  "goal_mode": bool(goal_mode)})
 
         slice_steps = max(1, max_steps)
-        total_steps = slice_steps * (1 + min(2, max(0, extra_slices)))
+        total_steps = slice_steps * (1 + min(4, max(0, extra_slices)))
         for step in range(1, total_steps + 1):
             if halted := _check_step_interrupts(
                 loop, ctx, state, step=step, cancel_scope=cancel_scope, mailbox=mailbox, abort_priority=MailPriority.ABORT,
@@ -606,6 +590,8 @@ def execute_turn(
                 ctx.messages.append({"role": "assistant", "content": literal})
                 return state.finish(literal, step - 1, checkpoint=True)
             ctx.step = step
+            if liveness_wd is not None:
+                liveness_wd.touch(label=f"step_{step}_compact")
             ctx.messages = loop._compact(ctx.messages)
 
             if step > slice_steps and (step - 1) % slice_steps == 0:
@@ -638,26 +624,15 @@ def execute_turn(
             if liveness_wd is not None:
                 liveness_wd.touch(label=f"step_{step}_model_done")
             state.record_usage(resp)
-            # A stop or steer can arrive while the provider is producing this reply.
-            # Check before accepting its final answer or dispatching its proposed tools.
-            if mailbox is not None:
-                incoming = mailbox.drain()
-                for message in incoming:
-                    if message.priority == MailPriority.ABORT:
-                        loop._emit("turn.aborted", {"step": step, "reason": message.content})
-                        return {"verdict": TurnVerdict.LOOP_HALTED.value, "content": f"Aborted: {message.content}",
-                                "steps": step, "messages": ctx.messages, "usage": dict(state.usage)}
-                    state.apply_steer(message.content)
-                    if step < total_steps:
-                        message.acknowledge()
-                if incoming:
-                    if step < total_steps:
-                        continue
-                    # The pending reply predates the correction. It cannot authorize any tool calls.
-                    loop._emit("turn.steer_expired", {"step": step})
-                    text = "The correction arrived at the step limit. The previous action was discarded. Please resume with your correction."
-                    return {"verdict": "incomplete", "content": text, "steps": step,
-                            "messages": ctx.messages, "tool_calls": list(ctx.tool_history), "usage": dict(state.usage)}
+            should_continue, mailbox_terminal = _drain_step_mailbox(
+                loop, ctx, state,
+                mailbox=mailbox, abort_priority=MailPriority.ABORT,
+                step=step, total_steps=total_steps, halted_verdict=TurnVerdict.LOOP_HALTED.value,
+            )
+            if mailbox_terminal is not None:
+                return mailbox_terminal
+            if should_continue:
+                continue
             content = str(resp.get("content") or "")
             tool_calls, call_errors = normalize_tool_calls(
                 resp.get("tool_calls"), step=step, used_ids=used_call_ids, issued_ids=issued_call_ids,
@@ -699,6 +674,19 @@ def execute_turn(
                     ):
                         ctx.messages.append({"role": "user", "content": nudge})
                         continue
+                    if goal_mode:
+                        if goal_nudge := _maybe_goal_continuation_nudge(
+                            loop,
+                            ctx,
+                            content,
+                            step=step,
+                            has_tools=bool(available_tool_names),
+                            goal_continuations=goal_continuations,
+                            max_goal_continuations=max(0, int(max_goal_continuations)),
+                        ):
+                            goal_continuations += 1
+                            ctx.messages.append({"role": "user", "content": goal_nudge})
+                            continue
                 return state.finish(content, step, checkpoint=True)
 
             from .quality_gate import snapshot_quality_if_needed
@@ -770,18 +758,12 @@ def execute_turn(
                 loop._emit("turn.strategy_shift", {"step": step, "hint": strategy_hint})
                 ctx.messages.append({"role": "user", "content": strategy_hint})
 
-        loop._emit("turn.budget_exhausted", {"steps": total_steps})
-        content = f"Reached the {total_steps}-step tool limit. The tool results above show what ran."
-        if not (cancel_scope and getattr(cancel_scope, "is_cancelled", False)) and not (mailbox and getattr(mailbox, "has_abort", lambda: False)()):
-            ctx.step = total_steps + 1
-            content = state.summarize(
-                "The tool-step limit for this turn has been reached. Give a concise answer or progress update "
-                f"specifically for the current user request ({prompt[:300]}) using the tool results already available. "
-                "State what was verified, anything incomplete or blocked, and the next step. Do not ask for or call tools."
-            ) or content
-        ctx.messages.append({"role": "assistant", "content": content})
-        return state.finish(content, total_steps, budget=True)
+        return _finalize_step_budget_exhausted(
+            loop, ctx, state, prompt=prompt, total_steps=total_steps, cancel_scope=cancel_scope, mailbox=mailbox,
+        )
     finally:
+        if liveness_token is not None:
+            ACTIVE_LIVENESS_WATCHDOG.reset(liveness_token)
         if liveness_wd is not None:
             liveness_wd.stop()
         loop._middlewares = saved_middlewares
