@@ -14,7 +14,7 @@ from jaeger_orchestration import BoardError
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
-from ..store import MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
+from ..store import resolve_dispatch_session_id
 import logging
 
 logger = logging.getLogger(__name__)
@@ -55,9 +55,8 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = ctx.get("session_id")
     dispatch_sid = resolve_dispatch_session_id(rt)
-    allowed_sids = {MAIN_CHAT_SESSION_ID, dispatch_sid}
-    if not ctx.get("owner_local") or sid not in allowed_sids or _TRUSTED_SUPERVISED_SESSION.get() != sid:
-        raise PermissionError("Work plan proposals require an interactive local owner turn in Main Chat.")
+    if not ctx.get("owner_local") or not sid or sid != dispatch_sid or _TRUSTED_SUPERVISED_SESSION.get() != sid:
+        raise PermissionError("Work plan proposals require an interactive local owner turn in the active Dispatch.")
     if rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
         raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")
     prompt = str(ctx.get("owner_prompt") or "").strip()
@@ -73,6 +72,9 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         raise ValueError("Choose requested or inferred for the proposal kind.")
     if kind == "inferred" and not plan_discovery_enabled(rt):
         raise PermissionError("Inferred suggestions are disabled in the current initiative settings.")
+    raw_review_only = args.get("review_only", False)
+    if not isinstance(raw_review_only, bool):
+        raise ValueError("review_only must be a boolean.")
     goal_link = str(args.get("goal_id") or ctx.get("goal_id") or "").strip()[:80]
     source_payload: dict[str, Any] = {
         "kind": kind,
@@ -87,10 +89,10 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         source=source_payload,
         title=args.get("title"), reason=args.get("reason"), items=args.get("items"),
     )
-    review_only = bool(ctx.get("slash_plan_review_only") or args.get("review_only"))
+    review_only = raw_review_only or bool(ctx.get("slash_plan_review_only"))
     auto_run = (
-        not review_only
-        and kind == "requested"
+        kind == "requested"
+        and not review_only
         and plan.get("state") == "suggested"
         and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
         and rt.authorized_grants.get_settings().owner_autonomy

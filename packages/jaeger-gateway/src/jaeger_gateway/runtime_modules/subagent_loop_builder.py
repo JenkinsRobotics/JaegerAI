@@ -584,6 +584,8 @@ def build_subagent_loop(
                 inherited = chains_map.get(gid) if gid else None
                 chain = tuple(inherited) if inherited else (str(_role or "worker").strip().lower(),)
                 try:
+                    if args.get("reply_to_exchange_id") or args.get("assignment_key"):
+                        raise ValueError("Only the coordinator can resume a handoff.")
                     res = send_async_bot_message(
                         rt,
                         source_bot_id=str(_role or "worker").strip().lower(),

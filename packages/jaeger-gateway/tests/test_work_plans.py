@@ -258,3 +258,116 @@ def test_review_outcomes_have_real_horizons_and_exclude_other_sources(tmp_path, 
     assert TaskBoard(tmp_path).plan_review_outcomes(now=start + 26 * hour) == {
         "approve": 1, "dismiss": 1, "no_decision": 2,
     }
+
+
+@pytest.mark.parametrize('case', ['review', 'auto', 'old', 'unsupervised', 'remote', 'linked', 'invalid', 'scheduled'])
+def test_promoted_dispatch_admission(tmp_path, case):
+    from types import SimpleNamespace as NS
+    from jaeger_gateway.runtime_modules import predictive_synthesis as ps
+    from jaeger_gateway.store import MAIN_CHAT_SESSION_ID
+
+    active = 'sess_123456789abc'
+    sid = MAIN_CHAT_SESSION_ID if case == 'old' else active
+    board = TaskBoard(tmp_path / 'state')
+    rt = NS(global_bus=NS(publish=lambda *_: None), store=NS(dispatch_id=active), task_board=board, workspace=tmp_path,
+            _workspace_for_session=lambda _: tmp_path / 'other' if case == 'linked' else tmp_path,
+            authorized_grants=NS(get_settings=lambda: NS(owner_autonomy=True)))
+    context = ps.ACTIVE_RUN_CONTEXT.set(dict(session_id=sid, owner_local=case != 'remote', message_id=1,
+        request_id='r1', owner_prompt='[SCHEDULED JOB]' if case == 'scheduled' else 'Build this plan'))
+    token = ps._TRUSTED_SUPERVISED_SESSION.set(None if case == 'unsupervised' else sid)
+    args = dict(PLAN, kind='requested', review_only='false' if case == 'invalid' else case != 'auto')
+    try:
+        if case in ('review', 'auto'):
+            assert ps.propose_work_plan(rt, args)['ok']
+            assert len(board.list_items()) == (2 if case == 'auto' else 0)
+            assert board.list_plans()[0]['state'] == ('active' if case == 'auto' else 'suggested')
+        else:
+            with pytest.raises(ValueError if case in ('invalid', 'scheduled') else PermissionError):
+                ps.propose_work_plan(rt, args)
+            assert not board.list_plans()
+    finally:
+        ps._TRUSTED_SUPERVISED_SESSION.reset(token)
+        ps.ACTIVE_RUN_CONTEXT.reset(context)
+
+
+@pytest.mark.parametrize('paused', [False, True])
+def test_owner_plan_cancel_survives_restart(tmp_path, paused):
+    board = TaskBoard(tmp_path)
+    pid = board.suggest_plan(source=SOURCE, **PLAN)['id']
+    first, second = board.move_plan(pid, 'run')['item_ids']
+    board.move(first, 'take', actor_kind='dispatcher')
+    if paused:
+        board.move_plan(pid, 'pause')
+    with pytest.raises(BoardError, match='Only the owner'):
+        board.move_plan(pid, 'cancel')
+    assert board.get(first).state == 'working'
+    assert board.move_plan(pid, 'cancel', is_owner=True)['state'] == 'cancelled'
+    other = TaskBoard(tmp_path)
+    assert other.move_plan(pid, 'cancel', is_owner=True)['state'] == 'cancelled'
+    with pytest.raises(BoardError):
+        other.move_plan(pid, 'resume')
+    with pytest.raises(BoardError):
+        board.move(first, 'done', actor_kind='dispatcher', verification={'status': 'verified'})
+    with pytest.raises(BoardError):
+        other.move(second, 'take', actor_kind='dispatcher')
+    assert [other.get(i).state for i in (first, second)] == ['cancelled', 'cancelled']
+
+
+def test_plan_cancel_keeps_completed_history(tmp_path):
+    board = TaskBoard(tmp_path)
+    pid = board.suggest_plan(source=SOURCE, **PLAN)['id']
+    first, second = board.move_plan(pid, 'run')['item_ids']
+    board.move(first, 'done', actor_kind='dispatcher', text='receipt', verification={'status': 'verified'})
+    assert board.get(second).state == 'ready'
+    board.move_plan(pid, 'cancel', is_owner=True)
+    assert board.get(first).result == 'receipt' and board.get(first).state == 'done'
+    assert board.get(second).state == 'cancelled'
+
+
+@pytest.mark.asyncio
+async def test_cancel_http_owner_only_and_terminal(tmp_path):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / 'state')
+    try:
+        pid = rt.task_board.suggest_plan(source=SOURCE, **PLAN)['id']
+        ids = rt.task_board.move_plan(pid, 'run')['item_ids']
+        route = f'/v1/autonomy/board/plans/{pid}'
+        auth = GatewayAuthPolicy(tokens={'fixture-owner': 'owner:loopback', 'fixture-agent': 'agent:reader'})
+        async with TestClient(TestServer(rt.build_app(auth=auth))) as client:
+            for who, move, code in [('agent', 'cancel', 403), ('owner', 'cancel', 200),
+                                    ('owner', 'cancel', 200), ('owner', 'resume', 409)]:
+                response = await client.post(route, headers={'Authorization': f'Bearer fixture-{who}'},
+                                             json={'move': move})
+                assert response.status == code, await response.text()
+                states = [rt.task_board.get(i).state for i in ids]
+                assert states == (['ready', 'waiting'] if code == 403 else ['cancelled'] * 2)
+    finally:
+        rt.close()
+
+
+def test_paused_due_wake_and_lost_worker(tmp_path):
+    from jaeger_orchestration.task_board import TaskBoardDispatcher
+
+    board = TaskBoard(tmp_path)
+    pid = board.suggest_plan(source=SOURCE, **PLAN)['id']
+    root, child = board.move_plan(pid, 'run')['item_ids']
+    board.move(root, 'take', actor_kind='dispatcher', bot_id='researcher')
+    due = board.move(root, 'later', actor_kind='dispatcher', minutes=1, text='check receipt').later_at
+    board.move_plan(pid, 'pause')
+    board = TaskBoard(tmp_path)
+    starts = []
+    dispatcher = TaskBoardDispatcher(board=board, list_bots=lambda: ['researcher'],
+        is_bot_free=lambda _: True, is_item_active=lambda _: False,
+        start_item=lambda item, bot, note: starts.append((item.item_id, note)) is None)
+    assert dispatcher.tick_once(now=due + 1)['woken'] == 0
+    assert not starts and board.get(root).later_at == due
+    board.move_plan(pid, 'resume')
+    assert dispatcher.tick_once(now=due + 2)['woken'] == 1
+    assert starts == [(root, 'check receipt')]
+    board.move_plan(pid, 'pause')
+    assert dispatcher.tick_once(now=board.get(root).holder_since + 26)['reconciled'] == 1
+    assert board.get(root).state == 'ready' and len(starts) == 1
+    board.move_plan(pid, 'resume')
+    assert dispatcher.tick_once()['started'] == 1
+    assert starts[-1][0] == root and board.get(child).state == 'waiting'

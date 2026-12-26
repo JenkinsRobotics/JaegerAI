@@ -188,10 +188,11 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "propose_work_plan",
-        "Save a source-linked proposal in Assignments & autonomy for owner review; never queues or runs work. "
+        "Save a source-linked proposal in Assignments & autonomy for review. Requested work may auto-run under Owner Autonomy unless review_only is true. "
         "Every step must have a brief and artifact. Optional checks compare JSON fields to known acceptance values.",
         {"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["requested", "inferred"]},
+            "review_only": {"type": "boolean", "description": "Save without auto-approval or queueing."},
             "title": {"type": "string"}, "reason": {"type": "string"},
             "items": {"type": "array", "minItems": 1, "maxItems": 15, "items": {
                 "type": "object", "properties": {
