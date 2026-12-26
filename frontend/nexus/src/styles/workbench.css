@@ -62,6 +62,39 @@
     overflow: hidden;
   }
 
+  .jg-wb-canvas[data-drawer] > .jg-wb-split {
+    --drawer-width: min(420px, calc(100% - 44px));
+    position: relative;
+    isolation: isolate;
+
+    & > .jg-wb-branch:first-child { flex-grow: 1; width: 100%; min-width: 100%; }
+    & > .jg-wb-splitter { display: none; }
+    & > .jg-wb-branch:last-child {
+      position: absolute;
+      inset: 0 0 0 auto;
+      width: var(--drawer-width);
+      z-index: 1;
+      box-sizing: border-box;
+      padding-right: env(safe-area-inset-right, 0px);
+      background: var(--inspector-background);
+      border-left: 1px solid var(--border-hairline);
+    }
+  }
+
+  .jg-wb-dismiss {
+    position: absolute;
+    inset: 0 min(420px, calc(100% - 44px)) 0 0;
+    display: grid;
+    place-items: start end;
+    padding: 0 10px;
+    background: color-mix(in srgb, var(--workspace-background) 80%, transparent);
+    color: inherit;
+    border: 0;
+    font-size: 24px;
+    line-height: 44px;
+    cursor: pointer;
+  }
+
   /* Interactive Split Resize Handle */
   .jg-wb-splitter {
     flex: 0 0 5px;

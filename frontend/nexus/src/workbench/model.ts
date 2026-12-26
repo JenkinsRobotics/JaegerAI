@@ -652,7 +652,7 @@ function minHeightForNode(node: WorkbenchNode): number {
 /**
  * Computes a container-aware render tree WITHOUT mutating the user's persisted WorkbenchState.
  * - Simple mode always projects ONLY the primary chat group.
- * - Narrow containers consolidate secondary groups into a single tabbed group below/beside chat
+ * - Narrow containers consolidate secondary groups into a single tabbed group beside or over Chat
  *   so no panel is ever forced below its readable minimum width.
  */
 export function resolveResponsiveTree(
@@ -673,11 +673,17 @@ export function resolveResponsiveTree(
   if (containerWidth <= 0 || containerHeight <= 0) {
     return state.root;
   }
-  // If the full tree fits within container minimum constraints and isn't cramped on tablets, render directly.
-  const tooCramped = listGroups(state.root).length > 2 && containerWidth < 900;
-  if (!tooCramped && minWidthForNode(state.root) <= containerWidth && minHeightForNode(state.root) <= containerHeight) {
-    return state.root;
-  }
+  const root = state.root;
+  if (root.kind === 'group') return root;
+  // A saved inspector below Chat is a sidebar, not an intentional terminal/log split.
+  const stackedInspector = root.direction === 'vertical' && containsPanel(root.first, 'chat') &&
+    listGroups(root.second).some(g => g.tabs.some(t => t.panelId !== 'terminal' && t.panelId !== 'logs'));
+  const fits = root.direction === 'horizontal'
+    ? root.ratio * containerWidth >= minWidthForNode(root.first) &&
+      (1 - root.ratio) * containerWidth >= minWidthForNode(root.second) + 5
+    : minWidthForNode(root) <= containerWidth;
+  const tooCramped = listGroups(root).length > 2 && containerWidth < 900;
+  if (!stackedInspector && !tooCramped && fits && minHeightForNode(root) <= containerHeight) return root;
 
   // Otherwise consolidate all secondary tabs cleanly into one secondary group without losing tabs.
   const allGroups = listGroups(state.root);
@@ -714,12 +720,15 @@ export function resolveResponsiveTree(
     activeTabId: primary.tabs.find((t) => t.panelId === 'chat')?.instanceId ?? primary.activeTabId,
   };
 
-  // On medium/tablet widths (>= 640px), keep 1 generous side column next to chat.
-  if (containerWidth >= 640) {
-    return makeSplit('split-responsive-h', 'horizontal', clampRatio(responsiveRatio ?? 0.56), chatOnly, consolidatedSecondary);
+  // Projection only: never write narrow-screen geometry to the saved tree.
+  const minChat = minWidthForNode(chatOnly);
+  const minSide = minWidthForNode(consolidatedSecondary) + 5; // splitter
+  if (containerWidth < minChat + minSide) {
+    return makeSplit('split-responsive-drawer', 'horizontal', 0.5, chatOnly, consolidatedSecondary);
   }
-  // On phone / ultra-narrow widths (< 640px), stack vertically so chat stays full-width.
-  return makeSplit('split-responsive-v', 'vertical', clampRatio(responsiveRatio ?? 0.58), chatOnly, consolidatedSecondary);
+  const ratio = Math.max(minChat / containerWidth,
+    Math.min(1 - minSide / containerWidth, responsiveRatio ?? 0.56));
+  return makeSplit('split-responsive-h', 'horizontal', ratio, chatOnly, consolidatedSecondary);
 }
 
 // --- Mini Diagram Boxes for LayoutsDrawer ---

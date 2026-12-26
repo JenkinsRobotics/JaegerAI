@@ -146,10 +146,10 @@ test('responsive constraint resolver adapts narrow containers without overwritin
   assert.equal(mediumResolved.kind, 'split');
   assert.equal(mediumResolved.kind === 'split' ? mediumResolved.direction : '', 'horizontal');
 
-  // Phone container stacks vertically
+  // Phone projects an overlay without changing the saved split
   const phoneResolved = resolveResponsiveTree(desktop, 390, 844);
   assert.equal(phoneResolved.kind, 'split');
-  assert.equal(phoneResolved.kind === 'split' ? phoneResolved.direction : '', 'vertical');
+  assert.equal(phoneResolved.kind === 'split' ? phoneResolved.id : '', 'split-responsive-drawer');
 
   // Saved desktop state remains untouched!
   assert.equal(listGroups(desktop.root).length, 3);
@@ -234,4 +234,20 @@ test('regression: migrateLegacyLayoutV1 handles empty zones, non-string zone cor
   assert.equal(unprefixed.templateId, 'custom:my1');
   const allPanelIds = listGroups(unprefixed.root).flatMap((g) => g.tabs.map((t) => t.panelId));
   assert.equal(allPanelIds.filter((id) => id === 'files').length, 1, 'duplicate zones are deduplicated');
+});
+
+test('folding projects a drawer and unfolding re-docks a saved stacked inspector without rewriting it', () => {
+  const base = applyTemplate(defaultWorkbenchState(), 'basic');
+  const stacked = splitGroupWithPanel(base, listGroups(base.root)[0].id, 'overview', 'vertical');
+  const saved = JSON.stringify(stacked);
+  for (const width of [390, 810, 390, 1440]) {
+    const view = resolveResponsiveTree(stacked, width, 844);
+    assert.ok(view.kind === 'split');
+    assert.equal(view.direction, 'horizontal');
+    assert.equal(view.id === 'split-responsive-drawer', width === 390);
+    assert.ok(containsPanel(view.second, 'overview'));
+    assert.equal(JSON.stringify(stacked), saved);
+  }
+  const terminal = toggleTerminalPanel(base);
+  assert.equal(resolveResponsiveTree(terminal, 1440, 900), terminal.root);
 });
