@@ -12,7 +12,6 @@ from jaeger_lsp import (
     ServerSpec,
     check_file_diagnostics,
     check_syntax_text,
-    discover_default_servers,
 )
 
 _MOCK_LSP_SCRIPT = textwrap.dedent(
@@ -222,9 +221,11 @@ def test_slow_lsp_returns_within_80ms_and_delivers_deferred(tmp_path: Path) -> N
 
 def test_real_ruff_lsp_server_live_probe(tmp_path: Path) -> None:
     """Live smoke probe against real `ruff server` when installed in the active environment."""
-    servers = [s for s in discover_default_servers() if s.server_id == "ruff-lsp"]
-    if not servers and not shutil.which("ruff"):
+    # Production discovery prefers Pyright, but this probe explicitly exercises Ruff.
+    ruff = shutil.which("ruff")
+    if not ruff:
         return
+    servers = [ServerSpec("ruff-lsp", (ruff, "server"), (".py",), {".py": "python"})]
     mgr = LSPManager(servers=servers, wait_budget_s=2.0)
     try:
         target = tmp_path / "live_ruff.py"

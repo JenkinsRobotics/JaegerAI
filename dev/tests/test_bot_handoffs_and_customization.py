@@ -206,6 +206,11 @@ def test_sync_bot_handoff_yields_and_restores_caller_local_heavy_lease(tmp_path:
             specialty="Local oMLX specialist",
             model_override="omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp",
         )
+        # Keep live oMLX discovery from substituting another installed checkpoint.
+        monkeypatch.setattr(
+            "jaeger_gateway.runtime_modules.turn_model_router._served_omlx_ids",
+            lambda: ("omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp",),
+        )
         # A local 35B model only fits this host's governor with confirmed SSD offload.
         # Preserve the real model identity and memory estimate. Stub only external I/O.
         calls = []

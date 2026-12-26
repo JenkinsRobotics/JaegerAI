@@ -144,6 +144,9 @@ run_ci() {
       pw_cache="${orig_home}/.cache/ms-playwright"
     fi
   fi
+  # Full-profile CI must not inherit the running Gateway's credentials or profile.
+  local OLLAMA_API_KEY='' JAEGER_WORKBENCH_ONLY=0 JAEGER_DISABLE_EMBODIMENT=0
+  export OLLAMA_API_KEY JAEGER_WORKBENCH_ONLY JAEGER_DISABLE_EMBODIMENT
   local ci_tmp
   ci_tmp="$(mktemp -d "${TMPDIR:-/tmp}/jaeger-verify-ci.XXXXXX")"
   trap 'rm -rf "${ci_tmp}"' RETURN
