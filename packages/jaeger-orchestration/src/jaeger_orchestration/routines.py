@@ -1257,6 +1257,10 @@ class BotExchangeStore:
         return self._row_to_dict(row) if row is not None else None
 
     def settle(self, exchange_id: str, *, status: str, reply: str = "", detail: str = "") -> dict[str, Any]:
+        return self.settle_once(exchange_id, status=status, reply=reply, detail=detail)[0]
+
+    def settle_once(self, exchange_id: str, *, status: str, reply: str = "", detail: str = "") -> tuple[dict[str, Any], bool]:
+        """Only the first terminal writer may publish a result or change assignment history."""
         st = str(status or "completed").strip().lower()
         if st not in ("completed", "failed", "cancelled"):
             raise RoutineError("bad_status", f"Unsupported exchange status: {st!r}")
@@ -1265,13 +1269,13 @@ class BotExchangeStore:
         clean_detail = str(detail or "")[:1000]
         with self._lock, self._connect() as conn:
             cur = conn.execute(
-                "UPDATE bot_exchanges SET status = ?, reply_text = ?, detail = ?, updated_at = ? WHERE exchange_id = ?",
+                "UPDATE bot_exchanges SET status = ?, reply_text = ?, detail = ?, updated_at = ? WHERE exchange_id = ? AND status IN ('queued', 'running')",
                 (st, clean_reply, clean_detail, now, str(exchange_id)),
             )
-            if cur.rowcount == 0:
-                raise RoutineError("not_found", f"Exchange not found: {exchange_id}", status=404)
             row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
-        return self._row_to_dict(row)
+            if row is None:
+                raise RoutineError("not_found", f"Exchange not found: {exchange_id}", status=404)
+        return self._row_to_dict(row), cur.rowcount == 1
 
     def agent_history(self, bot_id: str, *, limit: int = 100, since: float | None = None) -> list[dict[str, Any]]:
         """Recent incoming and outgoing handoffs, including late replies."""

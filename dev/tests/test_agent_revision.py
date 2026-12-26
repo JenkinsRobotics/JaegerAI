@@ -136,3 +136,40 @@ def test_keyed_worker_continuity(tmp_path, monkeypatch):
         send("tb_3")
     rt.subagents.spawn = spawn
     assert send("tb_3")["status"] == "queued"
+
+
+def test_late_callback_does_not_revive_timed_out_assignment(tmp_path):
+    store = BotExchangeStore(tmp_path)
+    eid = store.enqueue(
+        source_bot_id="chief",
+        target_bot_id="auditor",
+        text="review",
+        assignment_key="job",
+        agent_created_at=1,
+    )["exchange_id"]
+    store.settle(eid, status="failed", detail="timeout")
+    events = []
+    rt = SimpleNamespace(
+        bot_exchanges=BotExchangeStore(tmp_path),
+        global_bus=SimpleNamespace(publish=lambda *args: events.append(args)),
+    )
+    service._settle_bot_exchange(
+        rt, eid=eid, src="chief", dst="auditor", result={"content": "late result"}
+    )
+    assert store.get(eid)["detail"] == "timeout"
+    assert store.assignment_head("auditor", "job", 1) == ""
+    assert not events
+
+
+def test_completed_assignment_survives_late_timeout(tmp_path):
+    store = BotExchangeStore(tmp_path)
+    eid = store.enqueue(source_bot_id="chief", target_bot_id="auditor", text="review")[
+        "exchange_id"
+    ]
+    first = store.settle(eid, status="completed", reply="accepted")
+    row, changed = BotExchangeStore(tmp_path).settle_once(
+        eid, status="failed", detail="timeout"
+    )
+    assert not changed and row == first
+    with pytest.raises(RoutineError, match="not found"):
+        store.settle("missing", status="failed")
