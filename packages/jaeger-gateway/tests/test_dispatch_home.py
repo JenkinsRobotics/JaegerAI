@@ -65,6 +65,8 @@ def test_dispatch_api(tmp_path):
             assert (await client.post(path, json={})).status == 400
             assert (await client.post(path, json=body)).status == 200
             assert (await client.post(path, json=body)).status == 409
+            rows = (await (await client.get("/v1/sessions?archived=include")).json())["sessions"]
+            assert [r["session_id"] for r in rows if r["is_dispatcher"]] == [new]
             assert store.dispatch_id == new
             assert store.get_session(old)['status'] == 'archived'
 
@@ -91,3 +93,31 @@ def test_phone_dispatch_listing(tmp_path):
             rows = directory.listing(caller, 'default', dict(scope=scope, archived='include'))['sessions']
             assert [r['id'] for r in rows if r['is_dispatch']] == [target]
             assert [r['id'] for r in rows if r['is_home']] == [target]
+
+
+def test_phone_http_dispatch(tmp_path):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from jaeger_gateway.compat.hermes.phone_transport import PhoneListener
+
+    class Listener(PhoneListener):
+        async def authenticated(self, token):
+            return 'test'
+
+    row = dict(session_id='promoted', title='Chat', message_count=4, created_at=1, updated_at=2,
+               is_home=True, is_dispatch=True)
+
+    def listing(device, method, params):
+        if method == 'phone.home':
+            return dict(chat=row, model='test', provider='test')
+        return dict(sessions=[row])
+
+    listener = Listener(GatewayStore(tmp_path / 'test.db'), None, session_list=listing)
+    request = SimpleNamespace(headers={'Authorization': 'Bearer test'}, query={})
+    response = asyncio.run(listener.list_sessions(request))
+    session, = json.loads(response.text)['sessions']
+    assert session['id'] == 'promoted' and session['is_home'] and session['is_dispatch']
+    profile, = asyncio.run(listener.profile_listing('test'))['profiles']
+    assert profile['canonical_session']['is_dispatch']
+    assert not profile.get('last_session')

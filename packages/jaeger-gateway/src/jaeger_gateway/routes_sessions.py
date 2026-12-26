@@ -115,13 +115,6 @@ def _resolve_session_agent_id(row: dict[str, Any]) -> str:
     return "jaeger"
 
 
-def _is_dispatcher_session(row: dict[str, Any], *, dispatch_sid: str = MAIN_CHAT_SESSION_ID) -> bool:
-    sid = str(row.get("session_id") or "").strip()
-    if sid and sid == dispatch_sid:
-        return True
-    md = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    return md.get("is_dispatcher") is True
-
 
 def register_session_routes(
     app: web.Application,
@@ -189,10 +182,11 @@ def register_session_routes(
                 include_external=include_external,
             )
             leases = _active_worktree_leases(worktree_pool)
+            dispatch_sid = store.dispatch_id
             for row in rows:
                 row["worktree"] = _resolve_session_worktree(row, leases)
                 row["agent_id"] = _resolve_session_agent_id(row)
-                row["is_dispatcher"] = _is_dispatcher_session(row)
+                row["is_dispatcher"] = row.get("session_id") == dispatch_sid
             return rows
 
         sessions = await asyncio.to_thread(_fetch_and_enrich)
