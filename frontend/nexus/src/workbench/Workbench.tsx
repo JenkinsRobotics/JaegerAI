@@ -185,6 +185,8 @@ export function Workbench({
   stateRef.current = state;
 
   const [sessionsHost, setSessionsHost] = useState<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(0);
   const [dims, setDims] = useState({ width: 0, height: 0 });
   const [railFolded, setRailFolded] = useState(false);
   const [responsiveActiveTabId, setResponsiveActiveTabId] = useState<string | undefined>(undefined);
@@ -204,7 +206,9 @@ export function Workbench({
       setDims({ width: entry.contentRect.width, height: entry.contentRect.height });
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    const canvas = new ResizeObserver(([entry]) => setCanvasWidth(entry.contentRect.width));
+    if (canvasRef.current) canvas.observe(canvasRef.current);
+    return () => { ro.disconnect(); canvas.disconnect(); };
   }, []);
 
   // Reveal workspace file path cleanly once and mark consumed so returning to Chat never re-fires it.
@@ -214,7 +218,14 @@ export function Workbench({
     onRevealConsumed?.();
   }, [reveal?.path, reveal?.seq, onChange, onRevealConsumed]);
 
-  const effectiveTree = resolveResponsiveTree(state, dims.width, dims.height, responsiveActiveTabId, responsiveRatio);
+  const effectiveTree = resolveResponsiveTree(state, canvasWidth, dims.height, responsiveActiveTabId, responsiveRatio);
+  const drawer = effectiveTree.kind === 'split' && effectiveTree.id === 'split-responsive-drawer';
+  useEffect(() => {
+    const chatBranch = canvasRef.current?.querySelector<HTMLElement>(':scope > .jg-wb-split > .jg-wb-branch');
+    if (!drawer || !chatBranch) return;
+    chatBranch.inert = true;
+    return () => { chatBranch.inert = false; };
+  }, [drawer]);
   const effectiveGroups = listGroups(effectiveTree);
   const sideOpen = state.mode === 'advanced' && effectiveGroups.length > 1;
   const wide = dims.width === 0 ? true : dims.width >= (sideOpen ? 1020 : 840);
@@ -335,7 +346,13 @@ export function Workbench({
         <div className="jg-wb-session-col nx-session-column" data-hidden={!railVisible || undefined}>
           <div ref={setSessionsHost} className="nx-chat nx-session-host" />
         </div>
-        <div className="jg-wb-canvas">
+        <div ref={canvasRef} className="jg-wb-canvas" data-drawer={drawer || undefined}
+          onKeyDown={e => {
+            if (drawer && e.key === 'Escape' && !e.defaultPrevented) {
+              e.stopPropagation();
+              handleToggleRight();
+            }
+          }}>
           <RecursiveNode
             node={effectiveTree}
             renderPanel={renderPanel}
@@ -348,6 +365,8 @@ export function Workbench({
             onResizeSplit={handleResizeSplit}
             onExtensionError={onExtensionError}
           />
+          {drawer && <button type="button" className="jg-wb-dismiss" aria-label="Close right sidebar"
+            onClick={handleToggleRight}>×</button>}
         </div>
         {createPortal(chat, chatPortalEl)}
       </div>
