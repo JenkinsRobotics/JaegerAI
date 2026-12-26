@@ -621,12 +621,14 @@ def _settle_bot_exchange(
     ok = bool(res.get("ok", True)) and not res.get("error") and verdict not in ("error", "failed", "cancelled")
     reply = str(res.get("content") or res.get("error") or "").strip()
     try:
-        settled = rt.bot_exchanges.settle(
+        settled, changed = rt.bot_exchanges.settle_once(
             eid,
             status="completed" if ok else "failed",
             reply=reply,
             detail="" if ok else str(res.get("error") or verdict or "failed"),
         )
+        if not changed:
+            return settled
         rt.global_bus.publish(
             "bot.exchange",
             {
@@ -806,7 +808,6 @@ def send_async_bot_message(
     def _on_complete(result: Mapping[str, Any]) -> None:
         chains_map.pop(eid, None)
         settled = _settle_bot_exchange(rt, eid=eid, src=src, dst=dst, result=result)
-        settled_box["result"] = dict(result or {})
         settled_box["exchange"] = settled or ex
         done_ev.set()
 
@@ -842,8 +843,12 @@ def send_async_bot_message(
             }
         finished = done_ev.wait(timeout=max(5.0, min(float(timeout_s), 300.0)))
         if not finished:
+            settled, changed = rt.bot_exchanges.settle_once(eid, status="failed", detail="timeout")
+            if not changed:
+                return {"ok": settled["status"] == "completed", "exchange": settled, "dispatched": True,
+                        "backend": "jaeger_loop", "agent_id": agent_id, "hop_chain": next_chain,
+                        "reply": settled["reply_text"]}
             rt.subagents.cancel(agent_id, reason="bot_exchange_timeout")
-            settled = rt.bot_exchanges.settle(eid, status="failed", detail="timeout")
             return {
                 "ok": False,
                 "exchange": settled,
@@ -854,7 +859,6 @@ def send_async_bot_message(
                 "error": f"Timed out waiting for @{dst}",
             }
         final_ex = settled_box.get("exchange") or rt.bot_exchanges.get(eid) or ex
-        final_res = settled_box.get("result") or {}
         return {
             "ok": bool(final_ex.get("status") == "completed"),
             "exchange": final_ex,
@@ -862,7 +866,7 @@ def send_async_bot_message(
             "backend": "jaeger_loop",
             "agent_id": agent_id,
             "hop_chain": next_chain,
-            "reply": str(final_res.get("content") or final_ex.get("reply_text") or "").strip(),
+            "reply": str(final_ex.get("reply_text") or "").strip(),
         }
     finally:
         _restore_caller_local_lease(rt, paused_lease)
