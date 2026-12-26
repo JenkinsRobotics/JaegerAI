@@ -76,3 +76,63 @@ def test_upgrade_existing_ledger(tmp_path):
     row = BotExchangeStore(tmp_path).get(eid)
     assert row["reply_to_exchange_id"] == ""
     assert row["reply_text"] == "unchanged"
+
+
+def test_keyed_worker_continuity(tmp_path, monkeypatch):
+    bot = SimpleNamespace(bot_id="auditor", created_at=1, kind="agent")
+    calls = []
+
+    def spawn(prompt, **kw):
+        calls.append((prompt, kw["on_complete"]))
+        return f"worker-{len(calls)}"
+
+    events = []
+    rt = SimpleNamespace(
+        bot_roster=SimpleNamespace(get=lambda _: bot),
+        global_bus=SimpleNamespace(publish=lambda *e: events.append(e)),
+        governor=SimpleNamespace(snapshot=lambda: {}),
+        subagents=SimpleNamespace(spawn=spawn),
+    )
+    monkeypatch.setattr(service, "ensure_bot_dm_session", lambda *_: "dm")
+    monkeypatch.setattr(service, "_bot_sandbox_profile", lambda *_: None)
+
+    def send(key, **extra):
+        rt.bot_exchanges = BotExchangeStore(tmp_path)
+        return service.send_async_bot_message(
+            rt,
+            source_bot_id="chief",
+            target_bot_id="auditor",
+            text="review",
+            assignment_key=key,
+            **extra,
+        )["exchange"]
+
+    first = send("tb_1")
+    with pytest.raises(RoutineError, match="active"):
+        send("tb_1")
+    report = "Safari" + "x" * 20000 + "end"
+    calls[-1][1]({"content": report})
+    assert events[-1][1]["status"] == "completed"
+    send("tb_2")
+    calls[-1][1]({"content": "unrelated"})
+    assert send("tb_1")["reply_to_exchange_id"] == first["exchange_id"]
+    assert rt.bot_exchanges.get(first["exchange_id"])["reply_text"] == report
+    prompt = calls[-1][0]
+    assert "Safari" in prompt and "excerpt" in prompt and "unrelated" not in prompt
+    calls[-1][1]({"content": "updated"})
+    bot.created_at = rt.bot_exchanges.get(first["exchange_id"])["created_at"] + 10
+    assert not send("tb_1")["reply_to_exchange_id"]
+    assert "updated" not in calls[-1][0]
+    bot.created_at = 1
+    rt.governor.snapshot = lambda: {"estop_active": True}
+    assert send("tb_3")["status"] == "failed"
+    rt.governor.snapshot = lambda: {}
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("offline")
+
+    rt.subagents.spawn = fail
+    with pytest.raises(RuntimeError, match="offline"):
+        send("tb_3")
+    rt.subagents.spawn = spawn
+    assert send("tb_3")["status"] == "queued"

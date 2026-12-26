@@ -1173,6 +1173,9 @@ class BotExchangeStore:
                 """
             )
             cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(bot_exchanges)").fetchall()}
+            if "assignment_key" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN assignment_key TEXT NOT NULL DEFAULT ''")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_exchange_assignment ON bot_exchanges(source_bot_id, target_bot_id, assignment_key, created_at DESC)")
             if "reply_to_exchange_id" not in cols:
                 conn.execute("ALTER TABLE bot_exchanges ADD COLUMN reply_to_exchange_id TEXT NOT NULL DEFAULT ''")
             if "hop_chain" not in cols:
@@ -1199,6 +1202,8 @@ class BotExchangeStore:
         target_bot_id: str,
         text: str,
         reply_to_exchange_id: str = "",
+        assignment_key: str = "",
+        agent_created_at: float = 0,
         hops: int = 0,
         hop_chain: Sequence[str] | None = None,
     ) -> dict[str, Any]:
@@ -1217,14 +1222,19 @@ class BotExchangeStore:
         eid = f"bx_{uuid.uuid4().hex[:10]}"
         now = time.time()
         with self._lock, self._connect() as conn:
+            if assignment_key:
+                conn.execute("BEGIN IMMEDIATE")
+                if self.assignment_head(dst, assignment_key, agent_created_at) != reply_to_exchange_id:
+                    raise RoutineError("assignment_changed", "Assignment changed; retry.", status=409)
             conn.execute(
-                """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain, created_at, updated_at, reply_to_exchange_id)
-                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)""",
-                (eid, src, dst, body, int(hops), json.dumps(chain), now, now, reply_to_exchange_id),
+                """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain, created_at, updated_at, reply_to_exchange_id, assignment_key)
+                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)""",
+                (eid, src, dst, body, int(hops), json.dumps(chain), now, now, reply_to_exchange_id, assignment_key),
             )
         return {
             "exchange_id": eid,
             "reply_to_exchange_id": reply_to_exchange_id,
+            "assignment_key": assignment_key,
             "source_bot_id": src,
             "target_bot_id": dst,
             "request_text": body,
@@ -1237,6 +1247,18 @@ class BotExchangeStore:
             "updated_at": now,
         }
 
+    def assignment_head(self, target: str, key: str, born: float) -> str:
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT exchange_id, status FROM bot_exchanges
+                   WHERE source_bot_id = 'chief' AND target_bot_id = ? AND assignment_key = ?
+                     AND created_at >= ? AND status IN ('completed', 'queued', 'running')
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""", (target, key, born),
+            ).fetchone()
+        if row and row['status'] != 'completed':
+            raise RoutineError('assignment_busy', 'Assignment is still active.', status=409)
+        return str(row['exchange_id']) if row else ''
+
     def get(self, exchange_id: str) -> dict[str, Any] | None:
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
@@ -1247,7 +1269,7 @@ class BotExchangeStore:
         if st not in ("completed", "failed", "cancelled"):
             raise RoutineError("bad_status", f"Unsupported exchange status: {st!r}")
         now = time.time()
-        clean_reply = str(reply or "")[:4000]
+        clean_reply = str(reply or "")
         clean_detail = str(detail or "")[:1000]
         with self._lock, self._connect() as conn:
             cur = conn.execute(
