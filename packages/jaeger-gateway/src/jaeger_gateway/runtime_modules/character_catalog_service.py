@@ -19,6 +19,7 @@ from jaeger_cognition import (
     slugify_character_id,
 )
 
+from ..agent_registry import list_canonical_agents, resolve_agent_id
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..extensions import ExtensionUnavailable
 from ..office_presets import inspect_office_asset, parse_preset
@@ -64,7 +65,7 @@ def resolve_run_character_and_agent(
 
     spec_agent: SpecialistAgent | None = None
     if agent_id:
-        clean_aid = str(agent_id).strip().lower()
+        clean_aid = resolve_agent_id(str(agent_id))
         from ..native_identity import for_turn
         spec_agent = for_turn(getattr(rt, 'store', None), clean_aid)
     return char_card, spec_agent
@@ -166,9 +167,24 @@ def activate_character_card(rt: Any, character_id: str | None) -> dict[str, Any]
 
 def list_specialist_agents(rt: Any) -> dict[str, Any]:
     business = rt.business
+    canonical_by_id = {
+        entry["agent_id"]: entry
+        for entry in list_canonical_agents(
+            store=getattr(rt, "store", None),
+            roster=getattr(rt, "bot_roster", None),
+        )
+    }
+    agents: list[dict[str, Any]] = []
+    for a in BUILTIN_SPECIALIST_AGENTS:
+        item = a.to_dict()
+        canon = canonical_by_id.get(a.agent_id)
+        if canon:
+            item["callsign"] = canon.get("callsign") or ""
+            item["role"] = canon.get("role") or item.get("role") or a.name
+        agents.append(item)
     return {
         "ok": True,
-        "agents": [a.to_dict() for a in BUILTIN_SPECIALIST_AGENTS],
+        "agents": agents,
         "office_team": business.list_team(include_disabled=True) if business is not None else [],
     }
 

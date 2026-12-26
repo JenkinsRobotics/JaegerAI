@@ -4,6 +4,7 @@ import asyncio
 
 import jaeger_cognition
 
+from ...agent_registry import list_canonical_agents
 from ...contracts import ContractValidationError
 from .phone_profiles import agent_rows, home_id, select_profile, session_profile
 from .phone_session_usage import with_session_usage
@@ -16,7 +17,21 @@ class PhoneDirectory:
         self.model = model
 
     def rows(self):
-        return agent_rows([a.to_dict() for a in jaeger_cognition.BUILTIN_SPECIALIST_AGENTS])
+        canonical_by_id = {
+            entry["agent_id"]: entry
+            for entry in list_canonical_agents(store=self.store)
+        }
+        enriched = []
+        for a in jaeger_cognition.BUILTIN_SPECIALIST_AGENTS:
+            item = a.to_dict()
+            canon = canonical_by_id.get(a.agent_id)
+            if canon:
+                callsign = str(canon.get("callsign") or "").strip()
+                role = str(canon.get("role") or a.name).strip()
+                item["name"] = callsign or role
+                item["description"] = role
+            enriched.append(item)
+        return agent_rows(enriched)
 
     def select(self, params, fallback="default"):
         try:

@@ -1,6 +1,8 @@
 import hashlib
 import re
 
+from ...agent_registry import resolve_agent_id
+
 _RESERVED = frozenset(("default", "chief", "hermes", "jaeger"))
 _SAFE = re.compile(r"^[a-z][a-z0-9_-]*$")
 _BAD = (
@@ -66,7 +68,10 @@ def session_profile(row):
         return None
     kind = row.get("kind") or md.get("kind")
     if kind == "agent_chat":
-        return _id(md.get("bot_id"))
+        raw_bot_id = md.get("bot_id")
+        if isinstance(raw_bot_id, str):
+            raw_bot_id = resolve_agent_id(raw_bot_id)
+        return _id(raw_bot_id)
     if kind in (None, "", "chat"):
         return "default"
     return None

@@ -20,7 +20,7 @@ import {
   type AgeBucket,
   type SessionBucketFilter,
 } from './rail-helpers.ts';
-import type { ChatSearchHit, SessionSummary } from '../gateway/index.ts';
+import type { ChatSearchHit, NavigationAgent, SessionSummary } from '../gateway/index.ts';
 import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
 import type { ConnectionState } from './state.ts';
 import './rail.css';
@@ -39,6 +39,16 @@ type GroupSessionRow = {
 };
 
 const GROUP_PINS_STORAGE_KEY = 'jaeger.group.pins.v1';
+
+function agentTitle(agent: NavigationAgent): string {
+  return (agent.callsign && agent.callsign.trim()) || agent.name;
+}
+
+function agentPickerLabel(agent: NavigationAgent): string {
+  const primary = agentTitle(agent);
+  const role = agent.role?.trim();
+  return role && role.toLowerCase() !== primary.toLowerCase() ? `${primary} · ${role}` : primary;
+}
 
 export type ConversationRailProps = {
   sessions: SessionSummary[];
@@ -109,7 +119,7 @@ export function ConversationRail({
     sessions.some((s) => s.isGroup || s.sessionId.startsWith('group')),
   );
   const [groupsToggled, setGroupsToggled] = useState(false);
-  const [agents, setAgents] = useState<{ id: string; name: string }[]>([]);
+  const [agents, setAgents] = useState<NavigationAgent[]>([]);
   const [notice, report] = useState('');
   const [busy, working] = useState(false);
 
@@ -127,7 +137,7 @@ export function ConversationRail({
         .then((rows) => {
           if (live) {
             setAgents(rows);
-            if (panel === 'group' && rows.length < 2) report('Group chat needs at least two agents.');
+            if (panel === 'group' && rows.filter((a) => a.kind !== 'runner').length < 2) report('Group chat needs at least two agents.');
           }
         })
         .catch(() => { if (live) report('Agent directory not connected.'); });
@@ -386,8 +396,12 @@ export function ConversationRail({
 
   const filtering = isFiltering(filter) || statusFilter !== 'all';
   const tag = agentTag(agentName);
-  const rawOtherAgents = agents.filter(
-    (a) => a.id.toLowerCase() !== primaryAgentId && a.name.toLowerCase() !== agentName.toLowerCase(),
+  const teamAgents = useMemo(() => agents.filter((a) => a.kind !== 'runner'), [agents]);
+  const rawOtherAgents = teamAgents.filter(
+    (a) =>
+      a.id.toLowerCase() !== primaryAgentId &&
+      a.name.toLowerCase() !== agentName.toLowerCase() &&
+      a.callsign?.toLowerCase() !== agentName.toLowerCase(),
   );
   const hiddenPeerAgents = rawOtherAgents.filter((a) => Boolean(agentPrefs[a.id]?.hidden));
   const visibleOtherAgents = useMemo(() => {
@@ -399,7 +413,7 @@ export function ConversationRail({
       const oa = agentPrefs[a.id]?.order ?? Number.MAX_SAFE_INTEGER;
       const ob = agentPrefs[b.id]?.order ?? Number.MAX_SAFE_INTEGER;
       if (oa !== ob) return oa - ob;
-      return a.name.localeCompare(b.name);
+      return agentTitle(a).localeCompare(agentTitle(b));
     });
   }, [rawOtherAgents, agentPrefs]);
 
@@ -470,9 +484,9 @@ export function ConversationRail({
   };
 
   const groupCandidateAgents = useMemo(() => {
-    const hasPrimary = agents.some((a) => a.id.toLowerCase() === primaryAgentId || a.name.toLowerCase() === agentName.toLowerCase());
-    return hasPrimary ? agents : [{ id: primaryAgentId, name: agentName }, ...agents];
-  }, [agents, agentName, primaryAgentId]);
+    const hasPrimary = teamAgents.some((a) => a.id.toLowerCase() === primaryAgentId || a.name.toLowerCase() === agentName.toLowerCase() || a.callsign?.toLowerCase() === agentName.toLowerCase());
+    return hasPrimary ? teamAgents : [{ id: primaryAgentId, name: agentName }, ...teamAgents];
+  }, [teamAgents, agentName, primaryAgentId]);
 
   const sessionGroups = useMemo(
     () => (loaded ? filterSessions(typedSessions.filter((s) => s.isGroup || s.sessionId.startsWith('group')), filter) : []),
@@ -584,7 +598,9 @@ export function ConversationRail({
     );
   };
 
-  const renderPeerAgentCard = (agent: { id: string; name: string }, idx: number, total: number) => {
+  const renderPeerAgentCard = (agent: NavigationAgent, idx: number, total: number) => {
+    const displayName = agentTitle(agent);
+    const fullLabel = agentPickerLabel(agent);
     const normalizedId = agent.id.trim().toLowerCase();
     const isExpanded = Boolean(peerOpenMap[agent.id]);
     const agentAllSessions = allDirectByAgent.get(normalizedId) ?? [];
@@ -595,7 +611,8 @@ export function ConversationRail({
       agentAllSessions.some((s) => runningSessionIds?.has(s.sessionId) || needsInputSessionIds?.has(s.sessionId)),
     );
     const peerStatus = isAgentActive ? 'Active' : connection === 'open' ? 'Ready' : 'Offline';
-    const subParts = [peerStatus];
+    const roleLabel = agent.role?.trim() || hostLabel;
+    const subParts = [roleLabel, peerStatus];
     if (agentAllSessions.length > 0) subParts.push(chatCountLabel(agentAllSessions.length));
 
     const { needsInput: pNeeds, running: pRunning, idle: pIdle } = partitionSessionsByRunState(agentVisibleSessions, {
@@ -623,11 +640,11 @@ export function ConversationRail({
             type="button"
             className="nx-rail-agent-text"
             onClick={openOrStartPeer}
-            title={agentAllSessions[0] ? `Resume chat with ${agent.name}` : `Chat with ${agent.name}`}
+            title={agentAllSessions[0] ? `Resume chat with ${fullLabel}` : `Chat with ${fullLabel}`}
           >
             <span className="nx-rail-agent-name">
               {agentPrefs[agent.id]?.pinned ? <Pin size={11} className="nx-chat-rail-pin-badge" aria-label="Pinned agent" /> : null}
-              <span>{agent.name}</span>
+              <span>{displayName}</span>
             </span>
             <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>
               <i className="nx-agent-live-dot" data-active={isAgentActive ? 'true' : undefined} aria-hidden="true" />
@@ -638,19 +655,19 @@ export function ConversationRail({
             <button
               type="button"
               className="nx-rail-icon-button nx-rail-agent-action"
-              title={`${agent.name} actions`}
-              aria-label={`More actions for ${agent.name}`}
+              title={`${fullLabel} actions`}
+              aria-label={`More actions for ${displayName}`}
               aria-haspopup="menu"
               aria-expanded={agentMenuPos?.agentId === agent.id}
-              onClick={(e) => openAgentCtxMenu(e, agent.id, agent.name, idx, total)}
+              onClick={(e) => openAgentCtxMenu(e, agent.id, displayName, idx, total)}
             >
               <MoreVertical size={14} />
             </button>
             <button
               type="button"
               className="nx-rail-icon-button nx-rail-agent-action"
-              title={`New chat with ${agent.name}`}
-              aria-label={`New chat with ${agent.name}`}
+              title={`New chat with ${fullLabel}`}
+              aria-label={`New chat with ${displayName}`}
               onClick={(e) => { e.stopPropagation(); void submit([agent.id]); }}
             >
               <Plus size={14} />
@@ -659,7 +676,7 @@ export function ConversationRail({
           <button
             type="button"
             className="nx-rail-icon-button nx-rail-agent-caret"
-            aria-label={isExpanded ? `Collapse: ${agent.name}` : `Expand: ${agent.name}`}
+            aria-label={isExpanded ? `Collapse: ${displayName}` : `Expand: ${displayName}`}
             aria-expanded={isExpanded}
             onClick={() => setPeerOpenMap((m) => ({ ...m, [agent.id]: !m[agent.id] }))}
           >
@@ -667,14 +684,14 @@ export function ConversationRail({
           </button>
         </div>
         {isExpanded ? (
-          <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${agent.name}`}>
+          <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${displayName}`}>
             {agentAllSessions.length === 0 ? (
               <button
                 type="button"
                 className="nx-rail-show-more"
                 onClick={() => void submit([agent.id])}
               >
-                Start first chat with {agent.name}
+                Start first chat with {displayName}
               </button>
             ) : agentVisibleSessions.length === 0 ? (
               <div className="nx-chat-rail-empty">No chats match this filter.</div>
@@ -767,7 +784,7 @@ export function ConversationRail({
               <>
                 <strong>New chat in</strong>
                 <button onClick={() => { pick(null); void newChat(); }}>{agentName} · {hostLabel}</button>
-                {agents.map((a) => <button key={a.id} disabled={busy} onClick={() => void submit([a.id])}>{a.name}</button>)}
+                {teamAgents.map((a) => <button key={a.id} disabled={busy} onClick={() => void submit([a.id])}>{agentPickerLabel(a)}</button>)}
               </>
             )}
             {panel === 'device' && (
@@ -795,7 +812,7 @@ export function ConversationRail({
                 <strong>{panel === 'create' ? 'New agent' : 'New group chat'}</strong>
                 <input required name="name" placeholder="Name" aria-label="Name" />
                 {panel === 'group' && groupCandidateAgents.map((a) => (
-                  <label key={a.id}><input name="member" type="checkbox" value={a.id} />{a.name}</label>
+                  <label key={a.id}><input name="member" type="checkbox" value={a.id} />{agentPickerLabel(a)}</label>
                 ))}
                 <button disabled={busy || (panel === 'group' && groupCandidateAgents.length < 2)}>Create</button>
               </form>

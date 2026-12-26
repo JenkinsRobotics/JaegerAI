@@ -2,12 +2,12 @@
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
 import type {PageProps} from './shared';
-import type {BotDmThreadResult, BotExchangeRecord, BotProfileRecord, SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
+import type {BotDmThreadResult, BotExchangeRecord, BotProfileRecord, NavigationAgent, SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
 import {ObjectivesSection} from './objectives';
 import './agents.css';
 import {IdentityEditor, IdentityFields} from './native-identity';
 
-type Agent = {id:string; name:string};
+type Agent = NavigationAgent;
 type RecordData = Record<string,unknown>;
 const record = (v:unknown):v is RecordData => !!v && typeof v==='object' && !Array.isArray(v);
 const text = (v:unknown) => typeof v==='string' ? v.trim() : '';
@@ -374,6 +374,51 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
   }
 
   const otherBots = (bots ?? []).filter((b) => b.bot_id !== selectedId);
+  const teamBots = (bots ?? []).filter((b) => b.kind !== "runner");
+  const runnerBots = (bots ?? []).filter((b) => b.kind === "runner");
+
+  function renderBotCard(b: BotProfileRecord) {
+    const isSelected = selectedId === b.bot_id;
+    const cardClass = "bot-team-card" + (isSelected ? " selected" : "") + (!b.enabled ? " disabled" : "");
+    const roleLabel = b.role && b.role.toLowerCase() !== b.name.toLowerCase() ? b.role : b.specialty;
+    const metaParts = [
+      "@" + b.bot_id,
+      roleLabel,
+      b.model_override,
+    ].filter(Boolean);
+    return (
+      <button
+        key={b.bot_id}
+        type="button"
+        className={cardClass}
+        onClick={() => {
+          setShowNew(false);
+          setSelectedId(isSelected ? "" : b.bot_id);
+          setNotice("");
+          setErr("");
+        }}
+      >
+        <span className="bot-team-avatar" style={{background: b.color}} aria-hidden>
+          {Array.from(b.name)[0]?.toUpperCase() || "B"}
+        </span>
+        <span className="bot-team-copy">
+          <span className="bot-team-head">
+            <strong>{b.name}</strong>
+            <span className={"bot-team-presence presence-" + b.presence}>{b.presence}</span>
+            {b.kind === "runner" && <span className="bot-team-badge">runner</span>}
+            {!b.enabled && <span className="bot-team-badge">disabled</span>}
+            {b.waiting_count > 0 && <span className="bot-team-badge waiting">{b.waiting_count} waiting</span>}
+          </span>
+          <span className="bot-team-meta">
+            {metaParts.join(" · ")}
+          </span>
+          {(b.last_message || b.status_line) && (
+            <span className="bot-team-preview">{b.last_message || b.status_line}</span>
+          )}
+        </span>
+      </button>
+    );
+  }
 
   return (
     <section className="bot-team-section">
@@ -418,50 +463,41 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
       ) : bots.length === 0 ? (
         <p className="subagent-empty">No specialist bots configured yet.</p>
       ) : (
-        <div className="bot-team-grid">
-          {bots.map((b) => {
-            const isSelected = selectedId === b.bot_id;
-            const cardClass = "bot-team-card" + (isSelected ? " selected" : "") + (!b.enabled ? " disabled" : "");
-            return (
-              <button
-                key={b.bot_id}
-                type="button"
-                className={cardClass}
-                onClick={() => {
-                  setShowNew(false);
-                  setSelectedId(isSelected ? "" : b.bot_id);
-                  setNotice("");
-                  setErr("");
-                }}
-              >
-                <span className="bot-team-avatar" style={{background: b.color}} aria-hidden>
-                  {Array.from(b.name)[0]?.toUpperCase() || "B"}
-                </span>
-                <span className="bot-team-copy">
-                  <span className="bot-team-head">
-                    <strong>{b.name}</strong>
-                    <span className={"bot-team-presence presence-" + b.presence}>{b.presence}</span>
-                    {!b.enabled && <span className="bot-team-badge">disabled</span>}
-                    {b.waiting_count > 0 && <span className="bot-team-badge waiting">{b.waiting_count} waiting</span>}
-                  </span>
-                  <span className="bot-team-meta">
-                    {"@" + b.bot_id + (b.specialty ? " · " + b.specialty : "") + (b.model_override ? " · " + b.model_override : "")}
-                  </span>
-                  {(b.last_message || b.status_line) && (
-                    <span className="bot-team-preview">{b.last_message || b.status_line}</span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        <>
+          {teamBots.length > 0 && (
+            <>
+              <h3 style={{margin: "12px 0 8px", fontSize: 13, fontWeight: 600, color: "var(--ink-secondary)"}}>
+                Team Agents <small>{teamBots.length}</small>
+              </h3>
+              <div className="bot-team-grid">
+                {teamBots.map(renderBotCard)}
+              </div>
+            </>
+          )}
+          {runnerBots.length > 0 && (
+            <>
+              <h3 style={{margin: "16px 0 8px", fontSize: 13, fontWeight: 600, color: "var(--ink-secondary)"}}>
+                Execution Runners <small>{runnerBots.length}</small>
+              </h3>
+              <div className="bot-team-grid">
+                {runnerBots.map(renderBotCard)}
+              </div>
+            </>
+          )}
+        </>
       )}
 
       {selectedBot && (
         <div className="bot-team-detail">
           <div className="bot-team-detail-head">
             <div>
-              <strong>{selectedBot.name}</strong> <span className="bot-team-meta">@{selectedBot.bot_id} · {selectedBot.presence}</span>
+              <strong>{selectedBot.name}</strong>{" "}
+              {selectedBot.kind === "runner" && <span className="bot-team-badge">runner</span>}{" "}
+              <span className="bot-team-meta">
+                @{selectedBot.bot_id}
+                {selectedBot.role && selectedBot.role.toLowerCase() !== selectedBot.name.toLowerCase() ? " · " + selectedBot.role : ""}
+                {" · " + selectedBot.presence}
+              </span>
             </div>
             <div className="subagent-filters">
               <button type="button" className={tab === "dm" ? "active" : ""} onClick={() => setTab("dm")}>1-on-1 DM</button>
@@ -2196,13 +2232,22 @@ export default function Page({gateway,go,back}:PageProps) {
     return value.toLocaleLowerCase()==='this device'?machineName:value;
   };
   const needle=query.trim().toLocaleLowerCase();
-  const visible=roster?.filter(a=>`${a.name} ${resolveMachine(meta.get(a.id)?.machine)}`.toLocaleLowerCase().includes(needle))??[];
+  const visible=roster?.filter(a=>`${a.callsign||''} ${a.name} ${a.role||''} ${resolveMachine(meta.get(a.id)?.machine)}`.toLocaleLowerCase().includes(needle))??[];
+  const visibleTeamAgents=visible.filter(a=>a.kind!=='runner');
+  const visibleRunnerAgents=visible.filter(a=>a.kind==='runner');
+  const agentOptionLabel=(a:Agent)=>{
+    const primary=(a.callsign&&a.callsign.trim())||a.name;
+    const role=a.role?.trim();
+    return role&&role.toLocaleLowerCase()!==primary.toLocaleLowerCase()?`${primary} · ${role}`:primary;
+  };
   const grid=(agents:Agent[])=><div className="agent-directory-grid">{agents.map(a=>{
     const info=meta.get(a.id);
-    const subtitle=[info?.isDefault===true?'Default':'',resolveMachine(info?.machine)].filter(Boolean).join(' · ');
+    const title=(a.callsign&&a.callsign.trim())||a.name;
+    const roleLabel=a.role?.trim()&&a.role.trim().toLocaleLowerCase()!==title.toLocaleLowerCase()?a.role.trim():'';
+    const subtitle=[roleLabel,a.kind==='runner'?'Execution runner':'',info?.isDefault===true?'Default':'',resolveMachine(info?.machine)].filter(Boolean).join(' · ');
     return <button key={a.id} disabled={busy} className="agent-directory-card" onClick={()=>open(a.id)}>
-      <span className="orb" aria-hidden>{Array.from(a.name)[0]}</span>
-      <span className="agent-directory-card-copy"><span className="agent-directory-card-name">{a.name}</span>
+      <span className="orb" aria-hidden>{Array.from(title)[0]}</span>
+      <span className="agent-directory-card-copy"><span className="agent-directory-card-name">{title}</span>
         {subtitle && <span className="agent-directory-card-meta">{subtitle}</span>}</span>
       <span className="agent-directory-card-chevron" aria-hidden>›</span>
     </button>;
@@ -2212,7 +2257,7 @@ export default function Page({gateway,go,back}:PageProps) {
     <button className="crumb" disabled={busy} onClick={()=>current?open(''):back()}>‹ {current?'Agents':'Back'}</button>
     {current ? <>
       <header><h1><select aria-label="Switch agent" value={current.id} disabled={busy} onChange={e=>open(e.target.value)}>
-        {roster?.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+        {roster?.map(a=><option key={a.id} value={a.id}>{agentOptionLabel(a)}</option>)}
       </select></h1>{prefs}<button className="agent-open-chat" disabled={busy} onClick={()=>void run('chat')}>{busy?'Opening…':'Open chat'}</button></header>
       {error && <p role="alert">{error}</p>}
       {nav?.agentIdentity && <IdentityEditor key={current.id} id={current.id} request={nav.agentIdentity}/>}
@@ -2228,8 +2273,13 @@ export default function Page({gateway,go,back}:PageProps) {
       <div className="agent-directory-sections"><section><h2>Your agents <small>{roster && visible.length}</small></h2>
         {roster===undefined?<p role="status">Loading agents…</p>:roster===null?<p role="alert">Agent list unavailable. <button onClick={()=>refresh(i=>i+1)}>Retry</button></p>:<>
           {!visible.length && <p>{needle?'No results':'No agents yet.'}</p>}
-          {needle?grid(visible):<>{grid(visible.filter(a=>!sections.includes(text(meta.get(a.id)?.section))))}
-            {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visible.filter(a=>meta.get(a.id)?.section===section))}</details>)}
+          {needle?<>
+            {visibleTeamAgents.length>0 && grid(visibleTeamAgents)}
+            {visibleRunnerAgents.length>0 && <details open><summary>Execution Runners <small>{visibleRunnerAgents.length}</small></summary>{grid(visibleRunnerAgents)}</details>}
+          </>:<>
+            {grid(visibleTeamAgents.filter(a=>!sections.includes(text(meta.get(a.id)?.section))))}
+            {sections.map(section=><details key={section} open><summary>{section}</summary>{grid(visibleTeamAgents.filter(a=>meta.get(a.id)?.section===section))}</details>)}
+            {visibleRunnerAgents.length>0 && <details open><summary>Execution Runners <small>{visibleRunnerAgents.length}</small></summary>{grid(visibleRunnerAgents)}</details>}
           </>}
         </>}
       </section><PaperclipAdaptersSection gateway={gateway}/><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></div>

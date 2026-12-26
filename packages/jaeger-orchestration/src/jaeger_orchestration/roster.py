@@ -21,6 +21,7 @@ __all__ = [
     "DEFAULT_SPECIALISTS",
     "VALID_APPROVAL_LEVELS",
     "VALID_BOT_BACKENDS",
+    "VALID_BOT_KINDS",
     "VALID_SEND_POLICIES",
 ]
 
@@ -28,6 +29,23 @@ _SLUG_RE = re.compile(r"[^a-z0-9_-]+")
 VALID_APPROVAL_LEVELS = frozenset({"ask_on_write", "auto_accept_edits", "workspace_sandbox", "full_access"})
 VALID_SEND_POLICIES = frozenset({"ask", "allow_connected"})
 VALID_BOT_BACKENDS = frozenset({"jaeger_loop", "acp"})
+VALID_BOT_KINDS = frozenset({"agent", "runner"})
+
+
+def _clean_kind(raw: Any, default: str = "agent") -> str:
+    val = str(raw or "").strip().lower()
+    return val if val in VALID_BOT_KINDS else default
+
+
+def _clean_aliases(raw: Any) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple, set, frozenset)):
+        return ()
+    seen: list[str] = []
+    for item in raw:
+        val = str(item or "").strip().lower()
+        if val and val not in seen:
+            seen.append(val)
+    return tuple(seen)
 
 
 def _clean_backend(raw: Any, default: str = "jaeger_loop") -> str:
@@ -74,9 +92,13 @@ class SpecialistBot:
     backend: str = "jaeger_loop"
     acp_agent: str = ""
     use_worktree: bool = True
+    kind: str = "agent"
+    aliases: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        data["aliases"] = list(self.aliases)
+        return data
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "SpecialistBot":
@@ -103,6 +125,8 @@ class SpecialistBot:
             backend=backend,
             acp_agent=acp_agent,
             use_worktree=bool(raw.get("use_worktree", True)),
+            kind=_clean_kind(raw.get("kind"), "agent"),
+            aliases=_clean_aliases(raw.get("aliases")),
         )
 
 
@@ -212,6 +236,28 @@ class BotRoster:
         # Preserve legacy dispatcher records on disk, never expose them as specialist targets.
         return [b for b in bots if b.bot_id.lower() != "chief" and (b.enabled or not enabled_only)]
 
+    def list_agents(self, *, enabled_only: bool = False) -> list[SpecialistBot]:
+        return [b for b in self.list_bots(enabled_only=enabled_only) if b.kind != "runner"]
+
+    def list_runners(self, *, enabled_only: bool = False) -> list[SpecialistBot]:
+        return [b for b in self.list_bots(enabled_only=enabled_only) if b.kind == "runner"]
+
+    def resolve(self, identifier: str) -> SpecialistBot | None:
+        needle = str(identifier or "").strip().lower()
+        if not needle or needle == "chief":
+            return None
+        bots = self.list_bots()
+        for b in bots:
+            if b.bot_id.strip().lower() == needle:
+                return b
+        for b in bots:
+            if any(alias.strip().lower() == needle for alias in b.aliases):
+                return b
+        matches = [b for b in bots if b.name.strip().lower() == needle]
+        if len(matches) > 1:
+            raise ValueError("Ambiguous specialist name. Use the specialist ID.")
+        return matches[0] if matches else None
+
     def get(self, bot_id_or_name: str) -> SpecialistBot | None:
         needle = str(bot_id_or_name or "").strip().lower()
         if not needle or needle == "chief":
@@ -238,6 +284,8 @@ class BotRoster:
         backend: str | None = None,
         acp_agent: str | None = None,
         use_worktree: bool | None = None,
+        kind: str | None = None,
+        aliases: Sequence[str] | None = None,
     ) -> SpecialistBot:
         clean_name = " ".join(str(name or "").split()).strip()[:60]
         if not clean_name:
@@ -287,6 +335,8 @@ class BotRoster:
                         backend=_clean_backend(backend, existing.backend) if backend is not None else existing.backend,
                         acp_agent=str(acp_agent).strip().lower()[:60] if acp_agent is not None else existing.acp_agent,
                         use_worktree=bool(use_worktree) if use_worktree is not None else existing.use_worktree,
+                        kind=_clean_kind(kind, existing.kind) if kind is not None else existing.kind,
+                        aliases=_clean_aliases(aliases) if aliases is not None else existing.aliases,
                     )
                     bots[idx] = updated
                     self._save_unlocked(bots)
@@ -308,6 +358,8 @@ class BotRoster:
                 backend=_clean_backend(backend, "jaeger_loop"),
                 acp_agent=str(acp_agent or "").strip().lower()[:60],
                 use_worktree=True if use_worktree is None else bool(use_worktree),
+                kind=_clean_kind(kind, "agent"),
+                aliases=_clean_aliases(aliases) if aliases is not None else (),
             )
             bots.append(created)
             self._save_unlocked(bots)

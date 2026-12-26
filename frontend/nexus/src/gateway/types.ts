@@ -309,6 +309,14 @@ export interface DestinationsAPI {
   action(id: string, action: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>;
 }
 
+export type NavigationAgent = {
+  id: string;
+  name: string;
+  callsign?: string;
+  role?: string;
+  kind?: 'agent' | 'runner';
+};
+
 export type PlanSummary = {
   connections: {provider_id:string; label:string; status:string; qualified:boolean; model_id:string; suspended:boolean; quota_reset_at:number|null}[];
   sign_in:string;
@@ -340,7 +348,7 @@ export interface Gateway {
     createAgent(name:string,identity?:Record<string,string>):Promise<{id:string;name:string}>;
     createGroup(title:string,agentIds:string[]):Promise<SessionSummary>;
     listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number}>>;
-    agents():Promise<{id:string;name:string}[]>;
+    agents():Promise<NavigationAgent[]>;
     chat(agentId:string):Promise<SessionSummary>;
   };
   sidebarTabs?: { list():Promise<string[]>; set(id:string,added:boolean):Promise<void> };
@@ -2084,6 +2092,8 @@ export interface BotProfileRecord {
   message_count: number;
   last_message: string;
   last_activity_at: number;
+  kind?: 'agent' | 'runner';
+  aliases?: string[];
 }
 
 export interface BotUpsertInput {

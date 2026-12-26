@@ -14,6 +14,7 @@ from jaeger_contracts import SandboxProfile
 from jaeger_orchestration import SpecialistBot
 from jaeger_tools import WorktreeManager
 
+from ..agent_registry import resolve_agent_id
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID
 from .bot_dm_service import append_agent_session, append_bot_dm_message
@@ -30,13 +31,29 @@ def worker_specialist(
 ) -> SpecialistBot | None:
     """Prefer canonical IDs over display names and reject ambiguous aliases."""
     key = role.strip().lower()
-    bots = rt.bot_roster.list_bots()
-    bot = next((b for b in bots if b.bot_id == key), None)
-    if bot is None:
-        matches = [b for b in bots if b.name.lower() == key]
-        if len(matches) > 1:
-            raise ValueError("Ambiguous specialist name. Use the specialist ID.")
-        bot = matches[0] if matches else None
+    canonical_key = resolve_agent_id(key)
+    resolver = getattr(rt.bot_roster, "resolve", None)
+    bot: SpecialistBot | None = None
+    if callable(resolver):
+        if canonical_key:
+            bot = resolver(canonical_key)
+        if bot is None and key and key != canonical_key:
+            bot = resolver(key)
+    else:
+        bots = rt.bot_roster.list_bots()
+        bot = next((b for b in bots if b.bot_id.lower() == canonical_key), None)
+        if bot is None and key != canonical_key:
+            bot = next((b for b in bots if b.bot_id.lower() == key), None)
+        if bot is None:
+            bot = next((b for b in bots if key in {a.lower() for a in getattr(b, "aliases", ())}), None)
+        if bot is None:
+            matches = [b for b in bots if b.name.lower() == key]
+            if len(matches) > 1:
+                raise ValueError("Ambiguous specialist name. Use the specialist ID.")
+            bot = matches[0] if matches else None
+    if bot is None and canonical_key:
+        bots = rt.bot_roster.list_bots()
+        bot = next((b for b in bots if resolve_agent_id(b.bot_id) == canonical_key), None)
     if bot is not None and not bot.enabled:
         raise ValueError(f"Specialist {bot.bot_id} is disabled.")
     if admission:
