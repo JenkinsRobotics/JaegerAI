@@ -261,8 +261,20 @@ async def test_promoted_dispatch_marked_bot_chat_hidden_home_dispatch_in_api_ses
 
     async with TestClient(TestServer(app)) as client:
         headers = await _login_headers(client)
-        resp = await client.get(
+        # Default /api/sessions hides canonical Bot Chat home so iOS doesn't duplicate it under Jaeger.
+        default_resp = await client.get(
             "/api/sessions?archived=exclude&limit=50&offset=0&order=recent&profile=default",
+            headers=headers,
+        )
+        assert default_resp.status == 200
+        default_sessions = (await default_resp.json()).get("sessions") or []
+        assert all(row.get("id") != new_dispatch_id for row in default_sessions), (
+            f"Default /api/sessions leaked hidden Dispatch home {new_dispatch_id}: {default_sessions}"
+        )
+
+        # With include_hidden=true, /api/sessions returns promoted Dispatch marked Bot Chat + hidden + is_home + is_dispatch.
+        resp = await client.get(
+            "/api/sessions?archived=exclude&limit=50&offset=0&order=recent&profile=default&include_hidden=true",
             headers=headers,
         )
         assert resp.status == 200
