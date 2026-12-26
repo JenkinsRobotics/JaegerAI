@@ -67,7 +67,7 @@ class PhoneListener:
             app.router.add_get("/api/profiles/projects/tree", self.projects)
             app.router.add_get("/api/chat/workspaces", self.workspaces)
             app.router.add_get("/api/skills", self.empty_catalog)
-            app.router.add_get("/api/cron/jobs", self.empty_catalog)
+            app.router.add_get("/api/cron/jobs", self.cron_jobs)
             app.router.add_get("/api/dashboard/plugins/hub", self.plugins)
             app.router.add_get("/api/plugins/kanban/boards", self.boards)
             app.router.add_post("/api/auth/ws-ticket", self.ticket)
@@ -179,6 +179,36 @@ class PhoneListener:
     async def empty_catalog(self, request):
         await self.authenticated(self.bearer(request))
         return web.json_response([])
+
+    async def cron_jobs(self, request):
+        await self.authenticated(self.bearer(request))
+        if self.store is None or not callable(getattr(self.store, "list_scheduled_jobs", None)):
+            return web.json_response([])
+        import json as _json
+        from .phone_api_cron import _collapse_series_rows, _format_job
+
+        try:
+            rows = await asyncio.to_thread(self.store.list_scheduled_jobs)
+        except Exception:
+            _LOG.debug("Failed to list scheduled jobs for /api/cron/jobs", exc_info=True)
+            return web.json_response([])
+        if not rows:
+            return web.json_response([])
+        norm_rows = []
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            item = dict(r)
+            if not isinstance(item.get("metadata"), dict) and isinstance(item.get("metadata_json"), str):
+                try:
+                    parsed = _json.loads(item["metadata_json"])
+                    if isinstance(parsed, dict):
+                        item["metadata"] = parsed
+                except ValueError:
+                    _LOG.debug("Ignoring malformed metadata_json on scheduled job %s", item.get("job_id"))
+            norm_rows.append(item)
+        formatted = [_format_job(row, completed_runs=cnt) for row, cnt in _collapse_series_rows(norm_rows, {})]
+        return web.json_response(formatted, headers={"Cache-Control": "no-store"})
 
     async def plugins(self, request):
         await self.authenticated(self.bearer(request))

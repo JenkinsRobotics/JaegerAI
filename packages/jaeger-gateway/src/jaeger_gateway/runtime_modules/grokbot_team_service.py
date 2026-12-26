@@ -110,22 +110,18 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         body = f"**[Routine · {routine.name}]**\n\n{content[:3200]}"
         if routine.deliver_to == "main_chat":
             rt.store.main_chat_session()
+            dispatch_sid = getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID)
             msg_id = rt.store.append_message(
-                MAIN_CHAT_SESSION_ID,
-                "assistant",
-                body,
+                dispatch_sid, "assistant", body,
                 metadata={"routine_id": routine.routine_id, "bot_id": routine.bot_id, "source": "routine"},
             )
             rt.hub.publish_scheduled_result(
-                session_id=MAIN_CHAT_SESSION_ID,
-                job_id=routine.routine_id,
-                message_id=msg_id,
-                content=body,
-                created_at=time.time(),
+                session_id=dispatch_sid, job_id=routine.routine_id, message_id=msg_id,
+                content=body, created_at=time.time(),
             )
             rt.global_bus.publish(
                 "scheduled.result",
-                {"bot_id": routine.bot_id, "routine_id": routine.routine_id, "session_id": MAIN_CHAT_SESSION_ID, "ok": ok},
+                {"bot_id": routine.bot_id, "routine_id": routine.routine_id, "session_id": dispatch_sid, "ok": ok},
             )
         elif routine.deliver_to == "channel":
             channels = getattr(rt, "channels", None)

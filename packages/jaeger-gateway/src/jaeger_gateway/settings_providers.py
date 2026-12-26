@@ -122,6 +122,65 @@ def _sanitize_endpoint_name(raw: Any) -> str:
     return name
 
 
+def _table_exists(store: Any, table_name: str) -> bool:
+    if store is None or not hasattr(store, "_connect"):
+        return False
+    try:
+        with store._connect() as conn:  # noqa: SLF001
+            row = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                (table_name,),
+            ).fetchone()
+            return row is not None
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed checking table %s existence", table_name, exc_info=True)
+        return False
+
+
+def get_disconnected_providers(store: Any) -> set[str]:
+    """Return provider IDs marked disconnected in `nexus_provider_state` without mutating the DB."""
+    if not _table_exists(store, "nexus_provider_state"):
+        return set()
+    try:
+        with store._connect() as conn:  # noqa: SLF001
+            rows = conn.execute(
+                "SELECT provider_id FROM nexus_provider_state WHERE disconnected = 1"
+            ).fetchall()
+        return {str(r[0]) for r in rows if r and r[0]}
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed reading nexus_provider_state", exc_info=True)
+        return set()
+
+
+def list_provider_endpoints(store: Any, *, enabled_only: bool = False) -> list[dict[str, Any]]:
+    """Return saved custom endpoints from `nexus_provider_endpoints` without mutating the DB."""
+    if not _table_exists(store, "nexus_provider_endpoints"):
+        return []
+    try:
+        sql = (
+            "SELECT id, name, base_url, provider, enabled, updated_at "
+            "FROM nexus_provider_endpoints"
+            + (" WHERE enabled = 1" if enabled_only else "")
+            + " ORDER BY name ASC, id ASC"
+        )
+        with store._connect() as conn:  # noqa: SLF001
+            rows = conn.execute(sql).fetchall()
+        return [
+            {
+                "id": str(r[0]),
+                "name": str(r[1]),
+                "base_url": str(r[2]),
+                "provider": str(r[3] or "openai_compatible"),
+                "enabled": bool(r[4]),
+                "updated_at": float(r[5]),
+            }
+            for r in rows
+        ]
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed reading nexus_provider_endpoints", exc_info=True)
+        return []
+
+
 def _list_endpoints(store: GatewayStore) -> list[dict[str, Any]]:
     _ensure_tables(store)
     with store._connect() as conn:  # noqa: SLF001
@@ -220,7 +279,7 @@ def _collect_providers(
             raw_list = payload.get("providers") if isinstance(payload, Mapping) else None
             if isinstance(raw_list, list):
                 for row in raw_list:
-                    if isinstance(row, Mapping):
+                    if isinstance(row, Mapping) and not row.get("custom_endpoint"):
                         sanitized = _sanitize_provider_row(row, disconnected_ids)
                         if sanitized is not None:
                             by_id[sanitized["id"]] = sanitized

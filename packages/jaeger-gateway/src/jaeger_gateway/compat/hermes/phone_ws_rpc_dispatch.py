@@ -19,6 +19,7 @@ from .phone_ws_rpc_parity import (
     PARITY_JAEGER_WS_METHODS,
     PARITY_UNSUPPORTED_BILLING_METHODS,
     handle_parity_ws_rpc,
+    merge_live_mcp_servers,
 )
 from .phone_ws_rpc_phone_actions import (
     LIVE_PROBE_AND_ACTION_WS_METHODS,
@@ -53,9 +54,9 @@ JAEGER_BACKED_WS_METHODS: frozenset[str] = frozenset({
     "projects.for_cwd", "projects.project_sessions", "projects.discover_repos", "projects.record_repos",
     # Rollback (2)
     "rollback.diff", "rollback.restore",
-    # Groups (19) & Bot Relay (4)
+    # Groups (20) & Bot Relay (4)
     "groups.capabilities", "groups.list",
-    "groups.list_all", "groups.create", "groups.state", "groups.disband", "groups.members.update",
+    "groups.list_all", "groups.create", "groups.get", "groups.state", "groups.disband", "groups.members.update",
     "groups.send", "groups.stop", "groups.continue", "groups.retry", "groups.discard",
     "groups.approve", "groups.promote", "groups.attachment.upload", "groups.attachment.download",
     "groups.peer.invite", "groups.peer.register", "groups.peer.revoke",
@@ -108,15 +109,32 @@ def dispatch_extended_phone_ws_rpc(
     tools_provider: Callable[[], dict[str, Any]] | None = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
     install_id: str = "",
+    execution_mode_setter: Callable[..., Any] | None = None,
+    projects_repo: Any = None,
+    core_groups: Any = None,
+    runtime: Any = None,
+    mcp_manager: Any = None,
 ) -> dict[str, Any] | None:
     """Dispatch an extended phone WS RPC method; returns None if not handled here."""
     if method not in EXTENDED_PHONE_WS_METHODS:
         return None
     p = params if isinstance(params, Mapping) else {}
+    effective_exec_setter = (
+        execution_mode_setter
+        if callable(execution_mode_setter)
+        else (getattr(runtime, "set_execution_mode", None) if runtime is not None else None)
+    )
+    effective_mcp = (
+        mcp_manager
+        if mcp_manager is not None
+        else (getattr(runtime, "mcp", None) if runtime is not None else None)
+    )
     res = handle_session_ws_rpc(method, p, store=store, authority=authority, caller=caller, state=state, workspace_root=workspace_root)
     if res is not None:
         return res
-    res = handle_profiles_projects_rollback_ws_rpc(method, p, store=store, state=state, workspace_root=workspace_root, caller=caller)
+    res = handle_profiles_projects_rollback_ws_rpc(
+        method, p, store=store, state=state, workspace_root=workspace_root, caller=caller, projects_repo=projects_repo,
+    )
     if res is not None:
         return res
     auth_id = (
@@ -124,7 +142,9 @@ def dispatch_extended_phone_ws_rpc(
         or (str(store.phone_install_id()) if store is not None and hasattr(store, "phone_install_id") else "")
         or str(getattr(authority, "instance_id", "") or "jaeger-local")
     )
-    res = handle_groups_ws_rpc(method, p, state=state, workspace_root=workspace_root, authority_gateway_id=auth_id)
+    res = handle_groups_ws_rpc(
+        method, p, state=state, workspace_root=workspace_root, authority_gateway_id=auth_id, store=store, core_groups=core_groups,
+    )
     if res is not None:
         return res
     if method in BOT_RELAY_WS_METHODS:
@@ -134,13 +154,23 @@ def dispatch_extended_phone_ws_rpc(
         if res is not None:
             return res
     res = handle_ops_and_interaction_ws_rpc(
-        method, p, store=store, authority=authority, caller=caller, state=state, workspace_root=workspace_root, tools_provider=tools_provider
+        method,
+        p,
+        store=store,
+        authority=authority,
+        caller=caller,
+        state=state,
+        workspace_root=workspace_root,
+        tools_provider=tools_provider,
+        execution_mode_setter=effective_exec_setter,
     )
     if res is not None:
         return res
     res = handle_media_and_attachments_ws_rpc(method, p, state=state, workspace_root=workspace_root)
     if res is not None:
         return res
+    if method == "mcp.servers.list" and effective_mcp is not None:
+        return {"servers": merge_live_mcp_servers(state, effective_mcp)}
     res = handle_phone_actions_and_probes_ws_rpc(
         method, p, store=store, state=state, tools_provider=tools_provider, models_provider=models_provider,
     )
@@ -157,6 +187,7 @@ def dispatch_extended_phone_ws_rpc(
         tools_provider=tools_provider,
         models_provider=models_provider,
         authority_gateway_id=auth_id,
+        mcp_manager=effective_mcp,
     )
     if res is not None:
         return res

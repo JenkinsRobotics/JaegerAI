@@ -1,6 +1,7 @@
 """Jaeger-backed WS JSON-RPC handlers for groups, config, skills, tools, cron, plugins, completions, commands, and prompts."""
 from __future__ import annotations
 
+import logging
 import time
 import uuid
 from pathlib import Path
@@ -16,6 +17,15 @@ from .phone_ws_rpc_groups_relay import (
     normalize_room_member,
     revoke_room_invite_grant,
 )
+from .phone_ws_rpc_parity import (
+    core_group_to_record,
+    format_group_room,
+    merge_store_approvals,
+    resolve_approval_exec_mode,
+    resolve_core_groups,
+)
+
+_LOG = logging.getLogger(__name__)
 
 
 def _room_event(room_id: str, seq: int, kind: str, payload: dict[str, Any], *, actor_id: str = "user") -> dict[str, Any]:
@@ -226,8 +236,10 @@ def handle_groups_ws_rpc(
     state: PhoneBridgeState,
     workspace_root: Path,
     authority_gateway_id: str = "jaeger-local",
+    store: Any = None,
+    core_groups: Any = None,
 ) -> dict[str, Any] | None:
-    """Handle groups.* WS RPC methods backed by PhoneBridgeState."""
+    """Handle groups.* WS RPC methods backed by CoreGroupStore + PhoneBridgeState."""
     if method == "groups.capabilities":
         profile = str(params.get("profile") or "default").strip() or "default"
         return build_groups_capabilities(
@@ -236,47 +248,57 @@ def handle_groups_ws_rpc(
             seatable_profiles=["default"],
         )
 
-    if method == "groups.list":
-        include_disbanded = bool(params.get("include_disbanded", False))
-        groups = state.get_section("groups") or {}
-        rooms = [
-            format_hermes_room(v, authority_gateway_id=authority_gateway_id)
-            for v in groups.values()
-            if isinstance(v, dict) and (include_disbanded or not v.get("disbanded_at"))
-        ]
-        rooms.sort(key=lambda r: float(r.get("updated_at") or 0.0), reverse=True)
-        return {"rooms": rooms, "next_offset": None}
+    cg_store = resolve_core_groups(core_groups, store) if method.startswith("groups.") else None
 
-    if method == "groups.list_all":
-        groups = state.get_section("groups") or {}
-        items = [v for v in groups.values() if isinstance(v, dict)]
-        rooms = [format_hermes_room(v, authority_gateway_id=authority_gateway_id) for v in items]
-        return {"groups": items, "rooms": rooms, "count": len(items)}
+    if method in ("groups.list", "groups.list_all"):
+        include_disbanded = method == "groups.list_all" or bool(params.get("include_disbanded", False))
+        merged: dict[str, dict[str, Any]] = {
+            k: dict(v) for k, v in (state.get_section("groups") or {}).items() if isinstance(v, dict)
+        }
+        if cg_store is not None and callable(getattr(cg_store, "list_groups", None)):
+            try:
+                for row in cg_store.list_groups(include_archived=include_disbanded) or []:
+                    if isinstance(row, Mapping):
+                        rec = core_group_to_record(row, authority_gateway_id=authority_gateway_id)
+                        prev = merged.get(rec["id"])
+                        if isinstance(prev, dict) and prev.get("messages"):
+                            rec["messages"] = prev["messages"]
+                        merged[rec["id"]] = rec
+            except Exception:
+                _LOG.debug("Failed to list groups from CoreGroupStore", exc_info=True)
+        items = [v for v in merged.values() if include_disbanded or not v.get("disbanded_at")]
+        rooms = [format_group_room(v, authority_gateway_id=authority_gateway_id) for v in items]
+        rooms.sort(key=lambda r: float(r.get("updated_at") or 0.0), reverse=True)
+        if method == "groups.list_all":
+            return {"groups": items, "rooms": rooms, "count": len(items)}
+        return {"rooms": rooms, "next_offset": None}
 
     if method == "groups.create":
         name = str(params.get("name") or params.get("title") or "").strip()
         if not name:
             raise ContractValidationError(4001, "Group name is required")
         gid = str(params.get("room_id") or params.get("group_id") or f"grp_{uuid.uuid4().hex[:8]}").strip()
-        raw_members = params.get("members") or []
-        members = [normalize_room_member(m) for m in raw_members if m]
+        members = [normalize_room_member(m) for m in (params.get("members") or []) if m]
         now = time.time()
         rec = {
-            "id": gid,
-            "room_id": gid,
-            "name": name[:120],
-            "members": members,
-            "authority_gateway_id": authority_gateway_id,
-            "authority_epoch": 1,
-            "revision": 1,
-            "latest_seq": 0,
-            "status": "idle",
-            "messages": [],
-            "created_at": now,
-            "updated_at": now,
+            "id": gid, "group_id": gid, "room_id": gid, "name": name[:120], "title": name[:120],
+            "members": members, "authority_gateway_id": authority_gateway_id, "authority_epoch": 1,
+            "revision": 1, "latest_seq": 0, "status": "idle", "messages": [],
+            "created_at": now, "updated_at": now,
         }
-        state.update_section("groups", lambda s: {**s, gid: rec})
-        return {"ok": True, "room": format_hermes_room(rec, authority_gateway_id=authority_gateway_id), "group": rec}
+        if cg_store is not None and callable(getattr(cg_store, "create_group", None)):
+            try:
+                cg_members = [
+                    {"member_id": m["member_id"], "display_name": m.get("display_name") or m["member_id"], "kind": "agent", "role": "member"}
+                    for m in members if m.get("member_id")
+                ]
+                created = cg_store.create_group(name=name[:120], group_id=gid, members=cg_members)
+                if isinstance(created, Mapping):
+                    rec = core_group_to_record(created, authority_gateway_id=authority_gateway_id)
+            except Exception:
+                _LOG.debug("Failed to persist group %s to CoreGroupStore", gid, exc_info=True)
+        state.update_section("groups", lambda s: {**s, rec["id"]: rec})
+        return {"ok": True, "room": format_group_room(rec, authority_gateway_id=authority_gateway_id), "group": rec}
 
     if not method.startswith("groups."):
         return None
@@ -284,43 +306,31 @@ def handle_groups_ws_rpc(
     gid = str(params.get("room_id") or params.get("group_id") or params.get("id") or "").strip()
     groups = state.get_section("groups") or {}
     grp = groups.get(gid)
+    if not isinstance(grp, dict) and cg_store is not None and gid and callable(getattr(cg_store, "get_group", None)):
+        try:
+            cg_row = cg_store.get_group(gid)
+            if isinstance(cg_row, Mapping):
+                grp = core_group_to_record(cg_row, authority_gateway_id=authority_gateway_id)
+        except Exception:
+            _LOG.debug("Failed to fetch group %s from CoreGroupStore", gid, exc_info=True)
 
-    if method == "groups.state":
+    if method in ("groups.state", "groups.get"):
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
-        return {"room": format_hermes_room(grp, authority_gateway_id=authority_gateway_id), "group": grp}
+        return {"room": format_group_room(grp, authority_gateway_id=authority_gateway_id), "group": grp}
 
     if method == "groups.disband":
         if not isinstance(grp, dict):
             raise ContractValidationError(4004, f"Group '{gid}' not found")
         existing_disband = grp.get("disbanded_at")
         if existing_disband:
-            return {
-                "ok": True,
-                "disbanded": gid,
-                "room_id": gid,
-                "tombstone": {"room_id": gid, "disbanded_at": float(existing_disband), "idempotent": True},
-            }
+            return {"ok": True, "disbanded": gid, "room_id": gid, "tombstone": {"room_id": gid, "disbanded_at": float(existing_disband), "idempotent": True}}
         now = time.time()
         state.update_section(
             "groups",
-            lambda s: {
-                **s,
-                gid: {
-                    **s[gid],
-                    "status": "disbanded",
-                    "disbanded_at": now,
-                    "revision": int(s[gid].get("revision") or 1) + 1,
-                    "updated_at": now,
-                },
-            },
+            lambda s: {**s, gid: {**s[gid], "status": "disbanded", "disbanded_at": now, "revision": int(s[gid].get("revision") or 1) + 1, "updated_at": now}},
         )
-        return {
-            "ok": True,
-            "disbanded": gid,
-            "room_id": gid,
-            "tombstone": {"room_id": gid, "disbanded_at": now, "idempotent": False},
-        }
+        return {"ok": True, "disbanded": gid, "room_id": gid, "tombstone": {"room_id": gid, "disbanded_at": now, "idempotent": False}}
 
     if method == "groups.members.update":
         if not isinstance(grp, dict):
@@ -511,8 +521,7 @@ def _handle_interaction_ws_rpc(
         return {"ok": True, "type": "exec", "command": cmd, "handled": True}
 
     if method == "approval.pending":
-        pending = state.get_section("pending_approvals") or {}
-        items = [v for v in pending.values() if isinstance(v, dict) and not v.get("resolved")]
+        items = merge_store_approvals(store, state)
         return {"approvals": items, "pending": items, "count": len(items)}
 
     if method == "approval.received":
@@ -589,6 +598,7 @@ def handle_ops_and_interaction_ws_rpc(
     state: PhoneBridgeState,
     workspace_root: Path,
     tools_provider: Callable[[], dict[str, Any]] | None,
+    execution_mode_setter: Callable[..., Any] | None = None,
 ) -> dict[str, Any] | None:
     """Handle config, skills, tools, cron, plugins, mcp, completions, commands, approvals, prompts, and message reactions."""
     if method == "config.show":
@@ -603,7 +613,16 @@ def handle_ops_and_interaction_ws_rpc(
         _check_safe_key(key)
         val = params.get("value")
         state.update_section("config_overrides", lambda s: {**s, key: val})
-        return {"ok": True, "key": key, "value": val}
+        out: dict[str, Any] = {"ok": True, "key": key, "value": val}
+        exec_mode = resolve_approval_exec_mode(key, val)
+        if exec_mode and callable(execution_mode_setter):
+            try:
+                mode_res = execution_mode_setter(mode=exec_mode)
+                out["autonomy_mode"] = str(mode_res.get("autonomy_mode") or exec_mode) if isinstance(mode_res, Mapping) else exec_mode
+            except Exception as exc:
+                _LOG.warning("execution_mode_setter failed for %s=%r: %s", key, val, exc, exc_info=True)
+                raise ContractValidationError(4003, f"Could not apply {key}: {exc}") from exc
+        return out
 
     if method in ("skills.manage", "skills.reload"):
         skills_dir = workspace_root / "skills"

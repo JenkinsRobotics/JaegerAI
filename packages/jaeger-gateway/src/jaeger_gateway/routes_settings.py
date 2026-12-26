@@ -18,7 +18,7 @@ from .store import GatewayStore
 OPTIONS = {
     "appearance": {"theme": ("dark", "system", "light"), "font_size": (14, 12, 13, 15, 16, 17, 18, 19, 20),
                    "reduced_motion": (False, True)},
-    "sessions": {"archive_days": (0, 1, 3, 7, 30, 60, 90), "idle_hide_hours": (24, 12, 48, 168, 0),
+    "sessions": {"archive_days": (3, 0, 1, 7, 30, 60, 90), "idle_hide_hours": (24, 12, 48, 168, 0),
                  "start_view": ("new", "last")},
     "notifications": {"sound": (False, True), "desktop": (False, True)},
 }

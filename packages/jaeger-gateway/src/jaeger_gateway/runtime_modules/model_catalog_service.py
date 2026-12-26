@@ -44,6 +44,7 @@ from jaeger_models import (
 from jaeger_models.route_readiness import check_model_route
 
 from ..client_controls import local_model_endpoint
+from ..settings_providers import get_disconnected_providers, list_provider_endpoints
 from .model_visibility import (
     apply_model_visibility,
     load_model_visibility,
@@ -227,6 +228,7 @@ def models_info(rt: Any) -> dict[str, Any]:
 
     seen: set[str] = set()
     models: list[dict[str, Any]] = []
+    disconnected_ids = get_disconnected_providers(getattr(rt, "store", None))
     # A first-run preference is a hint. Only the user's verified selection pins a model.
     preferred = os.getenv("JAEGER_SETUP_PREFERRED_MODEL", "").strip()
 
@@ -264,6 +266,9 @@ def models_info(rt: Any) -> dict[str, Any]:
             caps["reasoning"] = False
             caps["can_disable_reasoning"] = False
             caps["reasoning_efforts"] = []
+        is_disconnected = bool(disconnected_ids and (norm_provider in disconnected_ids or prov in disconnected_ids))
+        raw_available = entry.get("available", True)
+        effective_available = False if is_disconnected else bool(raw_available)
         models.append(
             {
                 **dict(entry),
@@ -274,7 +279,9 @@ def models_info(rt: Any) -> dict[str, Any]:
                 "residency": "cloud" if is_cloud else "local",
                 "chat_capable": chat_capable,
                 "capabilities": caps,
-                "recommended": mid == preferred and not is_cloud and chat_capable and entry.get("available", True) is True,
+                "available": effective_available,
+                "disconnected": is_disconnected,
+                "recommended": mid == preferred and not is_cloud and chat_capable and effective_available is True,
                 "size_gb": round(size_b / (1024**3), 2) if (size_b and size_b > 50_000) else None,
                 "pricing": pricing,
             }
@@ -496,11 +503,65 @@ def update_routing(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def providers_info(rt: Any) -> dict[str, Any]:
-    providers = rt.provider_config.list_providers(probe_ollama=True)
+    raw_providers = rt.provider_config.list_providers(probe_ollama=True)
+    store = getattr(rt, "store", None)
+    disconnected_ids = get_disconnected_providers(store)
+    custom_endpoints = list_provider_endpoints(store)
+    providers: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for p in raw_providers:
+        entry = dict(p)
+        pid = str(entry.get("id") or "").strip()
+        if pid:
+            seen_ids.add(pid)
+        if pid and pid in disconnected_ids:
+            entry["connected"] = False
+            entry["available"] = False
+            entry["disconnected"] = True
+            entry["detail"] = "Disconnected by user in Settings -> Providers"
+        else:
+            entry.setdefault("available", bool(entry.get("connected", False)))
+            entry["disconnected"] = False
+        providers.append(entry)
+    for ep in custom_endpoints:
+        eid = str(ep.get("id") or "").strip()
+        if not eid or eid in seen_ids:
+            continue
+        seen_ids.add(eid)
+        enabled = bool(ep.get("enabled", True))
+        is_disc = eid in disconnected_ids
+        connected = enabled and not is_disc
+        prov_type = str(ep.get("provider") or "openai_compatible")
+        base_url = str(ep.get("base_url") or "")
+        providers.append(
+            {
+                "id": eid,
+                "name": str(ep.get("name") or eid),
+                "label": str(ep.get("name") or eid),
+                "provider": prov_type,
+                "kind": "custom_endpoint",
+                "custom_endpoint": True,
+                "configured": True,
+                "connected": connected,
+                "available": connected,
+                "disconnected": is_disc,
+                "enabled": enabled,
+                "has_api_key": False,
+                "api_key_masked": "",
+                "base_url": base_url,
+                "detail": (
+                    f"Custom endpoint ({prov_type}) at {base_url}"
+                    if connected
+                    else "Custom endpoint disabled or disconnected"
+                ),
+                "running_models": [],
+            }
+        )
     installed_ids = {str(m.get("id") or "") for m in ollama_client(rt).list_models() if m.get("id")}
     return {
         "ok": True,
         "providers": providers,
+        "endpoints": custom_endpoints,
         "cloud_catalog": rt.provider_config.cloud_catalog(installed_ids=installed_ids),
         "valid_routing_modes": list(VALID_ROUTING_MODES),
     }

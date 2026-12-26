@@ -17,7 +17,9 @@ from aiohttp import web
 from .model_failure import provider_failure
 from .compat.hermes.phone_api_state import PhoneBridgeState
 from .compat.hermes.phone_ws_rpc_groups_relay import format_hermes_room
+from .core_groups_store import CoreGroupStore
 from .routes_canonical_ws import PHONE_BRIDGE_STATE_KEY
+from .routes_groups_core import CORE_GROUP_STORE_KEY
 from .routes_helpers import external_session_guard, has_owner_access, owner_local_only, strict_json_object
 
 logger = logging.getLogger(__name__)
@@ -83,6 +85,7 @@ def sync_approval_mode_from_autonomy(
     _save_approval_mode(state_dir, mapped)
     return mapped
 _VALID_OPTION_KEYS = frozenset({"effort", "fast", "service_tier", "extended_context"})
+_VALID_EFFORT_LEVELS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"})
 
 
 def _options_path(state_dir: Path | None) -> Path | None:
@@ -139,7 +142,14 @@ def _update_model_options_file(
     key = f"{provider}:{model}" if provider and not model.startswith(f"{provider}:") else model
     current = dict(data.get(key) or {})
     for k, v in patch.items():
-        if k in _VALID_OPTION_KEYS:
+        if k not in _VALID_OPTION_KEYS:
+            continue
+        if k == "effort" and isinstance(v, str):
+            norm = v.strip().lower()
+            if norm not in _VALID_EFFORT_LEVELS:
+                continue
+            current[k] = norm
+        else:
             current[k] = v
     data[key] = current
     if path is not None:
@@ -254,8 +264,9 @@ def _register_composer_model_routes(
         if not model_id or not isinstance(patch, dict):
             return web.json_response({"ok": False, "error": "model and patch object are required."}, status=400)
         saved = await asyncio.to_thread(_update_model_options_file, state_dir, provider, model_id, patch)
-        effort = patch.get("effort")
-        if routing_updater is not None and isinstance(effort, str) and effort in {"low", "medium", "high"}:
+        raw_effort = patch.get("effort")
+        effort = raw_effort.strip().lower() if isinstance(raw_effort, str) else ""
+        if routing_updater is not None and effort in _VALID_EFFORT_LEVELS:
             try:
                 await asyncio.to_thread(routing_updater, {"reasoning_effort": effort})
             except (ImportError, OSError, ValueError, RuntimeError) as exc:
@@ -313,17 +324,36 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) 
         db_parent = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
         return PhoneBridgeState(db_parent)
 
+    def _core_group_store() -> CoreGroupStore | None:
+        existing = app.get(CORE_GROUP_STORE_KEY)
+        if isinstance(existing, CoreGroupStore):
+            return existing
+        attr_store = getattr(store, "core_group_store", None)
+        if isinstance(attr_store, CoreGroupStore):
+            return attr_store
+        if hasattr(store, "_connect"):
+            try:
+                with store._connect() as conn:  # noqa: SLF001
+                    row = conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'core_groups'"
+                    ).fetchone()
+                if row is not None:
+                    return CoreGroupStore(store)
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not probe core_groups table on store", exc_info=True)
+        return None
+
     async def list_groups(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Group listing requires owner access."}, status=403)
         pstate = _bridge_state()
         raw_groups = await asyncio.to_thread(pstate.get_section, "groups")
-        groups: list[dict[str, Any]] = []
+        by_id: dict[str, dict[str, Any]] = {}
         for gid, rec in raw_groups.items():
             if not isinstance(rec, dict) or rec.get("archived"):
                 continue
             formatted = format_hermes_room(rec)
-            groups.append({
+            by_id[gid] = {
                 "id": gid,
                 "group_id": gid,
                 "title": str(rec.get("title") or rec.get("name") or formatted.get("title") or "Group Chat"),
@@ -335,8 +365,44 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) 
                     isinstance(m, dict) and str(m.get("kind") or "") == "peer"
                     for m in (formatted.get("members") or [])
                 ),
-            })
-        groups.sort(key=lambda g: g["updated_at"], reverse=True)
+            }
+        core_store = _core_group_store()
+        if core_store is not None:
+            try:
+                core_groups = await asyncio.to_thread(core_store.list_groups, include_archived=False, limit=200)
+                for cg in core_groups:
+                    gid = str(cg.get("group_id") or "").strip()
+                    if not gid:
+                        continue
+                    cg_members = [
+                        {
+                            "member_id": str(m.get("member_id") or ""),
+                            "profile": str(m.get("member_id") or ""),
+                            "label": str(m.get("display_name") or m.get("member_id") or ""),
+                            "kind": str(m.get("kind") or "agent"),
+                            "status": "ready",
+                        }
+                        for m in (cg.get("members") or [])
+                        if isinstance(m, dict)
+                    ]
+                    meta = cg.get("metadata") if isinstance(cg.get("metadata"), dict) else {}
+                    existing_rec = by_id.get(gid) or {}
+                    by_id[gid] = {
+                        "id": gid,
+                        "group_id": gid,
+                        "title": str(cg.get("name") or existing_rec.get("title") or "Group Chat"),
+                        "members": cg_members or existing_rec.get("members") or [],
+                        "status": str(cg.get("status") or existing_rec.get("status") or "active"),
+                        "updated_at": max(
+                            float(cg.get("updated_at") or cg.get("created_at") or 0.0),
+                            float(existing_rec.get("updated_at") or 0.0),
+                        ),
+                        "session_id": str(meta.get("session_id") or existing_rec.get("session_id") or f"group:{gid}"),
+                        "is_cross_gateway": any(m.get("kind") == "peer" for m in cg_members),
+                    }
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed reading CoreGroupStore in /v1/sessions/groups", exc_info=True)
+        groups = sorted(by_id.values(), key=lambda g: g["updated_at"], reverse=True)
         return web.json_response({"ok": True, "groups": groups})
 
     async def create_group(request: web.Request) -> web.Response:
@@ -380,6 +446,27 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) 
         }
         pstate = _bridge_state()
         await asyncio.to_thread(pstate.update_section, "groups", lambda g: {**g, gid: group_rec})
+        core_store = _core_group_store()
+        if core_store is not None:
+            core_members = [
+                {
+                    "member_id": aid,
+                    "display_name": aid.title() if aid.islower() else aid,
+                    "kind": "agent",
+                    "role": "member",
+                }
+                for aid in agent_ids
+            ]
+            try:
+                await asyncio.to_thread(
+                    core_store.create_group,
+                    name=title,
+                    group_id=gid,
+                    members=core_members,
+                    metadata={"session_id": sess["session_id"], "source": "nexus_sessions_groups"},
+                )
+            except (FileExistsError, ValueError) as exc:
+                logger.debug("CoreGroupStore sync skipped for %s: %s", gid, exc)
         return web.json_response({"ok": True, "group": group_rec, "session": sess}, status=201)
 
     async def create_session_with_agent(request: web.Request) -> web.Response:
@@ -475,6 +562,27 @@ def _register_footer_workspace_and_approval_routes(
                 return web.json_response({"ok": False, "error": "Could not reveal path."}, status=500)
         return web.json_response({"ok": True, "path": str(resolved)})
 
+    async def get_approval_mode(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Approval mode read requires owner access."}, status=403)
+        autonomy_mode = ""
+        mode = ""
+        if callable(execution_mode_getter):
+            try:
+                live_exec = await asyncio.to_thread(execution_mode_getter)
+                autonomy_mode = str(
+                    live_exec.get("autonomy_mode") if isinstance(live_exec, dict) else live_exec or ""
+                ).strip()
+                if autonomy_mode:
+                    mode = autonomy_to_approval_mode(autonomy_mode)
+                    app[APPROVAL_MODE_KEY]["mode"] = mode
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not read live execution mode in GET /v1/approvals/mode", exc_info=True)
+        if not mode:
+            mode = str(app[APPROVAL_MODE_KEY].get("mode") or load_persisted_approval_mode(state_dir))
+            autonomy_mode = _APPROVAL_TO_AUTONOMY_MODE.get(mode, "workspace_sandbox")
+        return web.json_response({"ok": True, "mode": mode, "autonomy_mode": autonomy_mode})
+
     async def put_approval_mode(request: web.Request) -> web.Response:
         if not owner_local_only(request):
             return web.json_response({"ok": False, "error": "Approval mode change is owner-local only."}, status=403)
@@ -510,6 +618,7 @@ def _register_footer_workspace_and_approval_routes(
 
     app.router.add_put("/v1/workspace/cwd", put_workspace_cwd)
     app.router.add_post("/v1/workspace/reveal", post_workspace_reveal)
+    app.router.add_get("/v1/approvals/mode", get_approval_mode)
     app.router.add_put("/v1/approvals/mode", put_approval_mode)
 
 

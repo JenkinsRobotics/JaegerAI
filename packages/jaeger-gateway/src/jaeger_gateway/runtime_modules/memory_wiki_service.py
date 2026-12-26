@@ -34,10 +34,87 @@ def _transparency_service(rt: Any) -> Any:
     )
 
 
-def effective_project_memory_scope(rt: Any) -> tuple[str, str | None]:
+def _normalize_workspace_path(raw: str) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        return str(Path(text).expanduser().resolve())
+    except (OSError, ValueError):
+        return text
+
+
+def _lookup_project_repo_scope(
+    rt: Any,
+    *,
+    session_id: str | None = None,
+    ws_str: str = "",
+) -> tuple[str, str | None] | None:
+    """Resolve memory scope from ProjectsRepository (session link first, then workspace root_path)."""
+    try:
+        repo = getattr(rt, "projects_repo", None)
+        if repo is None:
+            store = getattr(rt, "store", None)
+            if store is not None and hasattr(store, "_connect"):
+                with store._connect() as conn:  # noqa: SLF001
+                    row = conn.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'"
+                    ).fetchone()
+                if row is not None:
+                    from ..projects_repo import ProjectsRepository
+
+                    repo = ProjectsRepository(store)
+        if repo is None:
+            return None
+
+        sid = str(session_id or "").strip()
+        if not sid:
+            from ..coordinator import ACTIVE_RUN_CONTEXT
+
+            sid = str((ACTIVE_RUN_CONTEXT.get() or {}).get("session_id") or "").strip()
+
+        matched: Mapping[str, Any] | None = None
+        if sid:
+            linked = repo.projects_for_session(sid)
+            if linked:
+                matched = linked[0]
+        if matched is None and ws_str:
+            ws_norm = _normalize_workspace_path(ws_str)
+            for proj in repo.list_projects(limit=200):
+                root = str(proj.get("root_path") or "").strip()
+                if not root:
+                    continue
+                if root == ws_str or _normalize_workspace_path(root) == ws_norm:
+                    matched = proj
+                    break
+        if matched is None:
+            return None
+
+        raw_scope = str(matched.get("memory_scope") or "shared").strip().lower()
+        proj_id = str(matched.get("project_id") or "").strip() or (ws_str or None)
+        if raw_scope in ("off", "project_only"):
+            return raw_scope, proj_id
+        if raw_scope in ("shared", "default"):
+            return "default", proj_id
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not query project memory scope from ProjectsRepository", exc_info=True)
+    return None
+
+
+def effective_project_memory_scope(
+    rt: Any,
+    *,
+    session_id: str | None = None,
+    workspace: str | Path | None = None,
+) -> tuple[str, str | None]:
     """Return ``(mode, project_id)`` where mode is 'default', 'project_only', or 'off'."""
-    ws = getattr(rt, "workspace", None)
+    ws = workspace if workspace is not None else getattr(rt, "workspace", None)
     ws_str = str(ws).strip() if ws is not None else ""
+
+    repo_scope = _lookup_project_repo_scope(rt, session_id=session_id, ws_str=ws_str)
+    if repo_scope is not None:
+        return repo_scope
+
     candidates: list[str] = []
     if ws_str:
         candidates.append(ws_str)

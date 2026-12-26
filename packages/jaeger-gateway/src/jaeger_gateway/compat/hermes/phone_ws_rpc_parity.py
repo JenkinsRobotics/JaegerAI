@@ -16,7 +16,7 @@ from typing import Any, Callable, Mapping
 from jaeger_models import discover_cli_subscription_models
 
 from .phone_api_state import PhoneBridgeState
-from .phone_ws_rpc_groups_relay import format_hermes_room, normalize_authority_gateway_id
+from .phone_ws_rpc_groups_relay import format_hermes_room, normalize_authority_gateway_id, normalize_room_member
 from .phone_ws_rpc_sessions import _norm_project
 
 logger = logging.getLogger(__name__)
@@ -137,11 +137,152 @@ def _norm_mcp_server(raw: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _handle_mcp_ws(method: str, p: Mapping[str, Any], state: PhoneBridgeState) -> dict[str, Any] | None:
+def merge_live_mcp_servers(state: PhoneBridgeState, mcp_manager: Any = None) -> list[dict[str, Any]]:
+    """Merge configured PhoneBridgeState MCP servers with live LiveMCPManager server health."""
+    raw_servers = state.get_section("mcp_servers") or {}
+    by_name: dict[str, dict[str, Any]] = {}
+    for item in raw_servers.values():
+        if isinstance(item, Mapping):
+            norm = _norm_mcp_server(item)
+            by_name[norm["name"]] = norm
+    if mcp_manager is not None:
+        try:
+            if callable(getattr(mcp_manager, "list_servers_health", None)):
+                live_rows = mcp_manager.list_servers_health()
+            elif callable(getattr(mcp_manager, "list_servers", None)):
+                live_rows = mcp_manager.list_servers()
+            else:
+                live_rows = []
+            for row in live_rows or []:
+                if not isinstance(row, Mapping):
+                    continue
+                name = str(row.get("name") or row.get("id") or "").strip()
+                if not name:
+                    continue
+                base = dict(by_name.get(name) or {})
+                merged = {
+                    **base,
+                    **dict(row),
+                    "name": name,
+                    "tools": row.get("tool_count", row.get("tools", base.get("tools", 0))),
+                    "status": (
+                        "connected"
+                        if row.get("connected")
+                        else str(row.get("status") or row.get("auth_state") or base.get("status") or "configured")
+                    ),
+                }
+                by_name[name] = _norm_mcp_server(merged)
+        except Exception:
+            logger.debug("Failed to read live MCP servers from mcp_manager", exc_info=True)
+    return list(by_name.values())
+
+
+def resolve_core_groups(core_groups: Any, store: Any) -> Any:
+    """Resolve an explicit CoreGroupStore or instantiate one from a live GatewayStore."""
+    if core_groups is not None:
+        return core_groups
+    if store is not None and hasattr(store, "_connect") and hasattr(store, "db_path"):
+        try:
+            from ...core_groups_store import CoreGroupStore
+
+            return CoreGroupStore(store)
+        except Exception:
+            logger.debug("Could not initialize CoreGroupStore from store", exc_info=True)
+    return None
+
+
+def core_group_to_record(cg: Mapping[str, Any], *, authority_gateway_id: str) -> dict[str, Any]:
+    """Convert a CoreGroupStore group row into a Hermes/Jaeger WS group record."""
+    gid = str(cg.get("group_id") or cg.get("id") or "")
+    name = str(cg.get("name") or cg.get("title") or gid)
+    status = str(cg.get("status") or "active")
+    now = float(cg.get("created_at") or time.time())
+    updated = float(cg.get("updated_at") or now)
+    members = [normalize_room_member(m) for m in (cg.get("members") or []) if m]
+    return {
+        "id": gid,
+        "group_id": gid,
+        "room_id": gid,
+        "name": name,
+        "title": name,
+        "members": members,
+        "authority_gateway_id": authority_gateway_id,
+        "authority_epoch": 1,
+        "revision": max(1, int(cg.get("last_seq") or 0) + 1),
+        "latest_seq": int(cg.get("last_seq") or 0),
+        "status": status,
+        "disbanded_at": updated if status in ("archived", "disbanded") else None,
+        "messages": [],
+        "created_at": now,
+        "updated_at": updated,
+    }
+
+
+def format_group_room(rec: Mapping[str, Any], *, authority_gateway_id: str) -> dict[str, Any]:
+    """Format a group record preserving both Hermes room keys and Jaeger id/group_id/title/status keys."""
+    room = format_hermes_room(rec, authority_gateway_id=authority_gateway_id)
+    gid = str(rec.get("group_id") or rec.get("id") or room.get("room_id") or "")
+    title = str(rec.get("title") or rec.get("name") or room.get("name") or gid)
+    return {**room, "id": gid, "group_id": gid, "title": title, "status": str(rec.get("status") or "idle")}
+
+
+def merge_store_approvals(store: Any, state: PhoneBridgeState) -> list[dict[str, Any]]:
+    """Read authoritative pending approvals from GatewayStore and merge unresolved bridge entries."""
+    by_id: dict[str, dict[str, Any]] = {}
+    if store is not None:
+        try:
+            if callable(getattr(store, "list_pending_approvals", None)):
+                raw_rows = store.list_pending_approvals()
+            elif callable(getattr(store, "list_approvals", None)):
+                raw_rows = store.list_approvals(status="pending")
+            else:
+                raw_rows = []
+            for row in raw_rows or []:
+                if isinstance(row, Mapping):
+                    aid = str(row.get("approval_id") or row.get("id") or "")
+                    by_id[aid or f"appr_{len(by_id)}"] = {**dict(row), "id": aid, "approval_id": aid}
+        except Exception:
+            logger.debug("Failed to list pending approvals from store", exc_info=True)
+    for k, v in (state.get_section("pending_approvals") or {}).items():
+        if isinstance(v, dict) and not v.get("resolved"):
+            aid = str(v.get("approval_id") or v.get("id") or k)
+            by_id.setdefault(aid, v)
+    return list(by_id.values())
+
+
+def resolve_approval_exec_mode(key: str, val: Any) -> str | None:
+    """Map Hermes config.set approval_mode/approvals.mode/yolo values to Jaeger execution modes."""
+    lk = key.lower()
+    raw = str("" if val is None else val).strip().lower()
+    if lk == "yolo":
+        return "full_access" if (val is True or raw in ("1", "true", "on", "yes")) else "ask_on_write"
+    if lk in ("approval_mode", "approvals.mode"):
+        return {
+            "off": "full_access",
+            "yolo": "full_access",
+            "full_access": "full_access",
+            "manual": "ask_on_write",
+            "ask": "ask_on_write",
+            "ask_on_write": "ask_on_write",
+            "supervised": "ask_on_write",
+            "smart": "workspace_sandbox",
+            "auto": "workspace_sandbox",
+            "workspace_sandbox": "workspace_sandbox",
+        }.get(raw)
+    return None
+
+
+def _handle_mcp_ws(
+    method: str,
+    p: Mapping[str, Any],
+    state: PhoneBridgeState,
+    *,
+    mcp_manager: Any = None,
+) -> dict[str, Any] | None:
     servers = state.data.setdefault("mcp_servers", {})
     oauth_flows = state.data.setdefault("mcp_oauth_flows", {})
     if method == "mcp.servers.status":
-        rows = [_norm_mcp_server(s) for s in servers.values() if isinstance(s, Mapping)]
+        rows = merge_live_mcp_servers(state, mcp_manager)
         return {"servers": rows, "count": len(rows), "checked_at": int(time.time())}
     if method == "mcp.servers.add":
         name = str(p.get("name") or p.get("id") or "").strip()
@@ -372,6 +513,7 @@ def handle_parity_ws_rpc(
     authority: Any = None,
     caller: Any = None,
     authority_gateway_id: str = "jaeger-local",
+    mcp_manager: Any = None,
 ) -> dict[str, Any] | None:
     """Handle the 39 parity WS RPC methods (32 Jaeger-backed + 7 honest billing denials)."""
     if method in PARITY_UNSUPPORTED_BILLING_METHODS:
@@ -499,7 +641,7 @@ def handle_parity_ws_rpc(
             stopped.append({"id": pid, "dispatched": dispatched, "ts": time.time()})
             state.save()
         return {"ok": True, "killed": 1 if dispatched else 0, "process_id": pid, "stopped": True, "dispatched": dispatched}
-    mcp_res = _handle_mcp_ws(method, p, state)
+    mcp_res = _handle_mcp_ws(method, p, state, mcp_manager=mcp_manager)
     if mcp_res is not None:
         return mcp_res
     return _handle_projects_groups_learning_ws(method, p, state, workspace_root, authority_gateway_id=authority_gateway_id)

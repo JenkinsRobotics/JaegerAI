@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import platform
 import secrets
@@ -24,6 +25,10 @@ from typing import Any, Callable
 from aiohttp import web
 
 from ...routes_helpers import has_owner_access
+from ...settings_providers import get_disconnected_providers, list_provider_endpoints
+
+logger = logging.getLogger(__name__)
+PROVIDERS_INFO_GETTER_KEY: web.AppKey[Any] = web.AppKey("hermes_parity_providers_getter", object)
 
 
 def _safe_repo_dir(raw: str | None, default_repo: Path) -> Path:
@@ -297,7 +302,12 @@ def _register_git_parity_routes(app: web.Application, repo_default: Path) -> Non
     app.router.add_post("/v1/git/branch/switch", git_branch_switch_post)
 
 
-def _register_local_and_provider_parity_routes(app: web.Application, state_dir: Path) -> None:
+def _register_local_and_provider_parity_routes(
+    app: web.Application,
+    state_dir: Path,
+    *,
+    model_providers_getter: Callable[[], dict[str, Any]] | None = None,
+) -> None:
     async def local_models_status_get(request: web.Request) -> web.Response:
         api_key = os.environ.get("OMLX_API_KEY")
         base_url = os.environ.get("OMLX_BASE_URL") or "http://127.0.0.1:8000"
@@ -373,24 +383,108 @@ def _register_local_and_provider_parity_routes(app: web.Application, state_dir: 
         except (OSError, RuntimeError, ValueError, ImportError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
-    async def providers_status_get(request: web.Request) -> web.Response:
-        routing = await asyncio.to_thread(_read_json_file, state_dir / "model_routing.json", {})
-        cloud = await asyncio.to_thread(_read_json_file, state_dir / "cloud_models.json", [])
-        providers = [
-            {
+    def _fallback_providers_from_state(routing: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        store = None
+        db_path = state_dir / "gateway.db"
+        if db_path.is_file():
+            try:
+                from ...store import GatewayStore
+
+                store = GatewayStore(db_path)
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not open GatewayStore for providers status fallback", exc_info=True)
+        disconnected_ids = get_disconnected_providers(store)
+        endpoints = list_provider_endpoints(store)
+        providers: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        try:
+            from jaeger_models.provider_config import ProviderConfigStore
+
+            raw_list = ProviderConfigStore(state_dir).list_providers(probe_ollama=False)
+            for item in raw_list:
+                entry = dict(item)
+                pid = str(entry.get("id") or "").strip()
+                if pid:
+                    seen_ids.add(pid)
+                if pid and pid in disconnected_ids:
+                    entry["connected"] = False
+                    entry["available"] = False
+                    entry["disconnected"] = True
+                else:
+                    entry.setdefault("available", bool(entry.get("connected", False)))
+                    entry["disconnected"] = False
+                providers.append(entry)
+        except Exception:  # noqa: BLE001
+            logger.debug("ProviderConfigStore fallback unavailable in /v1/providers/status", exc_info=True)
+        if not providers:
+            omlx_disc = "omlx" in disconnected_ids or "omlx_local" in disconnected_ids
+            providers.append({
                 "id": "omlx",
                 "label": "oMLX (Local)",
                 "configured": True,
+                "connected": not omlx_disc,
+                "available": not omlx_disc,
+                "disconnected": omlx_disc,
                 "base_url": os.environ.get("OMLX_BASE_URL") or "http://127.0.0.1:8000",
                 "primary": routing.get("primary") if isinstance(routing, dict) else None,
-            }
-        ]
-        by_prov: dict[str, int] = {}
-        for m in cloud if isinstance(cloud, list) else []:
-            if isinstance(m, dict) and m.get("provider"):
-                by_prov[str(m["provider"])] = by_prov.get(str(m["provider"]), 0) + 1
-        for pid, cnt in sorted(by_prov.items()):
-            providers.append({"id": pid, "label": pid.title(), "configured": True, "models_count": cnt})
+            })
+            seen_ids.add("omlx")
+            cloud = _read_json_file(state_dir / "cloud_models.json", [])
+            by_prov: dict[str, int] = {}
+            for m in cloud if isinstance(cloud, list) else []:
+                if isinstance(m, dict) and m.get("provider"):
+                    by_prov[str(m["provider"])] = by_prov.get(str(m["provider"]), 0) + 1
+            for pid, cnt in sorted(by_prov.items()):
+                is_disc = pid in disconnected_ids
+                providers.append({
+                    "id": pid,
+                    "label": pid.title(),
+                    "configured": True,
+                    "connected": not is_disc,
+                    "available": not is_disc,
+                    "disconnected": is_disc,
+                    "models_count": cnt,
+                })
+                seen_ids.add(pid)
+        for ep in endpoints:
+            eid = str(ep.get("id") or "").strip()
+            if not eid or eid in seen_ids:
+                continue
+            seen_ids.add(eid)
+            enabled = bool(ep.get("enabled", True))
+            is_disc = eid in disconnected_ids
+            connected = enabled and not is_disc
+            providers.append({
+                "id": eid,
+                "name": str(ep.get("name") or eid),
+                "label": str(ep.get("name") or eid),
+                "provider": str(ep.get("provider") or "openai_compatible"),
+                "kind": "custom_endpoint",
+                "custom_endpoint": True,
+                "configured": True,
+                "connected": connected,
+                "available": connected,
+                "disconnected": is_disc,
+                "enabled": enabled,
+                "base_url": str(ep.get("base_url") or ""),
+            })
+        return providers, endpoints
+
+    async def providers_status_get(request: web.Request) -> web.Response:
+        routing = await asyncio.to_thread(_read_json_file, state_dir / "model_routing.json", {})
+        getter = model_providers_getter or request.app.get(PROVIDERS_INFO_GETTER_KEY)
+        providers: list[dict[str, Any]] = []
+        endpoints: list[dict[str, Any]] = []
+        if callable(getter):
+            try:
+                info = await asyncio.to_thread(getter)
+                if isinstance(info, dict):
+                    providers = list(info.get("providers") or [])
+                    endpoints = list(info.get("endpoints") or [])
+            except Exception:  # noqa: BLE001
+                logger.debug("model_providers_getter failed in /v1/providers/status", exc_info=True)
+        if not providers:
+            providers, endpoints = await asyncio.to_thread(_fallback_providers_from_state, routing)
         auth_health: dict[str, Any] = {}
         try:
             from jaeger_models.oauth_health import check_provider_auth_health
@@ -400,6 +494,7 @@ def _register_local_and_provider_parity_routes(app: web.Application, state_dir: 
         return web.json_response({
             "ok": True,
             "providers": providers,
+            "endpoints": endpoints,
             "auth_health": auth_health,
             "daily_cloud_budget_usd": routing.get("daily_cloud_budget_usd") if isinstance(routing, dict) else None,
             "autonomous_cloud_budget_usd": routing.get("autonomous_cloud_budget_usd") if isinstance(routing, dict) else None,
@@ -566,10 +661,17 @@ def register_hermes_parity_routes(
     state_dir: Path,
     default_repo: Path | None = None,
     autonomy_subagents_handler: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None,
+    model_providers_getter: Callable[[], dict[str, Any]] | None = None,
 ) -> None:
     repo_default = (default_repo or (Path.home() / "GitHub" / "JaegerAI")).expanduser()
+    if model_providers_getter is not None:
+        app[PROVIDERS_INFO_GETTER_KEY] = model_providers_getter
     _register_git_parity_routes(app, repo_default)
-    _register_local_and_provider_parity_routes(app, state_dir)
+    _register_local_and_provider_parity_routes(
+        app,
+        state_dir,
+        model_providers_getter=model_providers_getter,
+    )
     _register_profile_and_webhook_parity_routes(
         app,
         roster_path=state_dir / "bot_roster.json",

@@ -160,11 +160,11 @@ async def test_settings_idle_hide_hours_and_archive_days(tmp_path):
     headers = {"Authorization": "Bearer owner-tok", "Content-Type": "application/json"}
 
     async with TestClient(TestServer(app)) as client:
-        # Defaults include idle_hide_hours=24 and archive_days=0
+        # Defaults include idle_hide_hours=24 and archive_days=3
         r = await client.post("/v1/settings/read", json={"tab": "sessions"}, headers=headers)
         assert r.status == 200
         res = (await r.json())["result"]
-        assert res == {"archive_days": 0, "idle_hide_hours": 24, "start_view": "new"}
+        assert res == {"archive_days": 3, "idle_hide_hours": 24, "start_view": "new"}
 
         # All valid idle_hide_hours values are accepted
         for hours in (12, 48, 168, 0, 24):

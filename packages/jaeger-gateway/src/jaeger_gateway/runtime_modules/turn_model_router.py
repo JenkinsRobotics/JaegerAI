@@ -37,6 +37,7 @@ from jaeger_models import (
     is_capability_tier,
     is_cloud_model_id,
     normalize_capability_tier,
+    normalize_reasoning_effort,
     resolve_capability_tier,
     is_quiet_hour,
     llamacpp_available,
@@ -47,6 +48,71 @@ from jaeger_models import (
 
 def base_model(rt: Any) -> Any:
     return getattr(rt.model, "active_model", rt.model)
+
+
+def resolve_model_reasoning_effort(
+    rt: Any,
+    model_id: str,
+    *,
+    default_effort: str | None = None,
+) -> str:
+    """Resolve effective reasoning_effort for *model_id*.
+
+    Checks per-model ``effort`` in ``<state_dir>/model_options.json`` first
+    (matching exact *model_id* or its base slug), before falling back to
+    *default_effort* or global ``model_routing.json["reasoning_effort"]``.
+    """
+    mid = str(model_id or "").strip()
+    state_dir = getattr(rt, "state_dir", None)
+    if mid and state_dir is not None:
+        opts_path = Path(state_dir) / "model_options.json"
+        if opts_path.is_file():
+            try:
+                raw_data = json.loads(opts_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                logger.debug("Unable to read model_options.json for %s", mid, exc_info=True)
+                raw_data = None
+            if isinstance(raw_data, dict):
+                base_slug = mid.split(":", 1)[1].strip() if ":" in mid else mid
+                candidate = raw_data.get(mid)
+                if not isinstance(candidate, Mapping) and base_slug != mid:
+                    candidate = raw_data.get(base_slug)
+                if not isinstance(candidate, Mapping):
+                    for key, val in raw_data.items():
+                        if not isinstance(key, str) or not isinstance(val, Mapping):
+                            continue
+                        key_slug = key.split(":", 1)[1].strip() if ":" in key else key.strip()
+                        if key_slug == base_slug:
+                            candidate = val
+                            break
+                if isinstance(candidate, Mapping) and "effort" in candidate:
+                    norm = normalize_reasoning_effort(candidate.get("effort"), default=None)
+                    if norm is not None:
+                        return norm
+    if default_effort is not None:
+        norm_default = normalize_reasoning_effort(default_effort, default=None)
+        if norm_default is not None:
+            return norm_default
+    routing_store = getattr(rt, "routing", None)
+    if routing_store is not None and hasattr(routing_store, "load"):
+        try:
+            cfg = routing_store.load()
+            norm_cfg = normalize_reasoning_effort(getattr(cfg, "reasoning_effort", None), default=None)
+            if norm_cfg is not None:
+                return norm_cfg
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read fallback reasoning_effort from routing store", exc_info=True)
+    return "medium"
+
+
+def _apply_model_reasoning_effort(rt: Any, model: Any, model_id: str, cfg: HybridRoutingConfig) -> str:
+    eff = resolve_model_reasoning_effort(rt, model_id, default_effort=getattr(cfg, "reasoning_effort", None))
+    if isinstance(model, OllamaModel) or hasattr(model, "reasoning_effort"):
+        try:
+            model.reasoning_effort = eff
+        except (AttributeError, TypeError):
+            logger.debug("Could not set reasoning_effort on model %s", model_id, exc_info=True)
+    return eff
 
 
 def evaluate_resource_route(
@@ -373,9 +439,8 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
         if local_id and cloud_id and local_id != cloud_id:
             local_model = build_runtime_model(rt, model=local_id)
             cloud_model = build_runtime_model(rt, model=cloud_id)
-            for m in (local_model, cloud_model):
-                if isinstance(m, OllamaModel):
-                    m.reasoning_effort = cfg.reasoning_effort
+            _apply_model_reasoning_effort(rt, local_model, local_id, cfg)
+            _apply_model_reasoning_effort(rt, cloud_model, cloud_id, cfg)
             scorer, _resolved_decider = resolve_jev_scorer(
                 rt,
                 cfg.jev_decider_model,
@@ -402,8 +467,7 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
     if not primary_id:
         return UnconfiguredModel()
     primary = build_runtime_model(rt, model=primary_id)
-    if isinstance(primary, OllamaModel):
-        primary.reasoning_effort = cfg.reasoning_effort
+    _apply_model_reasoning_effort(rt, primary, primary_id, cfg)
     if primary_id.startswith((*CLI_SUBSCRIPTION_PREFIXES, "xai-oauth:")) and allow_fallback:
         allow_sub_failover = True
         plan_access = getattr(rt, "plan_access", None)
@@ -444,8 +508,7 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
     primary_resolved = getattr(primary, "model_id", primary.name)
     if fallback_id and fallback_id != primary_resolved:
         fallback = build_runtime_model(rt, model=fallback_id)
-        if isinstance(fallback, OllamaModel):
-            fallback.reasoning_effort = cfg.reasoning_effort
+        _apply_model_reasoning_effort(rt, fallback, fallback_id, cfg)
         return StickyFallbackModel(
             primary=primary,
             fallbacks=(fallback,),
@@ -496,8 +559,7 @@ def resolve_model_or_tier(
             ).strip()
             if local_fb and local_fb != resolved.model_id and not isinstance(model, StickyFallbackModel):
                 fb_mod = build_runtime_model(rt, model=local_fb)
-                if isinstance(fb_mod, OllamaModel):
-                    fb_mod.reasoning_effort = cfg.reasoning_effort
+                _apply_model_reasoning_effort(rt, fb_mod, local_fb, cfg)
                 model = StickyFallbackModel(
                     primary=model,
                     fallbacks=(fb_mod,),
@@ -505,8 +567,7 @@ def resolve_model_or_tier(
                 )
         return model, f"tier:{resolved.tier}"
     primary = build_runtime_model(rt, model=raw)
-    if isinstance(primary, OllamaModel):
-        primary.reasoning_effort = cfg.reasoning_effort
+    _apply_model_reasoning_effort(rt, primary, raw, cfg)
     if allow_fallback and is_cloud_model_id(raw):
         local_fb = (
             (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")
@@ -515,8 +576,7 @@ def resolve_model_or_tier(
         ).strip()
         if local_fb and local_fb != raw:
             fb_mod = build_runtime_model(rt, model=local_fb)
-            if isinstance(fb_mod, OllamaModel):
-                fb_mod.reasoning_effort = cfg.reasoning_effort
+            _apply_model_reasoning_effort(rt, fb_mod, local_fb, cfg)
             return StickyFallbackModel(
                 primary=primary,
                 fallbacks=(fb_mod,),
@@ -567,7 +627,8 @@ def resolve_turn_model(
         route_kind = "research"
     if not chosen_id:
         return rt.model, "default"
-    cache_key = (chosen_id, str(cfg.reasoning_effort or "medium"))
+    eff = resolve_model_reasoning_effort(rt, chosen_id, default_effort=cfg.reasoning_effort)
+    cache_key = (chosen_id, str(eff or "medium"))
     cached = rt._task_model_cache.get(cache_key)
     if cached is None:
         cached = rt._build_active_model(explicit_model_id=chosen_id, allow_fallback=False)
@@ -714,6 +775,7 @@ __all__ = [
     "record_turn_telemetry",
     "resolve_jev_scorer",
     "resolve_model_or_tier",
+    "resolve_model_reasoning_effort",
     "resolve_turn_model",
     "warm_primary_model",
 ]

@@ -59,6 +59,32 @@ def _norm_project(rec: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _resolve_projects_repo(projects_repo: Any, store: Any) -> Any:
+    if projects_repo is not None:
+        return projects_repo
+    if store is not None and hasattr(store, "_connect") and hasattr(store, "db_path"):
+        try:
+            from ...projects_repo import ProjectsRepository
+
+            return ProjectsRepository(store)
+        except Exception:
+            _LOG.debug("Could not initialize ProjectsRepository from store", exc_info=True)
+    return None
+
+
+def _project_from_repo(row: Mapping[str, Any]) -> dict[str, Any]:
+    pid = str(row.get("project_id") or row.get("id") or "default")
+    root_path = str(row.get("root_path") or row.get("path") or "")
+    return _norm_project({
+        **dict(row),
+        "id": pid,
+        "project_id": pid,
+        "path": root_path,
+        "root_path": root_path,
+        "archived": bool(row.get("archived", False)),
+    })
+
+
 def _messages_for(store: Any, session_id: str, limit: int = 500) -> list[dict[str, Any]]:
     if store is None or not hasattr(store, "history_page"):
         return []
@@ -194,7 +220,7 @@ def handle_session_ws_rpc(
             "output": f"Session {sid} ({title_str or 'Untitled'}): {status_str}, {len(msgs)} messages",
             "archived": bool((row.get("metadata") or {}).get("archived", False)),
             "hidden": bool(flags.get("hidden", False)),
-            "cwd": cwds.get(sid) or str(workspace_root),
+            "cwd": row.get("workspace") or cwds.get(sid) or str(workspace_root),
             "message_count": len(msgs),
         }
 
@@ -232,6 +258,14 @@ def handle_session_ws_rpc(
         if not target.exists() or not target.is_dir():
             raise ContractValidationError(4004, f"Directory not found: {raw}")
         state.update_section("session_cwds", lambda sec: {**sec, sid: str(target)})
+        if store is not None:
+            try:
+                if callable(getattr(store, "update_session", None)):
+                    store.update_session(sid, workspace=str(target))
+                elif callable(getattr(store, "update_session_preferences", None)):
+                    store.update_session_preferences(sid, model=None, workspace=str(target))
+            except Exception:
+                _LOG.debug("Failed to persist session workspace to store for %s", sid, exc_info=True)
         return {"ok": True, "session_id": sid, "cwd": str(target), "workspace": str(target)}
 
     if method == "session.events.stats":
@@ -402,6 +436,37 @@ def handle_session_ws_rpc(
     return None
 
 
+def _list_merged_projects(state: PhoneBridgeState, projects_repo: Any, store: Any) -> dict[str, Any]:
+    repo = _resolve_projects_repo(projects_repo, store)
+    by_id: dict[str, dict[str, Any]] = {}
+    state_projs = state.get_section("projects") or {}
+    if repo is not None and callable(getattr(repo, "list_projects", None)):
+        try:
+            for row in repo.list_projects() or []:
+                if not isinstance(row, Mapping):
+                    continue
+                norm = _project_from_repo(row)
+                st_row = state_projs.get(norm["id"])
+                if isinstance(st_row, Mapping):
+                    if st_row.get("archived"):
+                        continue
+                    if st_row.get("primary"):
+                        norm["primary"] = True
+                    if st_row.get("active"):
+                        norm["active"] = True
+                by_id[norm["id"]] = norm
+        except Exception:
+            _LOG.debug("Failed to list projects from ProjectsRepository", exc_info=True)
+    for v in state_projs.values():
+        if isinstance(v, Mapping) and not v.get("archived"):
+            norm = _norm_project(v)
+            by_id.setdefault(norm["id"], norm)
+    items = list(by_id.values())
+    meta_active = str((state.get_section("project_meta") or {}).get("active_project_id") or "").strip() or None
+    active_id = meta_active or next((str(p.get("id") or "") for p in items if p.get("primary") or p.get("active")), None) or None
+    return {"projects": items, "active_id": active_id}
+
+
 def handle_profiles_projects_rollback_ws_rpc(
     method: str,
     params: Mapping[str, Any],
@@ -410,6 +475,7 @@ def handle_profiles_projects_rollback_ws_rpc(
     state: PhoneBridgeState,
     workspace_root: Path,
     caller: Any = None,
+    projects_repo: Any = None,
 ) -> dict[str, Any] | None:
     """Handle profiles.*, projects.*, and rollback.{diff,restore} WS RPC methods."""
     if method == "profiles.describe":
@@ -474,6 +540,9 @@ def handle_profiles_projects_rollback_ws_rpc(
         state.update_section("profile_assets", lambda s: {**s, pid: {**(s.get(pid) or {}), asset: content}})
         return {"ok": True, "profile": pid, "asset": asset, "bytes": len(content.encode("utf-8"))}
 
+    if method == "projects.list":
+        return _list_merged_projects(state, projects_repo, store)
+
     if method == "projects.create":
         name = str(params.get("name") or "").strip()
         if not name:
@@ -481,12 +550,28 @@ def handle_profiles_projects_rollback_ws_rpc(
         raw_path = str(params.get("path") or params.get("cwd") or ".").strip()
         resolved = _safe_workspace_path(workspace_root, raw_path)
         pid = str(params.get("id") or f"proj_{uuid.uuid4().hex[:8]}").strip()
-        rec = _norm_project({"id": pid, "name": name[:120], "path": str(resolved), "archived": False, "created_at": int(time.time())})
-        state.update_section("projects", lambda s: {**s, pid: rec})
+        rec = _norm_project({"id": pid, "project_id": pid, "name": name[:120], "path": str(resolved), "root_path": str(resolved), "archived": False, "created_at": int(time.time())})
+        repo = _resolve_projects_repo(projects_repo, store)
+        if repo is not None and callable(getattr(repo, "create_project", None)):
+            try:
+                created_row = repo.create_project(name=name[:120], root_path=str(resolved), project_id=pid)
+                if isinstance(created_row, Mapping):
+                    rec = _project_from_repo(created_row)
+            except Exception:
+                _LOG.debug("Failed to persist project %s to ProjectsRepository", pid, exc_info=True)
+        state.update_section("projects", lambda s: {**s, rec["id"]: rec})
         return {"ok": True, "project": rec}
 
     if method == "projects.get":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
+        repo = _resolve_projects_repo(projects_repo, store)
+        if repo is not None and pid and callable(getattr(repo, "get_project", None)):
+            try:
+                row = repo.get_project(pid)
+                if isinstance(row, Mapping):
+                    return {"project": _project_from_repo(row)}
+            except Exception:
+                _LOG.debug("Failed to fetch project %s from ProjectsRepository", pid, exc_info=True)
         item = (state.get_section("projects") or {}).get(pid)
         if not isinstance(item, dict):
             raise ContractValidationError(4004, f"Project '{pid}' not found")
@@ -504,7 +589,14 @@ def handle_profiles_projects_rollback_ws_rpc(
     if method == "projects.delete":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
         projs = state.get_section("projects") or {}
-        if pid not in projs:
+        repo = _resolve_projects_repo(projects_repo, store)
+        deleted_repo = False
+        if repo is not None and pid and callable(getattr(repo, "delete_project", None)):
+            try:
+                deleted_repo = bool(repo.delete_project(pid))
+            except Exception:
+                _LOG.debug("Failed to delete project %s from ProjectsRepository", pid, exc_info=True)
+        if pid not in projs and not deleted_repo:
             raise ContractValidationError(4004, f"Project '{pid}' not found")
         updated = state.update_section("projects", lambda s: {k: v for k, v in s.items() if k != pid})
         return {"ok": True, "deleted": pid, "files_deleted": False, "projects": [_norm_project(v) for v in updated.values() if isinstance(v, dict)]}

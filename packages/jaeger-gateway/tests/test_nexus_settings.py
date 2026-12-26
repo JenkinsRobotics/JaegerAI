@@ -28,11 +28,13 @@ def gateway(path):
 def test_persistence(tmp_path):
     path = tmp_path / "gateway.db"
     call = gateway(path)
+    assert call("read", "sessions") == {"archive_days": 3, "idle_hide_hours": 24, "start_view": "new"}
     call("save", "appearance", patch={"theme": "light"})
     saved = call("save", "appearance", patch={"font_size": 20, "reduced_motion": True})
     assert saved == {"theme": "light", "font_size": 20, "reduced_motion": True}
     assert gateway(path)("read", "appearance") == saved
     assert gateway(tmp_path / "other.db")("read", "appearance") != saved
+    assert gateway(path)("read", "sessions")["archive_days"] == 3
 
 
 def test_backup(tmp_path):
