@@ -7,6 +7,7 @@ idempotent group-chat turns, poll run completion, and stop/revoke grants cleanly
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import math
@@ -35,6 +36,7 @@ from .phone_ws_rpc_groups_relay import (
 
 logger = logging.getLogger(__name__)
 ROOMLINK_RUNS_KEY = web.AppKey("jaeger_roomlink_runs", dict)
+ROOMLINK_KEEPER_TASK_KEY = web.AppKey("jaeger_roomlink_keeper_task", object)
 
 
 def _extract_room_grant(request: web.Request) -> str:
@@ -134,11 +136,11 @@ class _RoomLinkController:
     def _persist_closed(self, idem_key: str) -> None:
         self.state.update_section("roomlink_closed", lambda s: {**s, idem_key: time.time()})
 
-    def _check_grant(self, req: web.Request, permission: str) -> dict[str, Any]:
+    def _check_grant(self, req: web.Request, permission: str, *, expiry_field: str | None = None) -> dict[str, Any]:
         token = _extract_room_grant(req)
         if not token:
             raise ValueError("a scoped room grant is required")
-        return verify_room_invite_grant(self.state, token, permission=permission)
+        return verify_room_invite_grant(self.state, token, permission=permission, expiry_field=expiry_field)
 
     async def _json_body(self, req: web.Request) -> dict[str, Any]:
         if not req.can_read_body:
@@ -219,8 +221,10 @@ class _RoomLinkController:
         }, headers={"Cache-Control": "no-store"})
 
     async def grant_refresh(self, req: web.Request) -> web.Response:
+        # Require live "dispatch" permission (blocks status-only privilege escalation) while
+        # honoring the 30-day `status_expires_at` renewal horizon so overnight idle rooms recover cleanly.
         try:
-            claims = self._check_grant(req, "dispatch")
+            claims = self._check_grant(req, "dispatch", expiry_field="status_expires_at")
         except ValueError as exc:
             return _err(401, "invalid_room_grant", str(exc))
         body = await self._json_body(req)
@@ -228,18 +232,25 @@ class _RoomLinkController:
         orig_status_exp = float(claims.get("status_expires_at") or claims.get("expires_at") or 0.0)
         if orig_status_exp <= now:
             return _err(401, "invalid_room_grant", "room grant renewal horizon has expired")
+        target_id = str(claims.get("target_install_id") or self.install_id)
+        profile = str(claims.get("target_profile") or "default")
+        current_catalog = build_room_link_catalog(target_id, profile)
+        current_policy_digest = str(current_catalog["execution_policy"].get("policy_digest") or "")
+        claimed_policy_digest = str(claims.get("execution_policy_digest") or "")
+        if claimed_policy_digest and current_policy_digest and claimed_policy_digest != current_policy_digest:
+            return _err(403, "room_reauthorization_required", "room execution policy changed")
         try:
             req_ttl = _parse_pos_float(body.get("ttl_seconds"), 86400.0, name="ttl_seconds")
             info = mint_room_invite_grant(
                 self.state,
                 room_id=str(claims.get("room_id") or ""),
                 authority_gateway_id=str(claims.get("authority_gateway_id") or self.install_id),
-                target_install_id=str(claims.get("target_install_id") or self.install_id),
+                target_install_id=target_id,
                 home_install_id=str(claims.get("home_install_id") or ""),
                 authority_epoch=int(claims.get("authority_epoch") or 1),
                 member_id=str(claims.get("member_id") or "jaeger"),
-                grant_id=str(claims.get("grant_id") or ""),
-                profile=str(claims.get("target_profile") or "default"),
+                grant_id=f"grant-refresh-{uuid.uuid4().hex[:16]}",
+                profile=profile,
                 ttl_seconds=req_ttl,
                 status_expires_at_override=orig_status_exp,
             )
@@ -247,12 +258,26 @@ class _RoomLinkController:
             return _err(400, "invalid_refresh_request", str(exc))
         new_claims = info["claims"]
         return web.json_response({
+            "object": "hermes.room_member.grant",
             "grant": info["grant"],
             "catalog": info["catalog"],
             "expires_at": new_claims["expires_at"],
             "status_expires_at": new_claims["status_expires_at"],
             "execution_policy": info["catalog"]["execution_policy"],
         }, headers={"Cache-Control": "no-store"})
+
+    async def renew_local(self, req: web.Request) -> web.Response:
+        await self.require_auth(req)
+        body = await self._json_body(req)
+        from .phone_roomlink_keeper import renew_local_hermes_room_links
+
+        result = await renew_local_hermes_room_links(
+            state=self.state,
+            install_id=self.install_id,
+            governor=self.governor,
+            force=bool(body.get("force")),
+        )
+        return web.json_response(result, headers={"Cache-Control": "no-store"})
 
     async def grant_revoke(self, req: web.Request) -> web.Response:
         token = _extract_room_grant(req)
@@ -476,9 +501,29 @@ def register_phone_roomlink_routes(
     app.router.add_post("/v1/room-members/invitations", ctrl.room_invitations)
     app.router.add_post("/v1/room-members/grants/refresh", ctrl.grant_refresh)
     app.router.add_post("/v1/room-members/grants/revoke", ctrl.grant_revoke)
+    app.router.add_post("/v1/room-members/renew-local", ctrl.renew_local)
     app.router.add_post("/v1/room-members/runs/close", ctrl.runs_close)
     app.router.add_post("/v1/runs", ctrl.create_run)
     app.router.add_get("/v1/runs/{run_id}", ctrl.get_run)
     app.router.add_post("/v1/runs/{run_id}/stop", ctrl.stop_run)
     app.router.add_post("/v1/runs/{run_id}/approval", ctrl.run_approval)
     app.router.add_post("/v1/runs/{run_id}/resolve-unknown", ctrl.resolve_unknown)
+
+    from .phone_roomlink_keeper import run_roomlink_keeper_loop, should_run_auto_keeper
+
+    if should_run_auto_keeper(state):
+        async def _start_keeper(running_app: web.Application) -> None:
+            running_app[ROOMLINK_KEEPER_TASK_KEY] = asyncio.create_task(
+                run_roomlink_keeper_loop(state=state, install_id=install_id, governor=governor),
+                name="jaeger-hermes-roomlink-keeper",
+            )
+
+        async def _stop_keeper(running_app: web.Application) -> None:
+            task = running_app.pop(ROOMLINK_KEEPER_TASK_KEY, None)
+            if isinstance(task, asyncio.Task) and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+        app.on_startup.append(_start_keeper)
+        app.on_cleanup.append(_stop_keeper)

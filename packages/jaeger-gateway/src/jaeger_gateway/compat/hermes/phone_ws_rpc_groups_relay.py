@@ -228,7 +228,7 @@ def mint_room_invite_grant(
         exp = min(now + ttl, status_exp)
     else:
         ttl = max(60.0, ttl)
-        raw_st = float(status_ttl_seconds if status_ttl_seconds is not None else ttl)
+        raw_st = float(status_ttl_seconds if status_ttl_seconds is not None else 30 * 86400.0)
         if not math.isfinite(raw_st) or raw_st <= 0:
             raise ValueError("status_ttl_seconds must be a positive finite number")
         st_ttl = max(ttl, min(30 * 86400.0, raw_st))
@@ -272,6 +272,7 @@ def verify_room_invite_grant(
     permission: str = "status",
     check_revoked: bool = True,
     check_expiry: bool = True,
+    expiry_field: str | None = None,
 ) -> dict[str, Any]:
     """Verify a HermesRoom base64url HMAC grant against secret, revocation list, and expiry."""
     raw = str(token or "").strip()
@@ -299,7 +300,7 @@ def verify_room_invite_grant(
             raise ValueError("room grant has been revoked")
     if check_expiry:
         now = time.time()
-        exp_key = "status_expires_at" if permission in ("status", "stop", "approve") else "expires_at"
+        exp_key = expiry_field or ("status_expires_at" if permission in ("status", "stop", "approve") else "expires_at")
         exp = float(claims.get(exp_key) or claims.get("expires_at") or 0.0)
         if now >= exp:
             raise ValueError("room grant is expired")
