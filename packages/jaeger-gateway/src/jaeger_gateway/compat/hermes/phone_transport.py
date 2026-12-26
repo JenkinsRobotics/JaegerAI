@@ -258,6 +258,7 @@ class PhoneListener:
                 is_default_profile=profile == "default", model=str(s.get("model") or ""),
                 preview=str(s.get("preview") or ""),
                 is_active=is_active, archived=archived,
+                is_home=bool(s.get("is_home")), is_dispatch=bool(s.get("is_dispatch")),
                 pinned=bool(s.get("pinned")), unread=bool(s.get("unread", False)),
                 message_count=msg_count,
             )
@@ -402,7 +403,7 @@ class PhoneListener:
                 canon_id = chat["session_id"]
                 msg_count = chat.get("message_count") or 0
                 profile["canonical_session"] = dict(
-                    id=canon_id, resolved_id=canon_id, root_title=chat["title"],
+                    id=canon_id, resolved_id=canon_id, is_home=True, is_dispatch=True, root_title=chat["title"],
                     title=chat["title"], started_at=self._as_epoch(chat["created_at"]),
                     last_active=self._as_epoch(chat["updated_at"]),
                     message_count=msg_count, live_message_count=msg_count, preview=str(chat.get("preview") or ""))
@@ -412,7 +413,7 @@ class PhoneListener:
             if not cands:
                 fallback_listing = await asyncio.to_thread(self.session_list, device_id, "session.list", dict(limit=10))
                 cands = fallback_listing.get("sessions") or []
-            latest = next((s for s in cands if s.get("session_id") != canon_id), cands[0] if cands else None)
+            latest = next((s for s in cands if s.get("session_id") != canon_id), None)
             if latest:
                 profile["last_session"] = dict(id=latest["session_id"], title=latest["title"],
                                                preview=str(latest.get("preview") or ""),

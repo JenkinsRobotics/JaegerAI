@@ -201,6 +201,8 @@ class PhoneDirectory:
                 item["canonical_session"] = {
                     "id": sid,
                     "resolved_id": sid,
+                    "is_home": True,
+                    "is_dispatch": key == "default",
                     "title": title,
                     "root_title": title,
                     "started_at": chat.get("created_at"),
@@ -216,7 +218,7 @@ class PhoneDirectory:
                 ) or {}
                 canon_id = (item.get("canonical_session") or {}).get("id")
                 cands = listed.get("sessions") or []
-                sess = next((s for s in cands if s.get("session_id") != canon_id), cands[0] if cands else None)
+                sess = next((s for s in cands if s.get("session_id") != canon_id), None)
                 if sess:
                     item["last_session"] = dict(id=sess["session_id"], title=sess["title"], preview=str(sess.get("preview") or ""),
                         message_count=sess.get("message_count") or 0, started_at=sess["created_at"],

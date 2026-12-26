@@ -12,7 +12,7 @@ HOME = "home-1"
 @pytest.fixture(autouse=True)
 def _home(monkeypatch):
     monkeypatch.setattr(
-        "jaeger_gateway.phone_mutations.home_id", lambda profile: HOME
+        "jaeger_gateway.phone_mutations.home_id", lambda profile, store: HOME
     )
 
 
