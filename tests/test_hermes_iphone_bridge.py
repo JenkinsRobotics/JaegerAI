@@ -340,7 +340,7 @@ async def test_phone_chat_via_jaeger_gateway(tmp_path, monkeypatch):
                 reopened = await rpc(bound, 121, "model.options", session_id=psid, picker_usage=True)
                 assert (reopened["provider"], reopened["model"]) == ("omlx", "phone-sample")
                 first = await rpc(bound, 62, "session.create", title="Bot Chat")
-                second = await rpc(bound, 63, "session.create", title="Bot Chat")
+                second = await rpc(bound, 63, "session.create", title="Bot Chat", hidden=True, cols=80)
                 assert first["session_id"] == second["session_id"] != psid
                 assert first["info"]["profile"] == "systems_principal"
                 roster = await rpc(bound, 64, "profiles.list")

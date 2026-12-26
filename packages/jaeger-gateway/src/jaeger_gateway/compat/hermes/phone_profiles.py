@@ -86,7 +86,7 @@ def prepare_create(params, profile, device_id):
             raise ValueError(k)
     if p.get("messages"):
         raise ValueError("messages")
-    if p.get("hidden") is True:
+    if p.get("hidden") is True and p.get("title") != "Bot Chat":
         raise ValueError("hidden")
     if p.get("cwd_explicit"):
         raise ValueError("cwd_explicit")
