@@ -222,9 +222,14 @@ class ContextGuard:
         *,
         system_prompt: str,
         tools: Sequence[Any],
+        target_budget: int | None = None,
     ) -> TrimResult:
         """Make the prompt fit the budget, least-destructively first."""
-        budget = self.budget.prompt_budget
+        budget = (
+            min(self.budget.prompt_budget, int(target_budget))
+            if target_budget is not None and int(target_budget) > 0
+            else self.budget.prompt_budget
+        )
         system_tokens = self.estimate_text_tokens(system_prompt or "")
         tools_tokens = self._estimate_tools_tokens(tools)
 
@@ -302,6 +307,15 @@ class ContextGuard:
                         target_tokens=budget - system_tokens - tools_tokens,
                     )
                     if inflight_pruned:
+                        continue
+                # Stage 4: inside a deep single-turn coding run, fold the oldest in-flight
+                # assistant+tool group AFTER the pinned user prompt while preserving the latest step.
+                if len(kept) >= 4 and kept[0].get("role") == "user":
+                    inner_n = self._head_group_size(kept[1:])
+                    if inner_n > 0 and 1 + inner_n < len(kept) - 1:
+                        dropped_msgs.extend(kept[1 : 1 + inner_n])
+                        kept = [kept[0], *kept[1 + inner_n :]]
+                        floor = len(kept)
                         continue
                 raise ContextOverflow(
                     estimated=estimate,
@@ -485,8 +499,12 @@ class ContextGuard:
     def _first_kept_index(self, messages: list[Message]) -> int:
         last_user = -1
         for i, m in enumerate(messages):
-            if m.get("role") == "user":
+            if m.get("role") == "user" and not m.get("_synthetic_nudge"):
                 last_user = i
+        if last_user < 0:
+            for i, m in enumerate(messages):
+                if m.get("role") == "user":
+                    last_user = i
         if last_user < 0:
             return max(0, len(messages) - 1)
         return last_user

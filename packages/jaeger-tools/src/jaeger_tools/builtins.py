@@ -37,6 +37,7 @@ from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from .arg_coercion import extract_tool_call
 from .editors import ApplyPatchEditor, SearchReplaceEditor, lint_guarded_edit
 from .file_changes import change_snapshot, file_change, write_text_file
+from .fs_search import glob_files, read_file_paged, search_files_in_root
 from .process_evidence import process_receipt
 from .process_feedback import failed_process
 from .registry import ToolRegistry, ToolSpec, _tool_session, bind_tool_session, run_tool_command, workspace_shell_env
@@ -156,7 +157,7 @@ def register_builtin_tools(
     def _extra_writable() -> tuple[Path, ...]:
         return tuple(getattr(registry, "_extra_writable_roots", ()) or ())
 
-    # 2. read_file (paged line reader)
+    # 2. read_file (paged line reader with line header & byte cap)
     def _read_file(args: Mapping[str, Any]) -> ToolResult:
         raw = _first_arg(args, "path", "file_path", "TargetFile")
         if not raw:
@@ -167,18 +168,12 @@ def register_builtin_tools(
             extra_read_roots=(*extra_read_roots, *_extra_writable()),
             allow_outside_workspace=_full_access(),
         )
-        if not target.is_file():
-            return ToolResult("read_file", False, error=f"File not found: {raw}")
-        offset = max(1, int(args.get("offset") or 1))
-        limit = max(1, min(2000, int(args.get("limit") or 800)))
-        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-        chunk = lines[offset - 1 : offset - 1 + limit]
-        numbered = "\n".join(
-            f"{offset + i}: {ln[:2000] + f' ... [line truncated: {len(ln)} chars]' if len(ln) > 2000 else ln}"
-            for i, ln in enumerate(chunk)
+        return read_file_paged(
+            target,
+            raw,
+            offset=int(args.get("offset") or 1),
+            limit=int(args.get("limit") or 800),
         )
-        meta = {"total_lines": len(lines), "offset": offset, "returned": len(chunk)}
-        return ToolResult("read_file", True, output=numbered, metadata=meta)
 
     _add(ToolSpec(
         name="read_file",
@@ -230,18 +225,26 @@ def register_builtin_tools(
         if not raw:
             return ToolResult("edit_file", False, error="path is required")
         target = _safe_resolve(ws, raw, extra_read_roots=_extra_writable(), allow_outside_workspace=_full_access())
-        before = change_snapshot(target, ws)
+        diff_root = ws if (ws in target.parents or target == ws) else target.parent
+        before = change_snapshot(target, diff_root)
         edit_payload = dict(args)
         outcome = lint_guarded_edit(
             target,
             SearchReplaceEditor(),
             edit_payload,
-            workspace=ws if ws in target.parents or target == ws else target.parent,
+            workspace=diff_root,
             owner=_tool_session.get(),
         )
-        return ToolResult("edit_file", outcome.ok, output=outcome.message if outcome.ok else "",
+        meta = file_change(target, diff_root, before) if outcome.ok else {}
+        out_text = outcome.message if outcome.ok else ""
+        if outcome.ok:
+            diff_str = str((meta.get("file_change") or {}).get("diff") or "").strip()
+            if diff_str:
+                snippet = diff_str[:2500] + ("\n... [diff truncated]" if len(diff_str) > 2500 else "")
+                out_text = f"{out_text}\n```diff\n{snippet}\n```"
+        return ToolResult("edit_file", outcome.ok, output=out_text,
                           error=None if outcome.ok else outcome.message,
-                          metadata=file_change(target, ws, before) if outcome.ok else {})
+                          metadata=meta)
 
     _add(ToolSpec(
         name="edit_file",
@@ -373,20 +376,22 @@ def register_builtin_tools(
 
     # 6. glob + search_files + repo_map
     def _glob(args: Mapping[str, Any]) -> ToolResult:
-        pat = str(args.get("pattern") or "*").strip()
-        if Path(pat).is_absolute() or ".." in Path(pat).parts:
-            return ToolResult("glob", False, error="Glob must stay within the workspace.")
-        matches = [
-            str(p.relative_to(ws))
-            for p in sorted(ws.glob(pat))
-            if p.resolve().is_relative_to(ws) and not any(part in (".git", "node_modules", "__pycache__", ".venv") for part in p.parts)
-        ][:200]
-        return ToolResult("glob", True, output="\n".join(matches))
+        return glob_files(
+            ws,
+            args,
+            resolve_fn=_safe_resolve,
+            extra_read_roots=(*extra_read_roots, *_extra_writable()),
+            allow_outside_workspace=_full_access(),
+        )
 
     _add(ToolSpec(
         name="glob",
-        description="Find files in the workspace matching a glob pattern (e.g. '**/*.py').",
-        schema={"type": "object", "properties": {"pattern": {"type": "string"}}, "required": ["pattern"]},
+        description="Find files matching a glob pattern (e.g. '**/*.py') in the workspace or an optional authorized directory path.",
+        schema={
+            "type": "object",
+            "properties": {"pattern": {"type": "string"}, "path": {"type": "string"}},
+            "required": ["pattern"],
+        },
         handler=_glob,
         tier="read_only",
         read_only=True,
@@ -394,86 +399,17 @@ def register_builtin_tools(
     ))
 
     def _search_files(args: Mapping[str, Any]) -> ToolResult:
-        import shutil
-        import subprocess
-
-        pattern = str(args.get("pattern") or "").strip()
-        if not pattern:
-            return ToolResult("search_files", False, error="pattern is required")
-        sub = str(args.get("subpath") or "").strip()
-        scan = _safe_resolve(ws, sub) if sub else ws
-        max_results = max(1, min(500, int(args.get("max_results") or 100)))
-        glob_pat = str(args.get("glob") or "").strip()
-        case_sensitive = bool(args.get("case_sensitive", False))
-        ctx_lines = max(0, min(5, int(args.get("context_lines") or 0)))
-
-        rg_bin = shutil.which("rg")
-        if rg_bin:
-            cmd = [
-                rg_bin,
-                "--no-heading",
-                "--line-number",
-                "--color=never",
-                "--no-require-git",
-                "--max-filesize",
-                "512K",
-            ]
-            if not case_sensitive:
-                cmd.append("-i")
-            if glob_pat:
-                cmd.extend(["-g", glob_pat])
-            if ctx_lines > 0:
-                cmd.extend(["-C", str(ctx_lines)])
-            cmd.extend(["--", pattern, str(scan)])
-            try:
-                proc = subprocess.run(cmd, check=False, cwd=str(ws), capture_output=True, text=True, timeout=15)
-                if proc.returncode in (0, 1):
-                    out_lines: list[str] = []
-                    for raw_ln in (proc.stdout or "").splitlines():
-                        ln = raw_ln
-                        if ln.startswith(str(ws) + "/"):
-                            ln = ln[len(str(ws)) + 1 :]
-                        out_lines.append(ln[:240])
-                        if len(out_lines) >= max_results:
-                            break
-                    return ToolResult("search_files", True, output="\n".join(out_lines) or "(no matches)")
-            except (OSError, subprocess.SubprocessError) as exc:
-                logger.debug("ripgrep search fallback to python: %s", exc)
-
-        flags = 0 if case_sensitive else re.IGNORECASE
-        rx = re.compile(pattern, flags)
-        ignored_dirs = {".git", "node_modules", "__pycache__", ".venv", "dist"}
-        gi_path = ws / ".gitignore"
-        if gi_path.is_file():
-            try:
-                for raw_gi in gi_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-                    entry = raw_gi.strip().rstrip("/")
-                    if entry and not entry.startswith("#") and "/" not in entry and "*" not in entry:
-                        ignored_dirs.add(entry)
-            except OSError as exc:
-                logger.debug("Skipping unreadable .gitignore: %s", exc)
-        hits: list[str] = []
-        for p in sorted(scan.rglob("*")):
-            if not p.resolve().is_relative_to(ws) or not p.is_file() or any(part in ignored_dirs for part in p.parts):
-                continue
-            if glob_pat and not p.match(glob_pat):
-                continue
-            if p.stat().st_size > 512_000:
-                continue
-            try:
-                text = p.read_text(encoding="utf-8", errors="ignore")
-            except OSError:
-                continue
-            for idx, ln in enumerate(text.splitlines(), 1):
-                if rx.search(ln):
-                    hits.append(f"{p.relative_to(ws)}:{idx}: {ln[:240]}")
-                    if len(hits) >= max_results:
-                        return ToolResult("search_files", True, output="\n".join(hits))
-        return ToolResult("search_files", True, output="\n".join(hits) or "(no matches)")
+        return search_files_in_root(
+            ws,
+            args,
+            resolve_fn=_safe_resolve,
+            extra_read_roots=(*extra_read_roots, *_extra_writable()),
+            allow_outside_workspace=_full_access(),
+        )
 
     _add(ToolSpec(
         name="search_files",
-        description="Fast ripgrep-backed regex search across text files in the workspace (respects .gitignore).",
+        description="Fast ripgrep-backed regex search across text files in the workspace or an authorized host repo path (respects .gitignore).",
         schema={
             "type": "object",
             "properties": {
@@ -493,9 +429,21 @@ def register_builtin_tools(
     ))
 
     def _repo_map(args: Mapping[str, Any]) -> ToolResult:
+        sub = str(args.get("subpath") or "").strip()
+        map_root = ws
+        map_sub = sub
+        if sub and (Path(sub).is_absolute() or sub.startswith("~")):
+            resolved = _safe_resolve(
+                ws,
+                sub,
+                extra_read_roots=(*extra_read_roots, *_extra_writable()),
+                allow_outside_workspace=_full_access(),
+            )
+            map_root = resolved if resolved.is_dir() else resolved.parent
+            map_sub = ""
         out = build_repo_map(
-            ws,
-            subpath=str(args.get("subpath") or ""),
+            map_root,
+            subpath=map_sub,
             query=str(args.get("query") or ""),
             max_chars=int(args.get("max_chars") or 4000),
         )

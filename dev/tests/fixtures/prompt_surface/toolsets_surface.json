@@ -201,7 +201,8 @@
         "model_eval_compare",
         "model_cookbook",
         "model_risk_cards",
-        "jaeger_build"
+        "jaeger_build",
+        "self_repair"
       ],
       "name": "workflows_and_extensions",
       "prefixes": [

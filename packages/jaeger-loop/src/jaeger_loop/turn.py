@@ -232,10 +232,15 @@ class _TurnState:
     def record_batch(self, batch_results) -> str | None:
         loop, ctx, step = self.loop, self.ctx, self.ctx.step
         strategy_hint: str | None = None
+        step_read_counted = False
         for tc, res in batch_results:
             tc_id = str(tc.get("id") or f"call_{step}")
             t_name = loop._resolve_tool_name(str(tc.get("name") or ""))
             t_args = tc.get("arguments", {})
+            is_ro = loop._is_call_read_only(tc)
+            count_this_read = not step_read_counted
+            if is_ro:
+                step_read_counted = True
             self.receipt.record_tool(
                 t_name,
                 t_args,
@@ -263,11 +268,12 @@ class _TurnState:
                         (res.output or "").strip(),
                     ))
                 ),
-                read_only=loop._is_read_only(t_name),
+                read_only=is_ro,
                 has_check_back=bool(ctx.metadata.get("has_check_back")),
                 has_edit_tool=self.has_edit_tool,
                 has_verify_tool=self.has_verify_tool,
                 verify_edits=loop._verify_after_edit,
+                count_read_stall=count_this_read,
             )
             if hint:
                 strategy_hint = hint
@@ -672,7 +678,7 @@ def execute_turn(
                         has_verify_tool=has_verify_tool, has_browser_verify=has_browser_verify,
                         lsp_checked=lsp_checked, quality_checked=quality_checked, quality_baseline=quality_baseline,
                     ):
-                        ctx.messages.append({"role": "user", "content": nudge})
+                        ctx.messages.append({"role": "user", "content": nudge, "_synthetic_nudge": True})
                         continue
                     if goal_mode:
                         if goal_nudge := _maybe_goal_continuation_nudge(
@@ -685,7 +691,7 @@ def execute_turn(
                             max_goal_continuations=max(0, int(max_goal_continuations)),
                         ):
                             goal_continuations += 1
-                            ctx.messages.append({"role": "user", "content": goal_nudge})
+                            ctx.messages.append({"role": "user", "content": goal_nudge, "_synthetic_nudge": True})
                             continue
                 return state.finish(content, step, checkpoint=True)
 
@@ -718,9 +724,8 @@ def execute_turn(
                 )
 
             force_reason = (
-                convergence.force_synthesis_reason(loop._workspace)
-                if tool_calls_made < tool_call_limit and not tool_calls_truncated
-                else None
+                convergence.force_synthesis_reason(loop._workspace, allow_continue_after_verify=bool(goal_mode))
+                if tool_calls_made < tool_call_limit and not tool_calls_truncated else None
             )
             if force_reason:
                 loop._emit("turn.convergence_forced", {"step": step, "reason": force_reason})
@@ -756,7 +761,7 @@ def execute_turn(
 
             if strategy_hint and step < total_steps:
                 loop._emit("turn.strategy_shift", {"step": step, "hint": strategy_hint})
-                ctx.messages.append({"role": "user", "content": strategy_hint})
+                ctx.messages.append({"role": "user", "content": strategy_hint, "_synthetic_nudge": True})
 
         return _finalize_step_budget_exhausted(
             loop, ctx, state, prompt=prompt, total_steps=total_steps, cancel_scope=cancel_scope, mailbox=mailbox,

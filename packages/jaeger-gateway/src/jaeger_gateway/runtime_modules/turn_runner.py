@@ -629,6 +629,12 @@ def _execute_turn_inner(
             progressive_tools=progressive_enabled,
             toolset_router=turn_toolset_router,
             max_active_tools=24,
+            verify_after_edit=(
+                not client_restricted
+                and session_mode == AgentMode.AGENT
+                and not turn_read_only_override
+                and bool(workflow_meta.get("goal_mode") or workflow_meta.get("boost_budget"))
+            ),
             workspace=turn_workspace,
             system_prompt=(
                 layered_identity_prompt

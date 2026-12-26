@@ -214,6 +214,7 @@ def build_room_prompt_with_history(
 def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
     """Register YouTube Data API & hybrid search tools into the RoomLink AgentLoop registry."""
     try:
+        from jaeger_contracts import ToolResult
         from jaeger_tools.registry import ToolSpec
         from jaeger_youtube.data_api import latest_playlist_video
         from jaeger_youtube import search_videos_hybrid
@@ -221,29 +222,30 @@ def register_roomlink_extra_tools(registry: Any, *, state_dir: Path) -> None:
         logger.debug("Optional jaeger-youtube tools unavailable for RoomLink: %s", exc)
         return
 
-    def _yt_latest(args: Mapping[str, Any]) -> dict[str, Any]:
+    def _yt_latest(args: Mapping[str, Any]) -> ToolResult:
         raw = str(args.get("playlist") or args.get("playlist_id") or args.get("url") or "").strip()
         if not raw:
-            return {"ok": False, "error": "playlist, playlist_id, or url is required."}
+            return ToolResult("youtube_latest_playlist_video", False, error="playlist, playlist_id, or url is required.")
         pid = _extract_playlist_id(raw)
         try:
             res = latest_playlist_video(state_dir, pid)
-            return {"ok": True, **res} if isinstance(res, dict) else {"ok": True, "result": res}
+            payload = {"ok": True, **res} if isinstance(res, dict) else {"ok": True, "result": res}
+            return ToolResult("youtube_latest_playlist_video", True, output=json.dumps(payload, ensure_ascii=False, default=str))
         except Exception as exc:  # noqa: BLE001
             logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)
-            return {"ok": False, "error": str(exc)}
+            return ToolResult("youtube_latest_playlist_video", False, error=str(exc))
 
-    def _yt_search(args: Mapping[str, Any]) -> dict[str, Any]:
+    def _yt_search(args: Mapping[str, Any]) -> ToolResult:
         query = str(args.get("query") or "").strip()
         limit = max(1, min(20, int(args.get("limit") or 5)))
         if not query:
-            return {"ok": False, "error": "query is required."}
+            return ToolResult("youtube_search", False, error="query is required.")
         try:
             items = search_videos_hybrid(state_dir, query, limit=limit)
-            return {"ok": True, "results": items}
+            return ToolResult("youtube_search", True, output=json.dumps({"ok": True, "results": items}, ensure_ascii=False, default=str))
         except Exception as exc:  # noqa: BLE001
             logger.warning("RoomLink YouTube tool failed: %s", exc, exc_info=True)
-            return {"ok": False, "error": str(exc)}
+            return ToolResult("youtube_search", False, error=str(exc))
 
     registry.register(
         ToolSpec(
@@ -291,6 +293,7 @@ def run_jaeger_peer_turn(
     mailbox: Any = None,
     report: Any = None,
     governor: Any = None,
+    runtime: Any = None,
 ) -> str:
     """Execute one Jaeger group-chat turn with full tools, E-Stop enforcement, and high step budget."""
     sdir = state_dir or (Path.home() / ".jaeger")
@@ -333,15 +336,49 @@ def run_jaeger_peer_turn(
         except Exception:
             logger.debug("Could not acquire governor owner_work lease for RoomLink", exc_info=True)
     try:
-        mem = SqliteStateMemory(sdir)
-        registry = ToolRegistry(workspace=workspace, name="jaeger_roomlink_tools")
+        mem = getattr(runtime, "memory", None) or SqliteStateMemory(sdir)
+        policy = getattr(runtime, "policy", None)
+        sandbox = getattr(runtime, "sandbox", None)
+        reliability = getattr(runtime, "reliability", None)
+        autonomy_mode = getattr(runtime, "_autonomy_mode", None)
+        safe_reads = tuple(getattr(runtime, "_safe_read_roots", ()) or ())
+        registry = ToolRegistry(
+            workspace=workspace,
+            name="jaeger_roomlink_tools",
+            policy=policy,
+            sandbox=sandbox,
+            autonomy_mode=autonomy_mode,
+        )
         register_builtin_tools(
             registry,
             workspace=workspace,
             memory=mem,
+            extra_read_roots=safe_reads,
             allow_network=True,
         )
         register_roomlink_extra_tools(registry, state_dir=sdir)
+        if runtime is not None and getattr(runtime, "tools", None) is not None:
+            existing_names = {str(t.get("name") or "") for t in registry.list_tools()}
+            for item in runtime.tools.list_tools():
+                tname = str(item.get("name") or "")
+                if not tname or tname in existing_names or tname in ("gateway_restart", "self_repair"):
+                    continue
+                spec = runtime.tools.get_spec(tname)
+                if spec is not None:
+                    registry.register(spec)
+                    existing_names.add(tname)
+        loop_extra: dict[str, Any] = {}
+        if runtime is not None:
+            from jaeger_loop.toolsets import DomainToolsetRouter
+
+            tool_count = len(registry.list_tools())
+            loop_extra["reliability"] = reliability
+            if tool_count > 24:
+                loop_extra["progressive_tools"] = True
+                loop_extra["toolset_router"] = DomainToolsetRouter()
+                loop_extra["max_active_tools"] = 24
+        if report:
+            loop_extra["events"] = work
         loop = AgentLoop(
             model=mdl,
             tools=registry,
@@ -349,7 +386,7 @@ def run_jaeger_peer_turn(
             system_prompt=sys_prompt,
             workspace=workspace,
             verify_after_edit=True,
-            **({"events": work} if report else {}),
+            **loop_extra,
         )
         options = {"mailbox": mailbox, "user_request": work.request} if mailbox is not None else {}
         outcome = loop.run_turn(enriched_prompt, max_steps=40, max_tool_calls=80, **options)

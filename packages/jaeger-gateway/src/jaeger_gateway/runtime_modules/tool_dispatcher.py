@@ -391,7 +391,14 @@ def jaeger_build_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     """Invoke the unified 4-tier self-builder script (`scripts/jaeger-build.py`)."""
     if rt.portable_core:
         return {"ok": False, "error": "jaeger_build is disabled in portable core mode."}
-    script = rt.workspace / "scripts" / "jaeger-build.py"
+    repo_root = rt.workspace
+    script = repo_root / "scripts" / "jaeger-build.py"
+    src_root = getattr(rt, "_runtime_source_root", None)
+    if not script.is_file() and isinstance(src_root, Path):
+        cand = src_root / "scripts" / "jaeger-build.py"
+        if cand.is_file():
+            repo_root = src_root
+            script = cand
     if not script.is_file():
         return {"ok": False, "error": f"Builder script not found: {script}"}
     target = str(args.get("target") or "all").strip().lower()
@@ -404,7 +411,7 @@ def jaeger_build_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         cmd.append("--skip-tests")
     proc = subprocess.run(
         cmd,
-        cwd=str(rt.workspace),
+        cwd=str(repo_root),
         env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
         capture_output=True,
         text=True,

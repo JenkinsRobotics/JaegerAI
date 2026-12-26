@@ -300,6 +300,7 @@ class TaskConvergenceController:
         has_check_back: bool = False,
         missing_python: bool = False,
         shell_receipt: ToolResult | None = None,
+        count_read_stall: bool = True,
     ) -> str | None:
         """Record one tool execution and return a strategy-shift hint if a stall alarm trips."""
         if unchanged:
@@ -463,7 +464,8 @@ class TaskConvergenceController:
             return None
 
         if read_only is True or (read_only is None and name in _READ_TOOLS):
-            self.read_calls_since_edit += 1
+            if count_read_stall:
+                self.read_calls_since_edit += 1
             if (
                 not self._read_alarm_fired
                 and not self.mutated_files
@@ -487,7 +489,12 @@ class TaskConvergenceController:
             self._read_alarm_fired = False
         return None
 
-    def force_synthesis_reason(self, workspace: Path | str | None = None) -> str | None:
+    def force_synthesis_reason(
+        self,
+        workspace: Path | str | None = None,
+        *,
+        allow_continue_after_verify: bool = False,
+    ) -> str | None:
         """Stop after verified completion, scheduled check-back yield, or polling/exploration stall."""
         if self._print_probes >= 6:
             return "repeated individual print commands after a reminder, without a confirmed passing test"
@@ -496,7 +503,8 @@ class TaskConvergenceController:
         if self.poll_calls_in_row >= 5:
             return f"made {self.poll_calls_in_row} consecutive shell/remote polling calls without advancing or answering"
         if (
-            self.mutated_files and not self.needs_verification and not self._individual_checks
+            not allow_continue_after_verify
+            and self.mutated_files and not self.needs_verification and not self._individual_checks
             and not self.missing_artifacts(workspace)
             and not (self.evidence.command and self.evidence.assessment().get("error"))
         ):

@@ -475,6 +475,8 @@ def create_gateway_app(
         idle_restart=active_idle_restart,
         delivery_ledger=active_delivery_ledger,
         global_bus=global_bus,
+        store=store,
+        hub=hub,
     )
     if owned_ledger:
         async def _close_owned_ledger(_app: web.Application) -> None:

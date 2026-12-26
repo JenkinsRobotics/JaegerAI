@@ -32,6 +32,8 @@ def register_reliability_routes(
     idle_restart: IdleRestartController,
     delivery_ledger: DeliveryLedger,
     global_bus: Any = None,
+    store: Any = None,
+    hub: Any = None,
 ) -> None:
     """Register owner-local /v1/system/reliability, /v1/system/restart/*, and /v1/system/delivery-ledger* routes."""
     app[IDLE_RESTART_KEY] = idle_restart
@@ -130,6 +132,10 @@ def register_reliability_routes(
     app.router.add_post("/v1/system/restart/cancel", post_restart_cancel)
     app.router.add_get("/v1/system/delivery-ledger", get_delivery_ledger)
     app.router.add_post("/v1/system/delivery-ledger/recover", post_delivery_ledger_recover)
+
+    from .routes_self_repair import register_self_repair_routes
+
+    register_self_repair_routes(app, state_dir=state_dir, store=store, hub=hub, global_bus=global_bus)
 
 
 __all__ = ["DELIVERY_LEDGER_KEY", "IDLE_RESTART_KEY", "register_reliability_routes"]

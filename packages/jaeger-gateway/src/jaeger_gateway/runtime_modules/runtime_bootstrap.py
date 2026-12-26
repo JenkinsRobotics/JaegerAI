@@ -421,6 +421,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
 def _init_tools_models_and_coordinator(
     rt: Any, *, model_id: str | None, static_ui_dir: Path | None, auth: GatewayAuthPolicy | None, portable_core: bool
 ) -> None:
+    src_root = getattr(rt, "_runtime_source_root", None)
     safe_read_roots = (
         rt.state_dir / "uploads",
         rt.state_dir / "offload",
@@ -429,17 +430,21 @@ def _init_tools_models_and_coordinator(
         rt.state_dir / "MEMORY.md",
         rt.state_dir / "USER.md",
         rt.state_dir / "logs" / "tool_results",
+        *((src_root,) if isinstance(src_root, Path) and not portable_core else ()),
     )
     rt._safe_read_roots = safe_read_roots
     glob_rules = PermissionRules.load_from_files(
         rt.state_dir / "permission_rules_glob.json",
         rt.workspace / ".jaeger" / "permissions.json",
     )
+    from jaeger_authority import default_evasion_suite
+
     rt.permission_rules = OwnerPermissionAllowlist(rt.state_dir)
     rt.policy = PolicyEngine(
         read_allowed_roots=safe_read_roots,
         rules=glob_rules,
         extra_inspectors=(GatewayApprovalInspector(rt.permission_rules, glob_rules),),
+        detector_suite=default_evasion_suite(self_repo_root=src_root if isinstance(src_root, Path) else None),
         global_stop_fn=lambda: bool(rt.governor.snapshot().get("estop_active")),
         embodiment_enabled=True,
     )
@@ -537,9 +542,14 @@ def _init_tools_models_and_coordinator(
         hub=rt.hub,
         executor=rt._execute_turn,
         worker_count=rt.subagents.active_count,
+        idle_restart=rt.idle_restart,
     )
     rt.soak = SoakMonitor(rt.state_dir)
     rt.store.reconcile_claimed_jobs(completion_checker=rt._verify_workspace_completion)
+    if not portable_core:
+        from .self_repair_service import deliver_pending_repair_receipts
+
+        deliver_pending_repair_receipts(rt)
     record_soak_sample(rt, min_interval_s=0.0)
     rt._scheduler_stop = threading.Event()
     rt._scheduler_thread = None

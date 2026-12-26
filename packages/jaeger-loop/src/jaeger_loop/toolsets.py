@@ -230,11 +230,12 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
             "model_cookbook",
             "model_risk_cards",
             "jaeger_build",
+            "self_repair",
         ),
         prefixes=("workflow_", "extension_", "model_", "mcp__jaeger-verify__", "mcp__jaeger_verify__"),
         patterns=_rx(
             r"\b(?:workflow[\s_-]?(?:create|status)|custom\s+extensions?|workspace\s+extensions?|extension[\s_-]?(?:list|call|scaffold|manage|test))\b",
-            r"\b(?:model[\s_-]?(?:roundtable|telemetry|eval|cookbook|risk[\s_-]?cards?)|jaeger[\s_-]?verify|compare\s+models?|roundtable)\b",
+            r"\b(?:model[\s_-]?(?:roundtable|telemetry|eval|cookbook|risk[\s_-]?cards?)|jaeger[\s_-]?verify|compare\s+models?|roundtable|self[\s_-]?repair)\b",
         ),
     ),
     DomainToolset(

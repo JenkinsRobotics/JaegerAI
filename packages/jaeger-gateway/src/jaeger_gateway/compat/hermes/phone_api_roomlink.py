@@ -96,11 +96,13 @@ class _RoomLinkController:
         require_auth: Callable[[web.Request], Awaitable[Any]],
         turn_runner: Callable[[str], str] | None = None,
         governor: Any = None,
+        runtime_getter: Callable[[], Any] | None = None,
     ) -> None:
         self.state = state
         self.install_id = install_id
         self.require_auth = require_auth
         self.governor = governor
+        self._runtime_getter = runtime_getter
         self.runs_lock = threading.RLock()
         self.active_tasks: dict[str, asyncio.Task[Any]] = {}
         self.runner_fn = turn_runner
@@ -319,9 +321,10 @@ class _RoomLinkController:
             if self.runner_fn is not None:
                 reply = await asyncio.to_thread(self.runner_fn, full_prompt)
             else:
+                live_rt = self._runtime_getter() if callable(self._runtime_getter) else None
                 reply = await asyncio.to_thread(
                     run_jaeger_peer_turn, full_prompt, self.state.state_dir,
-                    governor=self.governor, mailbox=mailbox, report=report,
+                    governor=self.governor, mailbox=mailbox, report=report, runtime=live_rt,
                 )
             if artifact_links and not any(lnk in reply for lnk in artifact_links):
                 reply = reply + "\n\n_Referenced artifacts:_ " + " · ".join(artifact_links)
@@ -495,6 +498,7 @@ def register_phone_roomlink_routes(
         require_auth=require_auth,
         turn_runner=turn_runner,
         governor=governor,
+        runtime_getter=lambda: app.get("runtime"),
     )
     app[ROOMLINK_RUNS_KEY] = {"create": ctrl.create_run, "get": ctrl.get_run}
     app.router.add_get("/v1/room-members/capabilities", ctrl.room_capabilities)

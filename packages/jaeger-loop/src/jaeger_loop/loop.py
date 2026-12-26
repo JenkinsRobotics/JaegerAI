@@ -436,11 +436,17 @@ class AgentLoop:
         context window — doing so busts Anthropic/OpenAI/Ollama KV prefix caches every step.
         """
         window = self._window
-        used = estimate_compactor_tokens(messages)
+        sys_msgs = [m for m in messages if m.get("role") == "system"]
+        non_sys = [m for m in messages if m.get("role") != "system"]
+        sys_text = "\n\n".join(str(m.get("content") or "") for m in sys_msgs) or self._system_prompt
+        tool_schemas = self._model_tool_schemas()
+        used = self._context_guard.estimate_messages_tokens(non_sys, system_prompt=sys_text, tools=tool_schemas)
         # Only prune stale tool outputs when genuinely approaching context pressure (>=65% of window)
         if used >= int(window * 0.65):
             messages = self._prune_stale_tool_outputs(messages, offloader=self._context_guard.offloader)
-            used = estimate_compactor_tokens(messages)
+            sys_msgs = [m for m in messages if m.get("role") == "system"]
+            non_sys = [m for m in messages if m.get("role") != "system"]
+            used = self._context_guard.estimate_messages_tokens(non_sys, system_prompt=sys_text, tools=tool_schemas)
         if should_compact(
             messages,
             ctx_window=window,
@@ -449,16 +455,18 @@ class AgentLoop:
             system_prompt=self._system_prompt,
         ):
             before = len(messages)
+            changed = False
             try:
-                # Prefer ContextGuard with calibrated token budget + LLM summarizer
-                sys_msgs = [m for m in messages if m.get("role") == "system"]
-                non_sys = [m for m in messages if m.get("role") != "system"]
+                thresh = float(self._compact_threshold) if self._compact_threshold is not None else 0.78
+                target_budget = max(256, int(window * min(0.78, thresh)))
                 trim = self._context_guard.trim_to_fit(
                     non_sys,
-                    system_prompt="\n\n".join(str(m.get("content") or "") for m in sys_msgs),
-                    tools=self._model_tool_schemas(),
+                    system_prompt=sys_text,
+                    tools=tool_schemas,
+                    target_budget=target_budget,
                 )
                 messages = [*sys_msgs, *[dict(m) for m in trim.messages]]
+                changed = bool(trim.dropped_count or trim.pruned_count or len(messages) < before)
             except ContextOverflow:
                 reference = self._context_guard.archive_history(non_sys)
                 messages = compact_messages(
@@ -471,13 +479,15 @@ class AgentLoop:
                 )
                 if reference:
                     messages = [{"role": "system", "content": f"Earlier conversation: {reference} (search_offloaded_output)."}, *messages]
-            self._compactions_in_turn += 1
-            self._emit("context.compacted", {
-                "used_tokens": used,
-                "ctx_window": window,
-                "messages_before": before,
-                "messages_after": len(messages),
-            })
+                changed = True
+            if changed:
+                self._compactions_in_turn += 1
+                self._emit("context.compacted", {
+                    "used_tokens": used,
+                    "ctx_window": window,
+                    "messages_before": before,
+                    "messages_after": len(messages),
+                })
             return messages
         if self._max_context_tokens is not None:
             return self._memory.compact(messages, max_tokens=self._max_context_tokens) if self._memory is not None else messages
@@ -674,12 +684,12 @@ class AgentLoop:
                 ))
                 i += 1
                 continue
-            if self._is_read_only(str(tool_calls[i].get("name") or "")):
+            if self._is_call_read_only(tool_calls[i]):
                 batch: list[Mapping[str, Any]] = []
                 while (
                     i < n
                     and str(tool_calls[i].get("id") or "") not in errors
-                    and self._is_read_only(str(tool_calls[i].get("name") or ""))
+                    and self._is_call_read_only(tool_calls[i])
                 ):
                     batch.append(tool_calls[i])
                     i += 1
@@ -709,6 +719,19 @@ class AgentLoop:
                 results.append((tc, self._invoke_tool(ctx, str(tc.get("name") or ""), tc.get("arguments", {}))))
                 i += 1
         return results
+
+    def _is_call_read_only(self, tc: Mapping[str, Any]) -> bool:
+        """Return True if a tool call (including deferred `tool_call` wrappers) is read-only."""
+        name = str(tc.get("name") or "")
+        if self._is_read_only(name):
+            return True
+        if name == "tool_call":
+            args = tc.get("arguments")
+            if isinstance(args, Mapping):
+                inner = str(args.get("name") or "").strip()
+                if inner:
+                    return self._is_read_only(inner)
+        return False
 
     def _apply_turn_toolset_routing(self, prompt: str) -> None:
         """Deterministically pre-promote the matching Domain Toolset(s) before Step 1 (<= 24 schemas)."""

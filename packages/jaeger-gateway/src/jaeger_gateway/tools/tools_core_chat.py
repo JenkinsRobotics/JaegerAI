@@ -113,6 +113,42 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
             read_only=False,
             source="jaeger-gateway",
         )
+        from ..runtime_modules.self_repair_service import self_repair_tool
+
+        reg(
+            "self_repair",
+            "Rollback-safe self-repair pipeline for JaegerAI source code: `prepare` acquires an isolated git worktree, `verify` runs fail-closed safety + Stage-0 + targeted pytest inside the worktree, `apply` arms a detached watchdog that drains active turns, cherry-picks onto a repair branch, restarts the Gateway, verifies /health + /v1/health + stability soak, and auto-rolls back git HEAD on boot failure, and `status` inspects receipts.",
+            {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["prepare", "verify", "apply", "status"],
+                        "description": "Self-repair lifecycle step",
+                    },
+                    "repair_id": {"type": "string", "description": "Repair ID returned by prepare"},
+                    "slug": {"type": "string", "description": "Short worktree branch slug for prepare"},
+                    "test_paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Targeted pytest paths to verify inside the isolated worktree",
+                    },
+                    "verify_level": {
+                        "type": "string",
+                        "enum": ["minimal", "stage0", "ci"],
+                        "default": "stage0",
+                    },
+                    "reason": {"type": "string", "description": "Commit/reload summary for apply"},
+                    "allow_protected_branch": {"type": "boolean", "default": False},
+                    "apply_in_place": {"type": "boolean", "default": False},
+                    "dry_run": {"type": "boolean", "default": False},
+                },
+                "required": ["action"],
+            },
+            lambda args: self_repair_tool(runtime, args),
+            read_only=False,
+            source="jaeger-gateway",
+        )
     from ..runtime_modules.settings_control_service import (
         apply_settings_change,
         inspect_settings,

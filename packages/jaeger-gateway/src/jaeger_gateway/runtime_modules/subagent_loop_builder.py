@@ -63,6 +63,7 @@ AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
     "droid_move",
     "hardware_move",
     "gateway_restart",
+    "self_repair",
 })
 
 _SUBAGENT_PINNED_TOOLS: tuple[str, ...] = (

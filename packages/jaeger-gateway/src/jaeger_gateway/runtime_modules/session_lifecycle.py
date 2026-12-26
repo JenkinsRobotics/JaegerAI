@@ -218,6 +218,7 @@ def session_compress(
     *,
     reason: str = "session_compress",
     keep_recent: int = 0,
+    model: Any = None,
 ) -> dict[str, Any]:
     """Run structured LLM-backed context compaction preserving exact invariants across compactions."""
     from jaeger_memory.context_guard import STRUCTURED_COMPACTION_INSTRUCTIONS, ContextBudget, ContextGuard
@@ -257,8 +258,10 @@ def session_compress(
             chunks.append(f"[{m['role']} #{idx + 1}]: {m['content'][:1600]}")
         return "\n\n".join(chunks)[:48_000]
 
+    active_model = model or rt.model
+
     def _llm_sum(text: str) -> str:
-        resp = rt.model.complete(
+        resp = active_model.complete(
             [
                 {
                     "role": "system",
@@ -276,7 +279,13 @@ def session_compress(
         )
         return str(resp.get("content") or "").strip()
 
-    guard = ContextGuard(ContextBudget(ctx_window=8192, reserve_for_completion=1024, safety_margin=256), summarizer=_llm_sum)
+    ctx_win = 32_768
+    try:
+        prof = active_model.profile() if hasattr(active_model, "profile") else None
+        ctx_win = max(8192, int(getattr(prof, "context_window", 0) or 32_768))
+    except Exception:  # noqa: BLE001
+        ctx_win = 32_768
+    guard = ContextGuard(ContextBudget(ctx_window=ctx_win, reserve_for_completion=1024, safety_margin=256), summarizer=_llm_sum)
     before_tokens = guard.estimate_messages_tokens(convo, system_prompt="", tools=())
     summary_text = ""
     try:

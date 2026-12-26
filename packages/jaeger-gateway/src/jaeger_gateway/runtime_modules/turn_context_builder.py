@@ -67,11 +67,19 @@ def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
         roster_text = ""
     roster_line = f"- Specialist roster:\n{roster_text}\n" if roster_text else ""
 
+    src_root = getattr(rt, "_runtime_source_root", None)
+    cur_ws = workspace or rt.workspace
+    source_line = (
+        f"- JaegerAI source repository: {src_root}\n"
+        if src_root is not None and str(src_root) != str(cur_ws)
+        else ""
+    )
     return (
         "\n<runtime_truth>\n"
         f"- Build: {version_label}commit {commit_short} (pid {os.getpid()}) · Mode: {autonomy_val} "
         f"(elevated={str(rt._elevated_mode).lower()}, sandbox={rt.sandbox.name})\n"
-        f"- Current task workspace: {workspace or rt.workspace}\n"
+        f"- Current task workspace: {cur_ws}\n"
+        f"{source_line}"
         f"{host_line}"
         f"- Clock: Always check the live local date/time in `<system-reminder>` (never claim you lack clock access).\n"
         f"- Chief of Staff (`{getattr(getattr(rt, 'store', None), 'dispatch_id', MAIN_CHAT_SESSION_ID)}`): Keep Main Chat clean; worker logs stay in `sess_jaeger_agents`. "
@@ -382,7 +390,18 @@ def collect_hysteresis_history(
                 overflow_topics.append(snip[:140] + ("…" if len(snip) > 140 else ""))
     # Automatic structured compaction when session verbatim history exceeds token budget
     # or overflows the hysteresis window substantially, preserving Turn-1 invariants durably.
-    auto_compact_tok = int(os.environ.get("JAEGER_AUTO_COMPACT_TOKENS") or "36000")
+    raw_compact_env = os.environ.get("JAEGER_AUTO_COMPACT_TOKENS")
+    if raw_compact_env is not None and raw_compact_env.strip():
+        auto_compact_tok = int(raw_compact_env)
+    else:
+        model_win = 65_536
+        try:
+            prof = rt.model.profile() if hasattr(getattr(rt, "model", None), "profile") else None
+            model_win = max(32_768, int(getattr(prof, "context_window", 0) or 65_536))
+        except (AttributeError, TypeError, ValueError):
+            logger.debug("Could not inspect model context_window for auto_compact_tok", exc_info=True)
+            model_win = 65_536
+        auto_compact_tok = max(36_000, min(120_000, int(model_win * 0.55)))
     auto_compact_msgs = int(os.environ.get("JAEGER_AUTO_COMPACT_MESSAGES") or "0")
     est_active_tokens = sum(len(str(r.get("content") or "")) for r in active_rows_newest) // 3
     auto_compacted = 0
