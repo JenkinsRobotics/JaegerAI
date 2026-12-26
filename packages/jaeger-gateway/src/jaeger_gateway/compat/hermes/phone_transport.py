@@ -289,6 +289,7 @@ class PhoneListener:
                 preview=str(s.get("preview") or ""),
                 is_active=is_active, archived=archived,
                 is_home=bool(s.get("is_home")), is_dispatch=bool(s.get("is_dispatch")),
+                hidden=bool(s.get("hidden") or s.get("is_home")),
                 pinned=bool(s.get("pinned")), unread=bool(s.get("unread", False)),
                 message_count=msg_count,
             )
