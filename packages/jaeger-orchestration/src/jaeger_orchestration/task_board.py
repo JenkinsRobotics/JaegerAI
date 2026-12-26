@@ -323,6 +323,9 @@ class TaskBoard:
                     first_decision TEXT,
                     first_decision_at REAL
                 );
+                CREATE TABLE IF NOT EXISTS plan_cancellations (
+                    plan_id TEXT PRIMARY KEY, cancelled_at REAL NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS plan_scan (
                     id INTEGER PRIMARY KEY CHECK(id = 1),
                     last_at REAL NOT NULL
@@ -478,7 +481,9 @@ class TaskBoard:
             "SELECT item_id, state FROM board_items WHERE goal_id = ? ORDER BY rowid", (plan_id,),
         )}
         state = row["state"]
-        if states and all(value in BOARD_TERMINAL_STATES for value in states.values()):
+        if conn.execute("SELECT 1 FROM plan_cancellations WHERE plan_id = ?", (plan_id,)).fetchone():
+            state = "cancelled"
+        elif states and all(value in BOARD_TERMINAL_STATES for value in states.values()):
             state = "done" if all(value == "done" for value in states.values()) else "blocked"
         elif state == "active" and any(value in ("failed", "cancelled", "needs_person") for value in states.values()):
             state = "blocked"
@@ -589,7 +594,7 @@ class TaskBoard:
 
     def paused_plan_ids(self) -> frozenset[str]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT plan_id FROM work_plans WHERE state = 'paused'").fetchall()
+            rows = conn.execute("SELECT plan_id FROM work_plans WHERE state = 'paused' AND plan_id NOT IN (SELECT plan_id FROM plan_cancellations)").fetchall()
         return frozenset(str(r["plan_id"]) for r in rows)
 
     def reserve_plan_scan(self, *, now: float, interval_s: float) -> bool:
@@ -603,7 +608,7 @@ class TaskBoard:
             )
             return result.rowcount == 1
 
-    def move_plan(self, plan_id: str, action: str) -> dict[str, Any]:
+    def move_plan(self, plan_id: str, action: str, *, is_owner: bool = False) -> dict[str, Any]:
         """Owner interaction only. Approval and enqueue are a single SQLite transaction."""
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -611,7 +616,28 @@ class TaskBoard:
             if row is None:
                 raise BoardError("board_not_found", "No such work plan.", status=404)
             state = row["state"]
-            target = {"run": "active", "pause": "paused", "resume": "active", "dismiss": "dismissed"}.get(action)
+            if action == "cancel" and not is_owner:
+                raise BoardError("board_forbidden", "Only the owner can cancel a plan.", status=403)
+            if conn.execute("SELECT 1 FROM plan_cancellations WHERE plan_id = ?", (plan_id,)).fetchone():
+                if action == "cancel":
+                    return self._plan_view(conn, row)
+                raise BoardError("board_bad_move", "This plan was cancelled.")
+            if action == "cancel":
+                if state not in ("active", "paused"):
+                    raise BoardError("board_bad_move", "Only approved plans can be cancelled.")
+                now = time.time()
+                changed = conn.execute("""UPDATE board_items SET state='cancelled', holder='', holder_since=0,
+                    question='', later_at=NULL, later_note='', result='Plan cancelled by owner', updated_at=?
+                    WHERE goal_id=? AND state IN ('waiting','ready','working','needs_person','for_review')""",
+                    (now, plan_id)).rowcount
+                if not changed:
+                    raise BoardError("board_bad_move", "All plan steps have already stopped.")
+                conn.execute("INSERT INTO plan_cancellations VALUES (?, ?)", (plan_id, now))
+                # Use the existing non-runnable state for compatibility with older dispatchers.
+                conn.execute("UPDATE work_plans SET state='paused', updated_at=? WHERE plan_id=?", (now, plan_id))
+                row = conn.execute("SELECT * FROM work_plans WHERE plan_id=?", (plan_id,)).fetchone()
+                state = 'paused'
+            target = {"cancel": "paused", "run": "active", "pause": "paused", "resume": "active", "dismiss": "dismissed"}.get(action)
             allowed = {"run": "suggested", "pause": "active", "resume": "paused", "dismiss": "suggested"}.get(action)
             if target is None or state not in (target, allowed):
                 raise BoardError("board_bad_move", "That action is unavailable for this plan.")
@@ -901,6 +927,10 @@ class TaskBoard:
 
             if item.goal_id.startswith("plan_") and act in ("answer", "cancel", "reopen") and not is_owner:
                 raise BoardError("board_bad_move", "Only the owner can answer, cancel, or reopen plan steps.")
+            if item.goal_id and conn.execute(
+                "SELECT 1 FROM plan_cancellations WHERE plan_id = ?", (item.goal_id,)
+            ).fetchone():
+                raise BoardError("board_bad_move", "This plan was cancelled.")
             if act in ("take", "wake") and item.goal_id:
                 plan = conn.execute("SELECT state FROM work_plans WHERE plan_id = ?", (item.goal_id,)).fetchone()
                 if plan is not None and plan["state"] != "active":

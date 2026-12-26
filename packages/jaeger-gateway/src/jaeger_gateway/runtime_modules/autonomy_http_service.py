@@ -319,7 +319,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
     if action == "plan_move":
         move = str(payload.get("move") or "")
         try:
-            plan = rt.task_board.move_plan(str(payload.get("plan_id") or ""), move)
+            plan = rt.task_board.move_plan(str(payload.get("plan_id") or ""), move, is_owner=True)
         except BoardError as exc:
             return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
         rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})

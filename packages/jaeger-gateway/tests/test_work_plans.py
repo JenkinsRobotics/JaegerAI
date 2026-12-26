@@ -288,3 +288,37 @@ def test_promoted_dispatch_admission(tmp_path, case):
     finally:
         ps._TRUSTED_SUPERVISED_SESSION.reset(token)
         ps.ACTIVE_RUN_CONTEXT.reset(context)
+
+
+@pytest.mark.parametrize('paused', [False, True])
+def test_owner_plan_cancel_survives_restart(tmp_path, paused):
+    board = TaskBoard(tmp_path)
+    pid = board.suggest_plan(source=SOURCE, **PLAN)['id']
+    first, second = board.move_plan(pid, 'run')['item_ids']
+    board.move(first, 'take', actor_kind='dispatcher')
+    if paused:
+        board.move_plan(pid, 'pause')
+    with pytest.raises(BoardError, match='Only the owner'):
+        board.move_plan(pid, 'cancel')
+    assert board.get(first).state == 'working'
+    assert board.move_plan(pid, 'cancel', is_owner=True)['state'] == 'cancelled'
+    other = TaskBoard(tmp_path)
+    assert other.move_plan(pid, 'cancel', is_owner=True)['state'] == 'cancelled'
+    with pytest.raises(BoardError):
+        other.move_plan(pid, 'resume')
+    with pytest.raises(BoardError):
+        board.move(first, 'done', actor_kind='dispatcher', verification={'status': 'verified'})
+    with pytest.raises(BoardError):
+        other.move(second, 'take', actor_kind='dispatcher')
+    assert [other.get(i).state for i in (first, second)] == ['cancelled', 'cancelled']
+
+
+def test_plan_cancel_keeps_completed_history(tmp_path):
+    board = TaskBoard(tmp_path)
+    pid = board.suggest_plan(source=SOURCE, **PLAN)['id']
+    first, second = board.move_plan(pid, 'run')['item_ids']
+    board.move(first, 'done', actor_kind='dispatcher', text='receipt', verification={'status': 'verified'})
+    assert board.get(second).state == 'ready'
+    board.move_plan(pid, 'cancel', is_owner=True)
+    assert board.get(first).result == 'receipt' and board.get(first).state == 'done'
+    assert board.get(second).state == 'cancelled'
