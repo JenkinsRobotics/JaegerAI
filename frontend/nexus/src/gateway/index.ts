@@ -512,6 +512,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     pingPeer: (peerId) => rest.pingPeer(peerId),
     sendPeerMessage: (peerId, input) => rest.sendPeerMessage(peerId, input),
     listPeerExchanges: (opts) => rest.listPeerExchanges(opts),
+    specialistWorkspace: (id, patch) => rest.specialistWorkspace(id, patch),
     listBots: (opts) => rest.listBots(opts),
     upsertBot: (input) => rest.upsertBot(input),
     deleteBot: (botId) => rest.deleteBot(botId),

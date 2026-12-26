@@ -524,12 +524,9 @@ def _execute_turn_inner(
             prompt_text=effective_prompt,
             embodiment_kind=embodiment_kind,
         )
-        if direct_bot is not None and getattr(direct_bot, "instructions", ""):
-            layered_identity_prompt = (
-                f"{layered_identity_prompt}\n\n"
-                f"[Specialist Bot: {direct_bot.name} (@{direct_bot.bot_id})]\n"
-                f"{direct_bot.instructions}"
-            )
+        if direct_bot is not None:
+            from ..specialist_workspace import direct_context
+            layered_identity_prompt += direct_context(rt, direct_bot, guest)
         owner_memory_block = memory_snapshot_block(rt) if recall else ""
         effective_owner_profile_context = owner_profile_context if share_owner_context else ""
 
