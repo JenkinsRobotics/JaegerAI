@@ -2876,6 +2876,12 @@ export class RestClient {
     };
   }
 
+  async listAgentHistory(botId: string): Promise<BotExchangeRecord[]> {
+    const data = await this.call<Json>('GET', '/v1/bots/' + encodeURIComponent(botId) + '/exchanges');
+    if (!Array.isArray(data.exchanges)) throw new Error('Invalid handoff history');
+    return data.exchanges.map(toBotExchangeRecord).filter((row): row is BotExchangeRecord => row !== null);
+  }
+
   /** G1/H22: list direct bot-to-bot exchanges between two bots (GET /v1/bots/{bot_id}/exchanges/{peer_id}). */
   async listBotExchanges(botId: string, peerId: string, opts?: { limit?: number }): Promise<BotPairExchangesResult> {
     const a = botId.trim();
@@ -5218,12 +5224,14 @@ export function toBotExchangeRecord(raw: unknown): BotExchangeRecord | null {
   const exchangeId = text(raw.exchange_id || raw.id).trim();
   const source = text(raw.source_bot_id || raw.from_bot).trim();
   const target = text(raw.target_bot_id || raw.to_bot).trim();
-  const body = text(raw.text || raw.content);
+  const body = text(raw.request_text || raw.text || raw.content);
   if (!exchangeId && !source && !target) return null;
   return {
     exchange_id: exchangeId || source + '-' + target + '-' + String(num(raw.created_at) ?? 0),
     source_bot_id: source,
     target_bot_id: target,
+    reply_text: text(raw.reply_text),
+    updated_at: num(raw.updated_at) ?? undefined,
     text: body,
     created_at: num(raw.created_at) ?? 0,
     hops: num(raw.hops) ?? 0,

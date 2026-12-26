@@ -1255,6 +1255,17 @@ class BotExchangeStore:
             row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
         return self._row_to_dict(row)
 
+    def agent_history(self, bot_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        """Recent incoming and outgoing handoffs, including late replies."""
+        agent = bot_id.strip().lower()
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM bot_exchanges WHERE source_bot_id = ? OR target_bot_id = ?
+                   ORDER BY updated_at DESC, rowid DESC LIMIT ?""",
+                (agent, agent, max(1, min(limit, 200))),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in reversed(rows)]
+
     def pair_conversation(self, bot_a: str, bot_b: str, *, limit: int = 200) -> list[dict[str, Any]]:
         a, b = str(bot_a).strip().lower(), str(bot_b).strip().lower()
         with self._lock, self._connect() as conn:

@@ -433,6 +433,13 @@ def register_grokbot_routes(
 
     # ── Async Bot-to-Bot Exchanges ───────────────────────────────────────────
     @owner_required
+    async def agent_history_route(request: web.Request) -> web.Response:
+        if bot_exchanges is None:
+            return web.json_response({"ok": False, "error": "Bot exchange store unavailable"}, status=503)
+        rows = bot_exchanges.agent_history(request.match_info["bot_id"])
+        return web.json_response({"ok": True, "exchanges": rows}, headers={"Cache-Control": "no-store"})
+
+    @owner_required
     async def pair_exchanges_route(request: web.Request) -> web.Response:
         if bot_exchanges is None:
             return web.json_response({"ok": False, "error": "Bot exchange store unavailable"}, status=503)
@@ -581,6 +588,7 @@ def register_grokbot_routes(
     app.router.add_get("/v1/follow-ups", list_follow_ups_route)
     app.router.add_post("/v1/follow-ups", create_follow_up_route)
     app.router.add_post("/v1/follow-ups/{follow_up_id}/cancel", cancel_follow_up_route)
+    app.router.add_get("/v1/bots/{bot_id}/exchanges", agent_history_route)
     app.router.add_get("/v1/bots/{bot_id}/exchanges/{peer_id}", pair_exchanges_route)
     app.router.add_post("/v1/bots/message", message_bot_route)
     app.router.add_get("/v1/pages", list_pages_route)

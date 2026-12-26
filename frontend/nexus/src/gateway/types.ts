@@ -613,6 +613,7 @@ export interface Gateway {
   /** G1/H22: send a 1-on-1 direct message to a specialist bot (POST /v1/bots/{bot_id}/chat). */
   sendBotDm?(botId: string, input: BotDmSendInput): Promise<BotDmSendResult>;
   /** G1/H22: list direct bot-to-bot exchanges between two bots (GET /v1/bots/{bot_id}/exchanges/{peer_id}). */
+  listAgentHistory?(botId: string): Promise<BotExchangeRecord[]>;
   listBotExchanges?(botId: string, peerId: string, opts?: { limit?: number }): Promise<BotPairExchangesResult>;
   /** G1/H22: send a direct bot-to-bot message (POST /v1/bots/message). */
   sendBotMessage?(input: BotExchangeSendInput): Promise<BotExchangeSendResult>;
@@ -2154,6 +2155,8 @@ export interface BotDmSendResult {
 }
 
 export interface BotExchangeRecord {
+  reply_text?: string;
+  updated_at?: number;
   exchange_id: string;
   source_bot_id: string;
   target_bot_id: string;

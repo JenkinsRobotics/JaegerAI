@@ -518,6 +518,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     deleteBot: (botId) => rest.deleteBot(botId),
     getBotMessages: (botId, opts) => rest.getBotMessages(botId, opts),
     sendBotDm: (botId, input) => rest.sendBotDm(botId, input),
+    listAgentHistory: (botId) => rest.listAgentHistory(botId),
     listBotExchanges: (botId, peerId, opts) => rest.listBotExchanges(botId, peerId, opts),
     sendBotMessage: (input) => rest.sendBotMessage(input),
     listVaultEntries: (opts) => rest.listVaultEntries(opts),

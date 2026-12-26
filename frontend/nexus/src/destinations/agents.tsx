@@ -1,3 +1,4 @@
+import {AgentHistory} from './AgentHistory';
 // Adapted from Hermes Agent desktop app/agent-settings/{directory,overview}.tsx
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
 import React, {useEffect, useRef, useState} from 'react';
@@ -522,7 +523,7 @@ function BotTeamSection({gateway, go, query, overview}: {query:string; overview:
               {dmThread?.session_id && (
                 <div className="bot-team-panel-bar">
                   <span className="bot-team-meta">Session: {dmThread.session_id}</span>
-                  <button type="button" onClick={() => go("chat", dmThread.session_id)}>Open in Chat</button>
+                  <button type="button" onClick={() => go("chat", dmThread.session_id)}>Open direct chat</button>
                 </div>
               )}
               {selectedBot.pending_questions.length > 0 && (
@@ -530,23 +531,9 @@ function BotTeamSection({gateway, go, query, overview}: {query:string; overview:
                   Waiting on your reply: {selectedBot.pending_questions[0].question || selectedBot.pending_questions[0].title}
                 </div>
               )}
-              {dmLoading ? (
-                <p role="status">Loading direct messages…</p>
-              ) : (dmThread?.messages?.length ?? 0) === 0 ? (
-                <p className="subagent-empty">No direct messages with @{selectedBot.bot_id} yet.</p>
-              ) : (
-                <div className="bot-team-messages">
-                  {dmThread!.messages.slice(-20).map((m) => (
-                    <div key={String(m.id)} className={"bot-team-msg role-" + m.role}>
-                      <div className="bot-team-msg-meta">
-                        <strong>{m.role === "user" ? "You" : selectedBot.name}</strong>
-                        {m.created_at > 0 && <span>{formatTs(m.created_at)}</span>}
-                      </div>
-                      <div className="bot-team-msg-body">{m.content}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <AgentHistory key={selectedId} gateway={gateway} id={selectedId} name={selectedBot.name}
+                messages={dmThread?.bot.bot_id === selectedId ? dmThread.messages : []}
+                loading={dmLoading} formatTs={formatTs} />
               <form className="bot-team-composer" onSubmit={(e) => void handleSendDm(e)}>
                 <select aria-label="DM mode" value={dmMode} disabled={!!busy} onChange={(e) => setDmMode(e.target.value as "work" | "consult")}>
                   <option value="work">Work</option>
@@ -588,6 +575,7 @@ function BotTeamSection({gateway, go, query, overview}: {query:string; overview:
                         <span>{ex.status + (ex.created_at > 0 ? " · " + formatTs(ex.created_at) : "")}</span>
                       </div>
                       <div className="bot-team-msg-body">{ex.text}</div>
+                      {ex.reply_text && <div className="bot-team-msg-body"><strong>@{ex.target_bot_id} replied: </strong>{ex.reply_text}</div>}
                     </div>
                   ))}
                 </div>
