@@ -267,11 +267,21 @@ run_devtools() {
   run_external_devtools compatible
 }
 
+run_live() {
+  ensure_pythonpath
+  cd "$REPO_ROOT"
+  PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}" "${VENV_PY}" -B "${REPO_ROOT}/scripts/verify_live.py" ${@+"$@"}
+}
+
 case "${TARGET}" in
   evals)    run_evals ;;
   backend)  run_backend ;;
   voice)    run_voice_contracts ;;
   ci)       run_ci ;;
+  live)
+    shift || true
+    run_live ${@+"$@"}
+    ;;
   frontend)
     "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-webui.py" --verify
     ;;
@@ -286,5 +296,5 @@ case "${TARGET}" in
     run_backend
     run_devtools
     ;;
-  *)        echo "Usage: $0 [all|ci|evals|backend|voice|frontend|devtools|external-devtools|full|--evals|--full]"; exit 2 ;;
+  *)        echo "Usage: $0 [all|ci|live|evals|backend|voice|frontend|devtools|external-devtools|full|--evals|--full]"; exit 2 ;;
 esac

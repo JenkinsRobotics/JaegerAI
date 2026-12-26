@@ -115,6 +115,10 @@ jobs:
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" dev/tests dev/benchmark tests
       - name: Test optional voice module contracts without hardware
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
+      - name: Run isolated live production verification gate
+        run: |
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/verify_live.py --isolated --skip-browser --json
       - uses: actions/setup-node@v7
         if: matrix.python == '3.12'
         with:

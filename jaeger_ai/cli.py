@@ -706,7 +706,7 @@ Usage:
   ./jaeger minecraft [status|connect|...]    Inspect or connect Jaeger's live Mineflayer Minecraft body
   ./jaeger doctor [--json]          Verify all modular packages, binaries & Gateway
   ./jaeger setup [flags]            Run one-command reproducible setup (scripts/setup.sh)
-  ./jaeger verify [all|evals|backend|frontend|full] Run verification and consistency checks
+  ./jaeger verify [all|ci|live|evals|backend|frontend|full] Run verification and consistency checks
 """
     )
 
