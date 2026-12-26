@@ -5,6 +5,7 @@ import type {PageProps} from './shared';
 import type {BotDmThreadResult, BotExchangeRecord, BotProfileRecord, NavigationAgent, SubagentRun, TaskBoardAttachment, TaskBoardComment, TaskBoardCommentKind, TaskBoardEvent, TaskBoardItem, TaskBoardMoveAction, TaskBoardNotification, TaskBoardReview, TaskLedgerStatus} from '../gateway/types';
 import {ObjectivesSection} from './objectives';
 import './agents.css';
+import {panels,TeamPanel} from './specialist';
 import {IdentityEditor, IdentityFields} from './native-identity';
 
 type Agent = NavigationAgent;
@@ -150,11 +151,11 @@ function formatTs(ts: number | null): string {
 }
 
 
-function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageProps["go"]}) {
+function BotTeamSection({gateway, go, query, overview}: {query:string; overview:boolean; gateway: PageProps["gateway"]; go: PageProps["go"]}) {
   const [bots, setBots] = useState<BotProfileRecord[] | null>();
   const [includeDisabled, setIncludeDisabled] = useState(false);
   const [selectedId, setSelectedId] = useState("");
-  const [tab, setTab] = useState<"dm" | "exchanges" | "profile">("dm");
+  const [tab, setTab] = useState<"dm" | "exchanges" | "profile" | typeof panels[number]>("dm");
   const [dmThread, setDmThread] = useState<BotDmThreadResult | null>(null);
   const [dmLoading, setDmLoading] = useState(false);
   const [dmText, setDmText] = useState("");
@@ -360,6 +361,7 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
   }
 
   function openNewForm() {
+    setTab('dm'); setDmThread(null); setDmText(''); setExText(''); setExchanges([]); setPeerId('');
     setShowNew((v) => !v);
     setSelectedId("");
     setFormBotId("");
@@ -367,14 +369,19 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
     setFormSpecialty("");
     setFormModel("");
     setFormInstructions("");
-    setFormApproval("full_access");
+    setFormApproval("ask");
     setFormEnabled(true);
     setErr("");
     setNotice("");
   }
 
   const otherBots = (bots ?? []).filter((b) => b.bot_id !== selectedId);
-  const teamBots = (bots ?? []).filter((b) => b.kind !== "runner");
+  const teamBots = (bots ?? []).filter(b => b.kind !== 'runner' && !b.is_chief);
+  const matches = (b:BotProfileRecord) => [b.name,b.role,b.bot_id,b.specialty,...(b.aliases||[])].join(' ').toLowerCase().includes(query.toLowerCase());
+  if(overview) return <section><h2>Overview</h2>{bots===undefined?<p role="status">Loading…</p>:bots===null?<p role="alert">Team unavailable.</p>:<>
+    <p>{teamBots.length} agents · {teamBots.filter(b=>b.running_agent_id).length} working · {teamBots.reduce((n,b)=>n+b.waiting_count,0)} questions</p>
+    {teamBots.map(b=><p key={b.bot_id}><strong>{b.name}</strong> · {b.status_line||b.presence}</p>)}
+  </>}</section>;
   const runnerBots = (bots ?? []).filter((b) => b.kind === "runner");
 
   function renderBotCard(b: BotProfileRecord) {
@@ -393,6 +400,7 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
         className={cardClass}
         onClick={() => {
           setShowNew(false);
+          setTab('dm'); setDmThread(null); setDmText(''); setExText(''); setExchanges([]); setPeerId('');
           setSelectedId(isSelected ? "" : b.bot_id);
           setNotice("");
           setErr("");
@@ -423,13 +431,13 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
   return (
     <section className="bot-team-section">
       <div className="subagent-section-head">
-        <h2>Specialist bots &amp; DMs <small>{bots ? bots.length : 0}</small></h2>
+        <h2>My Team <small>{teamBots.length}</small></h2>
         <div className="subagent-filters">
           <label className="bot-team-toggle">
             <input type="checkbox" checked={includeDisabled} onChange={(e) => setIncludeDisabled(e.target.checked)} />
             Show disabled
           </label>
-          <button type="button" onClick={openNewForm}>{showNew ? "Close form" : "+ New bot"}</button>
+          <button type="button" onClick={openNewForm}>{showNew ? "Close form" : "＋ Create agent"}</button>
           <button type="button" onClick={() => setTick((t) => t + 1)}>Refresh</button>
         </div>
       </div>
@@ -439,17 +447,17 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
 
       {showNew && (
         <form className="bot-team-form" onSubmit={(e) => void handleSaveBot(e, true)}>
-          <h3>Create specialist bot</h3>
+          <h3>Create agent</h3>
           <div className="bot-team-form-grid">
-            <input aria-label="New bot ID" placeholder="Bot ID (optional, e.g. qa)" value={formBotId} disabled={!!busy} onChange={(e) => setFormBotId(e.target.value)} />
-            <input required aria-label="New bot name" placeholder="Display name" value={formName} disabled={!!busy} onChange={(e) => setFormName(e.target.value)} />
-            <input aria-label="New bot specialty" placeholder="Specialty (e.g. Testing, Security)" value={formSpecialty} disabled={!!busy} onChange={(e) => setFormSpecialty(e.target.value)} />
-            <input aria-label="New bot model override" placeholder="Model override (optional)" value={formModel} disabled={!!busy} onChange={(e) => setFormModel(e.target.value)} />
+            <input aria-label="New agent ID" placeholder="Agent ID (optional, e.g. qa)" value={formBotId} disabled={!!busy} onChange={(e) => setFormBotId(e.target.value)} />
+            <input required aria-label="New agent name" placeholder="Display name" value={formName} disabled={!!busy} onChange={(e) => setFormName(e.target.value)} />
+            <input aria-label="New agent specialty" placeholder="Specialty (e.g. Testing, Security)" value={formSpecialty} disabled={!!busy} onChange={(e) => setFormSpecialty(e.target.value)} />
+            <input aria-label="New agent model override" placeholder="Model override (optional)" value={formModel} disabled={!!busy} onChange={(e) => setFormModel(e.target.value)} />
           </div>
-          <textarea aria-label="New bot instructions" rows={2} placeholder="Role instructions (optional)" value={formInstructions} disabled={!!busy} onChange={(e) => setFormInstructions(e.target.value)} />
+          <textarea aria-label="New agent instructions" rows={2} placeholder="Role instructions (optional)" value={formInstructions} disabled={!!busy} onChange={(e) => setFormInstructions(e.target.value)} />
           <div className="bot-team-form-actions">
             <button type="submit" className="agent-open-chat" disabled={!!busy || !formName.trim()}>
-              {busy === "save" ? "Saving..." : "Create bot"}
+              {busy === "save" ? "Saving..." : "Create agent"}
             </button>
             <button type="button" disabled={!!busy} onClick={() => setShowNew(false)}>Cancel</button>
           </div>
@@ -470,17 +478,18 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
                 Team Agents <small>{teamBots.length}</small>
               </h3>
               <div className="bot-team-grid">
-                {teamBots.map(renderBotCard)}
+                {teamBots.filter(matches).map(renderBotCard)}
               </div>
             </>
           )}
+          {teamBots.length>0 && !teamBots.some(matches) && <p>No matching agents.</p>}
           {runnerBots.length > 0 && (
             <>
               <h3 style={{margin: "16px 0 8px", fontSize: 13, fontWeight: 600, color: "var(--ink-secondary)"}}>
                 Execution Runners <small>{runnerBots.length}</small>
               </h3>
               <div className="bot-team-grid">
-                {runnerBots.map(renderBotCard)}
+                {runnerBots.filter(matches).map(renderBotCard)}
               </div>
             </>
           )}
@@ -500,12 +509,14 @@ function BotTeamSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageP
               </span>
             </div>
             <div className="subagent-filters">
-              <button type="button" className={tab === "dm" ? "active" : ""} onClick={() => setTab("dm")}>1-on-1 DM</button>
+              <button type="button" className={tab === "dm" ? "active" : ""} onClick={() => setTab("dm")}>Chat</button>
+              {selectedBot.kind!=='runner' && panels.map(view=><button key={view} type="button" aria-pressed={view===tab} className={view===tab?'active':''} onClick={()=>setTab(view)}>{view}</button>)}
               <button type="button" className={tab === "exchanges" ? "active" : ""} onClick={() => setTab("exchanges")}>Bot-to-Bot</button>
-              <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>Profile</button>
+              <button type="button" className={tab === "profile" ? "active" : ""} onClick={() => setTab("profile")}>Settings</button>
             </div>
           </div>
 
+          {tab!=='dm' && tab!=='profile' && tab!=='exchanges' && selectedBot.kind!=='runner' && <TeamPanel key={selectedId+':'+tab} gateway={gateway} go={go} bot={selectedBot} view={tab}/>}
           {tab === "dm" && (
             <div className="bot-team-panel">
               {dmThread?.session_id && (
@@ -2131,6 +2142,8 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
 }
 
 export default function Page({gateway,go,back}:PageProps) {
+  const views=['Overview','My Team','Group Chats','Projects','Task Board','Automations','Shared Knowledge','Administration'] as const;
+  const [view,setView]=useState<typeof views[number]>('My Team');
   const nav=gateway.navigation;
   const api=gateway.destinations;
   const [roster,setRoster]=useState<Agent[]|null>();
@@ -2263,14 +2276,20 @@ export default function Page({gateway,go,back}:PageProps) {
       {nav?.agentIdentity && <IdentityEditor key={current.id} id={current.id} request={nav.agentIdentity}/>}
       <Overview key={current.id} gateway={gateway} agent={current}/>
     </> : <>
-      <header><div><h1>Agents</h1><p>Every agent on {machineName} and the machines you connect. Open one to see and change its settings.</p></div>
-        <button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
+      <header><div><h1>Agents</h1><p>Team and workspaces · {machineName}</p></div>
+        {view==='Administration' && <><button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
         <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent from file…</button>
-        <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>＋ Create agent</button>
+        <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>Create machine profile</button></> }
       </header>
       {error && !dialog.current?.open && <p role="alert">{error}</p>}
-      <input type="search" aria-label="Search agents" placeholder="Search" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>
-      <div className="agent-directory-sections"><section><h2>Your agents <small>{roster && visible.length}</small></h2>
+      <nav className="subagent-filters" aria-label="Agents">{views.map(v=><button key={v} aria-pressed={v===view} className={v===view?'active':''} onClick={()=>setView(v)}>{v}</button>)}</nav>
+      {(view==='My Team'||view==='Administration') && <input type="search" aria-label="Search agents" placeholder="Search" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>}
+      <div className="agent-directory-sections">
+      {(view==='My Team'||view==='Overview') && <BotTeamSection key={view} gateway={gateway} go={go} query={needle} overview={view==='Overview'}/>}
+      {view==='Task Board' && <TaskLedgerSection gateway={gateway} go={go}/>}
+      {view==='Automations' && <section><button onClick={()=>go('routines')}>Manage routines</button><ObjectivesSection gateway={gateway}/></section>}
+      {(view==='Group Chats'||view==='Projects'||view==='Shared Knowledge') && <TeamPanel key={view} view={view} gateway={gateway} go={go}/>}
+      {view==='Administration' && <><section><h2>Machine profiles <small>{roster && visible.length}</small></h2>
         {roster===undefined?<p role="status">Loading agents…</p>:roster===null?<p role="alert">Agent list unavailable. <button onClick={()=>refresh(i=>i+1)}>Retry</button></p>:<>
           {!visible.length && <p>{needle?'No results':'No agents yet.'}</p>}
           {needle?<>
@@ -2282,7 +2301,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {visibleRunnerAgents.length>0 && <details open><summary>Execution Runners <small>{visibleRunnerAgents.length}</small></summary>{grid(visibleRunnerAgents)}</details>}
           </>}
         </>}
-      </section><PaperclipAdaptersSection gateway={gateway}/><BotTeamSection gateway={gateway} go={go}/><SubagentRunsSection gateway={gateway} go={go}/><ObjectivesSection gateway={gateway}/><TaskLedgerSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></div>
+      </section><PaperclipAdaptersSection gateway={gateway}/><SubagentRunsSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></>}</div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>

@@ -4380,3 +4380,19 @@ test('P1-4 / M7 SQLite backup methods call /v1/system/backups* and normalize res
     await fake.close();
   }
 });
+
+test('workspace responses and new routines stay on the selected specialist', async () => {
+  const rest = new RestClient({baseUrl:'http://127.0.0.1:8790',fetchImpl:async (input,init)=>{
+    const path=new URL(String(input)).pathname;
+    const body=JSON.parse(String(init?.body||'{}'));
+    if(path==='/v1/routines'){
+      assert.equal(body.bot_id,'analyst'); assert.equal(body.enabled,false);
+      return Response.json({ok:true,routine:{...body,routine_id:'a1'}});
+    }
+    return Response.json({bot_id:'analyst',memory:'note',skills:[],files:[],directory:'files'});
+  }});
+  assert.equal((await rest.specialistWorkspace('analyst')).memory,'note');
+  await assert.rejects(rest.specialistWorkspace('editor'),/Invalid agent workspace/);
+  const result=await rest.createRoutine('Study','Read','0 9 * * 1',{botId:'analyst'});
+  assert.equal(result.routine.botId,'analyst');
+});

@@ -173,6 +173,7 @@ export type RoutineControlsPatch = {
   eventFilter?: string;
 };
 export type RoutineDeliveryOptions = {
+  botId?: string;
   deliverTo?: RoutineDeliverTo;
   deliveryChannel?: RoutineDeliveryChannel | string;
   deliveryRecipient?: string;
@@ -187,6 +188,7 @@ export type RoutineDeliveryOptions = {
   maxRuns?: number | null;
 };
 export type Routine = {
+  botId?: string;
   id: string;
   name: string;
   enabled: boolean;
@@ -600,6 +602,7 @@ export interface Gateway {
   /** H23: list recent peer message exchanges (GET /v1/peers/exchanges or /v1/peers/{peer_id}/exchanges). */
   listPeerExchanges?(opts?: { peer_id?: string; direction?: 'inbound' | 'outbound'; limit?: number }): Promise<PeerExchangeRecord[]>;
   /** G1/H22: list specialist bots with presence and DM preview (GET /v1/bots). */
+  specialistWorkspace?(id:string, patch?:Partial<Pick<SpecialistWorkspace,'memory'|'skills'>>): Promise<SpecialistWorkspace>;
   listBots?(opts?: { includeDisabled?: boolean }): Promise<BotProfileRecord[]>;
   /** G1/H22: create or update a specialist bot profile (POST /v1/bots). */
   upsertBot?(input: BotUpsertInput): Promise<BotProfileRecord>;
@@ -2069,6 +2072,7 @@ export interface BotPendingQuestion {
   updated_at: number;
 }
 
+export type SpecialistWorkspace = {bot_id:string; memory:string; skills:string[]; directory:string; files:string[]};
 export interface BotProfileRecord {
   bot_id: string;
   name: string;

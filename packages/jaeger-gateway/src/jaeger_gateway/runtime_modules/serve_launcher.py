@@ -371,6 +371,7 @@ def build_runtime_app(
             "refresh_devices": lambda: refresh_device_registry(rt),
         },
         grokbot_team={
+            "agent_runtime": rt,
             "routines": getattr(rt, "routines", None),
             "follow_ups": getattr(rt, "follow_ups", None),
             "bot_exchanges": getattr(rt, "bot_exchanges", None),

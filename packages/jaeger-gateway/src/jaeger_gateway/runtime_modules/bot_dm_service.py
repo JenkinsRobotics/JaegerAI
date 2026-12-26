@@ -174,6 +174,8 @@ def list_bots_status(rt: Any, *, include_disabled: bool = False) -> dict[str, An
         bots_out.append({
             "bot_id": bot.bot_id,
             "name": bot.name,
+            "kind": getattr(bot, "kind", "agent"),
+            "aliases": list(getattr(bot, "aliases", ())),
             "role": specialty_text or bot.name,
             "specialty": specialty_text,
             "instructions": str(getattr(bot, "instructions", "") or ""),

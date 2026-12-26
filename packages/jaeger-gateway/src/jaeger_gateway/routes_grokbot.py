@@ -64,6 +64,31 @@ def register_grokbot_routes(
 
         return checked
 
+    @owner_required
+    async def agent_workspace(request: web.Request) -> web.Response:
+        from .specialist_workspace import workspace
+
+        runtime = ctx.get('agent_runtime')
+        roster = getattr(runtime, 'bot_roster', None)
+        if roster is None:
+            raise web.HTTPServiceUnavailable()
+        patch = None
+        if request.method == 'POST':
+            patch = await strict_json_object(request)
+            if isinstance(patch, web.Response):
+                return patch
+        try:
+            agent = await asyncio.to_thread(roster.resolve, request.match_info['bot_id'])
+            if agent is None or agent.kind != 'agent':
+                raise web.HTTPNotFound()
+            result = await asyncio.to_thread(workspace, runtime.state_dir, agent, patch)
+            return web.json_response(result, headers={'Cache-Control': 'no-store'})
+        except ValueError as exc:
+            return _err_resp(exc)
+
+    app.router.add_get('/v1/bots/{bot_id}/workspace', agent_workspace)
+    app.router.add_post('/v1/bots/{bot_id}/workspace', agent_workspace)
+
     # ── Per-Bot Routines + Progress Notes ────────────────────────────────────
     @owner_required
     async def list_routines_route(request: web.Request) -> web.Response:

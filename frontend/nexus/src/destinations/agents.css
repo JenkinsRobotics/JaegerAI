@@ -805,3 +805,7 @@ SOFTWARE.
 .nd-agents .native-identity dd { margin: .35rem 0 0; line-height: 1.5; white-space: pre-wrap; }
 .nd-agents .native-identity-fields textarea { box-sizing: border-box; resize: vertical; margin-top: .375rem; font-weight: 400; }
 .nd-agents dialog:has(.native-identity-fields) { width: min(42rem, 92%); max-height: 85dvh; overflow: auto; box-sizing: border-box; }
+.nd-agents nav.subagent-filters { margin-block: 8px 16px; }
+.nd-agents .bot-team-panel { min-width: 0; overflow-wrap: anywhere; }
+.nd-agents .bot-team-panel textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; }
+.nd-agents .subagent-filters button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

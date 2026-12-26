@@ -640,6 +640,9 @@ def build_subagent_loop(
         if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
+    if bot is not None and origin and meta.get('specialist_binding'):
+        from ..specialist_workspace import specialist_context
+        role_intro += specialist_context(rt, bot)
     model = _worker_model(
         rt, child_id, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
     )

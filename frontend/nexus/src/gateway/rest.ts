@@ -493,6 +493,7 @@ export class RestClient {
     const id = text(r.routine_id);
     if (!id || typeof r.enabled !== 'boolean') return null;
     const item: Routine = {id, name: text(r.name) || id, enabled: r.enabled};
+    if (text(r.bot_id)) item.botId = text(r.bot_id);
     const triggerType = text(r.trigger_type);
     if (triggerType) item.triggerType = triggerType;
     const cronExpr = text(r.cron_expr);
@@ -593,7 +594,7 @@ export class RestClient {
     const triggerType = (delivery?.triggerType || 'cron').trim().toLowerCase();
     const deliverTo = (delivery?.deliverTo || 'bot_dm').trim().toLowerCase();
     const body: Json = {
-      name, instruction, bot_id: 'chief', trigger_type: triggerType,
+      name, instruction, bot_id: delivery?.botId?.trim() || 'chief', trigger_type: triggerType,
       timezone: 'local', deliver_to: deliverTo, enabled: false,
     };
     if (triggerType === 'cron') {
@@ -2791,6 +2792,15 @@ export class RestClient {
   }
 
   /** G1/H22: list specialist bots with presence and DM preview (GET /v1/bots). */
+  async specialistWorkspace(id: string, patch?: {memory?:string; skills?:string[]}) {
+    const path = `/v1/bots/${encodeURIComponent(id)}/workspace`;
+    const data = await this.call<Json>(patch ? 'POST' : 'GET', path, patch);
+    if (data.bot_id !== id || typeof data.memory !== 'string' || !Array.isArray(data.skills) || !Array.isArray(data.files)) {
+      throw new Error('Invalid agent workspace');
+    }
+    return {bot_id:id, memory:data.memory, skills:toStringList(data.skills), directory:text(data.directory), files:toStringList(data.files)};
+  }
+
   async listBots(opts?: { includeDisabled?: boolean }): Promise<BotProfileRecord[]> {
     const q = opts?.includeDisabled ? '?include_disabled=1' : '';
     const data = await this.call<Json>('GET', '/v1/bots' + q);
