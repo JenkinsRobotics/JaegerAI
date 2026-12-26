@@ -6,14 +6,20 @@ import { parseMarkdown, type MdBlock, type MdInline } from './markdown.ts';
 
 export const MarkdownImages = createContext(true);
 
-export function Markdown({ text, className, onPopOut }: { text: string; className?: string; onPopOut?: (lang: string, code: string) => void }) {
-  const blocks = useMemo(() => parseMarkdown(text), [text]);
-  return <div className={className ?? 'nx-chat-markdown'}>{blocks.map((block, i) => <BlockView key={i} block={block} onPopOut={onPopOut} />)}</div>;
+const OpenBeside = createContext<((url: string) => void) | null>(null);
+export function Markdown({ text, className, onPopOut, streaming, allowHttp = false, onOpenBeside = null }: { streaming?: boolean; allowHttp?: boolean; onOpenBeside?: ((url: string) => void) | null; text: string; className?: string; onPopOut?: (lang: string, code: string) => void }) {
+  const blocks = useMemo(() => parseMarkdown(text, allowHttp), [text, allowHttp]);
+  return <OpenBeside.Provider value={onOpenBeside}><div aria-busy={streaming} className={className ?? 'nx-chat-markdown'}>{blocks.map((block, i) => <BlockView key={i} block={block} onPopOut={onPopOut} />)}</div></OpenBeside.Provider>;
 }
 
 function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: string, code: string) => void }) {
   const images = useContext(MarkdownImages);
   switch (block.type) {
+    case 'table':
+      return <div className="reply-markdown"><div className="reply-table"><table>
+        <thead><tr>{block.header.map((nodes, j) => <th scope="col" key={j} style={{ textAlign: block.align[j] }}><Inline nodes={nodes} /></th>)}</tr></thead>
+        <tbody>{block.rows.map((row, i) => <tr key={i}>{row.map((nodes, j) => <td key={j} style={{ textAlign: block.align[j] }}><Inline nodes={nodes} /></td>)}</tr>)}</tbody>
+      </table></div></div>;
     case 'heading': {
       const Tag = (`h${Math.min(6, Math.max(1, block.level))}`) as 'h1';
       return <Tag><Inline nodes={block.children} /></Tag>;
@@ -36,6 +42,7 @@ function BlockView({ block, onPopOut }: { block: MdBlock; onPopOut?: (lang: stri
 
 export function Inline({ nodes }: { nodes: MdInline[] }): ReactNode {
   const images = useContext(MarkdownImages);
+  const open = useContext(OpenBeside);
   return nodes.map((node, i) => {
     switch (node.type) {
       case 'text': return node.text;
@@ -44,9 +51,9 @@ export function Inline({ nodes }: { nodes: MdInline[] }): ReactNode {
       case 'em': return <em key={i}><Inline nodes={node.children} /></em>;
       case 'link':
         return (
-          <a key={i} className="nx-chat-link" href={node.href} target="_blank" rel="noopener noreferrer nofollow">
+          <span key={i}><a className="nx-chat-link" href={node.href} target="_blank" rel="noopener noreferrer nofollow">
             <Inline nodes={node.children} />
-          </a>
+          </a>{open && <button type="button" className="beside-link" aria-label={'Open beside chat: ' + node.href} onClick={() => open(node.href)}>◧</button>}</span>
         );
       case 'image': return !images ? node.alt : <img key={i} className="nx-chat-image" src={node.src} alt={node.alt || 'image'} loading="lazy" referrerPolicy="no-referrer" />;
       case 'break': return <br key={i} />;

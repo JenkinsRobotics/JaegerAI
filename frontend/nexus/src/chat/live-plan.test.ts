@@ -34,9 +34,14 @@ test('buildLivePlan builds checklist from real streaming tool calls', () => {
   assert.equal(plan.total, 3);
   assert.equal(plan.steps[0].state, 'done');
   assert.equal(plan.steps[1].state, 'active');
-  assert.equal(plan.steps[1].steerable, true);
   assert.equal(plan.steps[2].state, 'failed');
-  assert.ok(plan.headline.includes('edit_file'));
+  assert.equal(plan.headline, 'edit_file');
+  assert.doesNotMatch(JSON.stringify(plan), /tokens.css|1 failure/);
+  const shell = buildLivePlan({ pending: { ...pending, tools: [
+    { callId: 'sh', tool: 'shell', status: 'running', args: { command: 'echo hidden' } },
+  ] }, turnState: 'tool_use' }, []);
+  assert.equal(shell?.headline, 'Shell command');
+  assert.doesNotMatch(JSON.stringify(shell), /echo hidden/);
 });
 
 test('buildLivePlan emits active thinking phase before first tool call', () => {
@@ -137,6 +142,5 @@ test('buildLivePlan includes active subagent runs alongside active turn', () => 
   assert.ok(plan);
   assert.equal(plan.total, 1);
   assert.equal(plan.steps[0].state, 'active');
-  assert.equal(plan.steps[0].steerable, false);
   assert.ok(plan.headline.includes('Audit tokens'));
 });

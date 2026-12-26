@@ -2,16 +2,13 @@
 // Kept side-effect-free so every branch is unit-tested under node:test.
 import type { SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import type { ChatRow, ChatState } from './state.ts';
-import { summarize } from './format.ts';
 
 export type LivePlanStepState = 'done' | 'active' | 'failed';
 
 export type LivePlanStep = {
   id: string;
   title: string;
-  detail?: string;
   state: LivePlanStepState;
-  steerable: boolean;
 };
 
 export type LivePlanSummary = {
@@ -35,15 +32,12 @@ export function buildLivePlan(
   if (pending) {
     if (pending.tools.length > 0) {
       for (const tool of pending.tools) {
-        const argHint = tool.args !== undefined ? summarize(tool.args).slice(0, 72) : '';
         const stepState: LivePlanStepState =
           tool.status === 'complete' ? 'done' : tool.status === 'error' ? 'failed' : 'active';
         steps.push({
           id: `tool:${tool.callId}`,
-          title: argHint ? `${tool.tool} · ${argHint}` : tool.tool,
-          detail: tool.error || (tool.status === 'complete' && tool.output ? summarize(tool.output).slice(0, 80) : undefined),
+          title: tool.tool === 'shell' ? 'Shell command' : tool.tool,
           state: stepState,
-          steerable: stepState === 'active',
         });
       }
     } else {
@@ -56,7 +50,6 @@ export function buildLivePlan(
         id: `phase:${pending.requestId || 'active'}`,
         title: phase,
         state: 'active',
-        steerable: true,
       });
     }
   }
@@ -67,7 +60,6 @@ export function buildLivePlan(
       id: `sub:${sub.agentId}`,
       title: `Subagent · ${label.slice(0, 72)}`,
       state: 'active',
-      steerable: false,
     });
   }
 

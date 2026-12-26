@@ -77,6 +77,8 @@ export function toWebSocketUrl(origin: string): string {
   return base.replace(/^http/i, 'ws') + '/v1/rpc/ws';
 }
 
+export class RpcTimeoutError extends Error {}
+
 export class RpcSocket {
   private readonly opts: RpcSocketOptions;
   private socket: WebSocketLike | null = null;
@@ -152,7 +154,7 @@ export class RpcSocket {
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Gateway did not answer ${method} within ${this.opts.requestTimeoutMs ?? 15000}ms`));
+        reject(new RpcTimeoutError(`Gateway did not answer ${method} within ${this.opts.requestTimeoutMs ?? 15000}ms`));
       }, this.opts.requestTimeoutMs ?? 15000);
       this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject, timer });
       try {

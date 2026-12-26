@@ -448,7 +448,7 @@ function ReplyView({
           {reply.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
         </div>
       ) : null}
-      {reply.answer ? <Markdown text={reply.answer} onPopOut={onPopOutCode} /> : null}
+      {reply.answer ? <Markdown text={reply.answer} streaming={streaming} onPopOut={onPopOutCode} /> : null}
       {streaming ? <span className="nx-chat-caret" aria-hidden="true" /> : null}
       {!streaming && checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
       {!streaming && reply.answer ? <CopyMeta text={reply.answer} /> : null}

@@ -17,7 +17,7 @@
 import { createNativeMailStewardProxy } from './mail-steward-auth.ts';
 import { createWorldviewClient } from './worldview.ts';
 import { RestClient } from './rest.ts';
-import { RpcSocket, toWebSocketUrl } from './ws.ts';
+import { RpcSocket, RpcTimeoutError, toWebSocketUrl } from './ws.ts';
 import {
   asPromptAdmission,
   asPromptControl,
@@ -246,13 +246,20 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       if (ticket !== selection || sessionId !== activeSessionId) return [];
       drafts.clear();
       openRequests.clear();
-      const snapshot = await socket.request('session.resume', {
+      const fetchSnapshot = () => socket.request('session.resume', {
         session_id: sessionId,
         after_seq: 0, // 0 = replay the active run from its first event (`stream.py history_cursor`)
         subscribe: true,
         include_messages: true,
         message_limit: HISTORY_LIMIT,
       }).then(asSessionSnapshot);
+      // Retry only a missing snapshot, never the prompt or a tool action.
+      const snapshot = await fetchSnapshot().catch(async (error: unknown) => {
+        if (!(error instanceof RpcTimeoutError)) throw error;
+        if (ticket !== selection || !socket.isOpen) return null;
+        return fetchSnapshot();
+      });
+      if (!snapshot) return [];
       if (ticket !== selection || sessionId !== activeSessionId) return [];
       if (typeof snapshot.handle.execution_generation === 'number' && snapshot.handle.execution_generation > 0) {
         generations.set(sessionId, snapshot.handle.execution_generation);

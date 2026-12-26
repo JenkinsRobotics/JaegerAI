@@ -547,13 +547,6 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
             <LivePlanBar
               plan={livePlan}
               estopActive={estopActive}
-              canDirectSteer={Boolean(state.pending && state.sessionId && controller.gateway.composer?.steer)}
-              onSteer={async (note) => {
-                if (!state.sessionId || !controller.gateway.composer?.steer) return false;
-                await controller.gateway.composer.steer(state.sessionId, note);
-                return true;
-              }}
-              onPrefillSteer={(prefix) => suggest(prefix)}
             />
           }
         />

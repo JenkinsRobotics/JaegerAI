@@ -460,3 +460,27 @@ test('late text from a streaming tab stays out of the selected chat during resum
     assert.equal(server.clients().length, 1);
   });
 });
+
+test('a live socket recovers a missed resume response without resubmitting the prompt', async () => {
+  let attempts = 0;
+  const { server, calls } = await fakeGateway({
+    'session.resume': (frame, client) => {
+      if (++attempts !== 2) client.reply(frame.id, fakeState().snapshot);
+    },
+  });
+  const gateway = createGateway({ url: server.origin, reconnectDelaysMs: [10], requestTimeoutMs: 200 });
+  try {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    server.clients()[0].drop();
+    await waitFor(() => seen.of('history').length === 2, 'history after timeout');
+    assert.equal(attempts, 3);
+    assert.equal(calls('prompt.submit').length, 0);
+    server.clients()[0].pushEvent('message.delta', SESSION, { request_id: 'req_5', delta: 'continued', channel: 'answer' }, 1, 1);
+    await waitFor(() => seen.of('message.delta').length === 1, 'continued reply');
+  } finally {
+    gateway.close();
+    await server.close();
+  }
+});

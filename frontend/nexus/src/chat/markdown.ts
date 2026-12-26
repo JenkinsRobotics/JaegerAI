@@ -15,6 +15,7 @@ export type MdInline =
   | { type: 'break' };
 
 export type MdBlock =
+  | { type: 'table'; header: MdInline[][]; rows: MdInline[][][]; align: ('left' | 'right' | 'center')[] }
   | { type: 'paragraph'; children: MdInline[] }
   | { type: 'heading'; level: number; children: MdInline[] }
   | { type: 'list'; ordered: boolean; start: number; items: MdInline[][] }
@@ -49,7 +50,17 @@ function isBlockStart(line: string): boolean {
 }
 
 /** Split source into block nodes. */
-export function parseMarkdown(source: string): MdBlock[] {
+function cells(line: string) {
+  return line.trim().replace(/^\||(?<!\\)\|$/g, '').split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, '|'));
+}
+
+function tableAt(lines: string[], i: number) {
+  if (!lines[i]?.includes('|') || !lines[i+1]?.includes('|')) return false;
+  const cols = cells(lines[i+1]);
+  return cols.length <= 128 && cols.every(c => /^:?-+:?$/.test(c)) && cells(lines[i]).length === cols.length;
+}
+
+export function parseMarkdown(source: string, allowHttp = false): MdBlock[] {
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const blocks: MdBlock[] = [];
   let i = 0;
@@ -59,7 +70,7 @@ export function parseMarkdown(source: string): MdBlock[] {
     for (let k = start; k < end; k++) {
       const line = lines[k];
       const hard = /\s{2}$/.test(line);
-      const childrenForLine = parseInline(line.trim());
+      const childrenForLine = parseInline(line.trim(), allowHttp);
       if (childrenForLine.length) children.push(...childrenForLine);
       if (k < end - 1) children.push(hard ? { type: 'break' } : { type: 'text', text: ' ' });
     }
@@ -69,6 +80,18 @@ export function parseMarkdown(source: string): MdBlock[] {
   while (i < lines.length) {
     const line = lines[i];
 
+    if (tableAt(lines, i)) {
+      const header = cells(line).map(c => parseInline(c, allowHttp));
+      const align = cells(lines[i+1]).map(c => c.endsWith(':') ? (c.startsWith(':') ? 'center' : 'right') : 'left');
+      i += 2;
+      const rows: MdInline[][][] = [];
+      while (i < lines.length && lines[i].includes('|') && !FENCE.test(lines[i])) {
+        const row = cells(lines[i++]);
+        rows.push(header.map((_, j) => parseInline(row[j] ?? '', allowHttp)));
+      }
+      blocks.push({ type: 'table', header, align, rows });
+      continue;
+    }
     const fence = FENCE.exec(line);
     if (fence) {
       const marker = fence[1][0];
@@ -90,7 +113,7 @@ export function parseMarkdown(source: string): MdBlock[] {
 
     const heading = HEADING.exec(line);
     if (heading) {
-      blocks.push({ type: 'heading', level: heading[1].length, children: parseInline(heading[2]) });
+      blocks.push({ type: 'heading', level: heading[1].length, children: parseInline(heading[2], allowHttp) });
       i++;
       continue;
     }
@@ -106,7 +129,7 @@ export function parseMarkdown(source: string): MdBlock[] {
         const l = lines[i];
         const m = ITEM.exec(l);
         if (m && m[1].length <= first[1].length + 3) {   // the next item of this list
-          items.push(parseInline(current.join(' ')));
+          items.push(parseInline(current.join(' '), allowHttp));
           current = [m[3]];
           continue;
         }
@@ -119,7 +142,7 @@ export function parseMarkdown(source: string): MdBlock[] {
         if (/^\s{2,}\S/.test(l)) { current.push(l.trim()); continue; }   // a continuation of the current item
         break;
       }
-      items.push(parseInline(current.join(' ')));
+      items.push(parseInline(current.join(' '), allowHttp));
       blocks.push({ type: 'list', ordered, start, items });
       continue;
     }
@@ -131,7 +154,7 @@ export function parseMarkdown(source: string): MdBlock[] {
     }
 
     const start = i;
-    for (i++; i < lines.length && lines[i].trim() && !isBlockStart(lines[i]); i++);
+    for (i++; i < lines.length && lines[i].trim() && !isBlockStart(lines[i]) && !tableAt(lines, i); i++);
     flushParagraph(start, i);
   }
   return blocks;
@@ -188,7 +211,7 @@ function pushText(out: MdInline[], pending: { text: string }) {
 }
 
 /** Parse one run of inline markup (no line breaks). */
-export function parseInline(src: string): MdInline[] {
+export function parseInline(src: string, allowHttp = false): MdInline[] {
   const out: MdInline[] = [];
   const pending = { text: '' };
   let i = 0;
@@ -232,8 +255,8 @@ export function parseInline(src: string): MdInline[] {
       const m = matchLink(src, i);
       if (m) {
         pushText(out, pending);
-        const safe = safeHref(m.href);
-        if (safe) out.push({ type: 'link', href: safe, children: parseInline(m.label) });
+        const safe = safeHref(m.href) ?? (allowHttp && /^http:\/\//i.test(m.href) && safeHref('https:' + m.href.slice(5)) ? m.href : null);
+        if (safe) out.push({ type: 'link', href: safe, children: parseInline(m.label, allowHttp) });
         else out.push({ type: 'text', text: src.slice(i, m.end) }); // shown exactly as written
         i = m.end;
         continue;
@@ -261,7 +284,7 @@ export function parseInline(src: string): MdInline[] {
         const close = findClosing(src, i + run, ch, run);
         if (close >= 0) {
           pushText(out, pending);
-          const children = parseInline(src.slice(i + run, close));
+          const children = parseInline(src.slice(i + run, close), allowHttp);
           out.push(run === 2 ? { type: 'strong', children } : { type: 'em', children });
           i = close + run;
           continue;
