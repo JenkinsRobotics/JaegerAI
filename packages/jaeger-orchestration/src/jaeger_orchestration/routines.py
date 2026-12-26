@@ -1173,6 +1173,8 @@ class BotExchangeStore:
                 """
             )
             cols = {str(r["name"]) for r in conn.execute("PRAGMA table_info(bot_exchanges)").fetchall()}
+            if "reply_to_exchange_id" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN reply_to_exchange_id TEXT NOT NULL DEFAULT ''")
             if "hop_chain" not in cols:
                 conn.execute("ALTER TABLE bot_exchanges ADD COLUMN hop_chain TEXT NOT NULL DEFAULT '[]'")
 
@@ -1196,6 +1198,7 @@ class BotExchangeStore:
         source_bot_id: str,
         target_bot_id: str,
         text: str,
+        reply_to_exchange_id: str = "",
         hops: int = 0,
         hop_chain: Sequence[str] | None = None,
     ) -> dict[str, Any]:
@@ -1215,12 +1218,13 @@ class BotExchangeStore:
         now = time.time()
         with self._lock, self._connect() as conn:
             conn.execute(
-                """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain, created_at, updated_at)
-                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)""",
-                (eid, src, dst, body, int(hops), json.dumps(chain), now, now),
+                """INSERT INTO bot_exchanges(exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain, created_at, updated_at, reply_to_exchange_id)
+                   VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)""",
+                (eid, src, dst, body, int(hops), json.dumps(chain), now, now, reply_to_exchange_id),
             )
         return {
             "exchange_id": eid,
+            "reply_to_exchange_id": reply_to_exchange_id,
             "source_bot_id": src,
             "target_bot_id": dst,
             "request_text": body,

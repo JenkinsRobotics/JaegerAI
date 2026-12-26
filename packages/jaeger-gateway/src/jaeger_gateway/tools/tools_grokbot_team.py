@@ -71,9 +71,13 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     def _message_bot(args: Mapping[str, Any]) -> dict[str, Any]:
         active_chain = get_active_bot_hop_chain()
         src = str(args.get("source_bot_id") or (active_chain[-1] if active_chain else "chief")).strip().lower()
+        revision = str(args.get("reply_to_exchange_id") or "").strip()
+        if revision and active_chain:
+            raise ValueError("Only the coordinator can resume a handoff.")
         return send_async_bot_message(
             runtime,
             source_bot_id=src,
+            reply_to_exchange_id=revision,
             target_bot_id=str(args.get("target_bot_id") or ""),
             text=str(args.get("text") or ""),
             hop_chain=active_chain if active_chain else None,
@@ -220,6 +224,10 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             "type": "object",
             "properties": {
                 "source_bot_id": {"type": "string"},
+                "reply_to_exchange_id": {
+                    "type": "string",
+                    "description": "For coordinator revisions, supply the completed chief-to-agent exchange ID and same canonical target ID. Omit for unrelated work.",
+                },
                 "target_bot_id": {"type": "string"},
                 "text": {"type": "string"},
                 "wait": {"type": "boolean", "default": False},
