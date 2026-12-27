@@ -5,9 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-
 from jaeger_authority import PolicyEngine, UnconfinedSandbox
-from jaeger_contracts import EventBusPort, OrchestrationPort, PolicyPort, SandboxPort, SandboxProfile
+from jaeger_contracts import (
+    EventBusPort,
+    OrchestrationPort,
+    PolicyPort,
+    SandboxPort,
+    SandboxProfile,
+)
 from jaeger_events import EventBus
 from jaeger_loop import AgentLoop
 from jaeger_memory import SqliteStateMemory
@@ -128,7 +133,11 @@ def test_cron_scheduler_ticks_and_isolates_errors() -> None:
 
 
 def test_deep_research_engine_and_ssrf_guard(tmp_path: Path) -> None:
-    from jaeger_orchestration import DeepResearchEngine, list_research_reports, safe_fetch_text
+    from jaeger_orchestration import (
+        DeepResearchEngine,
+        list_research_reports,
+        safe_fetch_text,
+    )
 
     # SSRF guard MUST block localhost/private targets
     with pytest.raises(ValueError, match="non-public"):
@@ -183,7 +192,7 @@ def test_deep_research_engine_and_ssrf_guard(tmp_path: Path) -> None:
 
 def test_subagent_two_way_messaging_live_steering_and_registry(tmp_path: Path) -> None:
     import threading
-    import time
+
     from jaeger_orchestration import DurableMailbox, SubagentOrchestrator
 
     class LiveMailbox:
@@ -232,5 +241,34 @@ def test_subagent_two_way_messaging_live_steering_and_registry(tmp_path: Path) -
         assert len(inbox) == 1 and inbox[0]["sender"] == aid
         agents = orch.list_agents()
         assert any(a["agent_id"] == aid and a["status"] == "completed" and a["goal_id"] == "goal_1" for a in agents)
+    finally:
+        orch.close()
+
+
+@pytest.mark.parametrize(('reply', 'expected'), [
+    ("I'll audit the settlement path from worker output to task completion.", 'failed'),
+    ('I’ll start by locating the verification note and tracing the failing assertion.', 'failed'),
+    ('The supplied trace shows a timeout before dispatch.', 'completed'),
+])
+def test_worker_settlement_rejects_bare_intent(tmp_path: Path, reply: str, expected: str) -> None:
+    bus = EventBus()
+    received = []
+    bus.subscribe(f'subagent.{expected}', lambda ev: received.append(ev.payload['verdict']))
+
+    def factory(agent_id, role, profile):
+        return AgentLoop(
+            model=ReplayModel([{'content': reply}]),
+            tools=ToolRegistry(workspace=tmp_path, policy=PolicyEngine(), sandbox=UnconfinedSandbox()),
+            memory=SqliteStateMemory(tmp_path / 'state' / agent_id),
+            reliability=ReliabilityEngine(), events=bus, session_id=agent_id,
+        )
+
+    orch = SubagentOrchestrator(loop_factory=factory, events=bus)
+    try:
+        aid = orch.spawn('Audit worker settlement against the supplied trace', role='trace_ci')
+        result = orch.await_result(aid)
+        assert result['status'] == orch.get_agent(aid)['status'] == expected
+        assert received == ['incomplete' if expected == 'failed' else 'complete']
+        assert result['content'] == reply
     finally:
         orch.close()

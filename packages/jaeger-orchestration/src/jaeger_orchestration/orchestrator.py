@@ -15,6 +15,7 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -301,6 +302,20 @@ class SubagentOrchestrator:
                 result["role"] = role
                 result["goal_id"] = goal_id
                 verdict = str(result.get("verdict") or "").lower()
+                # Reject a bare promise before recording or publishing a successful settlement.
+                if (
+                    verdict in {"", "complete", "completed"}
+                    and result.get("ok") is not False
+                    and result.get("steps") == 1
+                    and not result.get("tool_calls")
+                    and re.fullmatch(
+                        r"i(?:['’]ll| will) (?:start by|audit|inspect|check|investigate|trace|review|run|fix)\b"
+                        r"[^.!?\n]*[.!]?",
+                        str(result.get("content") or "").strip(), re.IGNORECASE,
+                    )
+                ):
+                    verdict = "incomplete"
+                    result.update(ok=False, verdict=verdict, error="Worker returned only intent without tool execution.")
                 failed = result.get("ok") is False or verdict in {
                     "incomplete", "error", "failed", "budget_exhausted", "loop_halted", "interrupted",
                 }
