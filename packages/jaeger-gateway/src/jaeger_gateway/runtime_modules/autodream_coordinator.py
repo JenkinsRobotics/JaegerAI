@@ -478,14 +478,22 @@ def autodream_http(rt: Any, action: str, body: dict[str, Any]) -> dict[str, Any]
 
 
 def autonomous_maintenance_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
-    """Periodic safe self-maintenance: sync MEMORY.md/USER.md + run AutoDream consolidation & curation."""
+    """Periodic safe self-maintenance: sync MEMORY.md/USER.md, checkpoint SQLite WALs & run AutoDream."""
     if rt.governor.snapshot().get("estop_active"):
         return {"acted": False}
+    from jaeger_reliability.storage_guard import checkpoint_sqlite_databases
+
+    wal_info = checkpoint_sqlite_databases(rt.state_dir) if getattr(rt, "state_dir", None) else {"checked": [], "errors": {}}
     sync_info = sync_memory_md(rt)
     dream = run_autodream_cycle(rt)
     return {
         "acted": True,
-        "summary": f"{dream.get('summary', 'AutoDream complete')} · memory_imported={sync_info.get('imported', 0)}",
+        "summary": (
+            f"{dream.get('summary', 'AutoDream complete')} · "
+            f"memory_imported={sync_info.get('imported', 0)} · "
+            f"wal_checked={len(wal_info.get('checked') or ())}"
+        ),
         "sync": sync_info,
+        "wal_checkpoint": wal_info,
         "autodream": dream,
     }

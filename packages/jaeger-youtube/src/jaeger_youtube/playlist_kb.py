@@ -40,12 +40,14 @@ from typing import Any
 
 from .data_api import _read_key, _request
 from .playlist_kb_store import (
+    collect_playlist_candidates,
     connect_youtube_write_oauth,
     delete_playlist_item_verified,
     index_card_sqlite,
     load_ingested_video_ids,
     load_youtube_write_token,
     mark_video_removed,
+    trim_rolling_overlap,
     verify_card_complete,
 )
 
@@ -229,7 +231,7 @@ def parse_vtt_transcript(vtt_text: str) -> tuple[str, str]:
     lines: list[str] = []
     hook_lines: list[str] = []
     current_sec = 0.0
-    last_line = ""
+    prev_words: list[str] = []
     for raw in (vtt_text or "").splitlines():
         s = raw.strip()
         if not s or s.startswith(("WEBVTT", "Kind:", "Language:", "NOTE")):
@@ -244,12 +246,17 @@ def parse_vtt_transcript(vtt_text: str) -> tuple[str, str]:
         if s.isdigit():
             continue
         clean = _TAG_RE.sub("", s).replace("&amp;", "&").replace("&nbsp;", " ").strip()
-        if not clean or clean == last_line:
+        if not clean:
             continue
-        last_line = clean
-        lines.append(clean)
-        if current_sec <= 35.0:
-            hook_lines.append(clean)
+        cur_words = clean.split()
+        novel = trim_rolling_overlap(prev_words, cur_words)
+        prev_words = cur_words
+        if not novel:
+            continue
+        chunk = " ".join(novel)
+        lines.append(chunk)
+        if current_sec <= 30.0:
+            hook_lines.append(chunk)
     return " ".join(lines), " ".join(hook_lines)
 
 
@@ -578,6 +585,7 @@ def process_playlist_batch(
     model: str = "codex:gpt-6-sol",
     llm_fn: Callable[[str], str] | None = None,
     shared_brain_db: Path | None = None,
+    now: float | None = None,
 ) -> dict[str, Any]:
     """Ingest up to `limit` unlearned videos from `playlist_id`, save cards, and fail-closed handle removal."""
     knowledge_dir.mkdir(parents=True, exist_ok=True)
@@ -585,28 +593,34 @@ def process_playlist_batch(
     refs_db = state_dir / "youtube_references.sqlite3"
     token_path = Path.home() / ".config" / "jaeger-youtube-research" / "youtube-write.json"
     client_path = state_dir / "secrets" / "youtube_oauth_client.json"
+    now_ts = time.time() if now is None else float(now)
 
-    already_ingested = load_ingested_video_ids(refs_db)
-    page_size = min(50, max(limit * 4, 15))
-    candidates: list[VideoMetadata] = []
-    seen_vids: set[str] = set(already_ingested)
-    seen_tokens: set[str] = set()
-    page_token = ""
-    total_results = 0
-    for _ in range(20):
-        batch = fetch_playlist_batch(state_dir, playlist_id, max_items=page_size, page_token=page_token)
-        total_results = max(total_results, int(batch.get("total_results") or 0))
-        for v in batch.get("videos") or []:
-            if v.video_id not in seen_vids:
-                seen_vids.add(v.video_id)
-                candidates.append(v)
-                if len(candidates) >= limit:
-                    break
-        next_tok = str(batch.get("next_page_token") or "").strip()
-        if len(candidates) >= limit or not next_tok or next_tok in seen_tokens:
-            break
-        seen_tokens.add(next_tok)
-        page_token = next_tok
+    paged = collect_playlist_candidates(
+        state_dir=state_dir,
+        refs_db=refs_db,
+        playlist_id=playlist_id,
+        limit=limit,
+        now_ts=now_ts,
+        fetch_fn=fetch_playlist_batch,
+    )
+    if paged.get("deferred"):
+        return {
+            "ok": False,
+            "deferred": True,
+            "reason": paged.get("reason", "quota_exceeded"),
+            "reset_at": paged.get("reset_at", 0.0),
+            "playlist_id": playlist_id,
+            "playlist_total_results": int(paged.get("total_results") or 0),
+            "ingested_count": 0,
+            "removed_count": 0,
+            "has_more": True,
+            "exhausted": False,
+            "items": [],
+        }
+    candidates = list(paged.get("candidates") or [])
+    total_results = int(paged.get("total_results") or 0)
+    has_more = bool(paged.get("has_more"))
+    exhausted = bool(paged.get("exhausted"))
     session_id = _create_internal_session(endpoint_url) if (llm_fn is None and endpoint_url) else ""
 
     write_token = load_youtube_write_token(token_path, client_path) if remove_verified else None
@@ -696,10 +710,13 @@ def process_playlist_batch(
 
     return {
         "ok": True,
+        "deferred": False,
         "playlist_id": playlist_id,
         "playlist_total_results": total_results,
         "ingested_count": len(ingested),
         "removed_count": removed_count,
+        "has_more": has_more,
+        "exhausted": exhausted,
         "write_oauth_connected": write_token is not None,
         "staged_for_removal_count": len(existing_queue),
         "removal_queue_path": str(queue_path),

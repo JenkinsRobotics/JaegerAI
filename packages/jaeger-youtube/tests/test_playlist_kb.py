@@ -267,3 +267,113 @@ def test_process_playlist_batch_paginates_past_known_page_and_skips_unverified_i
     indexed = pkb.load_ingested_video_ids(refs_db)
     assert "new_16" in indexed
     assert "bad_17" not in indexed
+
+
+def test_vtt_rolling_overlap_and_exact_30s_hook_boundary() -> None:
+    vtt = (
+        "WEBVTT\n\n"
+        "00:00:01.000 --> 00:00:04.000\n"
+        "alpha beta\n\n"
+        "00:00:04.000 --> 00:00:07.000\n"
+        "alpha beta\n\n"
+        "00:00:07.000 --> 00:00:10.000\n"
+        "beta gamma\n\n"
+        "00:00:29.500 --> 00:00:31.000\n"
+        "alpha beta\n\n"
+        "00:00:32.000 --> 00:00:35.000\n"
+        "after thirty seconds\n"
+    )
+    full, hook = parse_vtt_transcript(vtt)
+    # Rolling overlap ("beta") trimmed, nonadjacent intentional repeat ("alpha beta") preserved
+    assert full == "alpha beta gamma alpha beta after thirty seconds"
+    # Exact 30s hook excludes 32s cue
+    assert hook == "alpha beta gamma alpha beta"
+    assert "after thirty seconds" not in hook
+
+
+def test_playlist_three_page_cursor_resume_invalid_token_and_quota_deferral(tmp_path: Path, monkeypatch) -> None:
+    import jaeger_youtube.playlist_kb as pkb
+
+    def make_meta(vid: str) -> VideoMetadata:
+        return VideoMetadata(
+            playlist_id="PL3P",
+            playlist_item_id=f"PI_{vid}",
+            video_id=vid,
+            title=f"Video {vid}",
+            channel="Ch",
+            channel_id="UC",
+            published_at="2026-12-01T12:00:00Z",
+            added_at="2026-12-20T12:00:00Z",
+            duration_seconds=120,
+            view_count=100,
+            like_count=5,
+            comment_count=1,
+            like_rate_pct=5.0,
+            comment_rate_pct=1.0,
+            views_per_day=10.0,
+            tags=[],
+            chapters=[],
+            description="",
+            thumbnail_url="",
+            extracted_urls=[],
+        )
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    kb_dir = tmp_path / "kb"
+    calls: list[str] = []
+    fail_quota = {"flag": False}
+    invalidate_tok = {"flag": False}
+
+    def fake_fetch(_sd, _pl, *, max_items=15, page_token=""):
+        calls.append(page_token)
+        if fail_quota["flag"]:
+            raise RuntimeError("HTTP 403 quotaExceeded")
+        if invalidate_tok["flag"] and page_token == "TOK_B":
+            invalidate_tok["flag"] = False
+            raise RuntimeError("HTTP 400 invalid pageToken")
+        if not page_token:
+            return {"playlist_id": "PL3P", "total_results": 3, "next_page_token": "TOK_B", "videos": [make_meta("v1")]}
+        if page_token == "TOK_B":
+            return {"playlist_id": "PL3P", "total_results": 3, "next_page_token": "TOK_C", "videos": [make_meta("v2")]}
+        return {"playlist_id": "PL3P", "total_results": 3, "next_page_token": "", "videos": [make_meta("v3")]}
+
+    monkeypatch.setattr(pkb, "fetch_playlist_batch", fake_fetch)
+    monkeypatch.setattr(
+        pkb,
+        "fetch_transcript_and_assets",
+        lambda meta, assets_dir, extract_keyframes=False: {
+            "transcript": "t", "hook_transcript": "t", "transcript_status": "ok", "coverage": [], "assets": []
+        },
+    )
+    valid_card = "## Subject Knowledge\n- A\n\n## Filmmaking & Cinematography\n- B\n\n## YouTuber Metrics & Packaging\n- C\n" + ("x" * 300)
+    monkeypatch.setattr(pkb, "synthesize_knowledge_card", lambda *_a, **_kw: (valid_card, "llm"))
+
+    t0 = 1_700_000_000.0
+    # Batch 1 ingests v1 and saves cursor TOK_B
+    r1 = pkb.process_playlist_batch(state_dir=state_dir, knowledge_dir=kb_dir, playlist_id="PL3P", limit=1, llm_fn=lambda _: "", now=t0)
+    assert [i["video_id"] for i in r1["items"]] == ["v1"] and r1["has_more"] is True
+
+    # Batch 2 encounters invalid TOK_B, resets to page 1, skips v1, ingests v2
+    invalidate_tok["flag"] = True
+    r2 = pkb.process_playlist_batch(state_dir=state_dir, knowledge_dir=kb_dir, playlist_id="PL3P", limit=1, llm_fn=lambda _: "", now=t0 + 10)
+    assert [i["video_id"] for i in r2["items"]] == ["v2"]
+
+    # Batch 3 hits quotaExceeded -> deferred until UTC midnight
+    fail_quota["flag"] = True
+    r3 = pkb.process_playlist_batch(state_dir=state_dir, knowledge_dir=kb_dir, playlist_id="PL3P", limit=1, llm_fn=lambda _: "", now=t0 + 20)
+    assert r3["ok"] is False and r3["deferred"] is True and r3["reason"] == "quota_exceeded"
+
+    # While deferred, zero API calls are made
+    before_calls = len(calls)
+    r4 = pkb.process_playlist_batch(state_dir=state_dir, knowledge_dir=kb_dir, playlist_id="PL3P", limit=1, llm_fn=lambda _: "", now=t0 + 30)
+    assert r4["deferred"] is True and len(calls) == before_calls
+
+    # After UTC midnight reset, resumes and ingests v3 cleanly
+    fail_quota["flag"] = False
+    r5 = pkb.process_playlist_batch(state_dir=state_dir, knowledge_dir=kb_dir, playlist_id="PL3P", limit=1, llm_fn=lambda _: "", now=r3["reset_at"] + 1)
+    assert [i["video_id"] for i in r5["items"]] == ["v3"] and r5["exhausted"] is True
+
+    # Deleted card on disk is detected and retried on next run (YT-02)
+    Path(r5["items"][0]["card_path"]).unlink()
+    assert "v3" not in pkb.load_ingested_video_ids(state_dir / "youtube_references.sqlite3", require_existing_files=True)

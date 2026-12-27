@@ -98,3 +98,28 @@ Never conflate these states in journals, digests, check-backs, or owner summarie
 | `e1c5a547f` (`feat/010-photo-8645`) | Reconciled on `feat/reliability-parity-phase1` | Updated `FRAME_LIMIT = 12 MiB` + added `gateway.test.ts` regression |
 | `8a05b1612` (`feat/010-photo-8645`) | Reconciled on `feat/reliability-parity-phase1` | Applied large-JPEG reconnect regression test cleanly |
 | `41b5e06c7` (`hermes/dev-mcp-review`) | Reconciled on `feat/reliability-parity-phase1` | Applied opt-in loopback assignment-status MCP reviewer + test |
+
+---
+
+## Completion & Verification Receipts (`feat/reliability-parity-phase1`)
+
+### Completed Code & Regression Suites
+
+- **Phase 1 (Commit `2a6e8a163`):**
+  - `R1-01`–`R1-09`, `R2-04` (Hermes transcript filtering), `R2-06` (compaction >1,000 msgs + bare-intent stub rejection), `pyproject.toml` `uv` workspace exclusion (`packages/jaeger-design-tokens`), `.gitignore` `.jaeger-uploads/`, unmerged branch reconciliation (`e1c5a547f`, `8a05b1612`, `41b5e06c7`).
+  - Regression gate: `packages/jaeger-gateway/tests/test_phase1_reliability_parity.py`.
+- **Phase 2 & Phase 3 (Commit `b3fe7be6e`):**
+  - `R2-01` (fenced `archive_home` vs `submit_with_receipt`), `R2-02` (Hermes `replay_epoch -> authority_epoch` & `snapshot_required` propagation), `R2-03` (durable deterministic `rwake_*` enqueue instead of fragile mailbox steer), `R2-05` (stable `inputId` across unacknowledged photo retries + `J003`–`J008` verified), `R2-06` (group turn partial-reply preservation + real `ResourceGovernor.end_owner_work()` signature fix), `R2-07` / `J018` (recreated-agent history & DM isolation + `CoreGroupStore` project-room membership/join-time isolation).
+  - `R3-01` (unified Codex/Antigravity `/plan` & `/plan <task>` visible `PLAN` mode, persisted across restarts, mixed mutating commands deferred, Proceed auto-exits `PLAN -> AGENT`), `R3-02` (`UX-01` honest Live Office queue copy, `UX-04` removed 12-match slash cap & logged fetch errors, `UX-07`/`UX-08` multi-board mobile Kanban TaskBoard projection & HTTP 409 error propagation).
+  - Regression gates: `packages/jaeger-gateway/tests/test_phase2_reliability_parity.py`, `packages/jaeger-gateway/tests/test_phase3_slash_and_ux_parity.py`, `frontend/nexus/src/chat/fakeGateway.test.ts`.
+- **Phase 4 (Current commit on `feat/reliability-parity-phase1`):**
+  - **Packaging & CI Hygiene:** Removed obsolete `jaeger-os>=0.9.0` from `packages/jaeger-whisper-stt/requirements.txt` and `packages/jaeger-kokoro-tts/requirements.txt`; synced `packages/jaeger-gateway/pyproject.toml` `addons`/`full` extras with `scripts/setup.py`; added explicit `J009` `jaeger_gateway/compat/hermes/phone_media.py` Core wheel check in `dev/tests/check_portable_core.py`; aligned `dev/scripts/run_tests.sh` (removed nonexistent `packages/jaeger-agent` & `packages/jaeger-os`); wired `apps/ios` `swift test` and `SECURITY.md` `pip-audit` job into `.github/workflows/ci.yml`; fixed `NotAppKeyWarning` hotspots (`STATE_DIR_KEY`, `PHONE = web.RequestKey`); caught `jaeger-mcp-connect` `TimeoutError`; auto-refreshed `build-provenance.json` on gateway startup in `serve_launcher.py`; fixed `prompt.submit` `queued` flag race when head turn has not yet popped from `_queues`.
+  - **Security, Infra (`INF-01`–`INF-05`), & Recovery Drills:** Wired `jaeger_authority.evaluate_cloud_egress` privacy classifier at the outbound model-routing boundary (`turn_runner.py`); wired live `StartupWatchdog.reap_stale_orphans()` (`INF-01`), startup `rescue_corrupt_json_files()` & maintenance `checkpoint_sqlite_databases()` (`INF-02`), JWT/OAuth expiry + xAI/YouTube coverage in `oauth_health.py` (`INF-03`), restart-persistent `DeliveryCircuitBreaker` (`INF-04`), and continuous `ConfigHotReloader` polling in `scheduler_loop` + live `/v1/system/stability` exposure (`INF-05`); added `expected_attempt` & `now` fencing to `TaskBoard.move` and `board_worker_coordinator.py` with all 3 controlled-clock recovery drills (`packages/jaeger-gateway/tests/test_phase4b_security_infra_recovery.py`).
+  - **Qualification & YouTube Pipeline (`J011`, `J014`, `YT-01`–`YT-07`):** Verified `J011` (`test_subsystem_isolation.py` 6/6) and `J014` (`test_workbench_cognition.py` 3/3); implemented rolling VTT overlap deduplication + exact 30s hook boundary, persisted playlist cursor resume + invalid-token recovery, missing-card disk verification, and UTC-midnight quota exhaustion deferral in `packages/jaeger-youtube` with full offline tests (`packages/jaeger-youtube/tests/test_playlist_kb.py`).
+
+### Residual Environment / Operator-Only Items (Explicitly Out of Offline Code Scope)
+
+- **Live Gateway Deployment:** Production Gateway PID `30920` on `feat/stable-working-sessions` (`2b4cd59d2`) and `~/.jaeger/` were intentionally left untouched pending owner approval to merge/deploy.
+- **Installed Venv Metadata (`pip check`):** Source `requirements.txt` for `jaeger-whisper-stt` and `jaeger-kokoro-tts` no longer require `jaeger-os`; re-installing those two optional packages into `~/.jaeger/venv` (or a fresh `./install.sh`) updates the installed `.dist-info/METADATA`.
+- **Authenticated Live Hardware & Connectors:** Voice, Droid, Stream Deck, iPhone/iPad physical device pairing (`INF-06`), and live YouTube/OAuth connectors require owner-authenticated hardware/credentials and remain explicitly uncertified until tested live by the owner.
+- **Untracked `studio-core/`:** Left untouched pending owner disposition (track, move, or remove).

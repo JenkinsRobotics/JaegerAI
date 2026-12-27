@@ -51,7 +51,7 @@ from .routes_embodiment import register_embodiment_routes
 from .routes_feed_youtube import register_feed_youtube_routes
 from .routes_grokbot import register_grokbot_routes
 from .routes_groups_core import register_core_groups_routes
-from .routes_helpers import ACTOR_KEY, SCOPES_KEY, external_session_guard, is_owner_actor
+from .routes_helpers import ACTOR_KEY, SCOPES_KEY, STATE_DIR_KEY, external_session_guard, is_owner_actor
 from .routes_identity import register_identity_routes
 from .routes_intake import register_intake_routes
 from .routes_jobs_routines import register_jobs_routines_routes
@@ -672,7 +672,10 @@ def create_gateway_app(
     register_paperclip_adapter_routes(app)
     register_worldview_routes(app, store=store, hub=hub, worldview_provider=worldview_provider)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
-    app["state_dir"] = _parity_state_dir
+    app[STATE_DIR_KEY] = _parity_state_dir
+    if navigation_runtime is not None:
+        from .compat.hermes.routes_hermes_parity import STABILITY_RUNTIME_KEY
+        app[STABILITY_RUNTIME_KEY] = navigation_runtime
     if global_bus is not None and hasattr(global_bus, "on_event"):
         from .routes_nexus_v1 import sync_approval_mode_from_autonomy
 

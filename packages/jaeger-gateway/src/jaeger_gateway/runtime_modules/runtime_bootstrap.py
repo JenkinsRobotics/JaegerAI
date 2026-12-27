@@ -151,6 +151,16 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.portable_core = portable_core
     rt.state_dir = resolve_effective_state_dir(state_dir, portable_core=portable_core)
     rt.state_dir.mkdir(parents=True, exist_ok=True)
+    from jaeger_reliability.storage_guard import rescue_corrupt_json_files
+    from .config_hot_reload import ConfigHotReloader
+    from .process_watchdog import StartupWatchdog
+
+    rt.process_watchdog = StartupWatchdog(state_dir=rt.state_dir)
+    rt.process_watchdog.reap_stale_orphans()
+    rescued_json = rescue_corrupt_json_files(rt.state_dir)
+    if rescued_json:
+        logger.warning("Quarantined %d corrupt state JSON file(s) at boot: %s", len(rescued_json), rescued_json)
+    rt.process_watchdog.mark("state_dir_verified")
     load_secrets_into_env(rt.state_dir)
     rt.provider_config = ProviderConfigStore(rt.state_dir)
     rt.provider_rests = SharedProviderRestRegistry()
@@ -276,6 +286,14 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.world = WorldModelStore(rt.state_dir)
     rt.identity = IdentityStore(rt.state_dir)
     rt.modules = ModuleToggleRegistry(rt.state_dir)
+    rt.config_reloader = ConfigHotReloader(state_dir=rt.state_dir)
+    rt.config_reloader.on_change("model_routing.json", lambda _fn, _data: rt.routing.load())
+    rt.config_reloader.on_change("modules.json", lambda _fn, _data: rt.modules.snapshot())
+    from jaeger_orchestration.delivery_circuit_breaker import DeliveryCircuitBreaker
+
+    rt.delivery_circuit_breaker = DeliveryCircuitBreaker(
+        state_path=rt.state_dir / "delivery_circuit_state.json",
+    )
 
 
 def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
@@ -558,6 +576,8 @@ def _init_tools_models_and_coordinator(
     rt._scheduler_stop = threading.Event()
     rt._scheduler_thread = None
     rt.subsystem_supervisor = build_runtime_subsystem_supervisor(rt, portable_core=portable_core)
+    if getattr(rt, "process_watchdog", None) is not None:
+        rt.process_watchdog.mark_ready()
 
 
 def bootstrap_runtime(

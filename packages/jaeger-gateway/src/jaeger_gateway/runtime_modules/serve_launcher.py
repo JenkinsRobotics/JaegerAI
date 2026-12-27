@@ -497,6 +497,13 @@ async def run_serve_modular_gateway(
             await rt_web.TCPSite(ui_runner, ui_host, ui_port).start()
         if startup_watchdog is not None:
             startup_watchdog.disarm(reason="listeners_bound")
+        try:
+            from ..build_provenance import collect_build_provenance, write_provenance_receipt
+
+            prov_state_dir = getattr(runtime, "state_dir", None) or effective_state_dir
+            write_provenance_receipt(prov_state_dir, collect_build_provenance(state_dir=prov_state_dir))
+        except OSError as exc:
+            logger.debug("Skipping build provenance receipt refresh on boot: %s", exc)
 
         gw_host_fmt = f"[{gw_host}]" if ":" in gw_host and not gw_host.startswith("[") else gw_host
         ui_host_fmt = f"[{ui_host}]" if ":" in ui_host and not ui_host.startswith("[") else ui_host

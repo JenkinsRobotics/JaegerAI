@@ -36,18 +36,26 @@ business = ["jaeger-business"]
 minecraft = ["jaeger-embodiment-minecraft"]
 addons = [
     "jaeger-avatar",
+    "jaeger-choreography",
     "jaeger-droid",
     "jaeger-hardware",
+    "jaeger-satellite",
     "jaeger-vision",
+    "jaeger-wake",
+    "jaeger-worldview",
     "jaeger-youtube",
 ]
 full = [
     "jaeger-avatar",
     "jaeger-business",
+    "jaeger-choreography",
     "jaeger-droid",
     "jaeger-embodiment-minecraft",
     "jaeger-hardware",
+    "jaeger-satellite",
     "jaeger-vision",
+    "jaeger-wake",
+    "jaeger-worldview",
     "jaeger-youtube",
 ]
 

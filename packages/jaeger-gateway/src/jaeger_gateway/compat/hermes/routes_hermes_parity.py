@@ -29,6 +29,7 @@ from ...settings_providers import get_disconnected_providers, list_provider_endp
 
 logger = logging.getLogger(__name__)
 PROVIDERS_INFO_GETTER_KEY: web.AppKey[Any] = web.AppKey("hermes_parity_providers_getter", object)
+STABILITY_RUNTIME_KEY: web.AppKey[Any] = web.AppKey("hermes_parity_stability_runtime", object)
 
 
 def _safe_repo_dir(raw: str | None, default_repo: Path) -> Path:
@@ -508,15 +509,20 @@ def _register_local_and_provider_parity_routes(
 
         disk = await asyncio.to_thread(check_disk_space, state_dir, min_free_gb=10.0)
         auth = await asyncio.to_thread(check_provider_auth_health, state_dir, check_gh=True)
-        reloader = ConfigHotReloader(state_dir=state_dir)
-        wd = StartupWatchdog(state_dir=state_dir)
-        wd.mark_ready()
+        rt = request.app.get(STABILITY_RUNTIME_KEY)
+        reloader = getattr(rt, "config_reloader", None) or ConfigHotReloader(state_dir=state_dir)
+        wd = getattr(rt, "process_watchdog", None)
+        if wd is None:
+            wd = StartupWatchdog(state_dir=state_dir)
+            wd.mark_ready()
+        breaker = getattr(rt, "delivery_circuit_breaker", None)
         return web.json_response({
             "ok": disk.ok and auth.get("ok", True),
             "disk": disk.to_dict(),
             "auth_health": auth,
             "config_watcher": reloader.snapshot(),
             "watchdog": wd.snapshot(),
+            "delivery_circuit_breaker": breaker.snapshot() if breaker is not None else None,
         })
 
     app.router.add_get("/v1/local-models/status", local_models_status_get)

@@ -1016,20 +1016,20 @@ class TaskBoard:
         text: str = "",
         minutes: float | None = None,
         verification: Mapping[str, Any] | None = None,
+        expected_attempt: int | None = None,
+        now: float | None = None,
     ) -> TaskBoardItem:
         """Apply a validated state transition (OpenMausBot `applyMove` semantics)."""
         act = str(action or "").strip().lower()
-        now = time.time()
+        now = time.time() if now is None else float(now)
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
             if row is None:
-                raise BoardError(
-                    "board_not_found",
-                    f"Board item not found: {item_id}. Call task_board_list first to verify real tb_* IDs; do not pass markdown defect-register IDs.",
-                    status=404,
-                )
+                raise BoardError("board_not_found", f"Board item not found: {item_id}. Call task_board_list first to verify real tb_* IDs; do not pass markdown defect-register IDs.", status=404)
             item = _row_to_item(row)
+            if expected_attempt is not None and item.attempts != int(expected_attempt):
+                raise BoardError("board_stale_attempt", f"Stale attempt {expected_attempt} does not match current attempt {item.attempts}.", status=409)
             is_owner = actor_kind == "owner"
             is_disp = actor_kind == "dispatcher"
             is_holder = actor_kind == "bot" and bool(actor_id) and item.holder == actor_id
@@ -2199,7 +2199,7 @@ class TaskBoardDispatcher:
                 if self._is_item_active(item.item_id):
                     continue
                 try:
-                    self._board.move(item.item_id, "release", actor_kind="dispatcher")
+                    self._board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, now=t)
                     reconciled += 1
                 except BoardError:
                     pass
@@ -2239,7 +2239,7 @@ class TaskBoardDispatcher:
                     continue
                 note = item.later_note or "Scheduled check-back is due."
                 try:
-                    woken_item = self._board.move(item.item_id, "wake", actor_kind="dispatcher", bot_id=bot)
+                    woken_item = self._board.move(item.item_id, "wake", actor_kind="dispatcher", bot_id=bot, now=t)
                 except BoardError:
                     continue
                 if self._start_item(woken_item, bot, note):
@@ -2248,7 +2248,7 @@ class TaskBoardDispatcher:
                     busy_bots.add(bot)
                 else:
                     try:
-                        self._board.move(item.item_id, "release", actor_kind="dispatcher")
+                        self._board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=woken_item.attempts, now=t)
                     except BoardError:
                         pass
 
@@ -2273,7 +2273,7 @@ class TaskBoardDispatcher:
                 if not chosen:
                     continue
                 try:
-                    taken = self._board.move(item.item_id, "take", actor_kind="dispatcher", bot_id=chosen)
+                    taken = self._board.move(item.item_id, "take", actor_kind="dispatcher", bot_id=chosen, now=t)
                 except BoardError:
                     continue
                 if self._start_item(taken, chosen, ""):
@@ -2282,7 +2282,7 @@ class TaskBoardDispatcher:
                     busy_bots.add(chosen)
                 else:
                     try:
-                        self._board.move(item.item_id, "release", actor_kind="dispatcher")
+                        self._board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=taken.attempts, now=t)
                     except BoardError:
                         pass
 

@@ -7,6 +7,7 @@ from collections import deque
 from pathlib import Path
 import secrets
 import time
+from typing import Any
 
 from aiohttp import web
 
@@ -21,7 +22,7 @@ _LOG = logging.getLogger(__name__)
 
 CHAT_WS = web.AppKey("jaeger_chat_socket", object)
 PHONE_SESSIONS = web.AppKey("phone_session_list", object)
-PHONE = web.AppKey("phone_session", object)
+PHONE: Any = web.RequestKey("phone_session", object) if hasattr(web, "RequestKey") else "phone_session"
 PHONE_METHODS = CHAT_READS | frozenset({
     "connectors.accounts", "mcp.servers.list", "delegation.status",
     "session.close", "session.active_list", "model.options", "models.list", "projects.list", "projects.tree", "display.status", "groups.capabilities", "groups.list",

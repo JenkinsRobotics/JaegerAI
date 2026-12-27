@@ -77,13 +77,17 @@ def check_same_version_upgrade(work: Path, python: Path, install: list[str]) -> 
         path.write_text("# stale build with the same package version\n", encoding="utf-8")
     subprocess.run(install, cwd=work, check=True, timeout=240)
     checked = 0
+    saw_phone_media = False
     for artifact in sorted((work / "wheelhouse").glob("*.whl")):
         with ZipFile(artifact) as wheel:
             for name in wheel.namelist():
+                if name == "jaeger_gateway/compat/hermes/phone_media.py":
+                    saw_phone_media = True
                 if name.endswith(".py"):
                     assert (purelib / name).read_bytes() == wheel.read(name), f"Stale Core module after reinstall: {name}"
                     checked += 1
     assert checked >= 3
+    assert saw_phone_media, "jaeger_gateway wheel missing compat/hermes/phone_media.py (J009)"
     print(f"Verified {checked} installed Python files after a same-version Core upgrade.")
 
 

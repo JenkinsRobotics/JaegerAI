@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 ACTOR_KEY: Any = web.RequestKey("actor", str) if hasattr(web, "RequestKey") else "actor"
 SCOPES_KEY: Any = web.RequestKey("scopes", frozenset) if hasattr(web, "RequestKey") else "scopes"
+STATE_DIR_KEY: Any = web.AppKey("state_dir", object) if hasattr(web, "AppKey") else "state_dir"
 
 
 def owner_local_only(request: web.Request) -> bool:

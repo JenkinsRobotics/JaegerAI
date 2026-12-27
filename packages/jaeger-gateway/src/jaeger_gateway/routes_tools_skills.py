@@ -308,11 +308,16 @@ def register_tools_skills_routes(
         )
         if isinstance(res, dict) and res.get("ok", True) and res.get("autonomy_mode"):
             from pathlib import Path
+            from .routes_helpers import STATE_DIR_KEY
             from .routes_nexus_v1 import sync_approval_mode_from_autonomy
 
             sdir = getattr(tool_workspace, "state_dir", None)
-            if sdir is None and request.app.get("state_dir") is not None:
-                sdir = Path(request.app["state_dir"])
+            if sdir is None:
+                raw_sdir = request.app.get(STATE_DIR_KEY)
+                if raw_sdir is None and isinstance(request.app, dict):
+                    raw_sdir = request.app.get("state_dir")
+                if raw_sdir is not None:
+                    sdir = Path(raw_sdir)
             sync_approval_mode_from_autonomy(request.app, sdir, str(res.get("autonomy_mode")))
         return web.json_response(res, status=200 if res.get("ok", True) else 400)
 

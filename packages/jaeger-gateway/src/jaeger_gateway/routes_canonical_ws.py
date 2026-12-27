@@ -589,7 +589,9 @@ class CanonicalRpcAuthority:
 
         qstate = self._coordinator.queue_state(params.session_id)
         q_ids = [item["request_id"] for item in qstate.get("queue", ())]
-        queued = bool(qstate.get("active")) and (rid in q_ids)
+        is_active = bool(qstate.get("active"))
+        queued = (rid in q_ids) and (is_active or q_ids.index(rid) > 0)
+        queue_position = (q_ids.index(rid) + 1) if (is_active and rid in q_ids) else (q_ids.index(rid) if queued else 0)
         gen = max(self._coordinator.active_generation(params.session_id), self._hub.current_generation(params.session_id))
         return {
             "admitted": True,
@@ -598,7 +600,7 @@ class CanonicalRpcAuthority:
             "request_id": rid,
             "execution_generation": gen,
             "queued": queued,
-            "queue_position": (q_ids.index(rid) + 1) if queued else 0,
+            "queue_position": queue_position,
             "replayed": replayed,
             "refusal_reason": None,
         }

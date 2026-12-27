@@ -599,6 +599,7 @@ def scheduler_loop(rt: Any) -> None:
     observed: dict[str, float] = {}
     next_scan = 0.0
     next_mail_poll = 0.0
+    next_config_poll = 0.0
     while not rt._scheduler_stop.wait(timeout=0.5):
         try:
             now = time.monotonic()
@@ -606,6 +607,10 @@ def scheduler_loop(rt: Any) -> None:
                 next_scan = now + CHECK_INTERVAL_S
                 check_claims(rt, observed, now)
                 plan_catch_up(rt)
+            reloader = getattr(rt, "config_reloader", None)
+            if reloader is not None and now >= next_config_poll:
+                next_config_poll = now + 5.0
+                reloader.poll_once()
             mail_enabled = bool(getattr(rt, "apple_mail_poll_enabled", False)) or (
                 os.environ.get("JAEGER_APPLE_MAIL_POLL_ENABLED", "").strip().lower() in ("1", "true", "yes")
             )

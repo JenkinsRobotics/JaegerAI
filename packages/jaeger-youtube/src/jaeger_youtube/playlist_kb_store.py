@@ -133,14 +133,36 @@ def verify_card_complete(card_path: Path) -> bool:
     )
 
 
-def load_ingested_video_ids(refs_db: Path) -> set[str]:
+def load_ingested_video_ids(
+    refs_db: Path,
+    *,
+    require_existing_files: bool = True,
+    verify_files: bool = False,
+) -> set[str]:
     if not refs_db.is_file():
         return set()
     with sqlite3.connect(refs_db) as conn:
         tbls = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         if "playlist_kb_cards" not in tbls:
             return set()
-        return {r[0] for r in conn.execute("SELECT video_id FROM playlist_kb_cards").fetchall()}
+        rows = conn.execute(
+            "SELECT video_id, card_path, removed_from_playlist FROM playlist_kb_cards"
+        ).fetchall()
+    valid: set[str] = set()
+    for vid, cpath_raw, removed in rows:
+        if removed:
+            valid.add(str(vid))
+            continue
+        cpath = Path(str(cpath_raw or "")) if cpath_raw else None
+        if verify_files:
+            if cpath is not None and verify_card_complete(cpath):
+                valid.add(str(vid))
+        elif require_existing_files and cpath is not None:
+            if cpath.is_file():
+                valid.add(str(vid))
+        else:
+            valid.add(str(vid))
+    return valid
 
 
 def mark_video_removed(refs_db: Path, video_id: str) -> None:
@@ -308,12 +330,126 @@ def delete_playlist_item_verified(
         return False, str(exc)
 
 
+def trim_rolling_overlap(prev_words: list[str], cur_words: list[str]) -> list[str]:
+    """Strip only rolling suffix/prefix overlap against the immediately preceding cue."""
+    if not prev_words or not cur_words:
+        return cur_words
+    prev_low = [w.lower() for w in prev_words]
+    cur_low = [w.lower() for w in cur_words]
+    for k in range(min(len(prev_low), len(cur_low)), 0, -1):
+        if prev_low[-k:] == cur_low[:k]:
+            return cur_words[k:]
+    return cur_words
+
+
+def _next_utc_midnight(now_ts: float) -> float:
+    from datetime import UTC, datetime
+
+    dt = datetime.fromtimestamp(now_ts, tz=UTC)
+    return datetime(dt.year, dt.month, dt.day, tzinfo=UTC).timestamp() + 86400.0
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else {}
+    except (OSError, ValueError) as exc:
+        logger.debug("Could not parse JSON state at %s: %s", path, exc)
+        return {}
+
+
+def _write_json_dict(path: Path, data: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def collect_playlist_candidates(
+    *,
+    state_dir: Path,
+    refs_db: Path,
+    playlist_id: str,
+    limit: int,
+    now_ts: float,
+    fetch_fn: Any,
+) -> dict[str, Any]:
+    """Page through a playlist with persisted cursor resume, invalid-token reset, and quota deferral."""
+    quota_path = state_dir / "youtube_quota_state.json"
+    reset_at = float(_read_json_dict(quota_path).get("reset_at") or 0.0)
+    if reset_at > now_ts:
+        return {"deferred": True, "reason": "quota_exceeded", "reset_at": reset_at, "candidates": [], "total_results": 0, "has_more": True, "exhausted": False}
+
+    cursor_path = state_dir / "youtube_playlist_cursors.json"
+    cursors = _read_json_dict(cursor_path)
+    seen_vids = set(load_ingested_video_ids(refs_db, require_existing_files=True))
+    page_size = min(50, max(limit * 4, 15))
+    candidates: list[Any] = []
+    seen_tokens: set[str] = set()
+    page_token = str(cursors.get(playlist_id) or "").strip()
+    total_results = 0
+    has_more = False
+    exhausted = False
+    for _ in range(20):
+        try:
+            batch = fetch_fn(state_dir, playlist_id, max_items=page_size, page_token=page_token)
+        except Exception as exc:
+            low = str(exc).lower()
+            if "quotaexceeded" in low or "dailylimitexceeded" in low or "quota" in low:
+                next_reset = _next_utc_midnight(now_ts)
+                _write_json_dict(quota_path, {"reset_at": next_reset, "recorded_at": now_ts, "error": str(exc)[:240]})
+                return {"deferred": True, "reason": "quota_exceeded", "reset_at": next_reset, "candidates": [], "total_results": total_results, "has_more": True, "exhausted": False}
+            if page_token and ("pagetoken" in low or "invalid page token" in low or "invalidtoken" in low):
+                page_token = ""
+                cursors.pop(playlist_id, None)
+                _write_json_dict(cursor_path, cursors)
+                continue
+            raise
+        total_results = max(total_results, int(batch.get("total_results") or 0))
+        page_videos = list(batch.get("videos") or [])
+        for idx, v in enumerate(page_videos):
+            if v.video_id not in seen_vids:
+                seen_vids.add(v.video_id)
+                candidates.append(v)
+                if len(candidates) >= limit:
+                    if any(rem.video_id not in seen_vids for rem in page_videos[idx + 1 :]):
+                        has_more = True
+                    break
+        next_tok = str(batch.get("next_page_token") or "").strip()
+        if len(candidates) >= limit:
+            if not has_more and next_tok:
+                has_more = True
+                cursors[playlist_id] = next_tok
+            elif has_more:
+                cursors[playlist_id] = page_token
+            else:
+                cursors.pop(playlist_id, None)
+                exhausted = True
+            _write_json_dict(cursor_path, cursors)
+            break
+        if not next_tok or next_tok in seen_tokens:
+            cursors.pop(playlist_id, None)
+            _write_json_dict(cursor_path, cursors)
+            exhausted = True
+            has_more = False
+            break
+        seen_tokens.add(next_tok)
+        page_token = next_tok
+        cursors[playlist_id] = next_tok
+        _write_json_dict(cursor_path, cursors)
+    return {"deferred": False, "candidates": candidates, "total_results": total_results, "has_more": has_more, "exhausted": exhausted}
+
+
 __all__ = [
     "YOUTUBE_WRITE_SCOPE",
+    "collect_playlist_candidates",
     "delete_playlist_item_verified",
     "index_card_sqlite",
     "load_ingested_video_ids",
     "load_youtube_write_token",
     "mark_video_removed",
+    "trim_rolling_overlap",
     "verify_card_complete",
 ]

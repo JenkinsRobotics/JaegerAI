@@ -390,8 +390,14 @@ def build_runtime_subsystem_supervisor(
         if getattr(rt, "channel_ingress", None) is not None:
             rt.channel_ingress.start()
         if getattr(rt, "mcp", None) is not None and getattr(rt, "tools", None) is not None:
+            def _connect_mcp_bg() -> None:
+                try:
+                    rt.mcp.register_into_registry(rt.tools)
+                except (TimeoutError, OSError, RuntimeError) as exc:
+                    logger.warning("Background MCP connect skipped/timed out: %s", exc)
+
             threading.Thread(
-                target=lambda: rt.mcp.register_into_registry(rt.tools),
+                target=_connect_mcp_bg,
                 name="jaeger-mcp-connect",
                 daemon=True,
             ).start()

@@ -15,26 +15,15 @@ from dataclasses import replace
 from functools import partial
 from typing import Any
 
+from jaeger_authority import evaluate_cloud_egress
 from jaeger_checkpoints import TurnDiffTracker
-from jaeger_cognition import (
-    IdentityProfile,
-    compile_layered_system_prompt,
-)
+from jaeger_cognition import IdentityProfile, compile_layered_system_prompt
 from jaeger_cognition.owner_model import PROFILE_DIRECTIVE
 from jaeger_loop import (
-    AgentLoop,
-    AgentMode,
-    PlanModeMiddleware,
-    ShellHookMiddleware,
-    load_shell_hooks,
-    mode_system_note,
+    AgentLoop, AgentMode, PlanModeMiddleware, ShellHookMiddleware, load_shell_hooks, mode_system_note,
 )
 from jaeger_loop.toolsets import DomainToolsetRouter
-from jaeger_models import (
-    estimate_local_model_gb,
-    infer_local_model_backend,
-    is_cloud_model_id,
-)
+from jaeger_models import estimate_local_model_gb, infer_local_model_backend, is_cloud_model_id
 
 _HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE = re.compile(
     r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
@@ -295,8 +284,6 @@ def _execute_turn_inner(
         if expanded is not None:
             workflow_prompt, workflow_meta = expanded
             if workflow_meta.get("plan_review_only"):
-                from .execution_mode_service import set_session_mode
-
                 set_session_mode(rt, session_id, "plan")
             if workflow_meta.get("goal_mode") and not workflow_meta.get("read_only_turn") and owner_actions:
                 # Inline `/goal` anywhere in a prompt also persists the goal durably!
@@ -320,9 +307,10 @@ def _execute_turn_inner(
         session_model_override = ""
         session_local_only = False
     routing_cfg_pre = rt.routing.load()
+    privacy_blocked = not evaluate_cloud_egress(prompt or "", local_only_mode=session_local_only).cloud_allowed
     sensitive_local_required = session_local_only or (
         bool(getattr(routing_cfg_pre, "jev_sensitive_local_only", True))
-        and bool(_HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE.search(prompt or ""))
+        and (privacy_blocked or bool(_HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE.search(prompt or "")))
     )
     requested_model_id = (
         str(client_controls.model or "").strip()

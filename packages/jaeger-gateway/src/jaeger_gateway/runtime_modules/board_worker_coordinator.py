@@ -389,51 +389,31 @@ def launch_board_assignment(
                     logger.debug("Suppressed exception", exc_info=True)
 
             cur_item = rt.task_board.get(item.item_id)
-            if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None:
+            if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None and cur_item.attempts == item.attempts:
                 if asg.get("status") == "queued" and asg.get("outcome") == "continue":
                     if rt.task_board.is_plan_paused(item.goal_id):
                         if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
                             rt._active_board_items.pop(item.item_id, None)
-                        rt.task_board.move(item.item_id, "release", actor_kind="dispatcher",
-                                             text="Plan paused before the next slice.")
+                        rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Plan paused before the next slice.")
                         return
-                    launch_board_assignment(
-                        rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600],
-                    )
+                    launch_board_assignment(rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600])
                     return
                 if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
                     rt._active_board_items.pop(item.item_id, None)
                 if asg.get("outcome") == "stalled":
-                    rt.task_board.move(
-                        item.item_id,
-                        "failed",
-                        actor_kind="dispatcher",
-                        text=str(asg.get("outcome_detail") or "Stopped: no progress"),
-                    )
+                    rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or "Stopped: no progress"))
                 elif asg.get("status") == "needs_input":
-                    rt.task_board.move(item.item_id, "ask", actor_kind="dispatcher", text=needs_q)
+                    rt.task_board.move(item.item_id, "ask", actor_kind="dispatcher", expected_attempt=item.attempts, text=needs_q)
                 elif asg.get("status") == "failed":
-                    rt.task_board.move(
-                        item.item_id,
-                        "failed",
-                        actor_kind="dispatcher",
-                        text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"),
-                        verification=ev.verification,
-                    )
+                    rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"), verification=ev.verification)
                 elif asg.get("status") == "completed" and (
                     ev.verification.get("status") == "verified" or (not item.completion and ev.ok_tool_calls > 0 and summary)
                 ):
-                    rt.task_board.move(item.item_id, "done", actor_kind="dispatcher",
-                                         text=summary[:1200], verification=ev.verification)
+                    rt.task_board.move(item.item_id, "done", actor_kind="dispatcher", expected_attempt=item.attempts, text=summary[:1200], verification=ev.verification)
                     if item.goal_id:
                         sync_goal_from_task_board(rt, item.goal_id)
                 elif asg.get("status") not in ("waiting", "resume", "cancelled"):
-                    rt.task_board.move(
-                        item.item_id,
-                        "release",
-                        actor_kind="dispatcher",
-                        text="Ended without verified tool execution or settlement.",
-                    )
+                    rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Ended without verified tool execution or settlement.")
 
             _emit_board_settlement(
                 rt,

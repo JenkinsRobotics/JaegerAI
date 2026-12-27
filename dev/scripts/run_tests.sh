@@ -40,7 +40,10 @@ cd "$REPO"
 if [ -x /opt/homebrew/bin/git ]; then
     export PATH="/opt/homebrew/bin:${PATH}"
 fi
-export PYTHONPATH="${REPO}/packages/jaeger-agent:${REPO}/packages/jaeger-os:${REPO}${PYTHONPATH:+:${PYTHONPATH}}"
+# NOTE: `./jaeger verify ci` (scripts/verify.sh) is the canonical CI runner.
+# Discover active standalone package src directories dynamically.
+_DISCOVERED_SRC="$(python3 -B "${REPO}/scripts/discover_packages.py" --src-paths --abs 2>/dev/null || true)"
+export PYTHONPATH="${_DISCOVERED_SRC:+${_DISCOVERED_SRC}:}${REPO}${PYTHONPATH:+:${PYTHONPATH}}"
 
 # ── env hygiene ────────────────────────────────────────────────────
 
@@ -150,11 +153,9 @@ while [ $# -gt 0 ]; do
             ;;
         --security)
             EXTRA_ARGS+=(
-                "dev/tests/jaeger_ai/core/test_skills_guard.py"
-                "dev/tests/jaeger_ai/core/test_gateway_cross_site.py"
-                "dev/tests/jaeger_ai/core/test_gateway_approval_expiry.py"
-                "dev/tests/jaeger_ai/core/test_webapp_signin.py"
-                "packages/jaeger-agent/tests/security/"
+                "packages/jaeger-gateway/tests/test_security_boundaries.py"
+                "packages/jaeger-authority/tests/"
+                "dev/tests/test_personal_data_hygiene.py"
             )
             MARKER_EXPR=""
             EXPLICIT=1
@@ -319,17 +320,22 @@ printf '[run_tests] %s\n' "${CMD[*]}" >&2
 # Each entry is a package root; its own pyproject testpaths select the tests,
 # exactly as ``cd <package> && pytest`` would.
 PACKAGE_SUITES=(
-    "packages/jaeger-agent"
-    "packages/jaeger-os"
     "packages/jaeger-kokoro-tts"
     "packages/jaeger-whisper-stt"
 )
 if [ -n "$PACKAGE_ONLY" ]; then
     case "$PACKAGE_ONLY" in
-        agent|os|kokoro-tts|whisper-stt) PACKAGE_SUITES=("packages/jaeger-${PACKAGE_ONLY}") ;;
+        kokoro-tts|whisper-stt) PACKAGE_SUITES=("packages/jaeger-${PACKAGE_ONLY}") ;;
         kokoro) PACKAGE_SUITES=("packages/jaeger-kokoro-tts") ;;
         whisper) PACKAGE_SUITES=("packages/jaeger-whisper-stt") ;;
-        *) echo "[run_tests] unknown package '${PACKAGE_ONLY}' (agent|os|kokoro|whisper)" >&2; exit 2 ;;
+        *)
+            if [ -d "packages/jaeger-${PACKAGE_ONLY}" ]; then
+                PACKAGE_SUITES=("packages/jaeger-${PACKAGE_ONLY}")
+            else
+                echo "[run_tests] unknown package '${PACKAGE_ONLY}' (kokoro|whisper|<package-suffix>)" >&2
+                exit 2
+            fi
+            ;;
     esac
 fi
 

@@ -11,16 +11,8 @@
 # module.yaml's requires_libraries for the exact probe set the
 # availability gate checks.
 
-# --- framework (git dependency — JaegerOS has no PyPI releases yet).
-# PEP 508 direct reference, not `-e ../JaegerOS` — setuptools' dynamic-
-# dependencies file parser only accepts requirement specifiers, not
-# A PLAIN specifier, deliberately: JaegerOS is absorbed into the JaegerAI
-# monorepo at packages/jaeger-os and installed from that path before this
-# engine is. A `git+https://...` direct reference here would make pip fetch a
-# SECOND copy of JaegerOS from the network even though one is already
-# installed, putting two jaeger_os packages on sys.path with no defined
-# winner. Keep this a version range so the local package satisfies it. ---
-jaeger-os>=0.9.0
+# --- framework ---
+# Standalone package: uses in-package `_bus_compat.py` (no external jaeger-os wheel required).
 
 # --- the Whisper engine itself ---
 pywhispercpp>=1.4
