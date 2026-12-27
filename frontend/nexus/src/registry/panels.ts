@@ -1,3 +1,4 @@
+import { findDestination } from './destinations.ts';
 // Declarative Dockable Panel Registry — Single source of truth for every panel
 // that can be opened in any Workbench group, dragged between groups, or added via the '+' menu.
 
@@ -39,7 +40,7 @@ export type PanelDef = {
 export const PANEL_REGISTRY: readonly PanelDef[] = [
   {
     id: 'chat',
-    label: 'Chat',
+    label: findDestination('chat')!.label,
     category: 'primary',
     inAddMenu: false,
     protected: true,
@@ -94,7 +95,7 @@ export const PANEL_REGISTRY: readonly PanelDef[] = [
   },
   {
     id: 'logs',
-    label: 'Logs',
+    label: findDestination('logs')!.label,
     category: 'extended',
     inAddMenu: true,
     minWidthPx: 280,
@@ -103,7 +104,7 @@ export const PANEL_REGISTRY: readonly PanelDef[] = [
   },
   {
     id: 'routines',
-    label: 'Routines',
+    label: findDestination('routines')!.label,
     category: 'extended',
     inAddMenu: true,
     minWidthPx: 280,
@@ -112,7 +113,7 @@ export const PANEL_REGISTRY: readonly PanelDef[] = [
   },
   {
     id: 'work',
-    label: 'Work & Queue',
+    label: findDestination('work')!.label,
     category: 'extended',
     inAddMenu: true,
     minWidthPx: 320,
@@ -141,7 +142,7 @@ export const PANEL_REGISTRY: readonly PanelDef[] = [
   },
   {
     id: 'office',
-    label: 'Live Office',
+    label: findDestination('office')!.label,
     category: 'extension',
     inAddMenu: true,
     minWidthPx: 340,
@@ -151,7 +152,7 @@ export const PANEL_REGISTRY: readonly PanelDef[] = [
   },
   {
     id: 'machine',
-    label: 'Machine & Droid',
+    label: findDestination('machine')!.label,
     category: 'extension',
     inAddMenu: true,
     minWidthPx: 320,

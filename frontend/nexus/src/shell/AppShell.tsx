@@ -1,3 +1,5 @@
+import {NavIcon} from '../registry/NavIcon.tsx';
+import {usePhoneTabs,PhoneEditor} from '../registry/PhoneTabs.tsx';
 import {
   Bell,
   BookOpen,
@@ -49,32 +51,6 @@ function readInitialCollapsed(): boolean {
 function saveCollapsed(collapsed: boolean): void {
   try { localStorage.setItem(RAIL_STORAGE_KEY, collapsed ? '1' : '0'); } catch { /* ignore */ }
 }
-
-function NavIcon({ id }: { id: DestinationIconId }) {
-  switch (id) {
-    case 'message': return <FooterIcon name="message" size={18} />;
-    case 'robot': return <FooterIcon name="robot" size={18} />;
-    case 'circle-square': return <FooterIcon name="circle-square" size={18} />;
-    case 'plug': return <FooterIcon name="plug" size={18} />;
-    case 'file': return <FooterIcon name="file" size={18} />;
-    case 'clock': return <FooterIcon name="clock" size={18} />;
-    case 'inbox': return <FooterIcon name="inbox" size={18} />;
-    case 'book-open': return <BookOpen size={18} strokeWidth={1.75} aria-hidden="true" />;
-    case 'building': return <Building2 size={18} strokeWidth={1.75} aria-hidden="true" />;
-    case 'briefcase': return <Briefcase size={18} strokeWidth={1.75} aria-hidden="true" />;
-    case 'laptop': return <Laptop size={18} strokeWidth={1.75} aria-hidden="true" />;
-    case 'scroll-text': return <ScrollText size={18} strokeWidth={1.75} aria-hidden="true" />;
-    case 'settings': return <FooterIcon name="settings-cog" size={18} />;
-  }
-}
-
-const COMPACT_TABS = [
-  { id: 'chat', label: 'Chats', icon: <MessageSquare size={20} strokeWidth={1.75} /> },
-  { id: 'agents', label: 'Agents', icon: <Bot size={20} strokeWidth={1.75} /> },
-  { id: 'work', label: 'Work', icon: <Briefcase size={20} strokeWidth={1.75} /> },
-  { id: 'library', label: 'Library', icon: <BookOpen size={20} strokeWidth={1.75} /> },
-  { id: 'more', label: 'More', icon: <MoreHorizontal size={20} strokeWidth={1.75} /> },
-] as const;
 
 export type AppShellProps = {
   brandName?: string;
@@ -186,6 +162,7 @@ export function AppShell({
     onSelect(id);
   };
 
+  const [tabs,changeTabs] = usePhoneTabs();
   const pinnedAddons = ADDON_DESTINATIONS.filter((d) => pinnedAddonIds.includes(d.id));
   const notifVisible = visibleCount(notificationsCount);
   const inboxVisible = visibleCount(inboxUnread);
@@ -299,6 +276,7 @@ export function AppShell({
             {SECONDARY_DESTINATIONS.map(renderNavRow)}
           </nav>
 
+          {(!collapsed || drawerOpen) && <PhoneEditor tabs={tabs} change={changeTabs} />}
           {pinnedAddons.length > 0 && (
             <>
               <div className="jg-nav-divider" role="separator" />
@@ -356,9 +334,9 @@ export function AppShell({
 
       {/* Mobile Floating Liquid Glass Bottom Capsule (< 600px) */}
       <nav className="jg-mobile-bottom-bar mobile-capsule jg-glass-popover" aria-label="Mobile tabs">
-        {COMPACT_TABS.map((t) => {
+        {tabs.map((t) => {
           const isMore = t.id === 'more';
-          const active = !isMore && current === t.id;
+          const active = isMore ? drawerOpen || !tabs.some(d=>d.id===current) : !drawerOpen && current === t.id;
           return (
             <button
               key={t.id}
@@ -367,7 +345,7 @@ export function AppShell({
               aria-current={active ? 'page' : undefined}
               onClick={() => (isMore ? setDrawerOpen((d) => !d) : select(t.id))}
             >
-              {t.icon}
+              <NavIcon id={t.icon} />
               <span>{t.label}</span>
             </button>
           );

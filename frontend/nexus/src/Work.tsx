@@ -1,3 +1,4 @@
+import {workRequest,workSources} from './gateway/work.ts';
 import { useEffect, useState } from 'react';
 import {
   Activity,
@@ -19,7 +20,7 @@ import {
 import { WorkReview } from './WorkReview.tsx';
 import './work.css';
 
-type Goal = {
+export type Goal = {
   goal_id: string;
   title: string;
   domain: string;
@@ -139,7 +140,7 @@ type GoalDossier = {
   last_run_at: number;
 };
 
-type SubagentsState = {
+export type SubagentsState = {
   ok: boolean;
   subagents: SubagentRecord[];
   running_count: number;
@@ -173,7 +174,7 @@ type EfficiencyState = {
   fleet_hosts_enabled?: number;
 };
 
-type DecisionDigest = {
+export type DecisionDigest = {
   ok: boolean;
   completed_count_24h?: number;
   pending_approvals?: { approval_id: string; tool_name: string; prompt: string }[];
@@ -225,7 +226,7 @@ type AgentSessionMsg = {
   created_at?: number;
 };
 
-type AutonomyBoardState = {
+export type AutonomyBoardState = {
   ok: boolean;
   items: BoardTaskItem[];
   workers: SpecialistWorker[];
@@ -233,13 +234,6 @@ type AutonomyBoardState = {
   agent_session_id?: string;
   agent_messages?: AgentSessionMsg[];
 };
-
-async function workRequest<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { ...init, cache: 'no-store' });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok || body.ok !== true) throw new Error(body.error || 'Gateway data unavailable');
-  return body as T;
-}
 
 function Status({ value }: { value: string }) {
   return <span className="work-status" data-status={value}>{value.replaceAll('_', ' ')}</span>;
@@ -389,17 +383,17 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     const query = session ? '?session_id=' + encodeURIComponent(session) : '';
     const poll = async () => {
       const [g, t, w, j, board, cog, dream, subs, eff, dig, dagBoard] = await Promise.allSettled([
-        workRequest<{ goals: Goal[] }>('/v1/memory/goals', init),
+        workRequest<{ goals: Goal[] }>(workSources.goals, init),
         workRequest<{ running: Task[]; recent: Task[] }>('/v1/live/tasks' + query, init),
         workRequest<{ workflows: Workflow[] }>('/v1/workflows', init),
         jobsPath ? workRequest<{ jobs: Job[] }>(jobsPath, init) : Promise.resolve({ jobs: [] as Job[] }),
         workRequest<{ columns: Record<string, BoardCard[]> }>('/v1/board', init),
         workRequest<CognitionState>('/v1/cognition/state', init),
         workRequest<AutoDreamState>('/v1/cognition/autodream', init),
-        workRequest<SubagentsState>('/v1/autonomy/subagents', init),
+        workRequest<SubagentsState>(workSources.agents, init),
         workRequest<EfficiencyState>('/v1/system/efficiency', init),
-        workRequest<DecisionDigest>('/v1/autonomy/digest', init),
-        workRequest<AutonomyBoardState>('/v1/autonomy/board', init),
+        workRequest<DecisionDigest>(workSources.digest, init),
+        workRequest<AutonomyBoardState>(workSources.board, init),
       ]);
       if (controller.signal.aborted) return;
       if (g.status === 'fulfilled') setGoals(g.value.goals);
@@ -432,7 +426,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
     setSaving(true);
     setSaveError('');
     try {
-      const { goal } = await workRequest<{ goal: Goal }>('/v1/memory/goals', {
+      const { goal } = await workRequest<{ goal: Goal }>(workSources.goals, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: title.trim(), domain, priority }),
@@ -447,7 +441,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   async function setGoalStatus(goal: Goal, status: 'active' | 'paused' | 'completed') {
     setSaveError('');
     try {
-      const { goal: updated } = await workRequest<{ goal: Goal }>('/v1/memory/goals', {
+      const { goal: updated } = await workRequest<{ goal: Goal }>(workSources.goals, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

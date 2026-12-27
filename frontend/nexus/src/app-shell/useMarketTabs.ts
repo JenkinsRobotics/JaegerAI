@@ -1,3 +1,4 @@
+import {sidebarKey,resolveDestinationId,ADDON_DESTINATIONS} from '../registry/destinations.ts';
 import {useEffect,useRef,useState} from 'react';
 import type {Gateway} from '../gateway/index.ts';
 const key='nexus.market.sidebar.v1';
@@ -14,7 +15,7 @@ export function useMarketTabs(api:Gateway['sidebarTabs']){
   }
   useEffect(()=>{
     let live=true;
-    api?.list().then(list=>{if(live&&!changed.current)remember(list);}).catch(()=>{});
+    api?.list().then(list=>{if(live&&!changed.current)remember([...new Set(list.map(resolveDestinationId).filter(id=>ADDON_DESTINATIONS.some(d=>d.id===id)))]);}).catch(()=>{});
     return()=>{live=false;};
   },[api]);
   async function toggle(id:string){
@@ -23,7 +24,7 @@ export function useMarketTabs(api:Gateway['sidebarTabs']){
     const added=!ids.includes(id);
     const stored=remember(added?[...ids,id]:ids.filter(x=>x!==id));
     setBusy(true);report('');
-    try{if(!api)throw Error();await api.set(id,added);}
+    try{if(!api)throw Error();await api.set(sidebarKey(id),added);}
     catch{report(stored?'Sidebar saved on this device. Jaeger sync unavailable.':'Sidebar changed for this visit only.');}
     finally{setBusy(false);}
   }

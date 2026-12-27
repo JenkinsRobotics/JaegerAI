@@ -5,6 +5,7 @@
 export type DestinationTier = 'core' | 'secondary' | 'addon' | 'footer';
 
 export type DestinationIconId =
+  | 'home' | 'developer' | 'creative' | 'robotics' | 'more'
   | 'message'
   | 'robot'
   | 'circle-square'
@@ -34,16 +35,18 @@ export type DestinationDef = {
 };
 
 /**
- * Primary navigation in canonical Hermes order, rebranded for Jaeger AI.
+ * Canonical desktop order. IDs remain stable for existing links.
  */
 export const CORE_DESTINATIONS: readonly DestinationDef[] = [
+  { id: 'home', label: 'Home', tier: 'core', icon: 'home', description: 'Objectives, attention and system health' },
   { id: 'chat', label: 'Chats', tier: 'core', icon: 'message', description: 'Primary conversations and workspace' },
+  { id: 'work', label: 'Work', tier: 'core', icon: 'briefcase', description: 'TaskBoard, autonomous queues, and work reviews' },
   { id: 'agents', label: 'Agents', tier: 'core', icon: 'robot', description: 'Manage Jaeger agents, roles, and characters' },
-  { id: 'connections', label: 'Connections', tier: 'core', icon: 'circle-square', description: 'Providers, MCP servers, and external channels' },
-  { id: 'market', label: 'Jaeger Market', tier: 'core', icon: 'plug', description: 'Enable or pin modular capabilities and extensions' },
   { id: 'library', label: 'Library', tier: 'core', icon: 'file', description: 'Knowledge, skills, files, and memory records' },
-  { id: 'routines', label: 'Routines', tier: 'core', icon: 'clock', description: 'Scheduled automations and recurring checks' },
+  { id: 'routines', label: 'Automations', tier: 'core', icon: 'clock', description: 'Scheduled automations and recurring checks' },
   { id: 'inbox', label: 'Inbox', tier: 'core', icon: 'inbox', description: 'Approvals, tasks, and incoming messages' },
+  { id: 'connections', label: 'Connections', tier: 'core', icon: 'circle-square', description: 'Providers, MCP servers, and external channels' },
+  { id: 'market', label: 'Market', tier: 'core', icon: 'plug', description: 'Enable or pin modular capabilities and extensions' },
 ];
 
 /**
@@ -59,9 +62,11 @@ export const SECONDARY_DESTINATIONS: readonly DestinationDef[] = [
  * Hiding a tab never disables its underlying Gateway service.
  */
 export const ADDON_DESTINATIONS: readonly DestinationDef[] = [
-  { id: 'work', label: 'Work & Queue', tier: 'addon', icon: 'briefcase', modular: true, description: 'TaskBoard, autonomous queues, and work reviews' },
+  { id: 'robotics', label: 'Robotics', tier: 'addon', icon: 'robotics', modular: true },
+  { id: 'creative', label: 'Studio', tier: 'addon', icon: 'creative', modular: true },
+  { id: 'developer', label: 'Developer', tier: 'addon', icon: 'developer', modular: true },
   { id: 'office', label: 'Live Office', tier: 'addon', icon: 'building', modular: true, description: 'Visual multi-agent workspace and live activity' },
-  { id: 'machine', label: 'Machine & Droid', tier: 'addon', icon: 'laptop', modular: true, description: 'Apple Silicon system monitor, Droid camera, and stack controls' },
+  { id: 'machine', label: 'System', tier: 'addon', icon: 'laptop', modular: true, description: 'Apple Silicon system monitor, Droid camera, and stack controls' },
   { id: 'logs', label: 'Logs', tier: 'addon', icon: 'scroll-text', modular: true, description: 'Live Gateway and runtime event stream logs' },
 ];
 
@@ -83,9 +88,26 @@ export function findDestination(id: string): DestinationDef | undefined {
 /** Resolve aliases (like legacy 'mac' -> 'machine' or secondary shortcuts) safely. */
 export function resolveDestinationId(raw: string): string {
   if (raw === 'mac') return 'machine';
-  if (raw === 'studio') return 'office';
+  if (raw === 'studio' || raw === 'creator') return 'creative';
+  if (raw === 'system') return 'machine';
+  if (raw === 'automations') return 'routines';
   if (raw === 'research') return 'library';
   const found = findDestination(raw);
   if (!found) return 'chat';
-  return found.id;
+  return found.routesTo ?? found.id;
+}
+
+export const PHONE_DEFAULTS = ['chat','work','home','inbox','more'] as const;
+export const PHONE_CHOICES: readonly DestinationDef[] = [
+  ...ALL_DESTINATIONS.filter(d => !d.routesTo),
+  {id:'more', label:'More', tier:'footer', icon:'more'},
+];
+export function phoneTabs(value:unknown) {
+  const ids = Array.isArray(value) && value.length === PHONE_DEFAULTS.length &&
+    new Set(value).size === value.length && value.includes('more') &&
+    value.every(id => PHONE_CHOICES.some(d => d.id === id)) ? value : PHONE_DEFAULTS;
+  return ids.map((id:string) => PHONE_CHOICES.find(d => d.id === id)!);
+}
+export function sidebarKey(id:string) {
+  return id === 'machine' ? 'mac' : id === 'creative' ? 'creator' : id;
 }

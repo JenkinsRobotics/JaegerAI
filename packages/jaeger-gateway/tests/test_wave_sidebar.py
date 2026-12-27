@@ -51,7 +51,7 @@ class SidebarTests(IsolatedAsyncioTestCase):
         self.assertEqual(await response.json(), {"ok": True, **payload})
 
     async def test_persistent_idempotent_and_scoped(self):
-        keys = ["office", "mac", "logs", "feed", "creator"]
+        keys = ["office", "mac", "logs", "feed", "creator", "developer", "robotics"]
         async with client(self.store) as http:
             self.assertEqual(await self.ids(http), [])
             for key in keys:

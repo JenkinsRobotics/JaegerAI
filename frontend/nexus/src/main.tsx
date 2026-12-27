@@ -1,3 +1,4 @@
+import {isValidPanelId} from './registry/panels.ts';
 // Jaeger AI — Clean-Slate Modular WebUI Entry Point
 // Strict CSS cascade order: vendor -> tokens -> base -> legacy -> shell -> workbench -> components.
 import './styles/layers.css';
@@ -66,15 +67,11 @@ const gateway = createGateway();
 const runtime = new JaegerAppRuntime(gateway);
 const speaker = voice();
 
-const MARKET_ITEMS = ADDON_DESTINATIONS.map((d) => ({
-  id: d.id,
-  label: d.label,
-  icon:
-    d.id === 'work' ? <Briefcase size={16} strokeWidth={1.75} /> :
-    d.id === 'office' ? <Building2 size={16} strokeWidth={1.75} /> :
-    d.id === 'machine' ? <Laptop size={16} strokeWidth={1.75} /> :
-    <ScrollText size={16} strokeWidth={1.75} />,
-}));
+import {NavIcon} from './registry/NavIcon.tsx';
+const Home = lazy(()=>import('./overview/Home.tsx'));
+const Workspace = lazy(()=>import('./workspaces/Workspace.tsx'));
+const Memory = lazy(()=>import('./settings/memory.tsx'));
+const MARKET_ITEMS = ADDON_DESTINATIONS.map(d=>({id:d.id,label:d.label,icon:<NavIcon id={d.icon}/>}));
 
 const SETTINGS_TABS = [
   { id: 'workspace', label: 'General', icon: <SlidersHorizontal size={14} strokeWidth={1.8} /> },
@@ -142,6 +139,7 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
+  const [memoryOpen,setMemoryOpen]=useState(false);
   const [workTab, setWorkTab] = useState<'queue' | 'routines' | 'inbox' | 'office'>('queue');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');
   const [navStatus, setNavStatus] = useState<{ inbox: number; routineAlert: boolean }>({ inbox: 0, routineAlert: false });
@@ -315,22 +313,25 @@ function App() {
 
   const navigate = useCallback((rawId: string, sid?: string) => {
     setFooterTarget(null);
+    setMemoryOpen(rawId==='memory-wiki');
     if (rawId === 'settings' || rawId.startsWith('settings:')) {
       setSettingsRequest({ tab: rawId.split(':')[1] || '' });
       runtime.navigate('settings');
       return;
     }
-    if (rawId === 'jaeger') {
+    if(rawId==='droid'||rawId==='monitor'){
+      setMacTab(rawId);
+      runtime.navigate('machine');
+      return;
+    }
+    const panel=rawId==='jaeger'?'overview':rawId.startsWith('panel:')?rawId.slice(6):null;
+    if (isValidPanelId(panel) && panel!=='chat') {
       runtime.navigate('chat');
       setWorkbenchState((prev) => {
-        const next = openPanelInSideGroup(prev, 'overview');
+        const next = openPanelInSideGroup(prev, panel);
         saveWorkbenchState(next, window.localStorage);
         return next;
       });
-      return;
-    }
-    if (rawId === 'memory-wiki') {
-      runtime.navigate('library');
       return;
     }
     const target = resolveDestinationId(rawId);
@@ -375,6 +376,23 @@ function App() {
       /> : null;
     }
 
+    if (page==='home' || page==='creative' || page==='developer' || page==='robotics') {
+      return <div className="jg-page-scroll"><Suspense fallback={<p role="status">Loading workspace…</p>}>
+        {page==='home' ? <Home gateway={gateway} navigate={navigate}/> : <Workspace key={page} id={page} navigate={navigate}/>}
+      </Suspense></div>;
+    }
+    if (page==='library' || page==='agents') {
+      const View=CORE_VIEWS[page];
+      return <div className="nx-workspace-settings">
+        <nav className="nx-settings-tabs" aria-label={`${page} sections`}>
+          <button type="button" aria-pressed={page==='agents'||!memoryOpen} onClick={()=>navigate(page)}>{page==='library'?'Library':'Agents'}</button>
+          {page==='library' ? <button type="button" aria-pressed={memoryOpen} onClick={()=>navigate('memory-wiki')}>Memory</button> : <>
+            <button type="button" onClick={()=>navigate('office')}>Live Office</button>
+            <button type="button" onClick={()=>navigate('jaeger')}>Jaeger profile</button></>}
+        </nav>
+        {page==='library' && memoryOpen ? <div className="nx-settings-scroll"><Suspense fallback={<p role="status">Loading memory…</p>}><Memory gateway={gateway} open={tab=>navigate(`settings:${tab}`)}/></Suspense></div> : <div className="nd-view" key={page}><View {...navProps}/></div>}
+      </div>;
+    }
     if (page === 'market') {
       return (
         <div className="nd-view">

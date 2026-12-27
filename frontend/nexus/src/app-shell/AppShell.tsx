@@ -87,25 +87,9 @@ function Section({ id, section, current, onSelect, afterItem }: {
   );
 }
 
-/** Locked 5-slot phone bottom tab bar (Spec D1): Chat · Agents · Work · Research · More. */
-export const COMPACT_TABS = [
-  { id: 'chat', label: 'Chat', icon: <MessageSquare size={20} strokeWidth={1.75} /> },
-  { id: 'agents', label: 'Agents', icon: <Bot size={20} strokeWidth={1.75} /> },
-  { id: 'work', label: 'Work', icon: <Briefcase size={20} strokeWidth={1.75} /> },
-  { id: 'research', label: 'Research', icon: <BookOpen size={20} strokeWidth={1.75} /> },
-  { id: 'more', label: 'More', icon: <MoreHorizontal size={20} strokeWidth={1.75} /> },
-] as const;
-
-const MORE_DESTINATIONS = [
-  { id: 'studio', label: 'Studio', icon: <Clapperboard size={18} strokeWidth={1.75} /> },
-  { id: 'machine', label: 'Machine', icon: <Laptop size={18} strokeWidth={1.75} /> },
-  { id: 'settings', label: 'Settings', icon: <Settings size={18} strokeWidth={1.75} /> },
-  { id: 'routines', label: 'Routines', icon: <Clock size={18} strokeWidth={1.75} /> },
-  { id: 'inbox', label: 'Inbox', icon: <Inbox size={18} strokeWidth={1.75} /> },
-  { id: 'connections', label: 'Integrations', icon: <Plug size={18} strokeWidth={1.75} /> },
-  { id: 'office', label: 'Live Office', icon: <Building2 size={18} strokeWidth={1.75} /> },
-  { id: 'logs', label: 'Logs', icon: <ScrollText size={18} strokeWidth={1.75} /> },
-];
+import {ALL_DESTINATIONS} from '../registry/destinations.ts';
+import {NavIcon} from '../registry/NavIcon.tsx';
+import {usePhoneTabs} from '../registry/PhoneTabs.tsx';
 
 export function AppShell({ id, brand, sections, current, onSelect, afterItem, tools, settings, apps, profile, status, closeNavigationRequest, onFooter, palette, account, notifications = 0, addons = [], children }: {
   id: string;
@@ -174,13 +158,10 @@ export function AppShell({ id, brand, sections, current, onSelect, afterItem, to
   const toggleSearch = () => { if (searchOpen) closeSearch(); else setSearchOpen(true); };
   const notificationsCount = visibleCount(notifications);
 
-  const activeCompactTab = current === 'chat' || current === 'agents' || current === 'work' || current === 'research'
-    ? current
-    : current === 'routines' || current === 'inbox' || current === 'office'
-      ? 'work'
-      : current === 'library' || current === 'feed'
-        ? 'research'
-        : 'more';
+  const [tabs] = usePhoneTabs();
+  const COMPACT_TABS = tabs.map(d=>({...d,icon:<NavIcon id={d.icon}/> }));
+  const MORE_DESTINATIONS = ALL_DESTINATIONS.filter(d=>!tabs.some(t=>t.id===d.id)).map(d=>({...d,icon:<NavIcon id={d.icon}/> }));
+  const activeCompactTab = tabs.some(t=>t.id===current) ? current : 'more';
 
   // Zero JS breakpoint branching: ONE persistent DOM tree styled by CSS Grid + media/container queries (Spec §D.3).
   return (
@@ -246,7 +227,7 @@ export function AppShell({ id, brand, sections, current, onSelect, afterItem, to
             load={palette.load}
             select={(itemId, sid) => { setDrawer(false); palette.select(itemId, sid); }}
             close={closeSearch}
-            views={[...sections.flatMap((s) => s.items), ...addons, ...(settings ? [settings] : [])]}
+            views={ALL_DESTINATIONS.map(({id,label})=>({id,label}))}
           />
         ) : searchOpen ? (
           <div className="nx-search" id="nexus-sidebar-search">
