@@ -188,8 +188,7 @@ class BusPlayer:
         A player that owned its stream could watch its own queue empty;
         one that publishes has to be told.
         """
-        if self._idle.is_set():
-            return True
+        # An error also signals idle; check last_error even for an immediate wake.
         # Never wait longer than the audio could possibly last, plus
         # grace for the driver's own buffering. Without this bound a
         # missing driver hangs the speak() call forever.

@@ -7,7 +7,7 @@ tells them apart, so it gets a test rather than a comment.
 
 from __future__ import annotations
 
-from jaeger_os.transport import InProcBus, topics
+from jaeger_whisper_stt._bus_compat import InProcBus, topics
 
 from jaeger_whisper_stt.engine._base import WakeMissNotifier
 from jaeger_whisper_stt.node import AudioSessionNode

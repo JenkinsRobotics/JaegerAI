@@ -289,12 +289,21 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
 
     def _schedule_check_back_tool(args: Mapping[str, Any]) -> dict[str, Any]:
         try:
+            from jaeger_tools.registry import current_tool_session
+
+            raw_sid = str(args.get("session_id") or "").strip()
+            active_sid = raw_sid or str(current_tool_session() or "").strip()
+            dispatch_sid = str(getattr(getattr(runtime, "store", None), "dispatch_id", "") or "sess_jaeger_chat")
+            if not active_sid or active_sid in ("default", "sess_jaeger_chat") or active_sid.startswith(("sess_subagent_", "sub_")):
+                active_sid = dispatch_sid
             cb = runtime.check_backs.schedule(
                 when=str(args["when"]),
                 note=str(args["note"]),
+                session_id=active_sid,
                 if_condition=str(args.get("if_condition") or ""),
                 goal_id=str(args.get("goal_id") or ""),
                 dedupe_key=str(args.get("dedupe_key") or ""),
+                assignee=str(args.get("assignee") or ""),
             )
             return {
                 "ok": True,
@@ -310,7 +319,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
 
     reg(
         "check_back",
-        "Schedule a lightweight one-shot delayed check-back (e.g. 'in 10 minutes', 'in 2 hours', 'tomorrow 9am') for long renders, builds, or replies without spinning an LLM loop. Always pass goal_id/dedupe_key when polling a goal or job.",
+        "Schedule a lightweight one-shot delayed check-back (e.g. 'in 10 minutes', 'in 2 hours', 'tomorrow 9am') for long renders, builds, or replies without spinning an LLM loop. Always pass goal_id/dedupe_key when polling a goal or job, and pass assignee to pin the right specialist.",
         {
             "type": "object",
             "properties": {
@@ -319,6 +328,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "if_condition": {"type": "string", "description": "Optional condition."},
                 "goal_id": {"type": "string", "description": "Optional parent goal_id so pausing/completing the goal auto-cancels this check-back."},
                 "dedupe_key": {"type": "string", "description": "Optional stable target key (e.g. 'comfyui:8188:smoke') to collapse repeated polls."},
+                "assignee": {"type": "string", "description": "Optional specialist agent_id (e.g. 'systems_principal', 'reliability_auditor') to handle this check-back instead of keyword guessing."},
             },
             "required": ["when", "note"],
         },

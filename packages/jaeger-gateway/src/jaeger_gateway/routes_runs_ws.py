@@ -29,7 +29,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 MAX_RUN_IMAGES = 6
-MAX_RUN_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_RUN_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_RUN_FILES = 6
 MAX_RUN_FILE_BYTES = 25 * 1024 * 1024
 MAX_INLINE_TEXT_BYTES = 256 * 1024

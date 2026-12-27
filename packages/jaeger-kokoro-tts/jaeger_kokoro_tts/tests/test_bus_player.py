@@ -18,7 +18,7 @@ import time
 import numpy as np
 import pytest
 
-from jaeger_os.transport import InProcBus, topics
+from jaeger_kokoro_tts._bus_compat import InProcBus, topics
 
 from jaeger_kokoro_tts.bus_player import BusPlayer
 

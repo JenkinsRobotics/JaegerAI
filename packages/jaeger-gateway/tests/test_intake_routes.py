@@ -62,6 +62,7 @@ async def test_fresh_install_lists_every_source_disabled_and_exposes_no_content(
         code, status_body = await _get_json(client, STATUS)
         assert code == 200
         intake = status_body["intake"]
+        assert "db_path" not in intake and "db" not in intake
         assert intake["sources_total"] == 14 and intake["sources_enabled"] == ["mail:all"]
         assert intake["items_total"] == 1 and intake["items_pending"] == 1
         assert intake["local_only"] is True and intake["watermarks"][0]["cursor"] == "msg-1"

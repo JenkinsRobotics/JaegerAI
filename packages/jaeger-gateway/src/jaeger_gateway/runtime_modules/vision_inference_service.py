@@ -123,7 +123,8 @@ def call_ollama_vision(
     num_predict: int = 360,
     timeout_s: int = 90,
 ) -> tuple[str, str]:
-    """Query vision models in fallback order (oMLX VLM, local Ollama VLM, cloud multimodal primary)."""
+    """Query vision models in fallback order (configured VLM, cloud multimodal primary, oMLX/Ollama VLM)."""
+    first_exc: Exception | None = None
     last_exc: Exception | None = None
     candidates = vision_model_candidates(rt)
     ollama_base = (os.environ.get("OLLAMA_HOST") or "http://127.0.0.1:11434").rstrip("/")
@@ -158,8 +159,12 @@ def call_ollama_vision(
                 return candidate, answer
         except Exception as exc:  # noqa: BLE001
             logger.debug("Vision candidate %s failed: %s", candidate, exc, exc_info=True)
+            if first_exc is None:
+                first_exc = exc
             last_exc = exc
             continue
+    if first_exc is not None:
+        raise first_exc
     if last_exc is not None:
         raise last_exc
     return (candidates[0] if candidates else "vision"), ""

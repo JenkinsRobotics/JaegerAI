@@ -1,6 +1,6 @@
 // Lifted per-thread composer store (Spec §D.3).
 // Preserves draft text, caret selection, attachments, images, queued prompts, model and effort
-// across fold/unfold, rotation, Split View, Slide Over, resize, and WebView reload.
+// across fold/unfold, rotation, Split View, Slide Over, resize. Only text, caret and overrides survive WebView reload.
 import type { Attachment } from './bar.ts';
 import type { Effort } from './composer-model.ts';
 
@@ -91,7 +91,9 @@ export class ComposerDraftStore {
     return this.update(sessionId, (prev) => ({ ...prev, ...partial }));
   }
 
-  clearSent(sessionId: string | null | undefined): ThreadDraft {
+  clearSent(sessionId: string | null | undefined, sent?: ThreadDraft): ThreadDraft {
+    const current = this.get(sessionId);
+    if (sent && (current.text !== sent.text || current.images !== sent.images || current.docs !== sent.docs)) return current;
     return this.update(sessionId, (prev) => ({
       ...prev,
       text: '',
@@ -100,6 +102,41 @@ export class ComposerDraftStore {
       images: [],
       docs: [],
     }));
+  }
+
+  /** Move text and images typed before any chat was open onto that chat, once. */
+  adopt(sessionId: string): ThreadDraft {
+    const id = sessionId.trim();
+    if (!id) return this.get(null);
+    const early = this.get(null);
+    const target = this.get(id);
+    const earlyHas = Boolean(early.text || early.images.length || early.docs.length || early.queue.length);
+    const targetHas = Boolean(target.text || target.images.length || target.docs.length || target.queue.length);
+    if (!earlyHas || targetHas) return target;
+    const next: ThreadDraft = {
+      ...target,
+      text: early.text,
+      selectionStart: early.selectionStart,
+      selectionEnd: early.selectionEnd,
+      images: early.images.slice(),
+      docs: early.docs.slice(),
+      queue: early.queue.map((item) => ({ ...item, sid: id })),
+      ...(early.modelOverride ? { modelOverride: early.modelOverride } : {}),
+      ...(early.effortOverride ? { effortOverride: early.effortOverride } : {}),
+    };
+    const cleared = emptyThreadDraft();
+    this.drafts.set(this.key(null), cleared);
+    this.drafts.set(this.key(id), next);
+    this.saveToStorage(this.key(null), cleared);
+    this.saveToStorage(this.key(id), next);
+    this.emit();
+    return next;
+  }
+
+  async deliverHead(item: QueuedMessage, send: () => Promise<boolean> | void): Promise<boolean> {
+    if (this.get(item.sid).queue[0] !== item || await send() !== true) return false;
+    this.update(item.sid, prev => prev.queue[0] === item ? { ...prev, queue: prev.queue.slice(1) } : prev);
+    return true;
   }
 
   subscribe = (listener: () => void): (() => void) => {

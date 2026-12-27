@@ -113,6 +113,7 @@ test('requests are matched to replies by id, even when the server answers out of
   const socket = new RpcSocket({ url: server.url, clientId: 'unit', onEvent: () => {}, onState: () => {} });
   try {
     await socket.connect();
+    await assert.rejects(socket.request('prompt.submit', { prompt: '📷'.repeat(1024 * 1024) }), /gateway limit/);
     const a = socket.request<string>('method.a');
     const b = socket.request<string>('method.b');
     assert.equal(await a, 'first');

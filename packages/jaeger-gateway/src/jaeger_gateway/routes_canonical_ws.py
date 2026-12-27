@@ -72,7 +72,7 @@ from .compat.hermes.phone_binding import prepare
 from .compat.hermes.phone_directory import PhoneDirectory
 from .compat.hermes.phone_profiles import home_id, session_profile
 from .compat.hermes.phone_protocol import (CHAT_READS, PhoneSubscriptions, active_sessions, chat_read, model_options,
-                             phone_probe, phone_result, post_rpc_push_event)
+                             phone_probe, phone_result, post_rpc_push_event, strict_hermes_result)
 from .compat.hermes.phone_transport import CHAT_WS, PHONE, PHONE_METHODS, PHONE_SESSIONS
 from .compat.hermes.phone_api_state import PhoneBridgeState
 from .compat.hermes.phone_ws_rpc_dispatch import (
@@ -449,6 +449,25 @@ class CanonicalRpcAuthority:
                 workspace = self._bind_workspace(caller, workspace)
         if params.title is not None and (not params.title.strip() or len(params.title) > 200):
             raise ContractValidationError(4000, "invalid_params: choose a title of 1 to 200 characters.", field_path="title")
+        if params.archived is True and sid == self._store.dispatch_id:
+            queue = self._coordinator.queue_state(sid)
+            busy = bool(queue["active"] or queue["count"] or self._coordinator.active_generation(sid) > 0)
+            if busy:
+                raise ContractValidationError(4009, "cannot archive a busy chat")
+            from .dispatch import archive_home
+
+            try:
+                created = archive_home(self._store, sid)
+            except ValueError as exc:
+                message = "cannot archive a busy chat" if str(exc) == "busy" else "stale target"
+                raise ContractValidationError(4009, message) from exc
+            row = self._store.get_session(str(created["session_id"]))
+            if row is None:
+                raise ContractValidationError(4004, "Session not_found", field_path="session_id")
+            handle = self._session_handle(row, caller=caller)
+            fields = ("revision", "title", "model", "archived", "pinned", "unread", "workspace", "execution_state")
+            self._hub.publish(str(created["session_id"]), "session.updated", {key: handle[key] for key in fields})
+            return handle
         updated = self._store.update_session_preferences(
             sid, workspace=workspace, pinned=False if params.archived else params.pinned, unread=params.unread,
             model=_session_model(params.model) if params.model is not None else None,
@@ -504,7 +523,17 @@ class CanonicalRpcAuthority:
             return self._refuse_submit(params, "session_not_found")
         metadata = session.get("metadata") or {}
         saved_model = metadata.get("model") or None
-        agent_id = metadata.get("bot_id") if metadata.get("kind") == "agent_chat" else None
+        raw_agent_id = (
+            metadata.get("bot_id")
+            if metadata.get("kind") == "agent_chat"
+            else (
+                metadata.get("agent_id")
+                if metadata.get("kind") != "group"
+                and str(metadata.get("agent_id") or "").strip().lower() not in ("", "jaeger", "default")
+                else None
+            )
+        )
+        agent_id = str(raw_agent_id).strip() if raw_agent_id else None
         if agent_id and not self._phone_specialist(caller, agent_id) and (
             not caller.is_owner_local or not self._agent_available or not self._agent_available(agent_id)
         ):
@@ -1001,29 +1030,38 @@ def _dispatch_group_send_turn(
     if not gid or not user_text:
         return
     safe_gid = "".join(c if (c.isalnum() or c in "-_") else "_" for c in gid).strip("_") or "default"
-    group_sid = f"sess_group_{safe_gid}"
+    grp = ((state.get_section("groups") or {}).get(gid) if state is not None else None)
+    linked_sid = str(grp.get("session_id") or "").strip() if isinstance(grp, Mapping) else ""
+    group_sid = linked_sid if (linked_sid and not linked_sid.startswith("group:")) else f"sess_group_{safe_gid}"
     idem = str(params.get("idempotency_key") or params.get("event_id") or "").strip()
     input_id = f"grp_{safe_gid}_{idem[:32]}" if idem else f"grp_{uuid.uuid4().hex[:10]}"
     try:
+        member_ids = [
+            str(m.get("member_id") or m.get("profile") or "").strip()
+            for m in ((grp.get("members") or ()) if isinstance(grp, Mapping) else ())
+            if isinstance(m, Mapping) and str(m.get("member_id") or m.get("profile") or "").strip()
+        ] or ["jaeger"]
         if hasattr(store, "get_session") and hasattr(store, "create_session") and store.get_session(group_sid) is None:
-            store.create_session(title=f"Group · {gid}", session_id=group_sid)
+            store.create_session(
+                title=str((grp.get("title") or grp.get("name") or f"Group · {gid}") if isinstance(grp, Mapping) else f"Group · {gid}"),
+                session_id=group_sid,
+                metadata={"kind": "group", "group_id": gid, "agent_ids": member_ids},
+            )
         baseline_count = len(store.list_messages(group_sid) or []) if hasattr(store, "list_messages") else 0
-        prompt_prefix = f"[Group {gid}]"
-        if state is not None:
-            grp = (state.get_section("groups") or {}).get(gid)
-            if isinstance(grp, Mapping):
-                ctx = grp.get("context") if isinstance(grp.get("context"), Mapping) else {}
-                purpose = str(ctx.get("purpose") or "").strip()
-                notes = str(ctx.get("notes") or "").strip()
-                if purpose or notes:
-                    bits = [b for b in (f"Purpose: {purpose}" if purpose else "", f"Notes: {notes}" if notes else "") if b]
-                    prompt_prefix = f"[Group {gid} | {' ; '.join(bits)}]"
+        prompt_prefix = ""
+        if isinstance(grp, Mapping):
+            ctx = grp.get("context") if isinstance(grp.get("context"), Mapping) else {}
+            purpose = str(ctx.get("purpose") or "").strip()
+            notes = str(ctx.get("notes") or "").strip()
+            if purpose or notes:
+                bits = [b for b in (f"Purpose: {purpose}" if purpose else "", f"Notes: {notes}" if notes else "") if b]
+                prompt_prefix = f"[Group {gid} | {' ; '.join(bits)}] "
         sub = authority.dispatch(
             "prompt.submit",
             {
                 "input_id": input_id,
                 "session_id": group_sid,
-                "prompt": f"{prompt_prefix} {user_text}",
+                "prompt": f"{prompt_prefix}{user_text}",
             },
             lambda s, c: pending.append((s, c)),
             caller=caller,
@@ -1145,6 +1183,7 @@ async def _phone_rpc(ctx, listener, device_id, method, params, caller, subscript
         return phone_result(method, listing, hermes_wire=subscriptions.hermes_wire)
     if method == "client.capabilities":
         subscriptions.hermes_wire = True
+        subscriptions.jaeger_extensions = params.get("jaeger_extensions") is True
     elif method == "client.hello" and not subscriptions.hermes_wire and "capabilities" not in (params if isinstance(params, dict) else {}):
         subscriptions.hermes_wire = False
     if method == "session.activate":
@@ -1362,7 +1401,14 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
     app = ctx.app
     specialist_methods = ctx.specialist_methods
     phone = request.get(PHONE)
-    ws = web.WebSocketResponse(heartbeat=20.0, protocols=("hermes-gateway-v1",) if phone else ())
+    # aiohttp's 4 MiB default closes the socket before a 6 MiB JPEG (about 8 MiB once base64-encoded)
+    # can be admitted. WebKit also drops large sends when permessage-deflate is negotiated.
+    ws = web.WebSocketResponse(
+        heartbeat=20.0,
+        protocols=("hermes-gateway-v1",) if phone else (),
+        max_msg_size=12 * 1024 * 1024,
+        compress=False,
+    )
     await ws.prepare(request)
     caller = _caller_from_request(request)
     if phone and getattr(phone[0], "specialist_access", False):
@@ -1447,6 +1493,8 @@ async def _canonical_ws(ctx, request: web.Request) -> web.WebSocketResponse:
                     if profile != "default" and "phone:specialist" not in caller.scopes:
                         raise ContractValidationError(4003, "Profile unavailable on this pairing")
                     result = await phone_rpc(phone[0], device_id, method, params, caller, subscriptions, pending_subs, profile)
+                    if subscriptions.hermes_wire and not subscriptions.jaeger_extensions:
+                        result = strict_hermes_result(method, result)
                     if method in ("profiles.list", "session.list", "session.create", "session.resume", "session.active_list", "command.dispatch", "slash.exec"):
                         cnt = len(result.get("sessions") or result.get("profiles") or []) if isinstance(result, dict) else 0
                         logger.warning("[phone-ws] ok method=%s profile=%s pkeys=%s count=%d",

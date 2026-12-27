@@ -20,7 +20,66 @@ VALID_EFFORT_LEVELS: tuple[str, ...] = (
     "ultra",
 )
 
+_ENGINEERING = {
+    '/fix': ('Diagnose, repair, test and verify locally',
+             'Reproduce the problem, isolate the cause, make a focused repair and run regression tests. For local app changes build, deploy locally if safe, then verify the original behavior in the running app.'),
+    '/ship': ('Build, deploy locally and verify',
+              'Check scope and unrelated changes, test and build. Only after passing checks deploy to the intended local target with rollback available. Verify the served version and smoke test the running app.'),
+    '/audit': ('Inspect system health and report risks',
+               'Inspect the requested system read-only. Rank findings by impact with evidence and recommended fixes.'),
+    '/debug': ('Reproduce and isolate a problem',
+               'Investigate read-only. Reproduce safely, narrow the cause and report evidence and next steps without editing.'),
+    '/qa': ('Test the running app',
+            'Run non-destructive checks against the actual running app. Report expected versus observed behavior and untested paths. Do not edit or deploy.'),
+}
+
+_ENGINEERING_REQUEST = re.compile(
+    r"^(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
+    r"(fix|ship|deploy|audit|debug|qa|test)\s+(.+)", re.I,
+)
+_ENGINEERING_TARGET = re.compile(
+    r"\b(?:nexus|jaegerai|gateway|frontend|backend|app|ui|api|build|patch|repo|code|tests?|"
+    r"scroll(?:ing|bar)?|chat|streaming|sessions?|bug|crash|regression|deployment|server|dashboard|website)\b", re.I,
+)
+_NEGATED_LOCAL_DEPLOY = re.compile(
+    r"\b(?:not|never|don'?t|do\s+not|without)\s+(?:local|locally|localhost|deploy|ship)\b", re.I,
+)
+_REPAIR_CONJUNCTION = re.compile(r"\b(?:and|then)\s+(?:fix|repair|patch|resolve)\b", re.I)
+_SYMPTOM_DIAGNOSTIC = re.compile(
+    r"\b(?:teleports?|jumps?|freezes?|crashes?|stalls?|broken|"
+    r"(?:doesn'?t|do\s+not|don'?t|won'?t)\s+(?:scroll|align|sync|load|work)|out\s+of\s+sync)\b", re.I,
+)
+_META_SLASH_QUESTION = re.compile(
+    r"^(?:please\s+)?(?:(?:can|could|would)\s+(?:you|u)\s+)?(?:please\s+)?"
+    r"(?:explain|describe|compare|summarize|document|"
+    r"what\s+(?:is|are|does|do)|how\s+(?:does|do)|tell\s+me\s+about|difference\s+between)\b", re.I,
+)
+
+
+def infer_engineering_workflow(prompt: str) -> str | None:
+    text = prompt.strip()
+    if not text or _META_SLASH_QUESTION.match(text):
+        return None
+    match = _ENGINEERING_REQUEST.match(text)
+    if match:
+        action, tail = match[1].lower(), match[2]
+        if not _ENGINEERING_TARGET.search(tail):
+            return None
+        if action in ('ship', 'deploy'):
+            if _NEGATED_LOCAL_DEPLOY.search(tail) or not re.search(r'\b(?:local|locally|localhost)\b', tail, re.I):
+                return None
+            return '/ship'
+        if action in ('test', 'qa'):
+            return '/fix' if _REPAIR_CONJUNCTION.search(tail) else '/qa'
+        return '/' + action
+    if not text.endswith('?') and _ENGINEERING_TARGET.search(text) and _SYMPTOM_DIAGNOSTIC.search(text):
+        return '/debug'
+    return None
+
+
 SLASH_COMMAND_SPECS: tuple[dict[str, str], ...] = (
+    *({"name": key, "usage": key + " <target>", "description": desc, "category": "workflow"}
+      for key, (desc, _) in _ENGINEERING.items()),
     # Autonomous workflow & planning commands (Antigravity / Codex / Claude Code parity)
     {"name": "/goal", "usage": "/goal <objective>", "description": "Save a persistent goal and drive multi-step execution until verified.", "category": "workflow"},
     {"name": "/plan", "usage": "/plan [task]", "description": "Create a step-by-step plan before coding (or toggle read-only PLAN mode with no args).", "category": "workflow"},
@@ -63,6 +122,7 @@ SLASH_COMMAND_HELP: tuple[tuple[str, str], ...] = tuple(
 )
 
 WORKFLOW_SLASH_VERBS: frozenset[str] = frozenset({
+    *_ENGINEERING,
     "/goal",
     "/plan",
     "/teamwork",
@@ -177,6 +237,12 @@ def _load_skill_content(meta: Mapping[str, Any], max_chars: int = 12000) -> str:
 
 
 def _workflow_directive_block(verb: str, _body: str) -> str:
+    if verb in _ENGINEERING:
+        return (
+            f"[Slash workflow: {verb}]\n{_ENGINEERING[verb][1]} "
+            "Respect request limits, permissions and read-only modes. No external publication. "
+            "Ask for a missing target before acting. Separate test results from live verification and name blockers."
+        )
     if verb == "/goal":
         return (
             "[Slash workflow: /goal]\n"
@@ -252,6 +318,8 @@ def extract_inline_slash_commands(
         return None
     if raw.startswith("[In character: ") and "]\n\n" in raw:
         raw = raw.split("]\n\n", 1)[1].strip()
+    if not raw.startswith("/") and _META_SLASH_QUESTION.match(raw):
+        return None
 
     skill_index = _discover_skill_index(rt=rt, available_skills=available_skills)
     code_spans = [(m.start(), m.end()) for m in _CODE_SEGMENT_RE.finditer(raw)]
@@ -309,11 +377,14 @@ def extract_inline_slash_commands(
 
     wf_set = set(workflows)
     goal_mode = "/goal" in wf_set
-    force_agent_mode = bool(wf_set & {"/goal", "/teamwork"})
-    read_only_turn = bool(wf_set & {"/plan", "/grill-me", "/review"}) and not force_agent_mode
+    has_readonly = bool(wf_set & {"/plan", "/grill-me", "/review", "/audit", "/debug", "/qa"})
+    has_mutating = bool(wf_set & {"/goal", "/fix", "/ship"})
+    read_only_turn = has_readonly and not has_mutating
+    force_agent_mode = bool(wf_set & {"/goal", "/teamwork"}) and not read_only_turn
     plan_review_only = "/plan" in wf_set and not force_agent_mode
     elevate_effort = "/boost" in wf_set
     boost_budget = bool(wf_set & {"/goal", "/teamwork", "/boost"})
+    continue_after_verify = bool(wf_set & {"/goal", "/fix", "/ship", "/teamwork"}) and not read_only_turn
 
     promoted: list[str] = []
     extra_allowed: set[str] = set()
@@ -334,6 +405,7 @@ def extract_inline_slash_commands(
     promoted_unique = tuple(dict.fromkeys(promoted))
 
     default_bodies = {
+        **{key: "Ask which target to use before acting." for key in _ENGINEERING},
         "/teamwork": "Inspect the current goal/context and coordinate the Tier-1 native specialist team.",
         "/boost": "Perform a deep, multi-perspective review of the active task and verify every invariant.",
         "/grill-me": "our current project or plan",
@@ -374,6 +446,7 @@ def extract_inline_slash_commands(
         "plan_review_only": plan_review_only,
         "elevate_effort": elevate_effort,
         "boost_budget": boost_budget,
+        "continue_after_verify": continue_after_verify,
         "promoted_tools": promoted_unique,
         "extra_allowed_tools": frozenset(extra_allowed),
     }
@@ -387,6 +460,8 @@ def expand_workflow_slash_command(
 ) -> tuple[str, dict[str, Any]] | None:
     """Expand workflow slash commands and `/<skill>` tokens anywhere in ``prompt`` into directives + harness flags."""
     parsed = extract_inline_slash_commands(prompt, rt=rt, available_skills=available_skills)
+    if parsed is None and (workflow := infer_engineering_workflow(prompt)):
+        parsed = extract_inline_slash_commands(f"{workflow} {prompt}", rt=rt, available_skills=available_skills)
     if parsed is None:
         return None
     meta = {k: v for k, v in parsed.items() if k != "directive"}

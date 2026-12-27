@@ -97,6 +97,7 @@ class WatchAlong:
                     self.events.publish("watch.error", {"offset_s": offset, "error": str(exc)})
                 idx += 1
             await asyncio.sleep(max(0, duration - (loop.time() - started)))
+            await self.life.drain()
         finally:
             await self.life.stop()
             self.finished.set()

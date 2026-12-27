@@ -139,9 +139,7 @@ def execute_turn(
     hub: SessionEventHub,
     images: list[str] | None = None,
 ) -> Mapping[str, Any]:
-    # Local-only OpenTelemetry GenAI span for the whole turn (restored wiring from before 966fd4235,
-    # which wrapped the Gateway turn in jaeger_events.agent_span). Attributes carry IDs and the
-    # verdict only, never prompt text or secrets. Telemetry never breaks a turn.
+    # Local telemetry records IDs and verdict only; failures must not break the turn.
     try:
         from jaeger_events import agent_span, mark
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
@@ -197,6 +195,10 @@ def _execute_turn_inner(
         metadata = (rt.store.get_session(session_id) or {}).get("metadata") or {}
         if metadata.get("restricted") or metadata.get("kind") == "guest":
             return unavailable("restricted profile")
+        if metadata.get("kind") == "group":
+            from .group_turn_runner import execute_group_turn
+            run_ctx_initial["journal_excluded"] = True
+            return execute_group_turn(rt, session_id, prompt, generation, hub, images=images, metadata=metadata)
         # Resume the same identity even if the client sends only a session ID.
         # Never route a stale or conflicting selection to a different provider.
         saved_character = str(metadata.get("character_id") or "").strip()
@@ -205,9 +207,14 @@ def _execute_turn_inner(
             if character_id is not None and character_id != saved_character:
                 return unavailable("character")
             character_id = saved_character
+        # Earlier archive-home builds persisted the UI label as a specialist ID.
+        saved_agent = metadata.get("agent_id")
+        if (saved_agent == "jaeger" and metadata.get("kind") == "chat"
+                and not metadata.get("bot_id") and sid == getattr(rt.store, "dispatch_id", None)):
+            saved_agent = None
         saved_agents = {
             str(value).strip().lower()
-            for value in (metadata.get("bot_id"), metadata.get("agent_id"))
+            for value in (metadata.get("bot_id"), saved_agent)
             if value and value != "default"
         }
         if sid.startswith("sess_bot_"):
@@ -281,7 +288,7 @@ def _execute_turn_inner(
             owner_profile_context = rt.identity.owner_model.chat_context()
         except (OSError, ValueError):
             pass
-    if share_owner_context and not offline and "/" in prompt and workflow_prompt is None:
+    if share_owner_context and not offline and workflow_prompt is None:
         if prompt.lstrip().startswith("/"):
             slash_res = try_slash_command(rt, session_id, prompt, generation, hub)
             if slash_res is not None:
@@ -458,12 +465,16 @@ def _execute_turn_inner(
 
         run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
         embodiment_kind = run_ctx.get("embodiment") or (active_char.avatar_kind if active_char is not None else "flat")
+        if share_owner_context:
+            prompt_identity = rt.identity.get()
+        elif not guest and (active_agent is not None or direct_bot is not None):
+            sname = str(getattr(direct_bot, "name", "") or getattr(active_agent, "name", "") or "").strip() or agent_id
+            prompt_identity = IdentityProfile(ai_name=sname)
+        else:
+            prompt_identity = IdentityProfile()
         layered_identity_prompt = compile_layered_system_prompt(
-            rt.identity.get() if share_owner_context else IdentityProfile(),
-            character=active_char,
-            agent=active_agent,
-            prompt_text=effective_prompt,
-            embodiment_kind=embodiment_kind,
+            prompt_identity, character=active_char, agent=active_agent,
+            prompt_text=effective_prompt, embodiment_kind=embodiment_kind,
         )
         if direct_bot is not None:
             from ..specialist_workspace import direct_context
@@ -741,6 +752,7 @@ def _execute_turn_inner(
                 history=loop.select_history(prompt, iter(recent_verbatim_newest)),
                 mailbox=active_mailbox,
                 goal_mode=bool(workflow_meta.get("goal_mode")),
+                allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode")),
             )
         except ProviderFailed as exc:
             return exc.result

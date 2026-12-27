@@ -19,11 +19,29 @@ def mutate(directory, caller, method, params, profile):
     if method == "session.title" and "title" not in params:
         return {"title": row.get("title"), "session_key": sid}
     handle = directory.authority._session_handle(row, caller=caller)
-    if sid == home_id(profile, directory.store):
-        raise ContractValidationError(4003, "cannot mutate canonical home session")
-    state = handle.get("execution_state") if handle else None
-    if str(state or "").lower() != "idle":
+    state = str((handle or {}).get("execution_state") or "").lower()
+    if state != "idle":
         raise ContractValidationError(4003, "cannot mutate a busy chat")
+    home = sid == home_id(profile, directory.store)
+    if home and method != "session.archive":
+        raise ContractValidationError(4003, "cannot mutate canonical home session")
+    if home:
+        archived = True if "archived" not in params else params.get("archived")
+        if not isinstance(archived, bool):
+            raise ContractValidationError(4001, "archived must be a boolean")
+        if archived is not True:
+            raise ContractValidationError(4003, "cannot mutate canonical home session")
+        from ...dispatch import archive_home
+
+        try:
+            created = archive_home(directory.store, sid)
+        except ValueError as exc:
+            raise ContractValidationError(4003, str(exc)) from exc
+        return {
+            "archived": True,
+            "session_key": sid,
+            "replacement_session_id": created["session_id"],
+        }
     payload = {
         "session_id": sid,
         "expected_revision": handle["revision"],

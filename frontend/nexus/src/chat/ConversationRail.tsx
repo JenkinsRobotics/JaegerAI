@@ -4,7 +4,7 @@
 // unpinned specialist agents with live presence and expandable session lists.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X } from 'lucide-react';
+import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X, Archive } from 'lucide-react';
 import { RailFrame, NewChat, SessionButton } from './ChatSurface.tsx';
 import { relativeTime } from './format.ts';
 import {
@@ -16,6 +16,7 @@ import {
   isFiltering,
   NO_FILTER,
   partitionIdleByAge,
+  partitionPersistentHome,
   partitionSessionsByRunState,
   type AgeBucket,
   type SessionBucketFilter,
@@ -64,6 +65,8 @@ export type ConversationRailProps = {
   onDelete: (sessionId: string) => void;
   onPin?: (sessionId: string, pinned: boolean) => void;
   onBranch?: (sessionId: string) => void;
+  /** Archive the primary persistent chat. Resolves with the replacement session, or null when nothing was created. */
+  onArchiveHome?: (sessionId: string) => Promise<SessionSummary | null>;
   /** Lazy-load auto-archived/archived conversations (`GET /v1/sessions?archived=only`). */
   onLoadArchived?: () => Promise<SessionSummary[]>;
   /** Full-text message search across chats (GET /v1/chat/search); null means unavailable. */
@@ -103,6 +106,7 @@ export function ConversationRail({
   onDelete,
   onPin,
   onBranch,
+  onArchiveHome,
   onLoadArchived,
   onSearchMessages,
   connection = 'open',
@@ -122,6 +126,12 @@ export function ConversationRail({
   );
   const [groupsToggled, setGroupsToggled] = useState(false);
   const [agents, setAgents] = useState<NavigationAgent[]>([]);
+  const [identityEpoch, setIdentityEpoch] = useState(0);
+  const [archivePrompt, setArchivePrompt] = useState<{ sessionId: string; trigger: HTMLButtonElement | null } | null>(null);
+  const [archiveError, setArchiveError] = useState('');
+  const [archiving, setArchiving] = useState(false);
+  const archiveCancelRef = useRef<HTMLButtonElement>(null);
+  const archiveConfirmRef = useRef<HTMLButtonElement>(null);
   const [notice, report] = useState('');
   const [busy, working] = useState(false);
 
@@ -129,7 +139,43 @@ export function ConversationRail({
     let live = true;
     api?.agents().then((rows) => { if (live && Array.isArray(rows)) setAgents(rows); }).catch(() => {});
     return () => { live = false; };
-  }, [api]);
+  }, [api, identityEpoch]);
+
+  useEffect(() => {
+    const refresh = () => setIdentityEpoch((epoch: number) => epoch + 1);
+    window.addEventListener('nexus-identities-refresh', refresh);
+    return () => window.removeEventListener('nexus-identities-refresh', refresh);
+  }, []);
+
+  useEffect(() => {
+    if (!archivePrompt) return;
+    archiveCancelRef.current?.focus();
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (archiving) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const trigger = archivePrompt.trigger;
+        setArchivePrompt(null);
+        setArchiveError('');
+        trigger?.focus();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const first = archiveCancelRef.current;
+      const last = archiveConfirmRef.current;
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+  }, [archivePrompt, archiving]);
 
   useEffect(() => {
     let live = true;
@@ -205,7 +251,7 @@ export function ConversationRail({
       .then((rows) => { if (live) setArchivedSessions(rows as RailSession[]); })
       .catch(() => { if (live) setArchivedSessions([]); });
     return () => { live = false; };
-  }, [archivedOpen, onLoadArchived, sessions.length]);
+  }, [archivedOpen, onLoadArchived, sessions]);
 
   // Persisted group chat pins
   const [pinnedGroups, setPinnedGroups] = useState<Record<string, boolean>>(() => {
@@ -372,6 +418,34 @@ export function ConversationRail({
     setCreating(false);
   };
 
+  const closeArchivePrompt = () => {
+    if (archiving) return;
+    const trigger = archivePrompt?.trigger ?? null;
+    setArchivePrompt(null);
+    setArchiveError('');
+    trigger?.focus();
+  };
+
+  const confirmArchive = async () => {
+    if (!archivePrompt || !onArchiveHome || archiving) return;
+    setArchiving(true);
+    setArchiveError('');
+    try {
+      const next = await onArchiveHome(archivePrompt.sessionId);
+      if (next?.sessionId) {
+        const trigger = archivePrompt.trigger;
+        setArchivePrompt(null);
+        trigger?.focus();
+      } else {
+        setArchiveError('Jaeger did not archive this chat. History is unchanged and no new chat was created.');
+      }
+    } catch {
+      setArchiveError('Jaeger did not archive this chat. History is unchanged and no new chat was created.');
+    } finally {
+      setArchiving(false);
+    }
+  };
+
   const closeSearch = () => {
     setSearchOpen(false);
     setFilter((f) => ({ ...f, query: '' }));
@@ -452,6 +526,11 @@ export function ConversationRail({
     }
     return list;
   }, [allDirectByAgent, visiblePeerIdSet, primaryAgentId]);
+
+  const primaryPersistent = useMemo(
+    () => partitionPersistentHome(primaryDirectAll, primaryAgentId, true).persistent,
+    [primaryDirectAll, primaryAgentId],
+  );
 
   const primaryVisible = useMemo(() => {
     const list: RailSession[] = [];
@@ -607,6 +686,14 @@ export function ConversationRail({
     const isExpanded = Boolean(peerOpenMap[agent.id]);
     const agentAllSessions = allDirectByAgent.get(normalizedId) ?? [];
     const agentVisibleSessions = visibleByAgent.get(normalizedId) ?? [];
+    const { persistent: peerPersistent, children: peerChildAll } = partitionPersistentHome(
+      agentAllSessions,
+      normalizedId,
+      false,
+    );
+    const peerChildVisible = isFiltering(filter)
+      ? agentVisibleSessions
+      : partitionPersistentHome(agentVisibleSessions, normalizedId, false).children;
     const isAgentActive = Boolean(
       activeAgentIds?.has(agent.id) ||
       activeAgentIds?.has(normalizedId) ||
@@ -615,9 +702,9 @@ export function ConversationRail({
     const peerStatus = isAgentActive ? 'Active' : connection === 'open' ? 'Ready' : 'Offline';
     const roleLabel = agent.role?.trim() || hostLabel;
     const subParts = [roleLabel, peerStatus];
-    if (agentAllSessions.length > 0) subParts.push(chatCountLabel(agentAllSessions.length));
+    if (peerChildAll.length > 0) subParts.push(chatCountLabel(peerChildAll.length));
 
-    const { needsInput: pNeeds, running: pRunning, idle: pIdle } = partitionSessionsByRunState(agentVisibleSessions, {
+    const { needsInput: pNeeds, running: pRunning, idle: pIdle } = partitionSessionsByRunState(peerChildVisible, {
       needsInputIds: needsInputSessionIds,
       runningIds: runningSessionIds,
     });
@@ -626,9 +713,6 @@ export function ConversationRail({
       : partitionIdleByAge(pIdle, idleHideHours, selectedId);
     const isPeerOlderOpen = Boolean(peerOlderOpen[agent.id]);
 
-    const peerPersistent = agentAllSessions.find(
-      (s) => s.isHome || s.sessionId === `sess_phone_home_${normalizedId}`,
-    );
     const isPeerPersistentSelected = Boolean(
       selectedId && (
         (peerPersistent && selectedId === peerPersistent.sessionId) ||
@@ -641,7 +725,7 @@ export function ConversationRail({
         void onOpenPersistent(agent.id);
         return;
       }
-      const target = peerPersistent ?? agentAllSessions[0];
+      const target = peerPersistent ?? peerChildAll[0];
       if (target) onSelect(target.sessionId);
       else void submit([agent.id]);
     };
@@ -701,7 +785,7 @@ export function ConversationRail({
         </div>
         {isExpanded ? (
           <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${displayName}`}>
-            {agentAllSessions.length === 0 ? (
+            {peerChildAll.length === 0 ? (
               <button
                 type="button"
                 className="nx-rail-show-more"
@@ -709,7 +793,7 @@ export function ConversationRail({
               >
                 Start first chat with {displayName}
               </button>
-            ) : agentVisibleSessions.length === 0 ? (
+            ) : peerChildVisible.length === 0 ? (
               <div className="nx-chat-rail-empty">No chats match this filter.</div>
             ) : (
               <>
@@ -844,9 +928,14 @@ export function ConversationRail({
           </div>
           <div className="nx-rail-pinned-body">
             {(() => {
-              const primaryPersistent = primaryDirectAll.find(
-                (s) => s.isDispatcher || s.isDispatch || s.isHome || s.sessionId === 'sess_jaeger_chat',
+              const { persistent: primaryPersistent, children: primaryChildAll } = partitionPersistentHome(
+                primaryDirectAll,
+                primaryAgentId,
+                true,
               );
+              const primaryChildVisible = isFiltering(filter)
+                ? primaryVisible
+                : partitionPersistentHome(primaryVisible, primaryAgentId, true).children;
               const isPrimaryPersistentSelected = Boolean(
                 selectedId && (
                   (primaryPersistent && selectedId === primaryPersistent.sessionId) ||
@@ -858,7 +947,7 @@ export function ConversationRail({
                   void onOpenPersistent(primaryAgentId);
                   return;
                 }
-                const target = primaryPersistent ?? primaryDirectAll[0];
+                const target = primaryPersistent ?? primaryChildAll[0];
                 if (target) onSelect(target.sessionId);
                 else void newChat();
               };
@@ -873,7 +962,7 @@ export function ConversationRail({
                   </span>
                   <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>
                     <i className="nx-agent-live-dot" data-active={primaryIsActive ? 'true' : undefined} aria-hidden="true" />
-                    <span>{primaryIsActive ? 'Active' : connection === 'open' ? 'Ready' : 'Offline'} · {chatCountLabel(primaryDirectAll.length)}</span>
+                    <span>{primaryIsActive ? 'Active' : connection === 'open' ? 'Ready' : 'Offline'} · {chatCountLabel(primaryChildAll.length)}</span>
                   </span>
                 </button>
                 <span className="nx-rail-hover-tools">
@@ -891,10 +980,10 @@ export function ConversationRail({
               {agentOpen ? (
                 <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${agentName}`}>
                   {!loaded ? <div className="nx-chat-rail-empty">Loading conversations…</div> : null}
-                  {loaded && primaryDirectAll.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
-                  {loaded && primaryDirectAll.length > 0 && primaryVisible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
+                  {loaded && primaryChildAll.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
+                  {loaded && primaryChildAll.length > 0 && primaryChildVisible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
                   {(() => {
-                    const { needsInput: needsInputList, running: runningList, idle: idleList } = partitionSessionsByRunState(primaryVisible, {
+                    const { needsInput: needsInputList, running: runningList, idle: idleList } = partitionSessionsByRunState(primaryChildVisible, {
                       needsInputIds: needsInputSessionIds,
                       runningIds: runningSessionIds,
                     });
@@ -921,7 +1010,7 @@ export function ConversationRail({
                         {showStatusChips ? (
                           <div className="nx-rail-state-chips" role="tablist" aria-label="Filter sessions by run state">
                             <button type="button" role="tab" aria-selected={statusFilter === 'all'} className="nx-rail-state-chip" onClick={() => setStatusFilter('all')}>
-                              All <span>{primaryVisible.length}</span>
+                              All <span>{primaryChildVisible.length}</span>
                             </button>
                             <button type="button" role="tab" aria-selected={statusFilter === 'needs_input'} className="nx-rail-state-chip" data-tone="warn" onClick={() => setStatusFilter(statusFilter === 'needs_input' ? 'all' : 'needs_input')}>
                               Input <span>{needsInputList.length}</span>
@@ -1150,6 +1239,25 @@ export function ConversationRail({
               <div className="nx-agent-ctx-sep" />
               <button type="button" className="nx-agent-ctx-item" role="menuitem" onClick={() => { close(); if (isPrimary) void newChat(); else void submit([agentMenuPos.agentId]); }}><SquareArrowOutUpRight size={14} />Open in new tab</button>
               <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={!recentSession} title={recentSession ? `Resume ${recentSession.title}` : 'No recent sessions for this agent'} onClick={() => { close(); if (recentSession) onSelect(recentSession.sessionId); }}><History size={14} />Open recent session</button>
+              {isPrimary ? (
+                <button
+                  type="button"
+                  className="nx-agent-ctx-item"
+                  role="menuitem"
+                  data-archive-home="trigger"
+                  disabled={!onArchiveHome || !primaryPersistent}
+                  title={primaryPersistent ? 'Keep this chat in Archive and open a new primary chat. History is preserved.' : 'No primary chat to archive'}
+                  onClick={() => {
+                    if (!onArchiveHome || !primaryPersistent) return;
+                    const trigger = agentMenuPos.trigger ?? null;
+                    close();
+                    setArchiveError('');
+                    setArchivePrompt({ sessionId: primaryPersistent.sessionId, trigger });
+                  }}
+                >
+                  <Archive size={14} /> Archive and start fresh
+                </button>
+              ) : null}
               <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={isPrimary} title={isPrimary ? 'Primary agent is always pinned at the top' : 'Pin this agent to the top Pinned section'} onClick={() => { updateAgentPref(agentMenuPos.agentId, { pinned: !pref.pinned }); close(); }}><Pin size={14} />{pref.pinned ? 'Unpin from top' : 'Pin to top'}</button>
               <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={!isPrimary || !onDetails} title={isPrimary ? 'Edit primary agent profile' : 'Edit peer agents from the Agents page'} onClick={() => { close(); onDetails?.(); }}><Pencil size={14} />Edit…</button>
               <button type="button" className="nx-agent-ctx-item" role="menuitem" onClick={() => { close(); pick('group'); }}><Users size={14} />Manage groups…</button>
@@ -1175,6 +1283,30 @@ export function ConversationRail({
             </div>
           );
         })(), document.body) : null}
+
+        {archivePrompt && typeof document !== 'undefined' ? createPortal(
+          <div className="nx-archive-home-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeArchivePrompt(); }}>
+            <div
+              className="nx-archive-home-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="nx-archive-home-title"
+              aria-describedby="nx-archive-home-desc"
+              data-archive-home-dialog="true"
+            >
+              <h2 id="nx-archive-home-title">Archive and start fresh</h2>
+              <p id="nx-archive-home-desc">This keeps the current Jaeger chat in Archive. History is preserved and nothing is deleted. A new primary chat opens only after the archive is confirmed.</p>
+              {archiveError ? <p className="nx-archive-home-error" role="alert">{archiveError}</p> : null}
+              <div className="nx-archive-home-actions">
+                <button ref={archiveCancelRef} type="button" onClick={closeArchivePrompt} disabled={archiving}>Cancel</button>
+                <button ref={archiveConfirmRef} type="button" data-archive-home="confirm" onClick={() => void confirmArchive()} disabled={archiving || !onArchiveHome}>
+                  {archiving ? 'Archiving…' : 'Archive and start fresh'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        ) : null}
 
         {filtering ? (
           <button type="button" className="nx-rail-clear" onClick={() => { setFilter(NO_FILTER); setStatusFilter('all'); if (!searchOpen) closeSearch(); }}>

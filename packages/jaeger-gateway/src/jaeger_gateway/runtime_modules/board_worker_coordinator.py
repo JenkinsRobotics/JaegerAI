@@ -476,9 +476,9 @@ def reviewed_batch(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             raise BoardError('board_bad_input', str(exc)) from exc
         files = ', '.join(original['artifacts'])
         context = str(raw.get('brief') or raw['title'])
-        def stage(role, key, needs, title, brief, contract):
-            return dict(goal_id=raw.get('goal_id'), priority=raw.get('priority'), for_bot=role,
-                        labels={'review_role': role, 'chain': token}, key=key, needs=needs,
+        def stage(role, key, needs, title, brief, contract, *, _raw=raw, _token=token):
+            return dict(goal_id=_raw.get('goal_id'), priority=_raw.get('priority'), for_bot=role,
+                        labels={'review_role': role, 'chain': _token}, key=key, needs=needs,
                         title=title, brief=brief, completion=contract)
         result.extend([
             stage(author, token, raw.get('needs', []), raw['title'], context, raw['completion']),

@@ -423,7 +423,7 @@
       justify-content: space-between;
       gap: 8px;
       min-height: calc(48px + var(--safe-top));
-      padding: var(--safe-top) calc(10px + var(--safe-right)) 0 calc(10px + var(--safe-left));
+      padding: var(--safe-top) calc(10px + max(var(--safe-right), var(--jaeger-status-trailing, 0px))) 0 calc(10px + var(--safe-left));
       border-bottom: 1px solid var(--border-hairline);
       box-shadow: none;
       z-index: 20;

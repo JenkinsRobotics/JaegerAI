@@ -179,9 +179,10 @@ def list_artifacts(rt: Any, *, category: str = "", limit: int = 120) -> dict[str
             for p in root.rglob("*"):
                 if not p.is_file():
                     continue
-                if any(part.startswith(".") or part in ("node_modules", "__pycache__", "venv") for part in p.parts):
+                parts = p.relative_to(root).parts
+                if any(part.startswith(".") or part in ("node_modules", "__pycache__", "venv") for part in parts):
                     continue
-                if len(p.relative_to(root).parts) > 3:
+                if len(parts) > 3:
                     continue
                 if p.suffix.lower() not in ext_cat:
                     continue

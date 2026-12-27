@@ -24,6 +24,7 @@ from .turn_harness import (
     _drain_step_mailbox,
     _finalize_step_budget_exhausted,
     _maybe_goal_continuation_nudge,
+    _maybe_retry_empty_first_step,
     _start_liveness_watchdog,
 )
 from .verification_receipt import TurnVerificationReceipt
@@ -539,6 +540,7 @@ def execute_turn(
     cancel_scope: Any = None,
     goal_mode: bool = False,
     max_goal_continuations: int = 2,
+    allow_continue_after_verify: bool = False,
 ) -> Mapping[str, Any]:
     from .primitives import MailPriority, instantiate_middlewares_for_run
 
@@ -560,18 +562,14 @@ def execute_turn(
         proof = convergence.evidence
         tool_call_limit = max(4, min(int(max_tool_calls), 200))
         tool_warning_at = max(1, int(tool_call_limit * 0.85))
-        available_tool_names = {
-            str(t.get("name") or "").strip().lower()
-            for t in (loop._tools.list_tools() or ())
-            if isinstance(t, Mapping)
-        }
+        available_tool_names = {str(t.get("name") or "").strip().lower() for t in (loop._tools.list_tools() or ()) if isinstance(t, Mapping)}
         has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
         has_verify_tool = bool(available_tool_names & _VERIFY_TOOLS)
         has_browser_verify = "browser_verify_local" in available_tool_names
         has_shell = "shell" in available_tool_names
         _attach_proof_hints(loop, ctx, proof, available_tool_names)
         attach_request_skill_hints(loop, ctx, prompt if user_request is None else user_request, available_tool_names)
-        tool_calls_made, tool_budget_warned, parse_retries, goal_continuations = 0, False, 0, 0
+        tool_calls_made, tool_budget_warned, parse_retries, goal_continuations, empty_retries = 0, False, 0, 0, 0
         lsp_checked, quality_checked, quality_baseline = [False], [False], {}
         state = _TurnState(
             loop, ctx, convergence, has_edit_tool, has_verify_tool, mailbox, cancel_scope,
@@ -669,7 +667,10 @@ def execute_turn(
                     continue
                 if not content.strip():
                     ctx.messages.pop()
-                    content = state.recover_empty(prompt)
+                    if (next_empty := _maybe_retry_empty_first_step(loop, ctx, step=step, total_steps=total_steps, empty_retries=empty_retries, has_tools=bool(available_tool_names))) is not None:
+                        empty_retries = next_empty
+                        continue
+                    content = "" if empty_retries >= 1 else state.recover_empty(prompt)
                     ctx.messages.append({"role": "assistant", "content": content})
                     return state.finish(content, step, checkpoint=True)
                 if step < total_steps:
@@ -724,7 +725,7 @@ def execute_turn(
                 )
 
             force_reason = (
-                convergence.force_synthesis_reason(loop._workspace, allow_continue_after_verify=bool(goal_mode))
+                convergence.force_synthesis_reason(loop._workspace, allow_continue_after_verify=bool(goal_mode or allow_continue_after_verify))
                 if tool_calls_made < tool_call_limit and not tool_calls_truncated else None
             )
             if force_reason:

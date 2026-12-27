@@ -203,6 +203,23 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     }).catch(() => {});
   };
   const [rewindOpen, setRewindOpen] = useState(false);
+
+  // Measure the floating composer dock height so transcript bottom padding always clears the
+  // composer + live plan bar when scrolled all the way to the bottom.
+  useEffect(() => {
+    const main = root.current;
+    if (!main || typeof ResizeObserver === 'undefined') return;
+    const composerEl = main.querySelector<HTMLElement>('.nx-chat-composer');
+    if (!composerEl) return;
+    const syncClearance = () => {
+      const h = Math.ceil(composerEl.getBoundingClientRect().height);
+      if (h > 0) main.style.setProperty('--nx-composer-clearance', `${h}px`);
+    };
+    syncClearance();
+    const ro = new ResizeObserver(syncClearance);
+    ro.observe(composerEl);
+    return () => { ro.disconnect(); };
+  }, []);
   const [rewindCheckpointId, setRewindCheckpointId] = useState<string>('');
   const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -372,6 +389,11 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         onDelete={(id) => void controller.deleteSession(id)}
         onPin={(id, pinned) => void controller.pinChat(id, pinned)}
         onBranch={(id) => void controller.branchSession(id)}
+        onArchiveHome={async (sessionId) => {
+          const next = await controller.archivePrimaryHome(sessionId);
+          if (next && railOverlay) closeDrawer();
+          return next;
+        }}
         onLoadArchived={() => controller.listArchivedSessions()}
       />
   );
@@ -669,6 +691,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           onDefault={() => controller.followDefault()}
           state={state}
           disabled={offline}
+          holdSend={!state.sessionId && !(initialRequest.current || startBlank)}
           onSend={(text, images) => {
             triggerIOSHaptic('light');
             return controller.send(text, images);

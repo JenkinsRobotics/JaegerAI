@@ -1,3 +1,4 @@
+import { FRAME_LIMIT } from './photo-budget.ts';
 // JSON-RPC 2.0 over the gateway's canonical WebSocket (`/v1/rpc/ws`, protocol `jaeger-gateway-v1`).
 //
 // Wire rules read from `packages/jaeger-gateway/src/jaeger_gateway/routes_canonical_ws.py`:
@@ -158,7 +159,11 @@ export class RpcSocket {
       }, this.opts.requestTimeoutMs ?? 15000);
       this.pending.set(id, { method, resolve: (value) => resolve(value as T), reject, timer });
       try {
-        socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
+        const frame = JSON.stringify({ jsonrpc: '2.0', id, method, params });
+        if (method === 'prompt.submit' && new TextEncoder().encode(frame).length >= FRAME_LIMIT) {
+          throw Error('Message exceeds the gateway limit. Shorten the text or remove attachments.');
+        }
+        socket.send(frame);
       } catch (error) {
         clearTimeout(timer);
         this.pending.delete(id);

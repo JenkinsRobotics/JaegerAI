@@ -450,16 +450,8 @@ class CliSubscriptionModel:
             if not binary:
                 raise RuntimeError("Grok CLI (`grok`) is not installed.")
             cmd = [
-                binary,
-                "-p",
-                prompt,
-                "--output-format",
-                "stream-json",
-                "--include-partial-messages",
-                "--permission-mode",
-                "plan",
-                "--no-memory",
-                "--no-subagents",
+                binary, "-p", prompt, "--output-format", "stream-json", "--include-partial-messages",
+                "--tools", "", "--max-turns", "1", "--permission-mode", "plan", "--no-memory", "--no-subagents",
             ]
             if self._slug and self._slug != "default":
                 cmd.extend(["-m", self._slug])
@@ -559,8 +551,7 @@ class CliSubscriptionModel:
                     _emit_delta("thinking", txt)
                 return False, ""
             if etype == "assistant":
-                # Grok `stream-json --include-partial-messages` emits incremental chunks with
-                # `timestamp_ms` and then one final summary `assistant` event without `timestamp_ms`.
+                # Grok `--include-partial-messages` emits deltas alongside whole messages; deduplicate overlap.
                 if chunks and "timestamp_ms" not in ev:
                     return False, ""
                 msg = ev.get("message")
@@ -570,6 +561,11 @@ class CliSubscriptionModel:
                     for part in parts:
                         if isinstance(part, Mapping) and part.get("type") == "text":
                             txt = str(part.get("text") or "")
+                            acc = "".join(chunks)
+                            if txt and acc and (txt == acc or (len(txt) >= 16 and txt in acc)):
+                                continue
+                            if txt and acc and txt.startswith(acc):
+                                txt = txt[len(acc):]
                             if txt:
                                 chunks.append(txt)
                                 _emit_filtered(txt)
@@ -585,10 +581,18 @@ class CliSubscriptionModel:
                         "completion_tokens": int(raw_u.get("output_tokens") or raw_u.get("outputTokens") or 0),
                         "cached_tokens": int(raw_u.get("cache_read_input_tokens") or raw_u.get("cacheReadTokens") or 0),
                     })
-                if not chunks and isinstance(ev.get("result"), str) and ev["result"].strip():
-                    chunks.append(ev["result"].strip())
-                    _emit_filtered(ev["result"].strip())
-                    return True, ""
+                res_txt = ev.get("result").strip() if isinstance(ev.get("result"), str) else ""
+                if res_txt:
+                    acc = "".join(chunks).strip()
+                    if not acc:
+                        chunks.append(res_txt)
+                        _emit_filtered(res_txt)
+                        return True, ""
+                    if res_txt.startswith(acc) and len(res_txt) > len(acc):
+                        suffix = res_txt[len(acc):]
+                        chunks.append(suffix)
+                        _emit_filtered(suffix)
+                        return True, ""
                 return False, ""
             if etype == "error":
                 return False, str(ev.get("message") or ev.get("error") or "grok error")

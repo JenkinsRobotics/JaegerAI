@@ -17,6 +17,7 @@ import ast
 import importlib
 import importlib.util
 import pathlib
+import re
 
 import pytest
 import yaml
@@ -26,7 +27,7 @@ MANIFEST = yaml.safe_load((PACKAGE / "module.yaml").read_text())
 
 #: Tier discipline. An engine module pins the FRAMEWORK and never the
 #: AI product, so a robot body can run it with no Mind installed.
-FORBIDDEN = {"jaeger_ai": "JaegerAI — a module pins JaegerOS only"}
+FORBIDDEN = dict.fromkeys(("jaeger_ai", "jaeger_agent", "jaeger_os"), "standalone engine")
 
 
 def _source_files() -> list[pathlib.Path]:
@@ -35,12 +36,14 @@ def _source_files() -> list[pathlib.Path]:
 
 # ── the manifest is real ─────────────────────────────────────────
 
-def test_manifest_validates_against_installed_jaeger_os() -> None:
-    from jaeger_os.core.modules import load_module
-
-    spec = load_module(PACKAGE)          # takes the DIR, not the file
-    assert spec.module == MANIFEST["module"]
-    assert spec.slot == MANIFEST["slot"]
+def test_standalone_manifest_contract() -> None:
+    assert MANIFEST["module"] == "kokoro_tts"
+    assert MANIFEST["slot"] == "tts"
+    assert MANIFEST["factory"].split(":")[0] == PACKAGE.name
+    for direction in ("consumes", "produces"):
+        entries = MANIFEST[direction]
+        assert isinstance(entries, list) and entries
+        assert len(entries) == len(set(entries))
 
 
 def test_manifest_declares_stable_identity() -> None:
@@ -58,11 +61,10 @@ def test_manifest_factory_resolves() -> None:
 
 
 def test_kind_is_declared_and_legal() -> None:
-    from jaeger_os.contract.modules import MODULE_KINDS
 
     kind = MANIFEST.get("kind", "")
     assert kind, "module.yaml must declare `kind` (the ownership axis)"
-    assert kind in MODULE_KINDS, f"{kind!r} not in {sorted(MODULE_KINDS)}"
+    assert kind == "engine"
 
 
 # ── topics ───────────────────────────────────────────────────────
@@ -75,29 +77,22 @@ def test_declared_topics_exist_in_the_contract() -> None:
     """The gate this file exists for. A topic that is not in the
     contract binds a node to something nothing publishes, and the
     failure is silent — subscribe succeeds, delivery never happens."""
-    from jaeger_os.transport import topics
+    from jaeger_kokoro_tts._bus_compat import topics
 
-    unknown = _declared_topics() - set(topics.ALL_TOPICS)
+    unknown = _declared_topics() - {getattr(topics, name) for name in dir(topics) if name.isupper()}
     assert not unknown, f"not in the contract: {sorted(unknown)}"
 
 
 def test_every_declared_topic_obeys_the_path_grammar() -> None:
-    """Checked separately from the contract membership above: a flat
-    legacy topic still passes `canonical()` unchanged, so a name left
-    un-migrated can satisfy one check and not the other."""
-    from jaeger_os.contract.paths import instance_of, parse
-
+    # Explicit canonical three-part paths; reject instance suffixes.
     for topic in _declared_topics():
-        parse(topic)
-        assert instance_of(topic) == "", (
-            f"{topic} names an instance; a manifest declares CANONICAL "
-            f"topics and the runtime binds instances to them")
+        assert re.fullmatch(r"/(act|sense|sys)/[a-z_]+/[a-z_]+", topic), topic
 
 
 def test_declared_topics_match_what_the_source_uses() -> None:
     """The manifest is the one copy of this truth (CONVENTIONS law 1).
     Every contract constant the source touches must be declared."""
-    from jaeger_os.transport import topics
+    from jaeger_kokoro_tts._bus_compat import topics
 
     declared = _declared_topics()
     used: set[str] = set()
@@ -149,30 +144,21 @@ def test_declared_libraries_are_importable() -> None:
     # An EMPTY list is legitimate — a stdlib-only module (imessage
     # drives AppleScript and imports nothing third-party) declares none.
 
-def test_a_driver_declares_whether_its_device_is_reachable() -> None:
-    """`kind: driver` must override `Node.link_ok()`.
 
-    The failure it prevents produces no symptom: a driver whose link
-    dies keeps ticking and reports RUNNING forever, because the tick
-    loop is fine. Nothing else in the system can tell that the device
-    is gone.
+def test_manifest_node_reports_kind_specific_health() -> None:
+    """Engines report processing health; drivers must probe device reachability."""
+    from typing import get_type_hints
 
-    Only drivers are held to this — a processing or engine module owns
-    no device, and the default `link_ok() -> None` is correct for them.
-    """
-    if MANIFEST.get("kind") != "driver":
-        pytest.skip("not a driver-kind module")
-
-    import importlib
-
-    from jaeger_os.nodes.base import Node
+    from jaeger_kokoro_tts._bus_compat import Node
 
     dotted, _, attr = MANIFEST["factory"].partition(":")
     factory = getattr(importlib.import_module(dotted), attr)
-    node_cls = getattr(factory, "__node_class__", None)
-    if node_cls is None:
-        pytest.skip("factory does not advertise its node class "
-                    "(set factory.__node_class__ to enable this gate)")
-    assert node_cls.link_ok is not Node.link_ok, (
-        f"{node_cls.__name__} is kind: driver and does not override "
-        f"link_ok() — a dead device link would report healthy forever")
+    node_cls = get_type_hints(factory)["return"]
+    assert issubclass(node_cls, Node)
+    if MANIFEST["kind"] == "driver":
+        assert callable(node_cls.link_ok)
+        assert node_cls.link_ok is not getattr(Node, "link_ok", None)
+    else:
+        assert MANIFEST["kind"] == "engine"
+        assert callable(node_cls.health)
+        assert node_cls.health is not Node.health

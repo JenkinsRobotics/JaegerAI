@@ -88,10 +88,13 @@ def test_p0_subagent_loop_creates_isolated_scratch_and_injects_goal_id(tmp_path:
 
 @pytest.mark.asyncio
 async def test_p1_bots_dm_and_artifacts_http_routes(tmp_path: Path) -> None:
-    ws = tmp_path / "ws"
+    ws = tmp_path / ".cache" / "ws"
     (ws / "outputs").mkdir(parents=True, exist_ok=True)
     sample_report = ws / "outputs" / "demo_summary.md"
     sample_report.write_text("# Demo Report\nReady.\n", encoding="utf-8")
+    hidden = ws / "outputs" / ".private" / "hidden.md"
+    hidden.parent.mkdir()
+    hidden.write_text("hidden", encoding="utf-8")
     secret_env = ws / ".env"
     secret_env.write_text("SECRET=1\n", encoding="utf-8")
 
@@ -131,6 +134,7 @@ async def test_p1_bots_dm_and_artifacts_http_routes(tmp_path: Path) -> None:
             assert d_art["ok"] is True
             names = [a["filename"] for a in d_art["artifacts"]]
             assert "demo_summary.md" in names
+            assert "hidden.md" not in names
 
             # Fail-closed file serving: allowed artifact works, .env is blocked
             r_ok = await client.get(f"/v1/artifacts/file?path={sample_report}")

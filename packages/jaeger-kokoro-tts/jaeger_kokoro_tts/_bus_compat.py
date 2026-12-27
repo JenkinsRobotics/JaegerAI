@@ -24,6 +24,14 @@ class _Topics:
     ACT_SPEECH_ACK = SPOKEN_ACK = ACT_SPEECH_SPOKEN
 
     @dataclass
+    class SpeakerState:
+        state: str
+        error: str = ""
+        amplitude: float = 0.0
+        correlation_id: str | None = None
+        topic: str = "/act/speaker/state"
+
+    @dataclass
     class AudioOutFrame:
         samples: bytes
         sample_rate: int = 24000
@@ -85,6 +93,11 @@ class InProcBus:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._subs: dict[str, list[Callable[[Any], None]]] = {}
+
+    def close(self) -> None:
+        """Release subscriptions held by this in-process bus."""
+        with self._lock:
+            self._subs.clear()
 
     def subscribe(self, topic: str, handler: Callable[[Any], None]) -> None:
         with self._lock:

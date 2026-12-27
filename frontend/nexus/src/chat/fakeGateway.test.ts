@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { ChatSearchHit, Gateway, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionLineage, SessionSummary , RequestDecision } from '../gateway/index.ts';
+import { composerDraftStore } from './composer-store.ts';
 import { ChatController } from './controller.ts';
 import { isOffline, retryPrompt, type ChatState } from './state.ts';
 
@@ -19,6 +20,7 @@ export class FakeGateway implements Gateway {
   calls: { method: string; args: unknown[] }[] = [];
   handlers = new Set<(event: GatewayEvent) => void>();
   gate: Promise<void> | null = null; // when set, openSession waits for it, so a test can hold history back
+  listGate: Promise<void> | null = null; // when set, listSessions waits, so a test can send during startup
   private nextId = 1;
   private nextRequestId = 1;
 
@@ -47,7 +49,11 @@ export class FakeGateway implements Gateway {
   }
   async stop(sessionId: string): Promise<void> { this.record('stop', [sessionId]); if (this.stopFails) throw new Error('not running'); }
   async respond(requestId: string, decision: RequestDecision, value?: string): Promise<void> { this.record('respond', [requestId, decision, value]); }
-  async listSessions(): Promise<SessionSummary[]> { this.record('listSessions'); return [...this.sessions]; }
+  async listSessions(): Promise<SessionSummary[]> {
+    this.record('listSessions');
+    if (this.listGate) await this.listGate;
+    return [...this.sessions];
+  }
   async createSession(title?: string): Promise<SessionSummary> {
     this.record('createSession', [title]);
     const session = this.addSession(title || 'New chat', [], Date.now());
@@ -231,6 +237,45 @@ test('a replayed stream with pauses can be stopped, and a late final message sti
   assert.equal(fake.handlers.size, 0, 'nothing is left subscribed after dispose');
 });
 
+test('startup send waits for the primary session and keeps the early text and JPEG', async () => {
+  const fake = new FakeGateway();
+  const home = fake.addSession('Jaeger Chat');
+  let release!: () => void;
+  fake.listGate = new Promise<void>((resolve) => { release = resolve; });
+  composerDraftStore.clearSent(null);
+  composerDraftStore.patch(null, { text: 'Local mobile test', images: ['data:image/jpeg;base64,AA'] });
+  const controller = new ChatController(fake, { healthIntervalMs: 0 });
+  const starting = controller.start();
+  await settle();
+  assert.equal(controller.getState().sessionId, null);
+  const sent = await Promise.race([
+    controller.send('Local mobile test', ['data:image/jpeg;base64,AA']),
+    new Promise<string>((resolve) => setTimeout(() => resolve('hung'), 200)),
+  ]);
+  assert.equal(sent, false);
+  assert.equal(fake.callsTo('send').length, 0);
+  assert.equal(fake.callsTo('createSession').length, 0);
+  release();
+  await starting;
+  assert.equal(controller.getState().sessionId, home.sessionId);
+  assert.equal(composerDraftStore.get(home.sessionId).text, 'Local mobile test');
+  assert.deepEqual(composerDraftStore.get(home.sessionId).images, ['data:image/jpeg;base64,AA']);
+  composerDraftStore.clearSent(null);
+  composerDraftStore.clearSent(home.sessionId);
+  await controller.dispose();
+});
+
+test('a blank start can still send before any session exists', async () => {
+  const fake = new FakeGateway();
+  const controller = new ChatController(fake, { healthIntervalMs: 0, startBlank: true });
+  await controller.start();
+  assert.equal(controller.getState().sessionId, null);
+  assert.equal(await controller.send('Hi'), true);
+  assert.equal(fake.callsTo('createSession').length, 1);
+  assert.equal(fake.callsTo('send').length, 1);
+  await controller.dispose();
+});
+
 test('a send the gateway refuses leaves a retryable row; retry resends the same prompt without another user row', async () => {
   const fake = new FakeGateway();
   fake.addSession('Chat');
@@ -252,11 +297,29 @@ test('a send the gateway refuses leaves a retryable row; retry resends the same 
   await controller.dispose();
 });
 
+test('retry after a dropped connection sends the same text and JPEG again', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('Chat');
+  const controller = await started(fake);
+  const images = ['data:image/jpeg;base64,AA'];
+  fake.sendFails = true;
+  assert.equal(await controller.send('Look at this', images), false);
+  const row = last(controller.getState());
+  assert.equal(row.kind, 'failed');
+  assert.deepEqual(row.kind === 'failed' ? row.images : undefined, images);
+  fake.sendFails = false;
+  assert.equal(await controller.retry(row.id), true);
+  const sent = fake.callsTo('send');
+  assert.deepEqual(sent[sent.length - 1], [controller.getState().sessionId, 'Look at this', images]);
+  await controller.dispose();
+});
+
 test('an error mid-reply marks the reply failed and retry resends its prompt', async () => {
   const fake = new FakeGateway();
   fake.addSession('Chat');
   const controller = await started(fake);
-  await controller.send('Try');
+  const photos = ['data:image/png;base64,AAAA'];
+  await controller.send('Try', photos);
   fake.emit({ type: 'request.open', requestId: 'r1', kind: 'chat' });
   fake.emit({ type: 'message.delta', channel: 'answer', delta: 'Half', requestId: 'r1' });
   fake.emit({ type: 'error', message: 'model offline', requestId: 'r1' });
@@ -266,6 +329,7 @@ test('an error mid-reply marks the reply failed and retry resends its prompt', a
   assert.equal(retryPrompt(controller.getState(), row.id), 'Try');
   await controller.retry(row.id);
   assert.equal(fake.callsTo('send')[1][1], 'Try');
+  assert.deepEqual(fake.callsTo('send')[1][2], photos);
   assert.equal(controller.getState().rows.length, 2);
   await controller.dispose();
 });
@@ -429,3 +493,49 @@ test('settings.updated: conversational configuration update refreshes routing an
   await controller.dispose();
 });
 
+
+test('background session sync picks up phone changes without switching chats', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const fake = new FakeGateway();
+  const current = fake.addSession('Web');
+  const controller = new ChatController(fake);
+  await controller.start();
+  const phone = fake.addSession('Phone');
+  t.mock.timers.tick(15_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(controller.getState().sessions.some(s => s.sessionId === phone.sessionId));
+  assert.equal(controller.getState().sessionId, current.sessionId);
+  await controller.dispose();
+  const calls = fake.callsTo('listSessions').length;
+  t.mock.timers.tick(15_000);
+  assert.equal(fake.callsTo('listSessions').length, calls);
+});
+
+test('reconnect refreshes sessions so changes made on Hermes iOS appear immediately', async () => {
+  const fake = new FakeGateway();
+  const initial = fake.addSession('Web');
+  const controller = new ChatController(fake, { healthIntervalMs: 0 });
+  await controller.start();
+  const phone = fake.addSession('From Hermes iOS');
+  fake.emit({ type: 'connection', state: 'closed' });
+  fake.emit({ type: 'connection', state: 'open' });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(controller.getState().sessions.some((s) => s.sessionId === phone.sessionId));
+  assert.equal(controller.getState().sessionId, initial.sessionId);
+  await controller.dispose();
+});
+
+
+test('repeated failed retries retain the original photos', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('Chat');
+  const controller = await started(fake);
+  const photos = ['data:image/png;base64,AAAA'];
+  fake.sendFails = true;
+  assert.equal(await controller.send('Caption', photos), false);
+  assert.equal(await controller.retry(last(controller.getState()).id), false);
+  fake.sendFails = false;
+  assert.equal(await controller.retry(last(controller.getState()).id), true);
+  assert.deepEqual(fake.callsTo('send').map(args => args[2]), [photos, photos, photos]);
+  await controller.dispose();
+});

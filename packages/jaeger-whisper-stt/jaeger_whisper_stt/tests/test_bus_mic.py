@@ -14,7 +14,7 @@ import time
 import numpy as np
 import pytest
 
-from jaeger_os.transport import InProcBus, topics
+from jaeger_whisper_stt._bus_compat import InProcBus, topics
 
 from jaeger_whisper_stt.engine._base import _MicStream
 

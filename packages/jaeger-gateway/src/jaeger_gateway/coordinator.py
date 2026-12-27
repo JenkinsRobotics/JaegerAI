@@ -697,11 +697,11 @@ class RunCoordinator:
             if result.get("error"):
                 asst_metadata["error"] = str(result["error"])
             from .runtime_modules.task_continuity import build_compact_tool_trace
-
             compact_trace = build_compact_tool_trace(result.get("tool_calls"))
             if compact_trace:
                 asst_metadata["tool_trace"] = compact_trace
-            self._safe_append_message(item.session_id, "assistant", content, metadata=asst_metadata)
+            if not result.get("group_messages_persisted"):
+                self._safe_append_message(item.session_id, "assistant", content, metadata=asst_metadata)
             settle("interrupted" if stopped else "failed" if incomplete else "completed", result)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)

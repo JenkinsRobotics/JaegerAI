@@ -90,7 +90,7 @@ class CognitiveLifeLoop:
         self._cron: Any = None
         if CronScheduler is not None:
             self._cron = CronScheduler()
-        self._perception_queue: asyncio.Queue[PerceptionEvent | str] | None = None
+        self._perception_queue: asyncio.Queue[PerceptionEvent | str | asyncio.Future[None]] | None = None
         self._task: asyncio.Task[None] | None = None
         self._running = False
 
@@ -259,6 +259,10 @@ class CognitiveLifeLoop:
             try:
                 assert self._perception_queue is not None
                 ev = await asyncio.wait_for(self._perception_queue.get(), timeout=timeout)
+                if isinstance(ev, asyncio.Future):
+                    if not ev.done():
+                        ev.set_result(None)
+                    continue
                 trigger = ev if isinstance(ev, str) else f"perception:{ev.modality}:{ev.kind}"
             except TimeoutError:
                 pass
@@ -288,6 +292,21 @@ class CognitiveLifeLoop:
         self._running = True
         self._task = asyncio.create_task(self._run_forever(only_handler), name="jaeger-cognitive-life-loop")
         return self._task
+
+    async def drain(self) -> None:
+        """Wait on the owning loop for earlier perceptions to finish processing."""
+        queue, task = self._perception_queue, self._task
+        if queue is None or task is None:
+            raise RuntimeError("Life loop not started")
+        # Let call_soon_threadsafe deliveries posted before this barrier run first.
+        await asyncio.sleep(0)
+        barrier = asyncio.get_running_loop().create_future()
+        async with asyncio.timeout(10):
+            await queue.put(barrier)
+            await asyncio.wait((barrier, task), return_when=asyncio.FIRST_COMPLETED)
+            if not barrier.done():
+                task.result()
+                raise RuntimeError("Life loop stopped before drain")
 
     async def stop(self) -> None:
         self._running = False

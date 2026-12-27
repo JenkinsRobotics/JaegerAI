@@ -276,6 +276,8 @@ def test_select_model_updates_active_model_jev_slot_and_aligned_coding_model(tmp
 
 def test_canonical_active_model_preserves_provider_prefix_without_duplicate_entry(monkeypatch, tmp_path: Path) -> None:
     """When OpenAICompatibleModel strips `gemini:` from `.model_id`, catalog & select still return `gemini:...`."""
+    # This fixture has a single configured provider, independent of the host.
+    monkeypatch.delenv("OLLAMA_API_KEY", raising=False)
     routing = HybridRoutingStore(tmp_path)
     routing.update(primary="gemini:gemini-2.5-flash")
 

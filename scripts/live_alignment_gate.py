@@ -96,15 +96,27 @@ def compare_session_lists(
     ios_sessions: list[dict[str, Any]],
     ws_sessions: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    """Return human-readable drift messages when WebUI, iOS HTTP, or iOS WS session lists diverge."""
+    """Return human-readable drift messages when WebUI, iOS HTTP, or iOS WS session lists diverge.
+
+    Default iOS `/api/sessions` (profile=default) omits persistent agent home rows (`is_home`/`is_dispatch`)
+    and non-default specialist sessions (which live under their specialist profiles), so we compare
+    the canonical default child conversations 1:1.
+    """
     issues: list[str] = []
-    web_ids = [str(s.get("session_id") or "") for s in web_sessions]
+    web_default_children = []
+    for s in web_sessions:
+        if s.get("is_home") or s.get("is_dispatch") or s.get("is_dispatcher"):
+            continue
+        md = s.get("metadata") if isinstance(s.get("metadata"), dict) else {}
+        agent = str(s.get("agent_id") or md.get("agent_id") or md.get("bot_id") or "jaeger").strip().lower()
+        if agent in ("", "jaeger", "default", "chief", "hermes"):
+            web_default_children.append(str(s.get("session_id") or ""))
     ios_ids = [str(s.get("session_id") or "") for s in ios_sessions]
-    if web_ids != ios_ids:
-        only_web = [sid for sid in web_ids if sid not in set(ios_ids)]
-        only_ios = [sid for sid in ios_ids if sid not in set(web_ids)]
+    if web_default_children != ios_ids:
+        only_web = [sid for sid in web_default_children if sid not in set(ios_ids)]
+        only_ios = [sid for sid in ios_ids if sid not in set(web_default_children)]
         issues.append(
-            f"/v1/sessions ({len(web_ids)}) != /api/sessions ({len(ios_ids)}); "
+            f"/v1/sessions default children ({len(web_default_children)}) != /api/sessions ({len(ios_ids)}); "
             f"only_web={only_web[:5]} only_ios={only_ios[:5]}"
         )
     if ws_sessions is not None:
@@ -325,6 +337,12 @@ def run_alignment_gate(
             except Exception as exc:  # noqa: BLE001
                 issues.append(f"iOS WS session.list failed: {exc}")
             issues.extend(compare_session_lists(web_rows, ios_rows, ws_rows))
+        st_ia, ios_arch_body = _http_json(f"{jaeger_url}/api/sessions?archived=only&limit=100&order=recent", headers=phone_hdr)
+        if st_ia == 200 and isinstance(ios_arch_body, dict):
+            ios_arch_rows = list(ios_arch_body.get("sessions") or [])
+            checks["ios_archived_sessions"] = len(ios_arch_rows)
+            arch_issues = compare_session_lists(web_arch_rows, ios_arch_rows)
+            issues.extend(f"[archived] {msg}" for msg in arch_issues)
     else:
         checks["phone_token_present"] = False
 

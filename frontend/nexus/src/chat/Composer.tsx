@@ -24,6 +24,8 @@ export type ComposerProps = {
   focusRef?: RefObject<HTMLTextAreaElement>;
   onSend: (text: string, images: string[]) => Promise<boolean> | void;
   onStop: () => void;
+  /** True while startup has not selected a chat yet. Sending stays off so the draft is not lost. */
+  holdSend?: boolean;
   onPickModel: (modelId: string) => Promise<boolean>;
   onOpenModels?: () => Promise<ModelInfo[]>;
   /**
@@ -51,7 +53,7 @@ export function fileToDataUrl(file: File, maxBytes = MAX_IMAGE_BYTES): Promise<s
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-    reader.onerror = () => resolve(null);
+    reader.onabort = reader.onerror = () => resolve(null);
     reader.readAsDataURL(file);
   });
 }
@@ -71,6 +73,11 @@ const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
   { token: '/teamwork ', label: '/teamwork', hint: 'Coordinate Tier-1 native specialist agents in parallel' },
   { token: '/boost ', label: '/boost', hint: 'Deep-thinking, multi-perspective pass with verification' },
   { token: '/grill-me ', label: '/grill-me', hint: 'Interactive design interview before building' },
+  { token: '/fix ', label: '/fix', hint: 'Diagnose, repair, test and verify locally' },
+  { token: '/ship ', label: '/ship', hint: 'Build, deploy locally and verify' },
+  { token: '/audit ', label: '/audit', hint: 'Inspect system health and report risks' },
+  { token: '/debug ', label: '/debug', hint: 'Reproduce and isolate a problem' },
+  { token: '/qa ', label: '/qa', hint: 'Test the running app' },
   { token: '/review ', label: '/review', hint: 'Defect-first code review of diff or target scope' },
   { token: '/schedule ', label: '/schedule', hint: 'Schedule a recurring or one-shot job / check-back' },
   { token: '/learn ', label: '/learn', hint: 'Persist a correction, rule, or reusable skill' },
@@ -83,7 +90,7 @@ const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
   { token: '/help', label: '/help', hint: 'List all slash commands', immediate: true },
 ];
 
-export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, onPickModel, onOpenModels, onSetEffort, planBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
   const sid = state.sessionId;
   const draft = useSyncExternalStore(
     composerDraftStore.subscribe,
@@ -253,9 +260,9 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     }
   }
 
-  const clear = () => { composerDraftStore.clearSent(sid); };
+  const clear = () => { composerDraftStore.clearSent(sid, draft); };
   const last = state.rows.at(-1);
-  const draining = useRef(false);
+  const [draining, setDraining] = useState(false);
   const awaiting = useRef<string | null>(null);
   const [paused, pause] = useState(false);
 
@@ -267,15 +274,22 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
 
   useEffect(() => {
     const item = queue[0];
-    if (!item || paused || streaming || lock || item.sid !== sid || draining.current || last?.kind !== 'reply' || last.status !== 'complete') return;
+    if (!item || paused || streaming || lock || item.sid !== sid || draining || last?.kind !== 'reply' || last.status !== 'complete') return;
     if (!awaiting.current || last.requestId !== awaiting.current) return;
     awaiting.current = null;
-    draining.current = true;
-    enqueue((q) => q.slice(1));
-    Promise.resolve(onSend(item.prompt, item.images)).finally(() => { draining.current = false; });
-  }, [last, queue, sid, streaming, lock, onSend, paused]);
+    setDraining(true);
+    void composerDraftStore.deliverHead(item, () => onSend(item.prompt, item.images))
+      .catch(() => false)
+      .then(accepted => {
+        if (!accepted && session.current === sid) {
+          pause(true);
+          setNotice('Delivery not confirmed. Check the conversation before resending.');
+        }
+      }).finally(() => setDraining(false));
+  }, [last, queue, sid, streaming, lock, onSend, paused, draining]);
 
   async function submit(steer = false) {
+    if (holdSend) { setNotice('Chat is still opening. Your draft is kept.'); return; }
     if (!prompt || lock) return;
     if (streaming && !steer && sid) {
       if (paused) { setNotice('Edit or remove paused messages before queuing another.'); return; }
@@ -335,7 +349,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   }, [text]);
 
   async function pickSlashCommand(c: SlashMenuItem) {
-    if (c.immediate && slashIsStandalone && !streaming && !lock) {
+    if (c.immediate && !docs.length && slashIsStandalone && !streaming && !lock) {
       setSending(true);
       try {
         if ((await onSend(c.token, images)) !== false) clear();
@@ -388,6 +402,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
       e.preventDefault();
+      if (holdSend) { setNotice('Chat is still opening. Your draft is kept.'); return; }
       void submit();
     }
   }
@@ -516,8 +531,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       {queue.map((item, i) => (
         <div className="nb-strip" key={i}>
           <span>{paused ? 'Paused — edit to resend' : 'Queued'} · {item.prompt.slice(0, 60)}</span>
-          <button disabled={!!prompt} onClick={() => { setText(item.prompt); setImages(item.images); enqueue((q) => q.filter((_, j) => j !== i)); }}>Edit</button>
-          <button aria-label="Remove queued message" onClick={() => enqueue((q) => q.filter((_, j) => j !== i))}>×</button>
+          <button disabled={!!prompt || draining} onClick={() => { setText(item.prompt); setImages(item.images); enqueue((q) => q.filter((_, j) => j !== i)); }}>Edit</button>
+          <button disabled={draining} aria-label="Remove queued message" onClick={() => enqueue((q) => q.filter((_, j) => j !== i))}>×</button>
         </div>
       ))}
       {voice.mode && (
@@ -644,7 +659,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
               <Square size={15} />
             </button>
           ) : prompt || offline ? (
-            <SendButton disabled={lock} onSend={() => void submit()} />
+            <SendButton disabled={lock || holdSend} onSend={() => void submit()} />
           ) : (
             <button
               className="nx-chat-send nx-chat-send-voice"

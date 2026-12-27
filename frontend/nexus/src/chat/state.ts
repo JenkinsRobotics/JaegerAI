@@ -30,8 +30,8 @@ export type SystemEventItem = { id: string; source: string; content: string; cre
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
 /** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
 export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
-/** A request that never reached the gateway. Retryable through its prompt. */
-export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string };
+/** A request that never reached the gateway. Retryable through its prompt and, for a photo, its images. */
+export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[] };
 export type ChatRow = MessageRow | ReplyRow | FailedRow;
 
 export type HealthInfo = { ok: boolean; version: string; model: string };
@@ -60,7 +60,7 @@ export type ChatAction =
   | ChatEvent
   | { type: 'sent'; sessionId?: string; id: string; text: string; images?: string[] }
   | { type: 'send.failed'; sessionId?: string; id: string; message: string }
-  | { type: 'resend.failed'; sessionId?: string; message: string; prompt: string }
+  | { type: 'resend.failed'; sessionId?: string; message: string; prompt: string; images?: string[] }
   | { type: 'stopped'; sessionId?: string }
   | { type: 'request.answered'; requestId: string }
   | { type: 'sessions.loaded'; sessions: SessionSummary[] }
@@ -151,6 +151,19 @@ export function retryPrompt(state: ChatState, rowId: string): string | undefined
   if (row.kind === 'failed') return row.prompt ?? lastUserTextBefore(state, rowId);
   if (row.status !== 'failed') return undefined;
   return row.prompt ?? lastUserTextBefore(state, rowId);
+}
+
+/** Images that must ride along with a retry, or undefined when the failed row had none. */
+export function retryImages(state: ChatState, rowId: string): string[] | undefined {
+  const row = state.rows.find((r) => r.id === rowId);
+  if (row?.kind === 'failed') return row.images;
+  if (row?.kind !== 'reply' || row.status !== 'failed') return;
+  for (let i = state.rows.indexOf(row) - 1; i >= 0; i--) {
+    const user = state.rows[i];
+    if (user.kind === 'message' && user.role === 'user') {
+      return !row.prompt || row.prompt === user.content ? user.images : undefined;
+    }
+  }
 }
 
 function lastUserTextBefore(state: ChatState, rowId: string): string | undefined {
@@ -301,7 +314,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
           const r = state.rows[i];
           if (r.kind === 'message' && r.role === 'user') {
             const marked = [...state.rows];
-            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content };
+            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}) };
             return { ...state, rows: marked };
           }
         }
@@ -316,12 +329,12 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'send.failed': {
-      const rows = state.rows.map((r): ChatRow => (r.id === action.id && r.kind === 'message' ? { kind: 'failed', id: r.id, message: action.message, prompt: r.content } : r));
+      const rows = state.rows.map((r): ChatRow => (r.id === action.id && r.kind === 'message' ? { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}) } : r));
       return { ...state, rows };
     }
 
     case 'resend.failed':
-      return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt }] };
+      return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt, ...(action.images?.length ? { images: action.images } : {}) }] };
 
     case 'stopped':
       return finishPending(state, 'stopped');

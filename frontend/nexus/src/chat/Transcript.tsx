@@ -1,6 +1,6 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
-import { memo, useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
+import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { Check, ChevronDown, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
@@ -12,8 +12,19 @@ import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './Handof
 import { isWorkspaceFileTool, resolveTurnCheckpointBadge, type TurnCheckpointBadge } from './live-plan.ts';
 import type { ChatRow, ChatState, MessageRow, OpenRequest, ReplyDraft, ReplyRow, ToolCall } from './state.ts';
 
-const NEAR_BOTTOM = 80;
+const NEAR_BOTTOM = 2;
+const MAX_SCROLL_MEMORY = 100;
 const sessionScrollMemory = new Map<string, { scrollTop: number; pinned: boolean }>();
+
+function saveScrollMemory(sessionId: string, entry: { scrollTop: number; pinned: boolean }) {
+  if (sessionScrollMemory.has(sessionId)) {
+    sessionScrollMemory.delete(sessionId);
+  } else if (sessionScrollMemory.size >= MAX_SCROLL_MEMORY) {
+    const oldest = sessionScrollMemory.keys().next().value;
+    if (oldest !== undefined) sessionScrollMemory.delete(oldest);
+  }
+  sessionScrollMemory.set(sessionId, entry);
+}
 
 export function Transcript({
   agentName = 'Jaeger',
@@ -45,23 +56,36 @@ export function Transcript({
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true); // true while the view follows the newest content
   const stick = useRef(true);
-  const programmaticScroll = useRef(false);
+  const programmaticTop = useRef<number | null>(null);
+  const jumpRaf = useRef<number | null>(null);
   const anchor = useRef<{ id: string; offset: number } | null>(null);
-  const prevSessionRef = useRef<string | null>(state.sessionId);
+  const content = useRef<HTMLDivElement>(null);
   const pendingRestoreSid = useRef<string | null>(null);
+  const touchStartY = useRef<number | null>(null);
 
   const setScrollTopProgrammatic = (el: HTMLDivElement, top: number) => {
-    programmaticScroll.current = true;
-    el.scrollTop = top;
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => { programmaticScroll.current = false; });
+    const before = el.scrollTop;
+    if (typeof el.scrollTo === 'function') {
+      try {
+        el.scrollTo({ top, behavior: 'instant' as ScrollBehavior });
+      } catch {
+        el.scrollTop = top;
+      }
     } else {
-      setTimeout(() => { programmaticScroll.current = false; }, 0);
+      el.scrollTop = top;
     }
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    const target = top >= maxTop ? maxTop : Math.max(0, top);
+    if (Math.abs(el.scrollTop - target) > 1) {
+      el.scrollTop = top;
+    }
+    // Ignore only the position we wrote, never a frame of reader input.
+    if (el.scrollTop !== before) programmaticTop.current = el.scrollTop;
   };
 
   const captureAnchor = (el: HTMLDivElement) => {
     const top = el.getBoundingClientRect().top;
+    anchor.current = null;
     const nodes = el.querySelectorAll<HTMLElement>('[data-message-id]');
     for (const node of nodes) {
       const rect = node.getBoundingClientRect();
@@ -73,109 +97,134 @@ export function Transcript({
     }
   };
 
-  // Persist & restore per-session scroll position synchronously across session switches,
-  // and finish restoring once async session history rows arrive.
+  const isLatest = (el: HTMLDivElement) => el.scrollHeight - el.clientHeight - el.scrollTop < NEAR_BOTTOM;
+  const follow = (el: HTMLDivElement) => {
+    setScrollTopProgrammatic(el, el.scrollHeight);
+    setPinned(isLatest(el));
+  };
+
+  // Save on scroll, not after React replaces the old history (already clamped by then).
   useLayoutEffect(() => {
-    const el = scroller.current;
-    const prevSid = prevSessionRef.current;
-    if (prevSid && el) {
-      sessionScrollMemory.set(prevSid, { scrollTop: el.scrollTop, pinned: stick.current });
-    }
-    prevSessionRef.current = state.sessionId;
+    anchor.current = null;
+    programmaticTop.current = null;
+    touchStartY.current = null;
     pendingRestoreSid.current = state.sessionId;
-    if (!el || !state.sessionId) return;
-    const saved = sessionScrollMemory.get(state.sessionId);
-    if (saved) {
-      stick.current = saved.pinned;
-      setPinned(saved.pinned);
-      anchor.current = null;
-      if (state.rows.length > 0) {
-        pendingRestoreSid.current = null;
-        setScrollTopProgrammatic(el, saved.pinned ? el.scrollHeight : saved.scrollTop);
-      }
-    } else {
-      stick.current = true;
-      setPinned(true);
-      anchor.current = null;
-      pendingRestoreSid.current = null;
-      setScrollTopProgrammatic(el, el.scrollHeight);
-    }
+    stick.current = true;
+    setPinned(true);
+    return () => {
+      if (jumpRaf.current !== null) cancelAnimationFrame(jumpRaf.current);
+      jumpRaf.current = null;
+    };
   }, [state.sessionId]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el || !state.sessionId || pendingRestoreSid.current !== state.sessionId || state.rows.length === 0) return;
-    const saved = sessionScrollMemory.get(state.sessionId);
+    const sid = state.sessionId;
+    if (!el || !sid || pendingRestoreSid.current !== sid || !state.rows.length) return;
     pendingRestoreSid.current = null;
-    if (saved && !saved.pinned) {
-      setScrollTopProgrammatic(el, saved.scrollTop);
-    } else if (stick.current) {
-      setScrollTopProgrammatic(el, el.scrollHeight);
-    }
+    const saved = sessionScrollMemory.get(sid);
+    if (!saved || saved.pinned) return;
+    setScrollTopProgrammatic(el, saved.scrollTop);
+    stick.current = isLatest(el);
+    setPinned(stick.current);
+    if (!stick.current) captureAnchor(el);
   }, [state.sessionId, state.rows.length]);
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
-    if (programmaticScroll.current) return;
     const el = e.currentTarget;
+    const expected = programmaticTop.current;
+    programmaticTop.current = null;
+    if (expected === el.scrollTop || (pendingRestoreSid.current && !state.pending)) return;
+    pendingRestoreSid.current = null;
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
     stick.current = atBottom;
     setPinned(atBottom);
     if (state.sessionId) {
-      sessionScrollMemory.set(state.sessionId, { scrollTop: el.scrollTop, pinned: atBottom });
+      saveScrollMemory(state.sessionId, { scrollTop: el.scrollTop, pinned: atBottom });
     }
     if (atBottom) anchor.current = null;
     else captureAnchor(el);
   };
 
-  // Explicit user upward scroll intent immediately unpins so streaming never fights the user.
+  // Explicit user upward scroll intent (wheel or touch drag) immediately unpins so streaming never fights the user.
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (e.deltaY < -2 && stick.current) {
+    if (e.deltaY < -2 && stick.current && e.currentTarget.scrollHeight > e.currentTarget.clientHeight) {
       stick.current = false;
       setPinned(false);
       if (scroller.current) captureAnchor(scroller.current);
     }
   };
+  const onTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    touchStartY.current = e.touches[0]?.clientY ?? null;
+  };
+  const onTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    const startY = touchStartY.current;
+    const curY = e.touches[0]?.clientY;
+    if (startY !== null && curY !== undefined && curY - startY > 6 && stick.current && e.currentTarget.scrollHeight > e.currentTarget.clientHeight) {
+      stick.current = false;
+      setPinned(false);
+      if (scroller.current) captureAnchor(scroller.current);
+    }
+  };
+  const onTouchEnd = () => {
+    touchStartY.current = null;
+  };
 
-  // Follow new content while the person is at the bottom; leave the view alone once they have scrolled up.
   useLayoutEffect(() => {
-    if (!stick.current) return;
     const el = scroller.current;
-    if (el) setScrollTopProgrammatic(el, el.scrollHeight);
-  }, [state.rows, state.pending]);
+    if (stick.current && el) follow(el);
+  }, [state.sessionId, state.rows, state.pending]);
 
-  // Preserve scroll anchor across viewport resizes, rotation, fold/unfold, and keyboard open/close.
-  useEffect(() => {
+  // Observe the full stack: earlier cards and media resize independently of the last row.
+  useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el) return;
-    if (stick.current) setScrollTopProgrammatic(el, el.scrollHeight);
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => {
-      if (stick.current) {
-        setScrollTopProgrammatic(el, el.scrollHeight);
-        return;
-      }
+    const stack = content.current;
+    if (!el || !stack) return;
+    const reconcile = () => {
+      if (!el.clientHeight) return;
+      if (stick.current) return follow(el);
       const saved = anchor.current;
-      if (!saved) return;
-      const target = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(saved.id)}"]`);
-      if (!target) return;
-      const top = el.getBoundingClientRect().top;
-      const delta = (target.getBoundingClientRect().top - top) - saved.offset;
-      if (Math.abs(delta) > 1) setScrollTopProgrammatic(el, el.scrollTop + delta);
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+      const target = saved && el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(saved.id)}"]`);
+      if (target && saved) {
+        const delta = target.getBoundingClientRect().top - el.getBoundingClientRect().top - saved.offset;
+        if (Math.abs(delta) > 1) setScrollTopProgrammatic(el, el.scrollTop + delta);
+      }
+      stick.current = isLatest(el);
+      setPinned(stick.current);
+      if (stick.current) anchor.current = null;
+      else captureAnchor(el);
+      if (state.sessionId) saveScrollMemory(state.sessionId, { scrollTop: el.scrollTop, pinned: stick.current });
+    };
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(reconcile);
+    ro?.observe(el);
+    ro?.observe(stack);
+    el.addEventListener('load', reconcile, true);
+    return () => {
+      ro?.disconnect();
+      el.removeEventListener('load', reconcile, true);
+    };
+  }, [state.sessionId]);
 
   const jump = () => {
     const el = scroller.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (jumpRaf.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(jumpRaf.current);
+      jumpRaf.current = null;
+    }
+    // Intermediate smooth-scroll events look like the reader scrolling away; snap instantly and
+    // confirm on the next animation frame after the jump pill unmounts / layout settles.
+    pendingRestoreSid.current = null;
     stick.current = true;
     anchor.current = null;
-    setPinned(true);
-    if (state.sessionId) {
-      sessionScrollMemory.set(state.sessionId, { scrollTop: el.scrollHeight, pinned: true });
-    }
+    const confirm = () => {
+      jumpRaf.current = null;
+      if (!stick.current) return;
+      follow(el);
+      if (state.sessionId && isLatest(el)) saveScrollMemory(state.sessionId, { scrollTop: el.scrollTop, pinned: true });
+    };
+    confirm();
+    if (typeof requestAnimationFrame === 'function') jumpRaf.current = requestAnimationFrame(confirm);
   };
 
   const thinking = state.pending && !state.pending.answer && !state.pending.reasoning && state.pending.tools.length === 0;
@@ -193,38 +242,40 @@ export function Transcript({
 
   return (
     <div className="nx-chat-transcript-wrap">
-      <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} onWheel={onWheel} role="log" aria-live="polite" aria-label="Conversation">
-        {state.rows.length === 0 && !state.pending && activeSubagents.length === 0 ? <EmptyTranscript /> : null}
-        {segments.map((seg) => {
-          if (seg.kind === 'handoff-single') {
-            return <SingleHandoffPill key={seg.id} entry={seg.entry} onOpenAgents={onOpenAgents} />;
-          }
-          if (seg.kind === 'handoff-group') {
-            return <GroupedHandoffPill key={seg.id} id={seg.id} label={seg.label} entries={seg.entries} onOpenAgents={onOpenAgents} />;
-          }
-          const checkpoint = resolveTurnCheckpointBadge(
-            seg.row,
-            seg.row.id === latestAssistantRowId,
-            sessionDiff,
-          );
-          return (
-            <RowView
-              agentName={agentName}
-              key={seg.row.id}
-              row={seg.row}
-              onRetry={onRetry}
-              onOpenActivity={onOpenActivity}
-              checkpoint={checkpoint}
-              onOpenReview={onOpenReview}
-              onOpenRewind={onOpenRewind}
-              onPopOutCode={onPopOutCode}
-            />
-          );
-        })}
-        {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}
-        {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
-        {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
-        {thinking ? <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div> : null}
+      <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} role="log" aria-live="polite" aria-label="Conversation">
+        <div ref={content} className="nx-transcript-content">
+          {state.rows.length === 0 && !state.pending && activeSubagents.length === 0 ? <EmptyTranscript /> : null}
+          {segments.map((seg) => {
+            if (seg.kind === 'handoff-single') {
+              return <SingleHandoffPill key={seg.id} entry={seg.entry} onOpenAgents={onOpenAgents} />;
+            }
+            if (seg.kind === 'handoff-group') {
+              return <GroupedHandoffPill key={seg.id} id={seg.id} label={seg.label} entries={seg.entries} onOpenAgents={onOpenAgents} />;
+            }
+            const checkpoint = resolveTurnCheckpointBadge(
+              seg.row,
+              seg.row.id === latestAssistantRowId,
+              sessionDiff,
+            );
+            return (
+              <RowView
+                agentName={agentName}
+                key={seg.row.id}
+                row={seg.row}
+                onRetry={onRetry}
+                onOpenActivity={onOpenActivity}
+                checkpoint={checkpoint}
+                onOpenReview={onOpenReview}
+                onOpenRewind={onOpenRewind}
+                onPopOutCode={onPopOutCode}
+              />
+            );
+          })}
+          {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}
+          {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
+          {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
+          {thinking ? <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div> : null}
+        </div>
       </div>
       {!pinned ? (
         <button type="button" className="nx-chat-jump jg-glass-material" onClick={jump}>
@@ -374,11 +425,19 @@ const RowView = memo(function RowView({
         </div>
       );
     }
+    const meta = row.metadata;
+    const rowSpeaker =
+      (typeof meta?.sender_name === 'string' && meta.sender_name.trim()) ||
+      (typeof meta?.agent_name === 'string' && meta.agent_name.trim()) ||
+      agentName;
+    const rowRole =
+      typeof meta?.sender_role === 'string' && meta.sender_role.trim() ? meta.sender_role.trim() : '';
     return (
       <div className="nx-chat-row nx-chat-row-assistant" data-message-id={row.id}>
         <div className="nx-chat-assistant-head">
           <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
-          <span className="nx-chat-assistant-name">{agentName}</span>
+          <span className="nx-chat-assistant-name">{rowSpeaker}</span>
+          {rowRole ? <span className="nx-chat-meta-time">{rowRole}</span> : null}
         </div>
         {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}

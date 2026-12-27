@@ -84,7 +84,10 @@ class BugFinding:
 
 
 def _open_ro(path: Path) -> sqlite3.Connection | None:
-    if not path.is_file():
+    try:
+        if not path.is_file():
+            return None
+    except OSError:
         return None
     for mode in ("mode=ro", "immutable=1"):
         try:
@@ -92,7 +95,7 @@ def _open_ro(path: Path) -> sqlite3.Connection | None:
             conn.row_factory = sqlite3.Row
             conn.execute("SELECT 1").fetchone()
             return conn
-        except sqlite3.Error:
+        except (sqlite3.Error, OSError):
             continue
     return None
 
@@ -277,6 +280,50 @@ def scan_runtime_forensics(
                 )
         finally:
             hconn.close()
+
+    # D. Runtime assignment failure spikes, orphaned check-backs & stale Nexus bundle
+    rconn = _open_ro(jaeger_dir / "runtime.sqlite3")
+    if rconn is not None:
+        try:
+            for code, pat, hint in (
+                ("ASSIGNMENT_LOOP_HALTED", "%loop_halted%", "Check tool argument coercion & schema hints."),
+                ("ASSIGNMENT_EVICTION_CRASH", "%eviction_failed%", "Ensure local heavy-model guard falls back cleanly."),
+                ("ASSIGNMENT_RESTART_INTERRUPTED", "%Interrupted after potentially outward%", "Avoid tagging read-only/local shell runs as outward."),
+            ):
+                cnt = int(rconn.execute("SELECT COUNT(*) FROM assignments WHERE updated_at >= ? AND status='failed' AND (outcome_detail LIKE ? OR result LIKE ?)", (cutoff, pat, pat)).fetchone()[0])
+                if cnt >= 2:
+                    findings.append(BugFinding("high", "runtime", code, f"{cnt} assignments failed matching {pat} in last {hours:.0f}h", f"count={cnt}", str(jaeger_dir / "runtime.sqlite3"), hint))
+        except sqlite3.Error:
+            pass
+        finally:
+            rconn.close()
+    cbconn, gconn = _open_ro(jaeger_dir / "check_backs.sqlite3"), _open_ro(gw_db)
+    if cbconn is not None and gconn is not None:
+        try:
+            arch_sids = {str(r[0]) for r in gconn.execute("SELECT session_id FROM sessions WHERE status='archived'").fetchall()}
+            orph = [
+                str(r[0]) for r in cbconn.execute("SELECT check_id, session_id FROM check_backs WHERE status='pending'").fetchall()
+                if str(r[1]) in arch_sids or str(r[1]).startswith(("sub_", "sess_subagent_"))
+            ]
+            if orph:
+                findings.append(BugFinding("high", "runtime", "ORPHANED_CHECK_BACK_SESSION", f"{len(orph)} pending check-back(s) target archived session(s)", f"check_ids={orph[:5]}", str(jaeger_dir / "check_backs.sqlite3"), "Default check_back session_id to store.dispatch_id."))
+        except sqlite3.Error:
+            pass
+        finally:
+            cbconn.close()
+            gconn.close()
+    else:
+        if cbconn is not None: cbconn.close()
+        if gconn is not None: gconn.close()
+    cur_file = Path.home() / ".cache" / "jaeger" / "web" / "current"
+    src_dir = Path(__file__).resolve().parents[1] / "frontend" / "nexus" / "src"
+    try:
+        if cur_file.is_file() and src_dir.is_dir():
+            dist_dir = cur_file.parent / cur_file.read_text(encoding="utf-8").strip() / "dist"
+            if dist_dir.is_dir() and max((p.stat().st_mtime for p in src_dir.rglob("*") if p.is_file()), default=0.0) > dist_dir.stat().st_mtime + 5.0:
+                findings.append(BugFinding("high", "runtime", "STALE_FRONTEND_BUILD", "Installed ~/.cache/jaeger/web/current is older than frontend/nexus/src", f"dist={dist_dir}", str(dist_dir), "Rebuild Nexus into ~/.cache/jaeger/web/current via scripts/build-webui.py."))
+    except OSError:
+        pass
 
     return findings
 

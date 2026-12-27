@@ -1,3 +1,4 @@
+import { fitPhotos } from './photo-budget.ts';
 // The one gateway client for Nexus. Implements the contract in `types.ts` on top of the JSON-RPC
 // WebSocket (`ws.ts`) and the plain HTTP routes (`rest.ts`), and translates the gateway's own
 // event names into `GatewayEvent`s.
@@ -338,6 +339,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     async send(sessionId: string, prompt: string, images?: string[]): Promise<string> {
       activeSessionId = sessionId;
       await socket.connect();
+      const fitted = await fitPhotos(prompt, images ?? []);
       const inputId = newClientId();
       // `PromptSubmitParams` (`contracts/canonical.py:226-232`); `input_id` is the idempotency key.
       const admission = await socket
@@ -346,7 +348,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
           input_id: inputId,
           prompt,
           attachments: [],
-          images: images ?? [],
+          images: fitted,
         })
         .then(asPromptAdmission);
       if (admission.execution_generation > 0) generations.set(sessionId, admission.execution_generation);
@@ -401,6 +403,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     async renameSession(sessionId: string, title: string): Promise<void> {
       await rest.renameSession(sessionId, title);
     },
+
+    archiveHomeSession: (sessionId: string) => rest.archiveHomeSession(sessionId),
 
     async deleteSession(sessionId: string): Promise<void> {
       await rest.deleteSession(sessionId);

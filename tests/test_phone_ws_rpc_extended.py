@@ -211,13 +211,22 @@ def test_ops_media_system_and_honest_blocks(tmp_path: Path) -> None:
     (ws / "plugins" / "plugA").mkdir()
     store, auth, state = _FakeStore(), _FakeAuthority(), PhoneBridgeState(tmp_path / "state")
 
-    # Config / Skills / Tools / Cron / Plugins / Completions / Commands / Prompts / Reactions
+    _check_config(store, auth, state, ws)
+    _check_tools_and_commands(store, auth, state, ws)
+    _check_attachments(store, auth, state, ws)
+    _check_system(store, auth, state, ws)
+    _check_rejected_methods(store, auth, state, ws)
+
+
+def _check_config(store: _FakeStore, auth: _FakeAuthority, state: PhoneBridgeState, ws: Path) -> None:
     assert _call("config.set", {"key": "theme", "value": "dark"}, store=store, auth=auth, state=state, ws=ws)["ok"] is True
     assert _call("config.show", {}, store=store, auth=auth, state=state, ws=ws)["overrides"]["theme"] == "dark"
     with pytest.raises(ContractValidationError) as exc:
         _call("config.set", {"key": "openai_api_key", "value": "sk-123"}, store=store, auth=auth, state=state, ws=ws)
     assert exc.value.code == 4003
 
+
+def _check_tools_and_commands(store: _FakeStore, auth: _FakeAuthority, state: PhoneBridgeState, ws: Path) -> None:
     assert "demo" in _call("skills.reload", {}, store=store, auth=auth, state=state, ws=ws)["skills"]
     assert "read_file" in _call("tools.show", {}, store=store, auth=auth, state=state, ws=ws)["tools"]
     assert _call("tools.configure", {"toolset": "web", "enabled": True}, store=store, auth=auth, state=state, ws=ws)["ok"] is True
@@ -230,7 +239,8 @@ def test_ops_media_system_and_honest_blocks(tmp_path: Path) -> None:
     react_res = _call("message.react", {"session_id": "s1", "message_id": "m1", "emoji": "👍"}, store=store, auth=auth, state=state, ws=ws)
     assert any((r == "👍" or (isinstance(r, dict) and r.get("emoji") == "👍")) for r in react_res["reactions"])
 
-    # Attachments & Media
+
+def _check_attachments(store: _FakeStore, auth: _FakeAuthority, state: PhoneBridgeState, ws: Path) -> None:
     fa = _call("file.attach", {"path": "hello.txt"}, store=store, auth=auth, state=state, ws=ws)
     assert fa["attachment"]["name"] == "hello.txt"
     b64 = base64.b64encode(b"PNGDATA").decode("ascii")
@@ -239,9 +249,13 @@ def test_ops_media_system_and_honest_blocks(tmp_path: Path) -> None:
     assert _call("image.render", {"id": aid}, store=store, auth=auth, state=state, ws=ws)["data_base64"] == b64
     det = _call("image.detach", {"id": aid}, store=store, auth=auth, state=state, ws=ws)
     assert det["detached"] in (True, aid)
+    phone = _call("image.attach_bytes", {"filename": "pic.png", "content_base64": b64, "session_id": "s1"}, store=store, auth=auth, state=state, ws=ws)
+    assert phone["attachment"]["session_id"] == "s1"
+    assert Path(phone["attachment"]["path"]).read_bytes() == b"PNGDATA"
     assert _call("input.detect_drop", {"text": "hello.txt\n../../etc/passwd"}, store=store, auth=auth, state=state, ws=ws)["count"] == 1
 
-    # System / Facts / Setup / i18n / Display Lease / Terminal / Onboarding / Connectors
+
+def _check_system(store: _FakeStore, auth: _FakeAuthority, state: PhoneBridgeState, ws: Path) -> None:
     assert _call("machine.facts", {}, store=store, auth=auth, state=state, ws=ws)["jaeger_version"] == "0.0.9"
     assert _call("project.facts", {}, store=store, auth=auth, state=state, ws=ws)["workspace"] == str(ws.resolve())
     assert "present" in _call("system.battery", {}, store=store, auth=auth, state=state, ws=ws)
@@ -252,6 +266,8 @@ def test_ops_media_system_and_honest_blocks(tmp_path: Path) -> None:
     assert _call("display.lease.acquire", {"holder": "iphone"}, store=store, auth=auth, state=state, ws=ws)["lease"]["active"] is True
     assert _call("onboarding.skip", {}, store=store, auth=auth, state=state, ws=ws)["skipped"] is True
 
+
+def _check_rejected_methods(store: _FakeStore, auth: _FakeAuthority, state: PhoneBridgeState, ws: Path) -> None:
     # Policy-blocked secret/OAuth/vault methods MUST raise 4003
     for blocked in ("vault.list", "oauth.start", "set_api_key", "model.save_key", "connectors.connect"):
         with pytest.raises(ContractValidationError) as exc:
@@ -264,7 +280,8 @@ def test_ops_media_system_and_honest_blocks(tmp_path: Path) -> None:
             _call(unsup, {}, store=store, auth=auth, state=state, ws=ws)
         assert exc.value.code == 4005, f"{unsup} expected 4005, got {exc.value.code}"
 
-    # Verify method sets are disjoint and match EXTENDED_PHONE_WS_METHODS
+
+def test_extended_method_sets_are_disjoint_and_complete() -> None:
     from jaeger_gateway.phone_ws_rpc_parity import PARITY_UNSUPPORTED_BILLING_METHODS
     all_unsupported = UNSUPPORTED_WS_METHODS | PARITY_UNSUPPORTED_BILLING_METHODS
     assert not (JAEGER_BACKED_WS_METHODS & POLICY_BLOCKED_WS_METHODS)

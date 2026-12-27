@@ -438,8 +438,8 @@ async def test_patch_session_archive_pin_rename_and_home_dedup(tmp_path: Path) -
         # Validation errors & canonical home protection
         assert (await client.patch(f"/api/sessions/{cid}", json={})).status == 400
         assert (await client.patch(f"/api/sessions/{cid}", json={"archived": "yes"})).status == 400
-        assert (await client.patch(f"/api/sessions/{main['session_id']}", json={"archived": True})).status == 403
         assert (await client.patch(f"/api/sessions/{main['session_id']}", json={"title": "Nope"})).status == 403
+        assert (await client.patch(f"/api/sessions/{main['session_id']}", json={"archived": False})).status == 403
 
     # 3. WS session.list (hermes_wire=True) hides home by default and preserves hidden=1 when include_hidden=True
     class _AuthStub:

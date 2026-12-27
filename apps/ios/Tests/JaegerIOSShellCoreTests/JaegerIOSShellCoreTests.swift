@@ -209,9 +209,55 @@ final class BridgeCodecTests: XCTestCase {
         XCTAssertEqual(obj["layoutClass"] as? String, "compact")
         XCTAssertEqual(obj["background"] as? String, "#121212")
         XCTAssertEqual((obj["safeArea"] as? [String: Any])?["top"] as? Double, 59)
+        XCTAssertEqual(obj["statusTrailing"] as? Double, 0)
         let script = BridgeCodec.sceneScript(payload)
         XCTAssertTrue(script.contains("jaeger:ios-scene"))
         XCTAssertTrue(script.contains("--jaeger-native-safe-area-top"))
+        XCTAssertTrue(script.contains("--jaeger-status-trailing"))
+        XCTAssertTrue(script.contains("--jaeger-status-island-bottom"))
+    }
+
+    func testDuoExternalStatusIslandStaysOffTheRightInset() {
+        // 466×678 cover, clock/signal cluster on the trailing edge, UIKit insets still zero.
+        let resolved = SafeAreaResolver.resolve(
+            viewWidth: 466, viewHeight: 678,
+            safeArea: .zero,
+            statusBarHidden: false,
+            statusBarX: 394, statusBarY: 28, statusBarWidth: 72, statusBarHeight: 124)
+        XCTAssertEqual(resolved.insets, .zero)
+        XCTAssertEqual(resolved.statusTrailing, 72, accuracy: 0.001)
+        XCTAssertEqual(resolved.statusIslandBottom, 152, accuracy: 0.001)
+        let payload = BridgeCodec.ScenePayload(
+            geometry: SceneGeometry(width: 466, height: 678),
+            safeArea: resolved.insets,
+            appearance: .dark,
+            statusTrailing: resolved.statusTrailing,
+            statusIslandBottom: resolved.statusIslandBottom)
+        let script = BridgeCodec.sceneScript(payload)
+        XCTAssertTrue(script.contains("--jaeger-status-trailing"))
+        XCTAssertFalse(script.contains("--jaeger-native-safe-area-right', s.right + 'px');\n          root.style.setProperty('--jaeger-status-trailing', 0"))
+    }
+
+    func testPortraitStatusBarGrowsTopInsetOnly() {
+        let resolved = SafeAreaResolver.resolve(
+            viewWidth: 402, viewHeight: 874,
+            safeArea: EdgeInsetsValue(top: 47, left: 0, bottom: 34, right: 0),
+            statusBarHidden: false,
+            statusBarX: 0, statusBarY: 0, statusBarWidth: 402, statusBarHeight: 54)
+        XCTAssertEqual(resolved.insets.top, 54, accuracy: 0.001)
+        XCTAssertEqual(resolved.insets.right, 0, accuracy: 0.001)
+        XCTAssertEqual(resolved.statusTrailing, 0, accuracy: 0.001)
+        XCTAssertEqual(resolved.statusIslandBottom, 0, accuracy: 0.001)
+    }
+
+    func testFullHeightTrailingBarIsARightInsetNotAnIsland() {
+        let resolved = SafeAreaResolver.resolve(
+            viewWidth: 780, viewHeight: 360,
+            safeArea: .zero,
+            statusBarHidden: false,
+            statusBarX: 730, statusBarY: 0, statusBarWidth: 50, statusBarHeight: 360)
+        XCTAssertEqual(resolved.insets.right, 50, accuracy: 0.001)
+        XCTAssertEqual(resolved.statusTrailing, 0, accuracy: 0.001)
     }
 
     func testViewportScriptAddsCover() {

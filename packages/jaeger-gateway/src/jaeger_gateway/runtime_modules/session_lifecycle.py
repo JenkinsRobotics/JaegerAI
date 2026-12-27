@@ -223,9 +223,21 @@ def session_compress(
     """Run structured LLM-backed context compaction preserving exact invariants across compactions."""
     from jaeger_memory.context_guard import STRUCTURED_COMPACTION_INSTRUCTIONS, ContextBudget, ContextGuard
 
-    msgs = rt.store.list_messages(session_id)
+    reset_after = (
+        int(rt.store.get_context_reset_after_id(session_id) or 0)
+        if hasattr(rt.store, "get_context_reset_after_id")
+        else 0
+    )
+    if reset_after > 0:
+        msgs = rt.store.list_messages(session_id, after_id=reset_after, limit=1000)
+    else:
+        msgs = rt.store.list_messages(session_id, latest=True, limit=400)
     convo = [
-        {"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")}
+        {
+            "role": str(m.get("role") or "user"),
+            "content": str(m.get("content") or ""),
+            "metadata": m.get("metadata") if isinstance(m.get("metadata"), Mapping) else {},
+        }
         for m in msgs
         if str(m.get("role") or "") in ("user", "assistant") and str(m.get("content") or "").strip()
     ]
@@ -301,7 +313,13 @@ def session_compress(
         if "## Preserved Exact Invariants" not in summary_text:
             summary_text = f"{summary_text.rstrip()}\n\n## Preserved Exact Invariants\n{inv_block}"
 
-    tail_keep = [m for m in convo[-keep_recent:]] if keep_recent > 0 and len(convo) > keep_recent else []
+    real_turns = [
+        m
+        for m in convo
+        if not str(m.get("content") or "").startswith("[Session context compressed]")
+        and str((m.get("metadata") or {}).get("source") or "") != "compaction_tail_preserved"
+    ]
+    tail_keep = [m for m in real_turns[-keep_recent:]] if keep_recent > 0 and len(real_turns) > keep_recent else []
     reset_info = reset_session_context(rt, session_id, reason=reason)
     if summary_text:
         rt.store.append_message(
@@ -315,7 +333,7 @@ def session_compress(
             session_id,
             kept_m["role"],
             kept_m["content"],
-            metadata={"source": "compaction_tail_preserved"},
+            metadata={"source": "compaction_tail_preserved", "internal": True},
         )
 
     # Persist durable handoff & compaction counter in session metadata for multi-compaction chains.

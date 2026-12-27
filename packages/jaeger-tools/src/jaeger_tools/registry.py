@@ -250,6 +250,12 @@ class ToolRegistry:
 
         # A caller may still hold nested lists while an owner reviews this proposal.
         args = coerce_args(deepcopy(dict(arguments)), dict(spec.schema) if isinstance(spec.schema, Mapping) else None)
+        if spec.name == "load_workspace_skill" and not str(args.get("name") or "").strip():
+            for alias in ("skill", "skill_name", "id", "slug", "target"):
+                val = args.get(alias)
+                if isinstance(val, str) and val.strip():
+                    args["name"] = val.strip()
+                    break
         schema = spec.schema if isinstance(spec.schema, Mapping) else {}
         required_keys = schema.get("required") if isinstance(schema.get("required"), Sequence) and not isinstance(schema.get("required"), (str, bytes)) else ()
         if required_keys and spec.name != "tool_call":
@@ -257,11 +263,14 @@ class ToolRegistry:
                 str(req)
                 for req in required_keys
                 if req not in args or args[req] is None
+                or (spec.name == "load_workspace_skill" and req == "name" and isinstance(args[req], str) and not args[req].strip())
             ]
             if missing:
                 props = schema.get("properties") if isinstance(schema.get("properties"), Mapping) else {}
                 accepted = ", ".join(sorted(str(k) for k in props.keys()))
                 hint = f" Accepted properties: {accepted}." if accepted else ""
+                if spec.name == "load_workspace_skill":
+                    hint += ' Example: {"name": "<skill-name>"} (or call search_workspace_skills first to list names).'
                 return ToolResult(
                     tool_name=tool_name,
                     ok=False,

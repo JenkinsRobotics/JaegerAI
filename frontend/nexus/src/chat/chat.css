@@ -226,6 +226,8 @@
   gap: 14px;
   scroll-behavior: auto;
 }
+.nx-chat-transcript { overflow-anchor: none; }
+.nx-transcript-content { display: flex; flex: 1 0 auto; flex-direction: column; gap: inherit; min-width: 0; }
 .nx-chat-empty { margin: auto; color: var(--nx-chat-faint); font-size: 14px; text-align: center; }
 
 .nx-chat-row { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }

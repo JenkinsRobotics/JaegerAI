@@ -68,11 +68,19 @@ def session_profile(row):
         return None
     kind = row.get("kind") or md.get("kind")
     if kind == "agent_chat":
-        raw_bot_id = md.get("bot_id")
+        raw_bot_id = md.get("bot_id") or md.get("agent_id") or row.get("agent_id")
         if isinstance(raw_bot_id, str):
             raw_bot_id = resolve_agent_id(raw_bot_id)
+            if raw_bot_id.strip().lower() in _RESERVED:
+                return "default"
         return _id(raw_bot_id)
     if kind in (None, "", "chat"):
+        raw_agent = md.get("bot_id") or md.get("agent_id") or row.get("agent_id")
+        if isinstance(raw_agent, str) and raw_agent.strip():
+            resolved = resolve_agent_id(raw_agent.strip())
+            specialist = _id(resolved)
+            if specialist:
+                return specialist
         return "default"
     return None
 

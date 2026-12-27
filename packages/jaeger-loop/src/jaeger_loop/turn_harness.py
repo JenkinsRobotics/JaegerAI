@@ -26,6 +26,35 @@ _GOAL_DEFER_RE = re.compile(
 )
 
 
+def _maybe_retry_empty_first_step(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    *,
+    step: int,
+    total_steps: int,
+    empty_retries: int,
+    has_tools: bool,
+) -> int | None:
+    """Retry once with tools still enabled if step 1 returns empty content, zero tools, and no streamed text."""
+    if (
+        not has_tools
+        or len(ctx.tool_history) > 0
+        or ctx.metadata.get("_streamed_answer_on_call")
+        or step >= total_steps
+        or empty_retries >= 1
+    ):
+        return None
+    loop._emit("turn.empty_retry", {"step": step, "retry": empty_retries + 1})
+    ctx.messages.append({
+        "role": "user",
+        "content": (
+            "[Empty response retry] Your previous turn produced no text and no tool calls. "
+            "Use your available tools now to inspect the requested files/logs and complete the task."
+        ),
+    })
+    return empty_retries + 1
+
+
 def _maybe_goal_continuation_nudge(
     loop: AgentLoop,
     ctx: TurnContext,

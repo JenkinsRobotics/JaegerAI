@@ -41,6 +41,13 @@ class _Topics:
     HEALTH_ERROR = "ERROR"
 
     @dataclass
+    class AudioInFrame:
+        samples: bytes
+        sample_rate: int
+        channels: int
+        topic: str = "/sense/mic/pcm"
+
+    @dataclass
     class Transcript:
         text: str = ""
         is_final: bool = True
@@ -86,6 +93,11 @@ class InProcBus:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._subs: dict[str, list[Callable[[Any], None]]] = {}
+
+    def close(self) -> None:
+        """Release subscriptions held by this in-process bus."""
+        with self._lock:
+            self._subs.clear()
 
     def subscribe(self, topic: str, handler: Callable[[Any], None]) -> None:
         with self._lock:

@@ -45,6 +45,13 @@ from .worker_decisions import WorkerDecision
 
 logger = logging.getLogger(__name__)
 
+_OUTWARD_SHELL_RE = re.compile(
+    r"\b(?:git\s+push|npm\s+publish|twine\s+upload|gh\s+(?:pr|issue|release)\s+(?:create|merge|comment)|"
+    r"sendmail|mailx|scp\b|rsync\b|ssh\b|aws\s+s3\s+(?:cp|sync|rm)|gcloud\s+.*\s+(?:deploy|delete)|"
+    r"curl\s+.*(?:-X\s*(?:POST|PUT|DELETE|PATCH)|-d\b|--data))\b",
+    re.IGNORECASE,
+)
+
 AUTONOMOUS_EXCLUDED_TOOLS: frozenset[str] = frozenset({
     "delegate_task",
     "delegate_status",
@@ -204,11 +211,12 @@ class _SubagentToolsetRouter:
 class _GovernorGuardedModel:
     """Wrap any local heavy ModelPort (Ollama, oMLX, MLX, GGUF) with ResourceGovernor cross-engine residency."""
 
-    def __init__(self, inner: Any, *, governor: Any, owner_tag: str, is_autonomous: bool) -> None:
+    def __init__(self, inner: Any, *, governor: Any, owner_tag: str, is_autonomous: bool, fallback_factory: Any = None) -> None:
         self._inner = inner
         self._governor = governor
         self._owner_tag = owner_tag
         self._tier = PriorityTier.AWARENESS_SAFETY if is_autonomous else PriorityTier.OWNER_WORK
+        self._fallback_factory = fallback_factory
 
     @property
     def name(self) -> str:
@@ -252,6 +260,16 @@ class _GovernorGuardedModel:
                 backend=local_backend,
             )
             if not acquired:
+                if callable(self._fallback_factory):
+                    fb = self._fallback_factory()
+                    if fb is not None:
+                        fb_mid = str(getattr(getattr(fb, "active_model", getattr(fb, "primary", fb)), "model_id", ""))
+                        if infer_local_model_backend(fb_mid) is None:
+                            logger.warning(
+                                "Local model slot unavailable (%s: %s); falling back to %s for %s",
+                                mid, reason, fb_mid or type(fb).__name__, self._owner_tag,
+                            )
+                            return complete_model(fb, messages, **kwargs)
                 raise RuntimeError(f"Local model slot unavailable ({mid}): {reason}")
         try:
             return complete_model(self._inner, messages, **kwargs)
@@ -261,79 +279,39 @@ class _GovernorGuardedModel:
 
 
 def guard_local_model_port(
-    model: Any,
-    *,
-    governor: Any,
-    owner_tag: str,
-    is_autonomous: bool = False,
+    model: Any, *, governor: Any, owner_tag: str, is_autonomous: bool = False, fallback_factory: Any = None,
 ) -> Any:
     """Ensure every local heavy-model leg (direct, JevRoutedModel, StickyFallbackModel) is governor-guarded."""
     if governor is None or model is None or isinstance(model, _GovernorGuardedModel):
         return model
     from jaeger_models.preflight import PreflightGuardedModel
-
+    kw = dict(governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous, fallback_factory=fallback_factory)
     if isinstance(model, PreflightGuardedModel):
-        guarded_inner = guard_local_model_port(
-            model._inner,  # noqa: SLF001
-            governor=governor,
-            owner_tag=owner_tag,
-            is_autonomous=is_autonomous,
-        )
+        guarded_inner = guard_local_model_port(model._inner, **kw)  # noqa: SLF001
         if guarded_inner is model._inner:  # noqa: SLF001
             return model
         return PreflightGuardedModel(
-            guarded_inner,
-            gate=model._gate,  # noqa: SLF001
-            is_autonomous=model._is_autonomous,  # noqa: SLF001
+            guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,  # noqa: SLF001
             allow_local_fallback=model._allow_local_fallback,  # noqa: SLF001
-            local_fallback_model=model._local_fallback_model,  # noqa: SLF001
-            model_builder=model._model_builder,  # noqa: SLF001
+            local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,  # noqa: SLF001
         )
     if isinstance(model, JevRoutedModel):
         return JevRoutedModel(
-            local_model=guard_local_model_port(
-                model.local_model,
-                governor=governor,
-                owner_tag=owner_tag,
-                is_autonomous=is_autonomous,
-            ),
-            cloud_model=guard_local_model_port(
-                model.cloud_model,
-                governor=governor,
-                owner_tag=owner_tag,
-                is_autonomous=is_autonomous,
-            ),
-            router=model.router,
-            default_target=model._default_target,  # noqa: SLF001
-            resource_policy=model._resource_policy,  # noqa: SLF001
-            rests=model.rests,
+            local_model=guard_local_model_port(model.local_model, **kw),
+            cloud_model=guard_local_model_port(model.cloud_model, **kw),
+            router=model.router, default_target=model._default_target,  # noqa: SLF001
+            resource_policy=model._resource_policy, rests=model.rests,  # noqa: SLF001
         )
     if isinstance(model, StickyFallbackModel):
         return replace(
             model,
-            primary=guard_local_model_port(
-                model.primary,
-                governor=governor,
-                owner_tag=owner_tag,
-                is_autonomous=is_autonomous,
-            ),
-            fallbacks=tuple(
-                guard_local_model_port(fb, governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous)
-                for fb in model.fallbacks
-            ),
-            overflow_fallbacks=tuple(
-                guard_local_model_port(fb, governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous)
-                for fb in model.overflow_fallbacks
-            ),
+            primary=guard_local_model_port(model.primary, **kw),
+            fallbacks=tuple(guard_local_model_port(fb, **kw) for fb in model.fallbacks),
+            overflow_fallbacks=tuple(guard_local_model_port(fb, **kw) for fb in model.overflow_fallbacks),
         )
     mid = str(getattr(model, "model_id", getattr(model, "name", "")))
     if is_local_heavy_model(mid):
-        return _GovernorGuardedModel(
-            model,
-            governor=governor,
-            owner_tag=owner_tag,
-            is_autonomous=is_autonomous,
-        )
+        return _GovernorGuardedModel(model, **kw)
     return model
 
 
@@ -367,8 +345,20 @@ def _worker_model(
     from .turn_model_router import guard_with_preflight
     model = guard_with_preflight(rt, model, is_autonomous=is_autonomous, allow_local_fallback=True)
     if getattr(rt, "governor", None) is not None:
+        def _cloud_fallback() -> Any:
+            cand = getattr(rt, "model", None)
+            if cand is None:
+                return None
+            base = getattr(cand, "active_model", getattr(cand, "primary", cand))
+            cmid = str(getattr(base, "model_id", getattr(base, "name", "")))
+            return cand if cmid and infer_local_model_backend(cmid) is None else None
+
         model = guard_local_model_port(
-            model, governor=rt.governor, owner_tag=child_id, is_autonomous=is_autonomous,
+            model,
+            governor=rt.governor,
+            owner_tag=child_id,
+            is_autonomous=is_autonomous,
+            fallback_factory=_cloud_fallback,
         )
     # Subagent and routine runs are background work: their local Ollama calls yield to live chat.
     from jaeger_models.local_concurrency import mark_background_local_model
@@ -635,7 +625,11 @@ def build_subagent_loop(
                 record = rt.assignments.get(_assignment_id)
                 if not record or record.status != "running" or record.agent_id != child_id:
                     return ToolResult(_name, False, error="Assignment has no active execution lease.")
-                if _potentially_outward and not rt.assignments.record_outward_action(
+                is_outward = _potentially_outward
+                if is_outward and _name == "shell":
+                    cmd = str((args or {}).get("command") or "")
+                    is_outward = bool(_OUTWARD_SHELL_RE.search(cmd))
+                if is_outward and not rt.assignments.record_outward_action(
                     _assignment_id, f"attempt:{_name}", agent_id=child_id,
                 ):
                     return ToolResult(_name, False, error="Assignment has no active execution lease.")

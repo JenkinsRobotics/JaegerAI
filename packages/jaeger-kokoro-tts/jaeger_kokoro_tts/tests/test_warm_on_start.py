@@ -5,8 +5,7 @@ from __future__ import annotations
 import threading
 import time
 
-from jaeger_os.nodes.base import NodeState
-from jaeger_os.transport import InProcBus
+from jaeger_kokoro_tts._bus_compat import InProcBus
 
 from jaeger_kokoro_tts.node import TTSNode
 
@@ -42,7 +41,7 @@ def _run(*, warm: bool = True):
     thread = threading.Thread(target=node.run, daemon=True)
     thread.start()
     deadline = time.monotonic() + 2.0
-    while time.monotonic() < deadline and node.state != NodeState.RUNNING:
+    while time.monotonic() < deadline and not node.health()["running"]:
         time.sleep(0.01)
     return bus, synth, node, thread, time.perf_counter() - started
 
@@ -51,12 +50,13 @@ def _close(bus, node, thread) -> None:
     node.stop()
     thread.join(timeout=2.0)
     bus.close()
+    assert not thread.is_alive()
 
 
 def test_warms_by_default_without_blocking_node_start() -> None:
     bus, synth, node, thread, elapsed = _run()
     try:
-        assert node.state == NodeState.RUNNING
+        assert node.health()["running"]
         assert elapsed < _SlowSynth.WARM_S
         assert synth.warmed.wait(timeout=2.0)
         assert synth.warm_calls == 1

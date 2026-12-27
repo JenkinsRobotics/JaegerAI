@@ -184,3 +184,77 @@ async def test_webui_and_ios_sessions_match_and_auto_archive_cleans_junk_non_des
         resumed_ios_ids = [s["session_id"] for s in (await r_ios_resumed.json())["sessions"]]
         assert resumed_web_ids[0] == old_idle
         assert [s for s in resumed_web_ids if s != main_sid] == resumed_ios_ids
+
+
+@pytest.mark.asyncio
+async def test_legacy_agent_id_sessions_and_profiles_sessions_stay_aligned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Specialist chats with metadata.agent_id (without kind=agent_chat) route to their specialist profile
+    on Hermes iOS (not default Jaeger), and /api/profiles/sessions excludes group-room carriers."""
+    from jaeger_gateway.compat.hermes.phone_profiles import session_profile
+
+    cfg = tmp_path / "phone-login.yaml"
+    pw = _write_portal_login_yaml(cfg)
+    monkeypatch.setenv("JAEGER_PHONE_HERMES_CONFIG", str(cfg))
+    monkeypatch.setenv("JAEGER_HERMES_COMPAT_ENABLED", "1")
+
+    store = GatewayStore(tmp_path / "gateway.db")
+    jaeger_chat = store.create_session(title="Jaeger direct chat")["session_id"]
+    store.append_message(jaeger_chat, "user", "hi jaeger")
+
+    legacy_specialist = store.create_session(
+        title="Chat · reliability_auditor",
+        metadata={"agent_id": "reliability_auditor"},
+    )["session_id"]
+    store.append_message(legacy_specialist, "user", "audit this")
+
+    group_room = store.create_session(
+        title="Hermes + Jaeger · group only",
+        metadata={"source": "bot_room", "room_id": "room_sync_1"},
+    )["session_id"]
+    store.append_message(group_room, "user", "group hello")
+
+    # Unit invariant: session_profile resolves metadata.agent_id even when kind is absent
+    assert session_profile(store.get_session(legacy_specialist)) == "reliability_auditor"
+    assert session_profile(store.get_session(jaeger_chat)) == "default"
+
+    hub = SessionEventHub()
+    coordinator = RunCoordinator(store=store, hub=hub, executor=lambda **_kw: {"ok": True, "content": "ok"})
+    app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+    async with TestClient(TestServer(app)) as client:
+        r_login = await client.post(
+            "/auth/password-login",
+            json={"provider": "basic", "username": "matthew", "password": pw},
+        )
+        assert r_login.status == 200
+        headers = {"Authorization": f"Bearer {(await r_login.json())['access_token']}"}
+
+        # Default profile must NOT absorb specialist sessions created with metadata.agent_id
+        r_def = await client.get("/api/sessions?archived=exclude&limit=50&profile=default", headers=headers)
+        assert r_def.status == 200
+        def_ids = [s["session_id"] for s in (await r_def.json())["sessions"]]
+        assert jaeger_chat in def_ids
+        assert legacy_specialist not in def_ids
+        assert group_room not in def_ids
+
+        # /api/profiles/sessions must route legacy_specialist to reliability_auditor and exclude bot_room
+        r_prof = await client.get("/api/profiles/sessions?archived=exclude&limit=50&profile=all", headers=headers)
+        assert r_prof.status == 200
+        prof_rows = (await r_prof.json())["sessions"]
+        prof_by_id = {row["id"]: row for row in prof_rows}
+        assert group_room not in prof_by_id, f"Group room leaked into /api/profiles/sessions: {prof_rows}"
+        assert prof_by_id[legacy_specialist]["profile"] == "reliability_auditor"
+        assert prof_by_id[jaeger_chat]["profile"] == "default"
+
+        # Legacy archived agent_chat rows with reserved alias bot_id='hermes' map to 'default' (never None)
+        legacy_hermes = store.create_session(
+            title="Bot Chat",
+            metadata={"kind": "agent_chat", "bot_id": "hermes", "archived": True},
+        )["session_id"]
+        store.update_session_preferences(legacy_hermes, model=None, workspace=None, archived=True)
+        assert session_profile(store.get_session(legacy_hermes)) == "default"
+        r_arch = await client.get("/api/sessions?archived=only&limit=50&profile=default", headers=headers)
+        assert r_arch.status == 200
+        arch_ids = [s["session_id"] for s in (await r_arch.json())["sessions"]]
+        assert legacy_hermes in arch_ids

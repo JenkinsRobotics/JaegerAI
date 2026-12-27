@@ -946,7 +946,11 @@ class TaskBoard:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
             if row is None:
-                raise BoardError("board_not_found", f"Board item not found: {item_id}", status=404)
+                raise BoardError(
+                    "board_not_found",
+                    f"Board item not found: {item_id}. Call task_board_list first to verify real tb_* IDs; do not pass markdown defect-register IDs.",
+                    status=404,
+                )
             item = _row_to_item(row)
             is_owner = actor_kind == "owner"
             is_disp = actor_kind == "dispatcher"
@@ -1197,7 +1201,11 @@ class TaskBoard:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
             if row is None:
-                raise BoardError("board_not_found", f"Board item not found: {item_id}", status=404)
+                raise BoardError(
+                    "board_not_found",
+                    f"Board item not found: {item_id}. Call task_board_list first to verify real tb_* IDs; do not pass markdown defect-register IDs.",
+                    status=404,
+                )
             item = _row_to_item(row)
             merged = normalize_message_links([*item.message_links, normalized])
             conn.execute(
@@ -2249,6 +2257,7 @@ class CheckBackItem:
     dedupe_key: str = ""
     attempt: int = 1
     max_attempts: int = 5
+    assignee: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -2385,6 +2394,7 @@ class CheckBackStore:
                 ("attempt", "INTEGER NOT NULL DEFAULT 1"),
                 ("max_attempts", "INTEGER NOT NULL DEFAULT 5"),
                 ("delivery_pending", "INTEGER NOT NULL DEFAULT 0"),
+                ("assignee", "TEXT NOT NULL DEFAULT ''"),
             )
             for col_name, col_def in migrations:
                 if col_name not in cols:
@@ -2401,6 +2411,7 @@ class CheckBackStore:
         if_condition: str = "",
         goal_id: str = "",
         dedupe_key: str = "",
+        assignee: str = "",
         max_attempts: int = 5,
         now: float | None = None,
     ) -> CheckBackItem:
@@ -2410,6 +2421,7 @@ class CheckBackStore:
         t = now if now is not None else time.time()
         due_at = parse_check_back_when(when, now=t)
         clean_goal = str(goal_id or "").strip()[:100]
+        clean_assignee = str(assignee or "").strip()[:80]
         dkey = _compute_check_back_key(clean_note, goal_id=clean_goal, dedupe_key=dedupe_key)
         cap = max(1, min(int(max_attempts or 5), 10))
         cid = f"cb_{uuid.uuid4().hex[:8]}"
@@ -2427,9 +2439,12 @@ class CheckBackStore:
                     conn.execute(
                         """UPDATE check_backs
                            SET when_text = ?, due_at = ?, note = ?, if_condition = ?,
-                               goal_id = COALESCE(NULLIF(?, ''), goal_id), dedupe_key = ?
+                               session_id = COALESCE(NULLIF(?, ''), session_id),
+                               goal_id = COALESCE(NULLIF(?, ''), goal_id), dedupe_key = ?,
+                               assignee = COALESCE(NULLIF(?, ''), assignee)
                            WHERE check_id = ?""",
-                        (str(when).strip()[:80], eff_due, clean_note, str(if_condition or "")[:300], clean_goal, dkey, str(existing["check_id"])),
+                        (str(when).strip()[:80], eff_due, clean_note, str(if_condition or "")[:300],
+                         str(session_id or "").strip(), clean_goal, dkey, clean_assignee, str(existing["check_id"])),
                     )
                     row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (str(existing["check_id"]),)).fetchone()
                     return self._row_to_item(row)
@@ -2460,8 +2475,8 @@ class CheckBackStore:
             conn.execute(
                 """INSERT INTO check_backs(
                        check_id, session_id, when_text, due_at, note, if_condition,
-                       status, created_at, goal_id, dedupe_key, attempt, max_attempts
-                   ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)""",
+                       status, created_at, goal_id, dedupe_key, attempt, max_attempts, assignee
+                   ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
                 (
                     cid,
                     str(session_id or "sess_jaeger_chat"),
@@ -2474,6 +2489,7 @@ class CheckBackStore:
                     dkey,
                     attempt,
                     cap,
+                    clean_assignee,
                 ),
             )
             row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (cid,)).fetchone()
@@ -2496,6 +2512,7 @@ class CheckBackStore:
             dedupe_key=str(row["dedupe_key"]) if "dedupe_key" in keys and row["dedupe_key"] is not None else "",
             attempt=int(row["attempt"]) if "attempt" in keys and row["attempt"] is not None else 1,
             max_attempts=int(row["max_attempts"]) if "max_attempts" in keys and row["max_attempts"] is not None else 5,
+            assignee=str(row["assignee"]) if "assignee" in keys and row["assignee"] is not None else "",
         )
 
     def claim_due(

@@ -167,118 +167,163 @@ def handle_media_and_attachments_ws_rpc(
 ) -> dict[str, Any] | None:
     """Handle file/pdf/media/image attachments and paste/drop helpers (workspace-jailed)."""
     if method in ("file.attach", "pdf.attach", "media.attach", "image.attach"):
-        raw_path = str(params.get("path") or "").strip()
-        if not raw_path:
-            raise ContractValidationError(4001, "path is required")
-        target = _safe_workspace_path(workspace_root, raw_path)
-        if not target.exists() or not target.is_file():
-            raise ContractValidationError(4004, f"File not found: {raw_path}")
-        att_id = f"att_{uuid.uuid4().hex[:10]}"
-        kind = method.split(".", 1)[0]
-        rec = {
-            "id": att_id,
-            "kind": kind,
-            "name": target.name,
-            "path": str(target),
-            "size": target.stat().st_size,
-            "session_id": str(params.get("session_id") or ""),
-            "created_at": time.time(),
-        }
-        state.update_section("ws_attachments", lambda s: {**s, att_id: rec})
-        if method == "file.attach":
-            return {"ok": True, "attached": True, "name": target.name, "path": str(target), "ref_path": str(target), "ref_text": f"@{target.name}", "uploaded": False, "attachment": rec}
-        if method == "pdf.attach":
-            return {"ok": True, "attached": True, "filename": target.name, "pages_attached": 1, "pages": [{"path": str(target), "page": 1}], "count": 1, "text": "", "attachment": rec}
-        return {"ok": True, "attached": True, "attachment": rec}
-
+        return _attach_workspace_file(method, params, state, workspace_root)
     if method in ("media.attach_bytes", "image.attach_bytes"):
-        b64 = str(params.get("data_base64") or params.get("bytes_b64") or params.get("data") or "").strip()
-        if not b64:
-            raise ContractValidationError(4001, "data_base64 is required")
-        try:
-            raw = base64.b64decode(b64, validate=True)
-        except Exception as exc:
-            raise ContractValidationError(4001, "Invalid base64 payload") from exc
-        if len(raw) > 2 * 1024 * 1024:
-            raise ContractValidationError(4001, "Attachment exceeds 2MB WS limit")
-        fname = Path(str(params.get("filename") or f"upload_{uuid.uuid4().hex[:6]}.bin")).name
-        att_id = f"att_{uuid.uuid4().hex[:10]}"
-        dest = _upload_dir(workspace_root) / f"{att_id}_{fname}"
-        dest.write_bytes(raw)
-        mime_val = str(params.get("mime_type") or params.get("mime") or "application/octet-stream")
-        rec = {
-            "id": att_id,
-            "kind": method.split(".", 1)[0],
-            "name": fname,
-            "path": str(dest),
-            "size": len(raw),
-            "mime_type": mime_val,
-            "session_id": str(params.get("session_id") or ""),
-            "created_at": time.time(),
-        }
-        state.update_section("ws_attachments", lambda s: {**s, att_id: rec})
-        return {"ok": True, "attached": True, "mime": mime_val, "attachment": rec}
-
+        return _attach_uploaded_bytes(method, params, state, workspace_root)
     if method == "image.detach":
-        att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
-        atts = state.get_section("ws_attachments") or {}
-        if att_id not in atts:
-            raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
-        rem = state.update_section("ws_attachments", lambda s: {k: v for k, v in s.items() if k != att_id})
-        return {"ok": True, "detached": True, "detached_id": att_id, "count": len(rem)}
-
+        return _detach_image(params, state)
     if method == "image.render":
-        att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
-        rec = (state.get_section("ws_attachments") or {}).get(att_id)
-        if not isinstance(rec, dict):
-            raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
-        p = _safe_workspace_path(workspace_root, str(rec["path"]))
-        if not p.exists():
-            raise ContractValidationError(4004, "Attachment file missing")
-        raw = p.read_bytes()[:524288]
-        return {
-            "ok": True,
-            "mode": "base64",
-            "id": att_id,
-            "mime_type": rec.get("mime_type") or "image/png",
-            "size": len(raw),
-            "data_base64": base64.b64encode(raw).decode("ascii"),
-        }
-
+        return _render_image(params, state, workspace_root)
     if method in ("paste.collapse", "clipboard.paste"):
-        text = str(params.get("text") or "")
-        pid = f"paste_{uuid.uuid4().hex[:8]}"
-        lines = text.splitlines()
-        dest = _upload_dir(workspace_root) / f"{pid}.txt"
-        dest.write_text(text, encoding="utf-8")
-        state.update_section("pastes", lambda s: {**s, pid: {"chars": len(text), "lines": len(lines), "path": str(dest), "at": time.time()}})
-        return {
-            "ok": True,
-            "attached": True,
-            "paste_id": pid,
-            "placeholder": f"[Pasted text #{pid}: {len(lines)} lines]",
-            "path": str(dest),
-            "chars": len(text),
-            "lines": len(lines),
-            "preview": text[:200],
-        }
-
+        return _store_paste(params, state, workspace_root)
     if method == "input.detect_drop":
-        text = str(params.get("text") or "").strip()
-        detected: list[dict[str, Any]] = []
-        for token in text.splitlines()[:16]:
-            cand_s = token.strip().strip("'\"")
-            if not cand_s:
-                continue
-            try:
-                p = _safe_workspace_path(workspace_root, cand_s)
-                if p.exists() and p.is_file():
-                    detected.append({"path": str(p), "name": p.name, "size": p.stat().st_size})
-            except ContractValidationError as exc:
-                _LOG.debug('input.detect_drop skipped out-of-workspace path: %s', exc)
-        return {"matched": bool(detected), "paths": detected, "count": len(detected)}
-
+        return _detect_drop(params, workspace_root)
     return None
+
+
+def _attach_workspace_file(
+    method: str,
+    params: Mapping[str, Any],
+    state: PhoneBridgeState,
+    workspace_root: Path,
+) -> dict[str, Any]:
+    raw_path = str(params.get("path") or "").strip()
+    if not raw_path:
+        raise ContractValidationError(4001, "path is required")
+    target = _safe_workspace_path(workspace_root, raw_path)
+    if not target.exists() or not target.is_file():
+        raise ContractValidationError(4004, f"File not found: {raw_path}")
+    att_id = f"att_{uuid.uuid4().hex[:10]}"
+    kind = method.split(".", 1)[0]
+    rec = {
+        "id": att_id,
+        "kind": kind,
+        "name": target.name,
+        "path": str(target),
+        "size": target.stat().st_size,
+        "session_id": str(params.get("session_id") or ""),
+        "created_at": time.time(),
+    }
+    state.update_section("ws_attachments", lambda s: {**s, att_id: rec})
+    if method == "file.attach":
+        return {"ok": True, "attached": True, "name": target.name, "path": str(target), "ref_path": str(target), "ref_text": f"@{target.name}", "uploaded": False, "attachment": rec}
+    if method == "pdf.attach":
+        return {"ok": True, "attached": True, "filename": target.name, "pages_attached": 1, "pages": [{"path": str(target), "page": 1}], "count": 1, "text": "", "attachment": rec}
+    return {"ok": True, "attached": True, "attachment": rec}
+
+
+def _attach_uploaded_bytes(
+    method: str,
+    params: Mapping[str, Any],
+    state: PhoneBridgeState,
+    workspace_root: Path,
+) -> dict[str, Any]:
+    b64 = str(
+        params.get("data_base64") or params.get("content_base64")
+        or params.get("bytes_b64") or params.get("data") or ""
+    ).strip()
+    if not b64:
+        raise ContractValidationError(4001, "data_base64 is required")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except Exception as exc:
+        raise ContractValidationError(4001, "Invalid base64 payload") from exc
+    if len(raw) > 2 * 1024 * 1024:
+        raise ContractValidationError(4001, "Attachment exceeds 2MB WS limit")
+    fname = Path(str(params.get("filename") or f"upload_{uuid.uuid4().hex[:6]}.bin")).name
+    att_id = f"att_{uuid.uuid4().hex[:10]}"
+    dest = _upload_dir(workspace_root) / f"{att_id}_{fname}"
+    dest.write_bytes(raw)
+    mime_val = str(params.get("mime_type") or params.get("mime") or "application/octet-stream")
+    rec = {
+        "id": att_id,
+        "kind": method.split(".", 1)[0],
+        "name": fname,
+        "path": str(dest),
+        "size": len(raw),
+        "mime_type": mime_val,
+        "session_id": str(params.get("session_id") or ""),
+        "created_at": time.time(),
+    }
+    state.update_section("ws_attachments", lambda s: {**s, att_id: rec})
+    return {"ok": True, "attached": True, "mime": mime_val, "attachment": rec}
+
+
+def _detach_image(
+    params: Mapping[str, Any],
+    state: PhoneBridgeState,
+) -> dict[str, Any]:
+    att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
+    atts = state.get_section("ws_attachments") or {}
+    if att_id not in atts:
+        raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
+    rem = state.update_section("ws_attachments", lambda s: {k: v for k, v in s.items() if k != att_id})
+    return {"ok": True, "detached": True, "detached_id": att_id, "count": len(rem)}
+
+
+def _render_image(
+    params: Mapping[str, Any],
+    state: PhoneBridgeState,
+    workspace_root: Path,
+) -> dict[str, Any]:
+    att_id = str(params.get("attachment_id") or params.get("id") or "").strip()
+    rec = (state.get_section("ws_attachments") or {}).get(att_id)
+    if not isinstance(rec, dict):
+        raise ContractValidationError(4004, f"Attachment '{att_id}' not found")
+    p = _safe_workspace_path(workspace_root, str(rec["path"]))
+    if not p.exists():
+        raise ContractValidationError(4004, "Attachment file missing")
+    raw = p.read_bytes()[:524288]
+    return {
+        "ok": True,
+        "mode": "base64",
+        "id": att_id,
+        "mime_type": rec.get("mime_type") or "image/png",
+        "size": len(raw),
+        "data_base64": base64.b64encode(raw).decode("ascii"),
+    }
+
+
+def _store_paste(
+    params: Mapping[str, Any],
+    state: PhoneBridgeState,
+    workspace_root: Path,
+) -> dict[str, Any]:
+    text = str(params.get("text") or "")
+    pid = f"paste_{uuid.uuid4().hex[:8]}"
+    lines = text.splitlines()
+    dest = _upload_dir(workspace_root) / f"{pid}.txt"
+    dest.write_text(text, encoding="utf-8")
+    state.update_section("pastes", lambda s: {**s, pid: {"chars": len(text), "lines": len(lines), "path": str(dest), "at": time.time()}})
+    return {
+        "ok": True,
+        "attached": True,
+        "paste_id": pid,
+        "placeholder": f"[Pasted text #{pid}: {len(lines)} lines]",
+        "path": str(dest),
+        "chars": len(text),
+        "lines": len(lines),
+        "preview": text[:200],
+    }
+
+
+def _detect_drop(
+    params: Mapping[str, Any],
+    workspace_root: Path,
+) -> dict[str, Any]:
+    text = str(params.get("text") or "").strip()
+    detected: list[dict[str, Any]] = []
+    for token in text.splitlines()[:16]:
+        cand_s = token.strip().strip("'\"")
+        if not cand_s:
+            continue
+        try:
+            p = _safe_workspace_path(workspace_root, cand_s)
+            if p.exists() and p.is_file():
+                detected.append({"path": str(p), "name": p.name, "size": p.stat().st_size})
+        except ContractValidationError as exc:
+            _LOG.debug('input.detect_drop skipped out-of-workspace path: %s', exc)
+    return {"matched": bool(detected), "paths": detected, "count": len(detected)}
 
 
 def _handle_connectors_ws_rpc(

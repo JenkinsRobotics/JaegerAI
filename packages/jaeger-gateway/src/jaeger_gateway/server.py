@@ -682,7 +682,12 @@ def create_gateway_app(
                 sync_approval_mode_from_autonomy(app, _parity_state_dir, str(pl["autonomy_mode"]))
 
         global_bus.on_event("approval.policy_changed", _on_policy_changed)
-    register_core_groups_routes(app, store, governor=governor, state_dir=_parity_state_dir, global_bus=global_bus)
+    from .runtime_modules.group_turn_runner import build_core_group_relay_dispatcher
+
+    register_core_groups_routes(
+        app, store, governor=governor, state_dir=_parity_state_dir, global_bus=global_bus,
+        relay_dispatcher=build_core_group_relay_dispatcher(store, coordinator),
+    )
     register_personal_life_routes(app, state_dir=_parity_state_dir)
     register_intelligence_routes(
         app, state_dir=_parity_state_dir,

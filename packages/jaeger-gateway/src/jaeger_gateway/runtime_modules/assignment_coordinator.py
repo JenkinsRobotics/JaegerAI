@@ -21,6 +21,7 @@ from ..agent_registry import (
 )
 from ..store import AGENT_SESSION_ID
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
+from .assignment_reporting import _settlement_lines
 from .bot_dm_service import (
     append_agent_session,
     append_bot_dm_message,
@@ -301,22 +302,49 @@ def is_specialist_free(rt: Any, bot_id: str) -> bool:
     return True
 
 
-def _settlement_lines(inbox_items: list[dict[str, Any]]) -> list[str]:
-    lines: list[str] = []
-    for it in inbox_items:
-        p = it.get("payload") if isinstance(it.get("payload"), Mapping) else {}
-        who = str(p.get("assignee") or "worker")
-        title = str(p.get("title") or "")[:90]
-        kind = str(it.get("kind") or "child_settled")
-        if kind == "child_question":
-            lines.append(f"- **@{who} needs an answer** on *{title}*: {str(p.get('question') or '')[:300]}")
-        else:
-            ev = p.get("evidence") if isinstance(p.get("evidence"), Mapping) else {}
-            ok_t = int(ev.get("ok_tool_calls") or 0)
-            st = str(p.get("status") or "completed")
-            res_txt = str(p.get("result") or p.get("outcome_detail") or "")[:360]
-            lines.append(f"- **@{who} ({st}, {ok_t} verified tool calls)** on *{title}*: {res_txt}")
-    return lines
+def _resolve_live_dispatch_session(rt: Any, requested_sid: str | None) -> str:
+    """Resolve an archived or placeholder session_id (e.g. archived `sess_jaeger_chat`) to live `dispatch_id`."""
+    store = getattr(rt, "store", None)
+    dispatch_sid = str(getattr(store, "dispatch_id", "") or "sess_jaeger_chat")
+    sid = str(requested_sid or "").strip()
+    if not sid or sid in ("default", "chief", "task_board") or sid.startswith(("sess_subagent_", "sub_")):
+        return dispatch_sid
+    if sid == "sess_jaeger_chat" and dispatch_sid != "sess_jaeger_chat":
+        return dispatch_sid
+    if store is not None and hasattr(store, "get_session"):
+        try:
+            row = store.get_session(sid)
+            if isinstance(row, Mapping):
+                md = row.get("metadata") if isinstance(row.get("metadata"), Mapping) else {}
+                if row.get("status") == "archived" or md.get("archived"):
+                    return dispatch_sid
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not inspect session %s for live delivery", sid, exc_info=True)
+    return sid
+
+
+def _deliver_check_back_result(rt: Any, rec: Any, asg: Mapping[str, Any], full_content: str, error: str, ok_tools: int) -> None:
+    """Publish a settled check-back report into the active Dispatch session instead of black-holing it."""
+    target_sid = _resolve_live_dispatch_session(rt, getattr(rec, "requester", ""))
+    st = str(asg.get("status") or "completed")
+    body = (full_content or error or str(asg.get("outcome_detail") or "")).strip()
+    if not body:
+        return
+    report = f"**Check-back update (`@{rec.assignee}` · {st}) — {rec.title}**\n\n{body[:4000]}"
+    meta = {"source": "check_back", "assignment_id": rec.assignment_id, "goal_id": rec.goal_id,
+            "assignee": rec.assignee, "status": st, "ok_tool_calls": ok_tools}
+    for fn, args in (
+        (getattr(getattr(rt, "store", None), "append_message", None), (target_sid, "assistant", report)),
+        (getattr(getattr(rt, "hub", None), "publish", None), (target_sid, "message.appended", {"session_id": target_sid, "role": "assistant", "content": report, "metadata": meta})),
+    ):
+        if callable(fn):
+            try:
+                fn(*args, **({"metadata": meta} if fn.__name__ == "append_message" else {}))
+            except Exception:  # noqa: BLE001
+                logger.debug("Check-back delivery step failed for %s", target_sid, exc_info=True)
+    if getattr(rt, "reactive_wake", None) is not None:
+        line = f"- **@{rec.assignee} ({st}, {ok_tools} verified tool calls)** on *{rec.title[:90]}*: {body[:360]}"
+        rt.reactive_wake.on_assignment_wake(session_id=target_sid, summary_lines=[line], dedup_key=rec.assignment_id)
 
 
 def _publish_settlement(rt: Any, parent: Any, lines: list[str]) -> None:
@@ -515,6 +543,8 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
                 )
             if will_continue:
                 run_assignment_worker(rt, assignment_id)
+            elif rec.origin == "check_back":
+                _deliver_check_back_result(rt, rec, asg, full_content, str(res.get("error") or ""), ev.ok_tool_calls)
             elif rec.requester.startswith("sess_bot_") and asg.get("status") in ("completed", "failed", "cancelled"):
                 launch_dispatch_ready(rt, rec.assignee, rec.requester)
             elif not rec.parent_id and rec.requester == "chief" and rec.reply == "resume":
@@ -598,12 +628,16 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
             if cb.goal_id and cb.goal_id in inactive_goals:
                 rt.check_backs.acknowledge_handoff(cb.check_id)
                 continue
-            bot = rt.bot_roster.pick_best_bot(cb.note)
+            pinned_assignee = str(getattr(cb, "assignee", "") or "").strip()
+            bot = enabled_specialist(rt, pinned_assignee) if pinned_assignee else None
+            if bot is None:
+                bot = rt.bot_roster.pick_best_bot(cb.note)
             if bot is None:
                 dispatchable = list_dispatchable_specialists(rt)
                 bot = dispatchable[0] if dispatchable else None
             if bot is None:
                 continue  # The roster changed after claiming. Keep the durable handoff.
+            live_requester = _resolve_live_dispatch_session(rt, cb.session_id)
             attempt_note = (
                 f"\n[Check-back attempt {cb.attempt}/{cb.max_attempts}. "
                 + (
@@ -620,7 +654,7 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
                     + (f"\nCondition: {cb.if_condition}" if cb.if_condition else "")
                     + attempt_note
                 ),
-                requester=cb.session_id,
+                requester=live_requester,
                 origin="check_back",
                 reply="resume",
                 goal_id=cb.goal_id,

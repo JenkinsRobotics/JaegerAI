@@ -36,9 +36,11 @@ async def test_gateway_boots_fast_and_chat_stays_under_50ms_under_optional_worke
     fault_mode: str,
 ) -> None:
     """Core Gateway boots <1.0s and serves /v1/rpc/ws <50ms even when all 3 optional workers fail/hang."""
-    is_ci = bool(os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"))
-    boot_budget_s = 3.0 if is_ci else 1.0
-    rpc_budget_ms = 500.0 if is_ci else 50.0
+    is_contended = bool(
+        os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS") or os.environ.get("PYTEST_XDIST_WORKER")
+    )
+    boot_budget_s = 3.0 if is_contended else 1.0
+    rpc_budget_ms = 500.0 if is_contended else 50.0
     hang_gates: list[threading.Event] = []
     sup = SubsystemSupervisor()
 

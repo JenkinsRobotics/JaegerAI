@@ -671,6 +671,90 @@
     color: var(--ink-primary);
   }
 
+  .nx-archive-home-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 140;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: var(--scrim, rgba(0, 0, 0, 0.52));
+  }
+
+  .nx-archive-home-dialog {
+    width: min(420px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px;
+    border: 0;
+    border-radius: var(--radius-frame, 16px);
+    background: var(--glass-fill-strong);
+    background-image: var(--glass-sheen);
+    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer), var(--shadow-popover);
+    color: var(--ink-primary);
+  }
+
+  .nx-archive-home-dialog h2 {
+    margin: 0;
+    font: 600 16px/1.3 var(--font-sans);
+  }
+
+  .nx-archive-home-dialog p {
+    margin: 0;
+    color: var(--ink-secondary);
+    font: 400 14px/1.45 var(--font-sans);
+  }
+
+  .nx-archive-home-error {
+    color: var(--status-danger, var(--ink-primary));
+  }
+
+  .nx-archive-home-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .nx-archive-home-actions button {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-md, 8px);
+    background: var(--control-background);
+    color: var(--ink-primary);
+    font: 600 14px/1 var(--font-sans);
+    cursor: pointer;
+  }
+
+  .nx-archive-home-actions button:focus-visible {
+    outline: 2px solid var(--accent-primary);
+    outline-offset: 2px;
+  }
+
+  .nx-archive-home-actions button[data-archive-home="confirm"] {
+    background: var(--accent-primary);
+    color: var(--jg-on-accent, var(--ink-primary));
+    border-color: transparent;
+  }
+
+  .nx-archive-home-actions button:disabled {
+    opacity: 0.55;
+    cursor: progress;
+  }
+
+  @media (max-width: 480px) {
+    .nx-archive-home-actions {
+      flex-direction: column-reverse;
+    }
+
+    .nx-archive-home-actions button {
+      width: 100%;
+    }
+  }
+
   .nx-panel-menu > span {
     padding: 4px 10px 6px;
     font-size: 10px;
@@ -1022,16 +1106,16 @@
 
   /* Layer 0 solid transcript substrate with 68ch centered prose measure & safe floating-dock padding */
   .nx-chat .nx-chat-transcript {
-    padding: 20px 24px 152px;
+    padding: 20px 24px max(152px, calc(var(--nx-composer-clearance, 120px) + 36px));
     gap: 18px;
     background: var(--workspace-background);
   }
 
-  .nx-chat .nx-chat-transcript > .nx-chat-row,
-  .nx-chat .nx-chat-transcript > .nx-chat-thinking,
-  .nx-chat .nx-chat-transcript > .nx-chat-request,
-  .nx-chat .nx-chat-transcript > .nx-handoff-pill,
-  .nx-chat .nx-chat-transcript > .nx-working-pill {
+  .nx-chat .nx-transcript-content > .nx-chat-row,
+  .nx-chat .nx-transcript-content > .nx-chat-thinking,
+  .nx-chat .nx-transcript-content > .nx-chat-request,
+  .nx-chat .nx-transcript-content > .nx-handoff-pill,
+  .nx-chat .nx-transcript-content > .nx-working-pill {
     width: 100%;
     max-width: min(68ch, 100%);
     margin-inline: auto;
@@ -1299,7 +1383,7 @@
 
   /* Floating Jump-to-Latest Glass Pill hovering cleanly above the floating composer lens */
   .nx-chat .nx-chat-jump {
-    bottom: 92px;
+    bottom: max(92px, calc(var(--nx-composer-clearance, 72px) + 26px));
     border: 0;
     color: var(--ink-primary);
     z-index: 14;
@@ -1565,8 +1649,8 @@
       padding: 16px 14px 168px;
     }
     .nx-chat .nx-chat-composer {
-      left: 10px;
-      right: 10px;
+      left: calc(12px + var(--safe-left));
+      right: calc(12px + var(--safe-right));
     }
     .nx-chat .nx-chat-composer .nx-chat-input {
       font-size: 13.5px;
@@ -1593,18 +1677,28 @@
 
   /* Phone clearance above Floating Mobile Glass Capsule (< 600px) */
   @media (max-width: 599px) {
+    /* Desktop session tabs truncate to "Jaeg…" under the Duo status island and duplicate the mobile header. */
+    .nx-chat .nx-chat-main > .nx-chat-bar {
+      display: none;
+    }
+    .nx-chat .nx-chat-offline {
+      padding-right: calc(16px + var(--jaeger-status-trailing, 0px));
+    }
     .nx-chat .nx-chat-start {
       margin: auto auto calc(172px + var(--safe-bottom));
     }
     .nx-chat .nx-chat-transcript {
-      padding: 16px 14px 220px;
+      padding: 16px 14px max(220px, calc(var(--nx-composer-clearance, 120px) + 104px + var(--safe-bottom)));
+      padding-top: max(16px, calc(var(--jaeger-status-island-bottom, 0px) - 48px - var(--safe-top)));
     }
     .nx-composer-fade {
       height: 184px;
     }
     .nx-chat .nx-chat-composer {
-      left: 10px;
-      right: 10px;
+      left: calc(12px + var(--safe-left));
+      right: calc(12px + var(--safe-right));
+      width: auto;
+      margin: 0;
       bottom: calc(76px + var(--safe-bottom));
     }
     .nx-chat .nx-chat-composer .nx-chat-input {
@@ -1614,7 +1708,7 @@
       bottom: 12px;
     }
     .nx-chat .nx-chat-jump {
-      bottom: calc(150px + var(--safe-bottom));
+      bottom: max(calc(150px + var(--safe-bottom)), calc(var(--nx-composer-clearance, 76px) + 88px + var(--safe-bottom)));
     }
     .nd-view {
       padding-bottom: calc(82px + var(--safe-bottom));

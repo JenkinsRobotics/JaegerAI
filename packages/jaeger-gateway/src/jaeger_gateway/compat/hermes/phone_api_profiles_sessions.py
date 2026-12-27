@@ -117,7 +117,7 @@ def _load_filtered_session_rows(
 ) -> tuple[list[dict[str, Any]], dict[str, int], dict[str, dict[str, float]]]:
     if store is None:
         return [], {}, {}
-    from ...session_listing_policy import is_automated_probe_session
+    from ...session_listing_policy import is_automated_probe_session, is_group_room_carrier
 
     dispatch_id = str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
     raw = (
@@ -136,7 +136,11 @@ def _load_filtered_session_rows(
         formatted = _format_session_row(item, now=now, dispatch_id=dispatch_id)
         if formatted is None:
             continue
-        if not include_hidden and (formatted.get("hidden") or is_automated_probe_session(item)):
+        if not include_hidden and (
+            formatted.get("hidden")
+            or is_group_room_carrier(item)
+            or is_automated_probe_session(item)
+        ):
             continue
         prof = formatted["profile"]
         if prof_filter and prof_filter != "all" and prof != prof_filter:
@@ -485,10 +489,43 @@ def register_phone_profile_session_routes(
                 return json_error(400, "unread must be a boolean")
             unread = raw_unread
 
-        if _is_home(sid) and (title is not None or archived is not None):
-            return json_error(403, "Cannot rename or archive canonical home session")
+        if _is_home(sid) and not (
+            archived is True
+            and title is None
+            and pinned is None
+            and unread is None
+            and sid == str(getattr(store, "dispatch_id", "") or "")
+        ):
+            if title is not None or archived is not None:
+                return json_error(403, "Cannot rename or archive canonical home session")
         if store is None:
             return json_error(404, "Session not found")
+        if (
+            archived is True
+            and title is None
+            and pinned is None
+            and unread is None
+            and sid == str(getattr(store, "dispatch_id", "") or "")
+        ):
+            from ...dispatch import archive_home
+
+            try:
+                created = await asyncio.to_thread(archive_home, store, sid)
+            except ValueError as exc:
+                return json_error(409, str(exc))
+            return no_store_json(
+                {
+                    "ok": True,
+                    "id": created["session_id"],
+                    "session_id": created["session_id"],
+                    "title": str(created.get("title") or ""),
+                    "archived": False,
+                    "archived_session_id": sid,
+                    "replaced": True,
+                    "pinned": False,
+                    "unread": False,
+                }
+            )
 
         if hasattr(store, "update_session_preferences"):
             ok = await asyncio.to_thread(

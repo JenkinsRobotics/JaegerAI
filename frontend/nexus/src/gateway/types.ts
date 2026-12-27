@@ -39,6 +39,8 @@ export type SessionSummary = {
   archived?: boolean;
   status?: string;
   isGroup?: boolean;
+  groupId?: string;
+  agentIds?: string[];
   isDispatch?: boolean;
   isHome?: boolean;
   worktree?: string | null;
@@ -559,6 +561,12 @@ export interface Gateway {
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(sessionId: string, title: string): Promise<void>;
   deleteSession(sessionId: string): Promise<void>;
+  /**
+   * Archive the primary persistent chat and receive its replacement
+   * (POST /v1/sessions/{id}/archive-home with {}). History stays archived.
+   * Callers must not create a session when this rejects.
+   */
+  archiveHomeSession?(sessionId: string): Promise<SessionSummary>;
   /** Branch a chat (POST /v1/sessions/{id}/fork). The Gateway names it by lineage and dedupes retries by idempotencyKey. */
   branchSession?(sessionId: string, opts?: { messageId?: number; idempotencyKey?: string }): Promise<SessionSummary>;
   /** Download a chat transcript (GET /v1/sessions/{id}/export), redacted by the Gateway. */

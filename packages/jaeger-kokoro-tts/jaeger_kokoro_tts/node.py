@@ -118,6 +118,17 @@ class TTSNode(Node):
 
     # ── lifecycle ─────────────────────────────────────────────────
 
+    def run(self) -> None:
+        """Run the standalone synthesis loop on the caller's thread."""
+        self.setup()
+        try:
+            self.start()
+            while self._running:
+                self.tick()
+        finally:
+            super().stop()
+            self.teardown()
+
     def setup(self) -> None:
         self.subscribe(topics.ACT_SPEECH_SAY, self._on_speech_command)
         self.subscribe(topics.ACT_SPEECH_STOP, self._on_speech_stop)

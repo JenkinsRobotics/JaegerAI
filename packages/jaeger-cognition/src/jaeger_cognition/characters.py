@@ -894,7 +894,17 @@ def compile_layered_system_prompt(
     lines: list[str] = []
 
     # Layer B (placed at top so the model anchors its voice cleanly from token 1)
-    if character is None:
+    if character is None and agent is not None:
+        owner_known = bool((identity.owner_name or "").strip() and (identity.owner_name or "").strip().lower() != "owner")
+        owner_label = identity.owner_name.strip() if owner_known else "the owner"
+        lines.append(
+            f"You are {agent.name}, {agent.role} on the JaegerAI team, working directly with {owner_label}."
+        )
+        lines.append(
+            f"<internal_runtime_context>You are {agent.name} (specialist agent `{agent.agent_id}`), NOT the primary coordinator Jaeger. "
+            "Always introduce yourself and answer in your own voice and specialty.</internal_runtime_context>"
+        )
+    elif character is None:
         clean_ai = (identity.ai_name or "").strip()
         clean_unit = (getattr(identity, "unit_id", "") or "").strip()
         unit_suffix = f" (JaegerAI unit {clean_unit})" if clean_unit else ""

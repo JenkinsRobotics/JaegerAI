@@ -100,7 +100,7 @@ def _handle_slash_exec(
     arg = parts[1].strip() if len(parts) > 1 else ""
     parsed_inline = extract_inline_slash_commands(raw_cmd, rt=runtime)
     is_workflow_turn = (
-        verb in ("/teamwork", "/swarm", "/boost", "/grill-me", "/review", "/schedule", "/learn")
+        verb in ("/teamwork", "/swarm", "/boost", "/grill-me", "/review", "/schedule", "/learn", "/fix", "/ship", "/audit", "/debug", "/qa")
         or (verb == "/plan" and bool(arg))
         or (verb == "/goal" and bool(arg) and arg.lower() != "status")
         or parsed_inline is not None

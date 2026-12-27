@@ -592,6 +592,9 @@
     display: inline-flex;
   }
 }
+.nx-chat .nx-rail .nx-rail-agent-head-primary > .nx-rail-hover-tools {
+  display: inline-flex;
+}
 
 .nx-chat .nx-rail .nx-rail-agent-head:hover { background: var(--nx-rail-card-hover); }
 .nx-chat .nx-rail .nx-rail-orb {

@@ -649,7 +649,7 @@ def _handle_interaction_ws_rpc(
             or str(getattr(store, "dispatch_id", "sess_jaeger_chat") or "sess_jaeger_chat")
         )
         is_workflow_turn = (
-            cmd in ("/teamwork", "/swarm", "/boost", "/grill-me", "/review", "/schedule", "/learn")
+            cmd in ("/teamwork", "/swarm", "/boost", "/grill-me", "/review", "/schedule", "/learn", "/fix", "/ship", "/audit", "/debug", "/qa")
             or (cmd == "/plan" and bool(arg))
             or (cmd == "/goal" and bool(arg) and arg.lower() != "status")
         )

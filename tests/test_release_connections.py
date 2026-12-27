@@ -363,7 +363,7 @@ def test_hermes_replay_matches_stream(name, raw, kind, body):
 def test_against_local_hermes_contracts(monkeypatch):
     """Optional independent validation. Hermes is never imported by the product."""
     import os
-    from jaeger_gateway.phone_protocol import CHAT_READS, chat_read, event_params, phone_probe, phone_result
+    from jaeger_gateway.phone_protocol import CHAT_READS, chat_read, event_params, phone_probe, phone_result, strict_hermes_result
     from scripts.hermes_phone_inventory import OBSERVED, STREAM
 
     source = os.environ.get("HERMES_CONTRACT_SOURCE")
@@ -377,18 +377,19 @@ def test_against_local_hermes_contracts(monkeypatch):
     snapshot = dict(handle=handle, messages=[], queued=[])
     cases = {
         "session.create": snapshot, "session.resume": snapshot,
-        "session.history": {"messages":[]}, "session.list": {"sessions":[]},
+        "session.history": {"messages":[]}, "session.list": {"sessions":[handle]},
         "session.events.since": dict(events=[], authority_epoch=5, latest_seq=0, truncated=False),
         "prompt.submit": dict(admitted=True, queued=False),
     }
     for method, result in cases.items():
-        registry.METHODS[method].result.model_validate(phone_result(method, result, model=model, hermes_wire=True))
+        wire = phone_result(method, result, model=model, hermes_wire=True)
+        registry.METHODS[method].result.model_validate(strict_hermes_result(method, wire))
     for method in OBSERVED:
         value = phone_probe(method)
         if method in CHAT_READS:
             value = chat_read(method, {"key":"theme"}, model)
         if value is not None:
-            registry.METHODS[method].result.model_validate(value)
+            registry.METHODS[method].result.model_validate(strict_hermes_result(method, value))
     payload = dict(delta="fragment", content="done", state="running", call_id="1", tool_name="list")
     seen = set()
     for name in ("gateway.ready", "message.delta", "message.complete", "turn.state", "tool.start", "tool.complete",

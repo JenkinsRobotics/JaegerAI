@@ -115,6 +115,26 @@ def _resolve_session_agent_id(row: dict[str, Any]) -> str:
     return "jaeger"
 
 
+def _primary_chat_busy(coordinator: Any, session_id: str) -> bool:
+    if coordinator is None:
+        return False
+    queue = coordinator.queue_state(session_id) if hasattr(coordinator, "queue_state") else {}
+    if isinstance(queue, dict) and (queue.get("active") or queue.get("count")):
+        return True
+    if hasattr(coordinator, "active_generation"):
+        return int(coordinator.active_generation(session_id) or 0) > 0
+    return False
+
+
+def _replacement_session_payload(store: Any, row: dict[str, Any]) -> dict[str, Any]:
+    sid = str(row.get("session_id") or "")
+    dispatch_sid = str(getattr(store, "dispatch_id", "") or "")
+    payload = dict(row)
+    payload["agent_id"] = _resolve_session_agent_id(row)
+    payload["is_dispatcher"] = sid == dispatch_sid
+    payload["is_home"] = sid == dispatch_sid or sid.startswith("sess_phone_home_")
+    return payload
+
 
 def register_session_routes(
     app: web.Application,
@@ -151,6 +171,27 @@ def register_session_routes(
 
     app.router.add_get("/v1/chat/session/dispatch", dispatch_home)
     app.router.add_post("/v1/chat/session/dispatch", dispatch_home)
+
+    async def archive_primary_home(request: web.Request) -> web.Response:
+        from .dispatch import archive_home
+
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Local owner required"}, status=403)
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        if body:
+            return web.json_response({"ok": False, "error": "JSON object must be empty"}, status=400)
+        sid = request.match_info["session_id"]
+        try:
+            created = await asyncio.to_thread(
+                archive_home, store, sid, busy=_primary_chat_busy(coordinator, sid)
+            )
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=409)
+        return web.json_response({"ok": True, "session": _replacement_session_payload(store, created)})
+
+    app.router.add_post("/v1/sessions/{session_id}/archive-home", archive_primary_home)
 
     async def list_sessions(request: web.Request) -> web.Response:
         from .routes_worktree_pool import WORKTREE_POOL_KEY

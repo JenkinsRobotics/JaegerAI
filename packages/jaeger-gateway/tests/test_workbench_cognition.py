@@ -35,6 +35,13 @@ def test_workbench_admits_only_companion_ticks(tmp_path, monkeypatch, disabled):
     dispatch = Mock()
     monkeypatch.setattr(rt.board_dispatcher, "start", dispatch)
     try:
+        # Bootstrap samples real host pressure; high swap can pause this test's
+        # governor even on a fresh state directory. Verify that guard first.
+        pressure = rt.sysmon.snapshot_payload()["current"]["pressure_level"]
+        if pressure in ("high", "critical"):
+            assert rt.governor.can_run_idle_life() == (False, "idle_life_disabled")
+            rt.governor.set_idle_life_enabled(True)
+        assert rt.governor.can_run_idle_life() == (True, "idle_ready")
         rt.subsystem_supervisor.start_all_nonblocking()
         rt.subsystem_supervisor.wait_settled(timeout_s=2)
         status = rt.subsystem_supervisor.detailed_status()

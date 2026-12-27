@@ -12,6 +12,7 @@ import secrets
 
 from ...canonical_ws_events import SocketSubscriptions
 from ...contracts import ContractValidationError
+from .phone_media import _normalize_phone_media
 from .phone_session_usage import with_session_usage
 
 _LOG = logging.getLogger(__name__)
@@ -224,6 +225,7 @@ def event_params(event, *, hermes_wire=False):
 class PhoneSubscriptions(SocketSubscriptions):
     # The official client starts each socket with client.capabilities.
     hermes_wire = False
+    jaeger_extensions = False
 
     def attached(self):
         return {sid for sid, task in self._tasks.items() if not task.done()}
@@ -283,50 +285,6 @@ def transcript(messages):
             wire[key] = None
         rows.append(wire)
     return rows
-
-
-def _normalize_phone_media(params: dict) -> tuple[list[str], list[dict]]:
-    """Normalize iOS/Hermes `images`, `hosted_images`, and `attachments` into canonical fields."""
-    images: list[str] = []
-    attachments: list[dict] = []
-
-    def _add_image_item(item) -> None:
-        if isinstance(item, str) and item.strip():
-            images.append(item.strip())
-        elif isinstance(item, dict):
-            raw_b64 = item.get("data_base64") or item.get("base64") or item.get("data") or item.get("url")
-            if isinstance(raw_b64, str) and raw_b64.strip():
-                images.append(raw_b64.strip())
-            elif isinstance(item.get("attachment_id") or item.get("id"), str):
-                att_id = str(item.get("attachment_id") or item.get("id")).strip()
-                if att_id:
-                    attachments.append({"name": att_id, "mime_type": str(item.get("mime_type") or item.get("mime") or "image/png"), "path": f"attachment_id:{att_id}"})
-
-    for key in ("images", "hosted_images"):
-        raw = params.get(key)
-        if isinstance(raw, list):
-            for entry in raw[:8]:
-                _add_image_item(entry)
-
-    raw_atts = params.get("attachments")
-    if isinstance(raw_atts, list):
-        for idx, att in enumerate(raw_atts[:8]):
-            if not isinstance(att, dict):
-                continue
-            name = str(att.get("name") or att.get("filename") or f"attachment_{idx + 1}").strip()
-            mime = str(att.get("mime_type") or att.get("mime") or "application/octet-stream").strip()
-            b64 = att.get("data_base64") or att.get("base64") or att.get("data")
-            path = att.get("path")
-            att_id = att.get("attachment_id") or att.get("id")
-            if isinstance(b64, str) and b64.strip() and mime.lower().startswith("image/"):
-                images.append(b64.strip())
-            elif isinstance(b64, str) and b64.strip():
-                attachments.append({"name": name, "mime_type": mime, "data_base64": b64.strip()})
-            elif isinstance(path, str) and path.strip():
-                attachments.append({"name": name, "mime_type": mime, "path": path.strip()})
-            elif isinstance(att_id, str) and att_id.strip():
-                attachments.append({"name": name, "mime_type": mime, "path": f"attachment_id:{att_id.strip()}"})
-    return images, attachments
 
 
 def phone_params(method, params, *, device_id=""):
@@ -428,6 +386,33 @@ def _epoch_ts(val) -> float:
             _LOG.debug("Ignoring non-ISO session timestamp %r: %s", val, exc)
             return 0.0
     return 0.0
+
+
+def strict_hermes_result(method, result):
+    """Serialize closed Hermes schemas without mutating Jaeger's extended phone data."""
+    def select(row, *keys):
+        return {key: row[key] for key in keys if key in row}
+
+    if method in ("session.create", "session.resume", "session.activate"):
+        snapshot = select(result, "session_id", "stored_session_id", "messages", "info", "message_count")
+        if method != "session.create":
+            snapshot.update(select(result, "running", "status", "started_at", "session_key", "resumed",
+                                   "messages_omitted", "queued"))
+        return snapshot
+    if method == "session.list":
+        return dict(sessions=[select(row, "id", "resolved_id", "title", "preview", "started_at", "message_count",
+                                     "live_message_count", "source", "_lineage_root_id") for row in result["sessions"]])
+    if method == "session.events.since":
+        return select(result, "events", "latest_seq", "truncated", "count", "epoch", "open_requests")
+    if method == "commands.catalog":
+        return dict(result,
+                    commands={k: select(v, "argument_mode", "desktop", "desktop_subcommands", "slash_exec")
+                              for k, v in result["commands"].items()},
+                    categories=[select(c, "name", "pairs") for c in result["categories"]],
+                    skills={k: select(v, "usage", "origin") for k, v in result["skills"].items()})
+    if method == "session.control.read":
+        return dict(control=select(result["control"], "goal", "loop", "heartbeat", "revision", "updated_at"))
+    return result
 
 
 def phone_result(method, result, *, model="", hermes_wire=False, effort_info=None):

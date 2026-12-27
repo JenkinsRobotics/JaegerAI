@@ -85,11 +85,21 @@ public enum BridgeCodec {
         public var geometry: SceneGeometry
         public var safeArea: EdgeInsetsValue
         public var appearance: JaegerThemeTokens.Appearance
+        public var statusTrailing: Double
+        public var statusIslandBottom: Double
 
-        public init(geometry: SceneGeometry, safeArea: EdgeInsetsValue, appearance: JaegerThemeTokens.Appearance) {
+        public init(
+            geometry: SceneGeometry,
+            safeArea: EdgeInsetsValue,
+            appearance: JaegerThemeTokens.Appearance,
+            statusTrailing: Double = 0,
+            statusIslandBottom: Double = 0
+        ) {
             self.geometry = geometry
             self.safeArea = safeArea
             self.appearance = appearance
+            self.statusTrailing = statusTrailing
+            self.statusIslandBottom = statusIslandBottom
         }
     }
 
@@ -117,6 +127,8 @@ public enum BridgeCodec {
                 "bottom": payload.safeArea.bottom,
                 "left": payload.safeArea.left,
             ],
+            "statusTrailing": payload.statusTrailing,
+            "statusIslandBottom": payload.statusIslandBottom,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               let json = String(data: data, encoding: .utf8) else { return "{}" }
@@ -138,6 +150,8 @@ public enum BridgeCodec {
           root.style.setProperty('--jaeger-native-safe-area-right', s.right + 'px');
           root.style.setProperty('--jaeger-native-safe-area-bottom', s.bottom + 'px');
           root.style.setProperty('--jaeger-native-safe-area-left', s.left + 'px');
+          root.style.setProperty('--jaeger-status-trailing', (detail.statusTrailing || 0) + 'px');
+          root.style.setProperty('--jaeger-status-island-bottom', (detail.statusIslandBottom || 0) + 'px');
           root.dataset.jaegerHost = 'ios';
           root.dataset.jaegerLayoutClass = detail.layoutClass;
           window.dispatchEvent(new CustomEvent('\(sceneEventName)', { detail: detail }));

@@ -294,6 +294,8 @@ class SubagentOrchestrator:
                     run_kwargs["max_steps"] = max(1, int(max_steps))
                 if "mailbox" in run_sig.parameters and live_mb is not None:
                     run_kwargs["mailbox"] = live_mb
+                if "allow_continue_after_verify" in run_sig.parameters and not getattr(effective, "read_only_default", False):
+                    run_kwargs["allow_continue_after_verify"] = True
                 result = dict(loop.run_turn(task, **run_kwargs))
                 result["agent_id"] = child_id
                 result["role"] = role

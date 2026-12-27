@@ -66,3 +66,40 @@ test('ComposerDraftStore clearSent resets text and attachments while preserving 
   assert.ok(notifications >= 2);
 });
 
+test('adopting the initial session keeps text and JPEG typed before a session existed', () => {
+  const store = new ComposerDraftStore(memoryStorage());
+  store.patch(null, { text: 'Local mobile test', images: ['data:image/jpeg;base64,AA'] });
+  store.patch('sess_home', { text: 'leave this chat alone' });
+
+  const moved = store.adopt('sess_primary');
+  assert.equal(moved.text, 'Local mobile test');
+  assert.deepEqual(moved.images, ['data:image/jpeg;base64,AA']);
+  assert.equal(store.get('sess_primary').text, 'Local mobile test');
+  assert.equal(store.get(null).text, '');
+  assert.equal(store.get(null).images.length, 0);
+  assert.equal(store.get('sess_home').text, 'leave this chat alone');
+
+  store.patch(null, { text: 'second early note' });
+  store.adopt('sess_home');
+  assert.equal(store.get('sess_home').text, 'leave this chat alone');
+  assert.equal(store.get(null).text, 'second early note');
+});
+
+
+test('late acceptance never erases new edits or removes a replacement queue head', async () => {
+  const store = new ComposerDraftStore(null);
+  const item = { sid: 'a', prompt: 'one', images: ['photo'] };
+  const sent = store.patch('a', { text: 'first', queue: [item] });
+  assert.equal(await store.deliverHead(item, async () => false), false);
+  await assert.rejects(store.deliverHead(item, async () => { throw Error('disconnect'); }));
+  assert.equal(store.get('a').queue[0], item);
+  const pending = store.deliverHead(item, async () => true);
+  const next = { ...item, prompt: 'two' };
+  store.patch('a', { text: 'new', queue: [next] });
+  store.clearSent('a', sent);
+  assert.equal(await pending, true);
+  assert.equal(store.get('a').text, 'new');
+  assert.equal(store.get('a').queue[0], next);
+  assert.equal(await store.deliverHead(next, async () => true), true);
+  assert.deepEqual(store.get('a').queue, []);
+});

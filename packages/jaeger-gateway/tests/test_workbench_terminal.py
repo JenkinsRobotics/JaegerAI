@@ -4,6 +4,8 @@ import asyncio
 import json
 import os
 import re
+import shlex
+import sys
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
@@ -267,9 +269,16 @@ async def test_interrupt_preserves_shell_and_shell_exit_reaps_background_child(
     async with terminal(tmp_path) as env:
         socket = await connect(env, await ticket(env))
         await socket.receive_str(timeout=4)
-        await socket.send_str("printf 'started-%s\\n' sleep; sleep 30\r")
+        # No exec between readiness and sleep: interrupt the same foreground
+        # process that announced its readiness, with default SIGINT handling.
+        job = (
+            "import signal,time; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+            "print('started-' + 'sleep', flush=True); time.sleep(30)"
+        )
+        await socket.send_str(f"{shlex.quote(sys.executable)} -c {shlex.quote(job)}\r")
         await output(socket, "started-sleep")
         await socket.send_str("\x03")
+        await output(socket, "$ ")
         await socket.send_str("printf 'after-%s\\n' interrupt\r")
         await output(socket, "after-interrupt")
         await socket.send_str("sleep 30 & printf 'child-%s\\n' \"$!\"; exit 0\r")

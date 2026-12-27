@@ -772,6 +772,7 @@ class AgentLoop:
         cancel_scope: Any = None,
         goal_mode: bool = False,
         max_goal_continuations: int = 2,
+        allow_continue_after_verify: bool = False,
     ) -> Mapping[str, Any]:
         return execute_turn(
             self, prompt, user_request=user_request, max_steps=max_steps, extra_slices=extra_slices,
@@ -779,4 +780,5 @@ class AgentLoop:
             max_mutating_calls_per_step=max_mutating_calls_per_step, pre_slice_guard=pre_slice_guard,
             history=history, mailbox=mailbox, cancel_scope=cancel_scope,
             goal_mode=goal_mode, max_goal_continuations=max_goal_continuations,
+            allow_continue_after_verify=allow_continue_after_verify,
         )

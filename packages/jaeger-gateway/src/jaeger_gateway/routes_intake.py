@@ -83,7 +83,10 @@ def register_intake_routes(
     async def intake_status(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Intake status requires owner access."}, status=403)
-        status = await asyncio.to_thread(_store().status)
+        status = dict(await asyncio.to_thread(_store().status))
+        # Keep local database locations off the wire.
+        status.pop("db_path", None)
+        status.pop("db", None)
         return web.json_response({"ok": True, "intake": status}, headers=NO_STORE)
 
     async def intake_sources(request: web.Request) -> web.Response:
