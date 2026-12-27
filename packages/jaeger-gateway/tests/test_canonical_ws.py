@@ -978,3 +978,70 @@ async def test_workbench_directory_is_bounded_on_create_switch_and_resume(tmp_pa
                 assert store.get_request("late") is None
     finally:
         coord.close()
+
+
+@pytest.mark.asyncio
+async def test_large_jpeg_then_queued_text_survives_socket_reconnect(
+    tmp_path: Path,
+) -> None:
+    # A 2x2 grayscale JPEG with legal COM segments to exercise the transport
+    # without a platform-specific encoder dependency or a multi-MiB fixture.
+    tiny = base64.b64decode(
+        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwg"
+        "JC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAIBAREA/8QAFAABAAAAAAAAAAAAAAAA"
+        "AAAACP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP7//2Q=="
+    )
+    comment = b"\xff\xfe\xff\xff" + bytes(65533)
+    jpeg = tiny[:2] + comment * 80 + tiny[2:]
+    assert 4 * 1024**2 < len(jpeg) <= 6 * 1024**2
+    encoded = base64.b64encode(jpeg).decode("ascii")
+    store, hub = GatewayStore(tmp_path / "gateway.sqlite3"), SessionEventHub()
+    release = threading.Event()
+    calls = []
+
+    def execute(sid, prompt, generation, events, images):
+        calls.append((prompt, images))
+        if prompt == "inspect":
+            assert release.wait(15)
+        return {"ok": True, "content": "done"}
+
+    coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
+    try:
+        app = create_gateway_app(store=store, coordinator=coordinator, hub=hub)
+        async with TestClient(TestServer(app)) as client:
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                sid = (await _rpc(ws, "create", "session.create", {"title": "JPEG"}))[
+                    "result"
+                ]["handle"]["session_id"]
+                photo = {
+                    "session_id": sid,
+                    "input_id": "photo",
+                    "prompt": "inspect",
+                    "images": [encoded],
+                }
+                assert (await _rpc(ws, "first", "prompt.submit", photo))["result"][
+                    "admitted"
+                ]
+                text = {"session_id": sid, "input_id": "text", "prompt": "follow up"}
+                assert (await _rpc(ws, "second", "prompt.submit", text))["result"][
+                    "queued"
+                ]
+            async with client.ws_connect(CANONICAL_WS_PATH) as ws:
+                assert (await _rpc(ws, "retry", "prompt.submit", text))["result"][
+                    "replayed"
+                ]
+                release.set()
+                async with asyncio.timeout(10):
+                    while (
+                        coordinator.queue_state(sid)["active"]
+                        or coordinator.queue_state(sid)["count"]
+                    ):
+                        await asyncio.sleep(0.01)
+                assert [prompt for prompt, _ in calls] == ["inspect", "follow up"]
+                assert calls[0][1] == [encoded]
+                assert not calls[1][1]
+                (saved,) = (tmp_path / "uploads" / sid).iterdir()
+                assert saved.read_bytes() == jpeg
+    finally:
+        release.set()
+        coordinator.close()

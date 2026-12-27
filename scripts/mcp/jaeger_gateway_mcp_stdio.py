@@ -162,6 +162,54 @@ def _fallback_meta_list(msg_id: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     return _result(msg_id, _text({"ok": True, "total": len(tools), "matched": len(listed), "tools": listed}))
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _review_request(msg: Mapping[str, Any]) -> dict[str, Any]:
+    """Opt-in scoped bridge. Never borrow a login cookie or owner token."""
+    token = os.environ.get("JAEGER_REVIEW_TOKEN", "")
+    valid = token.isascii() and token.isprintable() and " " not in token and bool(token)
+    msg_id = msg["id"]
+    tool = {"name": "assignment_status", "description": "Read Jaeger assignment status",
+            "inputSchema": {"type": "object", "properties": {"assignment_id": {"type": "string"}},
+                            "additionalProperties": False}}
+    if msg["method"] == "tools/list":
+        return _result(msg_id, {"tools": [tool] if valid else []})
+    params = msg.get("params")
+    denied = _result(msg_id, _text({"error": "review_access_denied"}, is_error=True))
+    if not valid or not isinstance(params, Mapping) or params.get("name") != tool["name"]:
+        return denied
+    args = params.get("arguments", {})
+    if not isinstance(args, dict) or set(args) - {"assignment_id"} or not isinstance(args.get("assignment_id", ""), str):
+        return denied
+    payload = {"jsonrpc": "2.0", "id": msg_id, "method": "tools/call",
+               "params": {"name": tool["name"], "arguments": args}}
+    try:
+        base = gateway_base()
+        parts = urllib.parse.urlsplit(base)
+        if parts.username is not None or parts.path or parts.query or parts.fragment:
+            return denied
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        request = urllib.request.Request(base + "/v1/mcp", data=json.dumps(payload).encode(), headers={
+            "Authorization": "Bearer " + token, "Content-Type": "application/json",
+            "Accept": "application/json", "X-Jaeger-MCP-Session": _session_id()})
+        with opener.open(request, timeout=30) as response:
+            raw = response.read().decode()
+            if response.status != 200 or token in raw:
+                return denied
+            body = json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return _result(msg_id, _text({"error": "review_http_error", "status": exc.code}, is_error=True))
+    except (OSError, ValueError):
+        return denied
+    if not isinstance(body, dict) or not isinstance(body.get("result"), dict) or "error" in body:
+        return denied
+    return _result(msg_id, body["result"])
+
+
 def handle(msg: Mapping[str, Any]) -> dict[str, Any] | None:
     method = msg.get("method")
     msg_id = msg.get("id")
@@ -177,6 +225,10 @@ def handle(msg: Mapping[str, Any]) -> dict[str, Any] | None:
         })
     if method == "ping":
         return _result(msg_id, {})
+    if method in ("tools/list", "tools/call") and ("JAEGER_MCP_MODE" in os.environ or "JAEGER_REVIEW_TOKEN" in os.environ):
+        if os.environ.get("JAEGER_MCP_MODE") != "review":
+            return _error(msg_id, -32603, "invalid review mode")
+        return _review_request(msg)
     if method == "tools/list":
         try:
             status, body = post_mcp({"jsonrpc": "2.0", "id": msg_id, "method": "tools/list"})

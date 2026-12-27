@@ -212,6 +212,43 @@ def extract_exact_invariants(messages: list[Mapping[str, Any]], *, max_items: in
     return found
 
 
+_COMPACTION_META_STUB_RE = re.compile(
+    r"^(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to|checking whether)\s+"
+    r"(?:reconstruct|summarize|recover|check|inspect|review|look)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_meta_compaction_stub(text: str) -> bool:
+    cleaned = (text or "").strip()
+    if not cleaned:
+        return True
+    if "## " in cleaned:
+        return False
+    return len(cleaned) <= 500 and bool(_COMPACTION_META_STUB_RE.search(cleaned))
+
+
+def _load_compaction_messages(store: Any, session_id: str, reset_after: int) -> list[dict[str, Any]]:
+    """Load early post-reset contracts plus the newest tail even when >1,000 messages exist."""
+    if reset_after <= 0:
+        return list(store.list_messages(session_id, latest=True, limit=400) or [])
+    head = list(store.list_messages(session_id, after_id=reset_after, limit=16) or [])
+    tail = [
+        m for m in (store.list_messages(session_id, latest=True, limit=400) or [])
+        if int(m.get("id") or 0) > reset_after
+    ]
+    merged: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    for m in [*head, *tail]:
+        mid = int(m.get("id") or 0)
+        if mid and mid in seen_ids:
+            continue
+        if mid:
+            seen_ids.add(mid)
+        merged.append(m)
+    return merged
+
+
 def session_compress(
     rt: Any,
     session_id: str,
@@ -228,10 +265,7 @@ def session_compress(
         if hasattr(rt.store, "get_context_reset_after_id")
         else 0
     )
-    if reset_after > 0:
-        msgs = rt.store.list_messages(session_id, after_id=reset_after, limit=1000)
-    else:
-        msgs = rt.store.list_messages(session_id, latest=True, limit=400)
+    msgs = _load_compaction_messages(rt.store, session_id, reset_after)
     convo = [
         {
             "role": str(m.get("role") or "user"),
@@ -272,16 +306,25 @@ def session_compress(
 
     active_model = model or rt.model
 
-    def _llm_sum(text: str) -> str:
+    def _llm_sum(text: str, *, strict_retry: bool = False) -> str:
+        extra = (
+            " STRICT RETRY: Your previous reply narrated future intent instead of summarizing. "
+            "Output ONLY markdown sections starting with `## Goal & Constraints` right now. Never write 'I will reconstruct' or 'Checking whether'."
+            if strict_retry
+            else ""
+        )
         resp = active_model.complete(
             [
                 {
                     "role": "system",
                     "content": (
                         STRUCTURED_COMPACTION_INSTRUCTIONS
-                        + "CRITICAL: Preserve verbatim every contract invariant, HTTP header name/value, "
+                        + "CRITICAL: Output the structured summary directly with `## ` headings. "
+                        "Do NOT narrate future intent ('I will reconstruct...', 'Checking whether...') and do NOT attempt tool calls. "
+                        "Preserve verbatim every contract invariant, HTTP header name/value, "
                         "magic reconciliation/auth code, JSON response envelope keys, exact file paths, "
                         "and forbidden operations from early turns."
+                        + extra
                     ),
                 },
                 {"role": "user", "content": text[:48_000]},
@@ -299,15 +342,28 @@ def session_compress(
         ctx_win = 32_768
     guard = ContextGuard(ContextBudget(ctx_window=ctx_win, reserve_for_completion=1024, safety_margin=256), summarizer=_llm_sum)
     before_tokens = guard.estimate_messages_tokens(convo, system_prompt="", tools=())
+    transcript_slice = _build_transcript_slice()
     summary_text = ""
     try:
-        summary_text = _llm_sum(_build_transcript_slice())
+        summary_text = _llm_sum(transcript_slice)
+        if _is_meta_compaction_stub(summary_text):
+            summary_text = _llm_sum(transcript_slice, strict_retry=True)
     except Exception:  # noqa: BLE001
         summary_text = ""
-    if not summary_text:
-        summary_text = "## Goal & Constraints\n" + "\n".join(
-            f"- {m['role']}: {m['content'][:240]}" for m in convo[:2]
+    if _is_meta_compaction_stub(summary_text):
+        fallback_parts: list[str] = []
+        if prior_handoff and not _is_meta_compaction_stub(prior_handoff):
+            fallback_parts.append(prior_handoff[:4000])
+        fallback_parts.append(
+            "## Goal & Constraints\n"
+            + "\n".join(f"- {m['role']}: {m['content'][:240]}" for m in convo[:2])
         )
+        if len(convo) > 2:
+            fallback_parts.append(
+                "## Recent Turns\n"
+                + "\n".join(f"- {m['role']}: {m['content'][:240]}" for m in convo[-4:])
+            )
+        summary_text = "\n\n".join(fallback_parts)
     if merged_invariants:
         inv_block = "\n".join(f"- {item}" for item in merged_invariants)
         if "## Preserved Exact Invariants" not in summary_text:

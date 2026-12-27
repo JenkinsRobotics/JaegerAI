@@ -113,7 +113,7 @@ test('requests are matched to replies by id, even when the server answers out of
   const socket = new RpcSocket({ url: server.url, clientId: 'unit', onEvent: () => {}, onState: () => {} });
   try {
     await socket.connect();
-    await assert.rejects(socket.request('prompt.submit', { prompt: '📷'.repeat(1024 * 1024) }), /gateway limit/);
+    await assert.rejects(socket.request('prompt.submit', { prompt: '📷'.repeat(3 * 1024 * 1024) }), /gateway limit/);
     const a = socket.request<string>('method.a');
     const b = socket.request<string>('method.b');
     assert.equal(await a, 'first');
@@ -484,4 +484,19 @@ test('a live socket recovers a missed resume response without resubmitting the p
     gateway.close();
     await server.close();
   }
+});
+
+test('aggregate photo wire limit rejects locally, preserving the socket for text', async () => {
+  await withGateway(undefined, [20], async ({ gateway, server, calls }) => {
+    await gateway.openSession(SESSION);
+    const client = server.clients()[0];
+    // Each image fits separately. Only UTF-8 accounting puts the entire frame over 12 MiB.
+    const photo = 'data:image/jpeg;base64,' + 'A'.repeat(6 * 1024 * 1024 - 4096);
+    await assert.rejects(gateway.send(SESSION, '📷'.repeat(2048), [photo, photo]), /gateway limit/);
+    assert.equal(await gateway.send(SESSION, 'next'), 'req_1');
+    assert.deepEqual(calls('prompt.submit').map(f => (f.params as Params).prompt), ['next']);
+    assert.equal(server.clients()[0], client);
+    assert.equal(await gateway.send(SESSION, 'fits', [photo, photo]), 'req_1');
+    assert.equal(calls('client.hello').length, 1);
+  });
 });

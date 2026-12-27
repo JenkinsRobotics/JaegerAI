@@ -32,14 +32,22 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
     now = time.time()
     since_24h = now - 86400.0
     completed: list[dict[str, Any]] = []
+    dispatched: list[dict[str, Any]] = []
     for act in rt.initiative.list_actions(limit=40):
-        if float(act.get("created_at") or 0.0) >= since_24h and act.get("status") == "acted":
-            completed.append({
-                "kind": act.get("kind"),
-                "reason": act.get("reason"),
-                "summary": str(act.get("summary") or "")[:240],
-                "created_at": act.get("created_at"),
-            })
+        if float(act.get("created_at") or 0.0) < since_24h:
+            continue
+        act_status = str(act.get("status") or "").strip().lower()
+        act_kind = str(act.get("kind") or "").strip().lower()
+        entry = {
+            "kind": act.get("kind"),
+            "reason": act.get("reason"),
+            "summary": str(act.get("summary") or "")[:240],
+            "created_at": act.get("created_at"),
+        }
+        if act_status == "completed" and act_kind == "goal_completed":
+            completed.append(entry)
+        elif act_status in ("acted", "progressed", "continued"):
+            dispatched.append(entry)
     pending_approvals: list[dict[str, Any]] = []
     try:
         if hasattr(rt.store, "list_pending_approvals"):
@@ -111,6 +119,8 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
         "generated_at": now,
         "completed_last_24h": completed[:12],
         "completed_count_24h": len(completed),
+        "dispatched_last_24h": dispatched[:12],
+        "dispatched_count_24h": len(dispatched),
         "pending_approvals": pending_approvals,
         "needs_decision_cards": needs_decision_cards[:12],
         "pending_skill_proposals": pending_proposals,

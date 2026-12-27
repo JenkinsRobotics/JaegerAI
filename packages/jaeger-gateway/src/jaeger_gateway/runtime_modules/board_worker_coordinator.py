@@ -98,8 +98,58 @@ def can_dispatch_board_work(rt: Any) -> bool:
     return True
 
 
+def _is_parent_goal_inactive(rt: Any, goal_id: str) -> bool:
+    gid = str(goal_id or "").strip()
+    if not gid:
+        return False
+    if hasattr(rt, "task_board") and hasattr(rt.task_board, "is_plan_paused"):
+        try:
+            if rt.task_board.is_plan_paused(gid):
+                return True
+        except Exception:  # noqa: BLE001
+            logger.debug("Plan pause lookup failed for %s", gid, exc_info=True)
+    if hasattr(rt, "learning") and hasattr(rt.learning, "list_goals"):
+        try:
+            for g in rt.learning.list_goals(status=None):
+                if str(getattr(g, "goal_id", "") or "").strip() == gid:
+                    return str(getattr(g, "status", "") or "").strip().lower() in ("paused", "completed", "abandoned")
+        except Exception:  # noqa: BLE001
+            logger.debug("Goal status lookup failed for %s", gid, exc_info=True)
+    return False
+
+
+def _revalidate_recovered_completion(rt: Any, item: TaskBoardItem, stored_check: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
+    """Re-verify required deliverables on disk after restart instead of trusting stale receipts."""
+    if not item.completion:
+        return True, dict(stored_check)
+    verifier = getattr(rt, "_verify_workspace_completion", None)
+    if callable(verifier):
+        fresh = verifier(item.completion)
+        if not isinstance(fresh, Mapping) or str(fresh.get("status") or "") != "verified":
+            err = str((fresh or {}).get("error") or "Recovered deliverable is missing or failed re-verification.")
+            return False, {"status": "failed", "error": err, **(dict(fresh) if isinstance(fresh, Mapping) else {})}
+        prior_artifacts = stored_check.get("artifacts")
+        if prior_artifacts is not None and fresh.get("artifacts") != prior_artifacts:
+            return False, {
+                **dict(fresh),
+                "status": "failed",
+                "error": "Recovered deliverable changed since prior verification receipt.",
+            }
+        return True, dict(fresh)
+    workspace = getattr(rt, "workspace", None)
+    if workspace is not None:
+        from pathlib import Path
+
+        root = Path(workspace)
+        for rel in item.completion.get("artifacts") or ():
+            target = root / str(rel)
+            if not target.is_file():
+                return False, {"status": "failed", "error": f"Recovered deliverable missing: {rel}"}
+    return True, dict(stored_check)
+
+
 def reconcile_board_results(rt: Any) -> None:
-    """Recover board state from the durable worker receipt, never by rerunning a settled worker."""
+    """Recover board state from the durable worker receipt, re-verifying deliverables on disk."""
     for item in rt.task_board.list_items(state="working", limit=200):
         if item.later_at is not None:
             continue
@@ -111,7 +161,16 @@ def reconcile_board_results(rt: Any) -> None:
         check_status = str(check.get("status") or "not_requested")
         try:
             if record.status == "completed" and (check_status == "verified" or (not item.completion and record.evidence.get("ok_tool_calls"))):
-                rt.task_board.move(item.item_id, "done", text=record.result, verification=dict(check))
+                reverified_ok, fresh_check = _revalidate_recovered_completion(rt, item, check)
+                if reverified_ok:
+                    rt.task_board.move(item.item_id, "done", text=record.result, verification=fresh_check)
+                else:
+                    rt.task_board.move(
+                        item.item_id,
+                        "failed",
+                        text=str(fresh_check.get("error") or "Recovered result failed deliverable re-verification."),
+                        verification=fresh_check,
+                    )
             elif record.status == "completed" and item.completion:
                 rt.task_board.move(item.item_id, "failed", text=str(check.get("error") or "Recovered result has no verified output."), verification=dict(check))
             elif record.status in ("failed", "cancelled"):
@@ -136,9 +195,9 @@ def run_board_item_worker(rt: Any, item: TaskBoardItem, bot_id: str, wake_note: 
     """Execute a TaskBoard item on a specialist subagent with auto-continue + mandatory settlement."""
     if item.labels.get("review_role") and item.labels["review_role"] != bot_id:
         return False
+    if _is_parent_goal_inactive(rt, item.goal_id):
+        return False
     if item.goal_id.startswith("plan_") or item.labels.get("review_role"):
-        if rt.task_board.is_plan_paused(item.goal_id):
-            return False
         for dependency_id in item.needs:
             dependency = rt.task_board.get(dependency_id)
             verified = rt._verify_workspace_completion(dependency.completion) if dependency else {}

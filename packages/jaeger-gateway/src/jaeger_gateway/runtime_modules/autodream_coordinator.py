@@ -11,6 +11,7 @@ from jaeger_contracts import AutonomyMode, SandboxProfile
 
 from ..store import AGENT_SESSION_ID, resolve_dispatch_session_id
 from .assignment_coordinator import extract_turn_evidence, on_goal_status_changed
+from .assignment_reporting import is_goal_eligible_for_background
 from .bot_dm_service import post_proactive_chat_briefing
 from .memory_wiki_service import sync_memory_md
 from .predictive_synthesis import predictive_synthesis_context
@@ -33,31 +34,56 @@ def list_autonomous_work_items(rt: Any) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     now_ts = time.time()
     board_owned_goals: set[str] = set()
+    paused_plans: set[str] = set()
     try:
-        board_owned_goals = rt.task_board.list_open_goal_ids()
+        board_owned_goals = set(rt.task_board.list_open_goal_ids())
+        if hasattr(rt.task_board, "paused_plan_ids"):
+            paused_plans = set(rt.task_board.paused_plan_ids())
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
 
     for g in rt.learning.list_goals(status="active"):
         d = g.to_dict()
-        gid = str(d.get("goal_id") or "")
-        if gid and (gid in running_goal_ids or gid in board_owned_goals):
-            continue
-        cp = d.get("checkpoint") if isinstance(d.get("checkpoint"), Mapping) else {}
-        if cp.get("source") == "auto_promoted":
-            continue
-        next_eligible = float(cp.get("next_eligible_at") or 0.0)
-        if next_eligible > now_ts:
-            continue
-        recent_bursts = [
-            float(ts) for ts in (cp.get("burst_timestamps_24h") or [])
-            if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
-        ]
-        if len(recent_bursts) >= 12:
+        if not is_goal_eligible_for_background(
+            d,
+            now_ts=now_ts,
+            running_goal_ids=running_goal_ids,
+            open_board_goals=board_owned_goals,
+            paused_plans=paused_plans,
+        ):
             continue
         d["_item_kind"] = "goal"
         items.append(d)
     return items
+
+
+_INACTIVE_GOAL_STATUSES = frozenset({"paused", "completed", "abandoned"})
+_FAILED_VERDICTS = frozenset({"error", "failed", "failure", "loop_halted", "cancelled", "canceled", "aborted", "incomplete", "timeout"})
+
+
+def _load_live_goal(rt: Any, goal_id: Any) -> Any | None:
+    gid = str(goal_id or "").strip()
+    if not gid or not hasattr(rt, "learning") or not hasattr(rt.learning, "list_goals"):
+        return None
+    try:
+        return next((x for x in rt.learning.list_goals(status=None) if str(getattr(x, "goal_id", "") or "") == gid), None)
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed to reload live goal %s", gid, exc_info=True)
+        return None
+
+
+def _goal_is_inactive(rt: Any, goal_id: Any) -> tuple[bool, Any | None]:
+    live = _load_live_goal(rt, goal_id)
+    if live is not None and str(getattr(live, "status", "") or "").strip().lower() in _INACTIVE_GOAL_STATUSES:
+        return True, live
+    gid = str(goal_id or "").strip()
+    if gid and hasattr(rt, "task_board") and hasattr(rt.task_board, "is_plan_paused"):
+        try:
+            if rt.task_board.is_plan_paused(gid):
+                return True, live
+        except Exception:  # noqa: BLE001
+            logger.debug("Failed to check plan pause for %s", gid, exc_info=True)
+    return False, live
 
 
 def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
@@ -72,6 +98,9 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
     goal_id = str(goal.get("goal_id") or goal.get("card_id") or title[:40])
     domain = str(goal.get("domain") or "general")
     notes = str(goal.get("notes") or "")
+    inactive, _live_before = _goal_is_inactive(rt, goal.get("goal_id") or goal_id)
+    if inactive:
+        return {"acted": False, "reason": "goal_inactive"}
 
     running_agents = [
         a for a in rt.subagents.list_agents(include_completed=False, limit=24)
@@ -142,7 +171,16 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 elapsed_ms=elapsed_ms,
             )
             full_content = str(res.get("content") or "").strip()
+            verdict_str = str(res.get("verdict") or "").strip().lower()
             if not full_content:
+                err_detail = str(res.get("error") or verdict_str or "empty_worker_output")
+                rt.initiative.record_action(
+                    kind="goal_failed",
+                    status="failed",
+                    reason=f"active_goal:{title[:80]}",
+                    summary=f"Worker produced no usable output ({err_detail[:180]}).",
+                    detail={"goal_id": goal_id, "item_kind": item_kind, "verdict": verdict_str or "empty", "elapsed_ms": elapsed_ms},
+                )
                 return
             summary = full_content[:1200]
             rt.dossiers.record_run(goal_id, title=title, domain=domain, summary=full_content)
@@ -167,18 +205,21 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 )
             )
             now_ts = time.time()
-            prev_cp = dict(goal.get("checkpoint") or {})
+            inactive_now, fresh_goal = _goal_is_inactive(rt, goal.get("goal_id"))
+            live_cp = dict(getattr(fresh_goal, "checkpoint", None) or {}) if fresh_goal is not None else {}
+            prev_cp = {**dict(goal.get("checkpoint") or {}), **live_cp}
             burst_ts = [
                 float(ts) for ts in (prev_cp.get("burst_timestamps_24h") or [])
                 if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
             ]
             burst_ts.append(now_ts)
-            verdict_str = str(res.get("verdict") or "").strip().lower()
             continuation_slice = int(prev_cp.get("continuation_slice") or 0)
+            has_real_progress = bool(ev.mutating_tool_calls > 0)
             if (
                 verdict_str == "budget_exhausted"
+                and not inactive_now
                 and not needs_decision
-                and (ev.ok_tool_calls > 0 or ev.mutating_tool_calls > 0 or ev.artifacts)
+                and has_real_progress
                 and continuation_slice < 3
             ):
                 next_slice = continuation_slice + 1
@@ -187,7 +228,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                     domain=domain,
                     title=title,
                     status="active",
-                    priority=int(goal.get("priority") or 2),
+                    priority=int((fresh_goal.priority if fresh_goal is not None else goal.get("priority")) or 2),
                     checkpoint={
                         **prev_cp,
                         "last_auto_at": now_ts,
@@ -212,8 +253,8 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
 
             overlap = text_overlap_ratio(notes, summary)
             stagnant_streak = int(prev_cp.get("stagnant_streak") or 0)
-            readonly_no_progress = bool(ev.readonly_poll_only and not ev.artifacts)
-            has_real_output = bool(ev.mutating_tool_calls > 0 or ev.artifacts)
+            readonly_no_progress = bool(ev.readonly_poll_only)
+            has_real_output = has_real_progress
             overlap_limit = 0.72 if has_real_output else 0.55
             if (
                 needs_decision
@@ -230,13 +271,13 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
             backoff_s = (300.0, 900.0, 2700.0)[min(stagnant_streak - 1, 2)] if stagnant_streak > 0 else min_pacing_s
             next_eligible_at = now_ts + backoff_s
 
-            if needs_decision or stagnant_streak >= 3:
+            if (needs_decision or stagnant_streak >= 3) and not inactive_now:
                 rt.learning.upsert_goal(
                     goal_id=goal.get("goal_id"),
                     domain=domain,
                     title=title,
                     status="paused",
-                    priority=int(goal.get("priority") or 2),
+                    priority=int((fresh_goal.priority if fresh_goal is not None else goal.get("priority")) or 2),
                     checkpoint={
                         **prev_cp,
                         "last_auto_at": now_ts,
@@ -283,13 +324,9 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 )
                 return
 
-            fresh_goal = next(
-                (x for x in rt.learning.list_goals(status=None) if x.goal_id == goal.get("goal_id")),
-                None,
-            )
             effective_status = str(
                 (fresh_goal.status if fresh_goal is not None else goal.get("status")) or "active"
-            )
+            ).strip().lower()
             rt.learning.upsert_goal(
                 goal_id=goal.get("goal_id"),
                 domain=domain,
@@ -309,29 +346,57 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                 },
                 notes=summary,
             )
-            if effective_status in ("paused", "completed"):
+            if effective_status in _INACTIVE_GOAL_STATUSES:
                 on_goal_status_changed(rt, goal.get("goal_id"), effective_status)
+            verdict_failed = (
+                res.get("ok") is False
+                or verdict_str in _FAILED_VERDICTS
+                or bool(res.get("error"))
+            )
+            if verdict_failed:
+                action_kind, action_status = "goal_failed", "failed"
+            elif looks_blocked_or_error or needs_decision:
+                action_kind, action_status = "goal_blocked", "blocked"
+            elif effective_status == "completed" and (has_real_progress or ev.ok_tool_calls > 0):
+                action_kind, action_status = "goal_completed", "completed"
+            elif has_real_progress:
+                action_kind, action_status = "goal_progress", "progressed"
+            else:
+                action_kind, action_status = "goal_checked", "checked"
             rt.initiative.record_action(
-                kind="goal_completed",
-                status="completed",
+                kind=action_kind,
+                status=action_status,
                 reason=f"active_goal:{title[:80]}",
                 summary=summary,
                 detail={
                     "goal_id": goal_id,
                     "item_kind": item_kind,
+                    "verdict": verdict_str or "unknown",
+                    "mutating_tool_calls": ev.mutating_tool_calls,
+                    "ok_tool_calls": ev.ok_tool_calls,
                     "steps_used": steps_used,
                     "elapsed_ms": elapsed_ms,
                 },
             )
-            if allow_writes and steps_used >= 2 and not looks_noop and not looks_blocked_or_error:
+            if allow_writes and steps_used >= 2 and not verdict_failed and not looks_noop and not looks_blocked_or_error and not inactive_now:
                 post_proactive_chat_briefing(
                     rt,
                     f"Autonomous progress · {title[:70]}",
                     summary,
                     urgent=False,
                 )
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Autonomous worker finalize failed for %s", goal_id, exc_info=True)
+            try:
+                rt.initiative.record_action(
+                    kind="goal_failed",
+                    status="failed",
+                    reason=f"active_goal:{title[:80]}",
+                    summary=f"Worker settlement raised {type(exc).__name__}: {str(exc)[:180]}",
+                    detail={"goal_id": goal_id, "item_kind": item_kind},
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("Suppressed exception", exc_info=True)
 
     agent_id = rt.subagents.spawn(
         prompt,

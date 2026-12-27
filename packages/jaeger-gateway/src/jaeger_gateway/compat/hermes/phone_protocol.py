@@ -259,10 +259,37 @@ _PRIVATE_NULL = frozenset({
 })
 
 
+_INTERNAL_SETTLEMENT_SOURCES = frozenset({
+    "check_back_result",
+    "reactive_worker_settlement",
+    "worker_settlement",
+    "subagent_handoff",
+})
+_HANDOFF_PREFIX_RE = re.compile(r"^\*\*@[a-z0-9_.-]+\s+handoff\s+\(", re.IGNORECASE)
+
+
+def _is_internal_settlement_row(row: dict) -> bool:
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    src = str(meta.get("source") or "").strip().lower()
+    if src in _INTERNAL_SETTLEMENT_SOURCES:
+        return True
+    role = str(row.get("role") or "").strip().lower()
+    trimmed = str(row.get("content") or "").strip()
+    if role == "user" and trimmed.startswith("[Reactive Worker Settlement"):
+        return True
+    if role == "assistant" and (
+        trimmed.startswith("**Check-back update (") or bool(_HANDOFF_PREFIX_RE.match(trimmed))
+    ):
+        return True
+    return False
+
+
 def transcript(messages):
     """Public Hermes history row: every wire key present; sidecars stay null."""
     rows = []
     for row in messages:
+        if _is_internal_settlement_row(row):
+            continue
         content = row.get("content") or ""
         ts = row.get("created_at") if row.get("created_at") is not None else row.get("timestamp")
         wire = {key: None for key in PUBLIC_WIRE_KEYS}

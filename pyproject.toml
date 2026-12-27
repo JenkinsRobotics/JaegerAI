@@ -4,6 +4,7 @@
 members = ["packages/*"]
 exclude = [
     "packages/jaeger-browser",
+    "packages/jaeger-design-tokens",
 ]
 
 [tool.uv.sources]

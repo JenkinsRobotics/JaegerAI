@@ -93,7 +93,7 @@ def extract_turn_evidence(res: Mapping[str, Any], *, model_id: str = "") -> Turn
             art = m.group(1).strip().strip("*_` ")[:220]
             if art and art.lower() not in ("none", "n/a", "null"):
                 artifacts.append(art)
-    readonly_poll_only = ok_tools > 0 and mutating_tools == 0 and not artifacts
+    readonly_poll_only = ok_tools > 0 and mutating_tools == 0
     return TurnEvidence(
         ok_tool_calls=ok_tools,
         failed_tool_calls=failed_tools,

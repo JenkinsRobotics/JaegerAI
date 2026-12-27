@@ -190,3 +190,42 @@ def test_main_stdio_roundtrip(legacy_adapter, monkeypatch, capsys):
     assert len(out[1]["result"]["tools"]) == 4
     assert out[2]["error"]["code"] == -32700
 
+
+@pytest.mark.parametrize("token,tool,status,requests", [
+    (None, "assignment_status", 200, 0),
+    ("synthetic", "shell", 200, 0),
+    ("synthetic", "assignment_status", 200, 1),
+    ("synthetic", "assignment_status", 401, 1),
+    ("synthetic", "assignment_status", 302, 1),
+])
+def test_review_bridge(monkeypatch, token, tool, status, requests):
+    seen = []
+
+    class Gateway(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            self.send_response(status)
+            if status == 302:
+                self.send_header("Location", "/other")
+            self.end_headers()
+            self.wfile.write(b'{"result":{"content":[]}}' if status == 200 else b'{"error":"synthetic"}')
+
+        do_GET = do_POST
+
+    monkeypatch.setenv("JAEGER_MCP_MODE", "review")
+    monkeypatch.delenv("JAEGER_REVIEW_TOKEN", raising=False)
+    if token:
+        monkeypatch.setenv("JAEGER_REVIEW_TOKEN", token)
+    with http.server.HTTPServer(("127.0.0.1", 0), Gateway) as server:
+        monkeypatch.setenv("JAEGER_GATEWAY_URL", "http://127.0.0.1:%d" % server.server_port)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            mod = _load_adapter()
+            result = mod.handle({"id": 1, "method": "tools/call", "params": {"name": tool}})
+            assert seen == [("/v1/mcp", "Bearer synthetic")] * requests
+            assert "synthetic" not in json.dumps(result)
+            assert bool(result["result"].get("isError")) == (not requests or status != 200)
+            listing = mod.handle({"id": 2, "method": "tools/list"})
+            assert [x["name"] for x in listing["result"]["tools"]] == (["assignment_status"] if token else [])
+        finally:
+            server.shutdown()

@@ -10,6 +10,42 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def is_goal_eligible_for_background(
+    goal: Any,
+    *,
+    now_ts: float,
+    running_goal_ids: set[str] | frozenset[str] = frozenset(),
+    open_board_goals: set[str] | frozenset[str] = frozenset(),
+    paused_plans: set[str] | frozenset[str] = frozenset(),
+    max_bursts_24h: int = 12,
+) -> bool:
+    """Single shared eligibility predicate across autodream and background goal watchdogs."""
+    if isinstance(goal, Mapping):
+        gid = str(goal.get("goal_id") or "").strip()
+        status = str(goal.get("status") or "active").strip().lower()
+        cp = goal.get("checkpoint") if isinstance(goal.get("checkpoint"), Mapping) else {}
+    else:
+        gid = str(getattr(goal, "goal_id", "") or "").strip()
+        status = str(getattr(goal, "status", "active") or "active").strip().lower()
+        raw_cp = getattr(goal, "checkpoint", None)
+        cp = raw_cp if isinstance(raw_cp, Mapping) else {}
+    if not gid or status != "active":
+        return False
+    if gid in paused_plans or gid in running_goal_ids or gid in open_board_goals:
+        return False
+    if str(cp.get("source") or "").strip().lower() == "auto_promoted":
+        return False
+    if bool(cp.get("needs_owner_decision")) or bool(cp.get("review_only")):
+        return False
+    if float(cp.get("next_eligible_at") or 0.0) > now_ts:
+        return False
+    recent_bursts = [
+        float(ts) for ts in (cp.get("burst_timestamps_24h") or [])
+        if isinstance(ts, (int, float)) and (now_ts - float(ts)) < 86400.0
+    ]
+    return len(recent_bursts) < max_bursts_24h
+
+
 def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldown_s: float = 1800.0) -> bool:
     """Zero-LLM watchdog: enqueue one bounded check-back if an active goal has zero open work, check-backs, or assignments."""
     t = now if now is not None else time.time()
@@ -36,7 +72,14 @@ def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldo
     nudged = False
     for g in active_goals:
         gid = str(getattr(g, "goal_id", "") or "").strip()
-        if not gid or gid in paused_plans or gid in open_board_goals or gid in pending_cb_goals or gid in active_asg_goals:
+        if gid in pending_cb_goals or gid in active_asg_goals:
+            continue
+        if not is_goal_eligible_for_background(
+            g,
+            now_ts=t,
+            open_board_goals=open_board_goals,
+            paused_plans=paused_plans,
+        ):
             continue
         cp = dict(getattr(g, "checkpoint", None) or {})
         last_touch = max(

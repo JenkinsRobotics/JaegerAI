@@ -380,14 +380,30 @@ def _handle_agents(*, rt: Any = None) -> tuple[str, dict[str, Any]]:
 
 def _handle_goal_status(*, rt: Any = None) -> tuple[str, dict[str, Any]]:
     goals = rt.learning.list_goals() if rt is not None and hasattr(rt, "learning") and hasattr(rt.learning, "list_goals") else []
-    if goals:
-        lines = ["**Active persistent goals:**"]
-        for g in goals[:10]:
-            gid = getattr(g, "goal_id", "") or (g.get("goal_id", "") if isinstance(g, Mapping) else "")
-            title = getattr(g, "title", "") or (g.get("title", "") if isinstance(g, Mapping) else str(g))
-            lines.append(f"- `{gid}` — {title}")
-        return "\n".join(lines), {"count": len(goals)}
-    return "No active goals. Use `/goal <objective>` to create and drive one.", {"count": 0}
+    active: list[Any] = []
+    other: list[tuple[str, str, str]] = []
+    for g in goals:
+        gid = str(getattr(g, "goal_id", "") or (g.get("goal_id", "") if isinstance(g, Mapping) else ""))
+        title = str(getattr(g, "title", "") or (g.get("title", "") if isinstance(g, Mapping) else str(g)))
+        st = str(getattr(g, "status", "") or (g.get("status", "") if isinstance(g, Mapping) else "") or "active").strip().lower()
+        if st == "active":
+            active.append((gid, title))
+        else:
+            other.append((gid, title, st))
+    if active or other:
+        lines: list[str] = []
+        if active:
+            lines.append("**Active persistent goals:**")
+            for gid, title in active[:10]:
+                lines.append(f"- `{gid}` — {title}")
+        else:
+            lines.append("No active goals. Use `/goal <objective>` to create and drive one.")
+        if other:
+            lines.append("\n**Other goals (paused / completed / planned):**")
+            for gid, title, st in other[:10]:
+                lines.append(f"- `{gid}` [{st}] — {title}")
+        return "\n".join(lines), {"count": len(active), "active_count": len(active), "total_count": len(goals)}
+    return "No active goals. Use `/goal <objective>` to create and drive one.", {"count": 0, "active_count": 0, "total_count": 0}
 
 
 def _dispatch_common_slash(

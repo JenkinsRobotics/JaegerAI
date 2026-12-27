@@ -365,13 +365,22 @@ def register_memory_research_routes(
         title = str(body.get("title") or "").strip()
         if not title:
             return web.json_response({"ok": False, "error": "title is required"}, status=400)
+        gid = body.get("goal_id")
+        if "checkpoint" in body and isinstance(body.get("checkpoint"), dict):
+            checkpoint_payload = dict(body["checkpoint"])
+        else:
+            existing = next(
+                (g for g in learning_store.list_goals(status=None) if gid and g.goal_id == str(gid)),
+                None,
+            )
+            checkpoint_payload = dict(existing.checkpoint or {}) if existing is not None else {}
         goal = learning_store.upsert_goal(
-            goal_id=body.get("goal_id"),
+            goal_id=gid,
             domain=str(body.get("domain") or "business"),
             title=title,
             status=str(body.get("status") or "active"),
             priority=int(body.get("priority", 2)),
-            checkpoint=dict(body.get("checkpoint") or {}),
+            checkpoint=checkpoint_payload,
             notes=str(body.get("notes") or ""),
         )
         return _goal_response(goal, status_changed=True, status=201)

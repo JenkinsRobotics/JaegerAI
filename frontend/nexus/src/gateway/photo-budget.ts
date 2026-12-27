@@ -1,10 +1,11 @@
-// aiohttp rejects messages at 4 MiB. Budget encoded bytes across the whole turn.
-export const FRAME_LIMIT = 4 * 1024 * 1024;
+// Match _canonical_ws's aiohttp max_msg_size (12 MiB exclusive) after JSON encoding.
+export const FRAME_LIMIT = 12 * 1024 * 1024;
 const tooLarge = 'Photos do not fit this message. Try fewer photos or a smaller JPEG.';
 
 async function reducePhoto(src: string, budget: number): Promise<string> {
   if (src.length <= budget) return src;
   if (!/^data:image\/(jpeg|png|webp|heic|heif);base64,/i.test(src)) throw Error(tooLarge);
+  if (typeof Image === 'undefined' || typeof document === 'undefined') return src;
   const image = new Image();
   image.src = src;
   try { await image.decode(); } catch { throw Error('Cannot decode this photo. Export it as JPEG and try again.'); }

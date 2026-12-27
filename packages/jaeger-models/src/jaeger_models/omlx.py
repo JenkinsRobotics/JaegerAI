@@ -477,11 +477,22 @@ def list_resident_ollama_models(
     return rows
 
 
+def _ollama_unload_request(root: str, endpoint: str, payload: dict[str, Any], name: str) -> None:
+    req = urllib.request.Request(
+        f"{root}{endpoint}",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    with _urlopen(req, timeout=5.0):
+        pass
+
+
 def unload_resident_ollama_models_verified(
     *,
     keep_model_id: str = "",
     base_url: str | None = None,
-    verify_timeout_s: float = 5.0,
+    verify_timeout_s: float = 8.0,
 ) -> list[str]:
     """Unload all conflicting local Ollama models (`keep_alive=0`) and verify `/api/ps` clears them."""
     root = resolve_ollama_base_url(base_url)
@@ -494,18 +505,33 @@ def unload_resident_ollama_models_verified(
         name = str(item.get("bare_id") or item.get("id") or "").strip()
         if not name:
             continue
-        payload = json.dumps({"model": name, "messages": [], "keep_alive": 0}).encode("utf-8")
-        req = urllib.request.Request(
-            f"{root}/api/chat",
-            data=payload,
-            method="POST",
-            headers={"Content-Type": "application/json"},
-        )
         try:
-            with _urlopen(req, timeout=5.0):
-                pass
+            # Ollama's documented immediate-unload call is POST /api/generate with keep_alive=0.
+            _ollama_unload_request(
+                root,
+                "/api/generate",
+                {"model": name, "prompt": "", "keep_alive": 0, "stream": False},
+                name,
+            )
             unloaded.append(name)
         except urllib.error.HTTPError as exc:
+            if exc.code in (400, 404, 405):
+                try:
+                    _ollama_unload_request(
+                        root,
+                        "/api/chat",
+                        {"model": name, "messages": [], "keep_alive": 0, "stream": False},
+                        name,
+                    )
+                    unloaded.append(name)
+                    continue
+                except urllib.error.HTTPError as chat_exc:
+                    body = chat_exc.read().decode("utf-8", errors="replace")[:240]
+                    raise ResidencyProbeError(
+                        "ollama",
+                        f"Ollama unload failed for '{name}' (HTTP {chat_exc.code}): {body}",
+                        status_code=chat_exc.code,
+                    ) from chat_exc
             body = exc.read().decode("utf-8", errors="replace")[:240]
             raise ResidencyProbeError(
                 "ollama",
@@ -518,6 +544,8 @@ def unload_resident_ollama_models_verified(
             raise ResidencyProbeError("ollama", f"Ollama unload failed for '{name}': {exc}") from exc
 
     deadline = time.monotonic() + max(0.2, float(verify_timeout_s))
+    retried_chat = False
+    midpoint = time.monotonic() + max(0.1, float(verify_timeout_s) * 0.4)
     while True:
         remaining = [
             r
@@ -526,6 +554,23 @@ def unload_resident_ollama_models_verified(
         ]
         if not remaining:
             return unloaded
+        if not retried_chat and time.monotonic() >= midpoint:
+            retried_chat = True
+            for r in remaining:
+                rname = str(r.get("bare_id") or r.get("id") or "").strip()
+                if not rname:
+                    continue
+                try:
+                    _ollama_unload_request(
+                        root,
+                        "/api/chat",
+                        {"model": rname, "messages": [], "keep_alive": 0, "stream": False},
+                        rname,
+                    )
+                except (urllib.error.URLError, urllib.error.HTTPError, OSError, TimeoutError, socket.timeout) as exc:
+                    logging.getLogger(__name__).debug(
+                        "Ollama /api/chat unload fallback failed for %s: %s", rname, exc
+                    )
         if time.monotonic() >= deadline:
             names = ", ".join(str(r.get("bare_id") or r.get("id")) for r in remaining)
             raise ResidencyProbeError("ollama", f"Ollama still reports resident model(s) after keep_alive=0: {names}")

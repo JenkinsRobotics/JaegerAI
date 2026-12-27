@@ -2291,22 +2291,30 @@ class TaskBoardDispatcher:
     async def _run_loop(self) -> None:
         self._loop = asyncio.get_running_loop()
         self._wake_event = asyncio.Event()
-        while self._running:
-            try:
-                await asyncio.wait_for(self._wake_event.wait(), timeout=self._poll_interval_s)
-                for _ in range(4):
-                    if not (self._running and self._wake_event.is_set()):
-                        break
-                    self._wake_event.clear()
-                    await asyncio.sleep(0.15)  # bounded trailing-edge debounce for burst transitions
-            except asyncio.TimeoutError:
-                pass
-            if not self._running:
-                break
-            try:
-                await asyncio.to_thread(self.tick_once)
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+        stopped_ev = getattr(self, "_stopped_event", None)
+        if stopped_ev is None:
+            stopped_ev = threading.Event()
+            self._stopped_event = stopped_ev
+        stopped_ev.clear()
+        try:
+            while self._running:
+                try:
+                    await asyncio.wait_for(self._wake_event.wait(), timeout=self._poll_interval_s)
+                    for _ in range(4):
+                        if not (self._running and self._wake_event.is_set()):
+                            break
+                        self._wake_event.clear()
+                        await asyncio.sleep(0.15)  # bounded trailing-edge debounce for burst transitions
+                except asyncio.TimeoutError:
+                    pass
+                if not self._running:
+                    break
+                try:
+                    await asyncio.to_thread(self.tick_once)
+                except Exception:  # noqa: BLE001
+                    logger.debug("Suppressed exception", exc_info=True)
+        finally:
+            stopped_ev.set()
 
     def start(self) -> asyncio.Task[None]:
         if self._task is not None and not self._task.done():
@@ -2319,14 +2327,38 @@ class TaskBoardDispatcher:
         self._running = False
         self.poke()
         task = self._task
-        self._task = None
-        if task is not None:
+        if task is None:
+            return
+        try:
+            task_loop = task.get_loop()
+        except RuntimeError:
+            self._task = None
+            return
+        current_loop = asyncio.get_running_loop()
+        if task_loop is current_loop:
             task.cancel()
             try:
-                if task.get_loop() is asyncio.get_running_loop():
-                    await task
+                await task
             except (asyncio.CancelledError, RuntimeError):
                 pass
+            self._task = None
+            return
+        if not task.done():
+            if task_loop.is_running():
+                try:
+                    task_loop.call_soon_threadsafe(task.cancel)
+                except RuntimeError:
+                    pass
+                stopped_ev = getattr(self, "_stopped_event", None)
+                if stopped_ev is not None:
+                    await asyncio.to_thread(stopped_ev.wait, 5.0)
+            else:
+                try:
+                    task.cancel()
+                except RuntimeError:
+                    pass
+        if task.done() or not task_loop.is_running():
+            self._task = None
 
 
 @dataclass

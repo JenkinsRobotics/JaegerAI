@@ -57,8 +57,11 @@ def _maybe_retry_empty_first_step(
 
 
 _BARE_INTENT_STEP1_RE = re.compile(
-    r"^(?:(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to)\s+)"
-    r"(?:start by|first|now|begin by|go ahead and|audit|inspect|check|investigate|trace|review|examine|locate|look into|read|run|fix|report back|summarize|verify)\b",
+    r"(?:^|(?:,\s*(?:so|and|then)\s+|\b(?:so|first|now),?\s+))"
+    r"(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to)\s+"
+    r"(?:start by|first|now|begin by|go ahead and|"
+    r"audit|inspect|check|investigate|trace|review|examine|locate|look into|look up|"
+    r"search|find|fetch|query|pull|diagnose|list|compare|read|run|fix|report back|summarize|verify)\b",
     re.IGNORECASE,
 )
 _BARE_INTENT_FINDING_RE = re.compile(
@@ -86,7 +89,7 @@ def _maybe_retry_bare_intent_first_step(
         return None
     cleaned = re.sub(r"[*_`]+", "", raw).strip()
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned) if s.strip()]
-    if not sentences or len(sentences) > 3 or not all(_BARE_INTENT_STEP1_RE.match(s) for s in sentences):
+    if not sentences or len(sentences) > 3 or not any(_BARE_INTENT_STEP1_RE.search(s) for s in sentences):
         return None
     ctx.metadata["_bare_intent_retries"] = 1
     loop._emit("turn.bare_intent_retry", {"step": step})
