@@ -214,3 +214,45 @@ def test_reactive_wake_estop_and_submit_error_preserve_gates_and_depth(
     finally:
         rt.reactive_wake.close()
         rt.coordinator.close()
+
+
+def test_failed_batch_retry_and_stale_timer(tmp_path: Path) -> None:
+    store = GatewayStore(tmp_path / "gateway.db")
+    sid = store.main_chat_session()["session_id"]
+    attempts = []
+
+    def submit(session, prompt, **kwargs):
+        attempts.append(prompt)
+        assert kwargs["system_wake"] and not kwargs["owner_authenticated"]
+        if len(attempts) == 1:
+            raise RuntimeError("queue unavailable")
+
+    rt = NS(
+        store=store,
+        governor=NS(snapshot=dict),
+        coordinator=NS(active_generation=lambda _: 0, submit=submit),
+    )
+    wake = ReactiveWakeCoordinator(rt, debounce_s=60)
+
+    def enqueue(key):
+        return wake._enqueue_note(sid, dedup_key=key, note=key, barrier_fn=lambda: True)
+
+    try:
+        assert enqueue("first-job")
+        old = wake._timers[sid]
+        assert enqueue("second-job")
+        current = wake._timers[sid]
+        current.cancel()
+        old.function(*old.args)
+        assert wake._timers[sid] is current and not attempts
+        current.function(*current.args)
+        assert len(attempts) == 1 and wake.current_depth(sid) == 0
+        assert enqueue("first-job")
+        assert enqueue("second-job")
+        retry = wake._timers[sid]
+        retry.cancel()
+        retry.function(*retry.args)
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+        assert not enqueue("first-job") and not enqueue("second-job")
+    finally:
+        wake.close()

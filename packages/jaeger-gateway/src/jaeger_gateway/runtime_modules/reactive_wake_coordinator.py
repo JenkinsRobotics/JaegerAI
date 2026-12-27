@@ -5,7 +5,7 @@ or linked TaskBoard plan/goal batches finish, while enforcing:
 - Sibling barrier (wait until all active workers for that session/group settle)
 - Short debounce window (coalesces simultaneous completions into a single wake)
 - Strict recursion depth cap (``MAX_REACTIVE_WAKE_DEPTH = 3``)
-- Live steer injection if the target session is mid-turn, or ``system_wake=True`` submit when idle
+- Durable ``system_wake=True`` enqueue submit (never dropped into a dying ``TurnMailbox`` or injected into an active owner turn)
 """
 
 from __future__ import annotations
@@ -58,8 +58,9 @@ class ReactiveWakeCoordinator:
         self._lock = threading.Lock()
         self._closed = False
         self._depths: dict[str, int] = {}
-        self._pending_notes: dict[str, list[str]] = {}
+        self._pending_notes: dict[str, list[tuple[str, str]]] = {}
         self._timers: dict[str, threading.Timer] = {}
+        self._timer_seqs: dict[str, int] = {}
         self._delivered_keys: set[str] = set()
 
     def close(self) -> None:
@@ -67,6 +68,7 @@ class ReactiveWakeCoordinator:
             self._closed = True
             timers = list(self._timers.values())
             self._timers.clear()
+            self._timer_seqs.clear()
             self._pending_notes.clear()
         for timer in timers:
             timer.cancel()
@@ -221,37 +223,43 @@ class ReactiveWakeCoordinator:
             if len(self._delivered_keys) > 2048:
                 self._delivered_keys.clear()
                 self._delivered_keys.add(dedup_key)
-            self._pending_notes.setdefault(session_id, []).append(note)
+            self._pending_notes.setdefault(session_id, []).append((dedup_key, note))
             old_timer = self._timers.pop(session_id, None)
             if old_timer is not None:
                 old_timer.cancel()
+            seq = self._timer_seqs.get(session_id, 0) + 1
+            self._timer_seqs[session_id] = seq
             if not barrier_fn():
                 return False
-            timer = threading.Timer(self._debounce_s, self._fire_session_wake, args=(session_id, barrier_fn))
+            timer = threading.Timer(self._debounce_s, self._fire_session_wake, args=(session_id, barrier_fn, seq))
             timer.daemon = True
             self._timers[session_id] = timer
         timer.start()
         return True
 
-    def _fire_session_wake(self, session_id: str, barrier_fn: Any) -> None:
-        if not self._can_wake(session_id):
-            with self._lock:
-                self._timers.pop(session_id, None)
-                self._pending_notes.pop(session_id, None)
-            return
+    def _fire_session_wake(self, session_id: str, barrier_fn: Any, timer_seq: int | None = None) -> None:
+        can_wake = self._can_wake(session_id)
         with self._lock:
+            if timer_seq is not None and self._timer_seqs.get(session_id) != timer_seq:
+                return
             self._timers.pop(session_id, None)
+            if not can_wake:
+                dropped = self._pending_notes.pop(session_id, ())
+                self._delivered_keys.difference_update(key for key, _ in dropped)
+                return
             if self._closed or not barrier_fn():
                 return
             depth = self._depths.get(session_id, 0)
             if depth >= MAX_REACTIVE_WAKE_DEPTH:
-                self._pending_notes.pop(session_id, None)
+                dropped = self._pending_notes.pop(session_id, ())
+                self._delivered_keys.difference_update(key for key, _ in dropped)
                 return
-            notes = list(self._pending_notes.pop(session_id, ()))
-            if not notes:
+            batch = list(self._pending_notes.pop(session_id, ()))
+            if not batch:
                 return
             self._depths[session_id] = depth + 1
-        wake_body = "\n".join(notes)
+        batch_keys = [key for key, _ in batch]
+        wake_body = "\n".join(note for _, note in batch)
         wake_prompt = (
             "[Reactive Worker Settlement — background workers finished]\n"
             f"{wake_body}\n\n"
@@ -274,5 +282,6 @@ class ReactiveWakeCoordinator:
             )
         except Exception:
             with self._lock:
+                self._delivered_keys.difference_update(batch_keys)
                 self._depths[session_id] = max(0, self._depths.get(session_id, 0) - 1)
             logger.debug("Reactive wake dispatch skipped for %s", session_id, exc_info=True)
