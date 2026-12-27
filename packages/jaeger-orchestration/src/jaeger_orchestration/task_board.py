@@ -927,6 +927,28 @@ class TaskBoard:
             created_by=created_by,
         )[0]
 
+    @staticmethod
+    def _guard_review_completion(conn: sqlite3.Connection, item: TaskBoardItem, is_owner: bool, now: float) -> None:
+        # A decision already closes the item atomically. A still-open item cannot
+        # reuse that decision after reopen, release or a request for changes.
+        explicit = conn.execute("SELECT 1 FROM board_reviews WHERE item_id = ? LIMIT 1", (item.item_id,)).fetchone()
+        if not explicit and item.state == "for_review" and is_owner:
+            # Preserve legacy manual acceptance, but never count it as independent QA.
+            conn.execute(
+                """INSERT INTO board_reviews(review_id,item_id,status,requested_by,reviewer,
+                       summary,decided_by,created_at,decided_at)
+                   VALUES (?,?,'approved',?,'owner','Legacy owner acceptance (not independent)',
+                           'owner',?,?)""",
+                (f"rev_{uuid.uuid4().hex[:10]}", item.item_id, item.created_by, now, now),
+            )
+            return
+        if explicit or item.state == "for_review" or conn.execute(
+            """SELECT 1 FROM board_events WHERE item_id = ? AND event_type = 'moved'
+               AND json_extract(payload_json, '$.to_state') = 'for_review' LIMIT 1""",
+            (item.item_id,),
+        ).fetchone():
+            raise BoardError("board_review_required", "Resolve the outstanding review before completion.", status=409)
+
     def move(
         self,
         item_id: str,
@@ -983,13 +1005,7 @@ class TaskBoard:
                     raise BoardError("board_bad_move", f"Item is already {item.state}")
                 if not (is_owner or is_disp or is_holder):
                     raise BoardError("board_bad_move", "Only the owner or holding worker can mark done.")
-                # A request for changes returns work to ready, not to unreviewed.
-                latest = conn.execute(
-                    "SELECT status FROM board_reviews WHERE item_id = ? ORDER BY rowid DESC LIMIT 1",
-                    (item_id,),
-                ).fetchone()
-                if latest and latest["status"] != "approved":
-                    raise BoardError("board_review_required", "Resolve the outstanding review before completion.", status=409)
+                self._guard_review_completion(conn, item, is_owner, now)
                 check = dict(verification or {"status": "not_requested"})
                 if item.completion and (is_holder or check.get("status") != "verified"):
                     raise BoardError("board_unverified", "The work owner must verify the required files before completion.")
