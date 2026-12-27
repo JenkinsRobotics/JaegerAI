@@ -151,3 +151,20 @@ def test_live_contextvar_seam_stamps_tool_call_and_subagent() -> None:
             live.progress("working", fraction=0.5)
     assert seen == [("tool.progress", {"message": "working", "fraction": 0.5, "call_id": "tc-9", "subagent_id": "sub-2"})]
     assert live.active() is False
+
+
+def test_closed_writer_cannot_erase_history_before_resume() -> None:
+    import pytest
+    from jaeger_events import FencedEventStream, StaleWriterError
+
+    stream = FencedEventStream()
+    gen = stream.open_attempt("run")
+    first = stream.append("run", gen, "done", {})
+    stream.close_attempt("run", gen)
+    with pytest.raises(StaleWriterError):
+        stream.reset_events("run", gen)
+    for floor in (10, 20):
+        gen = stream.reopen("run", floor_seq=floor)
+        stream.append("run", gen, "resume", {})
+        stream.close_attempt("run", gen)
+    assert [event.seq for event in stream.read_since("run")] == [first.seq, 11, 21]

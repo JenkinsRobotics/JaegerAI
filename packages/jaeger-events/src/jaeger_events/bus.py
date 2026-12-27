@@ -158,7 +158,7 @@ class FencedEventStream:
         """Drop buffered events on retry while preserving the monotonic seq counter."""
         with self._lock:
             current = self._generation.get(run_id, 0)
-            if generation != current:
+            if generation != current or self._closed.get(run_id, False):
                 raise StaleWriterError(f"Writer generation {generation} fenced out for run {run_id!r}")
             self._events[run_id].clear()
 
