@@ -968,6 +968,43 @@ class TaskBoard:
         ).fetchone():
             raise BoardError("board_review_required", "Resolve the outstanding review before completion.", status=409)
 
+    def _reopen_item_locked(self, conn: sqlite3.Connection, item: TaskBoardItem, now: float) -> None:
+        if item.state in BOARD_OPEN_STATES:
+            raise BoardError("board_bad_move", "Item is already open.")
+        by_id = self._all_items_unlocked(conn)
+        new_state = "ready" if self._needs_met(item.needs, by_id) else "waiting"
+        for child in by_id.values():
+            if item.item_id not in child.needs:
+                continue
+            pending = conn.execute(
+                """UPDATE board_reviews SET status='superseded', decided_at=?
+                   WHERE item_id=? AND status='pending'""", (now, child.item_id),
+            ).rowcount
+            if child.state in ("working", "needs_person", "for_review") or (
+                pending and child.state in ("ready", "waiting")
+            ):
+                conn.execute(
+                    """UPDATE board_items SET dependency_review='interrupted',
+                       state=CASE WHEN state='working' THEN 'working' ELSE 'waiting' END,
+                       holder=CASE WHEN state='working' THEN holder ELSE '' END,
+                       holder_since=CASE WHEN state='working' THEN holder_since ELSE 0 END,
+                       later_at=NULL, later_note='', question='', result='', verification_json='{}',
+                       updated_at=? WHERE item_id=?""", (now, child.item_id),
+                )
+            elif child.state == "ready":
+                conn.execute(
+                    "UPDATE board_items SET state = 'waiting', updated_at = ? WHERE item_id = ?",
+                    (now, child.item_id),
+                )
+        conn.execute(
+            """UPDATE board_items
+               SET state = ?, holder = '', holder_since = 0.0, attempts = 0,
+                   later_at = NULL, later_note = '', later_count = 0, question = '',
+                   result = '', verification_json = '{}', updated_at = ?
+               WHERE item_id = ?""",
+            (new_state, now, item.item_id),
+        )
+
     def move(
         self,
         item_id: str,
@@ -1179,41 +1216,7 @@ class TaskBoard:
                     (str(text or "Cancelled")[:1000], now, item_id),
                 )
             elif act == "reopen":
-                if item.state in BOARD_OPEN_STATES:
-                    raise BoardError("board_bad_move", "Item is already open.")
-                by_id = self._all_items_unlocked(conn)
-                new_state = "ready" if self._needs_met(item.needs, by_id) else "waiting"
-                for child in by_id.values():
-                    if item_id not in child.needs:
-                        continue
-                    pending = conn.execute(
-                        """UPDATE board_reviews SET status='superseded', decided_at=?
-                           WHERE item_id=? AND status='pending'""", (now, child.item_id),
-                    ).rowcount
-                    if child.state in ("working", "needs_person", "for_review") or (
-                        pending and child.state in ("ready", "waiting")
-                    ):
-                        conn.execute(
-                            """UPDATE board_items SET dependency_review='interrupted',
-                               state=CASE WHEN state='working' THEN 'working' ELSE 'waiting' END,
-                               holder=CASE WHEN state='working' THEN holder ELSE '' END,
-                               holder_since=CASE WHEN state='working' THEN holder_since ELSE 0 END,
-                               later_at=NULL, later_note='', question='', result='', verification_json='{}',
-                               updated_at=? WHERE item_id=?""", (now, child.item_id),
-                        )
-                    elif child.state == "ready":
-                        conn.execute(
-                            "UPDATE board_items SET state = 'waiting', updated_at = ? WHERE item_id = ?",
-                            (now, child.item_id),
-                        )
-                conn.execute(
-                    """UPDATE board_items
-                       SET state = ?, holder = '', holder_since = 0.0, attempts = 0,
-                           later_at = NULL, later_note = '', later_count = 0, question = '',
-                           result = '', verification_json = '{}', updated_at = ?
-                       WHERE item_id = ?""",
-                    (new_state, now, item_id),
-                )
+                self._reopen_item_locked(conn, item, now)
             else:
                 raise BoardError("board_bad_input", f"Unknown board move: {act}", status=400)
 
