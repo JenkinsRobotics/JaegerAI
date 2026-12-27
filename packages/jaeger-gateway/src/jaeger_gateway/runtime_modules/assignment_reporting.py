@@ -16,6 +16,7 @@ def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldo
     try:
         active_goals = list(rt.learning.list_goals(status="active") or [])
     except Exception:
+        logger.debug("Goal watchdog could not list active goals", exc_info=True)
         return False
     if not active_goals:
         return False

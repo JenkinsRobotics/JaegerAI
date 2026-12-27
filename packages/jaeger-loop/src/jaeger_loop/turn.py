@@ -685,19 +685,13 @@ def execute_turn(
                     if intent_nudge := _maybe_retry_bare_intent_first_step(loop, ctx, content, step=step, total_steps=total_steps, has_tools=bool(available_tool_names)):
                         ctx.messages.append({"role": "user", "content": intent_nudge, "_synthetic_nudge": True})
                         continue
-                    if goal_mode:
-                        if goal_nudge := _maybe_goal_continuation_nudge(
-                            loop,
-                            ctx,
-                            content,
-                            step=step,
-                            has_tools=bool(available_tool_names),
-                            goal_continuations=goal_continuations,
-                            max_goal_continuations=max(0, int(max_goal_continuations)),
-                        ):
-                            goal_continuations += 1
-                            ctx.messages.append({"role": "user", "content": goal_nudge, "_synthetic_nudge": True})
-                            continue
+                    if goal_mode and (goal_nudge := _maybe_goal_continuation_nudge(
+                        loop, ctx, content, step=step, has_tools=bool(available_tool_names),
+                        goal_continuations=goal_continuations, max_goal_continuations=max(0, int(max_goal_continuations)),
+                    )):
+                        goal_continuations += 1
+                        ctx.messages.append({"role": "user", "content": goal_nudge, "_synthetic_nudge": True})
+                        continue
                 return state.finish(content, step, checkpoint=True)
 
             from .quality_gate import snapshot_quality_if_needed
