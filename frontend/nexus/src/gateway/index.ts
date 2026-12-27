@@ -336,11 +336,11 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       return open(sessionId, false);
     },
 
-    async send(sessionId: string, prompt: string, images?: string[]): Promise<string> {
+    async send(sessionId: string, prompt: string, images?: string[], clientInputId?: string): Promise<string> {
       activeSessionId = sessionId;
       await socket.connect();
       const fitted = await fitPhotos(prompt, images ?? []);
-      const inputId = newClientId();
+      const inputId = clientInputId?.trim() || newClientId();
       // `PromptSubmitParams` (`contracts/canonical.py:226-232`); `input_id` is the idempotency key.
       const admission = await socket
         .request('prompt.submit', {

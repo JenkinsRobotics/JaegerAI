@@ -343,8 +343,15 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
             plan = rt.task_board.move_plan(str(payload.get("plan_id") or ""), move, is_owner=True)
         except BoardError as exc:
             return {"ok": False, "code": exc.code, "error": str(exc), "status": exc.status}
-        if move == "run" and hasattr(rt, "board_dispatcher"):
-            rt.board_dispatcher.poke()
+        if move == "run":
+            origin_sid = str((plan.get("source") or {}).get("session_id") or "").strip() if isinstance(plan.get("source"), Mapping) else ""
+            if origin_sid:
+                from .execution_mode_service import get_effective_session_mode, set_session_mode
+
+                if get_effective_session_mode(rt, origin_sid).value == "plan":
+                    set_session_mode(rt, origin_sid, "agent")
+            if hasattr(rt, "board_dispatcher"):
+                rt.board_dispatcher.poke()
         rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
         return {"ok": True, "plan": plan}
     if action == "objective_plan":

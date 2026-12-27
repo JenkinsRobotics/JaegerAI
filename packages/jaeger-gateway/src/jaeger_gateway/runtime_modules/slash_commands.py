@@ -474,7 +474,7 @@ def try_slash_command(
         mode_info = set_session_mode(rt, session_id, stripped[1:])
         suffix = {
             "chat": " (conversation only — no tools).",
-            "plan": " (read-only analysis — mutating tools blocked). Use `/plan <task>` to draft a step-by-step plan, or `/agent` to return to execution mode.",
+            "plan": " (read-only planning — mutating tools blocked). Describe the task or use `/plan <task>` to draft a reviewable plan, click **Proceed** to execute it, or use `/agent` to switch back.",
         }.get(mode_info["mode"], " (mutating tools enabled).")
         return _finish(f"Session `{session_id}` switched to **{mode_info['mode'].upper()}** mode{suffix}", {"mode": mode_info})
     if stripped == "/diff":

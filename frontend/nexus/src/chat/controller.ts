@@ -4,7 +4,7 @@
 import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionInteractiveMode, SessionLineage, SessionCompressResult, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import type { Effort } from './composer-model.ts';
 import { composerDraftStore } from './composer-store.ts';
-import { emptyState, reduce, retryImages, retryPrompt, type ChatAction, type ChatState } from './state.ts';
+import { emptyState, reduce, retryImages, retryInputId, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
 export type ChatControllerOptions = { startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
@@ -571,7 +571,7 @@ export class ChatController {
   }
 
   /** Send a message. The user's row appears at once; if the gateway never takes it, the row becomes a retryable failure. */
-  async send(text: string, images?: string[]): Promise<boolean> {
+  async send(text: string, images?: string[], clientInputId?: string): Promise<boolean> {
     const prompt = text.trim();
     if (!prompt) return false;
     // Startup still shows Untitled until the primary chat is selected. Creating another chat here
@@ -580,9 +580,10 @@ export class ChatController {
     const sessionId = await this.ensureSession();
     if (!sessionId) return false;
     const id = `local-${++this.localSeq}`;
-    this.dispatch({ type: 'sent', sessionId, id, text: prompt, images: images?.length ? images : undefined });
+    const inputId = clientInputId?.trim() || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? `in_${crypto.randomUUID()}` : `in_${Date.now()}_${this.localSeq}`);
+    this.dispatch({ type: 'sent', sessionId, id, text: prompt, images: images?.length ? images : undefined, inputId });
     try {
-      await this.gateway.send(sessionId, prompt, images?.length ? images : undefined);
+      await this.gateway.send(sessionId, prompt, images?.length ? images : undefined, inputId);
       return true;
     } catch (e) {
       this.dispatch({ type: 'send.failed', sessionId, id, message: errorMessage(e) || 'The message did not reach the gateway.' });
@@ -590,21 +591,21 @@ export class ChatController {
     }
   }
 
-  /** Resend a failed row's prompt without adding another user row, as a regenerate of the same turn. */
+  /** Resend a failed row's prompt without adding another user row, reusing inputId on unacknowledged send retries. */
   async retry(rowId: string): Promise<boolean> {
     const prompt = retryPrompt(this.state, rowId);
     if (!prompt) return false;
-    return this.resend(prompt, retryImages(this.state, rowId));
+    return this.resend(prompt, retryImages(this.state, rowId), retryInputId(this.state, rowId));
   }
 
-  private async resend(prompt: string, images?: string[]): Promise<boolean> {
+  private async resend(prompt: string, images?: string[], inputId?: string): Promise<boolean> {
     const sessionId = await this.ensureSession();
     if (!sessionId) return false;
     try {
-      await this.gateway.send(sessionId, prompt, images?.length ? images : undefined);
+      await this.gateway.send(sessionId, prompt, images?.length ? images : undefined, inputId);
       return true;
     } catch (e) {
-      this.dispatch({ type: 'resend.failed', sessionId, message: errorMessage(e) || 'The message did not reach the gateway.', prompt, ...(images?.length ? { images } : {}) });
+      this.dispatch({ type: 'resend.failed', sessionId, message: errorMessage(e) || 'The message did not reach the gateway.', prompt, ...(images?.length ? { images } : {}), ...(inputId ? { inputId } : {}) });
       return false;
     }
   }

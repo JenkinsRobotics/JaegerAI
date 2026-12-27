@@ -25,13 +25,13 @@ export type OpenRequest = {
 };
 
 /** A message as history returned it, or as the person just typed it. */
-export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[]; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
+export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[]; inputId?: string; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
 export type SystemEventItem = { id: string; source: string; content: string; createdAt: number; metadata?: Record<string, unknown> };
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
 /** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
 export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: string; reasoning: string; tools: ToolCall[]; status: ReplyStatus; error?: string; prompt?: string };
-/** A request that never reached the gateway. Retryable through its prompt and, for a photo, its images. */
-export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[] };
+/** A request that never reached the gateway. Retryable through its prompt, images, and stable inputId. */
+export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
 export type ChatRow = MessageRow | ReplyRow | FailedRow;
 
 export type HealthInfo = { ok: boolean; version: string; model: string };
@@ -58,9 +58,9 @@ export type ChatState = {
 export type ChatEvent = GatewayEvent & { sessionId?: string };
 export type ChatAction =
   | ChatEvent
-  | { type: 'sent'; sessionId?: string; id: string; text: string; images?: string[] }
+  | { type: 'sent'; sessionId?: string; id: string; text: string; images?: string[]; inputId?: string }
   | { type: 'send.failed'; sessionId?: string; id: string; message: string }
-  | { type: 'resend.failed'; sessionId?: string; message: string; prompt: string; images?: string[] }
+  | { type: 'resend.failed'; sessionId?: string; message: string; prompt: string; images?: string[]; inputId?: string }
   | { type: 'stopped'; sessionId?: string }
   | { type: 'request.answered'; requestId: string }
   | { type: 'sessions.loaded'; sessions: SessionSummary[] }
@@ -164,6 +164,12 @@ export function retryImages(state: ChatState, rowId: string): string[] | undefin
       return !row.prompt || row.prompt === user.content ? user.images : undefined;
     }
   }
+}
+
+/** Stable inputId for retrying an unacknowledged failed submission (undefined for reply regeneration). */
+export function retryInputId(state: ChatState, rowId: string): string | undefined {
+  const row = state.rows.find((r) => r.id === rowId);
+  return row?.kind === 'failed' ? row.inputId : undefined;
 }
 
 function lastUserTextBefore(state: ChatState, rowId: string): string | undefined {
@@ -314,7 +320,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
           const r = state.rows[i];
           if (r.kind === 'message' && r.role === 'user') {
             const marked = [...state.rows];
-            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}) };
+            marked[i] = { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}), ...(r.inputId ? { inputId: r.inputId } : {}) };
             return { ...state, rows: marked };
           }
         }
@@ -324,17 +330,17 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'sent': {
-      const row: MessageRow = { kind: 'message', id: action.id, role: 'user', content: action.text, createdAt: Date.now(), ...(action.images?.length ? { images: action.images } : {}) };
+      const row: MessageRow = { kind: 'message', id: action.id, role: 'user', content: action.text, createdAt: Date.now(), ...(action.images?.length ? { images: action.images } : {}), ...(action.inputId ? { inputId: action.inputId } : {}) };
       return { ...state, rows: [...state.rows, row] };
     }
 
     case 'send.failed': {
-      const rows = state.rows.map((r): ChatRow => (r.id === action.id && r.kind === 'message' ? { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}) } : r));
+      const rows = state.rows.map((r): ChatRow => (r.id === action.id && r.kind === 'message' ? { kind: 'failed', id: r.id, message: action.message, prompt: r.content, ...(r.images?.length ? { images: r.images } : {}), ...(r.inputId ? { inputId: r.inputId } : {}) } : r));
       return { ...state, rows };
     }
 
     case 'resend.failed':
-      return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt, ...(action.images?.length ? { images: action.images } : {}) }] };
+      return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt, ...(action.images?.length ? { images: action.images } : {}), ...(action.inputId ? { inputId: action.inputId } : {}) }] };
 
     case 'stopped':
       return finishPending(state, 'stopped');

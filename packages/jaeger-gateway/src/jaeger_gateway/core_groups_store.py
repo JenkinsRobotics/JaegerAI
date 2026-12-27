@@ -293,15 +293,45 @@ class CoreGroupStore:
             conn.execute("UPDATE core_groups SET updated_at = ? WHERE group_id = ?", (time.time(), group_id))
             return self._format_group(conn, conn.execute("SELECT * FROM core_groups WHERE group_id = ?", (group_id,)).fetchone())
 
-    def list_messages(self, group_id: str, *, after_seq: int = 0, limit: int = 100) -> list[dict[str, Any]] | None:
+    def list_messages(
+        self,
+        group_id: str,
+        *,
+        after_seq: int = 0,
+        limit: int = 100,
+        requester_member_id: str | None = None,
+        since_joined: bool = False,
+    ) -> list[dict[str, Any]] | None:
         cap = max(1, min(int(limit), 500))
         with self._connect() as conn:
             if not conn.execute("SELECT 1 FROM core_groups WHERE group_id = ?", (group_id,)).fetchone():
                 return None
-            rows = conn.execute(
-                "SELECT * FROM core_group_messages WHERE group_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
-                (group_id, max(0, int(after_seq)), cap),
-            ).fetchall()
+            min_created_at: float | None = None
+            if requester_member_id is not None:
+                clean_req = _normalize_id(requester_member_id, MEMBER_ID_RE, "requester_member_id")
+                mrow = conn.execute(
+                    "SELECT joined_at FROM core_group_members WHERE group_id = ? AND member_id = ?",
+                    (group_id, clean_req),
+                ).fetchone()
+                if mrow is None:
+                    raise GroupRelayGuardError(
+                        f"Member {clean_req!r} is not a member of group {group_id!r}",
+                        code="not_a_member",
+                        status=403,
+                    )
+                if since_joined:
+                    min_created_at = float(mrow["joined_at"])
+            if min_created_at is not None:
+                rows = conn.execute(
+                    "SELECT * FROM core_group_messages WHERE group_id = ? AND seq > ? AND created_at >= ? "
+                    "ORDER BY seq ASC LIMIT ?",
+                    (group_id, max(0, int(after_seq)), min_created_at, cap),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM core_group_messages WHERE group_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+                    (group_id, max(0, int(after_seq)), cap),
+                ).fetchall()
             return [self._format_message(r) for r in rows]
 
     def append_message(
@@ -328,6 +358,18 @@ class CoreGroupStore:
                 raise GroupRelayGuardError(f"Group {group_id!r} not found", code="not_found", status=404)
             if str(grp["status"]) != "active":
                 raise GroupRelayGuardError(f"Group {group_id!r} is {grp['status']}", code="group_not_active", status=409)
+            grp_meta = json.loads(str(grp["metadata_json"] or "{}"))
+            if bool(grp_meta.get("restrict_to_members")) and clean_kind != "human":
+                mrow = conn.execute(
+                    "SELECT 1 FROM core_group_members WHERE group_id = ? AND member_id = ?",
+                    (group_id, clean_sender),
+                ).fetchone()
+                if mrow is None:
+                    raise GroupRelayGuardError(
+                        f"Sender {clean_sender!r} is not a member of restricted group {group_id!r}",
+                        code="not_a_member",
+                        status=403,
+                    )
             if idemp:
                 ex = conn.execute("SELECT * FROM core_group_messages WHERE group_id=? AND idempotency_key=?", (group_id, idemp)).fetchone()
                 if ex is not None:

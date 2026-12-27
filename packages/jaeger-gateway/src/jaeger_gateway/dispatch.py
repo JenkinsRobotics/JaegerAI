@@ -101,7 +101,14 @@ def archive_home(store, target: str, *, busy: bool = False) -> dict[str, Any]:
         ).fetchone()
         if row is None:
             raise ValueError("stale target")
-        if row["status"] not in ("idle", "archived"):
+        if row["status"] == "archived":
+            raise ValueError("stale target")
+        if row["status"] != "idle":
+            raise ValueError("busy")
+        if conn.execute(
+            "SELECT 1 FROM requests WHERE session_id=? AND status IN ('queued', 'running') LIMIT 1",
+            (old,),
+        ).fetchone() is not None:
             raise ValueError("busy")
         md = json.loads(row["metadata_json"] or "{}")
         md["archived"] = True

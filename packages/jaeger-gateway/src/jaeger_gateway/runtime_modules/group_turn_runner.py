@@ -536,7 +536,10 @@ def execute_group_turn(
                 continue
 
             if turn_model is None and model_id == "local_model_required":
-                return failure("local_model_required")
+                if not replies:
+                    return failure("local_model_required")
+                logger.warning("Group member %s requires local model after partial reply", member.member_id)
+                continue
             if isinstance(turn_model, UnconfiguredModel):
                 if not replies:
                     return failure("model_unavailable" if client_controls.model else "setup_required")
@@ -659,7 +662,7 @@ def execute_group_turn(
             streamed_chunks.append(chunk)
             hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
     finally:
-        rt.governor.end_owner_work(reason=f"group:{group_id or session_id}")
+        rt.governor.end_owner_work()
 
     combined = "\n\n---\n\n".join(streamed_chunks)
     if not replies:

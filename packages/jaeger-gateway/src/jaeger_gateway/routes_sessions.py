@@ -184,9 +184,12 @@ def register_session_routes(
             return web.json_response({"ok": False, "error": "JSON object must be empty"}, status=400)
         sid = request.match_info["session_id"]
         try:
-            created = await asyncio.to_thread(
-                archive_home, store, sid, busy=_primary_chat_busy(coordinator, sid)
-            )
+            if coordinator is not None and hasattr(coordinator, "archive_home"):
+                created = await asyncio.to_thread(coordinator.archive_home, sid)
+            else:
+                created = await asyncio.to_thread(
+                    archive_home, store, sid, busy=_primary_chat_busy(coordinator, sid)
+                )
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         return web.json_response({"ok": True, "session": _replacement_session_payload(store, created)})

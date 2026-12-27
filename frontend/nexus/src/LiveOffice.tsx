@@ -268,7 +268,7 @@ export function LiveOffice({
       });
       const body = await r.json().catch(() => ({}));
       if (!r.ok || !body.ok) throw new Error(body.error || 'Could not queue task');
-      setNotice(`Dispatched "${clean.slice(0, 56)}"${forBot ? ` to @${forBot}` : ''}.`);
+      setNotice(`Queued "${clean.slice(0, 56)}" on Task Board${forBot ? ` for @${forBot}` : ''}.`);
       setQuickTaskText('');
       setAssignText('');
       setQuickTaskOpen(false);
@@ -723,7 +723,7 @@ export function LiveOffice({
           <input
             autoFocus
             aria-label="New task title"
-            placeholder="Describe a concrete task — dispatches immediately to a free specialist…"
+            placeholder="Describe a concrete task — queues on Task Board for the next free specialist…"
             value={quickTaskText}
             onChange={e => setQuickTaskText(e.target.value)}
             maxLength={300}
@@ -734,7 +734,7 @@ export function LiveOffice({
               <option key={d.botId} value={d.botId}>{d.name}</option>
             ))}
           </select>
-          <button type="submit" className="lo-btn primary" disabled={busy || !quickTaskText.trim()}>Dispatch</button>
+          <button type="submit" className="lo-btn primary" disabled={busy || !quickTaskText.trim()}>Queue Task</button>
           <button type="button" className="lo-icon-btn" aria-label="Close" onClick={() => setQuickTaskOpen(false)}>
             <X size={15} aria-hidden="true" />
           </button>

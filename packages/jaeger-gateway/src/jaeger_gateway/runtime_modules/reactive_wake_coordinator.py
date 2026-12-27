@@ -10,6 +10,7 @@ or linked TaskBoard plan/goal batches finish, while enforcing:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import threading
@@ -269,14 +270,16 @@ class ReactiveWakeCoordinator:
             "Do NOT re-run work that already succeeded. Keep your owner update concise."
         )
         coord = self._rt.coordinator
+        wake_digest = hashlib.sha256(
+            f"{session_id}\0{'|'.join(sorted(batch_keys))}".encode("utf-8")
+        ).hexdigest()[:16]
+        wake_request_id = f"rwake_{wake_digest}"
         try:
-            if coord.active_generation(session_id) > 0:
-                res = coord.steer(session_id, wake_prompt, existing_only=True)
-                if res.get("steered"):
-                    return
+            # Always persist durably through coordinator admission rather than steering a potentially dying mailbox.
             coord.submit(
                 session_id,
                 wake_prompt,
+                request_id=wake_request_id,
                 multitask_strategy="enqueue",
                 owner_schedule_proposal_allowed=False,
                 owner_authenticated=False,

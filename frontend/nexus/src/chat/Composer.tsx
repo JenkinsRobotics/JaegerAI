@@ -22,7 +22,7 @@ export type ComposerProps = {
   onRefresh: () => Promise<void>;
   disabled?: boolean;
   focusRef?: RefObject<HTMLTextAreaElement>;
-  onSend: (text: string, images: string[]) => Promise<boolean> | void;
+  onSend: (text: string, images: string[], inputId?: string) => Promise<boolean> | void;
   onStop: () => void;
   /** True while startup has not selected a chat yet. Sending stays off so the draft is not lost. */
   holdSend?: boolean;
@@ -278,7 +278,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     if (!awaiting.current || last.requestId !== awaiting.current) return;
     awaiting.current = null;
     setDraining(true);
-    void composerDraftStore.deliverHead(item, () => onSend(item.prompt, item.images))
+    void composerDraftStore.deliverHead(item, () => onSend(item.prompt, item.images, item.inputId))
       .catch(() => false)
       .then(accepted => {
         if (!accepted && session.current === sid) {
@@ -293,7 +293,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     if (!prompt || lock) return;
     if (streaming && !steer && sid) {
       if (paused) { setNotice('Edit or remove paused messages before queuing another.'); return; }
-      enqueue((q) => [...q, { sid, prompt, images }]);
+      const inputId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? `in_${crypto.randomUUID()}` : `in_${Date.now()}`;
+      enqueue((q) => [...q, { sid, prompt, images, inputId }]);
       clear();
       return;
     }
@@ -339,7 +340,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       })),
   ];
   const slashMatches = slashQuery !== null
-    ? allSlashItems.filter((c) => !slashQuery || c.label.slice(1).toLowerCase().includes(slashQuery)).slice(0, 12)
+    ? allSlashItems.filter((c) => !slashQuery || c.label.slice(1).toLowerCase().includes(slashQuery))
     : [];
   const activeSlashIdx = slashMatches.length ? Math.min(slashIdx, slashMatches.length - 1) : 0;
 

@@ -256,10 +256,10 @@ def _workflow_directive_block(verb: str, _body: str) -> str:
     if verb == "/plan":
         return (
             "[Slash workflow: /plan]\n"
-            "Read-only planning mode: inspect relevant files and produce a clear, concrete, step-by-step implementation plan BEFORE editing any code.\n"
-            "Include exact target files, architecture decisions, verification commands, and acceptance criteria.\n"
-            "Call `propose_work_plan` (with `kind=\"requested\"` and Tier-1 native Jaeger agents) so the owner gets a one-click "
-            "**Proceed** button to execute all steps continuously once approved. Do NOT mutate code files during this planning turn."
+            "Unified read-only planning mode (Codex/Antigravity parity): inspect relevant files and ask any essential clarifying questions via `ask_user` BEFORE editing code.\n"
+            "Produce a clear, structured implementation plan with target files, architecture decisions, verification commands, and acceptance criteria.\n"
+            "Call `propose_work_plan` (with `kind=\"inferred\"` so it waits for review) to attach a one-click **Proceed / Implement** button that executes the approved plan without retyping. "
+            "Do NOT mutate code files during this planning turn; any combined mutating command (`/fix`, `/goal`, `/ship`) runs only after owner approval."
         )
     if verb in ("/teamwork", "/swarm"):
         return (
@@ -377,11 +377,14 @@ def extract_inline_slash_commands(
 
     wf_set = set(workflows)
     goal_mode = "/goal" in wf_set
+    plan_active = "/plan" in wf_set
     has_readonly = bool(wf_set & {"/plan", "/grill-me", "/review", "/audit", "/debug", "/qa"})
     has_mutating = bool(wf_set & {"/goal", "/fix", "/ship"})
-    read_only_turn = has_readonly and not has_mutating
+    # Explicit mixed-command rule: `/plan` ALWAYS stays read-only first (never silently cleared by `/fix`, `/goal`, `/ship`).
+    read_only_turn = True if plan_active else (has_readonly and not has_mutating)
     force_agent_mode = bool(wf_set & {"/goal", "/teamwork"}) and not read_only_turn
-    plan_review_only = "/plan" in wf_set and not force_agent_mode
+    plan_review_only = plan_active
+    mixed_mutating_deferred = tuple(sorted(wf_set & {"/goal", "/fix", "/ship"})) if plan_active else ()
     elevate_effort = "/boost" in wf_set
     boost_budget = bool(wf_set & {"/goal", "/teamwork", "/boost"})
     continue_after_verify = bool(wf_set & {"/goal", "/fix", "/ship", "/teamwork"}) and not read_only_turn
@@ -444,6 +447,7 @@ def extract_inline_slash_commands(
         "goal_text": cleaned_prompt if goal_mode else "",
         "read_only_turn": read_only_turn,
         "plan_review_only": plan_review_only,
+        "mixed_mutating_deferred": mixed_mutating_deferred,
         "elevate_effort": elevate_effort,
         "boost_budget": boost_budget,
         "continue_after_verify": continue_after_verify,

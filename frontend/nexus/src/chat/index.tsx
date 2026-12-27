@@ -102,13 +102,17 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     if (gateway.listSlashCommands) {
       void gateway.listSlashCommands().then((items) => {
         if (alive) setSlashCommands(items);
-      }).catch(() => {});
+      }).catch((err) => {
+        console.warn('[nexus] Failed to load slash commands from gateway:', err);
+      });
     }
     const listSkills = gateway.listSkillCommands;
     if (listSkills) {
       void listSkills().then((items) => {
         if (alive) setSlashSkills(items);
-      }).catch(() => {});
+      }).catch((err) => {
+        console.warn('[nexus] Failed to load skill commands from gateway:', err);
+      });
     }
     return () => { alive = false; };
   }, [gateway, state.connection]);
@@ -692,9 +696,9 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           state={state}
           disabled={offline}
           holdSend={!state.sessionId && !(initialRequest.current || startBlank)}
-          onSend={(text, images) => {
+          onSend={(text, images, inputId) => {
             triggerIOSHaptic('light');
-            return controller.send(text, images);
+            return controller.send(text, images, inputId);
           }}
           onStop={() => {
             triggerIOSHaptic('medium');

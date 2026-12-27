@@ -135,16 +135,20 @@ class _KanbanStore:
             b = self.board(slug)
             tasks = list(b.get("tasks", {}).values())
             board_slug = str(b.get("slug") or slug or "default")
-            if board_slug == "default":
-                tb = self._task_board()
-                if tb is not None:
-                    seen_ids = {str(t.get("id") or "") for t in tasks}
-                    seen_titles = {str(t.get("title") or "").strip().lower() for t in tasks}
-                    for it in tb.list_items(limit=120):
-                        if it.item_id not in seen_ids and it.state != "cancelled":
-                            tasks.append(self._tb_to_kanban_task(it))
-                            seen_ids.add(it.item_id)
-                            seen_titles.add(it.title.strip().lower())
+            tb = self._task_board()
+            if tb is not None:
+                seen_ids = {str(t.get("id") or "") for t in tasks}
+                seen_titles = {str(t.get("title") or "").strip().lower() for t in tasks}
+                for it in tb.list_items(limit=120):
+                    if it.item_id in seen_ids or it.state == "cancelled":
+                        continue
+                    item_board = str((it.labels or {}).get("board") or "").strip()
+                    if board_slug != "default" and item_board != board_slug and str(it.goal_id or "") != board_slug:
+                        continue
+                    tasks.append(self._tb_to_kanban_task(it))
+                    seen_ids.add(it.item_id)
+                    seen_titles.add(it.title.strip().lower())
+                if board_slug == "default":
                     try:
                         from jaeger_orchestration import KanbanBoard
 
@@ -217,17 +221,14 @@ class _KanbanStore:
         if "status" in patch:
             st = str(patch["status"] or "").strip().lower()
             cur = tb.get(tid)
-            try:
-                if st == "done" and cur is not None and cur.state != "done":
-                    tb.move(tid, "done", actor_kind="owner", text="Marked done on Kanban")
-                elif st in ("ready", "in_progress") and cur is not None and cur.state in ("failed", "cancelled", "done"):
-                    tb.move(tid, "reopen", actor_kind="owner")
-                elif st == "ready" and cur is not None and cur.state == "working":
-                    tb.move(tid, "release", actor_kind="dispatcher")
-                elif st == "backlog" and cur is not None and cur.state not in ("cancelled", "done"):
-                    tb.move(tid, "cancel", actor_kind="owner", text="Moved to backlog")
-            except Exception:  # noqa: BLE001
-                logger.debug("TaskBoard status transition skipped for %s -> %s", tid, st, exc_info=True)
+            if st == "done" and cur is not None and cur.state != "done":
+                tb.move(tid, "done", actor_kind="owner", text="Marked done on Kanban")
+            elif st in ("ready", "in_progress") and cur is not None and cur.state in ("failed", "cancelled", "done"):
+                tb.move(tid, "reopen", actor_kind="owner")
+            elif st == "ready" and cur is not None and cur.state == "working":
+                tb.move(tid, "release", actor_kind="dispatcher")
+            elif st == "backlog" and cur is not None and cur.state not in ("cancelled", "done"):
+                tb.move(tid, "cancel", actor_kind="owner", text="Moved to backlog")
         updated_it = tb.get(tid)
         return self._tb_to_kanban_task(updated_it) if updated_it is not None else None
 
@@ -429,7 +430,13 @@ def _register_kanban_board_and_task_routes(
 
     async def patch_task(req: web.Request) -> web.Response:
         await require_auth(req)
-        t = ks.update_task(req.match_info["task_id"], await _json_body(req))
+        try:
+            t = ks.update_task(req.match_info["task_id"], await _json_body(req))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Kanban patch_task rejected for %s: %s", req.match_info["task_id"], exc, exc_info=True)
+            code = str(getattr(exc, "code", "board_transition_error") or "board_transition_error")
+            status = int(getattr(exc, "status", 409) or 409)
+            return _ok({"ok": False, "error": str(exc), "code": code}, status=status)
         if t:
             _poke_rt(req)
         return _ok({"ok": True, "task": t}) if t else _ok({"ok": False, "error": "Task not found"}, status=404)

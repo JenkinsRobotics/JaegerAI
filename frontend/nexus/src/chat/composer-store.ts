@@ -4,7 +4,7 @@
 import type { Attachment } from './bar.ts';
 import type { Effort } from './composer-model.ts';
 
-export type QueuedMessage = { sid: string; prompt: string; images: string[] };
+export type QueuedMessage = { sid: string; prompt: string; images: string[]; inputId?: string };
 
 export type ThreadDraft = {
   text: string;

@@ -260,28 +260,19 @@ _PRIVATE_NULL = frozenset({
 
 
 _INTERNAL_SETTLEMENT_SOURCES = frozenset({
-    "check_back_result",
-    "reactive_worker_settlement",
-    "worker_settlement",
-    "subagent_handoff",
+    "check_back_result", "reactive_worker_settlement", "worker_settlement", "subagent_handoff",
 })
 _HANDOFF_PREFIX_RE = re.compile(r"^\*\*@[a-z0-9_.-]+\s+handoff\s+\(", re.IGNORECASE)
 
 
 def _is_internal_settlement_row(row: dict) -> bool:
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    src = str(meta.get("source") or "").strip().lower()
-    if src in _INTERNAL_SETTLEMENT_SOURCES:
+    if str(meta.get("source") or "").strip().lower() in _INTERNAL_SETTLEMENT_SOURCES:
         return True
-    role = str(row.get("role") or "").strip().lower()
-    trimmed = str(row.get("content") or "").strip()
+    role, trimmed = str(row.get("role") or "").strip().lower(), str(row.get("content") or "").strip()
     if role == "user" and trimmed.startswith("[Reactive Worker Settlement"):
         return True
-    if role == "assistant" and (
-        trimmed.startswith("**Check-back update (") or bool(_HANDOFF_PREFIX_RE.match(trimmed))
-    ):
-        return True
-    return False
+    return role == "assistant" and (trimmed.startswith("**Check-back update (") or bool(_HANDOFF_PREFIX_RE.match(trimmed)))
 
 
 def transcript(messages):
@@ -294,14 +285,8 @@ def transcript(messages):
         ts = row.get("created_at") if row.get("created_at") is not None else row.get("timestamp")
         wire = {key: None for key in PUBLIC_WIRE_KEYS}
         wire.update(
-            id=row.get("id"),
-            row_id=row.get("id"),
-            session_id=row.get("session_id"),
-            role=row.get("role"),
-            content=content,
-            text=content,
-            timestamp=ts,
-            created_at=ts,
+            id=row.get("id"), row_id=row.get("id"), session_id=row.get("session_id"),
+            role=row.get("role"), content=content, text=content, timestamp=ts, created_at=ts,
             observed=int(row["observed"]) if "observed" in row else 0,
             active=int(row["active"]) if "active" in row else 1,
             compacted=int(row["compacted"]) if "compacted" in row else 0,
@@ -356,8 +341,17 @@ def phone_params(method, params, *, device_id=""):
             # Cap inline resume transcript to 50 recent messages so long chats mount instantaneously
             # and never delay the iOS composer / Send button; older rows page via REST / session.transcript.
             params = {**params, "message_limit": 50}
-    if method == "session.events.since" and "last_seen" in params:
-        params = {**params, "after_seq": params.get("last_seen") or 0}
+    if method == "session.events.since":
+        updated_since = dict(params)
+        if "last_seen" in updated_since and "after_seq" not in updated_since:
+            updated_since["after_seq"] = updated_since.get("last_seen") or 0
+        if "replay_epoch" in updated_since and "authority_epoch" not in updated_since:
+            raw_ep = updated_since.get("replay_epoch")
+            if isinstance(raw_ep, int) and not isinstance(raw_ep, bool):
+                updated_since["authority_epoch"] = raw_ep
+            elif isinstance(raw_ep, str) and raw_ep.strip():
+                updated_since["authority_epoch"] = int(raw_ep.strip()) if raw_ep.strip().isdigit() else -1
+        params = updated_since
     if method == "prompt.submit" and (
         "text" in params or "prompt" in params or "images" in params or "hosted_images" in params or "attachments" in params
     ):
@@ -533,11 +527,12 @@ def phone_result(method, result, *, model="", hermes_wire=False, effort_info=Non
         return dict({} if hermes_wire else result, count=len(result["messages"]), messages=transcript(result["messages"]))
     if method == "session.events.since":
         events = [event_params(e, hermes_wire=hermes_wire) for e in result["events"]]
-        window = dict(latest_seq=result["latest_seq"], truncated=result["truncated"]) if hermes_wire else dict(result)
+        truncated = bool(result.get("truncated") or result.get("snapshot_required"))
+        window = dict(latest_seq=result["latest_seq"], truncated=truncated) if hermes_wire else dict(result, truncated=truncated)
         epoch_s = str(result["authority_epoch"])
         window.update(
             events=events, count=len(events), epoch=epoch_s, replay_epoch=epoch_s,
-            last_sequence=int(result["latest_seq"]), snapshot_required=bool(result["truncated"]),
+            last_sequence=int(result["latest_seq"]), snapshot_required=truncated,
             open_requests=[] if hermes_wire else result.get("open_requests", []),
         )
         return window

@@ -554,7 +554,7 @@ export interface Gateway {
   connect(): Promise<void>;
   close(): void;
   openSession(sessionId: string): Promise<HistoryMessage[]>;
-  send(sessionId: string, prompt: string, images?: string[]): Promise<string>; // returns requestId
+  send(sessionId: string, prompt: string, images?: string[], inputId?: string): Promise<string>; // returns requestId
   stop(sessionId: string): Promise<void>;
   respond(requestId: string, decision: RequestDecision, value?: string, selectedIds?: string[]): Promise<void>;
   listSessions(opts?: SessionListOptions): Promise<SessionSummary[]>;

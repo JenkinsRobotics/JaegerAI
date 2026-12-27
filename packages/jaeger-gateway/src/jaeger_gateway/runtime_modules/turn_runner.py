@@ -213,9 +213,7 @@ def _execute_turn_inner(
                 and not metadata.get("bot_id") and sid == getattr(rt.store, "dispatch_id", None)):
             saved_agent = None
         saved_agents = {
-            str(value).strip().lower()
-            for value in (metadata.get("bot_id"), saved_agent)
-            if value and value != "default"
+            str(v).strip().lower() for v in (metadata.get("bot_id"), saved_agent) if v and v != "default"
         }
         if sid.startswith("sess_bot_"):
             saved_agents.add(sid.removeprefix("sess_bot_"))
@@ -229,9 +227,7 @@ def _execute_turn_inner(
         agent_id = next(iter(saved_agents), "")
 
     try:
-        active_char, active_agent = resolve_run_character_and_agent(
-            rt, character_id=character_id, agent_id=agent_id,
-        )
+        active_char, active_agent = resolve_run_character_and_agent(rt, character_id=character_id, agent_id=agent_id)
     except CharacterUnavailable:
         return unavailable("character")
 
@@ -298,7 +294,11 @@ def _execute_turn_inner(
         expanded = expand_workflow_slash_command(prompt, rt=rt)
         if expanded is not None:
             workflow_prompt, workflow_meta = expanded
-            if workflow_meta.get("goal_mode") and owner_actions:
+            if workflow_meta.get("plan_review_only"):
+                from .execution_mode_service import set_session_mode
+
+                set_session_mode(rt, session_id, "plan")
+            if workflow_meta.get("goal_mode") and not workflow_meta.get("read_only_turn") and owner_actions:
                 # Inline `/goal` anywhere in a prompt also persists the goal durably!
                 from .turn_execution_settlement import persist_inline_goal
 

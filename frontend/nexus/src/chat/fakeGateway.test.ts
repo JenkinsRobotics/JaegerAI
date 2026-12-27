@@ -42,7 +42,9 @@ export class FakeGateway implements Gateway {
     if (this.gate) await this.gate;
     return [...(this.history[sessionId] ?? [])];
   }
-  async send(sessionId: string, prompt: string, images?: string[]): Promise<string> {
+  readonly sendInputIds: (string | undefined)[] = [];
+  async send(sessionId: string, prompt: string, images?: string[], inputId?: string): Promise<string> {
+    this.sendInputIds.push(inputId);
     this.record('send', [sessionId, prompt, images]);
     if (this.sendFails) throw new Error('socket closed');
     return `r${this.nextRequestId++}`;
@@ -526,7 +528,7 @@ test('reconnect refreshes sessions so changes made on Hermes iOS appear immediat
 });
 
 
-test('repeated failed retries retain the original photos', async () => {
+test('repeated failed retries retain the original photos and reuse stable inputId', async () => {
   const fake = new FakeGateway();
   fake.addSession('Chat');
   const controller = await started(fake);
@@ -537,5 +539,9 @@ test('repeated failed retries retain the original photos', async () => {
   fake.sendFails = false;
   assert.equal(await controller.retry(last(controller.getState()).id), true);
   assert.deepEqual(fake.callsTo('send').map(args => args[2]), [photos, photos, photos]);
+  const ids = fake.sendInputIds;
+  assert.equal(typeof ids[0], 'string');
+  assert.ok(String(ids[0]).length > 0);
+  assert.deepEqual(ids, [ids[0], ids[0], ids[0]]);
   await controller.dispose();
 });

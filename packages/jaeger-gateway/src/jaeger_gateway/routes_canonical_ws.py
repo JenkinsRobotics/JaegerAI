@@ -450,14 +450,15 @@ class CanonicalRpcAuthority:
         if params.title is not None and (not params.title.strip() or len(params.title) > 200):
             raise ContractValidationError(4000, "invalid_params: choose a title of 1 to 200 characters.", field_path="title")
         if params.archived is True and sid == self._store.dispatch_id:
-            queue = self._coordinator.queue_state(sid)
-            busy = bool(queue["active"] or queue["count"] or self._coordinator.active_generation(sid) > 0)
-            if busy:
-                raise ContractValidationError(4009, "cannot archive a busy chat")
             from .dispatch import archive_home
 
             try:
-                created = archive_home(self._store, sid)
+                if hasattr(self._coordinator, "archive_home"):
+                    created = self._coordinator.archive_home(sid)
+                else:
+                    queue = self._coordinator.queue_state(sid)
+                    busy = bool(queue["active"] or queue["count"] or self._coordinator.active_generation(sid) > 0)
+                    created = archive_home(self._store, sid, busy=busy)
             except ValueError as exc:
                 message = "cannot archive a busy chat" if str(exc) == "busy" else "stale target"
                 raise ContractValidationError(4009, message) from exc

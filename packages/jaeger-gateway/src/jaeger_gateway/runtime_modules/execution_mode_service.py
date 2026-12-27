@@ -233,12 +233,26 @@ def set_agent_mode(rt: Any, mode: str) -> dict[str, Any]:
 
 
 def get_effective_session_mode(rt: Any, session_id: str) -> AgentMode:
-    return rt._session_modes.get(session_id, rt._agent_mode)
+    if session_id in rt._session_modes:
+        return rt._session_modes[session_id]
+    store = getattr(rt, "store", None)
+    if store is not None and hasattr(store, "get_session"):
+        try:
+            row = store.get_session(session_id)
+            meta = row.get("metadata") if isinstance(row, Mapping) else None
+            saved = str(meta.get("session_mode") or "").strip().lower() if isinstance(meta, Mapping) else ""
+            if saved in ("agent", "plan", "chat"):
+                mode = AgentMode.parse(saved)
+                rt._session_modes[session_id] = mode
+                return mode
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read persisted session_mode for %s", session_id, exc_info=True)
+    return rt._agent_mode
 
 
 def get_session_mode(rt: Any, session_id: str) -> dict[str, Any]:
-    override = session_id in rt._session_modes
     mode = get_effective_session_mode(rt, session_id)
+    override = session_id in rt._session_modes
     return {"ok": True, "session_id": session_id, "mode": mode.value, "override": override}
 
 
@@ -252,6 +266,12 @@ def set_session_mode(rt: Any, session_id: str, mode: str) -> dict[str, Any]:
         effective = AgentMode.parse(cleaned)
         rt._session_modes[session_id] = effective
         override = True
+    store = getattr(rt, "store", None)
+    if store is not None and hasattr(store, "patch_session_metadata"):
+        try:
+            store.patch_session_metadata(session_id, {"session_mode": effective.value if override else None})
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not persist session_mode for %s", session_id, exc_info=True)
     payload = {"session_id": session_id, "mode": effective.value, "override": override}
     rt.global_bus.publish("session.mode_changed", payload)
     hub = getattr(rt, "hub", None)
