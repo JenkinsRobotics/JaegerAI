@@ -736,6 +736,10 @@ class TaskBoard:
                 return False
         return True
 
+    def _require_dependencies(self, conn: sqlite3.Connection, item: TaskBoardItem) -> None:
+        if item.needs and not self._needs_met(item.needs, self._all_items_unlocked(conn)):
+            raise BoardError("board_dependencies_pending", "Dependencies are not complete.")
+
     def _unlock_dependents(self, conn: sqlite3.Connection, now: float) -> list[str]:
         by_id = self._all_items_unlocked(conn)
         unlocked: list[str] = []
@@ -989,6 +993,8 @@ class TaskBoard:
                 if plan is not None and plan["state"] != "active":
                     raise BoardError("board_plan_paused", "This plan is paused.")
 
+            if act not in ("cancel", "reopen", "release", "fail", "request_changes"):
+                self._require_dependencies(conn, item)
             if act == "take":
                 if not is_disp or item.state != "ready":
                     raise BoardError("board_bad_move", f"Cannot take item in state {item.state}")
@@ -1157,6 +1163,12 @@ class TaskBoard:
                     raise BoardError("board_bad_move", "Item is already open.")
                 by_id = self._all_items_unlocked(conn)
                 new_state = "ready" if self._needs_met(item.needs, by_id) else "waiting"
+                for child in by_id.values():
+                    if item_id in child.needs and child.state == "ready":
+                        conn.execute(
+                            "UPDATE board_items SET state = 'waiting', updated_at = ? WHERE item_id = ?",
+                            (now, child.item_id),
+                        )
                 conn.execute(
                     """UPDATE board_items
                        SET state = ?, holder = '', holder_since = 0.0, attempts = 0,
@@ -1686,6 +1698,7 @@ class TaskBoard:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             item = self._require_item_unlocked(conn, item_id)
+            self._require_dependencies(conn, item)
             if item.state in BOARD_TERMINAL_STATES:
                 raise BoardError(
                     "board_bad_move",
@@ -1809,6 +1822,8 @@ class TaskBoard:
         with self._lock, self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             item = self._require_item_unlocked(conn, item_id)
+            if final_status == "approved":
+                self._require_dependencies(conn, item)
             clean_rev_id = str(review_id or "").strip()
             rev_row: sqlite3.Row | None = None
             if clean_rev_id:

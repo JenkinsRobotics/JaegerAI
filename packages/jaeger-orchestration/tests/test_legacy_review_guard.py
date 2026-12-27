@@ -45,3 +45,22 @@ def test_prior_approval_does_not_apply_to_reopened_work(tmp_path: Path):
     with pytest.raises(BoardError) as exc:
         board.move(key, "done", actor_kind="owner")
     assert exc.value.code == "board_review_required"
+
+
+def test_reopening_relocks_ready_child_until_fresh_approval(tmp_path: Path):
+    board = TaskBoard(tmp_path)
+    key = board.add_item(title='Build').item_id
+    child = board.add_item(title='Ship', needs=[key]).item_id
+    board.request_review(key, reviewer='qa')
+    board.decide_review(key, decision='approve', decided_by='qa')
+    assert board.get(child).state == 'ready'
+    board.move(key, 'reopen', actor_kind='owner')
+    board = TaskBoard(tmp_path)
+    assert board.get(child).state == 'waiting'
+    with pytest.raises(BoardError, match='Dependencies'):
+        board.move(child, 'done', actor_kind='dispatcher')
+    with pytest.raises(BoardError, match='Dependencies'):
+        board.request_review(child, reviewer='qa')
+    board.request_review(key, reviewer='qa')
+    board.decide_review(key, decision='approve', decided_by='qa')
+    assert board.get(child).state == 'ready'
