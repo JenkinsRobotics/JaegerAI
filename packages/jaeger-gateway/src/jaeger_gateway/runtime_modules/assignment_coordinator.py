@@ -144,39 +144,30 @@ def on_goal_status_changed(rt: Any, goal_id: str | None, status: str) -> dict[st
 
 
 def sync_goal_from_task_board(rt: Any, goal_id: str | None) -> bool:
-    """Mark a linked PersistentGoal completed when all of its TaskBoard items have settled to 'done'."""
+    """Mark a linked PersistentGoal completed only after board settlement and checkpoint acceptance."""
     gid = str(goal_id or "").strip()
     if not gid or not hasattr(rt, "task_board") or not hasattr(rt, "learning"):
         return False
-    target_goal_ids = [gid]
-    if gid.startswith("plan_"):
-        for plan in rt.task_board.list_plans(limit=60):
-            if plan.get("id") == gid:
-                src_gid = str((plan.get("source") or {}).get("goal_id") or "").strip()
-                if src_gid:
-                    target_goal_ids.append(src_gid)
-                break
-    items = rt.task_board.list_items(goal_id=gid, limit=100)
-    if not items or not all(it.state == "done" for it in items):
+    candidate_gid = rt.task_board.settled_goal_id(gid)
+    if not candidate_gid:
         return False
-    updated_any = False
-    for candidate_gid in target_goal_ids:
-        if candidate_gid.startswith("plan_"):
-            continue
-        goal_obj = next((g for g in rt.learning.list_goals(status=None) if g.goal_id == candidate_gid), None)
-        if goal_obj is not None and goal_obj.status == "active":
-            rt.learning.upsert_goal(
-                goal_id=goal_obj.goal_id,
-                domain=goal_obj.domain,
-                title=goal_obj.title,
-                status="completed",
-                priority=goal_obj.priority,
-                checkpoint={**(goal_obj.checkpoint or {}), "completed_via": "task_board", "completed_at": time.time()},
-                notes=goal_obj.notes,
-            )
-            on_goal_status_changed(rt, goal_obj.goal_id, "completed")
-            updated_any = True
-    return updated_any
+    goal_obj = next((g for g in rt.learning.list_goals(status=None) if g.goal_id == candidate_gid), None)
+    if goal_obj is None or goal_obj.status != "active":
+        return False
+    checkpoint = goal_obj.checkpoint or {}
+    if checkpoint.get("remaining") or checkpoint.get("verified", goal_obj.domain != "engineering") is not True:
+        return False
+    rt.learning.upsert_goal(
+        goal_id=goal_obj.goal_id,
+        domain=goal_obj.domain,
+        title=goal_obj.title,
+        status="completed",
+        priority=goal_obj.priority,
+        checkpoint={**(goal_obj.checkpoint or {}), "completed_via": "task_board", "completed_at": time.time()},
+        notes=goal_obj.notes,
+    )
+    on_goal_status_changed(rt, goal_obj.goal_id, "completed")
+    return True
 
 
 def _builtin_specialist_bot(agent_id: str) -> SpecialistBot | None:

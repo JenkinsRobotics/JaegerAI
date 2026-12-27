@@ -282,3 +282,46 @@ def test_instance_lock_syncs_and_cleans_gateway_pidfile(tmp_path: Path) -> None:
     assert int(pidfile.read_text(encoding="utf-8").strip()) == os.getpid()
     lock.release()
     assert not pidfile.exists()
+
+
+@pytest.mark.parametrize('checkpoint', [
+    {'verified': False, 'remaining': ['verify restore']},
+    {'verified': True, 'remaining': ['verify restore']},
+    {'verified': False}, {}, {'verified': 'false'},
+])
+def test_board_done_is_not_goal_acceptance(tmp_path: Path, checkpoint: dict) -> None:
+    ws = tmp_path / 'ws'
+    ws.mkdir()
+    rt = ModularGatewayRuntime(state_dir=tmp_path / 'state', workspace=ws, portable_core=True)
+    try:
+        goal = rt.learning.upsert_goal(domain='engineering', title='Guide and restore',
+                                       status='active', checkpoint=checkpoint)
+        item = rt.task_board.add_batch([dict(title='Write guide', goal_id=goal.goal_id,
+                                             for_bot='systems_principal')])[0]
+        rt.task_board.move(item.item_id, 'take', actor_kind='dispatcher', bot_id='systems_principal')
+        rt.task_board.move(item.item_id, 'done', text='Guide written')
+        assert not sync_goal_from_task_board(rt, goal.goal_id)
+        saved = next(g for g in rt.learning.list_goals(status=None) if g.goal_id == goal.goal_id)
+        assert saved.status == 'active'
+        assert saved.checkpoint == checkpoint
+    finally:
+        rt.close()
+
+
+def test_unfinished_task_outside_board_page(tmp_path: Path) -> None:
+    ws = tmp_path / 'ws'
+    ws.mkdir()
+    rt = ModularGatewayRuntime(state_dir=tmp_path / 'state', workspace=ws, portable_core=True)
+    try:
+        goal = rt.learning.upsert_goal(domain='engineering', title='Large project',
+                                       status='active', checkpoint={'verified': True})
+        for i in range(102):
+            item = rt.task_board.add_batch([dict(title=f'Step {i}', goal_id=goal.goal_id,
+                                                 for_bot='systems_principal')])[0]
+            if i == 0:
+                continue
+            rt.task_board.move(item.item_id, 'take', actor_kind='dispatcher', bot_id='systems_principal')
+            rt.task_board.move(item.item_id, 'done', text='Done')
+        assert not sync_goal_from_task_board(rt, goal.goal_id)
+    finally:
+        rt.close()

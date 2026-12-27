@@ -561,6 +561,23 @@ class TaskBoard:
             ).fetchall()
             return [self._plan_view(conn, row) for row in rows]
 
+    def settled_goal_id(self, link: str) -> str | None:
+        """Check direct and sibling plan items together, without UI pagination."""
+        with self._lock, self._connect() as conn:
+            row = conn.execute("""
+                WITH target(gid) AS (
+                    SELECT CASE WHEN substr(:link, 1, 5) = 'plan_' THEN
+                        (SELECT json_extract(source_json, '$.goal_id') FROM work_plans WHERE plan_id=:link)
+                        ELSE :link END
+                )
+                SELECT gid FROM target JOIN board_items b ON b.goal_id = gid OR b.goal_id IN (
+                    SELECT plan_id FROM work_plans WHERE json_extract(source_json, '$.goal_id') = gid
+                )
+                GROUP BY gid HAVING count(*) = sum(CASE WHEN b.state='done' THEN 1 ELSE 0 END)
+                    AND sum(CASE WHEN b.goal_id=:link THEN 1 ELSE 0 END) > 0
+            """, {"link": link}).fetchone()
+            return str(row[0]) if row and row[0] else None
+
     def list_open_goal_ids(self) -> set[str]:
         with self._lock, self._connect() as conn:
             rows = conn.execute("""SELECT DISTINCT goal_id FROM board_items
