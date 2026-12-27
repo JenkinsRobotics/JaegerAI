@@ -108,3 +108,23 @@ def test_restoration_requires_fresh_validation(tmp_path, pending):
         board.decide_review(child, decision='approve', decided_by='qa')
     board.decide_review(child, review_id=fresh, decision='approve', decided_by='qa')
     assert board.get(child).state == 'done'
+
+
+def test_delayed_changes_request_preserves_fresh_review(tmp_path):
+    board, parent, child = interrupted(tmp_path)
+    old = board.request_review(child, summary='obsolete')['review']['review_id']
+    board.move(parent, 'reopen', actor_kind='owner')
+    board.move(parent, 'done')
+    board.move(child, 'take', bot_id='worker')
+    fresh = board.request_review(child, summary='revalidated')['review']['review_id']
+    board = TaskBoard(tmp_path)
+    for callback in ({'review_id': old}, {}):
+        with pytest.raises(BoardError):
+            board.decide_review(child, decision='request_changes', decided_by='qa',
+                                feedback='delayed feedback', **callback)
+        assert board.get(child).state == 'for_review'
+        assert [r['review_id'] for r in board.list_reviews(item_id=child)
+                if r['status'] == 'pending'] == [fresh]
+    board.decide_review(child, review_id=fresh, decision='request_changes',
+                        decided_by='qa', feedback='current feedback')
+    assert board.get(child).state == 'ready'

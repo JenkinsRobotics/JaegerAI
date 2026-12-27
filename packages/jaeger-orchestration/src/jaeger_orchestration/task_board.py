@@ -1863,10 +1863,10 @@ class TaskBoard:
                 self._require_dependencies(conn, item)
             clean_rev_id = str(review_id or "").strip()
             # An item-only callback could belong to a superseded submission.
-            if final_status == "approved" and not clean_rev_id and conn.execute(
+            if not clean_rev_id and conn.execute(
                 "SELECT 1 FROM board_items WHERE item_id=? AND dependency_review != ''", (item_id,)
             ).fetchone():
-                raise BoardError("board_review_required", "Approve the fresh review by ID.")
+                raise BoardError("board_review_required", "Specify the current review ID for this decision.")
             rev_row: sqlite3.Row | None = None
             if clean_rev_id:
                 rev_row = conn.execute(
