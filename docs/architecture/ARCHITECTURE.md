@@ -1,211 +1,98 @@
-> **Classification:** CURRENT AUTHORITATIVE.
-> **Current product definition:** [`docs/PRODUCT.md`](../PRODUCT.md) — JaegerAI is the standalone intelligence stack, not a workspace hub. Thin clients -> Gateway (control plane only) -> intelligence (jaeger-agent + JaegerAI modules) -> JROS (body) / Aether (CAD/sim) / NAS (store), with policy enforced at tool boundaries in code by the authority kernel (`core/authority/kernel.py`): Tier 1 autonomous, Tier 2 act-and-notify, Tier 3 owner authorization (approval is the Tier 3 gate, not the default).
+# JaegerAI architecture
 
-# Jaeger Architecture (surviving design)
+> **Classification:** Master topology and ownership contract — review draft against `66bca550d`.
+> Scope: committed source, not uncommitted changes or installed behavior. For product scope see [PRODUCT](../PRODUCT.md) and [operating rules](../../AGENTS.md). Security and test details belong in [THREAT_MODEL](THREAT_MODEL.md) and [TEST_ARCHITECTURE](TEST_ARCHITECTURE.md). Update this map when a boundary changes; do not fork it in feature guides.
 
-**Branch:** `0.13-dev` (canonical)
-**Status:** Canonical contributor-facing architecture after the Master Architecture Completion program
-**Evidence rule:** `IMPLEMENTED` means code is on the production path. `EXPERIMENTAL` means a module and unit tests exist. `PLANNED` is not shipped. `DEPRECATED` must not be used. `VERIFIED` requires a named test command or live request id.
+## 1. End to end
 
-This document describes what actually survived.
+JaegerAI is the platform. Jaeger is the default primary agent; the operator can choose another identity. Clients, models, temporary workers and characters do not own that identity.
 
----
+Solid arrows describe the logical contract, not necessarily a direct call. Numbered paths below identify what was traced. Dashed arrows show an **unproven requirement**, not a new service. No path is certified live by this document.
 
-## 1. What Jaeger is
-
-Jaeger is a **persistent entity runtime** with a **control plane** and **clients**.
-
-```text
-MODEL != AGENT
-SESSION != AGENT
-CLIENT != AGENT
-DEVICE != AGENT
-
-PROPOSED ACTION != AUTHORIZED ACTION
-TOOL SUCCESS != VERIFIED SUCCESS
-
-MEMORY != CONTEXT WINDOW
-SUPPORTED != AVAILABLE
-AVAILABLE != AUTHORIZED
-
-ONE FACT = ONE AUTHORITATIVE OWNER
+```mermaid
+flowchart TD
+  U[Owner: Mac / iPhone / Nexus / CLI] --> G[Gateway: authenticate and route]
+  D[Devices / voice / vision] --> E[Perception and events]
+  E --> G
+  G --> T[Primary turn: AgentLoop]
+  M[Identity / memory / skills] --> T
+  T <--> P[Provider selection: local or cloud]
+  T -->|Reply| R[Session stream and notifications]
+  R --> U
+  T -->|Authorized objective| L[Learning: active goals and checkpoints]
+  T -->|Work plan| B[Task Board: dependencies and review]
+  C[Companion tick] --> I[Initiative: eligibility and cooldown]
+  L --> I
+  B -->|Exclude open goal IDs| I
+  I -->|Eligible non-board goal| A[Autonomous goal step]
+  A --> W[Subagent orchestrator]
+  B --> Q[Dispatcher: claim ready work]
+  Q --> H[Board worker coordinator]
+  H --> W
+  T -->|Direct delegation| W
+  W --> S[Specialist execution]
+  S --> P
+  T --> K{Tool permitted?}
+  S --> K
+  K -->|Request approval or deny| R
+  K -->|Allowed| X[Tools: workspace / browser / services / hardware]
+  X --> F[Artifacts and observations]
+  F --> T
+  F --> S
+  S --> V[Worker settlement and evidence]
+  V -->|Board reconciliation| B
+  V -->|Goal callback| L
+  V -->|Reactive wake| R
+  Z[Startup: resume and reconcile] --> B
+  Z --> Y[Assignment state]
+  Y --> H
+  L -.-> N[Account for every unfinished goal]
+  B -.-> N
+  V -.-> N
+  N -.->|Verified outcome or explicit blocker| R
 ```
 
-Jaeger remains the same entity across model, provider, conversation, interface, device, and restart. Identity for the operator instance is stored as `EntityIdentity` under the instance memory directory (e.g., `jaeger-entity-<uuid>`; tests use isolated ids).
+## 2. Source trace
 
----
+Paths below are relative to [Gateway runtime modules](../../packages/jaeger-gateway/src/jaeger_gateway/runtime_modules) unless linked. Line numbers refer to the baseline above. **Wired** means a call or binding exists; it does not prove the branch was taken.
 
-## 2. Primary topology
+1. **Turn — wired.** `turn_runner.py:609–628` constructs [AgentLoop](../../packages/jaeger-loop/src/jaeger_loop/loop.py) with the turn model, tool gate, memory, reliability, events, plan-mode and checkpoint middleware and streaming. The Gateway composes execution as well as serving clients. A model response is not authorization or durable state.
+2. **Initiative — wired.** `runtime_bootstrap.py:328–341` binds a work-item provider and `autonomous_goal_step`. `companion_activity.py:43–64` can return before evaluation; configured and goals-only evaluation differ. `autodream_coordinator.py:24–60` reads active learning goals, excludes running and board-owned IDs and applies eligibility and burst limits. Lines 170–359 include checkpoint writes and a direct spawn. An empty checkpoint alone does not prove missing persistence.
+3. **Board — wired separately.** `runtime_bootstrap.py:379–416` constructs assignment, resume, board, orchestrator and dispatcher objects and calls reconciliation. `subsystem_supervisor.py:376` starts dispatch on the relevant startup path. [TaskBoard](../../packages/jaeger-orchestration/src/jaeger_orchestration/task_board.py):581 and 2092 distinguish open ownership from dispatch eligibility. `board_worker_coordinator.py:101` reconciles results. A dispatcher pass starting zero workers is not by itself an error.
+4. **Other entries — audit pending.** Compare `assignment_coordinator.py:547`, `subagent_delegator.py:483`, `proactive_agenda.py:184` and `autodream_coordinator.py:336`. Shared spawn calls do not establish shared assignment tracking, cancellation, budget or recovery semantics. Do not consolidate until those differences are tested.
 
-```text
-CLIENTS
-  Mac (SwiftUI) | WebUI | CLI | TUI | Phone PWA | future Vision / robot
-        │
-        ▼
-CONTROL PLANE / GATEWAY     127.0.0.1:33418
-  auth, sessions, SSE, run control, approvals,
-  attachment HTTP, capability/model inventory projection
-        │
-        ▼
-PERSISTENT ENTITY RUNTIME   EntityRuntime (OWNER, resident=true)
-  Event Fabric → SelfState → Salience → Executive
-  → ContextCompiler → CognitionRouter → JaegerAgent (subordinate ReAct)
-  → PolicyKernel / AuthorityLayer → EffectLedger → Verification → Learning
-```
+## 3. One owner per fact
 
-| Role | Owner | Bind | Status |
-| :--- | :--- | :--- | :--- |
-| Control plane | `jaeger_ai.core.gateway.server` | `127.0.0.1:33418` | **IMPLEMENTED** |
-| Entity execution | `jaeger_ai.core.entity.runtime.EntityRuntime` | in Gateway process | **IMPLEMENTED** |
-| Subordinate ReAct | `packages/jaeger-agent` `JaegerAgent` | injected | **IMPLEMENTED** |
-| WebUI client | `jaeger_ai.core.gateway.webapp` (served by the Gateway) | `127.0.0.1:8790` | **IMPLEMENTED** |
-| Bridge client | `jaeger_ai.interfaces.bridge` | AF_UNIX | **IMPLEMENTED** |
-| CLI client | `jaeger` / `jaeger_ai.cli` | process | **IMPLEMENTED** |
-| Remote WebUI | Tailscale Serve `:8443` → loopback WebUI | tailnet | **IMPLEMENTED** (software). Physical iPhone **PLANNED** for Face ID/PWA/photo picker |
-| External Agentgateway | MCP `:8811` A2A `:8812` | `jaeger gateway` (not `daemon`) | **IMPLEMENTED**, separate process |
+| Fact | Owner or required boundary | Evidence level |
+|---|---|---|
+| Goal intent, status and goal checkpoint | Learning goal record, keyed by goal ID | Source trace 2 |
+| Dependencies, readiness, claim, review | Task Board item; plan IDs can map back to source goals | Source trace 3 |
+| Assignment lifecycle vs active worker | AssignmentRuntime vs SubagentOrchestrator; reconcile by IDs, not titles | Construction traced; coverage open |
+| Conversation vs identity | Gateway session vs operator instance identity | Contract; audit persistence separately |
+| Knowledge vs prompt | Durable memory and skills vs disposable turn context | Contract |
+| Permission vs effect | Policy decision before action; evidence after action | Contract; verify each adapter |
+| Completion | Acceptance criteria and independent observations, never exit status alone | Contract; enforcement open |
 
----
+Clients must not write Gateway SQLite. Keep persistence embedded, preserve owner priority and stop controls, and require explicit approval for external effects. Uncertain execution after restart requires reconciliation before replay. No proposed continuation mechanism may bypass review, spending limits or cancellation.
 
-## 3. Capability status
+## 4. Autonomy investigation and acceptance
 
-| Subsystem | Status | Evidence | Notes |
-| :--- | :--- | :--- | :--- |
-| Persistent identity | **IMPLEMENTED** | `EntityIdentity` + isolated UPAA tests | Survives provider swap |
-| Event Fabric | **IMPLEMENTED** | `SqliteEventStore` | Append-only experience |
-| Gateway sessions / SSE | **IMPLEMENTED** | Gateway daemon + WebUI proxy | Conversation projection, not identity |
-| Product-default runtime = Jaeger | **IMPLEMENTED / VERIFIED** | `dev/tests/jaeger_ai/core/test_runtime_truth.py`; live WebUI acceptance | Hermes remains explicit |
-| Attachments upload → cognition | **IMPLEMENTED / VERIFIED** | Gateway schema 5 + `inline_webui_text_attachments`; isolated document token `ATTACHMENT-TOKEN-9981` | WebUI does not write Gateway SQLite |
-| Canonical WorkState lifecycle | **IMPLEMENTED** (module) | (removed 2026-11-11 cleanup; module was unwired) | jaeger-agent RunStore mapped; residual Gateway helpers remain |
-| Control-plane vs runtime split | **IMPLEMENTED** (partial) | `run_subordinate_react` + `test_control_plane_consolidation.py` | Historical `_native_lead_turn` / `_sync_react` still in `server.py` |
-| Typed contracts | **IMPLEMENTED** (schemas) | `jaeger_ai.contract.schemas` | Not every wire frame validates yet |
-| State ownership map | **IMPLEMENTED** (doc + coordinator) | STATE_OWNERSHIP_MAP.md | Duplicate files may still exist; owner is the map |
-| ContextCompiler | **IMPLEMENTED** (EntityRuntime) | `execute_turn` constructs compiler | Budget/provenance unit-tested |
-| World-state / semantic knowledge | **IMPLEMENTED** (partial) | `jaeger_ai.core.world` + SemanticMemory | Observation ≠ claim ≠ fact in the new store; older WorldModel code still exists |
-| PolicyKernel | **IMPLEMENTED** | AuthorityLayer → kernel first | Fail-closed on kernel exception; some legacy policies still fail-open on import error |
-| Typed effects + verification | **IMPLEMENTED** (pipeline module) | `jaeger_ai.core.effects` + EffectLedger | `tool ok` is not objective verified |
-| Programmable capabilities | **EXPERIMENTAL** | `jaeger_ai.core.capabilities` unit tests | Not required by Gateway to run a turn |
-| Capability self-improvement | **EXPERIMENTAL** | lifecycle module | Must not write the kernel |
-| Multi-agent RuntimeHost | **EXPERIMENTAL** | `jaeger_ai.core.multi_agent` | Production topology is still one OWNER EntityRuntime |
-| Generic devices | **EXPERIMENTAL** | in-memory `DeviceRegistry` | Mac/Web/phone are clients today, not Device records |
-| Cognition profiles | **IMPLEMENTED** (inventory + profiles) | `canonical_runtime_inventory` is what WebUI `/api/models` uses | 8-state assessments are a library; live inventory is discovery |
-| Durable background tasks | **EXPERIMENTAL** (new) + **IMPLEMENTED** (legacy scheduler/board) | `jaeger_ai.core.tasks` vs existing scheduler | Two schedulers coexist; new store is not the production cron |
-| Unified trace | **IMPLEMENTED** (EntityRuntime) | `SqliteTraceStore` on `execute_turn` | Operator inspection CLI is thin |
-| External evaluation | **EXPERIMENTAL** | harness + adapters | No invented benchmark scores |
-| Fault injection / soak | **EXPERIMENTAL** | simulated harness | Does not SIGKILL operator Gateway |
-| Security hardening | **IMPLEMENTED** (library + tests) | `dev/scripts/run_tests.sh --security` | Threat model: [THREAT_MODEL.md](THREAT_MODEL.md) |
-| Test tiers | **IMPLEMENTED** | [TEST_ARCHITECTURE.md](TEST_ARCHITECTURE.md) | |
-| Platform extension CLI | **IMPLEMENTED** | `jaeger capability validate`, `jaeger provider doctor`, `jaeger device inspect` | Validate/inspect public contracts; device registry is experimental |
-| Clean-machine install | **EXPERIMENTAL** | isolated `JAEGER_STATE_DIR` test | Not a wiped macOS VM |
-| Physical iPhone | **PLANNED** | P3 acceptance in [docs/PRODUCT.md](docs/PRODUCT.md) | Software remote path exists |
+`list_open_goal_ids()` includes `waiting`, `ready`, `working`, `needs_person` and `for_review`, plus mapped source goals. A correctly paused review can therefore look like an idle project. **Incident cause unknown.** For one stalled goal capture the same-time goal checkpoint, matched plan and item states, live assignment, last tick decision, capacity and retry deadline. If there is no matching board item, check initiative admission before debugging the dispatcher.
 
----
+Required outcome: each authorized unfinished goal has one accountable route, a bounded retry or a visible blocker. Test a waiting dependency, review pause, stale claim, simultaneous manual/background dispatch, missing tools, provider backoff, sleep/restart and stop. Assert no duplicate effects, no replay of completed work and no new model call for an idle scan. Test manual and background consumers independently. Evaluate the existing dispatcher and supervisor before adding any timer.
 
-## 4. Execution lifecycle
+Donor comparisons (references only, not provenance): Hermes Agent `646c982ea7`, `hermes_cli/kanban_owner_recovery.py:134,248` checks ownership before reclaim. OpenClaw `ccf19297ace`, `src/cron/service.restart-catchup.test.ts:192,235,322,390` tests stale completion, removal, queued reservations and backoff. Adapt these scenarios to board and non-board recovery; do not import a second scheduler.
 
-Canonical WorkState (`jaeger_ai.core.runtime.lifecycle`):
+## 5. Package inventory
 
-```text
-CREATED → QUEUED → RUNNING → WAITING_FOR_APPROVAL → RUNNING → VERIFYING → COMPLETED
-                              WAITING_FOR_EVENT
-         FAILED | CANCELLED | INTERRUPTED | RECOVERABLE
-```
+Tracked directories under `packages/`, grouped for navigation, not a claim of startup or availability. Client roots: `apps/macos`, `apps/ios`, `frontend/nexus`. External device controllers, CAD, storage and third-party services are integration boundaries, not prerequisites for a turn.
 
-One client request should map to one durable run. Approval is a persisted suspended run with a wake key, not a thread blocked on an Event. Crash of a PID that owned a RUNNING run maps to INTERRUPTED.
+- **Turn and contracts:** [gateway](../../packages/jaeger-gateway), [loop](../../packages/jaeger-loop), [authority](../../packages/jaeger-authority), [contracts](../../packages/jaeger-contracts), [events](../../packages/jaeger-events), [protocols](../../packages/jaeger-protocols), [checkpoints](../../packages/jaeger-checkpoints), [reliability](../../packages/jaeger-reliability), [evals](../../packages/jaeger-evals)
+- **Reasoning and work:** [cognition](../../packages/jaeger-cognition), [memory](../../packages/jaeger-memory), [models](../../packages/jaeger-models), [orchestration](../../packages/jaeger-orchestration), [skills](../../packages/jaeger-skills), [worldview](../../packages/jaeger-worldview)
+- **Tools and integrations:** [acp](../../packages/jaeger-acp), [browser](../../packages/jaeger-browser), [channels](../../packages/jaeger-channels), [lsp](../../packages/jaeger-lsp), [macos](../../packages/jaeger-macos), [mcp](../../packages/jaeger-mcp), [tools](../../packages/jaeger-tools)
+- **Devices and presentation:** [avatar](../../packages/jaeger-avatar), [choreography](../../packages/jaeger-choreography), [design-tokens](../../packages/jaeger-design-tokens), [droid](../../packages/jaeger-droid), [embodiment-minecraft](../../packages/jaeger-embodiment-minecraft), [hardware](../../packages/jaeger-hardware), [kokoro-tts](../../packages/jaeger-kokoro-tts), [realtime](../../packages/jaeger-realtime), [satellite](../../packages/jaeger-satellite), [vision](../../packages/jaeger-vision), [wake](../../packages/jaeger-wake), [whisper-stt](../../packages/jaeger-whisper-stt)
+- **Domain features:** [business](../../packages/jaeger-business), [finance](../../packages/jaeger-finance), [shopping](../../packages/jaeger-shopping), [travel](../../packages/jaeger-travel), [youtube](../../packages/jaeger-youtube)
 
----
+## 6. Review boundary
 
-## 5. Authority, effect, verification
-
-```text
-ProposedAction
-    → PolicyKernel (identity, grants, protected targets, shell hooks, commissioning, tier)
-    → AuthorityLayer extra policies (allowlist, permissions, commissioning)
-    → ALLOW | DENY | MODIFY | REQUIRE_APPROVAL
-    → EffectIntent → EffectLedger → Execution → EffectResult
-    → VerificationRequest → VerificationResult (disk/git/process probe)
-```
-
-`pre_tool_call` is owned by PolicyKernel. HookedToolExecutor evaluates AuthorityLayer once and only fires shell hooks if authority was not evaluated.
-
----
-
-## 6. Memory and context
-
-```text
-Durable memory (Event Fabric, SemanticMemory, ReflexionStore, skills)
-        │
-        ▼
-ContextCompiler
-  SELECT → RANK → BUDGET → PROVENANCE → FORMAT
-        │
-        ▼
-Model context window  (throwaway)
-```
-
-Prompt context is not the persistence layer. Provider swap must not rewrite identity.
-
----
-
-## 7. State ownership (summary)
-
-See STATE_OWNERSHIP_MAP.md.
-
-| Fact | Authoritative owner |
-| :--- | :--- |
-| Identity | EntityIdentity JSON under instance memory |
-| Experience | SqliteEventStore |
-| Self state | projection from Event Fabric |
-| Execution / effects | Run store / EffectLedger |
-| Conversations | GatewaySessionStore |
-| Semantic knowledge | SemanticMemory (+ WorldStore for the new epistemic layer) |
-| Attachments | Gateway attachments table + workspace uploads |
-| Provider certification | certification matrix + live discovery overlay |
-
-WebUI must not open Gateway SQLite. Clients must not own entity identity.
-
----
-
-## 8. Providers
-
-Live certified baseline on this program:
-
-- Ollama local
-- Ollama Cloud
-- `kimi-k2.7-code:cloud` (REACT / VISION pass in the certification matrix)
-
-Code may mention OpenAI, Anthropic, Gemini, xAI, OpenRouter, Groq, DeepSeek, LM Studio, vLLM, Together, llama.cpp, MLX. Those are **SUPPORTED BY CODE** until discovery reports credentials, reachability, and certification. Missing credentials are `SUPPORTED — NOT LIVE TESTED`, not a test failure.
-
----
-
-## 9. Multi-agent and devices
-
-Production: **one** resident EntityRuntime OWNER in the Gateway process. CLI/WebUI/Bridge/MCP are ATTACHED_CLIENT.
-
-`RuntimeHost` can construct multiple EntityRuntime objects in tests (**EXPERIMENTAL**). Independent second agents are not a production operator feature.
-
-Devices: Mac, Web, and phone are **clients of the control plane**. `DeviceRegistry` is the generic contract for future sensors/robots (**EXPERIMENTAL**, in-memory).
-
----
-
-## 10. Answers that must not depend on which path you took
-
-1. **What is Jaeger?** Persistent entity runtime + control plane. Not the LLM, not the WebUI session.
-2. **Where is identity?** `EntityIdentity` in instance memory.
-3. **Who owns execution?** EntityRuntime in the Gateway OWNER process.
-4. **Who owns conversation state?** GatewaySessionStore.
-5. **Who owns execution state?** Run store / WorkState coordinator.
-6. **Who owns effects?** EffectLedger.
-7. **Who owns knowledge?** SemanticMemory / WorldStore (epistemic layer).
-8. **How is model context built?** ContextCompiler over durable state.
-9. **How do models change without changing identity?** Provider/model fields change; entity_id does not.
-10. **How does a client connect?** Authenticated Gateway/WebUI/Bridge/CLI as ATTACHED_CLIENT.
-11. **How does a device connect?** Today: as a client. Generic Device pairing is experimental.
-12. **Second agent?** RuntimeHost tests only; production is one OWNER.
-13. **Proposed → authorized?** PolicyKernel then AuthorityLayer.
-14. **How do we know success?** Independent verification probes, not tool return strings.
-15. **Crash resume?** Interrupted/recoverable WorkState + EffectLedger idempotency keys.
-16. **Learn a capability?** Experimental lifecycle; kernel paths stay protected.
-17. **Contributor extension?** Public contracts + `jaeger capability validate`.
-18. **Evaluate?** Isolated eval harness; no fabricated scores.
-19. **Clean install?** Isolated state dir proven; full wiped Mac not run here.
-20. **What is experimental?** Capabilities, RuntimeHost, DeviceRegistry, new DurableTaskManager, external eval/fault harnesses, physical iPhone.
+The old topology named `packages/jaeger-agent` and called a removed WorkState module implemented. Neither is an accepted source anchor here. Preserve prior status claims as historical evidence via `git show 66bca550d:docs/architecture/ARCHITECTURE.md`; do not inherit its verification labels. Before adoption, independently check each edge, especially provider return paths, approvals, startup, worker settlement and client delivery. Record a test command or live receipt before promoting any path to verified.
