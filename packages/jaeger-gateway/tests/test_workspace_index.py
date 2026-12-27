@@ -55,3 +55,14 @@ def test_index_removes_stale_rows_and_survives_reopen(tmp_path: pathlib.Path) ->
 def test_search_empty_query_returns_empty(tmp_path: pathlib.Path) -> None:
     store = GatewayStore(tmp_path / "gw.sqlite")
     assert store.search_indexed_files("   ") == []
+
+
+def test_partial_scan_keeps_unvisited_entries(tmp_path: pathlib.Path) -> None:
+    root = tmp_path / 'proj'
+    _make_tree(root)
+    store = GatewayStore(tmp_path / 'gw.sqlite')
+    store.index_directory(str(root))
+    stats = store.index_directory(str(root), max_files=1)
+    assert len(store.search_indexed_files('minecraft')) == 2
+    assert stats['truncated'] is True
+    assert store.index_directory(str(root), max_files=2)['truncated'] is False

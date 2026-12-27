@@ -51,11 +51,10 @@ class WorkspaceIndexRepository:
 
         pending: list[tuple[str, str, int, float, float, str]] = []
         unchanged = 0
+        truncated = False
         for dirpath, dirnames, filenames in os.walk(root_abs):
             dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
             for name in filenames:
-                if indexed + unchanged >= cap_files:
-                    break
                 path = os.path.join(dirpath, name)
                 try:
                     st = os.stat(path)
@@ -65,6 +64,9 @@ class WorkspaceIndexRepository:
                 if not os.path.isfile(path) or st.st_size > cap_bytes:
                     skipped += 1
                     continue
+                if indexed + unchanged >= cap_files:
+                    truncated = True
+                    break
                 seen.add(path)
                 prev = existing_meta.get(path)
                 if prev is not None and prev[0] == st.st_size and abs(prev[1] - st.st_mtime) < 1e-6:
@@ -88,10 +90,11 @@ class WorkspaceIndexRepository:
                             pending,
                         )
                     pending.clear()
-            if indexed + unchanged >= cap_files:
+            if truncated:
                 break
 
-        stale_paths = [p for p in existing_meta if p not in seen]
+        # A capped walk cannot establish that unvisited paths were deleted.
+        stale_paths = [] if truncated else [p for p in existing_meta if p not in seen]
         if pending or stale_paths:
             with self._db._lock, self._db.connect() as conn:
                 if pending:
@@ -103,7 +106,7 @@ class WorkspaceIndexRepository:
                     )
                 if stale_paths:
                     conn.executemany("DELETE FROM indexed_files WHERE path = ?", [(p,) for p in stale_paths])
-        return {"root": root_abs, "indexed": indexed + unchanged, "updated": indexed, "unchanged": unchanged, "skipped": skipped}
+        return {"root": root_abs, "indexed": indexed + unchanged, "updated": indexed, "unchanged": unchanged, "skipped": skipped, "truncated": truncated}
 
     def search_indexed_files(
         self,
