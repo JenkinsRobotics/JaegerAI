@@ -13,7 +13,6 @@ from __future__ import annotations
 import logging
 import re
 import threading
-from collections.abc import Mapping
 from typing import Any
 
 from ..store import resolve_dispatch_session_id
@@ -99,7 +98,7 @@ class ReactiveWakeCoordinator:
         try:
             if rt.governor.snapshot().get("estop_active"):
                 return False
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Governor snapshot unavailable in reactive wake check", exc_info=True)
         coord = rt.__dict__.get("coordinator")
         if coord is None or getattr(coord, "_closed", False):
@@ -235,6 +234,11 @@ class ReactiveWakeCoordinator:
         return True
 
     def _fire_session_wake(self, session_id: str, barrier_fn: Any) -> None:
+        if not self._can_wake(session_id):
+            with self._lock:
+                self._timers.pop(session_id, None)
+                self._pending_notes.pop(session_id, None)
+            return
         with self._lock:
             self._timers.pop(session_id, None)
             if self._closed or not barrier_fn():
@@ -247,9 +251,6 @@ class ReactiveWakeCoordinator:
             if not notes:
                 return
             self._depths[session_id] = depth + 1
-
-        if not self._can_wake(session_id):
-            return
         wake_body = "\n".join(notes)
         wake_prompt = (
             "[Reactive Worker Settlement — background workers finished]\n"
@@ -271,5 +272,7 @@ class ReactiveWakeCoordinator:
                 owner_authenticated=False,
                 system_wake=True,
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
+            with self._lock:
+                self._depths[session_id] = max(0, self._depths.get(session_id, 0) - 1)
             logger.debug("Reactive wake dispatch skipped for %s", session_id, exc_info=True)
