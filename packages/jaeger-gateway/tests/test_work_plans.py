@@ -153,6 +153,7 @@ async def test_http_owner_review_dispatch_and_persisted_receipt(tmp_path, monkey
 
     try:
         async with TestClient(TestServer(rt.build_app(auth=auth))) as client:
+            rt.board_dispatcher.stop()
             for i, prompt in enumerate([
                 "Outline how we would build a pipeline as an ongoing project, do not start yet.",
                 "Please don't build anything yet.",

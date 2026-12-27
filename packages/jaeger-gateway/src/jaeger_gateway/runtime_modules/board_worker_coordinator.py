@@ -333,6 +333,8 @@ def launch_board_assignment(
             if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None:
                 if asg.get("status") == "queued" and asg.get("outcome") == "continue":
                     if rt.task_board.is_plan_paused(item.goal_id):
+                        if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
+                            rt._active_board_items.pop(item.item_id, None)
                         rt.task_board.move(item.item_id, "release", actor_kind="dispatcher",
                                              text="Plan paused before the next slice.")
                         return
@@ -340,6 +342,8 @@ def launch_board_assignment(
                         rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600],
                     )
                     return
+                if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
+                    rt._active_board_items.pop(item.item_id, None)
                 if asg.get("outcome") == "stalled":
                     rt.task_board.move(
                         item.item_id,
