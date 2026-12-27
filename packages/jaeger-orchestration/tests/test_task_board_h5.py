@@ -113,3 +113,35 @@ def test_review_errors_and_queue_filters(tmp_path: Path) -> None:
     with pytest.raises(BoardError) as term_err:
         board.request_review(a.item_id, reviewer="alice")
     assert term_err.value.status == 409
+
+
+@pytest.mark.parametrize("actor", ["owner", "dispatcher"])
+def test_explicit_review_blocks_direct_completion_through_rework(tmp_path: Path, actor: str) -> None:
+    board = TaskBoard(tmp_path)
+    key = board.add_item(title="Build").item_id
+    child = board.add_item(title="Publish", needs=[key])
+    board.request_review(key, requested_by="builder", reviewer="qa")
+    for state in ("for_review", "ready"):
+        with pytest.raises(BoardError) as err:
+            board.move(key, "done", actor_kind=actor, verification={"status": "verified"})
+        assert err.value.status == 409
+        assert board.get(key).state == state
+        assert board.get(child.item_id).state == "waiting"
+        if state == "for_review":
+            board.decide_review(key, decision="request_changes", decided_by="qa", feedback="Fix")
+    board.move(key, "take", bot_id="builder")
+    with pytest.raises(BoardError):
+        board.move(key, "done", actor_kind="bot", actor_id="builder")
+    board.request_review(key, requested_by="builder", reviewer="qa")
+    board.decide_review(key, decision="approve", decided_by="qa")
+    assert board.get(child.item_id).state == "ready"
+
+
+def test_pending_review_cannot_complete_cancelled_item(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path)
+    key = board.add_item(title="Build").item_id
+    board.request_review(key, requested_by="builder", reviewer="qa")
+    board.move(key, "cancel", actor_kind="owner")
+    with pytest.raises(BoardError):
+        board.decide_review(key, decision="approve", decided_by="qa")
+    assert board.get(key).state == "cancelled"

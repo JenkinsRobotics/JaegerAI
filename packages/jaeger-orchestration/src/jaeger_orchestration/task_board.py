@@ -983,6 +983,13 @@ class TaskBoard:
                     raise BoardError("board_bad_move", f"Item is already {item.state}")
                 if not (is_owner or is_disp or is_holder):
                     raise BoardError("board_bad_move", "Only the owner or holding worker can mark done.")
+                # A request for changes returns work to ready, not to unreviewed.
+                latest = conn.execute(
+                    "SELECT status FROM board_reviews WHERE item_id = ? ORDER BY rowid DESC LIMIT 1",
+                    (item_id,),
+                ).fetchone()
+                if latest and latest["status"] != "approved":
+                    raise BoardError("board_review_required", "Resolve the outstanding review before completion.", status=409)
                 check = dict(verification or {"status": "not_requested"})
                 if item.completion and (is_holder or check.get("status") != "verified"):
                     raise BoardError("board_unverified", "The work owner must verify the required files before completion.")
@@ -1809,6 +1816,8 @@ class TaskBoard:
                     (item_id,),
                 ).fetchone()
 
+            if rev_row is not None and item.state != "for_review":
+                raise BoardError("board_bad_move", "Item is no longer awaiting review.", status=409)
             if rev_row is None:
                 if item.state != "for_review":
                     raise BoardError(
