@@ -188,10 +188,17 @@
 
 #root .nx-chat .nx-chat-main .nx-session-tabs [role=tablist] { flex: 1 1 auto; }
 #root .nx-chat .nx-chat-main .nx-session-tabs [role=tab] {
-  width: min(176px, 100% - 32px);
+  width: auto;
+  max-width: min(176px, 100%);
+  min-width: 0;
+  flex: 0 1 auto;
   font: 500 14px/20px var(--font-sans);
   padding-inline: 12px;
   border-radius: var(--radius-sm);
+}
+/* Compact / Duo cover: one truncated session tab duplicates the mobile header and sits under the trailing status island. */
+@media (max-width: 599px) {
+  #root .nx-chat .nx-chat-main > .nx-chat-bar { display: none; }
 }
 #root .nx-chat .nx-chat-bar .nx-chat-ctx {
   position: absolute;

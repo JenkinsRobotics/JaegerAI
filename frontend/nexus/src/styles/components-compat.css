@@ -1649,8 +1649,8 @@
       padding: 16px 14px 168px;
     }
     .nx-chat .nx-chat-composer {
-      left: 10px;
-      right: 10px;
+      left: calc(12px + var(--safe-left));
+      right: calc(12px + var(--safe-right));
     }
     .nx-chat .nx-chat-composer .nx-chat-input {
       font-size: 13.5px;
@@ -1677,18 +1677,28 @@
 
   /* Phone clearance above Floating Mobile Glass Capsule (< 600px) */
   @media (max-width: 599px) {
+    /* Desktop session tabs truncate to "Jaeg…" under the Duo status island and duplicate the mobile header. */
+    .nx-chat .nx-chat-main > .nx-chat-bar {
+      display: none;
+    }
+    .nx-chat .nx-chat-offline {
+      padding-right: calc(16px + var(--jaeger-status-trailing, 0px));
+    }
     .nx-chat .nx-chat-start {
       margin: auto auto calc(172px + var(--safe-bottom));
     }
     .nx-chat .nx-chat-transcript {
       padding: 16px 14px max(220px, calc(var(--nx-composer-clearance, 120px) + 104px + var(--safe-bottom)));
+      padding-top: max(16px, calc(var(--jaeger-status-island-bottom, 0px) - 48px - var(--safe-top)));
     }
     .nx-composer-fade {
       height: 184px;
     }
     .nx-chat .nx-chat-composer {
-      left: 10px;
-      right: 10px;
+      left: calc(12px + var(--safe-left));
+      right: calc(12px + var(--safe-right));
+      width: auto;
+      margin: 0;
       bottom: calc(76px + var(--safe-bottom));
     }
     .nx-chat .nx-chat-composer .nx-chat-input {

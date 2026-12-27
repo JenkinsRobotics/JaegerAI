@@ -237,11 +237,47 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     private func recordGeometry() {
-        let insets = view.safeAreaInsets
-        let safe = EdgeInsetsValue(top: insets.top, left: insets.left, bottom: insets.bottom, right: insets.right)
-        if scene.update(width: view.bounds.width, height: view.bounds.height, safeArea: safe) {
+        let resolved = measuredSafeArea()
+        if scene.update(
+            width: view.bounds.width,
+            height: view.bounds.height,
+            safeArea: resolved.insets,
+            statusTrailing: resolved.statusTrailing,
+            statusIslandBottom: resolved.statusIslandBottom
+        ) {
             forwardScene(force: false)
         }
+    }
+
+    /// `view.safeAreaInsets` plus the scene status-bar frame in view coordinates.
+    /// Duo external displays put the status cluster on the trailing edge; UIKit
+    /// often leaves `safeAreaInsets.right` at 0 for that overlay.
+    private func measuredSafeArea() -> SafeAreaResolver.Result {
+        let insets = view.safeAreaInsets
+        let safe = EdgeInsetsValue(
+            top: Double(insets.top),
+            left: Double(insets.left),
+            bottom: Double(insets.bottom),
+            right: Double(insets.right)
+        )
+        guard let window = view.window, let manager = window.windowScene?.statusBarManager else {
+            return SafeAreaResolver.resolve(
+                viewWidth: view.bounds.width, viewHeight: view.bounds.height, safeArea: safe,
+                statusBarHidden: true, statusBarX: 0, statusBarY: 0, statusBarWidth: 0, statusBarHeight: 0)
+        }
+        // statusBarFrame is in the scene screen's coordinate space.
+        let inWindow = window.convert(manager.statusBarFrame, from: nil)
+        let local = view.convert(inWindow, from: window)
+        return SafeAreaResolver.resolve(
+            viewWidth: Double(view.bounds.width),
+            viewHeight: Double(view.bounds.height),
+            safeArea: safe,
+            statusBarHidden: manager.isStatusBarHidden,
+            statusBarX: Double(local.origin.x),
+            statusBarY: Double(local.origin.y),
+            statusBarWidth: Double(local.size.width),
+            statusBarHeight: Double(local.size.height)
+        )
     }
 
     func forwardScene(force: Bool) {
@@ -249,7 +285,9 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         let payload = BridgeCodec.ScenePayload(
             geometry: geometry,
             safeArea: scene.safeArea,
-            appearance: JaegerShellChrome.appearance(for: traitCollection))
+            appearance: JaegerShellChrome.appearance(for: traitCollection),
+            statusTrailing: scene.statusTrailing,
+            statusIslandBottom: scene.statusIslandBottom)
         let json = BridgeCodec.sceneDetailJSON(payload)
         if !force && json == lastForwarded { return }
         lastForwarded = json
