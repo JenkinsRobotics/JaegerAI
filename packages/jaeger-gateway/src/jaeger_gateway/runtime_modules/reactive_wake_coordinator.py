@@ -263,8 +263,10 @@ class ReactiveWakeCoordinator:
         wake_prompt = (
             "[Reactive Worker Settlement — background workers finished]\n"
             f"{wake_body}\n\n"
-            "Synthesize the verified results above for the owner, run any final verification or next step if needed, "
-            "and report concisely. Do NOT re-run work that already succeeded."
+            "Do NOT stop with only 'Next step: ...' prose while active goals still have open work. "
+            "Act on the verified results above right now: dispatch the next specialist or Task Board item "
+            "(or schedule a check_back with made_progress=true if waiting on a long run), or explicitly mark the goal completed/blocked. "
+            "Do NOT re-run work that already succeeded. Keep your owner update concise."
         )
         coord = self._rt.coordinator
         try:

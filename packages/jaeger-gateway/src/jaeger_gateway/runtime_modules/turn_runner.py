@@ -751,8 +751,8 @@ def _execute_turn_inner(
                 pre_slice_guard=lambda: bool(rt.governor.snapshot().get("estop_active")),
                 history=loop.select_history(prompt, iter(recent_verbatim_newest)),
                 mailbox=active_mailbox,
-                goal_mode=bool(workflow_meta.get("goal_mode")),
-                allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode")),
+                goal_mode=bool(workflow_meta.get("goal_mode") or (prompt.lstrip().startswith("[Reactive Worker Settlement") and rt.learning.list_goals(status="active"))),
+                allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode") or prompt.lstrip().startswith("[Reactive Worker Settlement")),
             )
         except ProviderFailed as exc:
             return exc.result

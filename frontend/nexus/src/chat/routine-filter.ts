@@ -8,6 +8,9 @@ export const SYSTEM_SOURCES = new Set<string>([
   'bot_dm',
   'delegate_task',
   'subagent_handoff',
+  'check_back_result',
+  'reactive_worker_settlement',
+  'worker_settlement',
   'handoff',
   'handoff.sent',
   'handoff.result',
@@ -114,6 +117,16 @@ export function classifyMessage(msg: ClassifiableMessage): MessageClassification
     return 'system';
   }
 
+  const trimmed = (msg.content || '').trim();
+  if (msg.role === 'user' && trimmed.startsWith('[Reactive Worker Settlement')) {
+    return 'system';
+  }
+  if (
+    msg.role === 'assistant' &&
+    (trimmed.startsWith('**Check-back update (') || /^\*\*@[a-z0-9_.-]+\s+handoff\s+\(/i.test(trimmed))
+  ) {
+    return 'system';
+  }
   if (msg.role === 'assistant' && hasLegacyTelemetryDump(msg.content)) {
     return 'system';
   }

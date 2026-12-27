@@ -20,6 +20,7 @@ _GOAL_DEFER_RE = re.compile(
     r"if you(?:'d| would) like me to (?:proceed|continue|implement|run)|"
     r"no files(?:,\s*\w+)*(?:,?\s+or\s+\w+)?\s+were\s+(?:modified|changed|edited|touched)|"
     r"next step is (?:executing|implementing|running|building|starting)|"
+    r"(?:next step|next verification):\s+\S+|"
     r"awaiting (?:your |owner )?(?:confirmation|approval|go-ahead|switch)"
     r")\b",
     re.IGNORECASE,
