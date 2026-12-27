@@ -955,7 +955,8 @@ class AssignmentRuntime:
             conn,
             recipient=target,
             assignment_id=child.assignment_id,
-            kind="child_settled",
+            kind=("chief_resume" if not child.parent_id and child.requester == "chief"
+                  and child.origin == "person" and child.reply == "resume" else "child_settled"),
             payload={
                 "assignment_id": child.assignment_id,
                 "assignee": child.assignee,
@@ -1026,10 +1027,29 @@ class AssignmentRuntime:
         )
         return (parent_rec, items)
 
+    def pending_chief_wakes(self, assignment_id: str = "") -> list[dict[str, Any]]:
+        """Only new resume events; never replay pre-upgrade inbox history."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT id, assignment_id, payload_json FROM assignment_inbox
+                   WHERE recipient='chief' AND kind='chief_resume' AND delivered=0
+                   AND (?='' OR assignment_id=?) ORDER BY id LIMIT 16""",
+                (assignment_id, assignment_id),
+            ).fetchall()
+        return [{"id": row["id"], "assignment_id": row["assignment_id"],
+                 "payload": json.loads(row["payload_json"])} for row in rows]
+
+    def acknowledge_chief_wake(self, event_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            return conn.execute(
+                """UPDATE assignment_inbox SET delivered=1 WHERE id=? AND recipient='chief'
+                   AND kind='chief_resume' AND delivered=0""", (event_id,),
+            ).rowcount == 1
+
     def drain_inbox(self, recipient: str, *, limit: int = 20) -> list[dict[str, Any]]:
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                "SELECT * FROM assignment_inbox WHERE recipient = ? AND delivered = 0 ORDER BY id ASC LIMIT ?",
+                "SELECT * FROM assignment_inbox WHERE recipient = ? AND delivered = 0 AND kind != 'chief_resume' ORDER BY id ASC LIMIT ?",
                 (recipient, max(1, min(int(limit), 100))),
             ).fetchall()
             ids = [int(r["id"]) for r in rows]

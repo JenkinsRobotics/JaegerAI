@@ -149,6 +149,27 @@ class ReactiveWakeCoordinator:
             barrier_fn=lambda: not self._has_running_siblings_for_session(origin_session, exclude_agent_id=agent_id),
         )
 
+    def admit_chief_result(self, request_id: str, message: str) -> bool:
+        """Persist a turn before acknowledging the outbox. Never steer unrelated owner work."""
+        sid = resolve_dispatch_session_id(self._rt)
+        if not self._can_wake(sid):
+            return False
+        with self._lock:
+            depth = self._depths.get(sid, 0)
+            if self._closed or depth >= MAX_REACTIVE_WAKE_DEPTH:
+                return False
+            self._depths[sid] = depth + 1
+        try:
+            self._rt.coordinator.submit(
+                sid, message, request_id=request_id, multitask_strategy="enqueue",
+                owner_schedule_proposal_allowed=False, owner_authenticated=False, system_wake=True,
+            )
+        except Exception:
+            with self._lock:
+                self._depths[sid] = max(0, self._depths.get(sid, 0) - 1)
+            raise
+        return True
+
     def on_assignment_wake(self, *, session_id: str | None, summary_lines: list[str], dedup_key: str) -> bool:
         """Wake the dispatch chat when root `coordinate_bots` assignments settle."""
         target_sid = session_id or resolve_dispatch_session_id(self._rt)

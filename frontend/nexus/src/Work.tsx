@@ -889,13 +889,19 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
                       <div className="work-queue-top">
                         <span className="work-status" data-status={it.state}>{it.human_status || it.state}</span>
                         <strong>{it.title}</strong>
-                        {it.for_bot && !it.holder ? <span className="work-pill">{it.for_bot}</span> : null}
+                        {it.holder || it.for_bot ? <span className="work-pill">{it.holder || it.for_bot}</span> : null}
                         {(it.needs?.length ?? 0) > 0 && it.state === 'waiting' ? <span className="work-pill">waiting on {it.needs!.length}</span> : null}
                         <div className="work-actions" style={{ marginInlineStart: 'auto' }}>
                           <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'done', 'Marked done by owner')}>Done</button>
                           <button type="button" className="work-mini-btn" onClick={() => void moveBoardTask(it.item_id, 'cancel')}>Stop</button>
                         </div>
                       </div>
+                      {it.needs?.map(id => {
+                        const dep = allItems.find(row => row.item_id === id);
+                        return <p key={id} className="work-queue-note" style={{overflowWrap:'anywhere'}}>
+                          Depends on: {dep ? `${dep.title} · ${dep.holder || dep.for_bot || 'Unassigned'} · ${dep.human_status || dep.state}` : id}
+                        </p>;
+                      })}
                       {it.later_note && <p className="work-queue-note">Check-back note: {it.later_note}</p>}
                     </div>
                   ))}
