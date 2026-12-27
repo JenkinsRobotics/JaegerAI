@@ -2318,13 +2318,15 @@ class TaskBoardDispatcher:
     async def stop(self) -> None:
         self._running = False
         self.poke()
-        if self._task is not None:
-            self._task.cancel()
+        task = self._task
+        self._task = None
+        if task is not None:
+            task.cancel()
             try:
-                await self._task
-            except asyncio.CancelledError:
+                if task.get_loop() is asyncio.get_running_loop():
+                    await task
+            except (asyncio.CancelledError, RuntimeError):
                 pass
-            self._task = None
 
 
 @dataclass
