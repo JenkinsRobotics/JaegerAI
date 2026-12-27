@@ -191,6 +191,44 @@ export function groupSessionsByAgent<T extends { sessionId: string; agentId?: st
   return grouped;
 }
 
+/**
+ * Separates an agent's canonical persistent home session (`isDispatcher`/`isDispatch`/`isHome`/
+ * `sess_phone_home_<agent>`) from its child conversations so Nexus WebUI matches Hermes iOS
+ * (where the agent card opens the persistent home chat and the expanded list shows child chats).
+ */
+export function partitionPersistentHome<
+  T extends { sessionId: string; isDispatcher?: boolean; isDispatch?: boolean; isHome?: boolean },
+>(
+  sessions: T[],
+  agentId: string,
+  isPrimary: boolean,
+): { persistent: T | undefined; children: T[] } {
+  const normalized = agentId.trim().toLowerCase();
+  const homePrefix = `sess_phone_home_${normalized}`;
+  const isPrimaryDispatch = (s: T): boolean =>
+    Boolean(s.isDispatcher || s.isDispatch || s.sessionId === 'sess_jaeger_chat');
+  const isAnyHome = (s: T): boolean =>
+    isPrimary
+      ? Boolean(isPrimaryDispatch(s) || s.isHome || s.sessionId.startsWith('sess_phone_home_'))
+      : Boolean(s.isHome || s.sessionId === homePrefix);
+  let persistent: T | undefined;
+  const children: T[] = [];
+  for (const s of sessions) {
+    if (isAnyHome(s)) {
+      if (isPrimary) {
+        if (!persistent || (isPrimaryDispatch(s) && !isPrimaryDispatch(persistent))) {
+          persistent = s;
+        }
+      } else if (!persistent) {
+        persistent = s;
+      }
+    } else {
+      children.push(s);
+    }
+  }
+  return { persistent, children };
+}
+
 const WORKTREE_CHIP_MAX = 22;
 
 /**

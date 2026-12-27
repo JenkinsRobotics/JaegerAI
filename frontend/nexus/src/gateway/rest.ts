@@ -137,6 +137,12 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
     summary.title.toLowerCase().includes('· group only')
   ) {
     summary.isGroup = true;
+    const gid = text(meta?.group_id) || text(meta?.room_id);
+    if (gid) summary.groupId = gid;
+    if (Array.isArray(meta?.agent_ids)) {
+      const ids = meta.agent_ids.map((id) => text(id)).filter(Boolean);
+      if (ids.length > 0) summary.agentIds = ids;
+    }
   }
   if (Object.hasOwn(row, 'worktree')) {
     summary.worktree = typeof row.worktree === 'string' && row.worktree.trim() ? row.worktree.trim() : null;
@@ -347,6 +353,17 @@ export class RestClient {
 
   async deleteSession(sessionId: string): Promise<void> {
     await this.call<Json>('DELETE', `/v1/sessions/${encodeURIComponent(sessionId)}`);
+  }
+
+  /** Archive a primary home chat and return the replacement session. Never creates a chat itself. */
+  async archiveHomeSession(sessionId: string): Promise<SessionSummary> {
+    const id = sessionId.trim();
+    if (!id) throw new GatewayHttpError('Session id is required.', 400);
+    const data = await this.call<Json>('POST', `/v1/sessions/${encodeURIComponent(id)}/archive-home`, {});
+    if (data.ok !== true) throw new GatewayHttpError('Archive was not confirmed.', 502);
+    const summary = toSessionSummary(data.session);
+    if (!summary) throw new GatewayHttpError('Gateway archived the chat without a replacement session', 502);
+    return summary;
   }
 
   async branchSession(sessionId: string, opts: { messageId?: number; idempotencyKey?: string } = {}): Promise<SessionSummary> {

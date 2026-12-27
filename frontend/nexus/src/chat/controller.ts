@@ -102,7 +102,13 @@ export class ChatController {
     );
     await Promise.all([this.refreshHealth(), this.refreshSessions(), this.refreshModels(), this.refreshRouting()]);
     const interval = this.options.healthIntervalMs ?? 15_000;
-    if (interval > 0) this.healthTimer = setInterval(() => void this.refreshHealth(), interval);
+    if (!this.started) return;
+    if (interval > 0) this.healthTimer = setInterval(() => {
+      void this.refreshHealth();
+      this.syncVisibleSessions();
+    }, interval);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.syncVisibleSessions);
+    if (typeof window !== 'undefined') window.addEventListener('focus', this.syncVisibleSessions);
 
     if (this.options.startBlank && !this.state.sessionId) return;
     const current = this.state.sessionId;
@@ -135,12 +141,25 @@ export class ChatController {
       return;
     }
     if (event.type === 'history') this.historySeq++;
+    const wasDisconnected = event.type === 'connection' && event.state === 'open' && this.state.connection !== 'open';
     const tagged = event as GatewayEvent & { sessionId?: string };
     this.dispatch({ ...tagged, sessionId: tagged.sessionId ?? this.state.sessionId ?? undefined } as ChatAction);
+    if (wasDisconnected || event.type === 'message.complete') {
+      this.syncVisibleSessions();
+      if (event.type === 'message.complete' && this.state.sessionId) {
+        const activeSess = this.state.sessions.find((s) => s.sessionId === this.state.sessionId);
+        if (activeSess?.isGroup) {
+          void this.openSession(this.state.sessionId);
+        }
+      }
+    }
   }
 
   async dispose(): Promise<void> {
     this.started = false;
+    this.sessionListSeq++;
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.syncVisibleSessions);
+    if (typeof window !== 'undefined') window.removeEventListener('focus', this.syncVisibleSessions);
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.healthTimer) clearInterval(this.healthTimer);
@@ -179,9 +198,19 @@ export class ChatController {
     }
   }
 
+  private sessionListSeq = 0;
+  private syncingSessions = false;
+  private syncVisibleSessions = () => {
+    if (!this.started || this.syncingSessions || (typeof document !== 'undefined' && document.hidden)) return;
+    this.syncingSessions = true;
+    void this.refreshSessions().finally(() => { this.syncingSessions = false; });
+  };
+
   async refreshSessions(): Promise<void> {
+    const seq = ++this.sessionListSeq;
     try {
       const sessions = await this.gateway.listSessions();
+      if (seq !== this.sessionListSeq) return;
       this.dispatch({ type: 'sessions.loaded', sessions });
     } catch {
       // the list keeps its last value; the offline banner covers an unreachable gateway
@@ -454,6 +483,65 @@ export class ChatController {
   ): Promise<SessionContextSnapshot | null> {
     if (!this.gateway.updateSessionContext) return null;
     return await this.gateway.updateSessionContext(sessionId, patch);
+  }
+
+  /** The canonical persistent Jaeger chat, never a side conversation. */
+  private primaryPersistentSessionId(): string | null {
+    const home = this.state.sessions.find((session) => !session.archived && (session.isDispatcher || session.isDispatch || session.isHome || session.sessionId === 'sess_jaeger_chat'));
+    return home?.sessionId ?? null;
+  }
+
+  /** Re-read agent directory and persona after the primary chat is replaced. Failures do not create a chat. */
+  private async refreshIdentities(): Promise<void> {
+    const tasks: Promise<unknown>[] = [];
+    if (this.gateway.getIdentity) tasks.push(this.gateway.getIdentity().catch(() => undefined));
+    const listAgents = this.gateway.navigation?.agents;
+    if (listAgents) tasks.push(listAgents().catch(() => undefined));
+    await Promise.all(tasks);
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('nexus-identities-refresh'));
+  }
+
+  /**
+   * Archive the primary persistent chat and select the replacement the gateway returns.
+   * A failure leaves the current chat selected and does not create another one.
+   */
+  async archivePrimaryHome(sessionId?: string): Promise<SessionSummary | null> {
+    const id = (sessionId ?? this.primaryPersistentSessionId() ?? '').trim();
+    if (!id || !this.gateway.archiveHomeSession) {
+      this.dispatch({ type: 'error', message: 'Could not archive this chat. No new chat was created.' });
+      return null;
+    }
+    let replacement: SessionSummary;
+    try {
+      replacement = await this.gateway.archiveHomeSession(id);
+    } catch (e) {
+      this.dispatch({ type: 'error', message: `Could not archive this chat: ${errorMessage(e)}` });
+      return null;
+    }
+    if (!replacement?.sessionId || replacement.sessionId === id) {
+      this.dispatch({ type: 'error', message: 'Could not archive this chat. No new chat was created.' });
+      return null;
+    }
+    this.dispatch({
+      type: 'session.patch',
+      sessionId: id,
+      patch: { archived: true, isHome: false, isDispatcher: false, isDispatch: false },
+    });
+    const fresh: SessionSummary = {
+      ...replacement,
+      archived: false,
+      isHome: replacement.isHome ?? true,
+      isDispatcher: replacement.isDispatcher ?? true,
+    };
+    if (this.state.sessions.some((session) => session.sessionId === fresh.sessionId)) {
+      this.dispatch({ type: 'session.patch', sessionId: fresh.sessionId, patch: fresh });
+    } else {
+      this.dispatch({ type: 'session.added', session: fresh });
+    }
+    await this.selectSession(fresh.sessionId);
+    await this.refreshSessions();
+    await this.refreshIdentities();
+    return fresh;
   }
 
   /** Delete a conversation. If it was the open one, the most recent remaining conversation opens, or a new one starts. */

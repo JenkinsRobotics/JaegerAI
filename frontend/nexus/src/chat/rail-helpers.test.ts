@@ -12,6 +12,7 @@ import {
   classifySessionRunBucket,
   partitionSessionsByRunState,
   partitionIdleByAge,
+  partitionPersistentHome,
   groupSessionsByAgent,
   formatWorktreeChip,
 } from './rail-helpers.ts';
@@ -198,4 +199,31 @@ test('formatWorktreeChip strips paths, trims, returns null on empty, and truncat
   const formatted = formatWorktreeChip(`/tmp/wt/${long25}`);
   assert.equal(formatted, 'merge_antigravity_ses…');
   assert.equal(formatted?.length, 22);
+});
+
+test('partitionPersistentHome separates agent home chats from child chats to match Hermes iOS', () => {
+  const primaryList = [
+    { sessionId: 'sess_f6da926e11c2', title: 'Who are you', isDispatcher: true, isHome: true },
+    { sessionId: 'sess_c1', title: 'Child one' },
+    { sessionId: 'sess_c2', title: 'Child two' },
+  ];
+  const primary = partitionPersistentHome(primaryList, 'jaeger', true);
+  assert.equal(primary.persistent?.sessionId, 'sess_f6da926e11c2');
+  assert.deepEqual(primary.children.map((s) => s.sessionId), ['sess_c1', 'sess_c2']);
+
+  const peerList = [
+    { sessionId: 'sess_phone_home_robotics_architect', title: 'Bot Chat', isHome: true },
+    { sessionId: 'sess_r1', title: 'Actuator sizing' },
+  ];
+  const peer = partitionPersistentHome(peerList, 'robotics_architect', false);
+  assert.equal(peer.persistent?.sessionId, 'sess_phone_home_robotics_architect');
+  assert.deepEqual(peer.children.map((s) => s.sessionId), ['sess_r1']);
+
+  const emptyPeer = partitionPersistentHome(
+    [{ sessionId: 'sess_phone_home_robotics_architect', title: 'Bot Chat' }],
+    'robotics_architect',
+    false,
+  );
+  assert.equal(emptyPeer.persistent?.sessionId, 'sess_phone_home_robotics_architect');
+  assert.deepEqual(emptyPeer.children, []);
 });

@@ -429,3 +429,35 @@ test('settings.updated: conversational configuration update refreshes routing an
   await controller.dispose();
 });
 
+
+test('background session sync picks up phone changes without switching chats', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const fake = new FakeGateway();
+  const current = fake.addSession('Web');
+  const controller = new ChatController(fake);
+  await controller.start();
+  const phone = fake.addSession('Phone');
+  t.mock.timers.tick(15_000);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(controller.getState().sessions.some(s => s.sessionId === phone.sessionId));
+  assert.equal(controller.getState().sessionId, current.sessionId);
+  await controller.dispose();
+  const calls = fake.callsTo('listSessions').length;
+  t.mock.timers.tick(15_000);
+  assert.equal(fake.callsTo('listSessions').length, calls);
+});
+
+test('reconnect refreshes sessions so changes made on Hermes iOS appear immediately', async () => {
+  const fake = new FakeGateway();
+  const initial = fake.addSession('Web');
+  const controller = new ChatController(fake, { healthIntervalMs: 0 });
+  await controller.start();
+  const phone = fake.addSession('From Hermes iOS');
+  fake.emit({ type: 'connection', state: 'closed' });
+  fake.emit({ type: 'connection', state: 'open' });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.ok(controller.getState().sessions.some((s) => s.sessionId === phone.sessionId));
+  assert.equal(controller.getState().sessionId, initial.sessionId);
+  await controller.dispose();
+});
+

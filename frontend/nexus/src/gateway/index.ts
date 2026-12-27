@@ -402,6 +402,8 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       await rest.renameSession(sessionId, title);
     },
 
+    archiveHomeSession: (sessionId: string) => rest.archiveHomeSession(sessionId),
+
     async deleteSession(sessionId: string): Promise<void> {
       await rest.deleteSession(sessionId);
       if (sessionId === activeSessionId) {
