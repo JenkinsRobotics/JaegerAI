@@ -304,6 +304,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 goal_id=str(args.get("goal_id") or ""),
                 dedupe_key=str(args.get("dedupe_key") or ""),
                 assignee=str(args.get("assignee") or ""),
+                made_progress=bool(args.get("made_progress", False)),
             )
             return {
                 "ok": True,
@@ -329,6 +330,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "goal_id": {"type": "string", "description": "Optional parent goal_id so pausing/completing the goal auto-cancels this check-back."},
                 "dedupe_key": {"type": "string", "description": "Optional stable target key (e.g. 'comfyui:8188:smoke') to collapse repeated polls."},
                 "assignee": {"type": "string", "description": "Optional specialist agent_id (e.g. 'systems_principal', 'reliability_auditor') to handle this check-back instead of keyword guessing."},
+                "made_progress": {"type": "boolean", "default": False, "description": "Set true ONLY when this cycle produced verified progress (new commit, passing test, or resolved blocker) to reset the no-progress stall cap."},
             },
             "required": ["when", "note"],
         },

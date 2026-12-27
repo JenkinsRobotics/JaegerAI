@@ -21,7 +21,7 @@ from ..agent_registry import (
 )
 from ..store import AGENT_SESSION_ID
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
-from .assignment_reporting import _settlement_lines
+from .assignment_reporting import _reconcile_stalled_active_goals, _settlement_lines
 from .bot_dm_service import (
     append_agent_session,
     append_bot_dm_message,
@@ -641,9 +641,11 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
             attempt_note = (
                 f"\n[Check-back attempt {cb.attempt}/{cb.max_attempts}. "
                 + (
-                    "THIS IS THE FINAL ATTEMPT — do NOT schedule another check_back; summarize status or escalate with NEEDS INPUT.]"
+                    "THIS IS THE FINAL NO-PROGRESS ATTEMPT — if you did not land verified progress (commit/test pass), "
+                    "do NOT schedule another check_back; summarize status or escalate with NEEDS INPUT. "
+                    "Only pass made_progress=true if this cycle produced verified progress.]"
                     if cb.attempt >= cb.max_attempts
-                    else "Only schedule another check_back if real progress occurred; pass goal_id/dedupe_key.]"
+                    else "Only schedule another check_back if work remains; pass made_progress=true when this cycle landed a verified commit or test pass, plus goal_id/dedupe_key.]"
                 )
             )
             enq = rt.assignments.enqueue(
@@ -678,6 +680,9 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
             if asg.origin in ("board", "routine", "check_back"):
                 running_auto += 1
             fired_any = True
+
+    if auto_enabled and not fired_any and running_auto == 0:
+        _reconcile_stalled_active_goals(rt)
 
     rt.board_dispatcher.poke()
     return {"acted": fired_any, "summary": "Dispatched due check-back/assignment" if fired_any else ""}

@@ -55,6 +55,46 @@ def _maybe_retry_empty_first_step(
     return empty_retries + 1
 
 
+_BARE_INTENT_STEP1_RE = re.compile(
+    r"^(?:(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to)\s+)"
+    r"(?:start by|first|now|begin by|go ahead and|audit|inspect|check|investigate|trace|review|examine|locate|look into|read|run|fix|report back|summarize|verify)\b",
+    re.IGNORECASE,
+)
+_BARE_INTENT_FINDING_RE = re.compile(
+    r"(```|\b(?:but|however|already|proves?|proven|found|finding|verdict|confirmed|failed|passed|blocked|root cause|error:|traceback|line \d+|lines \d+)\b)",
+    re.IGNORECASE,
+)
+
+
+def _maybe_retry_bare_intent_first_step(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    content: str,
+    *,
+    step: int,
+    total_steps: int,
+    has_tools: bool,
+) -> str | None:
+    """Retry once with an action-forcing nudge if step 1 returns only a bare promise with zero tool calls."""
+    if not has_tools or step != 1 or step >= total_steps or len(ctx.tool_history) > 0:
+        return None
+    if int(ctx.metadata.get("_bare_intent_retries") or 0) >= 1:
+        return None
+    raw = (content or "").strip()
+    if not raw or len(raw) > 480 or _BARE_INTENT_FINDING_RE.search(raw):
+        return None
+    cleaned = re.sub(r"[*_`]+", "", raw).strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned) if s.strip()]
+    if not sentences or len(sentences) > 3 or not all(_BARE_INTENT_STEP1_RE.match(s) for s in sentences):
+        return None
+    ctx.metadata["_bare_intent_retries"] = 1
+    loop._emit("turn.bare_intent_retry", {"step": step})
+    return (
+        "[Action required] Do not narrate future intent without executing tools. "
+        "Call your first read/search/inspection tool now to gather real evidence, then report verified findings."
+    )
+
+
 def _maybe_goal_continuation_nudge(
     loop: AgentLoop,
     ctx: TurnContext,

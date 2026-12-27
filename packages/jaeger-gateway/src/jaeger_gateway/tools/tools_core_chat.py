@@ -286,6 +286,19 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
         source="jaeger-gateway",
     )
     reg(
+        "self_health_diagnose",
+        "Strictly read-only JaegerAI live health snapshot (git commit freshness, launchd status, tool parity, SQLite integrity/WAL, stuck jobs, Ollama connectivity, and RAM/governor state). Safe for read-only routines and reviewers.",
+        {"type": "object", "properties": {}},
+        lambda _args: runtime._self_health(
+            action="diagnose",
+            restart_if_stale=False,
+            reset_chat=False,
+            session_id=None,
+        ),
+        read_only=True,
+        source="jaeger-gateway",
+    )
+    reg(
         "agent_bus",
         (
             "Direct agent-to-agent messaging & graceful restart coordination bus (separate from the owner's main chat). "

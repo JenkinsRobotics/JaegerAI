@@ -343,4 +343,55 @@ class WorktreeManager:
         }
 
 
-__all__ = ["WorktreeInfo", "WorktreeManager"]
+def git_inspect_repo(
+    repo_path: Path,
+    *,
+    action: str = "status",
+    ref: str = "",
+    path: str = "",
+    max_lines: int = 200,
+    max_chars: int = 24_000,
+) -> dict[str, Any]:
+    """Strictly read-only git inspection (show, diff, status, log, branch, rev_parse) safe for reviewers."""
+    repo = _repo(repo_path)
+    act = str(action or "status").strip().lower()
+    clean_ref = str(ref or "").strip()
+    clean_path = str(path or "").strip()
+    if clean_ref.startswith("-"):
+        raise ValueError("git ref must not start with '-'")
+    if clean_path.startswith("-"):
+        raise ValueError("git path must not start with '-'")
+    cap_lines = max(1, min(int(max_lines or 200), 500))
+    cap_chars = max(256, min(int(max_chars or 24_000), 64_000))
+    if act == "status":
+        cmd = ["status", "-sb"]
+    elif act == "show":
+        target = clean_ref or "HEAD"
+        cmd = ["show", "--stat", "--patch", target]
+        if clean_path:
+            cmd.extend(["--", clean_path])
+    elif act == "diff":
+        cmd = ["diff"]
+        if clean_ref:
+            cmd.append(clean_ref)
+        if clean_path:
+            cmd.extend(["--", clean_path])
+    elif act == "log":
+        cmd = ["log", f"-n{min(cap_lines, 50)}", "--oneline", "--decorate"]
+        if clean_ref:
+            cmd.append(clean_ref)
+        if clean_path:
+            cmd.extend(["--", clean_path])
+    elif act == "branch":
+        cmd = ["branch", "-vv"]
+    elif act == "rev_parse":
+        cmd = ["rev-parse", clean_ref or "HEAD"]
+    else:
+        raise ValueError(f"Unsupported git_inspect action: {act!r} (use show, diff, status, log, branch, rev_parse)")
+    raw = _git(cmd, cwd=repo)
+    truncated = len(raw) > cap_chars
+    out = raw[:cap_chars]
+    return {"ok": True, "action": act, "repo": str(repo), "output": out, "truncated": truncated}
+
+
+__all__ = ["WorktreeInfo", "WorktreeManager", "git_inspect_repo"]

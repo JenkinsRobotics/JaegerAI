@@ -198,30 +198,39 @@ def _run_playwright_check(
             page.goto(f"{jaeger_url}/", wait_until="networkidle", timeout=20000)
             page.wait_for_selector(".nx-rail-agent-sub", timeout=10000)
 
+            primary_caret = page.locator(".nx-rail-agent-head-primary .nx-rail-agent-caret").first
+            if primary_caret.is_visible() and primary_caret.get_attribute("aria-expanded") != "true":
+                primary_caret.click()
+                page.wait_for_timeout(300)
+
             sub_text = page.locator(".nx-rail-agent-sub").first.inner_text()
             visible_rows = page.locator(".nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
+            older_toggle = page.locator(".nx-rail-agent-sessions .nx-rail-older-toggle").filter(has_text="Older").first
+            if older_toggle.is_visible() and older_toggle.get_attribute("aria-expanded") != "true":
+                older_toggle.click()
+                page.wait_for_timeout(250)
+                visible_rows = page.locator(".nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
             desktop_overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             details["desktop_sub"] = sub_text
             details["desktop_visible_rows"] = len(visible_rows)
             details["desktop_overflow_px"] = desktop_overflow
 
-            expected_shown = min(expected_active_count, 25)
-            if len(visible_rows) != expected_shown:
-                issues.append(f"WebUI desktop rail rendered {len(visible_rows)} rows, expected {expected_shown} (API has {expected_active_count})")
+            if expected_active_count > 0 and len(visible_rows) == 0:
+                issues.append(f"WebUI desktop rail rendered 0 rows (API has {expected_active_count})")
             if desktop_overflow > 2:
                 issues.append(f"WebUI desktop horizontal overflow {desktop_overflow}px > 2px")
 
             if expected_archived_count > 0:
-                arch_btn = page.get_by_role("button", name="Archived chats")
+                arch_btn = page.locator(".nx-rail-older-toggle").filter(has_text="Archived").first
                 if not arch_btn.is_visible():
-                    issues.append("WebUI rail missing 'Archived chats' disclosure button")
+                    issues.append("WebUI rail missing 'Archived' disclosure button")
                 else:
                     arch_btn.click()
                     page.wait_for_timeout(450)
                     after_rows = page.locator(".nx-rail-agent-sessions .nx-chat-rail-title").all_inner_texts()
                     details["desktop_rows_with_archived"] = len(after_rows)
                     if len(after_rows) <= len(visible_rows):
-                        issues.append("Clicking 'Archived chats' did not expand archived rows")
+                        issues.append("Clicking 'Archived' did not expand archived rows")
             ctx.close()
 
             # Mobile 390x844

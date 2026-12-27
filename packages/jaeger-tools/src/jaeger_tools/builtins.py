@@ -374,6 +374,40 @@ def register_builtin_tools(
         tags=("git", "worktree", "isolation", "coder", "branch"),
     ))
 
+    def _git_inspect(args: Mapping[str, Any]) -> ToolResult:
+        from .worktree import git_inspect_repo
+
+        raw_repo = str(args.get("repo_path") or "").strip()
+        repo = _safe_resolve(ws, raw_repo, allow_outside_workspace=_full_access()) if raw_repo else ws
+        res = git_inspect_repo(
+            repo,
+            action=str(args.get("action") or "status"),
+            ref=str(args.get("ref") or ""),
+            path=str(args.get("path") or ""),
+            max_lines=int(args.get("max_lines") or 200),
+        )
+        return ToolResult("git_inspect", True, output=json.dumps(res, ensure_ascii=False))
+
+    _add(ToolSpec(
+        name="git_inspect",
+        description="Read-only Git inspection (show commit/patch, diff, status, log, branch, rev_parse) safe for read-only reviewers and audits.",
+        schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["show", "diff", "status", "log", "branch", "rev_parse"], "default": "status"},
+                "ref": {"type": "string", "description": "Optional commit SHA, ref, or range (e.g. 'ff306c68d' or 'HEAD~1..HEAD')."},
+                "path": {"type": "string", "description": "Optional repo-relative path filter."},
+                "repo_path": {"type": "string", "description": "Optional repository or worktree path (defaults to workspace)."},
+                "max_lines": {"type": "integer", "default": 200},
+            },
+            "required": ["action"],
+        },
+        handler=_git_inspect,
+        tier="read_only",
+        read_only=True,
+        tags=("git", "review", "audit", "diff", "inspect", "code"),
+    ))
+
     # 6. glob + search_files + repo_map
     def _glob(args: Mapping[str, Any]) -> ToolResult:
         return glob_files(

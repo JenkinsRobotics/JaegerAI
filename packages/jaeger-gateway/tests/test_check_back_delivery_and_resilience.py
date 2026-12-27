@@ -241,3 +241,108 @@ def test_grok_stream_deduplicates_whole_messages_and_appends_result_suffix() -> 
         m._consume_stream_line(json.dumps(ev), chunks, usage)  # noqa: SLF001
     assert "".join(chunks) == "I'll inspect the assigned log. Found timeout. Fix verified."
 
+
+def test_progress_aware_check_back_resets_stall_cap(tmp_path: Path) -> None:
+    import pytest
+    from jaeger_orchestration.task_board import CheckBackStore
+
+    store = CheckBackStore(tmp_path)
+    t = 1_700_000_000.0
+    for i in range(6):
+        cb = store.schedule(
+            when="in 1 minute",
+            note="Overnight CI loop",
+            goal_id="goal_overnight",
+            dedupe_key="overnight_ci",
+            made_progress=True,
+            max_attempts=3,
+            now=t + i * 120.0,
+        )
+        assert cb.attempt == 1
+        assert len(store.claim_due(now=t + i * 120.0 + 70.0)) == 1
+    # Now 3 consecutive no-progress cycles hit the cap of 3
+    for j in range(3):
+        cb = store.schedule(
+            when="in 1 minute",
+            note="Overnight CI loop",
+            goal_id="goal_overnight",
+            dedupe_key="overnight_ci",
+            made_progress=False,
+            max_attempts=3,
+            now=t + 1000.0 + j * 400.0,
+        )
+        assert cb.attempt == j + 1
+        assert len(store.claim_due(now=cb.due_at + 1.0)) == 1
+    with pytest.raises(ValueError, match="Check-back chain cap reached"):
+        store.schedule(
+            when="in 1 minute",
+            note="Overnight CI loop",
+            goal_id="goal_overnight",
+            dedupe_key="overnight_ci",
+            made_progress=False,
+            max_attempts=3,
+            now=t + 2500.0,
+        )
+
+
+def test_bare_intent_step_one_nudges_tool_execution(tmp_path: Path) -> None:
+    from jaeger_loop.loop import AgentLoop
+    from jaeger_models.router import ReplayModel
+
+    reg = ToolRegistry(workspace=tmp_path)
+    reg.register(ToolSpec(
+        name="read_file", description="Read", schema={"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]},
+        handler=lambda _a: ToolResult("read_file", True, output="verified_evidence_123"), read_only=True,
+    ))
+    model = ReplayModel([
+        {"content": "I'll inspect a.txt and trace the failure.", "tool_calls": []},
+        {"content": "", "tool_calls": [{"id": "c1", "name": "read_file", "arguments": {"path": "a.txt"}}]},
+        {"content": "Confirmed verified_evidence_123.", "tool_calls": []},
+    ])
+    loop = AgentLoop(model=model, tools=reg, workspace=tmp_path)
+    res = loop.run_turn("Inspect a.txt", max_steps=6)
+    assert res["verdict"] == "complete"
+    assert "verified_evidence_123" in res["content"]
+    assert len(res["tool_calls"]) == 1
+
+
+def test_read_only_git_inspect_and_self_health_diagnose_registered(tmp_path: Path) -> None:
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state", portable_core=False)
+    try:
+        git_spec = rt.tools._tools.get("git_inspect")  # noqa: SLF001
+        health_spec = rt.tools._tools.get("self_health_diagnose")  # noqa: SLF001
+        assert git_spec is not None and git_spec.read_only is True
+        assert health_spec is not None and health_spec.read_only is True
+    finally:
+        rt.close()
+
+
+def test_goal_watchdog_nudges_stalled_active_goal_once(tmp_path: Path) -> None:
+    import time
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.runtime_modules.assignment_reporting import _reconcile_stalled_active_goals
+
+    rt = ModularGatewayRuntime(workspace=tmp_path, state_dir=tmp_path / "state", portable_core=True)
+    try:
+        t_now = time.time()
+        rt.learning.upsert_goal(
+            goal_id="goal_stalled_1",
+            domain="engineering",
+            title="Finish 0.1.0 CI",
+            status="active",
+            priority=1,
+            checkpoint={"last_auto_at": t_now - 3600.0},
+            notes="Still 2 tasks left",
+        )
+        t0 = t_now + 3600.0
+        assert _reconcile_stalled_active_goals(rt, now=t0, cooldown_s=1800.0) is True
+        pending = rt.check_backs.list_items(status="pending")
+        assert len(pending) == 1 and pending[0].goal_id == "goal_stalled_1"
+        # Cooldown + pending check-back prevents duplicate nudge
+        assert _reconcile_stalled_active_goals(rt, now=t0 + 60.0, cooldown_s=1800.0) is False
+    finally:
+        rt.close()
+
+

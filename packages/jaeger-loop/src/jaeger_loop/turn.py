@@ -24,6 +24,7 @@ from .turn_harness import (
     _drain_step_mailbox,
     _finalize_step_budget_exhausted,
     _maybe_goal_continuation_nudge,
+    _maybe_retry_bare_intent_first_step,
     _maybe_retry_empty_first_step,
     _start_liveness_watchdog,
 )
@@ -680,6 +681,9 @@ def execute_turn(
                         lsp_checked=lsp_checked, quality_checked=quality_checked, quality_baseline=quality_baseline,
                     ):
                         ctx.messages.append({"role": "user", "content": nudge, "_synthetic_nudge": True})
+                        continue
+                    if intent_nudge := _maybe_retry_bare_intent_first_step(loop, ctx, content, step=step, total_steps=total_steps, has_tools=bool(available_tool_names)):
+                        ctx.messages.append({"role": "user", "content": intent_nudge, "_synthetic_nudge": True})
                         continue
                     if goal_mode:
                         if goal_nudge := _maybe_goal_continuation_nudge(

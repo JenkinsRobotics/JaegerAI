@@ -2480,6 +2480,7 @@ class CheckBackStore:
                 ("max_attempts", "INTEGER NOT NULL DEFAULT 5"),
                 ("delivery_pending", "INTEGER NOT NULL DEFAULT 0"),
                 ("assignee", "TEXT NOT NULL DEFAULT ''"),
+                ("made_progress", "INTEGER NOT NULL DEFAULT 0"),
             )
             for col_name, col_def in migrations:
                 if col_name not in cols:
@@ -2497,6 +2498,7 @@ class CheckBackStore:
         goal_id: str = "",
         dedupe_key: str = "",
         assignee: str = "",
+        made_progress: bool = False,
         max_attempts: int = 5,
         now: float | None = None,
     ) -> CheckBackItem:
@@ -2507,8 +2509,10 @@ class CheckBackStore:
         due_at = parse_check_back_when(when, now=t)
         clean_goal = str(goal_id or "").strip()[:100]
         clean_assignee = str(assignee or "").strip()[:80]
+        progress_flag = 1 if made_progress else 0
         dkey = _compute_check_back_key(clean_note, goal_id=clean_goal, dedupe_key=dedupe_key)
         cap = max(1, min(int(max_attempts or 5), 10))
+        hard_ceiling = max(cap * 4, 24)
         cid = f"cb_{uuid.uuid4().hex[:8]}"
         with self._lock, self._connect() as conn:
             # 1. Semantic dedupe against any existing pending check-back targeting the same resource/goal
@@ -2519,37 +2523,48 @@ class CheckBackStore:
                 )
                 if ex_dkey == dkey:
                     ex_attempt = max(1, int(existing["attempt"] or 1))
-                    floor_s = _BACKOFF_FLOORS_S[min(ex_attempt - 1, len(_BACKOFF_FLOORS_S) - 1)]
+                    floor_s = _BACKOFF_FLOORS_S[0] if made_progress else _BACKOFF_FLOORS_S[min(ex_attempt - 1, len(_BACKOFF_FLOORS_S) - 1)]
                     eff_due = max(due_at, t + floor_s)
                     conn.execute(
                         """UPDATE check_backs
                            SET when_text = ?, due_at = ?, note = ?, if_condition = ?,
                                session_id = COALESCE(NULLIF(?, ''), session_id),
                                goal_id = COALESCE(NULLIF(?, ''), goal_id), dedupe_key = ?,
-                               assignee = COALESCE(NULLIF(?, ''), assignee)
+                               assignee = COALESCE(NULLIF(?, ''), assignee),
+                               made_progress = CASE WHEN ? = 1 THEN 1 ELSE made_progress END
                            WHERE check_id = ?""",
                         (str(when).strip()[:80], eff_due, clean_note, str(if_condition or "")[:300],
-                         str(session_id or "").strip(), clean_goal, dkey, clean_assignee, str(existing["check_id"])),
+                         str(session_id or "").strip(), clean_goal, dkey, clean_assignee, progress_flag, str(existing["check_id"])),
                     )
                     row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (str(existing["check_id"]),)).fetchone()
                     return self._row_to_item(row)
 
-            # 2. Chain retry cap & exponential backoff over recent fired check-backs (last 2 hours)
+            # 2. Progress-aware chain cap & backoff over recent fired check-backs (last 2 hours)
             window_start = t - 7200.0
-            recent_fired = int(
-                conn.execute(
-                    """SELECT COUNT(*) AS c FROM check_backs
-                       WHERE status = 'fired' AND fired_at >= ? AND dedupe_key = ?""",
-                    (window_start, dkey),
-                ).fetchone()["c"]
-            )
-            attempt = recent_fired + 1
+            recent_rows = conn.execute(
+                """SELECT made_progress FROM check_backs
+                   WHERE status = 'fired' AND fired_at >= ? AND dedupe_key = ?
+                   ORDER BY fired_at DESC""",
+                (window_start, dkey),
+            ).fetchall()
+            if len(recent_rows) >= hard_ceiling:
+                raise ValueError(
+                    f"Check-back safety ceiling reached ({hard_ceiling} runs in 2h for '{dkey[:60]}'). "
+                    "Escalate to owner or pause the goal instead of polling again."
+                )
+            stalled_streak = 0
+            if not made_progress:
+                for rr in recent_rows:
+                    if int(rr["made_progress"] or 0):
+                        break
+                    stalled_streak += 1
+            attempt = stalled_streak + 1
             if attempt > cap:
                 raise ValueError(
                     f"Check-back chain cap reached ({cap} attempts in 2h for '{dkey[:60]}'). "
                     "Escalate to owner or pause the goal instead of polling again."
                 )
-            floor_s = _BACKOFF_FLOORS_S[min(attempt - 1, len(_BACKOFF_FLOORS_S) - 1)]
+            floor_s = _BACKOFF_FLOORS_S[0] if made_progress else _BACKOFF_FLOORS_S[min(attempt - 1, len(_BACKOFF_FLOORS_S) - 1)]
             eff_due = max(due_at, t + floor_s)
 
             pending = int(
@@ -2560,8 +2575,8 @@ class CheckBackStore:
             conn.execute(
                 """INSERT INTO check_backs(
                        check_id, session_id, when_text, due_at, note, if_condition,
-                       status, created_at, goal_id, dedupe_key, attempt, max_attempts, assignee
-                   ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
+                       status, created_at, goal_id, dedupe_key, attempt, max_attempts, assignee, made_progress
+                   ) VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     cid,
                     str(session_id or "sess_jaeger_chat"),
@@ -2575,6 +2590,7 @@ class CheckBackStore:
                     attempt,
                     cap,
                     clean_assignee,
+                    progress_flag,
                 ),
             )
             row = conn.execute("SELECT * FROM check_backs WHERE check_id = ?", (cid,)).fetchone()
