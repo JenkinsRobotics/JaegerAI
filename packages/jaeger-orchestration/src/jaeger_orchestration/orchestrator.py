@@ -31,6 +31,29 @@ from typing import Any
 from jaeger_contracts import EventBusPort, ExecutionLoopPort, SandboxProfile
 
 
+_BARE_INTENT_CLAUSE_RE = re.compile(
+    r"^(?:(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to)\s+)"
+    r"(?:start by|first|now|begin by|go ahead and|audit|inspect|check|investigate|trace|review|examine|locate|look into|read|run|fix|report back|summarize|verify)\b",
+    re.IGNORECASE,
+)
+_SUBSTANTIVE_FINDING_RE = re.compile(
+    r"(```|\b(?:but|however|already|proves?|proven|found|finding|verdict|confirmed|failed|passed|blocked|root cause|error:|traceback|line \d+|lines \d+)\b)",
+    re.IGNORECASE,
+)
+
+
+def _is_bare_intent_promise(text: str) -> bool:
+    """Return True when a 1-step, zero-tool reply only promises future inspection with no findings."""
+    raw = str(text or "").strip()
+    if not raw or len(raw) > 480 or _SUBSTANTIVE_FINDING_RE.search(raw):
+        return False
+    cleaned = re.sub(r"[*_`]+", "", raw).strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned) if s.strip()]
+    if not sentences or len(sentences) > 3:
+        return False
+    return all(_BARE_INTENT_CLAUSE_RE.match(s) is not None for s in sentences)
+
+
 def _sanitized_trace(exc: Exception):
     """Preserve call sites while excluding exception values, arguments and causes."""
     sites = [
@@ -293,6 +316,12 @@ class SubagentOrchestrator:
                     run_kwargs["user_request"] = user_request
                 if "max_steps" in run_sig.parameters:
                     run_kwargs["max_steps"] = max(1, int(max_steps))
+                if "max_tool_calls" in run_sig.parameters:
+                    is_ro = bool(getattr(effective, "read_only_default", False))
+                    steps_val = max(1, int(max_steps))
+                    run_kwargs["max_tool_calls"] = (
+                        max(24, min(steps_val * 2, 48)) if is_ro else max(48, min(steps_val * 3, 120))
+                    )
                 if "mailbox" in run_sig.parameters and live_mb is not None:
                     run_kwargs["mailbox"] = live_mb
                 if "allow_continue_after_verify" in run_sig.parameters and not getattr(effective, "read_only_default", False):
@@ -308,11 +337,7 @@ class SubagentOrchestrator:
                     and result.get("ok") is not False
                     and result.get("steps") == 1
                     and not result.get("tool_calls")
-                    and re.fullmatch(
-                        r"i(?:['’]ll| will) (?:start by|audit|inspect|check|investigate|trace|review|run|fix)\b"
-                        r"[^.!?\n]*[.!]?",
-                        str(result.get("content") or "").strip(), re.IGNORECASE,
-                    )
+                    and _is_bare_intent_promise(str(result.get("content") or ""))
                 ):
                     verdict = "incomplete"
                     result.update(ok=False, verdict=verdict, error="Worker returned only intent without tool execution.")

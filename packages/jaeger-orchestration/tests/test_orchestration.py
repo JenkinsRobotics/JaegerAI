@@ -248,6 +248,12 @@ def test_subagent_two_way_messaging_live_steering_and_registry(tmp_path: Path) -
 @pytest.mark.parametrize(('reply', 'expected'), [
     ("I'll audit the settlement path from worker output to task completion.", 'failed'),
     ('I’ll start by locating the verification note and tracing the failing assertion.', 'failed'),
+    ("I'll inspect board_worker_coordinator.py.", 'failed'),
+    ("I'll investigate this. I'll report back.", 'failed'),
+    ("I'll examine the settlement path.", 'failed'),
+    ("**I'll investigate the failure.**", 'failed'),
+    ("Let me check the failing assertion.", 'failed'),
+    ("I'll investigate further, but the supplied trace already proves the timeout occurred before dispatch.", 'completed'),
     ('The supplied trace shows a timeout before dispatch.', 'completed'),
 ])
 def test_worker_settlement_rejects_bare_intent(tmp_path: Path, reply: str, expected: str) -> None:

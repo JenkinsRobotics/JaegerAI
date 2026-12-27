@@ -226,7 +226,7 @@ class DeliveryLedger:
                 db.execute(
                     """UPDATE delivery_obligations
                        SET status = 'delivered', delivered_at = ?, updated_at = ?, claimed_by = NULL
-                       WHERE obligation_id = ?""",
+                       WHERE obligation_id = ? AND status != 'delivered'""",
                     (ts, ts, obligation_id),
                 )
                 item = self._fetch(obligation_id)

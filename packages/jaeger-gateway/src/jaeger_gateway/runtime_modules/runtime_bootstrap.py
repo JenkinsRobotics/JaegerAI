@@ -422,7 +422,9 @@ def _init_tools_models_and_coordinator(
     rt: Any, *, model_id: str | None, static_ui_dir: Path | None, auth: GatewayAuthPolicy | None, portable_core: bool
 ) -> None:
     src_root = getattr(rt, "_runtime_source_root", None)
-    agent_ws_cache = Path(os.environ.get("JAEGER_CACHE_DIR", "").strip() or (Path.home() / ".cache" / "jaeger")).expanduser() / "agent-workspaces"
+    jaeger_cache_root = Path(os.environ.get("JAEGER_CACHE_DIR", "").strip() or (Path.home() / ".cache" / "jaeger")).expanduser()
+    agent_ws_cache = jaeger_cache_root / "agent-workspaces"
+    worktrees_cache = jaeger_cache_root / "worktrees"
     safe_read_roots = (
         rt.state_dir / "uploads",
         rt.state_dir / "offload",
@@ -431,7 +433,7 @@ def _init_tools_models_and_coordinator(
         rt.state_dir / "MEMORY.md",
         rt.state_dir / "USER.md",
         rt.state_dir / "logs" / "tool_results",
-        *((agent_ws_cache,) if not portable_core else ()),
+        *((agent_ws_cache, worktrees_cache) if not portable_core else ()),
         *((src_root,) if isinstance(src_root, Path) and not portable_core else ()),
     )
     rt._safe_read_roots = safe_read_roots
