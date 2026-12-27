@@ -400,6 +400,7 @@ class TaskBoard:
             conn.execute("BEGIN IMMEDIATE")
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(board_items)")}
             for column, default_sql in (
+                ("dependency_review", "''"),
                 ("completion_json", "'{}'"),
                 ("verification_json", "'{}'"),
                 ("task_key", "''"),
@@ -742,8 +743,22 @@ class TaskBoard:
 
     def _unlock_dependents(self, conn: sqlite3.Connection, now: float) -> list[str]:
         by_id = self._all_items_unlocked(conn)
+        # Keep a blocked worker identifiable for release/failure reports, but
+        # revoke its lease before restored inputs can be used for completion.
+        interrupted = {r[0] for r in conn.execute(
+            "SELECT item_id FROM board_items WHERE dependency_review = 'interrupted'"
+        )}
         unlocked: list[str] = []
         for item in by_id.values():
+            if item.item_id in interrupted and item.state in ("working", "waiting"):
+                if self._needs_met(item.needs, by_id):
+                    conn.execute(
+                        """UPDATE board_items SET state='ready', holder='', holder_since=0,
+                           dependency_review='required', updated_at=? WHERE item_id=?""",
+                        (now, item.item_id),
+                    )
+                    unlocked.append(item.item_id)
+                continue
             if item.state == "waiting" and self._needs_met(item.needs, by_id):
                 conn.execute(
                     "UPDATE board_items SET state = 'ready', updated_at = ? WHERE item_id = ?",
@@ -993,7 +1008,7 @@ class TaskBoard:
                 if plan is not None and plan["state"] != "active":
                     raise BoardError("board_plan_paused", "This plan is paused.")
 
-            if act not in ("cancel", "reopen", "release", "fail", "request_changes"):
+            if act not in ("cancel", "reopen", "release", "failed", "request_changes"):
                 self._require_dependencies(conn, item)
             if act == "take":
                 if not is_disp or item.state != "ready":
@@ -1002,6 +1017,8 @@ class TaskBoard:
                 conn.execute(
                     """UPDATE board_items
                        SET state = 'working', holder = ?, holder_since = ?, attempts = attempts + 1,
+                           dependency_review = CASE WHEN dependency_review = 'interrupted'
+                                                    THEN 'required' ELSE dependency_review END,
                            question = '', later_at = NULL, later_note = '', updated_at = ?
                        WHERE item_id = ?""",
                     (who, now, now, item_id),
@@ -1011,6 +1028,8 @@ class TaskBoard:
                     raise BoardError("board_bad_move", f"Item is already {item.state}")
                 if not (is_owner or is_disp or is_holder):
                     raise BoardError("board_bad_move", "Only the owner or holding worker can mark done.")
+                if row["dependency_review"]:
+                    raise BoardError("board_review_required", "Changed dependencies require fresh review.")
                 self._guard_review_completion(conn, item, is_owner, now)
                 check = dict(verification or {"status": "not_requested"})
                 if item.completion and (is_holder or check.get("status") != "verified"):
@@ -1141,12 +1160,13 @@ class TaskBoard:
                         (str(text or f"Stopped after {_MAX_TRIES} tries without settling."), now, item_id),
                     )
                 else:
+                    met = self._needs_met(item.needs, self._all_items_unlocked(conn))
                     conn.execute(
                         """UPDATE board_items
-                           SET state = 'ready', holder = '', holder_since = 0.0, question = '',
+                           SET state = ?, holder = '', holder_since = 0.0, question = '',
                                later_at = NULL, later_note = '', updated_at = ?
                            WHERE item_id = ?""",
-                        (now, item_id),
+                        ("ready" if met else "waiting", now, item_id),
                     )
             elif act == "cancel":
                 if item.state not in BOARD_OPEN_STATES:
@@ -1164,7 +1184,24 @@ class TaskBoard:
                 by_id = self._all_items_unlocked(conn)
                 new_state = "ready" if self._needs_met(item.needs, by_id) else "waiting"
                 for child in by_id.values():
-                    if item_id in child.needs and child.state == "ready":
+                    if item_id not in child.needs:
+                        continue
+                    pending = conn.execute(
+                        """UPDATE board_reviews SET status='superseded', decided_at=?
+                           WHERE item_id=? AND status='pending'""", (now, child.item_id),
+                    ).rowcount
+                    if child.state in ("working", "needs_person", "for_review") or (
+                        pending and child.state in ("ready", "waiting")
+                    ):
+                        conn.execute(
+                            """UPDATE board_items SET dependency_review='interrupted',
+                               state=CASE WHEN state='working' THEN 'working' ELSE 'waiting' END,
+                               holder=CASE WHEN state='working' THEN holder ELSE '' END,
+                               holder_since=CASE WHEN state='working' THEN holder_since ELSE 0 END,
+                               later_at=NULL, later_note='', question='', result='', verification_json='{}',
+                               updated_at=? WHERE item_id=?""", (now, child.item_id),
+                        )
+                    elif child.state == "ready":
                         conn.execute(
                             "UPDATE board_items SET state = 'waiting', updated_at = ? WHERE item_id = ?",
                             (now, child.item_id),
@@ -1825,6 +1862,11 @@ class TaskBoard:
             if final_status == "approved":
                 self._require_dependencies(conn, item)
             clean_rev_id = str(review_id or "").strip()
+            # An item-only callback could belong to a superseded submission.
+            if final_status == "approved" and not clean_rev_id and conn.execute(
+                "SELECT 1 FROM board_items WHERE item_id=? AND dependency_review != ''", (item_id,)
+            ).fetchone():
+                raise BoardError("board_review_required", "Approve the fresh review by ID.")
             rev_row: sqlite3.Row | None = None
             if clean_rev_id:
                 rev_row = conn.execute(
@@ -1889,7 +1931,7 @@ class TaskBoard:
                 new_result = clean_feedback if (clean_feedback and not item.result) else item.result
                 conn.execute(
                     """UPDATE board_items
-                       SET state = 'done',
+                       SET state = 'done', dependency_review = '',
                            holder = '',
                            holder_since = 0.0,
                            question = '',

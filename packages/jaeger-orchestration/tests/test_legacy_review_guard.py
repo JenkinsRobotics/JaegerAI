@@ -64,3 +64,47 @@ def test_reopening_relocks_ready_child_until_fresh_approval(tmp_path: Path):
     board.request_review(key, reviewer='qa')
     board.decide_review(key, decision='approve', decided_by='qa')
     assert board.get(child).state == 'ready'
+
+
+def interrupted(path):
+    board = TaskBoard(path)
+    parent = board.add_item(title='Build').item_id
+    child = board.add_item(title='Ship', needs=[parent]).item_id
+    board.move(parent, 'done')
+    board.move(child, 'take', bot_id='worker')
+    return board, parent, child
+
+
+@pytest.mark.parametrize('action,state', [('release', 'waiting'), ('failed', 'failed')])
+def test_interrupted_cleanup(tmp_path, action, state):
+    board, parent, child = interrupted(tmp_path)
+    board.move(parent, 'reopen', actor_kind='owner')
+    assert board.move(child, action, actor_kind='bot', actor_id='worker').state == state
+    board.move(parent, 'done')
+    assert board.get(child).state == ('ready' if action == 'release' else 'failed')
+
+
+@pytest.mark.parametrize('pending', [False, True])
+def test_restoration_requires_fresh_validation(tmp_path, pending):
+    board, parent, child = interrupted(tmp_path)
+    if pending:
+        old = board.request_review(child, summary='obsolete')['review']['review_id']
+    board.move(parent, 'reopen', actor_kind='owner')
+    board = TaskBoard(tmp_path)
+    board.move(parent, 'done')
+    if pending:
+        with pytest.raises(BoardError):
+            board.decide_review(child, review_id=old, decision='approve', decided_by='qa')
+        assert board.list_reviews(item_id=child)[0]['status'] == 'superseded'
+    with pytest.raises(BoardError):
+        board.move(child, 'done', actor_kind='bot', actor_id='worker')
+    assert board.get(child).state == 'ready'
+    assert not board.get(child).result
+    board.move(child, 'take', bot_id='worker')
+    with pytest.raises(BoardError):
+        board.move(child, 'done', actor_kind='bot', actor_id='worker')
+    fresh = board.request_review(child, summary='revalidated')['review']['review_id']
+    with pytest.raises(BoardError):
+        board.decide_review(child, decision='approve', decided_by='qa')
+    board.decide_review(child, review_id=fresh, decision='approve', decided_by='qa')
+    assert board.get(child).state == 'done'
