@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_TOTAL_CHARS = 8_000
 _DEFAULT_RECENT_COUNT = 16
@@ -189,7 +192,8 @@ def build_session_worker_context(
         return ""
     try:
         rows = list(store.list_messages(session_id, limit=fetch_limit, latest=True) or [])
-    except Exception:  # noqa: BLE001
+    except Exception:  # noqa: BLE001 - missing history must not break worker setup
+        logger.debug("Could not load session %s for worker context", session_id, exc_info=True)
         return ""
     if not rows:
         return ""
