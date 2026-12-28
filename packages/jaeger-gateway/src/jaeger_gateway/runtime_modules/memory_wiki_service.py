@@ -438,6 +438,19 @@ def skills_index_prompt_block(
 
 
 def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
+    """Evolve an automatic reflector skill without rewriting disabled or existing learned-* skills.
+
+    WorkspaceSkillStore.evolve replaces the stored text when no base is given, so an
+    owner edit to a learned-* skill would be lost. Existing learned-* skills are left as-is.
+    """
+    from jaeger_skills import is_skill_disabled
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    existing_path = Path(rt.state_dir) / "skills" / str(name or "").strip() / "SKILL.md"
+    if is_skill_disabled(name, disabled_ids=effective_disabled_skill_ids(rt)):
+        return existing_path if existing_path.is_file() else name
+    if str(name or "").strip().lower().startswith("learned-") and existing_path.is_file():
+        return existing_path
     return WorkspaceSkillStore(rt.state_dir).evolve(name=name, markdown=markdown)
 
 

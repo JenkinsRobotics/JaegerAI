@@ -226,3 +226,49 @@ def test_owner_approved_save_auto_skill_writes_and_evolves_without_silent_drop(t
     assert p2.is_file()
     persisted = p2.read_text(encoding="utf-8")
     assert "Step v2 owner-approved" in persisted
+
+
+def test_evolve_auto_skill_preserves_owner_edited_and_disabled_learned_skills(tmp_path: Path) -> None:
+    import json
+
+    from jaeger_gateway.runtime_modules.memory_wiki_service import evolve_auto_skill
+
+    rt = SimpleNamespace(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    rt.state_dir.mkdir()
+    rt.workspace.mkdir()
+
+    base_md = (
+        "---\n"
+        "name: learned-git-python\n"
+        "description: Verified engineering procedure for python files.\n"
+        "tags:\n"
+        "  - procedural-v2\n"
+        "  - auto-captured\n"
+        "---\n\n"
+        "# learned-git-python\n\n"
+        "## Procedure\n1. Inspect files.\n"
+    )
+    save_reflected_skill(rt, "learned-git-python", base_md)
+    skill_file = rt.state_dir / "skills" / "learned-git-python" / "SKILL.md"
+    owner_md = skill_file.read_text(encoding="utf-8") + "\n## Owner Notes\n- NEVER drop this owner guidance.\n"
+    skill_file.write_text(owner_md, encoding="utf-8")
+
+    evolve_auto_skill(rt, "learned-git-python", base_md.replace("1. Inspect files.", "1. Inspect files carefully."))
+    assert skill_file.read_text(encoding="utf-8") == owner_md
+
+    # Disabled learned skill is never rewritten, and a disabled missing skill is never created.
+    (rt.state_dir / "phone_bridge_state.json").write_text(
+        json.dumps({"skills_disabled": {"learned-git-python": True, "learned-docker-yaml": True}}),
+        encoding="utf-8",
+    )
+    evolve_auto_skill(rt, "learned-git-python", base_md)
+    assert skill_file.read_text(encoding="utf-8") == owner_md
+    evolve_auto_skill(rt, "learned-docker-yaml", base_md.replace("learned-git-python", "learned-docker-yaml"))
+    assert not (rt.state_dir / "skills" / "learned-docker-yaml").exists()
+
+    # Non-learned automatic skills keep the original evolve behavior.
+    auto_v1 = base_md.replace("learned-git-python", "auto-shell")
+    auto_v2 = auto_v1.replace("1. Inspect files.", "1. Inspect files, then run checks.")
+    evolve_auto_skill(rt, "auto-shell", auto_v1)
+    evolve_auto_skill(rt, "auto-shell", auto_v2)
+    assert "then run checks" in (rt.state_dir / "skills" / "auto-shell" / "SKILL.md").read_text(encoding="utf-8")

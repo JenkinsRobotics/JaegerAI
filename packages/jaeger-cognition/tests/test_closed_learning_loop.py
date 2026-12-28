@@ -431,3 +431,87 @@ def test_d10_durable_board_card_created_and_deduplicated_when_research_off(tmp_p
         r2 = run_autodream_cycle(rt)
         assert r2["status_gap_proposals"]["durable_cards_created"] == 0
         assert len(board.list_cards(limit=50)) == 1
+
+
+def test_verify_proposal_for_promotion_preserves_independent_verification_receipt(tmp_path: Path) -> None:
+    saved_skills: list[tuple[str, str]] = []
+    ad = AutoDreamEngine(
+        tmp_path / "state",
+        skill_saver=lambda name, md: saved_skills.append((name, md)) or name,
+        skill_probe_fn=sandbox_probe_skill,
+    )
+    loop = ClosedLearningLoop(
+        ad,
+        research_fn=lambda topic: {
+            "sources": [
+                {
+                    "title": "SQLite WAL",
+                    "url": "https://sqlite.org/wal.html",
+                    "excerpt": "Enable PRAGMA journal_mode=WAL and use busy_timeout for concurrent writers.",
+                }
+            ]
+        },
+    )
+    outcome = loop.run_for_proposal(
+        {
+            "proposal_id": "cap_wal_1",
+            "type": "skill_draft",
+            "cluster_key": "sqlite_wal",
+            "title": "SQLite WAL concurrency",
+            "summary": "Database locked under concurrent writes.",
+            "suggested_artifact": {"source": "jaeger-status", "evidence_ids": ["ev_wal"]},
+        }
+    )
+    assert outcome.verified is True
+    pid = outcome.proposal_id
+
+    verified = ad.verify_proposal_for_promotion(pid)
+    assert verified["ok"] is True
+    row = next(r for r in ad.list_proposals(status=None) if r["proposal_id"] == pid)
+    assert json.loads(row["sandbox_report_json"])["independent_verification"]["passed"] is True
+
+    approved = ad.approve_proposal(pid)
+    assert approved["ok"] is True
+    assert len(saved_skills) == 1
+
+
+def test_d10_durable_cards_capped_tagged_needs_decision_and_deduped_across_cycles(tmp_path: Path) -> None:
+    from jaeger_gateway.runtime_modules.autodream_coordinator import ingest_status_learning_gaps
+    from jaeger_orchestration.board import KanbanBoard
+
+    ad = AutoDreamEngine(tmp_path / "state", skill_probe_fn=sandbox_probe_skill)
+    board = KanbanBoard(tmp_path / "state" / "task_board.sqlite3")
+    gaps = [
+        {
+            "proposal_id": f"status_gap_{i}",
+            "type": "skill_draft",
+            "cluster_key": f"status:module-{i}",
+            "title": f"Draft skill: module-{i}",
+            "summary": f"module-{i} failing",
+            "suggested_artifact": {"source": "jaeger-status", "skill_slug": f"module-{i}", "evidence_ids": [f"ev_{i}"]},
+        }
+        for i in range(4)
+    ]
+    rt = SimpleNamespace(
+        state_dir=tmp_path / "state",
+        autodream=ad,
+        board=board,
+        module_status=SimpleNamespace(learning_gap_proposals=lambda: list(gaps)),
+    )
+
+    r1 = ingest_status_learning_gaps(rt, max_proposals=3)
+    assert r1["durable_cards_created"] == 3
+    cards = board.list_cards(limit=500)
+    assert len(cards) == 3
+    for card in cards:
+        assert "needs-decision" in card.tags
+        assert "proposal-only" in card.tags
+
+    # Next cycle skips the three existing cards and creates the remaining gap only.
+    r2 = ingest_status_learning_gaps(rt, max_proposals=3)
+    assert r2["durable_cards_created"] == 1
+    assert len(board.list_cards(limit=500)) == 4
+    r3 = ingest_status_learning_gaps(rt, max_proposals=3)
+    assert r3["durable_cards_created"] == 0
+    assert len(board.list_cards(limit=500)) == 4
+    assert ad.list_proposals() == []

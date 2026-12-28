@@ -502,7 +502,7 @@ def _record_durable_status_gap_proposal(rt: Any, prop: Mapping[str, Any], slug: 
     dedupe_tag = f"gap:{slug[:34]}"
     try:
         if callable(getattr(board, "list_cards", None)):
-            for existing in board.list_cards(limit=200):
+            for existing in board.list_cards(limit=500):
                 tags = getattr(existing, "tags", ()) or ()
                 if dedupe_tag in tags:
                     return False
@@ -528,7 +528,7 @@ def _record_durable_status_gap_proposal(rt: Any, prop: Mapping[str, Any], slug: 
             title=f"[Learning Gap Proposal] {title[:140]}",
             column="todo",
             priority=2,
-            tags=["learning-gap", "jaeger-status", "proposal-only", dedupe_tag],
+            tags=["learning-gap", "jaeger-status", "proposal-only", "needs-decision", dedupe_tag],
             notes="\n".join(notes_lines),
         )
     except Exception:  # noqa: BLE001
@@ -583,7 +583,10 @@ def ingest_status_learning_gaps(
     outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals, max_research_attempts=max_proposals)
 
     durable_cards = 0
+    card_cap = max(1, min(int(max_proposals or 3), 20))
     for prop, outcome in zip(raw_proposals, outcomes):
+        if durable_cards >= card_cap:
+            break
         if outcome.stage in ("proposal_only", "proposal_only_no_research"):
             if _record_durable_status_gap_proposal(rt, prop, outcome.gap_slug):
                 durable_cards += 1

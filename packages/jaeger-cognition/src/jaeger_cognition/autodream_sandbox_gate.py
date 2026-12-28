@@ -136,9 +136,26 @@ def has_passing_independent_verification(prop: Mapping[str, Any]) -> bool:
     return isinstance(iv, Mapping) and iv.get("passed") is True
 
 
+def merge_preserved_independent_verification(
+    kind: str, previous_report_json: str, report: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Keep a learning-loop proposal's stored independent_verification receipt when a probe report replaces it."""
+    merged = dict(report)
+    if str(kind or "") not in LEARNING_LOOP_PROPOSAL_KINDS or "independent_verification" in merged:
+        return merged
+    try:
+        prev = json.loads(str(previous_report_json or "{}"))
+    except (ValueError, TypeError):
+        return merged
+    if isinstance(prev, Mapping) and "independent_verification" in prev:
+        merged["independent_verification"] = prev["independent_verification"]
+    return merged
+
+
 __all__ = [
     "LEARNING_LOOP_PROPOSAL_KINDS",
     "has_passing_independent_verification",
+    "merge_preserved_independent_verification",
     "SkillProbeProtocol",
     "materialize_skill_candidate",
     "normalize_probe_result",

@@ -24,7 +24,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .autodream_sandbox_gate import SkillProbeProtocol, has_passing_independent_verification, run_sandbox_probe_gate
+from .autodream_sandbox_gate import SkillProbeProtocol, has_passing_independent_verification, merge_preserved_independent_verification, run_sandbox_probe_gate
 import logging
 
 logger = logging.getLogger(__name__)
@@ -715,11 +715,17 @@ class AutoDreamEngine:
         report: Mapping[str, Any],
     ) -> None:
         with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT kind, sandbox_report_json FROM autodream_proposals WHERE proposal_id = ?", (proposal_id,)
+            ).fetchone()
+            stored = merge_preserved_independent_verification(
+                row["kind"] if row is not None else "", row["sandbox_report_json"] if row is not None else "", report
+            )
             conn.execute(
                 """UPDATE autodream_proposals
                    SET status = ?, promotion_status = ?, sandbox_verdict = ?, sandbox_report_json = ?
                    WHERE proposal_id = ?""",
-                (status, promotion_status, verdict, json.dumps(dict(report), default=str), proposal_id),
+                (status, promotion_status, verdict, json.dumps(stored, default=str), proposal_id),
             )
 
     def approve_proposal(
