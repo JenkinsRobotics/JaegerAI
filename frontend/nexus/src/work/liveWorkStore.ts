@@ -1,9 +1,11 @@
 // Shared reference-counted live work store: one snapshot + one SSE connection across all views.
+// Resyncs use exponential backoff and stop after MAX_CONSECUTIVE_RESYNCS consecutive resyncs
+// with no valid delta applied, so a persistent mismatch cannot spin in an unbounded loop.
 
 import {
   fetchLiveWorkSnapshot,
-  type EventSourceFactory,
   type FetchLiveWorkOptions,
+  type LiveWorkStreamFactory,
 } from '../gateway/liveWork.ts';
 import type { LiveWorkSnapshot } from './liveWorkContract.ts';
 import { LiveWorkEventsClient, type LiveWorkResyncReason } from './liveWorkEvents.ts';
@@ -17,16 +19,39 @@ export interface LiveWorkFeedState {
   error: string | null;
 }
 
+export type LiveWorkScheduler = (fn: () => void, ms: number) => () => void;
+
 export interface LiveWorkStoreDeps {
   origin?: string;
   fetchSnapshot?: (options?: FetchLiveWorkOptions) => Promise<LiveWorkSnapshot>;
-  createEventSource?: EventSourceFactory;
+  openStream?: LiveWorkStreamFactory;
+  /** Injectable timer for resync backoff (tests). */
+  schedule?: LiveWorkScheduler;
+  resyncBaseMs?: number;
+  resyncMaxMs?: number;
+  maxConsecutiveResyncs?: number;
 }
+
+export const RESYNC_BASE_MS = 500;
+export const RESYNC_MAX_MS = 15000;
+export const MAX_CONSECUTIVE_RESYNCS = 4;
+
+export const RESYNC_LIMIT_MESSAGE =
+  'Live work feed stopped after 4 consecutive resyncs without a valid update. Use Refresh to retry.';
+
+const defaultSchedule: LiveWorkScheduler = (fn, ms) => {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
+};
 
 export class LiveWorkStore {
   private readonly origin: string;
   private readonly fetchSnapshot: (options?: FetchLiveWorkOptions) => Promise<LiveWorkSnapshot>;
-  private readonly createEventSource?: EventSourceFactory;
+  private readonly openStream?: LiveWorkStreamFactory;
+  private readonly schedule: LiveWorkScheduler;
+  private readonly resyncBaseMs: number;
+  private readonly resyncMaxMs: number;
+  private readonly maxConsecutiveResyncs: number;
 
   private state: LiveWorkFeedState = {
     snapshot: null,
@@ -38,12 +63,21 @@ export class LiveWorkStore {
   private activeOptions: FetchLiveWorkOptions | undefined;
   private eventsClient: LiveWorkEventsClient | null = null;
   private epoch = 0;
-  private resyncInFlight = false;
+  private resyncPending = false;
+  private cancelResync: (() => void) | null = null;
+  private consecutiveResyncs = 0;
+  private nextBackoffMs: number;
+  private halted = false;
 
   constructor(deps: LiveWorkStoreDeps = {}) {
     this.origin = deps.origin ?? '';
     this.fetchSnapshot = deps.fetchSnapshot ?? ((opts) => fetchLiveWorkSnapshot(opts));
-    this.createEventSource = deps.createEventSource;
+    this.openStream = deps.openStream;
+    this.schedule = deps.schedule ?? defaultSchedule;
+    this.resyncBaseMs = deps.resyncBaseMs ?? RESYNC_BASE_MS;
+    this.resyncMaxMs = deps.resyncMaxMs ?? RESYNC_MAX_MS;
+    this.maxConsecutiveResyncs = deps.maxConsecutiveResyncs ?? MAX_CONSECUTIVE_RESYNCS;
+    this.nextBackoffMs = this.resyncBaseMs;
   }
 
   getState(): LiveWorkFeedState {
@@ -58,6 +92,10 @@ export class LiveWorkStore {
     return this.eventsClient?.isOpen ?? false;
   }
 
+  get consecutiveResyncCount(): number {
+    return this.consecutiveResyncs;
+  }
+
   subscribe(listener: () => void): () => void {
     this.listeners.add(listener);
     return () => {
@@ -70,6 +108,7 @@ export class LiveWorkStore {
     this.activeOptions = options;
     this.refCount += 1;
     if (this.refCount === 1) {
+      this.resetResyncBudget();
       void this.connect('loading');
     } else if (projectChanged && this.refCount > 1) {
       void this.refresh();
@@ -86,9 +125,24 @@ export class LiveWorkStore {
     };
   }
 
+  /** Manual refresh: resets the consecutive-resync counter and backoff, then reconnects now. */
   async refresh(): Promise<void> {
     if (this.refCount === 0) return;
+    this.clearPendingResync();
+    this.resetResyncBudget();
     await this.connect(this.state.snapshot ? 'resyncing' : 'loading');
+  }
+
+  private resetResyncBudget(): void {
+    this.consecutiveResyncs = 0;
+    this.nextBackoffMs = this.resyncBaseMs;
+    this.halted = false;
+  }
+
+  private clearPendingResync(): void {
+    this.cancelResync?.();
+    this.cancelResync = null;
+    this.resyncPending = false;
   }
 
   private emit(next: LiveWorkFeedState): void {
@@ -98,17 +152,48 @@ export class LiveWorkStore {
 
   private teardown(): void {
     this.epoch += 1;
-    this.resyncInFlight = false;
+    this.clearPendingResync();
     this.eventsClient?.close();
     this.eventsClient = null;
   }
 
   private handleResync(_reason: LiveWorkResyncReason): void {
-    if (this.refCount === 0 || this.resyncInFlight) return;
-    this.resyncInFlight = true;
-    void this.connect('resyncing').finally(() => {
-      this.resyncInFlight = false;
-    });
+    if (this.refCount === 0 || this.halted || this.resyncPending) return;
+
+    if (this.consecutiveResyncs >= this.maxConsecutiveResyncs) {
+      this.halted = true;
+      this.epoch += 1;
+      this.eventsClient?.close();
+      this.eventsClient = null;
+      this.emit({
+        ...this.state,
+        connection: 'error',
+        error: RESYNC_LIMIT_MESSAGE,
+      });
+      return;
+    }
+
+    const wait = this.nextBackoffMs;
+    this.nextBackoffMs = Math.min(this.resyncMaxMs, this.nextBackoffMs * 2);
+    this.consecutiveResyncs += 1;
+    this.resyncPending = true;
+
+    // Stop the current stream so it cannot keep requesting resyncs during the backoff.
+    this.epoch += 1;
+    const scheduledEpoch = this.epoch;
+    this.eventsClient?.close();
+    this.eventsClient = null;
+    this.emit({ ...this.state, connection: 'resyncing', error: null });
+
+    this.cancelResync = this.schedule(() => {
+      this.cancelResync = null;
+      if (scheduledEpoch !== this.epoch || this.refCount === 0) {
+        this.resyncPending = false;
+        return;
+      }
+      this.resyncPending = false;
+      void this.connect('resyncing');
+    }, wait);
   }
 
   private async connect(mode: 'loading' | 'resyncing'): Promise<void> {
@@ -152,6 +237,7 @@ export class LiveWorkStore {
               this.handleResync('resync_required');
               return;
             }
+            this.resetResyncBudget();
             this.emit({
               snapshot: { ...res.snapshot, cursor: Math.max(res.snapshot.cursor, seq) },
               connection: 'live',
@@ -172,7 +258,8 @@ export class LiveWorkStore {
             }
           },
         },
-        this.createEventSource,
+        this.openStream,
+        { schedule: this.schedule },
       );
       this.eventsClient = client;
       client.start();

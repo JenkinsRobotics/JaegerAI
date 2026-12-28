@@ -181,7 +181,64 @@ export function LiveChecklistView({
         </aside>
 
         <section className="jg-live-panel" aria-label="Plan steps">
-          {!model.selectedPlan ? (
+          {!model.selectedPlan && model.unlinkedRuns.length > 0 ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="jg-live-panel-head">
+                <h2>Active runs ({model.unlinkedRuns.length})</h2>
+                <span className="jg-live-muted">No project plans in snapshot</span>
+              </div>
+              <div className="jg-live-agent-grid">
+                {model.unlinkedRuns.map((run) => (
+                  <article key={run.run_id} className="jg-live-agent-card">
+                    <div className="jg-live-agent-head">
+                      <div>
+                        <strong>{run.agent}</strong>{' '}
+                        <span className="jg-live-muted">· {run.kind}</span>
+                      </div>
+                      <span
+                        className={
+                          run.status === 'waiting_approval'
+                            ? 'jg-live-pill jg-live-pill--degraded'
+                            : 'jg-live-pill jg-live-pill--accent'
+                        }
+                      >
+                        {run.status}
+                      </span>
+                    </div>
+                    {run.task ? <p className="jg-live-muted">{run.task}</p> : null}
+                    {run.current_tool ? (
+                      <div className="jg-live-run-banner">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className="jg-live-pill jg-live-pill--accent">
+                            <Terminal size={11} aria-hidden="true" /> {run.current_tool.tool}
+                          </span>
+                          {run.current_tool.file ? (
+                            <span className="jg-live-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                              <FileCode2 size={12} aria-hidden="true" /> {run.current_tool.file}
+                            </span>
+                          ) : null}
+                          {run.current_tool.progress ? (
+                            <span className="jg-live-muted">{run.current_tool.progress}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    ) : null}
+                    {run.session_id ? (
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="jg-live-action-btn"
+                          onClick={() => onOpenChat(run.session_id)}
+                        >
+                          <MessageSquare size={12} /> Open chat
+                        </button>
+                      </div>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            </div>
+          ) : !model.selectedPlan ? (
             <p className="jg-live-muted">Select a plan to inspect live steps and verification receipts.</p>
           ) : (
             <>

@@ -195,3 +195,20 @@ test('buildChecklistModel auto-selects active plan, links runs by step_id and ow
   assert.equal(explicit.selectedPlan?.plan_id, 'plan-a');
   assert.equal(explicit.steps[0].step.step_id, 'step-a1');
 });
+
+test('buildChecklistModel exposes active runs when the snapshot has no project plans', () => {
+  const base = sampleSnapshot();
+  const noPlans: LiveWorkSnapshot = { ...base, plans: [] };
+  const model = buildChecklistModel(noPlans, null);
+  assert.equal(model.plans.length, 0);
+  assert.equal(model.selectedPlan, null);
+  assert.equal(model.activeRunCount, 2);
+  assert.deepEqual(model.unlinkedRuns.map((r) => r.run_id), ['run-a', 'run-b']);
+  assert.equal(model.unlinkedRuns[0].current_tool?.file, 'src/work/LiveChecklistView.tsx');
+
+  // With plans present, runs are shown through their steps, not as an unlinked section.
+  assert.deepEqual(buildChecklistModel(base, null).unlinkedRuns, []);
+  // No plans and no runs: nothing to list.
+  assert.deepEqual(buildChecklistModel({ ...noPlans, runs: [] }, null).unlinkedRuns, []);
+  assert.deepEqual(buildChecklistModel(null, null).unlinkedRuns, []);
+});

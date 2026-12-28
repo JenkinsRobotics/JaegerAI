@@ -49,6 +49,8 @@ export interface ChecklistViewModel {
   selectedPlan: WorkPlan | null;
   steps: ChecklistStepRow[];
   activeRunCount: number;
+  /** Active runs shown inline when the snapshot has no project plans. */
+  unlinkedRuns: WorkRun[];
 }
 
 function norm(v: string): string {
@@ -90,6 +92,7 @@ export function buildChecklistModel(
       selectedPlan: null,
       steps: [],
       activeRunCount: 0,
+      unlinkedRuns: [],
     };
   }
 
@@ -153,5 +156,6 @@ export function buildChecklistModel(
     selectedPlan,
     steps,
     activeRunCount: snapshot.runs.length,
+    unlinkedRuns: snapshot.plans.length === 0 ? [...snapshot.runs] : [],
   };
 }
