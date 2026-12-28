@@ -20,7 +20,6 @@ from jaeger_gateway.runtime_modules.board_worker_coordinator import (
 )
 from jaeger_orchestration import (
     TaskBoard,
-    audit_goal_continuation,
     create_project_plan,
 )
 
@@ -469,3 +468,241 @@ def test_d5_d6_auto_boot_reconcile_interrupted_and_prompt_context_filled(tmp_pat
         assert "mid.md" in ctx_block
     finally:
         rt.close()
+
+
+def test_project_board_list_enforces_local_owner_turn_and_surfaces_orphan_blockers(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from jaeger_gateway.projects_repo import ProjectsRepository
+    from jaeger_gateway.runtime_modules.predictive_synthesis import (
+        ACTIVE_RUN_CONTEXT,
+        _TRUSTED_SUPERVISED_SESSION,
+        resolve_dispatch_session_id,
+    )
+    from jaeger_gateway.runtime_modules.project_plan_tools import project_board_list, project_board_update
+    from jaeger_orchestration import TaskBoard, create_project_plan
+    from jaeger_gateway.store import GatewayStore
+
+    store = GatewayStore(tmp_path / "state" / "gateway.db")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    proj = ProjectsRepository(store).create_project(name="GateProj", root_path=str(ws))
+    board = TaskBoard(tmp_path / "state")
+    create_project_plan(
+        board,
+        project_id=proj["project_id"],
+        title="Gated Plan",
+        owner="swe",
+        steps=[{"key": "s1", "title": "Step 1", "brief": "Write a.txt", "deliverables": ["a.txt"]}],
+        auto_run=False,
+    )
+    rt = SimpleNamespace(
+        store=store,
+        task_board=board,
+        workspace=ws,
+        _workspace_for_session=lambda sid: ws,
+        _task_board_list=lambda state="": {"ok": True, "items": []},
+        _task_board_update=lambda **kw: {"ok": True, **kw},
+        _active_board_items={},
+        board_dispatcher=SimpleNamespace(
+            poke=lambda: None,
+            last_continuation_audit={"orphaned_blockers": [{"goal_id": "g_orph", "route": "orphaned", "reason": "stuck"}]},
+        ),
+        global_bus=SimpleNamespace(publish=lambda *a, **k: None),
+        authorized_grants=SimpleNamespace(get_settings=lambda: SimpleNamespace(owner_autonomy=False)),
+    )
+    # Without local owner turn: project_id path MUST raise PermissionError
+    with pytest.raises(PermissionError):
+        project_board_list(rt, project_id=proj["project_id"])
+
+    # Ordinary task_board_list without project_id still works and surfaces orphaned_blockers
+    plain = project_board_list(rt)
+    assert plain["orphaned_blockers"][0]["goal_id"] == "g_orph"
+
+    # Missing item_id on ordinary move returns clear error
+    bad_move = project_board_update(rt, item_id="", move="done")
+    assert bad_move["ok"] is False
+    assert bad_move["code"] == "board_bad_input"
+    assert "item_id" in bad_move["error"]
+
+    # Inside interactive local owner Dispatch turn: project_board_list succeeds
+    sid = resolve_dispatch_session_id(rt)
+    tok1 = ACTIVE_RUN_CONTEXT.set({"owner_local": True, "session_id": sid, "owner_prompt": "check project"})
+    tok2 = _TRUSTED_SUPERVISED_SESSION.set(sid)
+    try:
+        listed = project_board_list(rt, project_id=proj["project_id"])
+        assert listed["project_id"] == proj["project_id"]
+        assert listed["summary"]["plan_count"] == 1
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(tok1)
+        _TRUSTED_SUPERVISED_SESSION.reset(tok2)
+
+
+def test_agent_tool_plan_run_resume_cancel_respect_owner_autonomy_and_negative_intent(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from jaeger_gateway.projects_repo import ProjectsRepository
+    from jaeger_gateway.runtime_modules.predictive_synthesis import (
+        ACTIVE_RUN_CONTEXT,
+        _TRUSTED_SUPERVISED_SESSION,
+        resolve_dispatch_session_id,
+    )
+    from jaeger_gateway.runtime_modules.project_plan_tools import project_board_update, propose_project_work_plan
+    from jaeger_orchestration import TaskBoard, create_project_plan
+    from jaeger_gateway.store import GatewayStore
+
+    store = GatewayStore(tmp_path / "state" / "gateway.db")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    proj = ProjectsRepository(store).create_project(name="ApprovalProj", root_path=str(ws))
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id=proj["project_id"],
+        title="Needs Owner Approval",
+        owner="swe",
+        steps=[{"key": "s1", "title": "Write report", "brief": "Write report.md", "deliverables": ["report.md"]}],
+        auto_run=False,
+    )
+
+    owner_autonomy_flag = {"on": False}
+    rt = SimpleNamespace(
+        store=store,
+        task_board=board,
+        workspace=ws,
+        _workspace_for_session=lambda sid: ws,
+        _active_board_items={},
+        board_dispatcher=SimpleNamespace(poke=lambda: None, last_continuation_audit={}),
+        global_bus=SimpleNamespace(publish=lambda *a, **k: None),
+        authorized_grants=SimpleNamespace(get_settings=lambda: SimpleNamespace(owner_autonomy=owner_autonomy_flag["on"])),
+    )
+
+    sid = resolve_dispatch_session_id(rt)
+    tok1 = ACTIVE_RUN_CONTEXT.set({"owner_local": True, "session_id": sid, "owner_prompt": "Please run the plan"})
+    tok2 = _TRUSTED_SUPERVISED_SESSION.set(sid)
+    try:
+        # 1. With Owner Autonomy OFF, agent tool plan_run MUST be refused
+        res_run = project_board_update(rt, move="plan_run", project_id=proj["project_id"], plan_id=plan["id"])
+        assert res_run["ok"] is False
+        assert res_run["code"] == "owner_approval_required"
+        assert board.list_plans_for_project(proj["project_id"])[0]["state"] == "suggested"
+
+        # 2. Owner approves via owner route, then pauses; with Owner Autonomy OFF, plan_resume is also refused
+        board.move_plan(plan["id"], "run", is_owner=True)
+        board.move_plan(plan["id"], "pause", is_owner=True)
+        res_resume = project_board_update(rt, move="plan_resume", project_id=proj["project_id"], plan_id=plan["id"])
+        assert res_resume["ok"] is False
+        assert res_resume["code"] == "owner_approval_required"
+
+        # 3. plan_cancel from agent tool MUST NOT pass is_owner=True (rejected with board_forbidden)
+        res_cancel = project_board_update(rt, move="plan_cancel", project_id=proj["project_id"], plan_id=plan["id"])
+        assert res_cancel["ok"] is False
+        assert res_cancel["code"] == "board_forbidden"
+
+        # 4. With Owner Autonomy ON, auto-run deliverable conflict is caught gracefully like predictive_synthesis
+        owner_autonomy_flag["on"] = True
+        rt.authorized_grants = SimpleNamespace(get_settings=lambda: SimpleNamespace(owner_autonomy=True))
+        conflict_res = propose_project_work_plan(
+            rt,
+            {
+                "project_id": proj["project_id"],
+                "kind": "requested",
+                "title": "Conflicting Plan",
+                "reason": "test conflict handling",
+                "plan_key": "conflict_key",
+                "owner": "swe",
+                "items": [{"key": "c1", "title": "Write same report", "brief": "Write report.md", "deliverables": ["report.md"]}],
+            },
+        )
+        assert conflict_res["ok"] is True
+        assert conflict_res["auto_queued"] is False
+        assert "could not auto-queue" in conflict_res["message"]
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(tok1)
+        _TRUSTED_SUPERVISED_SESSION.reset(tok2)
+
+    # 5. Negative-intent owner prompt blocks work-starting project mutations
+    tok3 = ACTIVE_RUN_CONTEXT.set({"owner_local": True, "session_id": sid, "owner_prompt": "don't start anything yet"})
+    tok4 = _TRUSTED_SUPERVISED_SESSION.set(sid)
+    try:
+        with pytest.raises(ValueError):
+            project_board_update(rt, move="plan_resume", project_id=proj["project_id"], plan_id=plan["id"])
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(tok3)
+        _TRUSTED_SUPERVISED_SESSION.reset(tok4)
+
+
+@pytest.mark.asyncio
+async def test_live_resume_skips_active_workers_on_both_http_and_tool_paths(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway.projects_repo import ProjectsRepository
+    from jaeger_gateway.runtime_modules.predictive_synthesis import (
+        ACTIVE_RUN_CONTEXT,
+        _TRUSTED_SUPERVISED_SESSION,
+        resolve_dispatch_session_id,
+    )
+    from jaeger_gateway.runtime_modules.project_plan_tools import project_board_update
+    from jaeger_orchestration import TaskBoard, create_project_plan
+    from jaeger_gateway.store import GatewayStore
+
+    store = GatewayStore(tmp_path / "state" / "gateway.db")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    proj = ProjectsRepository(store).create_project(name="LiveResumeProj", root_path=str(ws))
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id=proj["project_id"],
+        title="Live Worker Plan",
+        owner="swe",
+        steps=[
+            {"key": "live", "title": "Active worker step", "brief": "Write live.txt", "deliverables": ["live.txt"]},
+            {"key": "dead", "title": "Interrupted step", "brief": "Write dead.txt", "deliverables": ["dead.txt"]},
+        ],
+        auto_run=True,
+    )
+    live_id, dead_id = plan["item_ids"]
+    board.move(live_id, "take", actor_kind="dispatcher", bot_id="swe")
+    board.move(dead_id, "take", actor_kind="dispatcher", bot_id="swe2")
+
+    rt = SimpleNamespace(
+        store=store,
+        task_board=board,
+        workspace=ws,
+        _workspace_for_session=lambda sid: ws,
+        _active_board_items={live_id: object()},
+        board_dispatcher=SimpleNamespace(poke=lambda: None, last_continuation_audit={}),
+        global_bus=SimpleNamespace(publish=lambda *a, **k: None),
+        authorized_grants=SimpleNamespace(get_settings=lambda: SimpleNamespace(owner_autonomy=True)),
+    )
+
+    # 1. HTTP POST /v1/projects/{pid}/resume skips live_id and reopens dead_id
+    from jaeger_gateway.compat.hermes.routes_hermes_parity import STABILITY_RUNTIME_KEY
+    auth = GatewayAuthPolicy(tokens={"owner-tok": "owner:loopback"})
+    hdrs = {"Authorization": "Bearer owner-tok"}
+    app = create_gateway_app(store=store, coordinator=Mock(), hub=Mock(), auth=auth)
+    app[STABILITY_RUNTIME_KEY] = rt
+    async with TestClient(TestServer(app)) as client:
+        resp = await client.post(
+            f"/v1/projects/{proj['project_id']}/resume",
+            headers=hdrs,
+            json={"reopen_on_failure": True},
+        )
+        assert resp.status == 200
+        data = await resp.json()
+        assert any(s["item_id"] == live_id for s in data["skipped_active"])
+        assert any(s["item_id"] == dead_id for s in data["reopened"])
+        assert board.get(live_id).state == "working"
+        assert board.get(dead_id).state == "ready"
+
+    # 2. Agent tool resume_project ALSO skips live_id
+    sid = resolve_dispatch_session_id(rt)
+    tok1 = ACTIVE_RUN_CONTEXT.set({"owner_local": True, "session_id": sid, "owner_prompt": "resume project"})
+    tok2 = _TRUSTED_SUPERVISED_SESSION.set(sid)
+    try:
+        tool_res = project_board_update(rt, move="resume_project", project_id=proj["project_id"])
+        assert tool_res["ok"] is True
+        assert any(s["item_id"] == live_id for s in tool_res["skipped_active"])
+        assert board.get(live_id).state == "working"
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(tok1)
+        _TRUSTED_SUPERVISED_SESSION.reset(tok2)

@@ -202,12 +202,14 @@ def _register_project_plan_routes(
         if ws is None:
             return web.json_response({"ok": False, "error": "Project root_path or workspace is required to resume"}, status=400)
         assignments = getattr(rt, "assignments", None) if rt is not None else None
+        active_ids = list(getattr(rt, "_active_board_items", {}).keys()) if rt is not None else []
         result = await asyncio.to_thread(
             resume_project_after_restart,
             board,
             project_id=pid,
             workspace=ws,
             assignment_runtime=assignments,
+            active_item_ids=active_ids,
             reopen_on_failure=bool(body.get("reopen_on_failure", True)),
             recheck_done=bool(body.get("recheck_done", False)),
         )

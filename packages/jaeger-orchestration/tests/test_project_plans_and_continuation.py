@@ -521,3 +521,130 @@ def test_f021_simultaneous_manual_vs_background_and_cold_restart_zero_replay(tmp
     assert tick2["started"] == 1
     assert restarted_launched == [s2_id]  # s1 never replayed!
     assert s1_id not in restarted_launched
+
+
+def test_complete_project_step_has_no_unused_override_param() -> None:
+    import inspect
+
+    sig = inspect.signature(complete_project_step)
+    assert "allow_non_working_override" not in sig.parameters
+
+
+def test_audit_goal_continuation_handles_more_than_200_board_items(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    # Insert 215 unrelated items so any 200-row cap would miss the goal item
+    for start in range(0, 215, 15):
+        end = min(start + 15, 215)
+        batch = board.add_batch(
+            [{"key": f"n{i}", "title": f"Noise item {i}", "brief": "noise"} for i in range(start, end)],
+            created_by="owner",
+        )
+        for it in batch:
+            board.move(it.item_id, "cancel", actor_kind="owner")
+    goal_items = board.add_batch(
+        [{"key": "deep", "title": "Deep goal step", "brief": "beyond 200-row window", "goal_id": "goal_beyond_200"}],
+        created_by="owner",
+    )
+    goal_item = goal_items[0]
+    audit = audit_goal_continuation(board, active_item_ids=[], stale_after_s=60.0)
+    assert audit["ok"] is True
+    by_id = {g["goal_id"]: g for g in audit["goals"]}
+    assert by_id["goal_beyond_200"]["route"] == "ready_for_dispatch"
+    assert by_id["goal_beyond_200"]["ready_items"] == 1
+    assert goal_item.item_id
+
+
+def test_dispatcher_tick_reclaims_stale_claims_and_prevents_duplicate_restart_work(tmp_path: Path) -> None:
+    from jaeger_orchestration.task_board import TaskBoardDispatcher
+
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id="proj_disp",
+        title="Dispatcher Restart Plan",
+        steps=[{"key": "s1", "title": "Build", "brief": "Write out.txt", "owner": "swe", "deliverables": ["out.txt"]}],
+        auto_run=True,
+    )
+    item_id = plan["item_ids"][0]
+    active: set[str] = set()
+    started_runs: list[tuple[str, str]] = []
+
+    def _start(item, bot_id: str, note: str) -> bool:
+        if item.item_id in active:
+            return False
+        active.add(item.item_id)
+        started_runs.append((item.item_id, bot_id))
+        return True
+
+    dispatcher = TaskBoardDispatcher(
+        board=board,
+        list_bots=lambda: ["swe"],
+        is_bot_free=lambda b: len(active) == 0,
+        is_item_active=lambda iid: iid in active,
+        start_item=_start,
+        lease_grace_s=30.0,
+    )
+
+    # Initial tick starts the item once
+    out1 = dispatcher.tick_once(now=1000.0)
+    assert out1["started"] == 1
+    assert len(started_runs) == 1
+
+    # Simultaneous tick while active must NOT duplicate work
+    out2 = dispatcher.tick_once(now=1005.0)
+    assert out2["started"] == 0
+    assert out2["reconciled"] == 0
+    assert len(started_runs) == 1
+
+    # Simulate crash/restart: active set cleared, lease expires -> tick_once reclaims & re-dispatches
+    active.clear()
+    out3 = dispatcher.tick_once(now=1050.0)
+    assert item_id in out3["reclaimed"]
+    assert out3["reconciled"] == 1
+    assert out3["started"] == 1
+    assert len(started_runs) == 2
+
+    # Crash again past attempt 2 -> reclaimed & re-dispatched (attempt 3)
+    active.clear()
+    out4 = dispatcher.tick_once(now=1100.0)
+    assert item_id in out4["reclaimed"]
+    assert out4["started"] == 1
+
+    # Crash on attempt 3 -> bounded retry exhausts claim to 'failed', no infinite loop
+    active.clear()
+    out5 = dispatcher.tick_once(now=1150.0)
+    assert item_id in out5["exhausted"]
+    assert out5["started"] == 0
+    assert board.get(item_id).state == "failed"
+
+
+def test_dispatcher_surfaces_orphaned_goal_as_visible_owner_notification(tmp_path: Path) -> None:
+    from jaeger_orchestration.task_board import TaskBoardDispatcher
+
+    board = TaskBoard(tmp_path / "state")
+    # Record an orphan blocker directly via dispatcher audit path by injecting an open goal with no items
+    original_list_open = board.list_open_goal_ids
+    board.list_open_goal_ids = lambda: set(original_list_open()) | {"goal_orphaned_demo"}  # type: ignore[method-assign]
+
+    dispatcher = TaskBoardDispatcher(
+        board=board,
+        list_bots=lambda: ["swe"],
+        is_bot_free=lambda b: True,
+        is_item_active=lambda iid: False,
+        start_item=lambda item, bot_id, note: True,
+        lease_grace_s=30.0,
+    )
+    out = dispatcher.tick_once(now=2000.0)
+    assert out["continuation"]["ok"] is False
+    assert any(b["goal_id"] == "goal_orphaned_demo" for b in out["continuation"]["orphaned_blockers"])
+    assert any(b["goal_id"] == "goal_orphaned_demo" for b in dispatcher.last_continuation_audit["orphaned_blockers"])
+
+    # Visible owner notification recorded and deduplicated on second tick
+    notifs = board.list_notifications(recipient="owner", unread_only=True)
+    orphan_notifs = [n for n in notifs if n.get("event_type") == "goal.orphaned_blocker"]
+    assert len(orphan_notifs) == 1
+    assert "goal_orphaned_demo" in orphan_notifs[0]["title"]
+
+    dispatcher.tick_once(now=2010.0)
+    notifs2 = [n for n in board.list_notifications(recipient="owner", unread_only=True) if n.get("event_type") == "goal.orphaned_blocker"]
+    assert len(notifs2) == 1

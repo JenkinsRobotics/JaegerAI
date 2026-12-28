@@ -51,22 +51,41 @@ def owner_plan_forecast(rt: Any) -> dict[str, Any]:
     return forecast_plan_review(rt.task_board.plan_review_outcomes(), budget=budget)
 
 
-def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+def require_local_owner_dispatch_turn(rt: Any, *, require_prompt: bool = True) -> dict[str, Any]:
+    """Enforce interactive local owner turn in the active Dispatch (+ optional conversational prompt check)."""
     ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = ctx.get("session_id")
     dispatch_sid = resolve_dispatch_session_id(rt)
     if not ctx.get("owner_local") or not sid or sid != dispatch_sid or _TRUSTED_SUPERVISED_SESSION.get() != sid:
         raise PermissionError("Work plan proposals require an interactive local owner turn in the active Dispatch.")
-    if rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
+    if hasattr(rt, "_workspace_for_session") and rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
         raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")
+    if require_prompt:
+        prompt = str(ctx.get("owner_prompt") or "").strip()
+        has_slash_workflow = bool(ctx.get("slash_workflows"))
+        if not prompt or prompt.startswith("[SCHEDULED JOB") or (prompt.startswith("/") and not has_slash_workflow):
+            raise ValueError("A plan needs a conversational owner request or signal.")
+        if re.search(r"\b(?:do not|don't|don’t|never)\s+(?:start|build|run|execute|change|do|save|queue|propose)\b|"
+                     r"\b(?:cancel (?:that|it)|never mind|already (?:done|finished)|just (?:answer|explain))\b",
+                     prompt, flags=re.IGNORECASE):
+            raise ValueError("The owner did not ask to start or save work in this turn.")
+    return ctx
+
+
+def owner_autonomy_allows_auto_run(rt: Any, *, ctx: Mapping[str, Any], review_only: bool = False) -> bool:
+    """Return True when Owner Autonomy permits starting/resuming a plan directly from a local owner turn."""
+    return (
+        not review_only
+        and not bool(ctx.get("slash_plan_review_only"))
+        and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
+        and bool(rt.authorized_grants.get_settings().owner_autonomy)
+    )
+
+
+def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
+    ctx = require_local_owner_dispatch_turn(rt, require_prompt=True)
+    sid = ctx.get("session_id")
     prompt = str(ctx.get("owner_prompt") or "").strip()
-    has_slash_workflow = bool(ctx.get("slash_workflows"))
-    if not prompt or prompt.startswith("[SCHEDULED JOB") or (prompt.startswith("/") and not has_slash_workflow):
-        raise ValueError("A plan needs a conversational owner request or signal.")
-    if re.search(r"\b(?:do not|don't|don’t|never)\s+(?:start|build|run|execute|change|do|save|queue|propose)\b|"
-                 r"\b(?:cancel (?:that|it)|never mind|already (?:done|finished)|just (?:answer|explain))\b",
-                 prompt, flags=re.IGNORECASE):
-        raise ValueError("The owner did not ask to start or save work in this turn.")
     kind = args.get("kind")
     if kind not in ("requested", "inferred"):
         raise ValueError("Choose requested or inferred for the proposal kind.")

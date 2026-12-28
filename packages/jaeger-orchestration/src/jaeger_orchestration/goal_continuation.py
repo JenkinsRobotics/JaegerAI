@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import time
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable
 
-from .task_board import BOARD_OPEN_STATES, TaskBoard, TaskBoardItem
+logger = logging.getLogger(__name__)
+
+from .task_board import BOARD_OPEN_STATES, BoardError, TaskBoard, TaskBoardItem
 
 __all__ = [
     "GoalRouteStatus",
@@ -148,12 +151,8 @@ def audit_goal_continuation(
     active = frozenset(str(x) for x in active_item_ids)
     paused_set = set(board.paused_plan_ids()) | {str(x) for x in paused_goal_ids}
     scope = frozenset(str(x) for x in goal_ids) if goal_ids is not None else None
-    all_items = board.list_items(limit=200)
-    by_goal: dict[str, list[TaskBoardItem]] = {}
-    for item in all_items:
-        if item.goal_id:
-            by_goal.setdefault(item.goal_id, []).append(item)
     open_goals = sorted(g for g in board.list_open_goal_ids() if scope is None or g in scope)
+    by_goal = board.list_items_for_goals(open_goals)
     statuses: list[GoalRouteStatus] = []
     for gid in open_goals:
         statuses.append(
@@ -167,11 +166,13 @@ def audit_goal_continuation(
             )
         )
     unaccounted = [s.goal_id for s in statuses if not s.accountable]
+    orphaned_blockers = [s.to_dict() for s in statuses if s.route == "orphaned"]
     return {
         "ok": len(unaccounted) == 0,
         "checked_at": ts,
         "open_goal_count": len(statuses),
         "unaccounted_goal_ids": unaccounted,
+        "orphaned_blockers": orphaned_blockers,
         "goals": [s.to_dict() for s in statuses],
     }
 
@@ -192,7 +193,7 @@ def reclaim_stale_board_claims(
     paused = board.paused_plan_ids()
     reclaimed: list[str] = []
     exhausted: list[str] = []
-    for item in board.list_items(state="working", limit=200):
+    for item in board.list_all_working_items():
         if item.later_at is not None or item.item_id in active:
             continue
         if scope is not None and item.goal_id not in scope:
@@ -201,22 +202,28 @@ def reclaim_stale_board_claims(
             continue
         if not item.holder_since or (ts - item.holder_since) < stale_after_s:
             continue
-        if item.attempts >= max_attempts:
-            board.move(
-                item.item_id,
-                "failed",
-                actor_kind="dispatcher",
-                expected_attempt=item.attempts,
-                text=f"Stale claim exceeded max attempts ({max_attempts}).",
-            )
-            exhausted.append(item.item_id)
-        else:
-            board.move(
-                item.item_id,
-                "release",
-                actor_kind="dispatcher",
-                expected_attempt=item.attempts,
-                text="Reclaimed stale worker claim for retry.",
-            )
-            reclaimed.append(item.item_id)
+        try:
+            if item.attempts >= max_attempts:
+                board.move(
+                    item.item_id,
+                    "failed",
+                    actor_kind="dispatcher",
+                    expected_attempt=item.attempts,
+                    text=f"Stale claim exceeded max attempts ({max_attempts}).",
+                    now=ts,
+                )
+                exhausted.append(item.item_id)
+            else:
+                board.move(
+                    item.item_id,
+                    "release",
+                    actor_kind="dispatcher",
+                    expected_attempt=item.attempts,
+                    text="Reclaimed stale worker claim for retry.",
+                    now=ts,
+                )
+                reclaimed.append(item.item_id)
+        except BoardError as exc:
+            logger.debug("Skipping concurrent stale-claim move for %s: %s", item.item_id, exc)
+            continue
     return {"reclaimed": reclaimed, "exhausted": exhausted}

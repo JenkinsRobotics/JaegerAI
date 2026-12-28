@@ -4,10 +4,8 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-import re
 from typing import Any, Mapping
 
-from jaeger_contracts import AutonomyMode
 from jaeger_orchestration import (
     BoardError,
     TaskBoard,
@@ -22,38 +20,17 @@ from jaeger_orchestration import (
 
 from ..projects_repo import ProjectsRepository
 from .predictive_synthesis import (
-    ACTIVE_RUN_CONTEXT,
-    _TRUSTED_SUPERVISED_SESSION,
+    owner_autonomy_allows_auto_run,
     plan_discovery_enabled,
-    resolve_dispatch_session_id,
+    require_local_owner_dispatch_turn,
 )
 
 logger = logging.getLogger(__name__)
 
-_NEGATIVE_INTENT_RE = re.compile(
-    r"\b(?:do not|don't|don’t|never)\s+(?:start|build|run|execute|change|do|save|queue|propose)\b|"
-    r"\b(?:cancel (?:that|it)|never mind|already (?:done|finished)|just (?:answer|explain))\b",
-    flags=re.IGNORECASE,
+_PROJECT_PLAN_MOVES = frozenset(
+    ("verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_cancel", "plan_dismiss")
 )
-
-
-def _require_local_owner_dispatch_turn(rt: Any, *, require_prompt: bool = True) -> dict[str, Any]:
-    """Enforce the same interactive local owner-turn restriction as propose_work_plan."""
-    ctx = ACTIVE_RUN_CONTEXT.get() or {}
-    sid = ctx.get("session_id")
-    dispatch_sid = resolve_dispatch_session_id(rt)
-    if not ctx.get("owner_local") or not sid or sid != dispatch_sid or _TRUSTED_SUPERVISED_SESSION.get() != sid:
-        raise PermissionError("Project plan mutations require an interactive local owner turn in the active Dispatch.")
-    if hasattr(rt, "_workspace_for_session") and rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
-        raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")
-    if require_prompt:
-        prompt = str(ctx.get("owner_prompt") or "").strip()
-        has_slash_workflow = bool(ctx.get("slash_workflows"))
-        if not prompt or prompt.startswith("[SCHEDULED JOB") or (prompt.startswith("/") and not has_slash_workflow):
-            raise ValueError("A project plan needs a conversational owner request or signal.")
-        if _NEGATIVE_INTENT_RE.search(prompt):
-            raise ValueError("The owner did not ask to start or save work in this turn.")
-    return ctx
+_WORK_STARTING_MOVES = frozenset(("plan_run", "plan_resume", "resume_project"))
 
 
 def _workspace_for_project(rt: Any, project_id: str) -> Path:
@@ -72,7 +49,7 @@ def propose_project_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any
     project_id = str(args.get("project_id") or "").strip()
     if not project_id:
         return rt._propose_work_plan(args)
-    ctx = _require_local_owner_dispatch_turn(rt, require_prompt=True)
+    ctx = require_local_owner_dispatch_turn(rt, require_prompt=True)
     kind = args.get("kind")
     if kind not in ("requested", "inferred"):
         raise ValueError("Choose requested or inferred for the proposal kind.")
@@ -91,26 +68,33 @@ def propose_project_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any
         plan_key=str(args.get("plan_key") or "").strip(),
         auto_run=False,
     )
-    review_only = raw_review_only or bool(ctx.get("slash_plan_review_only"))
     auto_run = (
         kind == "requested"
-        and not review_only
         and plan.get("state") == "suggested"
-        and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
-        and rt.authorized_grants.get_settings().owner_autonomy
+        and owner_autonomy_allows_auto_run(rt, ctx=ctx, review_only=raw_review_only)
     )
     if auto_run:
-        plan = rt.task_board.move_plan(plan["id"], "run", is_owner=True)
-        if hasattr(rt, "board_dispatcher"):
-            rt.board_dispatcher.poke()
-        rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
-        return {
-            "ok": True,
-            "project_id": project_id,
-            "plan": plan,
-            "auto_queued": True,
-            "message": "Project plan auto-approved under Owner Autonomy and queued on the Task Board.",
-        }
+        try:
+            plan = rt.task_board.move_plan(plan["id"], "run")
+            if hasattr(rt, "board_dispatcher"):
+                rt.board_dispatcher.poke()
+            rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
+            return {
+                "ok": True,
+                "project_id": project_id,
+                "plan": plan,
+                "auto_queued": True,
+                "message": "Project plan auto-approved under Owner Autonomy and queued on the Task Board.",
+            }
+        except BoardError as exc:
+            rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
+            return {
+                "ok": True,
+                "project_id": project_id,
+                "plan": plan,
+                "auto_queued": False,
+                "message": f"Saved for review (could not auto-queue: {exc}).",
+            }
     rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
     return {
         "ok": True,
@@ -122,11 +106,16 @@ def propose_project_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any
 
 
 def project_board_list(rt: Any, *, state: str = "", project_id: str = "") -> dict[str, Any]:
-    """List board items and, when project_id is given, include multi-step project summary & scoped audit."""
+    """List board items and, when project_id is given, include owner-gated project summary & scoped audit."""
     base = rt._task_board_list(state=state)
+    dispatcher = getattr(rt, "board_dispatcher", None)
+    last_audit = getattr(dispatcher, "last_continuation_audit", None)
+    if isinstance(last_audit, dict) and last_audit.get("orphaned_blockers"):
+        base = {**base, "orphaned_blockers": list(last_audit["orphaned_blockers"])}
     pid = str(project_id or "").strip()
     if not pid:
         return base
+    require_local_owner_dispatch_turn(rt, require_prompt=False)
     ws = _workspace_for_project(rt, pid)
     summary = get_project_execution_summary(rt.task_board, pid, workspace=ws)
     plan_ids = [p["id"] for p in list_project_plans(rt.task_board, pid)]
@@ -148,15 +137,19 @@ def project_board_update(
 ) -> dict[str, Any]:
     """Extend task_board_update with owner-gated project plan actions, step verification, and restart resume."""
     move_norm = str(move or "").strip().lower()
-    if move_norm not in ("verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_cancel", "plan_dismiss"):
+    if move_norm not in _PROJECT_PLAN_MOVES:
+        if not str(item_id or "").strip():
+            return {"ok": False, "code": "board_bad_input", "error": f"item_id is required for board move {move_norm!r}."}
         return rt._task_board_update(item_id=item_id, move=move, text=text, minutes=minutes)
-    _require_local_owner_dispatch_turn(rt, require_prompt=False)
+    ctx = require_local_owner_dispatch_turn(rt, require_prompt=(move_norm in _WORK_STARTING_MOVES))
     pid = str(project_id or "").strip()
     if not pid:
         return {"ok": False, "error": "project_id is required for project plan moves."}
     ws = _workspace_for_project(rt, pid)
     try:
         if move_norm == "verify_step":
+            if not str(item_id or "").strip():
+                return {"ok": False, "code": "board_bad_input", "error": "item_id is required for verify_step."}
             item = rt.task_board.get(item_id)
             if item is None or item.labels.get("project_id") != pid:
                 return {"ok": False, "error": f"Step {item_id!r} not found for project {pid!r}."}
@@ -171,15 +164,16 @@ def project_board_update(
                 rt.board_dispatcher.poke()
             return res
         if move_norm == "resume_project":
+            active_ids = list(getattr(rt, "_active_board_items", {}).keys())
             res = resume_project_after_restart(
                 rt.task_board,
                 project_id=pid,
                 workspace=ws,
                 assignment_runtime=getattr(rt, "assignments", None),
+                active_item_ids=active_ids,
                 reopen_on_failure=reopen_on_failure,
             )
             plan_ids = [p["id"] for p in list_project_plans(rt.task_board, pid)]
-            active_ids = list(getattr(rt, "_active_board_items", {}).keys())
             res["stale_reclaim"] = reclaim_stale_board_claims(
                 rt.task_board,
                 active_item_ids=active_ids,
@@ -192,7 +186,16 @@ def project_board_update(
         if plan_id not in owned_ids:
             return {"ok": False, "error": f"Plan {plan_id!r} not found for project {pid!r}."}
         action = move_norm.removeprefix("plan_")
-        plan = rt.task_board.move_plan(plan_id, action, is_owner=True)
+        if action in ("run", "resume") and not owner_autonomy_allows_auto_run(rt, ctx=ctx):
+            return {
+                "ok": False,
+                "code": "owner_approval_required",
+                "error": (
+                    f"Owner Autonomy is disabled; cannot {action} plan {plan_id!r} from an agent tool. "
+                    "Approve or resume it via the local owner review route."
+                ),
+            }
+        plan = rt.task_board.move_plan(plan_id, action)
         if action in ("run", "resume") and hasattr(rt, "board_dispatcher"):
             rt.board_dispatcher.poke()
         rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})
@@ -232,5 +235,5 @@ def resolve_project_summary_for_context(
         summary = get_project_execution_summary(tb, resolved_pid, workspace=workspace)
         return summary if summary.get("plan_count", 0) > 0 else None
     except Exception:  # noqa: BLE001
-        logger.debug("Project summary context resolution failed", exc_info=True)
+        logger.debug("Project context summary resolution failed", exc_info=True)
         return None

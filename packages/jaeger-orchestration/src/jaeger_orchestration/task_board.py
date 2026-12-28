@@ -564,6 +564,75 @@ class TaskBoard:
             ).fetchall()
             return [self._plan_view(conn, row) for row in rows]
 
+    def list_items_for_goals(self, goal_ids: Sequence[str]) -> dict[str, list[TaskBoardItem]]:
+        """Return all board items grouped by goal_id without the global list_items cap."""
+        ids = [str(g).strip() for g in goal_ids if str(g).strip()]
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        with self._lock, self._connect() as conn:
+            plan_to_parent: dict[str, str] = {}
+            for prow in conn.execute(
+                f"SELECT plan_id, json_extract(source_json, '$.goal_id') AS parent_gid "
+                f"FROM work_plans WHERE json_extract(source_json, '$.goal_id') IN ({placeholders})",
+                tuple(ids),
+            ).fetchall():
+                if prow["plan_id"] and prow["parent_gid"]:
+                    plan_to_parent[str(prow["plan_id"])] = str(prow["parent_gid"])
+            query_ids = sorted(set(ids) | set(plan_to_parent.keys()))
+            q_placeholders = ",".join("?" for _ in query_ids)
+            rows = conn.execute(
+                f"SELECT * FROM board_items WHERE goal_id IN ({q_placeholders}) ORDER BY created_at ASC",
+                tuple(query_ids),
+            ).fetchall()
+        grouped: dict[str, list[TaskBoardItem]] = {g: [] for g in ids}
+        for row in rows:
+            item = _row_to_item(row)
+            if item.goal_id in grouped:
+                grouped[item.goal_id].append(item)
+            parent = plan_to_parent.get(item.goal_id)
+            if parent and parent in grouped:
+                grouped[parent].append(item)
+        return grouped
+
+    def list_all_working_items(self) -> list[TaskBoardItem]:
+        """Return all currently working board items without the global list_items cap."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM board_items WHERE state = 'working' ORDER BY holder_since ASC"
+            ).fetchall()
+        return [_row_to_item(r) for r in rows]
+
+    def record_orphan_blocker(self, goal_id: str, reason: str, *, now: float | None = None) -> bool:
+        """Record an owner-visible board notification for an orphaned goal (deduplicated while unread)."""
+        gid = str(goal_id or "").strip()
+        if not gid:
+            return False
+        ts = float(time.time() if now is None else now)
+        marker_item_id = f"goal:{gid}"
+        with self._lock, self._connect() as conn:
+            existing = conn.execute(
+                """SELECT 1 FROM board_notifications
+                   WHERE item_id = ? AND event_type = 'goal.orphaned_blocker' AND read_at IS NULL""",
+                (marker_item_id,),
+            ).fetchone()
+            if existing is not None:
+                return False
+            conn.execute(
+                """INSERT INTO board_notifications
+                   (notification_id, item_id, event_id, recipient, event_type, title, body, read_at, created_at)
+                   VALUES (?, ?, '', 'owner', 'goal.orphaned_blocker', ?, ?, NULL, ?)""",
+                (
+                    f"bn_{uuid.uuid4().hex[:12]}",
+                    marker_item_id,
+                    f"Orphaned goal blocker: {gid}",
+                    str(reason or "Open goal has no actionable execution route."),
+                    ts,
+                ),
+            )
+            conn.commit()
+        return True
+
     def list_plans_for_project(self, project_id: str) -> list[dict[str, Any]]:
         pid = str(project_id or "").strip()
         if not pid:
@@ -2183,6 +2252,7 @@ class TaskBoardDispatcher:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
+        self._last_continuation_audit: dict[str, Any] = {}
         self._board.on_change(self.poke)
 
     def poke(self) -> None:
@@ -2195,27 +2265,30 @@ class TaskBoardDispatcher:
             except RuntimeError:
                 pass
 
+    @property
+    def last_continuation_audit(self) -> dict[str, Any]:
+        return dict(self._last_continuation_audit)
+
     def tick_once(self, *, now: float | None = None) -> dict[str, Any]:
         """Single synchronous dispatch pass (safe for tests and asyncio.to_thread)."""
+        from .goal_continuation import audit_goal_continuation, reclaim_stale_board_claims
+
         with self._lock:
             t = now if now is not None else time.time()
-            reconciled = 0
             woken = 0
             started = 0
 
-            # 1. Reconcile working items whose turn died without settling (lease expired)
-            for item in self._board.list_items(state="working"):
-                if item.later_at is not None:
-                    continue
-                if (t - item.holder_since) < self._lease_grace_s:
-                    continue
-                if self._is_item_active(item.item_id):
-                    continue
-                try:
-                    self._board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, now=t)
-                    reconciled += 1
-                except BoardError:
-                    pass
+            # 1. Reconcile working items whose turn died without settling (bounded-retry stale-claim reclaim)
+            pre_active_ids = [
+                it.item_id for it in self._board.list_all_working_items() if self._is_item_active(it.item_id)
+            ]
+            reclaim_out = reclaim_stale_board_claims(
+                self._board,
+                active_item_ids=pre_active_ids,
+                stale_after_s=self._lease_grace_s,
+                now=t,
+            )
+            reconciled = len(reclaim_out["reclaimed"]) + len(reclaim_out["exhausted"])
 
             if not self._can_dispatch():
                 return {"reconciled": reconciled, "woken": 0, "started": 0, "paused": True}
@@ -2299,19 +2372,24 @@ class TaskBoardDispatcher:
                     except BoardError:
                         pass
 
-            from .goal_continuation import audit_goal_continuation
-
-            active_ids = [it.item_id for it in self._board.list_items(state="working", limit=200) if self._is_item_active(it.item_id)]
+            active_ids = [
+                it.item_id for it in self._board.list_all_working_items() if self._is_item_active(it.item_id)
+            ]
             continuation = audit_goal_continuation(
                 self._board,
                 active_item_ids=active_ids,
                 stale_after_s=self._lease_grace_s,
                 now=t,
             )
+            self._last_continuation_audit = continuation
+            for blocker in continuation.get("orphaned_blockers", ()):
+                self._board.record_orphan_blocker(blocker["goal_id"], blocker["reason"], now=t)
             if not continuation["ok"]:
                 logger.warning("Goal continuation unaccounted goals: %s", continuation["unaccounted_goal_ids"])
             return {
                 "reconciled": reconciled,
+                "reclaimed": reclaim_out["reclaimed"],
+                "exhausted": reclaim_out["exhausted"],
                 "woken": woken,
                 "started": started,
                 "active_slots": active_slots,

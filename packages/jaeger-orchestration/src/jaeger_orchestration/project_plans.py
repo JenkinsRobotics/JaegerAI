@@ -8,7 +8,7 @@ import json
 import logging
 from pathlib import Path
 import time
-from typing import Any, Mapping, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from jaeger_contracts.completion import normalize_completion
 
@@ -16,8 +16,6 @@ from .objective_planner import ObjectivePlan
 from .orchestrator import _is_bare_intent_promise
 from .roadmap_drift import Roadmap
 from .task_board import (
-    BOARD_OPEN_STATES,
-    BOARD_TERMINAL_STATES,
     BoardError,
     TaskBoard,
     TaskBoardItem,
@@ -425,7 +423,6 @@ def complete_project_step(
     assignment_runtime: Any = None,
     mutating_tool_calls: int | None = None,
     allow_writes: bool = True,
-    allow_non_working_override: bool = False,
     actor_kind: str = "owner",
 ) -> dict[str, Any]:
     """Verify deliverables for a working step in an active plan before marking it done."""
@@ -438,7 +435,7 @@ def complete_project_step(
             "Cannot verify completion for a step in a paused or cancelled plan.",
             status=409,
         )
-    if item.state != "working" and not allow_non_working_override:
+    if item.state != "working":
         raise BoardError(
             "board_bad_move",
             f"Only a working step can be verified complete (current state: {item.state}).",
@@ -538,15 +535,18 @@ def resume_project_after_restart(
     project_id: str,
     workspace: Path | str,
     assignment_runtime: Any = None,
+    active_item_ids: Iterable[str] = (),
     reopen_on_failure: bool = True,
     recheck_done: bool = False,
 ) -> dict[str, Any]:
     """Re-verify deliverables for interrupted steps after restart and resume unfinished project plans."""
     root = Path(workspace).expanduser().resolve()
+    active_ids = frozenset(str(x) for x in active_item_ids)
     plans = list_project_plans(board, project_id)
     verified_done: list[dict[str, Any]] = []
     reopened: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
+    skipped_active: list[dict[str, Any]] = []
     stale_done: list[dict[str, Any]] = []
     paused_plans: list[str] = []
 
@@ -560,6 +560,9 @@ def resume_project_after_restart(
             if item is None:
                 continue
             if item.state == "working":
+                if item.item_id in active_ids:
+                    skipped_active.append({"item_id": item.item_id, "title": item.title, "reason": "worker still active"})
+                    continue
                 bucket, detail = _reconcile_working_step(board, item, root, assignment_runtime, reopen_on_failure)
                 if bucket == "verified_done":
                     verified_done.append(detail)
@@ -580,6 +583,7 @@ def resume_project_after_restart(
         "verified_done": verified_done,
         "reopened": reopened,
         "blocked": blocked,
+        "skipped_active": skipped_active,
         "stale_done": stale_done,
         "paused_plans": paused_plans,
         "ready_to_dispatch": summary["next_ready"],
