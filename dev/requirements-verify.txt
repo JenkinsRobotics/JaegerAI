@@ -13,3 +13,6 @@ pytest-asyncio
 hypothesis
 ruff
 PyJWT[crypto]>=2.10,<3
+# Voice suites run by the CI voice step import these portable libraries.
+huggingface_hub
+pywhispercpp
