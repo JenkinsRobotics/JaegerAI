@@ -16,18 +16,10 @@ from jaeger_authority import MacOsSeatbeltSandbox
 from jaeger_cognition import compile_project_context_block
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
-from jaeger_memory import SpecialistMemoryStore
+from jaeger_memory import SpecialistMemoryStore as SpecialistMemoryStore
 from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
-from jaeger_models import (
-    JevRoutedModel,
-    StickyFallbackModel,
-    bind_activity_heartbeat,
-    estimate_local_model_gb,
-    infer_local_model_backend,
-    is_local_heavy_model,
-)
-from jaeger_models.invocation import complete_model
-from jaeger_orchestration import PriorityTier, SpecialistBot
+from jaeger_models import bind_activity_heartbeat, infer_local_model_backend
+from jaeger_orchestration import SpecialistBot
 from jaeger_tools import ToolRegistry, ToolSpec, register_builtin_tools, register_progressive_tool_bridge
 
 from ..client_controls import requires_owner_context
@@ -40,10 +32,12 @@ from .approval_policy import (
 )
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
+from .model_governor_guard import _GovernorGuardedModel as _GovernorGuardedModel, guard_local_model_port as guard_local_model_port
 from .subagent_delegator import worker_specialist
+from .subagent_memory_tools import _register_specialist_memory_tools as _register_specialist_memory_tools, _specialist_memory_store as _specialist_memory_store
 from .specialist_memory_identity import (
-    canonical_specialist_id,
-    recall_specialist_notes,
+    canonical_specialist_id as canonical_specialist_id,
+    recall_specialist_notes as recall_specialist_notes,
     render_specialist_memory_block,
 )
 from .tool_dispatcher import tools_for_workspace
@@ -224,119 +218,6 @@ class _SubagentToolsetRouter:
 
         deferred = tuple(nm for nm in avail if nm not in seen)
         return ToolsetPlan(domains=tuple(domains), active_tools=tuple(active), deferred_tools=deferred)
-
-
-class _GovernorGuardedModel:
-    """Wrap any local heavy ModelPort (Ollama, oMLX, MLX, GGUF) with ResourceGovernor cross-engine residency."""
-
-    def __init__(self, inner: Any, *, governor: Any, owner_tag: str, is_autonomous: bool, fallback_factory: Any = None) -> None:
-        self._inner = inner
-        self._governor = governor
-        self._owner_tag = owner_tag
-        self._tier = PriorityTier.AWARENESS_SAFETY if is_autonomous else PriorityTier.OWNER_WORK
-        self._fallback_factory = fallback_factory
-
-    @property
-    def name(self) -> str:
-        return getattr(self._inner, "name", "guarded_model")
-
-    @property
-    def model_id(self) -> str:
-        base = getattr(self._inner, "active_model", getattr(self._inner, "primary", self._inner))
-        return str(getattr(base, "model_id", getattr(base, "name", "local")))
-
-    @property
-    def active_model(self) -> Any:
-        return getattr(self._inner, "active_model", self._inner)
-
-    @property
-    def last_responder(self) -> Any:
-        resp = getattr(self._inner, "last_responder", None)
-        return resp if resp is not None else self._inner
-
-    @property
-    def fallbacks(self) -> Any:
-        return getattr(self._inner, "fallbacks", ())
-
-    @property
-    def last_attempts(self) -> Any:
-        return getattr(self._inner, "last_attempts", [])
-
-    def profile(self, model_id: str | None = None) -> Any:
-        return self._inner.profile(model_id or self.model_id)
-
-    def complete(self, messages: Any, **kwargs: Any) -> Any:
-        mid = self.model_id
-        local_backend = infer_local_model_backend(mid)
-        acquired = False
-        if local_backend is not None and self._governor is not None:
-            acquired, reason = self._governor.acquire_heavy_model(
-                mid,
-                tier=self._tier,
-                owner_tag=self._owner_tag,
-                estimated_gb=estimate_local_model_gb(mid, model=self._inner),
-                backend=local_backend,
-            )
-            if not acquired:
-                fallback_candidates = []
-                if callable(self._fallback_factory):
-                    fb = self._fallback_factory()
-                    if fb is not None:
-                        fallback_candidates.append(fb)
-                for leg in getattr(self._inner, "fallbacks", ()) or ():
-                    if leg is not None and leg not in fallback_candidates:
-                        fallback_candidates.append(leg)
-                for fb in fallback_candidates:
-                    fb_mid = str(getattr(getattr(fb, "active_model", getattr(fb, "primary", fb)), "model_id", ""))
-                    if infer_local_model_backend(fb_mid) is None:
-                        logger.warning(
-                            "Local model slot unavailable (%s: %s); falling back to %s for %s",
-                            mid, reason, fb_mid or type(fb).__name__, self._owner_tag,
-                        )
-                        return complete_model(fb, messages, **kwargs)
-                raise RuntimeError(f"Local model slot unavailable ({mid}): {reason}")
-        try:
-            return complete_model(self._inner, messages, **kwargs)
-        finally:
-            if acquired and self._governor is not None:
-                self._governor.release_heavy_model(mid)
-
-
-def guard_local_model_port(
-    model: Any, *, governor: Any, owner_tag: str, is_autonomous: bool = False, fallback_factory: Any = None,
-) -> Any:
-    """Ensure every local heavy-model leg (direct, JevRoutedModel, StickyFallbackModel) is governor-guarded."""
-    if governor is None or model is None or isinstance(model, _GovernorGuardedModel):
-        return model
-    from jaeger_models.preflight import PreflightGuardedModel
-    kw = dict(governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous, fallback_factory=fallback_factory)
-    if isinstance(model, PreflightGuardedModel):
-        guarded_inner = guard_local_model_port(model._inner, **kw)  # noqa: SLF001
-        if guarded_inner is model._inner:  # noqa: SLF001
-            return model
-        return PreflightGuardedModel(
-            guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,  # noqa: SLF001
-            allow_local_fallback=model._allow_local_fallback,  # noqa: SLF001
-            local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,  # noqa: SLF001
-        )
-    if isinstance(model, JevRoutedModel):
-        return JevRoutedModel(
-            local_model=guard_local_model_port(model.local_model, **kw),
-            cloud_model=guard_local_model_port(model.cloud_model, **kw),
-            router=model.router, default_target=model._default_target,  # noqa: SLF001
-            resource_policy=model._resource_policy, rests=model.rests,  # noqa: SLF001
-        )
-    if isinstance(model, StickyFallbackModel):
-        return replace(
-            model,
-            primary=guard_local_model_port(model.primary, **kw),
-            fallbacks=tuple(guard_local_model_port(fb, **kw) for fb in model.fallbacks),
-            overflow_fallbacks=tuple(guard_local_model_port(fb, **kw) for fb in model.overflow_fallbacks),
-        )
-    mid = str(getattr(model, "model_id", getattr(model, "name", "")))
-    if is_local_heavy_model(mid):
-        return _GovernorGuardedModel(model, **kw)
-    return model
 
 
 def _worker_identity(
@@ -558,127 +439,6 @@ def _register_report_to_parent_tool(rt: Any, child_tools: Any, child_id: str, ro
         )
     )
 
-
-
-def _specialist_memory_store(rt: Any) -> SpecialistMemoryStore | None:
-    existing = getattr(rt, "_specialist_memory", None)
-    if isinstance(existing, SpecialistMemoryStore):
-        return existing
-    state_dir = getattr(rt, "state_dir", None)
-    if state_dir is None:
-        store_obj = getattr(rt, "store", None)
-        db_path = getattr(store_obj, "db_path", None)
-        if db_path is not None:
-            state_dir = Path(db_path).parent
-    if state_dir is None:
-        mem_obj = getattr(rt, "memory", None)
-        state_dir = getattr(mem_obj, "_state_dir", None)
-    if state_dir is None:
-        return None
-    try:
-        sm = SpecialistMemoryStore(Path(state_dir))
-    except Exception:  # noqa: BLE001 - memory must never break worker setup
-        logger.debug("Specialist memory unavailable", exc_info=True)
-        return None
-    try:
-        setattr(rt, "_specialist_memory", sm)
-    except Exception:  # noqa: BLE001
-        pass
-    return sm
-
-
-def _register_specialist_memory_tools(
-    rt: Any,
-    child_tools: Any,
-    role: str,
-    *,
-    read_only_child: bool,
-) -> SpecialistMemoryStore | None:
-    try:
-        sm = _specialist_memory_store(rt)
-        if sm is None or not role:
-            return None
-        memory_id = canonical_specialist_id(role)
-    except Exception:  # noqa: BLE001 - memory must never break worker setup
-        logger.debug("Specialist memory unavailable", exc_info=True)
-        return None
-
-    def _recall(args: Mapping[str, Any]) -> ToolResult:
-        query = str(args.get("query") or "").strip()
-        category = str(args.get("category") or "").strip()
-        limit = int(args.get("limit") or 12)
-        notes = recall_specialist_notes(sm, memory_id, query=query, category=category, limit=limit)
-        return ToolResult(
-            "specialist_memory",
-            True,
-            output={
-                "mode": "recall",
-                "specialist_id": memory_id,
-                "count": len(notes),
-                "notes": [n.to_dict() for n in notes],
-            },
-        )
-
-    def _record(args: Mapping[str, Any]) -> ToolResult:
-        content = str(args.get("content") or "").strip()
-        if not content:
-            return ToolResult("specialist_memory", False, error="content is required for mode 'record'")
-        key = str(args.get("key") or "").strip()
-        category = str(args.get("category") or "note").strip() or "note"
-        raw_tags = args.get("tags") or ()
-        tags = tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
-        note = sm.record(memory_id, content, key=key, category=category, tags=tags, source="specialist")
-        return ToolResult("specialist_memory", True, output={"mode": "record", **note.to_dict()})
-
-    def _memory(args: Mapping[str, Any]) -> ToolResult:
-        mode = str(args.get("mode") or "").strip().lower()
-        if not mode:
-            mode = "record" if (not read_only_child and str(args.get("content") or "").strip()) else "recall"
-        if mode == "recall":
-            return _recall(args)
-        if mode == "record":
-            if read_only_child:
-                return ToolResult("specialist_memory", False, error="this worker is read-only; only mode 'recall' is allowed")
-            return _record(args)
-        return ToolResult("specialist_memory", False, error="mode must be 'recall' or 'record'")
-
-    if read_only_child:
-        description = (
-            f"Recall durable memory notes belonging strictly to your own specialist namespace (@{memory_id}). "
-            "This worker is read-only, so only mode 'recall' is available."
-        )
-        properties: dict[str, Any] = {
-            "mode": {"type": "string", "enum": ["recall"], "default": "recall"},
-        }
-    else:
-        description = (
-            f"Read or save durable memory notes in your own isolated specialist namespace (@{memory_id}). "
-            "mode 'recall' returns your notes (optionally filtered by query/category); "
-            "mode 'record' saves a note (requires content; a stable key updates an existing note)."
-        )
-        properties = {
-            "mode": {"type": "string", "enum": ["recall", "record"], "description": "recall (default) or record."},
-            "content": {"type": "string", "description": "For mode 'record': fact, preference, or lesson to remember."},
-            "key": {"type": "string", "description": "For mode 'record': optional stable key to update an existing note."},
-            "tags": {"type": "array", "items": {"type": "string"}},
-        }
-    properties.update({
-        "query": {"type": "string", "description": "For mode 'recall': optional search keywords."},
-        "category": {"type": "string", "description": "Optional category filter (recall) or category (record)."},
-        "limit": {"type": "integer", "default": 12, "minimum": 1, "maximum": 50},
-    })
-    child_tools.register(
-        ToolSpec(
-            name="specialist_memory",
-            description=description,
-            schema={"type": "object", "properties": properties},
-            handler=_memory,
-            read_only=read_only_child,
-            tier="read_only" if read_only_child else "workspace_write",
-            source="jaeger-memory",
-        )
-    )
-    return sm
 
 
 def build_subagent_loop(

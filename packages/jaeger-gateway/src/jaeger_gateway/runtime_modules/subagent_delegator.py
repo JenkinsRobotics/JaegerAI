@@ -19,10 +19,11 @@ from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..store import AGENT_SESSION_ID, resolve_dispatch_session_id
 from .bot_dm_service import append_agent_session, append_bot_dm_message
-from .reactive_wake_coordinator import detect_unexecuted_prose_diff
+from .reactive_wake_coordinator import detect_unexecuted_prose_diff as detect_unexecuted_prose_diff
 from .tool_dispatcher import workspace_for_session
 from .turn_model_router import BackgroundRoute, record_turn_telemetry
 from .worker_context import build_prior_execution_trace, build_session_worker_context
+from .subagent_completion import _make_delegate_on_done
 from .worker_decisions import owner_origin, workers_in_chat
 import logging
 
@@ -355,121 +356,25 @@ def delegate_task(
     full_task = "\n\n".join(task_parts)
     t0 = time.monotonic()
 
-    def _on_done(result: Mapping[str, Any]) -> None:
-        res = dict(result or {})
-        aid = str(res.get("agent_id") or "")
-        if aid in rt._subagent_meta:
-            rt._subagent_meta[aid].pop("inherited_route", None)
-        summary = str(res.get("content") or res.get("error") or "").strip()
-        status = res["status"]
-        evidence = {"verification": res["verification"]} if res.get("verification") else {}
-        verdict = str(res.get("verdict") or "complete").strip().lower()
-        steps = int(res.get("steps") or 0)
-        elapsed_ms = int((time.monotonic() - t0) * 1000)
-        _update_completed_subagent_meta(
-            rt,
-            aid,
-            res,
-            summary=summary,
-            status=status,
-            verdict=verdict,
-            steps=steps,
-            target_workspace=target_workspace,
-        )
-        summary = _append_worktree_diff_summary(wt_manager, worktree_info, target_workspace, summary)
-        from .assignment_coordinator import extract_turn_evidence
-
-        ev_check = extract_turn_evidence(res)
-        wt_has_changes = bool((worktree_info or {}).get("diff_preview"))
-        fake_diff_err = detect_unexecuted_prose_diff(
-            summary,
-            read_only=bool(read_only),
-            mutating_tool_calls=ev_check.mutating_tool_calls,
-            worktree_has_changes=wt_has_changes,
-        )
-        if fake_diff_err:
-            evidence["unexecuted_diff_warning"] = True
-            summary = f"{summary}\n\n> [HARNESS WARNING] {fake_diff_err}"
-        _record_subagent_telemetry_and_dossier(
-            rt,
-            aid=aid,
-            clean_role=clean_role,
-            clean_task=clean_task,
-            res=res,
-            elapsed_ms=elapsed_ms,
-            goal_id=goal_id,
-            summary=summary,
-        )
-        try:
-            append_agent_session(
-                rt,
-                f"@{clean_role}",
-                f"[{verdict} · {steps} steps] {task_title}\n\n{summary[:1600]}",
-                kind="subagent_done",
-                meta={"agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps},
-            )
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
-        if summary and _can_mirror():
-            try:
-                append_bot_dm_message(
-                    rt,
-                    clean_role,
-                    "assistant",
-                    summary[:6000],
-                    meta={"source": "delegate_task", "agent_id": aid, "goal_id": goal_id, "verdict": verdict, "steps": steps},
-                )
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
-        same_chat = origin is None or origin.matches(rt)
-        if not wait and origin_session and same_chat and summary:
-            _deliver_subagent_handoff(
-                rt,
-                origin=origin,
-                origin_session=origin_session,
-                handoff_target=handoff_target,
-                handoff_id=handoff_id,
-                clean_role=clean_role,
-                verdict=verdict,
-                steps=steps,
-                task_title=task_title,
-                summary=summary,
-                status=status,
-                evidence=evidence,
-                aid=aid,
-                goal_id=goal_id,
-            )
-        done_payload = {
-            "agent_id": aid,
-            "role": clean_role,
-            "goal_id": goal_id,
-            "title": task_title,
-            "verdict": verdict,
-            "steps": steps,
-            "summary": summary[:600],
-            "status": status,
-            **evidence,
-            "ts": time.time(),
-        }
-        # The orchestration bus already bridges the terminal event to the global bus.
-        if origin_session and same_chat and rt.hub is not None and (origin is None or origin.matches(rt)):
-            try:
-                rt.hub.publish(origin_session, f"subagent.{status}", done_payload)
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
-        if not wait and spawn_request_id and same_chat and getattr(rt, "reactive_wake", None) is not None:
-            rt.reactive_wake.on_subagent_settled(
-                origin_session=origin_session,
-                origin=origin,
-                spawn_request_id=spawn_request_id,
-                agent_id=aid,
-                role=clean_role,
-                title=task_title,
-                status=status,
-                verdict=verdict,
-                steps=steps,
-                summary=summary,
-            )
+    _on_done = _make_delegate_on_done(
+        rt,
+        t0=t0,
+        clean_role=clean_role,
+        clean_task=clean_task,
+        read_only=read_only,
+        wait=wait,
+        goal_id=goal_id,
+        task_title=task_title,
+        target_workspace=target_workspace,
+        wt_manager=wt_manager,
+        worktree_info=worktree_info,
+        origin=origin,
+        origin_session=origin_session,
+        handoff_target=handoff_target,
+        handoff_id=handoff_id,
+        spawn_request_id=spawn_request_id,
+        can_mirror=_can_mirror,
+    )
 
     def _on_start(agent_id: str) -> None:
         # Install metadata before the thread can resolve its model or finish.
