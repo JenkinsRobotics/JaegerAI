@@ -818,3 +818,25 @@ def test_suggested_project_plan_summary_includes_stored_steps(tmp_path: Path) ->
     assert steps[0]["title"] == "Design"
     assert steps[1]["depends_on"] == ["s1"]
     assert steps[0]["deliverables"]
+    assert all(step["state"] == "suggested" for step in steps)
+    assert "swe" in summary["owners"]
+
+    dismissed = create_project_plan(
+        board,
+        project_id="proj_suggested",
+        title="Dismissed steps",
+        owner="qa",
+        plan_key="dismissed_steps",
+        steps=[{"key": "d1", "title": "Discarded", "brief": "Write discarded.txt", "owner": "qa", "deliverables": ["discarded.txt"]}],
+        auto_run=False,
+    )
+    board.move_plan(dismissed["id"], "dismiss", is_owner=True)
+    summary = get_project_execution_summary(board, "proj_suggested")
+    by_id = {plan["plan_id"]: plan for plan in summary["plans"]}
+    dismissed_view = by_id[dismissed["id"]]
+    assert dismissed_view["state"] == "dismissed"
+    assert dismissed_view["steps"]
+    assert all(step["state"] == "dismissed" for step in dismissed_view["steps"])
+    assert dismissed_view["steps"][0]["key"] == "d1"
+    assert "qa" not in summary["owners"]
+    assert "swe" in summary["owners"]

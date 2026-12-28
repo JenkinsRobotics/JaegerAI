@@ -389,14 +389,14 @@ def get_project_execution_summary(
                 completion = spec.get("completion") if isinstance(spec.get("completion"), Mapping) else {}
                 artifacts = list((completion or {}).get("artifacts") or ())
                 step_owner = str(spec.get("for_bot") or (spec.get("labels") or {}).get("step_owner") or "")
-                if step_owner:
+                if step_owner and plan.get("state") == "suggested":
                     owners.add(step_owner)
                 steps.append({
                     "item_id": "",
                     "key": str(spec.get("key") or ""),
                     "title": str(spec.get("title") or ""),
                     "owner": step_owner,
-                    "state": "suggested",
+                    "state": str(plan.get("state") or "suggested"),
                     "depends_on": list(spec.get("needs") or ()),
                     "deliverables": artifacts,
                     "verification": {},
