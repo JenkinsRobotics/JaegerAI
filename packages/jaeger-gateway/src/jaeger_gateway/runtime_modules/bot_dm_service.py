@@ -62,38 +62,57 @@ def post_proactive_chat_briefing(rt: Any, headline: str, body: str, *, urgent: b
     return msg_id is not None
 
 
-def ensure_bot_dm_session(rt: Any, bot_id: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
-    # The dispatcher is Jaeger, not a specialist. Never put worker traffic in owner chat.
+def _clean_bot_slug(bot_id: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9._-]+", "_", str(bot_id or "").strip().lower()).strip("._-") or "worker"
+
+
+def resolve_canonical_bot_session_id(store: Any, bot_id: str, *, bot_roster: Any = None) -> str:
+    """Resolve the canonical sess_bot_<id> session ID without creating or mutating rows."""
+    clean = _clean_bot_slug(bot_id)
     if clean == "chief":
-        rt.store.agent_session()
         return AGENT_SESSION_ID
-    roster = getattr(rt, "bot_roster", None)
-    bot = roster.get(clean) if roster is not None else None
+    bot = bot_roster.get(clean) if bot_roster is not None else None
     bot_created_at = float(getattr(bot, "created_at", 0.0) or 0.0) if bot is not None else 0.0
     sid = f"sess_bot_{clean}"
-    existing = rt.store.get_session(sid)
+    existing = store.get_session(sid)
     if existing is not None and bot_created_at > 0.0:
         meta = existing.get("metadata") if isinstance(existing.get("metadata"), Mapping) else {}
         sess_epoch = float(meta.get("bot_created_at") or existing.get("created_at") or 0.0)
         if bot_created_at > sess_epoch + 1e-6:
-            sid = f"sess_bot_{clean}_{int(bot_created_at * 1_000_000)}"
-            existing = rt.store.get_session(sid)
+            return f"sess_bot_{clean}_{int(bot_created_at * 1_000_000)}"
+    return sid
+
+
+def ensure_bot_dm_session_for_store(store: Any, bot_id: str, *, bot_roster: Any = None) -> str:
+    """Ensure and return the canonical sess_bot_<id> session for a bot using a store handle."""
+    clean = _clean_bot_slug(bot_id)
+    # The dispatcher is Jaeger, not a specialist. Never put worker traffic in owner chat.
+    if clean == "chief":
+        store.agent_session()
+        return AGENT_SESSION_ID
+    bot = bot_roster.get(clean) if bot_roster is not None else None
+    bot_created_at = float(getattr(bot, "created_at", 0.0) or 0.0) if bot is not None else 0.0
+    sid = resolve_canonical_bot_session_id(store, clean, bot_roster=bot_roster)
+    existing = store.get_session(sid)
     if existing is None:
         label = bot.name if bot is not None else f"@{clean}"
         meta_out: dict[str, Any] = {"kind": "bot_dm", "bot_id": clean, "internal": True}
         if bot_created_at > 0.0:
             meta_out["bot_created_at"] = bot_created_at
         try:
-            rt.store.create_session(
+            store.create_session(
                 title=f"Direct Chat · {label}",
                 session_id=sid,
                 metadata=meta_out,
             )
         except Exception:  # noqa: BLE001
-            if rt.store.get_session(sid) is None:
+            if store.get_session(sid) is None:
                 raise
     return sid
+
+
+def ensure_bot_dm_session(rt: Any, bot_id: str) -> str:
+    return ensure_bot_dm_session_for_store(rt.store, bot_id, bot_roster=getattr(rt, "bot_roster", None))
 
 
 def append_bot_dm_message(

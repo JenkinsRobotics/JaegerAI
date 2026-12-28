@@ -319,7 +319,7 @@ def _register_composer_model_routes(
     app.router.add_post("/v1/models/follow-default", post_follow_default)
 
 
-def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) -> None:
+def _register_session_group_and_pin_routes(app: web.Application, *, store: Any, bot_roster: Any = None) -> None:
     def _bridge_state() -> PhoneBridgeState:
         pstate = app.get(PHONE_BRIDGE_STATE_KEY)
         if isinstance(pstate, PhoneBridgeState):
@@ -489,7 +489,7 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) 
             from .compat.hermes.phone_profiles import home_id
 
             resolved = resolve_agent_id(agent_id)
-            if resolved in ("jaeger", "default") or agent_id.lower() in ("jaeger", "default"):
+            if resolved in ("jaeger", "default", "chief") or agent_id.lower() in ("jaeger", "default", "chief"):
                 sess = await asyncio.to_thread(store.main_chat_session)
                 return web.json_response(
                     {"ok": True, "session": {**sess, "agent_id": "jaeger", "is_dispatcher": True, "is_home": True}},
@@ -500,6 +500,27 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any) 
             except ValueError:
                 slug = _re.sub(r"[^a-z0-9_-]+", "_", resolved.lower()).strip("_") or "agent"
                 hid = f"sess_phone_home_{slug}"
+            if body.get("canonical") is True:
+                from .runtime_modules.bot_dm_service import ensure_bot_dm_session_for_store
+
+                from .routes_helpers import BOT_ROSTER_KEY
+                effective_roster = bot_roster if bot_roster is not None else request.app.get(BOT_ROSTER_KEY)
+                canonical_sid = await asyncio.to_thread(
+                    ensure_bot_dm_session_for_store, store, resolved, bot_roster=effective_roster
+                )
+                sess = await asyncio.to_thread(store.get_session, canonical_sid)
+                if sess is None:
+                    return web.json_response({"ok": False, "error": "Could not open canonical session."}, status=500)
+                session_payload: dict[str, Any] = {
+                    **sess,
+                    "agent_id": agent_id,
+                    "is_home": True,
+                    "canonical_session_id": canonical_sid,
+                }
+                legacy_sess = await asyncio.to_thread(store.get_session, hid)
+                if legacy_sess is not None:
+                    session_payload["legacy_session_id"] = hid
+                return web.json_response({"ok": True, "session": session_payload}, status=200)
             sess = await asyncio.to_thread(store.get_session, hid)
             if sess is None:
                 try:
@@ -678,6 +699,7 @@ def register_nexus_v1_routes(
     execution_mode_getter: Callable[[], dict[str, Any]] | None = None,
     execution_mode_setter: Callable[..., dict[str, Any]] | None = None,
     state_dir: Path | None = None,
+    bot_roster: Any = None,
 ) -> None:
     """Register Nexus WebUI v1 REST routes for composer models, groups, pins, workspace cwd/reveal, and approvals."""
     _register_composer_model_routes(
@@ -688,7 +710,7 @@ def register_nexus_v1_routes(
         routing_updater=routing_updater,
         state_dir=state_dir,
     )
-    _register_session_group_and_pin_routes(app, store=store)
+    _register_session_group_and_pin_routes(app, store=store, bot_roster=bot_roster)
     _register_footer_workspace_and_approval_routes(
         app,
         store=store,
