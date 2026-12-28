@@ -23,7 +23,7 @@ import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
 import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
-import { installMacMenuBridge } from './shell/macMenuBridge.ts';
+import { installMacMenuBridge, notifyNativeTheme, type NativeTheme } from './shell/macMenuBridge.ts';
 import { applyMacSceneBudget, installSceneBudgetScheduler } from './shell/sceneBudget.ts';
 import './shell/scene-budget.css';
 import { composerDraftStore } from './chat/composer-store.ts';
@@ -116,6 +116,8 @@ function applyDocumentTheme(): void {
         ? 'light'
         : 'dark';
   root.dataset.theme = resolved;
+  const nativeTheme: NativeTheme = pref === 'light' || pref === 'system' ? pref : 'dark';
+  notifyNativeTheme(nativeTheme);
 
   const queryGlass = params?.get('glass');
   if (queryGlass === 'liquid' || queryGlass === 'thermal' || queryGlass === 'opaque') {
@@ -631,7 +633,6 @@ function App() {
                   onTogglePane={() => setWorkbench(openPanelInSideGroup(workbench, 'browser'))}
                   onOpenLayouts={() => setLayoutsOpen(true)}
                   onOpenSettings={(tab) => navigate(tab ? `settings:${tab}` : 'settings')}
-                  onOpenMachine={() => navigate('settings:gateway')}
                 />
               }
               overview={

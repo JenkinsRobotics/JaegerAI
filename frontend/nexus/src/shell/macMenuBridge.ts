@@ -128,3 +128,31 @@ export function installMacMenuBridge(
     target.removeEventListener('jaeger:scene-budget', onSceneBudget);
   };
 }
+
+
+export type NativeTheme = 'dark' | 'light' | 'system';
+
+export interface NativeThemeWindow {
+  webkit?: {
+    messageHandlers?: {
+      jaegerTheme?: {
+        postMessage(payload: { theme: NativeTheme }): Promise<unknown> | unknown;
+      };
+    };
+  };
+}
+
+/** Tell the macOS shell which Nexus theme is active so ShellChrome can match the window frame. */
+export function notifyNativeTheme(
+  theme: NativeTheme,
+  win: NativeThemeWindow | undefined = typeof window !== 'undefined' ? (window as unknown as NativeThemeWindow) : undefined,
+): boolean {
+  const handler = win?.webkit?.messageHandlers?.jaegerTheme;
+  if (!handler || typeof handler.postMessage !== 'function') return false;
+  try {
+    void handler.postMessage({ theme });
+    return true;
+  } catch {
+    return false;
+  }
+}

@@ -1,5 +1,5 @@
 // Focused Lego component: compact live Agent Machine Status indicator in the Chat tab.
-// Consumes the typed src/gateway/machine-status.ts adapter and navigates to System/Machine on click.
+// Consumes the typed src/gateway/machine-status.ts adapter. Click opens the live StatusSheet via jaeger:open-status.
 import { useEffect, useState } from 'react';
 import { Monitor } from 'lucide-react';
 import type { Gateway } from '../gateway/index.ts';
@@ -9,6 +9,7 @@ import {
   type AgentMachineStatusSnapshot,
 } from '../gateway/machine-status.ts';
 import type { ConnectionState } from './state.ts';
+import { openChatMachineStatusSheet } from './chat-machine-status-action.ts';
 import './chat-machine-status.css';
 
 export type ChatMachineStatusProps = {
@@ -70,7 +71,7 @@ export function ChatMachineStatus({
       data-tone={snap.tone}
       title={badge.title}
       aria-label={badge.title}
-      onClick={() => onOpenMachine?.()}
+      onClick={() => { openChatMachineStatusSheet(); onOpenMachine?.(); }}
     >
       <span className="nx-chat-machine-dot" aria-hidden="true" />
       <Monitor size={12} aria-hidden="true" />
