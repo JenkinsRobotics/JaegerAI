@@ -299,6 +299,9 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
         init_module_status_adapter(rt)
     else:
         rt.module_status = None
+        toolsets_mod = sys.modules.get("jaeger_loop.toolsets")
+        if toolsets_mod is not None and callable(getattr(toolsets_mod, "set_default_status_filter", None)):
+            toolsets_mod.set_default_status_filter(None)
 
 
 def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:

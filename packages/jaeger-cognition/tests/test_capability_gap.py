@@ -189,9 +189,8 @@ def test_detect_from_status_gaps_emits_proposal_only_with_evidence_ids() -> None
 
     with EvidenceLedger(":memory:") as ledger:
         svc = ModuleStatusService(graph=graph, ledger=ledger)
-        svc.record_evidence(
-            Evidence(
-                evidence_id="ev_fin_fail_1",
+        fin_ev = Evidence(
+                evidence_id="",
                 module="jaeger-finance",
                 kind=EvidenceKind.PACKAGE_TEST_RESULT,
                 source="pytest",
@@ -201,10 +200,9 @@ def test_detect_from_status_gaps_emits_proposal_only_with_evidence_ids() -> None
                 timestamp=1_700_000_000.0,
                 producer="test_capability_gap",
             )
-        )
-        svc.record_evidence(
-            Evidence(
-                evidence_id="ev_browser_old_1",
+        svc.record_evidence(fin_ev)
+        browser_ev = Evidence(
+                evidence_id="",
                 module="jaeger-browser",
                 kind=EvidenceKind.PACKAGE_TEST_RESULT,
                 source="pytest",
@@ -214,7 +212,7 @@ def test_detect_from_status_gaps_emits_proposal_only_with_evidence_ids() -> None
                 timestamp=1_700_000_010.0,
                 producer="test_capability_gap",
             )
-        )
+        svc.record_evidence(browser_ev)
 
         gaps = svc.learning_gaps()
         assert len(gaps) == 2
@@ -235,5 +233,5 @@ def test_detect_from_status_gaps_emits_proposal_only_with_evidence_ids() -> None
             assert prop.suggested_artifact["source"] == "jaeger-status"
             all_evidence_ids.update(prop.suggested_artifact["evidence_ids"])
 
-        assert {"ev_fin_fail_1", "ev_browser_old_1"} <= all_evidence_ids
+        assert {fin_ev.evidence_id, browser_ev.evidence_id} <= all_evidence_ids
 

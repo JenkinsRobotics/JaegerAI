@@ -113,6 +113,30 @@ def _extract_paths_from_obj(obj: Any) -> list[str]:
     return paths
 
 
+
+def _nested_attr(obj: Any, name: str) -> Any:
+    if obj is None:
+        return None
+    if isinstance(obj, Mapping):
+        return obj.get(name)
+    return getattr(obj, name, None)
+
+
+def _extract_paths_including_completion(obj: Any) -> list[str]:
+    """Collect path fields, including nested completion artifacts/deliverables."""
+    paths = _extract_paths_from_obj(obj)
+    completion = _nested_attr(obj, "completion")
+    if completion is not None:
+        paths.extend(_extract_paths_from_obj(completion))
+    evidence = _nested_attr(obj, "evidence")
+    if evidence is not None and evidence is not obj:
+        paths.extend(_extract_paths_from_obj(evidence))
+        nested = _nested_attr(evidence, "completion")
+        if nested is not None:
+            paths.extend(_extract_paths_from_obj(nested))
+    return paths
+
+
 class GatewayModuleStatusAdapter:
     """Gateway wiring for ModuleGraph, EvidenceLedger, ModuleStatusService, and StatusEventIngestor."""
 
@@ -339,18 +363,14 @@ class GatewayModuleStatusAdapter:
                 paths.extend(_extract_paths_from_obj(ver))
             item = self._lookup_board_item(str(payload.get("item_id") or "").strip())
             if item is not None:
-                paths.extend(_extract_paths_from_obj(item))
+                paths.extend(_extract_paths_including_completion(item))
             assign = self._lookup_assignment(
                 assignment_id=str(payload.get("assignment_id") or "").strip()
             )
             if assign is not None:
-                paths.extend(_extract_paths_from_obj(assign))
-                ev_obj = (
-                    assign.get("evidence")
-                    if isinstance(assign, Mapping)
-                    else getattr(assign, "evidence", None)
-                )
-                paths.extend(_extract_paths_from_obj(ev_obj))
+                paths.extend(_extract_paths_including_completion(assign))
+                ev_obj = _nested_attr(assign, "evidence")
+                paths.extend(_extract_paths_including_completion(ev_obj))
             if paths:
                 payload["paths"] = list(dict.fromkeys(paths))
             return EventEnvelope(
@@ -476,6 +496,10 @@ class GatewayModuleStatusAdapter:
             try:
                 envelope = self._global_record_to_envelope(rec)
                 if envelope is None:
+                    return
+                # subagent.completed/failed published on rt.events are mirrored onto
+                # rt.global_bus. Ingest those bridged copies only from the loop bus.
+                if envelope.event_type in ("subagent.completed", "subagent.failed"):
                     return
                 self.ingestor.ingest_envelope(envelope, bus_id="global")
                 if envelope.seq > 0:
