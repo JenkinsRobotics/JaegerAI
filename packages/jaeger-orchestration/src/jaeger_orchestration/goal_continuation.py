@@ -51,6 +51,36 @@ class GoalRouteStatus:
         }
 
 
+def _pick_route(
+    *,
+    paused: bool,
+    stale_count: int,
+    working_count: int,
+    deferred_count: int,
+    ready_count: int,
+    review_count: int,
+    needs_person_count: int,
+    waiting_count: int,
+) -> tuple[str, bool, str]:
+    if paused:
+        return "paused_review", True, "Plan or goal is explicitly paused."
+    if stale_count:
+        return "stale_claim", False, f"{stale_count} working item(s) have stale claims with no active worker."
+    if working_count and not deferred_count:
+        return "executing", True, f"{working_count} item(s) actively executing."
+    if ready_count:
+        return "ready_for_dispatch", True, f"{ready_count} item(s) ready for dispatcher pickup."
+    if deferred_count:
+        return "retry_scheduled", True, f"{deferred_count} item(s) scheduled for bounded backoff retry."
+    if review_count:
+        return "paused_review", True, f"{review_count} item(s) waiting for review decision."
+    if needs_person_count:
+        return "needs_owner", True, f"{needs_person_count} item(s) visibly blocked waiting for owner input."
+    if waiting_count:
+        return "waiting_dependency", True, f"{waiting_count} item(s) waiting on unmet dependencies."
+    return "orphaned", False, "Open goal has no actionable route, retry, or visible blocker."
+
+
 def _classify_goal_items(
     goal_id: str,
     items: list[TaskBoardItem],
@@ -76,24 +106,16 @@ def _classify_goal_items(
     review = [it for it in open_items if it.state == "for_review"]
     needs_person = [it for it in open_items if it.state == "needs_person"]
 
-    if paused:
-        route, accountable, reason = "paused_review", True, "Plan or goal is explicitly paused."
-    elif stale:
-        route, accountable, reason = "stale_claim", False, f"{len(stale)} working item(s) have stale claims with no active worker."
-    elif working and not deferred:
-        route, accountable, reason = "executing", True, f"{len(working)} item(s) actively executing."
-    elif ready:
-        route, accountable, reason = "ready_for_dispatch", True, f"{len(ready)} item(s) ready for dispatcher pickup."
-    elif deferred:
-        route, accountable, reason = "retry_scheduled", True, f"{len(deferred)} item(s) scheduled for bounded backoff retry."
-    elif review:
-        route, accountable, reason = "paused_review", True, f"{len(review)} item(s) waiting for review decision."
-    elif needs_person:
-        route, accountable, reason = "needs_owner", True, f"{len(needs_person)} item(s) visibly blocked waiting for owner input."
-    elif waiting:
-        route, accountable, reason = "waiting_dependency", True, f"{len(waiting)} item(s) waiting on unmet dependencies."
-    else:
-        route, accountable, reason = "orphaned", False, "Open goal has no actionable route, retry, or visible blocker."
+    route, accountable, reason = _pick_route(
+        paused=paused,
+        stale_count=len(stale),
+        working_count=len(working),
+        deferred_count=len(deferred),
+        ready_count=len(ready),
+        review_count=len(review),
+        needs_person_count=len(needs_person),
+        waiting_count=len(waiting),
+    )
 
     return GoalRouteStatus(
         goal_id=goal_id,

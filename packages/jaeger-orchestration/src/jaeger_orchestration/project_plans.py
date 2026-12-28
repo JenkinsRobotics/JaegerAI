@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import json
+import logging
 from pathlib import Path
 import time
 from typing import Any, Mapping, Sequence
@@ -21,6 +22,8 @@ from .task_board import (
     TaskBoard,
     TaskBoardItem,
 )
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "DeliverableCheckResult",
@@ -466,7 +469,7 @@ def _resolve_job_started_at(item: TaskBoardItem, assignment_runtime: Any) -> flo
                     if isinstance(val, (int, float)) and val > 0:
                         return float(val)
         except Exception:  # noqa: BLE001
-            pass
+            logger.debug("Assignment lookup failed for %s", item.item_id, exc_info=True)
     if item.holder_since and item.holder_since > 0:
         return float(item.holder_since)
     if item.updated_at and item.updated_at > 0:
