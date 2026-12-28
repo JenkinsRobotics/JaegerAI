@@ -132,3 +132,62 @@ def test_reflector_returns_deduplicated_skill_name(tmp_path: Path) -> None:
     assert out_b.skill_captured == out_a.skill_captured
     learned_dirs = [p.name for p in (rt.state_dir / "skills").iterdir() if p.is_dir() and p.name.startswith("learned-")]
     assert len(learned_dirs) == 1
+
+
+def test_save_auto_skill_preserves_existing_owner_edited_and_disabled_skills(tmp_path: Path) -> None:
+    import json
+
+    rt = SimpleNamespace(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    rt.state_dir.mkdir()
+    rt.workspace.mkdir()
+
+    # 1. Existing auto-captured skill with custom owner notes must NOT be overwritten by a near-duplicate
+    original_md = (
+        "---\n"
+        "name: learned-git-python\n"
+        "description: Owner-refined git+python playbook\n"
+        "tags:\n"
+        "  - procedural-v2\n"
+        "  - auto-captured\n"
+        "---\n\n"
+        "# learned-git-python\n\n"
+        "## Owner Notes\n"
+        "- NEVER delete this custom owner guidance.\n"
+    )
+    save_auto_skill(rt, "learned-git-python", original_md)
+
+    near_dup_md = (
+        "---\n"
+        "name: learned-git-python-pytest\n"
+        "description: Replacement draft that must not clobber existing\n"
+        "tags:\n"
+        "  - procedural-v2\n"
+        "  - auto-captured\n"
+        "---\n\n"
+        "# learned-git-python-pytest\n\n"
+        "## Procedure\n"
+        "- Overwrite attempt\n"
+    )
+    rec = save_auto_skill(rt, "learned-git-python-pytest", near_dup_md)
+    assert rec.parent.name == "learned-git-python"
+    persisted = (rt.state_dir / "skills" / "learned-git-python" / "SKILL.md").read_text(encoding="utf-8")
+    assert "NEVER delete this custom owner guidance." in persisted
+    assert "Overwrite attempt" not in persisted
+    assert not (rt.state_dir / "skills" / "learned-git-python-pytest").exists()
+
+    # 2. Disabled skill must NEVER be touched or recreated
+    (rt.state_dir / "phone_bridge_state.json").write_text(
+        json.dumps({"skills_disabled": {"learned-docker-yaml": True}}),
+        encoding="utf-8",
+    )
+    disabled_md = (
+        "---\n"
+        "name: learned-docker-yaml\n"
+        "description: Disabled skill\n"
+        "tags:\n"
+        "  - procedural-v2\n"
+        "---\n\n"
+        "# learned-docker-yaml\n"
+    )
+    save_auto_skill(rt, "learned-docker-yaml", disabled_md)
+    assert not (rt.state_dir / "skills" / "learned-docker-yaml").exists()

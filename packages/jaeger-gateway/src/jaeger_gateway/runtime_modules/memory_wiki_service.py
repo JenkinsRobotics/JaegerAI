@@ -269,25 +269,31 @@ def read_auto_skill(rt: Any, name: str) -> str | None:
 
 
 def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
-    from jaeger_skills import find_near_duplicate_learned_skill, retitle_skill_markdown
+    from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
+    from .skill_activation_service import effective_disabled_skill_ids
 
     store = WorkspaceSkillStore(rt.state_dir)
-    target_name = name
-    target_md = markdown
+    eff_disabled = effective_disabled_skill_ids(rt)
+    if is_skill_disabled(name, disabled_ids=eff_disabled):
+        existing_path = Path(rt.state_dir) / "skills" / name / "SKILL.md"
+        return existing_path if existing_path.is_file() else name
+
     if str(name or "").strip().lower().startswith("learned-"):
         dup = find_near_duplicate_learned_skill(Path(rt.state_dir), name, markdown)
         if dup:
-            target_name = dup
-            target_md = retitle_skill_markdown(markdown, dup)
-            return store.evolve(name=target_name, markdown=target_md)
+            # Skip creating a duplicate AND preserve existing skill content untouched
+            # (never overwrite existing, owner-edited, or disabled skills).
+            return Path(rt.state_dir) / "skills" / dup / "SKILL.md"
+
     try:
-        return store.save(name=target_name, markdown=target_md)
+        return store.save(name=name, markdown=markdown)
     except Exception:
-        existing = read_auto_skill(rt, target_name)
+        existing = read_auto_skill(rt, name)
         if existing is not None and (
             "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
         ):
-            return store.evolve(name=target_name, markdown=target_md)
+            # Preserve existing auto-generated skill content rather than overwriting it.
+            return Path(rt.state_dir) / "skills" / name / "SKILL.md"
         raise
 
 
