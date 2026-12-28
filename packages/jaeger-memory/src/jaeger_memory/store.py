@@ -475,13 +475,22 @@ class GitCheckpointManager:
                 env=init_env,
                 check=True,
                 capture_output=True,
+                timeout=60,
             )
 
     def snapshot(self) -> str:
         """Capture current workspace tree into an immutable Git tree SHA."""
-        subprocess.run(["git", "add", "-A"], env=self._env, cwd=str(self._ws), check=True, capture_output=True)
+        subprocess.run(
+            ["git", "add", "-A"], env=self._env, cwd=str(self._ws), check=True, capture_output=True, timeout=120
+        )
         proc = subprocess.run(
-            ["git", "write-tree"], env=self._env, cwd=str(self._ws), check=True, capture_output=True, text=True
+            ["git", "write-tree"],
+            env=self._env,
+            cwd=str(self._ws),
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
         )
         return proc.stdout.strip()
 
@@ -493,6 +502,7 @@ class GitCheckpointManager:
             cwd=str(self._ws),
             check=True,
             capture_output=True,
+            timeout=120,
         )
 
 

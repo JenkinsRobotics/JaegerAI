@@ -18,8 +18,14 @@ NODE = "22.23.2"
 NODE_SHA = "5eff7a9011895aae3f29d06f167b84a62b028a591370c7cafb59103559fd26e1"
 
 
+# Build steps shell out to git and npm; bound each one so a hung child cannot stall the build.
+GIT_TIMEOUT_S = 600  # clone / checkout / diff, including a network clone of the pinned Steel source
+NPM_TIMEOUT_S = 1800  # npm ci and native rebuilds can legitimately take many minutes
+
+
 def run(*args, cwd=None, env=None):
-    subprocess.run(args, cwd=cwd, env=env, check=True)
+    timeout = GIT_TIMEOUT_S if args and args[0] == "git" else NPM_TIMEOUT_S
+    subprocess.run(args, cwd=cwd, env=env, check=True, timeout=timeout)
 
 
 def main():
@@ -50,7 +56,7 @@ def main():
         steel = bundle / "steel"
         if args.steel_source:
             source = args.steel_source.resolve()
-            actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+            actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True, timeout=60).strip()
             if actual != STEEL:
                 raise SystemExit("Steel checkout revision mismatch")
             run("git", "diff", "--exit-code", "HEAD", cwd=source)

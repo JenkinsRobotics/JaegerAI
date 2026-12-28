@@ -71,7 +71,14 @@ class ShadowCheckpointStore:
         init_env["GIT_CONFIG_GLOBAL"] = os.devnull
         init_env["GIT_CONFIG_SYSTEM"] = os.devnull
         init_env["GIT_CONFIG_NOSYSTEM"] = "1"
-        subprocess.run(["git", "init", "--bare", str(git_dir)], env=init_env, capture_output=True, text=True, check=True)
+        subprocess.run(
+            ["git", "init", "--bare", str(git_dir)],
+            env=init_env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
         excl = git_dir / "info" / "exclude"
         excl.parent.mkdir(parents=True, exist_ok=True)
         excl.write_text(
