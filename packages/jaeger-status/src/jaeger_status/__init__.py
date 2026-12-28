@@ -10,12 +10,14 @@ from .catalog import (
 )
 from .evaluator import compute_all_statuses, compute_module_status
 from .graph import ModuleGraph
+from .ingestion import StatusEventIngestor
 from .ledger import DEFAULT_LEDGER_PATH, EvidenceLedger
 
 __all__ = [
     "DEFAULT_LEDGER_PATH",
     "EvidenceLedger",
     "ModuleGraph",
+    "StatusEventIngestor",
     "build_module_nodes",
     "compute_all_statuses",
     "compute_module_status",
