@@ -422,7 +422,7 @@ class TaskBoard:
             raise BoardError("board_bad_input", "Provide one to fifteen template items.", status=400)
         graph: dict[str, TaskBoardItem] = {}
         for raw in items:
-            if not isinstance(raw, dict) or set(raw) - {"key", "title", "brief", "needs", "for_bot", "priority", "completion"}:
+            if not isinstance(raw, dict) or set(raw) - {"key", "title", "brief", "needs", "for_bot", "priority", "completion", "labels"}:
                 raise BoardError("board_bad_input", "Unsupported template item fields.", status=400)
             key = raw.get("key")
             title = raw.get("title")
@@ -510,6 +510,8 @@ class TaskBoard:
             identity = ["chat", source["session_id"], source["message_id"]]
         elif kind == "legacy_card" and source.get("card_id"):
             identity = [kind, source["card_id"]]
+        elif kind == "project" and source.get("project_id"):
+            identity = [kind, str(source["project_id"]).strip(), str(source.get("plan_key") or title).strip()]
         else:
             raise BoardError("board_bad_input", "Unsupported plan source.", status=400)
         self._validate_local_dag(items)
