@@ -23,6 +23,9 @@ from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 from .routes_perception_controls import capture_enabled
 
 
+_MAX_TRANSCRIBE_BYTES = 16 * 1024 * 1024
+
+
 def _decode_data_url(data_url: str) -> bytes:
     raw = str(data_url or "").strip()
     if "," in raw and raw.startswith("data:"):
@@ -118,6 +121,8 @@ def register_chat_audio_routes(
             raw_audio = await request.read()
         if not raw_audio:
             return web.json_response({"ok": False, "error": "Empty audio payload."}, status=400)
+        if len(raw_audio) > _MAX_TRANSCRIBE_BYTES:
+            return web.json_response({"ok": False, "error": "Audio payload exceeds 16 MB limit."}, status=413)
         try:
             res = await asyncio.to_thread(transcribe_clip_fn, raw_audio, require_speaker_gate=False)
         except Exception as exc:  # noqa: BLE001

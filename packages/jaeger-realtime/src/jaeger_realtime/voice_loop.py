@@ -88,6 +88,15 @@ class FullDuplexVoiceBridge:
                 }
             reply = cleaned
 
+        if not (reply or "").strip():
+            with self._lock:
+                self.session.note_llm_ignored()
+            return {
+                "action": "ignore",
+                "decision": GateDecision("ignore", "empty_reply", decision.transcript, 0.95).to_dict(),
+                "reply": "",
+            }
+
         with self._lock:
             self.session.record_assistant_speech(reply, now=now)
             self.session.begin_speaking()

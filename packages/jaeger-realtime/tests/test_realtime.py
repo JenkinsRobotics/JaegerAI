@@ -191,3 +191,26 @@ def test_voicellm_streaming_llm_speech_gate_and_bridge_integration() -> None:
     # Next unaddressed remark is ignored because follow-up window closed
     after_bye = bridge.handle_utterance("just talking to myself", now=15.0)
     assert after_bye["action"] == "ignore"
+
+
+def test_hallucination_drops_whisper_outro_phrases_and_bridge_skips_empty_reply() -> None:
+    assert is_hallucination("Thank you for watching.") is True
+    assert is_hallucination("Thanks for listening!") is True
+    assert is_hallucination("Subtitles by Amara.org") is True
+    assert is_hallucination("Like and subscribe") is True
+    assert is_hallucination("Check the watching list") is False
+
+    spoken: list[str] = []
+    chimes: list[str] = []
+    bridge = FullDuplexVoiceBridge(
+        responder=lambda _text: "   ",
+        on_tts_start=spoken.append,
+        on_chime=chimes.append,
+        use_llm_gate=False,
+    )
+    res = bridge.handle_utterance("Hey Jaeger say nothing", now=100.0)
+    assert res["action"] == "ignore"
+    assert res["decision"]["reason"] == "empty_reply"
+    assert spoken == []
+    assert "followup" not in chimes
+    assert bridge.history == []

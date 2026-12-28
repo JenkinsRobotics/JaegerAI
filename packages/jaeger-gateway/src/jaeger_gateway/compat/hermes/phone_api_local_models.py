@@ -319,6 +319,10 @@ def _register_audio_stream_routes(
             except ValueError:
                 await ws.send_json({"type": "error", "detail": "Invalid JSON payload."})
                 continue
+            msg_type = str(payload.get("type") or "").strip().lower()
+            if msg_type in ("cancel", "stop", "barge_in"):
+                await ws.send_json({"type": "cancelled"})
+                continue
             text = str(payload.get("text") or "").strip()
             voice = str(payload.get("voice") or "").strip()
             if not text:
@@ -328,12 +332,16 @@ def _register_audio_stream_routes(
                 audio = await asyncio.to_thread(synth, text, voice=voice)
             except Exception as exc:
                 logger.exception("Local TTS stream failed")
-                await ws.send_json({"type": "error", "detail": f"Local TTS failed: {exc}"})
+                if not ws.closed:
+                    await ws.send_json({"type": "error", "detail": f"Local TTS failed: {exc}"})
                 continue
             chunk_size = 32768
             for i in range(0, len(audio), chunk_size):
+                if ws.closed:
+                    break
                 await ws.send_bytes(audio[i : i + chunk_size])
-            await ws.send_json({"type": "done", "bytes": len(audio), "mime_type": "audio/mpeg", "provider": "macos_say"})
+            if not ws.closed:
+                await ws.send_json({"type": "done", "bytes": len(audio), "mime_type": "audio/mpeg", "provider": "macos_say"})
         return ws
 
     async def transcribe_stream_ws(request: web.Request) -> web.StreamResponse:
@@ -342,11 +350,17 @@ def _register_audio_stream_routes(
 
         if not capture_enabled(request, "microphone"):
             return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
-        ws = web.WebSocketResponse(max_msg_size=16 * 1024 * 1024)
+        max_stream_bytes = 16 * 1024 * 1024
+        ws = web.WebSocketResponse(max_msg_size=max_stream_bytes)
         await ws.prepare(request)
         buf = bytearray()
+        cancelled = False
         async for msg in ws:
             if msg.type == WSMsgType.BINARY:
+                if len(buf) + len(msg.data) > max_stream_bytes:
+                    await ws.send_json({"type": "error", "detail": "Audio stream exceeds 16 MB limit."})
+                    await ws.close()
+                    return ws
                 buf.extend(msg.data)
             elif msg.type == WSMsgType.TEXT:
                 try:
@@ -354,8 +368,18 @@ def _register_audio_stream_routes(
                 except ValueError:
                     logger.debug("Ignoring invalid JSON frame on transcribe-stream")
                     continue
-                if payload.get("type") in ("end", "commit", "stop"):
+                msg_type = str(payload.get("type") or "").strip().lower()
+                if msg_type in ("cancel", "barge_in"):
+                    buf.clear()
+                    cancelled = True
+                    await ws.send_json({"type": "cancelled"})
                     break
+                if msg_type in ("end", "commit", "stop"):
+                    break
+        if cancelled:
+            if not ws.closed:
+                await ws.close()
+            return ws
         if ws.closed:
             return ws
         if not buf:
