@@ -13,7 +13,6 @@ from typing import Any
 
 from ..store import resolve_dispatch_session_id
 from .mcp_registry_service import reload_mcp_servers
-from .model_catalog_service import runtime_info
 from .runtime_config_helpers import probe_git_commit
 from .session_lifecycle import reset_session_context
 
@@ -241,6 +240,65 @@ def _collect_extended_runtime_diagnostics(
     return subsystems_status, provider_cooldowns, open_incidents, recent_turn_failures
 
 
+def _omlx_endpoint_answers(base_url: str, *, timeout_s: float = 1.5) -> bool:
+    """Return True when the oMLX HTTP server answers, including an HTTP error."""
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(base_url.rstrip('/') + '/v1/models', method='GET')
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            resp.read(64)
+        return True
+    except urllib.error.HTTPError:
+        return True
+    except (urllib.error.URLError, OSError, TimeoutError):
+        return False
+
+
+def _probe_local_model_health() -> dict[str, Any]:
+    """Probe oMLX reachability and in-process MLX availability. Does not assume Ollama."""
+    omlx_ok = False
+    omlx_base_url = ''
+    resident_count = 0
+    detail = ''
+    mlx_ok = False
+    try:
+        from jaeger_models.local_engine import mlx_available
+        from jaeger_models.omlx import (
+            ResidencyProbeError,
+            list_resident_omlx_models,
+            resolve_omlx_base_url,
+        )
+
+        mlx_ok = bool(mlx_available())
+        omlx_base_url = resolve_omlx_base_url()
+        try:
+            resident = list_resident_omlx_models(timeout_s=1.5)
+        except ResidencyProbeError as exc:
+            # oMLX answered but refused or failed the admin residency probe.
+            omlx_ok = True
+            detail = str(exc)
+        else:
+            resident_count = len(resident)
+            if resident:
+                omlx_ok = True
+            else:
+                # list_resident_omlx_models returns [] both when oMLX is down
+                # and when it is up with no loaded models.
+                omlx_ok = _omlx_endpoint_answers(omlx_base_url)
+    except Exception as exc:  # noqa: BLE001
+        detail = str(exc)
+    local_model_ok = bool(omlx_ok or mlx_ok)
+    return {
+        'omlx_ok': omlx_ok,
+        'mlx_available': mlx_ok,
+        'local_model_ok': local_model_ok,
+        'omlx_base_url': omlx_base_url,
+        'resident_count': resident_count,
+        'detail': detail,
+    }
+
 def self_health(
     rt: Any,
     *,
@@ -284,8 +342,10 @@ def self_health(
 
         ctx_stats = rt.store.count_messages_since_reset(resolve_dispatch_session_id(rt))
         gov = rt.governor.snapshot()
-        rt_inf = runtime_info(rt)
-        ollama_ok = bool(((rt_inf.get("checks") or {}).get("ollama") or {}).get("ok", True))
+        local_models = _probe_local_model_health()
+        omlx_ok = bool(local_models["omlx_ok"])
+        mlx_ok = bool(local_models["mlx_available"])
+        local_model_ok = bool(local_models["local_model_ok"])
 
         launchd_info: dict[str, Any] = {"configured": False, "managed": None, "webui_host": os.environ.get("JAEGER_WEBUI_HOST") or ""}
         plist_path = launchd_gateway_plist(rt)
@@ -350,12 +410,12 @@ def self_health(
                 "summary": f"{store_health['claimed_jobs']} scheduled job(s) are in 'claimed' state.",
                 "recommended_action": "Run self_health(action='repair') to reconcile stuck jobs.",
             })
-        if not ollama_ok:
+        if not local_model_ok:
             issues.append({
-                "code": "ollama_unreachable",
+                "code": "omlx_unreachable",
                 "severity": "error",
-                "summary": "Local Ollama daemon is unreachable on 127.0.0.1:11434.",
-                "recommended_action": "Start Ollama or check model routing.",
+                "summary": "Local oMLX server is unreachable at " + (local_models.get("omlx_base_url") or "the configured oMLX URL") + " and in-process MLX is unavailable.",
+                "recommended_action": "Start oMLX or install mlx-lm, then check model routing.",
             })
         if ctx_stats["active_context_messages"] >= 80:
             issues.append({
@@ -404,7 +464,13 @@ def self_health(
             "recent_turn_failures": recent_turn_failures,
             "context": ctx_stats,
             "launchd": launchd_info,
-            "ollama_ok": ollama_ok,
+            "omlx_ok": omlx_ok,
+            "mlx_available": mlx_ok,
+            "local_model_ok": local_model_ok,
+            # Compatibility alias: no in-repo reader uses ollama_ok. It now mirrors
+            # local oMLX/MLX health so an external reader of the old key does not
+            # observe an Ollama probe.
+            "ollama_ok": local_model_ok,
             "issues": issues,
         }
 
