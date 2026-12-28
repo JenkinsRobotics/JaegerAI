@@ -285,18 +285,18 @@ test('R1 execution mode options exclude read_only and prefer server modes', () =
 
 test('R2 visiblePlanActions gates Pause to active and Cancel to active/paused', () => {
   assert.deepEqual(visiblePlanActions('suggested'), {
-    canRun: true, canResume: false, canPause: false, canCancel: false,
+    canRun: true, canDismiss: true, canResume: false, canPause: false, canCancel: false,
   });
   assert.deepEqual(visiblePlanActions('active'), {
-    canRun: false, canResume: false, canPause: true, canCancel: true,
+    canRun: false, canDismiss: false, canResume: false, canPause: true, canCancel: true,
   });
   assert.deepEqual(visiblePlanActions('paused'), {
-    canRun: false, canResume: true, canPause: false, canCancel: true,
+    canRun: false, canDismiss: false, canResume: true, canPause: false, canCancel: true,
   });
   assert.deepEqual(visiblePlanActions('completed'), {
-    canRun: false, canResume: false, canPause: false, canCancel: false,
+    canRun: false, canDismiss: false, canResume: false, canPause: false, canCancel: false,
   });
   assert.deepEqual(visiblePlanActions('cancelled'), {
-    canRun: false, canResume: false, canPause: false, canCancel: false,
+    canRun: false, canDismiss: false, canResume: false, canPause: false, canCancel: false,
   });
 });

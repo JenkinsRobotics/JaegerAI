@@ -24,6 +24,7 @@ export class ChatController {
   private sessionSeq = 0; // only the latest openSession result may become the transcript
   private historySeq = 0;
   private localSeq = 0;
+  private pendingClearSessions = new Set<string>();
   private started = false;
   private startPromise: Promise<void> | null = null;
 
@@ -141,10 +142,20 @@ export class ChatController {
       }
       return;
     }
+    const tagged = event as GatewayEvent & { sessionId?: string };
+    const eventSid = tagged.sessionId ?? this.state.sessionId ?? undefined;
+    if (eventSid && this.pendingClearSessions.has(eventSid)) {
+      if (event.type === 'message.delta' || event.type === 'turn.state') return;
+      if (event.type === 'message.complete') {
+        this.pendingClearSessions.delete(eventSid);
+        this.historySeq++;
+        this.dispatch({ type: 'history', messages: [], sessionId: eventSid });
+        return;
+      }
+    }
     if (event.type === 'history') this.historySeq++;
     const wasDisconnected = event.type === 'connection' && event.state === 'open' && this.state.connection !== 'open';
-    const tagged = event as GatewayEvent & { sessionId?: string };
-    this.dispatch({ ...tagged, sessionId: tagged.sessionId ?? this.state.sessionId ?? undefined } as ChatAction);
+    this.dispatch({ ...tagged, sessionId: eventSid } as ChatAction);
     if (wasDisconnected || event.type === 'message.complete') {
       this.syncVisibleSessions();
       if (event.type === 'message.complete' && this.state.sessionId) {
@@ -598,6 +609,17 @@ export class ChatController {
     if (!sessionId) return false;
     const id = `local-${++this.localSeq}`;
     const inputId = clientInputId?.trim() || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? `in_${crypto.randomUUID()}` : `in_${Date.now()}_${this.localSeq}`);
+    if (prompt.toLowerCase() === '/clear') {
+      this.pendingClearSessions.add(sessionId);
+      this.historySeq++;
+      this.dispatch({ type: 'history', messages: [], sessionId });
+      try {
+        await this.gateway.send(sessionId, prompt, undefined, inputId);
+      } catch {
+        this.pendingClearSessions.delete(sessionId);
+      }
+      return true;
+    }
     this.dispatch({ type: 'sent', sessionId, id, text: prompt, images: images?.length ? images : undefined, inputId });
     try {
       await this.gateway.send(sessionId, prompt, images?.length ? images : undefined, inputId);

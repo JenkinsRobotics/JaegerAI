@@ -1,19 +1,33 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Pause, Play, Plus, RefreshCw, XCircle } from 'lucide-react';
+import { CheckCircle2, Pause, Play, Plus, RefreshCw, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import {
   actOnProjectPlan,
+  computePlanProgress,
   createProject,
   createProjectPlan,
   getProjectPlans,
   listProjects,
   resumeProject,
+  verifyProjectStep,
   visiblePlanActions,
   type ProjectPlanAction,
   type ProjectPlanRecord,
   type ProjectPlansResponse,
+  type ProjectPlanStep,
   type ProjectRecord,
 } from '../gateway/projectsPlans.ts';
+import { ActiveGoalsPanel } from './ActiveGoalsPanel.tsx';
 import './work-tabs.css';
+
+function stepDeliverableStatus(step: ProjectPlanStep): { label: string; kind: 'ok' | 'fail' | 'pending' } | null {
+  const check = step.verification?.ok !== undefined ? step.verification : step.live_deliverable_check;
+  if (check && check.ok === true) return { label: 'Verified', kind: 'ok' };
+  if (check && check.ok === false) return { label: check.error ? 'Check failed' : 'Unverified', kind: 'fail' };
+  if (Array.isArray(step.deliverables) && step.deliverables.length > 0) {
+    return { label: step.deliverables.length + ' deliverable' + (step.deliverables.length === 1 ? '' : 's'), kind: 'pending' };
+  }
+  return null;
+}
 
 export function ProjectsPlansTab() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
@@ -33,6 +47,9 @@ export function ProjectsPlansTab() {
   const [planObjective, setPlanObjective] = useState('');
   const [planStepsText, setPlanStepsText] = useState('');
   const [planOwner, setPlanOwner] = useState('');
+
+  const [verifyingStepId, setVerifyingStepId] = useState<string | null>(null);
+  const [verifySummary, setVerifySummary] = useState('');
 
   async function refreshProjects(preferId?: string) {
     setLoading(true);
@@ -134,18 +151,31 @@ export function ProjectsPlansTab() {
 
   async function handlePlanAction(planId: string, action: ProjectPlanAction) {
     if (!selectedId) return;
-    if (!planId) {
-      setError('This plan has no id, so the action cannot be sent.');
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
       await actOnProjectPlan(selectedId, planId, action);
-      setNotice('Plan ' + action + ' applied.');
+      setNotice('Plan ' + action + ' succeeded.');
       await selectProject(selectedId);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Plan action failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleVerifyStep(stepId: string) {
+    if (!selectedId || !stepId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await verifyProjectStep(selectedId, stepId, verifySummary.trim() || 'Verified deliverables');
+      setVerifyingStepId(null);
+      setVerifySummary('');
+      setNotice('Step deliverables verified.');
+      await selectProject(selectedId);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Step verification failed');
     } finally {
       setBusy(false);
     }
@@ -160,29 +190,31 @@ export function ProjectsPlansTab() {
       setNotice('Project continuation resumed.');
       await selectProject(selectedId);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Resume failed');
+      setError(err instanceof Error ? err.message : 'Failed to resume project');
     } finally {
       setBusy(false);
     }
   }
 
-  const selectedProject = projects.find((p) => p.id === selectedId) ?? null;
-  const plans: ProjectPlanRecord[] = Array.isArray(plansData?.summary?.plans) ? plansData!.summary.plans! : [];
+  const plans: ProjectPlanRecord[] = Array.isArray(plansData?.summary?.plans)
+    ? plansData.summary.plans
+    : [];
+  const selectedProject = projects.find((p) => p.id === selectedId) || null;
 
   return (
     <div className="jg-plans-wrap">
       <aside className="jg-plans-rail" aria-label="Projects">
         <div className="jg-plans-head">
-          <h2>Projects</h2>
+          <h2>Projects ({projects.length})</h2>
           <button
             type="button"
             className="jg-plans-btn"
             onClick={() => setShowNewProj((v) => !v)}
+            disabled={busy}
           >
             <Plus size={13} /> New
           </button>
         </div>
-
         {showNewProj ? (
           <form className="jg-plans-form" onSubmit={(e) => void handleCreateProject(e)}>
             <input
@@ -194,7 +226,7 @@ export function ProjectsPlansTab() {
             />
             <input
               type="text"
-              placeholder="Workspace path (optional)"
+              placeholder="Root path (optional)"
               value={projPath}
               onChange={(e) => setProjPath(e.target.value)}
             />
@@ -208,10 +240,9 @@ export function ProjectsPlansTab() {
             </div>
           </form>
         ) : null}
-
         <div className="jg-plans-list">
           {projects.length === 0 && !loading ? (
-            <p className="jg-plans-muted">No projects yet. Create one to manage multi-step plans.</p>
+            <p className="jg-plans-muted">No projects yet. Create one to start a multi-step plan.</p>
           ) : (
             projects.map((p) => (
               <button
@@ -221,7 +252,7 @@ export function ProjectsPlansTab() {
                 aria-current={p.id === selectedId ? 'true' : undefined}
                 onClick={() => void selectProject(p.id)}
               >
-                <strong>{p.name}</strong>
+                <span>{p.name}</span>
                 {p.root_path ? <span className="jg-plans-muted">{p.root_path}</span> : null}
               </button>
             ))
@@ -229,13 +260,15 @@ export function ProjectsPlansTab() {
         </div>
       </aside>
 
-      <section className="jg-plans-main" aria-label="Project plans">
+      <section className="jg-plans-main" aria-label="Project Plans and Goals">
+        <ActiveGoalsPanel />
+
         <div className="jg-plans-head">
           <div>
-            <h3>{selectedProject ? selectedProject.name + ' · Plans' : 'Projects & Plans'}</h3>
-            <p className="jg-plans-muted">
-              Multi-step execution plans backed by <code>/v1/projects/&#123;id&#125;/plans</code>.
-            </p>
+            <h2>{selectedProject ? selectedProject.name + ' — Plans' : 'Projects & Plans'}</h2>
+            {selectedProject?.description ? (
+              <p className="jg-plans-muted">{selectedProject.description}</p>
+            ) : null}
           </div>
           <div className="jg-plans-actions">
             {selectedProject ? (
@@ -316,57 +349,132 @@ export function ProjectsPlansTab() {
         ) : plans.length === 0 ? (
           <p className="jg-plans-muted">No plans for this project yet. Click &ldquo;New Plan&rdquo; to create one.</p>
         ) : (
-          plans.map((plan) => (
-            <article key={plan.id} className="jg-plans-card">
-              <div className="jg-plans-card-head">
-                <div>
-                  <strong>{plan.title || plan.id}</strong>
-                  <span className="jg-plans-muted" style={{ marginLeft: 8 }}>
-                    {plan.state || plan.status || 'draft'}
-                    {plan.owner ? ' · ' + plan.owner : ''}
-                  </span>
+          plans.map((plan) => {
+            const planState = plan.state || plan.status || 'suggested';
+            const actions = visiblePlanActions(planState);
+            const prog = computePlanProgress(plan);
+            const planIsActive = planState.trim().toLowerCase() === 'active';
+            return (
+              <article key={plan.id} className="jg-plans-card">
+                <div className="jg-plans-card-head">
+                  <div>
+                    <strong>{plan.title || plan.id}</strong>
+                    <span className="jg-plans-muted" style={{ marginLeft: 8 }}>
+                      {planState}
+                      {plan.owner ? ' · ' + plan.owner : ''}
+                    </span>
+                  </div>
+                  <div className="jg-plans-actions">
+                    {actions.canRun ? (
+                      <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'run')}>
+                        <CheckCircle2 size={12} /> Approve &amp; Run
+                      </button>
+                    ) : null}
+                    {actions.canDismiss ? (
+                      <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'dismiss')}>
+                        <Trash2 size={12} /> Dismiss
+                      </button>
+                    ) : null}
+                    {actions.canResume ? (
+                      <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'resume')}>
+                        <Play size={12} /> Resume
+                      </button>
+                    ) : null}
+                    {actions.canPause ? (
+                      <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'pause')}>
+                        <Pause size={12} /> Pause
+                      </button>
+                    ) : null}
+                    {actions.canCancel ? (
+                      <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'cancel')}>
+                        <XCircle size={12} /> Cancel
+                      </button>
+                    ) : null}
+                  </div>
                 </div>
-                {(() => {
-                  const actions = visiblePlanActions(plan.state || plan.status);
-                  return (
-                    <div className="jg-plans-actions">
-                      {actions.canRun ? (
-                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'run')}>
-                          <CheckCircle2 size={12} /> Approve &amp; Run
-                        </button>
-                      ) : null}
-                      {actions.canResume ? (
-                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'resume')}>
-                          <Play size={12} /> Resume
-                        </button>
-                      ) : null}
-                      {actions.canPause ? (
-                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'pause')}>
-                          <Pause size={12} /> Pause
-                        </button>
-                      ) : null}
-                      {actions.canCancel ? (
-                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'cancel')}>
-                          <XCircle size={12} /> Cancel
-                        </button>
-                      ) : null}
+
+                {prog.total > 0 ? (
+                  <div className="jg-plans-progress" aria-label="Step progress">
+                    <div className="jg-plans-progress-track">
+                      <div className="jg-plans-progress-fill" style={{ width: prog.percent + '%' }} />
                     </div>
-                  );
-                })()}
-              </div>
-              {plan.reason ? <p className="jg-plans-muted">{plan.reason}</p> : null}
-              {Array.isArray(plan.steps) && plan.steps.length > 0 ? (
-                <ol className="jg-plans-steps">
-                  {plan.steps.map((s) => (
-                    <li key={s.id}>
-                      <strong>{s.title}</strong>{' '}
-                      <span className="jg-plans-muted">({s.state}{s.owner ? ' · ' + s.owner : ''})</span>
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
-            </article>
-          ))
+                    <span className="jg-plans-muted">
+                      {prog.done}/{prog.total} done ({prog.percent}%)
+                      {prog.verified > 0 ? ' · ' + prog.verified + ' verified' : ''}
+                    </span>
+                  </div>
+                ) : null}
+
+                {plan.reason ? <p className="jg-plans-muted">{plan.reason}</p> : null}
+
+                {Array.isArray(plan.steps) && plan.steps.length > 0 ? (
+                  <ol className="jg-plans-steps">
+                    {plan.steps.map((s) => {
+                      const delivBadge = stepDeliverableStatus(s);
+                      const canVerify = planIsActive && Boolean(s.id) && s.state.trim().toLowerCase() === 'working';
+                      return (
+                        <li key={s.id || s.title} className="jg-plans-step-item">
+                          <div className="jg-plans-step-row">
+                            <span>
+                              <strong>{s.title}</strong>{' '}
+                              <span className="jg-plans-muted">
+                                ({s.state}{s.owner ? ' · ' + s.owner : ''})
+                              </span>
+                            </span>
+                            <span className="jg-plans-actions">
+                              {delivBadge ? (
+                                <span className={'jg-plans-badge jg-plans-badge--' + delivBadge.kind}>
+                                  {delivBadge.label}
+                                </span>
+                              ) : null}
+                              {canVerify ? (
+                                <button
+                                  type="button"
+                                  className="jg-plans-btn"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setVerifyingStepId(verifyingStepId === s.id ? null : s.id);
+                                    setVerifySummary('');
+                                  }}
+                                >
+                                  <ShieldCheck size={12} /> Verify Step
+                                </button>
+                              ) : null}
+                            </span>
+                          </div>
+                          {Array.isArray(s.deliverables) && s.deliverables.length > 0 ? (
+                            <div className="jg-plans-deliverables">
+                              {s.deliverables.map((d) => (
+                                <code key={d} className="jg-plans-artifact">{d}</code>
+                              ))}
+                            </div>
+                          ) : null}
+                          {verifyingStepId === s.id ? (
+                            <div className="jg-plans-verify-row">
+                              <input
+                                type="text"
+                                placeholder="Verification summary (optional)"
+                                value={verifySummary}
+                                onChange={(e) => setVerifySummary(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                className="jg-plans-btn jg-plans-btn--primary"
+                                disabled={busy}
+                                onClick={() => void handleVerifyStep(s.id)}
+                              >
+                                Confirm Verify
+                              </button>
+                            </div>
+                          ) : null}
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : null}
+              </article>
+            );
+          })
         )}
       </section>
     </div>

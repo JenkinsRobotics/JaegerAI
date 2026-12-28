@@ -28,7 +28,7 @@ from .predictive_synthesis import (
 logger = logging.getLogger(__name__)
 
 _PROJECT_PLAN_MOVES = frozenset(
-    ("verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_dismiss")
+    ("verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_cancel", "plan_dismiss")
 )
 _WORK_STARTING_MOVES = frozenset(("plan_run", "plan_resume", "resume_project"))
 
@@ -184,7 +184,7 @@ def project_board_update(
         if plan_id not in owned_ids:
             return {"ok": False, "error": f"Plan {plan_id!r} not found for project {pid!r}."}
         action = move_norm.removeprefix("plan_")
-        if action in ("run", "resume") and not owner_autonomy_allows_auto_run(rt, ctx=ctx):
+        if action in ("run", "resume", "cancel") and not owner_autonomy_allows_auto_run(rt, ctx=ctx):
             return {
                 "ok": False,
                 "code": "owner_approval_required",
@@ -193,7 +193,7 @@ def project_board_update(
                     "Approve or resume it via the local owner review route."
                 ),
             }
-        plan = rt.task_board.move_plan(plan_id, action)
+        plan = rt.task_board.move_plan(plan_id, action, is_owner=(action == "cancel"))
         if action in ("run", "resume") and hasattr(rt, "board_dispatcher"):
             rt.board_dispatcher.poke()
         rt.global_bus.publish("work_plan.updated", {"plan_id": plan["id"], "state": plan["state"]})

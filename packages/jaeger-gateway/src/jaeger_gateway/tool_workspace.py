@@ -26,12 +26,7 @@ SOURCES = {
 SLASH_COMMANDS = (
     ("/help", "List terminal chat commands."),
     ("/status", "Show Gateway, model, resources, and embodiment status."),
-    ("/droid", "Inspect attached cameras, microphones, and speakers."),
-    ("/identity", "Show the current identity and character settings."),
-    ("/goals", "List persistent goals."),
     ("/clear", "Start a fresh terminal conversation."),
-    ("/open", "Open the Studio WebUI."),
-    ("/quit", "Exit terminal chat. Alias: /exit."),
 )
 _DRAFT = re.compile(re.escape(DRAFT_ROOT) + r"/[a-z][a-z0-9_]{0,63}\.py")
 

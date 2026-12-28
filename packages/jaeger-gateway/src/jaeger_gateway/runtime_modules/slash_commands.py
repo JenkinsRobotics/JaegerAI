@@ -594,6 +594,32 @@ def execute_phone_slash_command(
         res = try_slash_command(rt, session_id, cleaned, 0, _NoopHub())  # type: ignore[arg-type]
         if res is not None:
             return {"ok": True, "command": cleaned, "output": str(res.get("content") or ""), "result": res}
+    parsed_workflow = extract_inline_slash_commands(cleaned, rt=rt, session_id=session_id)
+    if parsed_workflow is not None:
+        directive = str(parsed_workflow.get("directive") or "")
+        workflow_meta: dict[str, Any] = {}
+        for k, v in parsed_workflow.items():
+            if k == "directive":
+                continue
+            if isinstance(v, (set, frozenset)):
+                workflow_meta[k] = sorted(v)
+            elif isinstance(v, tuple):
+                workflow_meta[k] = list(v)
+            else:
+                workflow_meta[k] = v
+        return {
+            "ok": True,
+            "type": "send",
+            "command": cleaned,
+            "message": cleaned,
+            "display": cleaned,
+            "session_id": session_id,
+            "output": f"Running `{cleaned}`…",
+            "text": f"Running `{cleaned}`…",
+            "workflow": True,
+            "directive": directive,
+            "workflow_meta": workflow_meta,
+        }
     return {
         "ok": False,
         "command": cleaned,

@@ -181,6 +181,9 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'message.complete': {
       const draft = drafts.get(requestId);
       drafts.delete(requestId);
+      if (p.cleared === true) {
+        return [{ type: 'history', messages: [] }];
+      }
       // A cancelled or failed turn may seal with empty content; the streamed text is then the message.
       const content = text(p.content) || draft?.answer || '';
       const out: GatewayEvent[] = [{ type: 'message.complete', requestId, content }];
@@ -195,6 +198,8 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       const step = typeof p.step === 'number' && Number.isFinite(p.step) ? p.step : undefined;
       return [{ type: 'tool.delta', delta, ...(callId ? { callId } : {}), ...(tool ? { tool } : {}), ...(step !== undefined ? { step } : {}), ...(requestId ? { requestId } : {}) }];
     }
+    case 'session.cleared':
+      return [{ type: 'history', messages: [] }];
     case 'tool.start':
       return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined }];
     case 'tool.complete': {
