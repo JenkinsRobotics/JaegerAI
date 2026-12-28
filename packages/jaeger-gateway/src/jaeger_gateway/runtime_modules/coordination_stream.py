@@ -114,6 +114,8 @@ def resolve_exchange_origin(
         return explicit or resolve_dispatch_session_id(rt)
     if explicit and not is_dispatch_session(rt, explicit):
         return explicit
+    if getattr(rt, "store", None) is None:
+        return f"sess_bot_{clean_src}"
     return ensure_bot_dm_session(rt, clean_src)
 
 
@@ -181,6 +183,8 @@ def emit_coordination_card(
 
 def emit_peer_message_card(rt: Any, *, ex: Mapping[str, Any]) -> int | None:
     """Emit the outbound Messaged @Bot card on the coordinator dispatch stream."""
+    if getattr(rt, "store", None) is None:
+        return None
     src = str(ex.get("source_bot_id") or "").strip().lower()
     dst = str(ex.get("target_bot_id") or "").strip().lower()
     origin_sid = str(ex.get("origin_session") or "").strip()
@@ -379,7 +383,7 @@ def handle_peer_exchange_settled(rt: Any, *, settled: Mapping[str, Any]) -> dict
             replying_to=replying_to,
         )
 
-    target_sid = ensure_bot_dm_session(rt, dst)
+    target_sid = ensure_bot_dm_session(rt, dst) if getattr(rt, "store", None) is not None else ""
     metadata: dict[str, Any] = {
         "source": "coordination_stream",
         "kind": "peer_reply",
@@ -451,7 +455,7 @@ def emit_routine_wake(
     prefix = "Webhook" if clean_trigger == "webhook" else ("Event" if clean_trigger == "event" else "Routine")
     card_text = f"{prefix} · {routine.name}"
     preview = _safe_preview(trigger_payload if trigger_payload else getattr(routine, "instruction", ""))
-    target_sid = ensure_bot_dm_session(rt, str(routine.bot_id))
+    target_sid = ensure_bot_dm_session(rt, str(routine.bot_id)) if getattr(rt, "store", None) is not None else ""
 
     metadata = {
         "source": "coordination_stream",
@@ -543,6 +547,42 @@ def emit_routine_wake(
 
 
 
+def record_coordinator_routine_outcome(
+    rt: Any,
+    routine_id: str,
+    wake: Mapping[str, Any],
+) -> None:
+    """Settle routine last_status when a chief coordinator wake turn finishes."""
+    wake_future = wake.get("wake_future")
+    if wake_future is not None and hasattr(wake_future, "add_done_callback"):
+        def _on_done(fut: Any) -> None:
+            status = "failed"
+            try:
+                if not fut.cancelled() and fut.exception() is None:
+                    res = fut.result()
+                    if isinstance(res, Mapping):
+                        ok = bool(res.get("ok", True)) and not res.get("error")
+                    else:
+                        ok = True
+                    status = "completed" if ok else "failed"
+            except Exception:  # noqa: BLE001
+                logger.debug("Coordinator routine wake failed for %s", routine_id, exc_info=True)
+                status = "failed"
+            try:
+                rt.routines.record_outcome(routine_id, status)
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed to record coordinator routine outcome for %s", routine_id, exc_info=True)
+
+        wake_future.add_done_callback(_on_done)
+        return
+    submit_result = wake.get("submit_result")
+    if isinstance(submit_result, Mapping):
+        ok = bool(submit_result.get("ok", True)) and not submit_result.get("error")
+        rt.routines.record_outcome(routine_id, "completed" if ok else "failed")
+    else:
+        rt.routines.record_outcome(routine_id, "completed")
+
+
 def invoke_subagent_message_bot(
     rt: Any,
     *,
@@ -587,6 +627,7 @@ __all__ = [
     "handle_peer_exchange_settled",
     "is_dispatch_session",
     "pop_exchange_chain_id",
+    "record_coordinator_routine_outcome",
     "resolve_exchange_origin",
     "set_exchange_chain_id",
     "set_session_chain_id",
