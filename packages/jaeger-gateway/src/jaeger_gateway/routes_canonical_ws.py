@@ -558,6 +558,7 @@ class CanonicalRpcAuthority:
                 params.session_id,
                 validated.admission_prompt,
                 request_id=params.input_id,
+                multitask_strategy=params.multitask_strategy,
                 owner_schedule_proposal_allowed=caller.is_owner_local,
                 owner_authenticated=caller.is_owner,
                 client_controls=validated.client_controls,
@@ -638,14 +639,15 @@ class CanonicalRpcAuthority:
         active_gen = self._coordinator.active_generation(params.session_id)
         if active_gen == 0:
             return {"ok": False, "session_id": params.session_id, "execution_generation": 0, "detail": "no_active_run"}
-        if params.execution_generation != active_gen:
+        if params.execution_generation is not None and params.execution_generation != active_gen:
             return {
                 "ok": False,
                 "session_id": params.session_id,
                 "execution_generation": active_gen,
                 "detail": f"stale_generation: expected {active_gen}, got {params.execution_generation}",
             }
-        res = self._coordinator.steer(params.session_id, params.text, existing_only=True, expected_generation=params.execution_generation)
+        target_gen = params.execution_generation if params.execution_generation is not None else active_gen
+        res = self._coordinator.steer(params.session_id, params.text, existing_only=True, expected_generation=target_gen)
         return {
             "ok": bool(res.get("steered")),
             "session_id": params.session_id,

@@ -441,7 +441,13 @@ class RunCoordinator:
                 voice_mode=bool(voice_mode),
                 system_wake=bool(system_wake),
             )
-            self._queues.setdefault(session_id, deque()).append(item)
+            q = self._queues.setdefault(session_id, deque())
+            if item.system_wake or not q:
+                q.append(item)
+            else:
+                kept = [x for x in q if not x.system_wake] + [item] + [x for x in q if x.system_wake]
+                q.clear()
+                q.extend(kept)
             queued_behind = session_id in self._active_sessions
             self._doorbell.notify_all()
         if active_mb_to_abort is not None:
@@ -484,16 +490,22 @@ class RunCoordinator:
         except sqlite3.IntegrityError:
             logger.debug("Skipping set_session_status for deleted session=%s", session_id)
 
+    def has_queued_owner_run(self, session_id: str | None = None) -> bool:
+        with self._doorbell:
+            queues = [self._queues.get(session_id)] if session_id else list(self._queues.values())
+            return any(not item.system_wake for q in queues if q for item in q)
+
     def _pop_next_ready(self) -> _QueuedRun | None:
-        for sid, q in self._queues.items():
-            if q and sid not in self._active_sessions:
-                item = q.popleft()
-                mb = TurnMailbox()
-                item.mailbox = mb
-                self._active_sessions.add(sid)
-                self._active_requests[sid] = item.request_id
-                self._mailboxes[sid] = mb
-                return item
+        for prefer_owner in (True, False):
+            for sid, q in self._queues.items():
+                if q and sid not in self._active_sessions and (not q[0].system_wake) is prefer_owner:
+                    item = q.popleft()
+                    mb = TurnMailbox()
+                    item.mailbox = mb
+                    self._active_sessions.add(sid)
+                    self._active_requests[sid] = item.request_id
+                    self._mailboxes[sid] = mb
+                    return item
         return None
 
     def _record_turn_start(self, item: _QueuedRun, gen: int, remaining_q: list[dict[str, Any]]) -> int:

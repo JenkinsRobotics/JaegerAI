@@ -74,6 +74,16 @@ class ToolDeltaPayload(Payload):
     delta: str = ""
 
 
+class ToolProgressPayload(Payload):
+    session_id: str
+    request_id: str
+    execution_generation: int
+    call_id: str
+    message: str = ""
+    fraction: float | None = None
+    subagent_id: str | None = None
+
+
 class ToolCompletePayload(Payload):
     session_id: str
     request_id: str
@@ -193,6 +203,7 @@ gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal 
 gateway_event("scheduled.result", payload=ScheduledResultPayload, doc="A routine result was committed to the originating chat.")
 gateway_event("tool.delta", payload=ToolDeltaPayload, doc="Incremental streamed tool-call argument delta prior to execution.")
 gateway_event("tool.start", payload=ToolStartPayload, doc="Notification that an agent tool invocation has started.")
+gateway_event("tool.progress", payload=ToolProgressPayload, doc="Incremental progress update emitted by an in-flight tool call.")
 gateway_event("tool.complete", payload=ToolCompletePayload, doc="Notification that an agent tool invocation has finished.")
 gateway_event("run.steered", payload=RunSteeredPayload, doc="A live steering instruction was applied to an active turn.")
 gateway_event("turn.state", payload=TurnStatePayload, doc="Authoritative session execution state transition.")
@@ -222,6 +233,7 @@ __all__ = [
     "TodoUpdatedPayload",
     "ToolCompletePayload",
     "ToolDeltaPayload",
+    "ToolProgressPayload",
     "ToolStartPayload",
     "TurnRecoveryWaitPayload",
     "TurnStatePayload",

@@ -10,6 +10,7 @@ import uuid
 from typing import Any, Mapping
 
 from jaeger_authority import redact_text
+from jaeger_events import live as live_events
 from jaeger_loop import TurnContext
 from jaeger_models import bind_stream_sink
 from jaeger_tools.arg_coercion import extract_tool_call
@@ -177,22 +178,23 @@ class _SseLoopMiddleware:
         worker_tools = {"delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work"}
         nested_worker = tool_name == "tool_call" and extract_tool_call(arguments)[0] in worker_tools
         try:
-            if nested_worker or tool_name in worker_tools or tool_name in {
-                "supervised_browser",
-                "propose_scheduled_job",
-                "propose_work_plan",
-                "list_scheduled_jobs",
-                "manage_scheduled_job",
-            }:
-                token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
-                workers_token = _TURN_WORKERS.set(self._turn_workers)
-                try:
+            with live_events.tool_call(call_id):
+                if nested_worker or tool_name in worker_tools or tool_name in {
+                    "supervised_browser",
+                    "propose_scheduled_job",
+                    "propose_work_plan",
+                    "list_scheduled_jobs",
+                    "manage_scheduled_job",
+                }:
+                    token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
+                    workers_token = _TURN_WORKERS.set(self._turn_workers)
+                    try:
+                        res = call_next(tool_name, arguments)
+                    finally:
+                        _TURN_WORKERS.reset(workers_token)
+                        _TRUSTED_SUPERVISED_SESSION.reset(token)
+                else:
                     res = call_next(tool_name, arguments)
-                finally:
-                    _TURN_WORKERS.reset(workers_token)
-                    _TRUSTED_SUPERVISED_SESSION.reset(token)
-            else:
-                res = call_next(tool_name, arguments)
         except BaseException as exc:
             duration_ms = int((time.monotonic() - t0) * 1000)
             err_text = redact_text(f"{type(exc).__name__}: {exc}")[:1000]

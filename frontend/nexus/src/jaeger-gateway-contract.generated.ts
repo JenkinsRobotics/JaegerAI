@@ -158,7 +158,7 @@ export interface PromptQueueReplaceParams {
 
 export interface PromptSteerParams {
   session_id: string;
-  execution_generation: number;
+  execution_generation?: number | null;
   text: string;
 }
 
@@ -175,6 +175,7 @@ export interface PromptSubmitParams {
   images?: Array<string>;
   model?: string | null;
   offline_only?: boolean;
+  multitask_strategy?: "enqueue" | "interrupt" | "reject";
 }
 
 export interface QueuedSubmission {
@@ -434,6 +435,16 @@ export interface ToolDeltaPayload {
   delta?: string;
 }
 
+export interface ToolProgressPayload {
+  session_id: string;
+  request_id: string;
+  execution_generation: number;
+  call_id: string;
+  message?: string;
+  fraction?: number | null;
+  subagent_id?: string | null;
+}
+
 export interface ToolStartPayload {
   session_id: string;
   request_id: string;
@@ -521,6 +532,7 @@ export interface GatewayEventMap {
   "todo.updated": TodoUpdatedPayload;
   "tool.complete": ToolCompletePayload;
   "tool.delta": ToolDeltaPayload;
+  "tool.progress": ToolProgressPayload;
   "tool.start": ToolStartPayload;
   "turn.recovery_wait": TurnRecoveryWaitPayload;
   "turn.state": TurnStatePayload;

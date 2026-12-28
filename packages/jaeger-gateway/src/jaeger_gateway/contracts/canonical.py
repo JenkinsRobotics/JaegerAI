@@ -230,6 +230,7 @@ class PromptSubmitParams(Params):
     images: list[str] = Field(default_factory=list)
     model: str | None = None
     offline_only: bool = Field(default=False, strict=True)
+    multitask_strategy: Literal["enqueue", "interrupt", "reject"] = "enqueue"
 
 
 class PromptAdmissionResult(Result):
@@ -251,7 +252,7 @@ class PromptStopParams(Params):
 
 class PromptSteerParams(Params):
     session_id: str
-    execution_generation: int = Field(ge=1)
+    execution_generation: int | None = Field(default=None, ge=1)
     text: str
 
 

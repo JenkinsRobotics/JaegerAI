@@ -19,11 +19,12 @@ from jaeger_authority import evaluate_cloud_egress
 from jaeger_checkpoints import TurnDiffTracker
 from jaeger_cognition import IdentityProfile, compile_layered_system_prompt
 from jaeger_cognition.owner_model import PROFILE_DIRECTIVE
+from jaeger_events import live as live_events
 from jaeger_loop import (
     AgentLoop, AgentMode, PlanModeMiddleware, ShellHookMiddleware, load_shell_hooks, mode_system_note,
 )
 from jaeger_loop.toolsets import DomainToolsetRouter
-from jaeger_models import estimate_local_model_gb, infer_local_model_backend, is_cloud_model_id
+from jaeger_models import estimate_local_model_gb, infer_local_model_backend
 
 _HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE = re.compile(
     r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
@@ -54,7 +55,7 @@ from ..prompt_composer import (
     compose_domain_prompt,
 )
 from ..sse_middleware import _CheckpointDiffMiddleware, _SseLoopMiddleware
-from ..store import MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
+from ..store import resolve_dispatch_session_id
 from ..stream import SessionEventHub
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
 from . import _ACTIVE_TURN_CONTEXT
@@ -79,7 +80,6 @@ from .turn_context_builder import (
     volatile_turn_tail,
 )
 from .turn_execution_settlement import (
-    chat_goal,
     configured_remote_aliases as _configured_remote_aliases,
     guard_fallback_legs as _guard_fallback_legs,
     proactive_initiative_enabled as _proactive_initiative_enabled,
@@ -366,11 +366,12 @@ def _execute_turn_inner(
     local_backend = infer_local_model_backend(model_id)
     needs_local_slot = local_backend is not None
     might_use_local = needs_local_slot or hasattr(turn_model, "local_model")
-    rt.governor.begin_owner_work(reason=f"session:{session_id}")
-    if getattr(rt, "droid", None) is not None:
-        # Optional reflex telemetry must never interrupt the owner turn.
-        with suppress(Exception):
-            rt.droid.reflex.touch(f"owner_turn:{session_id}")
+    is_reactive_wake = bool((ACTIVE_RUN_CONTEXT.get() or {}).get("reactive_wake"))
+    if not is_reactive_wake:
+        rt.governor.begin_owner_work(reason=f"session:{session_id}")
+        if getattr(rt, "droid", None) is not None:
+            with suppress(Exception):
+                rt.droid.reflex.touch(f"owner_turn:{session_id}")
     acquired = False
     turn_tools = None
     try:
@@ -410,15 +411,13 @@ def _execute_turn_inner(
         if needs_local_slot:
             acquired, reason = rt.governor.acquire_heavy_model(
                 model_id,
-                tier=PriorityTier.OWNER_WORK,
+                tier=PriorityTier.IDLE_LIFE if is_reactive_wake else PriorityTier.OWNER_WORK,
                 owner_tag=session_id,
                 estimated_gb=estimate_local_model_gb(model_id, model=base_mod),
                 backend=local_backend,
             )
             if not acquired:
                 raise RuntimeError(f"Local chat model slot unavailable: {reason}.")
-            # If a local-primary fallback wrapper also carries local fallback legs, guard those
-            # fallback legs so a mid-turn failover can never silently load a second heavy model.
             if hasattr(turn_model, "fallbacks") and getattr(turn_model, "fallbacks", None):
                 turn_model = _guard_fallback_legs(
                     turn_model,
@@ -426,16 +425,15 @@ def _execute_turn_inner(
                         guard_local_model_port,
                         governor=rt.governor,
                         owner_tag=session_id,
-                        is_autonomous=False,
+                        is_autonomous=is_reactive_wake,
                     ),
                 )
         elif might_use_local or hasattr(turn_model, "fallbacks"):
-            # Cloud-primary hybrid/fallback models only grab the local heavy-model slot if a local leg executes.
             turn_model = guard_local_model_port(
                 turn_model,
                 governor=rt.governor,
                 owner_tag=session_id,
-                is_autonomous=False,
+                is_autonomous=is_reactive_wake,
             )
 
         recent_verbatim_newest, digest_prompt_note = collect_hysteresis_history(
@@ -714,25 +712,24 @@ def _execute_turn_inner(
         turn_token = _ACTIVE_TURN_CONTEXT.set((session_id, generation))
         turn_started_mono = time.monotonic()
         try:
-            result = loop.run_turn(
-                effective_prompt,
-                # Only the original request can declare a deliverable. Never parse
-                # file mentions, role prompts or attached text as new instructions.
-                user_request=(
-                    "" if client_restricted or is_guest_session(session_id) or session_mode != AgentMode.AGENT or turn_read_only_override
-                    else prompt
-                ),
-                max_steps=turn_budget["max_steps"],
-                extra_slices=turn_budget["extra_slices"],
-                max_tool_calls=turn_budget["max_tool_calls"],
-                max_read_stall=turn_budget["max_read_stall"],
-                max_mutating_calls_per_step=turn_budget["max_mutating_calls_per_step"],
-                pre_slice_guard=lambda: bool(rt.governor.snapshot().get("estop_active")),
-                history=loop.select_history(prompt, iter(recent_verbatim_newest)),
-                mailbox=active_mailbox,
-                goal_mode=bool(workflow_meta.get("goal_mode") or (prompt.lstrip().startswith("[Reactive Worker Settlement") and rt.learning.list_goals(status="active"))),
-                allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode") or prompt.lstrip().startswith("[Reactive Worker Settlement")),
-            )
+            with live_events.bind(lambda ev, data: hub.publish(session_id, ev, dict(data), generation=generation)):
+                result = loop.run_turn(
+                    effective_prompt,
+                    user_request=(
+                        "" if client_restricted or is_guest_session(session_id) or session_mode != AgentMode.AGENT or turn_read_only_override
+                        else prompt
+                    ),
+                    max_steps=turn_budget["max_steps"],
+                    extra_slices=turn_budget["extra_slices"],
+                    max_tool_calls=turn_budget["max_tool_calls"],
+                    max_read_stall=turn_budget["max_read_stall"],
+                    max_mutating_calls_per_step=turn_budget["max_mutating_calls_per_step"],
+                    pre_slice_guard=lambda: bool(rt.governor.snapshot().get("estop_active")) or (is_reactive_wake and rt.coordinator.has_queued_owner_run(session_id)),
+                    history=loop.select_history(prompt, iter(recent_verbatim_newest)),
+                    mailbox=active_mailbox,
+                    goal_mode=bool(workflow_meta.get("goal_mode") or (prompt.lstrip().startswith("[Reactive Worker Settlement") and rt.learning.list_goals(status="active"))),
+                    allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode") or prompt.lstrip().startswith("[Reactive Worker Settlement")),
+                )
         except ProviderFailed as exc:
             return exc.result
         finally:
@@ -771,7 +768,8 @@ def _execute_turn_inner(
         finally:
             if acquired:
                 rt.governor.release_heavy_model(model_id)
-            rt.governor.end_owner_work()
+            if not is_reactive_wake:
+                rt.governor.end_owner_work()
             dispatcher = getattr(rt, "board_dispatcher", None)
             if dispatcher is not None and hasattr(dispatcher, "poke"):
                 with suppress(Exception):

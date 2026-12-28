@@ -194,6 +194,23 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             gen,
         )
+    if raw_event == "tool.progress":
+        raw_frac = payload.get("fraction")
+        fraction = float(raw_frac) if isinstance(raw_frac, (int, float)) else None
+        sub = payload.get("subagent_id")
+        return (
+            "tool.progress",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
+                "message": str(payload.get("message") or "")[:300],
+                "fraction": fraction,
+                "subagent_id": str(sub) if sub else None,
+            },
+            gen,
+        )
     if raw_event in ("tool.completed", "tool.failed"):
         ok = raw_event == "tool.completed"
         return (
