@@ -202,7 +202,7 @@ class _SubagentToolsetRouter:
                     _add(nm)
 
         # 3. Backfill high-value general worker utilities if room remains
-        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "specialist_memory_recall", "specialist_memory_record", "check_back"):
+        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "specialist_memory_recall", "specialist_memory_record", "module_status", "check_back"):
             _add(fallback)
 
         deferred = tuple(nm for nm in avail if nm not in seen)

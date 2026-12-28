@@ -31,6 +31,7 @@ from .bot_dm_service import (
 from .subagent_delegator import capture_worker_route, message_subagent, specialist_binding
 from .turn_model_router import record_turn_telemetry
 from .worker_context import build_session_worker_context
+from .status_aware_assignment import evaluate_assignment_status, pick_status_aware_specialist
 
 logger = logging.getLogger(__name__)
 
@@ -503,6 +504,10 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             f"{child.question or child.outcome_detail or child.result}"[:500] for child in child_results
         )
 
+    status_advisory = evaluate_assignment_status(rt, title=rec.title, brief=rec.brief, role=rec.assignee)
+    if status_advisory and status_advisory.get("prompt_block"):
+        extra += f"\n{status_advisory['prompt_block']}\n"
+
     prompt = (
         f"[From {rec.requester} · assignment {rec.assignment_id} · {mode_line}]\n"
         f"Task: {rec.title}\n"
@@ -584,6 +589,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             "read_only": read_only,
             "task": f"[@{rec.assignee}] {rec.title[:180]}",
             "started_at": time.time(),
+            **({"status_advisory": status_advisory} if status_advisory else {}),
         }
         if started.requester == "chief" or started.requester.startswith("sess_bot_"):
             sid = ensure_bot_dm_session(rt, rec.assignee)
@@ -735,6 +741,7 @@ def coordinate_bots(
     targets = [bot_ids] if isinstance(bot_ids, str) else list(bot_ids or [])
     if not targets:
         best = rt.bot_roster.pick_best_bot(clean_msg)
+        best, _ = pick_status_aware_specialist(rt, clean_msg, default_bot=best)
         if best is None:
             dispatchable = list_dispatchable_specialists(rt)
             best = dispatchable[0] if dispatchable else None
