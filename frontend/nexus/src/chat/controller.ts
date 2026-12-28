@@ -4,7 +4,7 @@
 import type { ChatSearchHit, Gateway, GatewayEvent, ModelInfo, RoutingInfo, SessionExportFile, SessionExportFormat, SessionInteractiveMode, SessionLineage, SessionCompressResult, SessionContextSnapshot, SessionDiffInfo, SessionRewindResult, SessionSummary , RequestDecision } from '../gateway/index.ts';
 import type { Effort } from './composer-model.ts';
 import { composerDraftStore } from './composer-store.ts';
-import { emptyState, reduce, retryImages, retryInputId, retryPrompt, type ChatAction, type ChatState } from './state.ts';
+import { emptyState, isStreaming, reduce, retryImages, retryInputId, retryPrompt, type ChatAction, type ChatState } from './state.ts';
 
 export type ChatListener = (state: ChatState) => void;
 export type ChatControllerOptions = { startBlank?: boolean; initialSessionId?: string; healthIntervalMs?: number; now?: () => number };
@@ -613,7 +613,7 @@ export class ChatController {
   /** Stop the reply in progress. The draft is closed at once; a late final message still lands in its row. */
   async stop(): Promise<void> {
     const sessionId = this.state.sessionId;
-    if (!sessionId || !this.state.pending) return;
+    if (!sessionId || !isStreaming(this.state)) return;
     try {
       await this.gateway.stop(sessionId);
     } catch (e) {

@@ -169,22 +169,58 @@ class _SseLoopMiddleware:
         # the rest of the tool bridge a supervised browser or scheduler context.
         worker_tools = {"delegate_task", "delegate_status", "message_subagent", "dispatch_autonomous_work"}
         nested_worker = tool_name == "tool_call" and extract_tool_call(arguments)[0] in worker_tools
-        if nested_worker or tool_name in worker_tools or tool_name in {
-            "supervised_browser",
-            "propose_scheduled_job",
-            "propose_work_plan",
-            "list_scheduled_jobs",
-            "manage_scheduled_job",
-        }:
-            token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
-            workers_token = _TURN_WORKERS.set(self._turn_workers)
-            try:
+        try:
+            if nested_worker or tool_name in worker_tools or tool_name in {
+                "supervised_browser",
+                "propose_scheduled_job",
+                "propose_work_plan",
+                "list_scheduled_jobs",
+                "manage_scheduled_job",
+            }:
+                token = _TRUSTED_SUPERVISED_SESSION.set(self._session_id)
+                workers_token = _TURN_WORKERS.set(self._turn_workers)
+                try:
+                    res = call_next(tool_name, arguments)
+                finally:
+                    _TURN_WORKERS.reset(workers_token)
+                    _TRUSTED_SUPERVISED_SESSION.reset(token)
+            else:
                 res = call_next(tool_name, arguments)
-            finally:
-                _TURN_WORKERS.reset(workers_token)
-                _TRUSTED_SUPERVISED_SESSION.reset(token)
-        else:
-            res = call_next(tool_name, arguments)
+        except BaseException as exc:
+            duration_ms = int((time.monotonic() - t0) * 1000)
+            err_text = redact_text(f"{type(exc).__name__}: {exc}")[:1000]
+            try:
+                self._hub.publish(
+                    self._session_id,
+                    "tool.failed",
+                    {
+                        "call_id": call_id,
+                        "tool": tool_name,
+                        "ok": False,
+                        "output": "",
+                        "error": err_text,
+                        "duration_ms": duration_ms,
+                        "step": ctx.step,
+                    },
+                    generation=self._generation,
+                )
+            except Exception:
+                logger.debug("Suppressed tool.failed publish error", exc_info=True)
+            if self._global_bus is not None:
+                try:
+                    self._global_bus.publish(
+                        "office.tool_finished",
+                        {
+                            "session_id": self._session_id,
+                            "call_id": call_id,
+                            "tool": tool_name,
+                            "ok": False,
+                            "duration_ms": duration_ms,
+                        },
+                    )
+                except Exception:
+                    logger.debug("Suppressed office.tool_finished publish error", exc_info=True)
+            raise
         duration_ms = int((time.monotonic() - t0) * 1000)
         change = res.metadata.get("file_change") if res.ok and tool_name in {
             "write_file", "edit_file", "apply_patch",

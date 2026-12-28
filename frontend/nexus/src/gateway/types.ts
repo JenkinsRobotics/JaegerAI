@@ -21,6 +21,16 @@ export * from './mail-steward.ts';
 import type { WorldviewAPI } from './worldview.ts';
 export * from './worldview.ts';
 
+export type HistoryToolCall = {
+  callId: string;
+  tool: string;
+  status: 'running' | 'complete' | 'error';
+  args?: unknown;
+  output?: string;
+  error?: string;
+  durationMs?: number;
+};
+
 export type HistoryMessage = {
   id: string;
   role: 'user' | 'assistant';
@@ -28,6 +38,7 @@ export type HistoryMessage = {
   createdAt: number; // epoch milliseconds
   error?: string;
   thinking?: string;
+  tools?: HistoryToolCall[];
   metadata?: Record<string, unknown>;
 };
 
