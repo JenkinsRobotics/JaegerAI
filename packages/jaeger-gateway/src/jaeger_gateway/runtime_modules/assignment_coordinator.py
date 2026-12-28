@@ -638,6 +638,19 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
     running_auto = sum(1 for a in running_agents if a.get("is_autonomous"))
     auto_enabled = bool(rt.initiative.get_config().get("enabled", True))
 
+    # F-022: Dispatch ready owner-origin assignments ahead of claiming/running background wakes
+    # without dropping any queued background work.
+    for asg in rt.assignments.list_assignments(status=("queued", "resume"), limit=16, ready_only=True):
+        if asg.board_item_id or asg.origin != "person":
+            continue
+        if running_cnt >= 3:
+            break
+        if not is_specialist_free(rt, asg.assignee):
+            continue
+        if run_assignment_worker(rt, asg.assignment_id).get("ok"):
+            running_cnt += 1
+            fired_any = True
+
     cb_slots = min(2, max(0, 2 - running_auto), max(0, 3 - running_cnt)) if auto_enabled else 0
     # Leave due reminders pending until an enabled specialist can accept them.
     if cb_slots > 0 and list_dispatchable_specialists(rt):

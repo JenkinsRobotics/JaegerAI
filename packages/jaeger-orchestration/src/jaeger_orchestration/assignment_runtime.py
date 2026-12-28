@@ -1327,7 +1327,7 @@ class AssignmentRuntime:
         params.append(max(1, min(int(limit), 200)))
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM assignments {where} ORDER BY {'created_at ASC' if ready_only else 'updated_at DESC'} LIMIT ?",
+                f"SELECT * FROM assignments {where} ORDER BY {'CASE WHEN origin = \'person\' THEN 0 ELSE 1 END ASC, created_at ASC' if ready_only else 'updated_at DESC'} LIMIT ?",
                 params,
             ).fetchall()
         return [_row_to_record(r) for r in rows]
