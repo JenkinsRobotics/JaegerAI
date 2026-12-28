@@ -207,14 +207,15 @@ def test_merge_back_apply_patch_and_dirty_target_guard(tmp_path: Path) -> None:
     wt = Path(lease.path)
     (wt / "app.txt").write_text("line1\npatched\n", encoding="utf-8")
 
-    # Dirty target repo must be refused cleanly
-    (repo / "README.md").write_text("dirty\n", encoding="utf-8")
+    # Target repo dirty on a file the patch touches must be refused cleanly (BUG-116:
+    # disjoint dirty files are allowed; see test_worktree_pool_dirty_overlap.py).
+    (repo / "app.txt").write_text("owner dirty\n", encoding="utf-8")
     dirty_res = pool.merge_back(lease, strategy="apply-patch")
     assert dirty_res.ok is False
-    assert "uncommitted changes" in dirty_res.error
+    assert "overlap" in dirty_res.error
 
     # Restore target repo clean and apply patch
-    _run_git(repo, "checkout", "--", "README.md")
+    _run_git(repo, "checkout", "--", "app.txt")
     ok_res = pool.merge_back(lease, strategy="apply-patch")
     assert ok_res.ok is True
     assert (repo / "app.txt").read_text(encoding="utf-8") == "line1\npatched\n"

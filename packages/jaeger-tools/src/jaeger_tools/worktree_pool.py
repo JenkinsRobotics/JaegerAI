@@ -23,6 +23,7 @@ VALID_STATES = frozenset({"active", "idle", "snapshotted", "released"})
 VALID_MERGE_STRATEGIES = frozenset({"cherry-pick", "apply-patch", "rebase"})
 
 
+from .dirty_overlap import StagedIndexLift, changed_paths, dirty_overlap_error
 from .worktree_pool_helpers import (
     MergeResult,
     ProvisionResult,
@@ -426,6 +427,13 @@ class WorktreePool:
             )
         return restored
 
+    def _merge_touched_paths(self, lease: WorktreeLease, wt: Path, strategy: str) -> set[str]:
+        """Files the merge-back would write into the target repository."""
+        if strategy == "apply-patch":
+            info = self.diff(lease, max_chars=1)
+            return {str(p) for p in info.get("changed_paths", [])}
+        return changed_paths(wt, f"{lease.base_sha}..HEAD")
+
     def merge_back(
         self,
         lease_or_id: WorktreeLease | str,
@@ -477,13 +485,12 @@ class WorktreePool:
             )
             return MergeResult(ok=True, strategy=strategy, applied_commits=commits)
 
-        # cherry-pick and apply-patch touch the target repo working tree: require it clean.
-        if _status(repo):
-            return MergeResult(
-                ok=False,
-                strategy=strategy,
-                error="Target repository has uncommitted changes; clean or stash before merge-back.",
-            )
+        # cherry-pick and apply-patch touch the target repo working tree. Unrelated
+        # uncommitted owner edits are allowed (git keeps them); refuse only on overlap.
+        touched = self._merge_touched_paths(lease, wt, strategy)
+        overlap_error = dirty_overlap_error(repo, touched)
+        if overlap_error:
+            return MergeResult(ok=False, strategy=strategy, error=overlap_error)
 
         if strategy == "cherry-pick":
             commits = [
@@ -499,17 +506,19 @@ class WorktreePool:
                     strategy=strategy,
                     error="No commits on worktree branch to cherry-pick.",
                 )
-            proc = _git_ext(
-                ["cherry-pick", *commits],
-                cwd=repo,
-                extra_env=author_env,
-                accepted=(0, 1, 128),
-            )
-            if proc.returncode != 0:
-                conflicts = tuple(
-                    name for code, name in _status(repo) if code in _UNMERGED
+            with StagedIndexLift(repo):
+                proc = _git_ext(
+                    ["cherry-pick", *commits],
+                    cwd=repo,
+                    extra_env=author_env,
+                    accepted=(0, 1, 128),
                 )
-                _git_ext(["cherry-pick", "--abort"], cwd=repo, accepted=(0, 1, 128))
+                if proc.returncode != 0:
+                    conflicts = tuple(
+                        name for code, name in _status(repo) if code in _UNMERGED
+                    )
+                    _git_ext(["cherry-pick", "--abort"], cwd=repo, accepted=(0, 1, 128))
+            if proc.returncode != 0:
                 return MergeResult(
                     ok=False,
                     strategy=strategy,
