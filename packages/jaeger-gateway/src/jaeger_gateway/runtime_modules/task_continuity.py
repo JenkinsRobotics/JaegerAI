@@ -120,11 +120,17 @@ def resolve_turn_toolset_and_context(
         if ok:
             active_task = {**new_task, "task_revision": rev}
 
-    project_context_block = (
-        compile_project_context_block(turn_workspace)
-        if not guest and not needs_target and "coding_workspace" in plan.domains
-        else ""
-    )
+    project_context_block = ""
+    if not guest and not needs_target:
+        from .project_plan_tools import resolve_project_summary_for_context
+
+        proj_summary = resolve_project_summary_for_context(store, None, turn_workspace, session_id=session_id)
+        if "coding_workspace" in plan.domains:
+            project_context_block = compile_project_context_block(turn_workspace, project_summary=proj_summary)
+        elif proj_summary is not None:
+            from jaeger_cognition.project_context import compile_project_plan_context
+
+            project_context_block = compile_project_plan_context(proj_summary)
     return plan, project_context_block, active_task
 
 

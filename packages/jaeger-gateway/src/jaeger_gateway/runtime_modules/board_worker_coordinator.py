@@ -164,20 +164,60 @@ def _revalidate_recovered_completion(
     return True, dict(stored_check)
 
 
+def _reconcile_interrupted_working_item(rt: Any, item: TaskBoardItem, record: Any) -> None:
+    """Re-verify deliverables for a working item interrupted mid-run (D5 / F-012)."""
+    if item.goal_id and rt.task_board.is_plan_paused(item.goal_id):
+        return
+    rec_started = (
+        (getattr(record, "started_at", None) or getattr(record, "created_at", None))
+        if record is not None
+        else None
+    ) or (item.holder_since or None)
+    workspace = getattr(rt, "workspace", None)
+    if item.completion and workspace is not None:
+        fresh = verify_step_deliverables(workspace, item.completion, started_at=rec_started)
+        if fresh.ok:
+            rt.task_board.move(
+                item.item_id,
+                "done",
+                actor_kind="dispatcher",
+                text=f"Restart recovery verified deliverables: {', '.join(a['path'] for a in fresh.artifacts)}",
+                verification=fresh.to_dict(),
+            )
+            return
+        rt.task_board.move(
+            item.item_id,
+            "release",
+            actor_kind="dispatcher",
+            text=f"Reopened after restart: {fresh.error}",
+        )
+        return
+    rt.task_board.move(
+        item.item_id,
+        "release",
+        actor_kind="dispatcher",
+        text="Reopened interrupted working item after restart.",
+    )
+
+
 def reconcile_board_results(rt: Any) -> None:
-    """Recover board state from the durable worker receipt, re-verifying deliverables on disk."""
+    """Recover board state after restart, re-verifying deliverables for both completed and interrupted items."""
     for item in rt.task_board.list_items(state="working", limit=200):
         if item.later_at is not None:
             continue
         previous = rt.assignments.list_assignments(board_item_id=item.item_id, limit=1)
         if not previous:
+            try:
+                _reconcile_interrupted_working_item(rt, item, None)
+            except BoardError:
+                logger.debug("Interrupted working item reconcile skipped for %s", item.item_id, exc_info=True)
             continue
         record = previous[0]
         check = record.evidence.get("verification") if isinstance(record.evidence.get("verification"), Mapping) else {"status": "not_requested"}
         check_status = str(check.get("status") or "not_requested")
         try:
             if record.status == "completed" and (check_status == "verified" or (not item.completion and record.evidence.get("ok_tool_calls"))):
-                rec_started = getattr(record, 'started_at', None) or getattr(record, 'created_at', None) or (item.holder_since or None)
+                rec_started = getattr(record, "started_at", None) or getattr(record, "created_at", None) or (item.holder_since or None)
                 reverified_ok, fresh_check = _revalidate_recovered_completion(rt, item, check, started_at=rec_started)
                 if reverified_ok:
                     rt.task_board.move(item.item_id, "done", text=record.result, verification=fresh_check)
@@ -194,6 +234,8 @@ def reconcile_board_results(rt: Any) -> None:
                 rt.task_board.move(item.item_id, "failed", text=record.outcome_detail or record.result, verification=dict(check))
             elif record.status == "needs_input":
                 rt.task_board.move(item.item_id, "ask", text=record.question)
+            elif record.status in ("running", "queued", "resume"):
+                _reconcile_interrupted_working_item(rt, item, record)
         except BoardError:
             if item.completion and record.status == "completed":
                 rt.task_board.move(item.item_id, "failed", text="Recovered result has no verified output.")
@@ -292,6 +334,56 @@ def _build_board_task_prompt(
     )
 
 
+def _check_board_worker_bare_intent(verdict: str, needs_q: str, mutating_tool_calls: int, full_content: str, error: str) -> tuple[str, str]:
+    if verdict == "complete" and not needs_q and mutating_tool_calls == 0 and _is_bare_intent_promise(full_content):
+        return "failed", error or "Bare intent promise rejected: worker described future work without executing tools or producing verified deliverables."
+    return verdict, error
+
+
+def _settle_working_board_item(
+    rt: Any,
+    item: TaskBoardItem,
+    *,
+    bot_id: str,
+    assignment_id: str,
+    asg: Mapping[str, Any],
+    ev: Any,
+    agent_id: Any,
+    summary: str,
+    needs_q: str,
+) -> bool:
+    """Apply terminal/continuation board move for a working item. Returns True if caller should return early."""
+    cur_item = rt.task_board.get(item.item_id)
+    if cur_item is None or cur_item.state != "working" or cur_item.later_at is not None or cur_item.attempts != item.attempts:
+        return False
+    if asg.get("status") == "queued" and asg.get("outcome") == "continue":
+        if rt.task_board.is_plan_paused(item.goal_id):
+            if rt._active_board_items.get(item.item_id) == agent_id:
+                rt._active_board_items.pop(item.item_id, None)
+            rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Plan paused before the next slice.")
+            return True
+        launch_board_assignment(rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600])
+        return True
+    if rt._active_board_items.get(item.item_id) == agent_id:
+        rt._active_board_items.pop(item.item_id, None)
+    status = asg.get("status")
+    if asg.get("outcome") == "stalled":
+        rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or "Stopped: no progress"))
+    elif status == "needs_input":
+        rt.task_board.move(item.item_id, "ask", actor_kind="dispatcher", expected_attempt=item.attempts, text=needs_q)
+    elif status == "failed":
+        rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"), verification=ev.verification)
+    elif status == "completed" and (
+        ev.verification.get("status") == "verified" or (not item.completion and ev.ok_tool_calls > 0 and summary)
+    ):
+        rt.task_board.move(item.item_id, "done", actor_kind="dispatcher", expected_attempt=item.attempts, text=summary[:1200], verification=ev.verification)
+        if item.goal_id:
+            sync_goal_from_task_board(rt, item.goal_id)
+    elif status not in ("waiting", "resume", "cancelled"):
+        rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Ended without verified tool execution or settlement.")
+    return False
+
+
 def launch_board_assignment(
     rt: Any,
     item: TaskBoardItem,
@@ -354,14 +446,7 @@ def launch_board_assignment(
             if fake_diff_err and not needs_q:
                 error = error or fake_diff_err
                 verdict = "failed"
-            if (
-                verdict == "complete"
-                and not needs_q
-                and ev.mutating_tool_calls == 0
-                and _is_bare_intent_promise(full_content)
-            ):
-                error = error or "Bare intent promise rejected: worker described future work without executing tools or producing verified deliverables."
-                verdict = "failed"
+            verdict, error = _check_board_worker_bare_intent(verdict, needs_q, ev.mutating_tool_calls, full_content, error)
             if verdict == "complete" and not _is_complete_result(res):
                 error = error or "Worker returned an incomplete or uncertain outcome."
             if verdict == "complete" and not error and not needs_q:
@@ -413,32 +498,18 @@ def launch_board_assignment(
                 except Exception:  # noqa: BLE001
                     logger.debug("Suppressed exception", exc_info=True)
 
-            cur_item = rt.task_board.get(item.item_id)
-            if cur_item is not None and cur_item.state == "working" and cur_item.later_at is None and cur_item.attempts == item.attempts:
-                if asg.get("status") == "queued" and asg.get("outcome") == "continue":
-                    if rt.task_board.is_plan_paused(item.goal_id):
-                        if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
-                            rt._active_board_items.pop(item.item_id, None)
-                        rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Plan paused before the next slice.")
-                        return
-                    launch_board_assignment(rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600])
-                    return
-                if rt._active_board_items.get(item.item_id) == result.get("agent_id"):
-                    rt._active_board_items.pop(item.item_id, None)
-                if asg.get("outcome") == "stalled":
-                    rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or "Stopped: no progress"))
-                elif asg.get("status") == "needs_input":
-                    rt.task_board.move(item.item_id, "ask", actor_kind="dispatcher", expected_attempt=item.attempts, text=needs_q)
-                elif asg.get("status") == "failed":
-                    rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"), verification=ev.verification)
-                elif asg.get("status") == "completed" and (
-                    ev.verification.get("status") == "verified" or (not item.completion and ev.ok_tool_calls > 0 and summary)
-                ):
-                    rt.task_board.move(item.item_id, "done", actor_kind="dispatcher", expected_attempt=item.attempts, text=summary[:1200], verification=ev.verification)
-                    if item.goal_id:
-                        sync_goal_from_task_board(rt, item.goal_id)
-                elif asg.get("status") not in ("waiting", "resume", "cancelled"):
-                    rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Ended without verified tool execution or settlement.")
+            if _settle_working_board_item(
+                rt,
+                item,
+                bot_id=bot_id,
+                assignment_id=assignment_id,
+                asg=asg,
+                ev=ev,
+                agent_id=result.get("agent_id"),
+                summary=summary,
+                needs_q=needs_q,
+            ):
+                return
 
             _emit_board_settlement(
                 rt,

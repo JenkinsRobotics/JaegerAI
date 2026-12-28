@@ -721,7 +721,12 @@ def build_subagent_loop(
         role,
         extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
     )
-    project_context = compile_project_context_block(child_workspace)
+    from .project_plan_tools import resolve_project_summary_for_context
+
+    _board_item = rt.task_board.get(str(meta.get("board_item_id") or "")) if meta.get("board_item_id") and hasattr(rt, "task_board") else None
+    _proj_id = _board_item.labels.get("project_id", "") if _board_item is not None else ""
+    _proj_summary = resolve_project_summary_for_context(getattr(rt, "store", None), getattr(rt, "task_board", None), child_workspace, project_id=_proj_id)
+    project_context = compile_project_context_block(child_workspace, project_summary=_proj_summary)
     child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools)
     loop = AgentLoop(
         model=model,

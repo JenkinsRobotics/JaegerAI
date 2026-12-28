@@ -81,9 +81,12 @@ async def test_projects_http_multistep_plan_verify_and_cold_restart_resume(tmp_p
         assert get_data["summary"]["counts"]["waiting"] == 1
         assert get_data["continuation"]["ok"] is True
 
-        # 4. Bare-intent verify attempt fails (F-011)
+        # 4. Claim s1 first (D3), then bare-intent verify attempt fails (F-011)
+        board = TaskBoard(state_dir)
+        board.move(s1_id, "take", bot_id="robotics_architect")
         (ws / "docs").mkdir()
         (ws / "docs/design.md").write_text("# Design\nReady.\n", encoding="utf-8")
+        os.utime(ws / "docs/design.md", (time.time() + 2.0, time.time() + 2.0))
         r_bare = await client.post(
             f"/v1/projects/{pid}/steps/{s1_id}/verify",
             headers=hdrs,
@@ -93,8 +96,6 @@ async def test_projects_http_multistep_plan_verify_and_cold_restart_resume(tmp_p
         assert (await r_bare.json())["code"] == "board_bare_intent"
 
         # 5. Legitimate verified completion unlocks s2
-        board = TaskBoard(state_dir)
-        board.move(s1_id, "take", bot_id="robotics_architect")
         r_ok = await client.post(
             f"/v1/projects/{pid}/steps/{s1_id}/verify",
             headers=hdrs,
@@ -234,5 +235,237 @@ def test_f012_reconcile_board_results_rejects_stale_deliverable_on_restart(tmp_p
         assert settled is not None
         assert settled.state == "failed"
         assert "predates job start" in settled.result
+    finally:
+        rt.close()
+
+
+@pytest.mark.asyncio
+async def test_d2_d3_d8_d9_d11_auth_guards_scoping_and_bridges(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    ws_a = tmp_path / "ws_a"
+    ws_b = tmp_path / "ws_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    store = GatewayStore(state_dir / "gateway.db")
+    auth = GatewayAuthPolicy(tokens={
+        "local-owner": "owner:loopback",
+        "remote-owner": "owner:tailscale:matt",
+    })
+    local_hdrs = {"Authorization": "Bearer local-owner"}
+    remote_hdrs = {"Authorization": "Bearer remote-owner"}
+    app = create_gateway_app(store=store, coordinator=Mock(), hub=Mock(), auth=auth)
+
+    async with TestClient(TestServer(app)) as client:
+        pa = (await (await client.post("/v1/projects", headers=local_hdrs, json={"name": "ProjA", "root_path": str(ws_a)})).json())["project"]["project_id"]
+        pb = (await (await client.post("/v1/projects", headers=local_hdrs, json={"name": "ProjB", "root_path": str(ws_b)})).json())["project"]["project_id"]
+
+        # D2: default auto_run is False (suggested)
+        r_sug = await client.post(
+            f"/v1/projects/{pa}/plans",
+            headers=local_hdrs,
+            json={"title": "Plan A", "owner": "systems_principal", "steps": [{"key": "a", "title": "A", "brief": "Write a.md", "deliverables": ["a.md"]}]},
+        )
+        assert r_sug.status == 201
+        plan_a = (await r_sug.json())["plan"]
+        assert plan_a["state"] == "suggested"
+
+        # D2: non-local owner (tailscale) cannot auto_run=True or run/pause via action route (403)
+        r_rem_auto = await client.post(
+            f"/v1/projects/{pa}/plans",
+            headers=remote_hdrs,
+            json={"title": "Remote Auto", "owner": "systems_principal", "auto_run": True, "steps": [{"key": "x", "title": "X", "brief": "Write x.md", "deliverables": ["x.md"]}]},
+        )
+        assert r_rem_auto.status == 403
+        r_rem_act = await client.post(
+            f"/v1/projects/{pa}/plans/{plan_a['id']}/action",
+            headers=remote_hdrs,
+            json={"action": "run"},
+        )
+        assert r_rem_act.status == 403
+
+        # Local owner activates plan A and plan B
+        r_run_a = await client.post(f"/v1/projects/{pa}/plans/{plan_a['id']}/action", headers=local_hdrs, json={"action": "run"})
+        assert r_run_a.status == 200
+        a_item_id = (await r_run_a.json())["plan"]["item_ids"][0]
+
+        r_run_b = await client.post(
+            f"/v1/projects/{pb}/plans",
+            headers=local_hdrs,
+            json={"title": "Plan B", "owner": "systems_principal", "auto_run": True, "steps": [{"key": "b", "title": "B", "brief": "Write b.md", "deliverables": ["b.md"]}]},
+        )
+        assert r_run_b.status == 201
+        b_item_id = (await r_run_b.json())["plan"]["item_ids"][0]
+
+        # D11: GET /v1/projects/A/plans returns continuation scoped ONLY to project A
+        r_get_a = await client.get(f"/v1/projects/{pa}/plans", headers=local_hdrs)
+        assert r_get_a.status == 200
+        cont_a = (await r_get_a.json())["continuation"]
+        assert cont_a["open_goal_count"] == 1
+        assert [g["goal_id"] for g in cont_a["goals"]] == [plan_a["id"]]
+
+        # D8: POST /v1/projects/A/resume with reclaim_stale only reclaims A, not B
+        board = TaskBoard(state_dir)
+        old_now = time.time() - 1800
+        board.move(a_item_id, "take", bot_id="systems_principal", now=old_now)
+        board.move(b_item_id, "take", bot_id="systems_principal", now=old_now)
+        r_res_a = await client.post(f"/v1/projects/{pa}/resume", headers=local_hdrs, json={"reopen_on_failure": False, "reclaim_stale": True, "stale_after_s": 60})
+        assert r_res_a.status == 200
+        assert board.get(b_item_id).state == "working"  # Project B untouched!
+
+        # D9 + D3: non-numeric started_at does NOT return 500 (ignored in favor of server-derived started_at)
+        r_bad_ts = await client.post(
+            f"/v1/projects/{pb}/steps/{b_item_id}/verify",
+            headers=local_hdrs,
+            json={"summary": "Done", "started_at": "yesterday"},
+        )
+        assert r_bad_ts.status == 409  # missing deliverable, NOT 500
+
+        # Wire check: objective bridge via POST /v1/projects/{pa}/plans with objective
+        r_obj = await client.post(
+            f"/v1/projects/{pa}/plans",
+            headers=local_hdrs,
+            json={"title": "Obj Plan", "objective": "Build telemetry collector and write unit tests", "owner": "systems_principal"},
+        )
+        assert r_obj.status == 201
+        assert (await r_obj.json())["plan"]["state"] == "suggested"
+
+
+def test_d1_agent_tools_create_inspect_run_verify_resume_with_owner_turn_gate(tmp_path: Path) -> None:
+    """D1: Agent tools propose_work_plan, task_board_list, task_board_update drive multi-step projects with owner-turn guard."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rt = ModularGatewayRuntime(workspace=ws, state_dir=tmp_path / "state")
+    try:
+        from jaeger_gateway.projects_repo import ProjectsRepository
+        from jaeger_gateway.runtime_modules.predictive_synthesis import (
+            ACTIVE_RUN_CONTEXT,
+            _TRUSTED_SUPERVISED_SESSION,
+            resolve_dispatch_session_id,
+        )
+        from jaeger_gateway.runtime_modules.project_plan_tools import propose_project_work_plan
+
+        proj = ProjectsRepository(rt.store).create_project(name="ToolProj", root_path=str(ws))
+        pid = proj["project_id"]
+
+        blocked_args = {
+            "kind": "requested",
+            "project_id": pid,
+            "title": "Blocked",
+            "reason": "no turn",
+            "owner": "systems_principal",
+            "items": [{"key": "s1", "title": "S1", "brief": "Write s1.md", "completion": {"artifacts": ["s1.md"]}}],
+        }
+        with pytest.raises(PermissionError):
+            propose_project_work_plan(rt, blocked_args)
+        assert rt.tools.execute("propose_work_plan", blocked_args).ok is False
+
+        dispatch_sid = resolve_dispatch_session_id(rt)
+        tok1 = ACTIVE_RUN_CONTEXT.set({
+            "session_id": dispatch_sid,
+            "owner_local": True,
+            "owner_prompt": "Create a multi-step project plan to write s1.md",
+            "message_id": "m1",
+            "request_id": "r1",
+        })
+        tok2 = _TRUSTED_SUPERVISED_SESSION.set(dispatch_sid)
+        try:
+            res_tr = rt.tools.execute("propose_work_plan", {
+                "kind": "requested",
+                "review_only": True,
+                "project_id": pid,
+                "title": "Agent Plan",
+                "reason": "Owner requested",
+                "owner": "systems_principal",
+                "items": [{"key": "s1", "title": "Write s1", "brief": "Write s1.md", "completion": {"artifacts": ["s1.md"]}}],
+            })
+            assert res_tr.ok is True
+            res = json.loads(res_tr.output) if isinstance(res_tr.output, str) else res_tr.output
+            assert res["ok"] is True
+            assert res["plan"]["state"] == "suggested"
+            plan_id = res["plan"]["id"]
+
+            listed_tr = rt.tools.execute("task_board_list", {"project_id": pid})
+            assert listed_tr.ok is True
+            listed = json.loads(listed_tr.output) if isinstance(listed_tr.output, str) else listed_tr.output
+            assert listed["ok"] is True
+            assert listed["summary"]["plan_count"] == 1
+
+            ran_tr = rt.tools.execute("task_board_update", {"move": "plan_run", "project_id": pid, "plan_id": plan_id})
+            assert ran_tr.ok is True
+            ran = json.loads(ran_tr.output) if isinstance(ran_tr.output, str) else ran_tr.output
+            assert ran["ok"] is True
+            assert ran["plan"]["state"] == "active"
+            item_id = ran["plan"]["item_ids"][0]
+
+            rt.task_board.move(item_id, "take", bot_id="systems_principal")
+            f1 = ws / "s1.md"
+            f1.write_text("agent built" + chr(10), encoding="utf-8")
+            os.utime(f1, (time.time() + 2.0, time.time() + 2.0))
+            ver_tr = rt.tools.execute("task_board_update", {
+                "move": "verify_step",
+                "project_id": pid,
+                "item_id": item_id,
+                "text": "Verified s1.md",
+            })
+            assert ver_tr.ok is True
+            ver = json.loads(ver_tr.output) if isinstance(ver_tr.output, str) else ver_tr.output
+            assert ver["ok"] is True
+            assert rt.task_board.get(item_id).state == "done"
+        finally:
+            ACTIVE_RUN_CONTEXT.reset(tok1)
+            _TRUSTED_SUPERVISED_SESSION.reset(tok2)
+    finally:
+        rt.close()
+
+
+def test_d5_d6_auto_boot_reconcile_interrupted_and_prompt_context_filled(tmp_path: Path) -> None:
+    """D5: reconcile_board_results re-checks interrupted mid-run items; D6: task_continuity populates project_summary."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    state = tmp_path / "state"
+    rt = ModularGatewayRuntime(workspace=ws, state_dir=state)
+    try:
+        from jaeger_gateway.projects_repo import ProjectsRepository
+        from jaeger_gateway.runtime_modules.task_continuity import resolve_turn_toolset_and_context
+
+        proj = ProjectsRepository(rt.store).create_project(name="CtxProj", root_path=str(ws))
+        pid = proj["project_id"]
+
+        # Create active plan with a working item interrupted mid-run (running assignment + stale deliverable)
+        stale_file = ws / "mid.md"
+        stale_file.write_text("stale\n", encoding="utf-8")
+        os.utime(stale_file, (time.time() - 3600, time.time() - 3600))
+
+        plan = create_project_plan(
+            rt.task_board,
+            project_id=pid,
+            title="Mid-Run Crash",
+            owner="systems_principal",
+            steps=[{"key": "m1", "title": "Write mid", "brief": "Write mid.md", "deliverables": ["mid.md"]}],
+            auto_run=True,
+        )
+        mid_id = plan["item_ids"][0]
+        rt.task_board.move(mid_id, "take", bot_id="systems_principal")
+        enq = rt.assignments.enqueue(requester="task_board", title="Write mid", brief="Write mid.md", assignee="systems_principal", board_item_id=mid_id)
+        rt.assignments.start_execution(enq["assignment"]["assignment_id"], agent_id="sub_crash")
+
+        # D5: automatic boot reconcile re-checks interrupted item -> stale file rejected, item reopened to ready!
+        reconcile_board_results(rt)
+        assert rt.task_board.get(mid_id).state == "ready"
+
+        # D6: resolve_task_continuity populates compile_project_context_block with active project plan state!
+        _plan, ctx_block, _active = resolve_turn_toolset_and_context(
+            prompt="Inspect the repository code and continue building",
+            session_id="sess_ctx_test",
+            request_id="req_1",
+            turn_workspace=ws,
+            available_tools=("read_file", "write_file", "run_shell"),
+            guest=False,
+            needs_target=False,
+            store=rt.store,
+        )
+        assert f"Active multi-step project ({pid})" in ctx_block
+        assert "Mid-Run Crash" in ctx_block
+        assert "mid.md" in ctx_block
     finally:
         rt.close()
