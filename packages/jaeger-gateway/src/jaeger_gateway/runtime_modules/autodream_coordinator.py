@@ -447,11 +447,60 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
                 facts.append({"key": f.key, "value": f.value})
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
-    return rt.autodream.run_cycle(
+    cycle = rt.autodream.run_cycle(
         checkpoints=checkpoints,
         facts=facts,
         synthesis_context=predictive_synthesis_context(rt),
     )
+    status_gaps = ingest_status_learning_gaps(rt)
+    if isinstance(cycle, dict):
+        cycle = dict(cycle)
+        cycle["status_gap_proposals"] = status_gaps
+    return cycle
+
+
+def ingest_status_learning_gaps(
+    rt: Any,
+    *,
+    max_proposals: int = 3,
+    research_fn: Any = None,
+) -> dict[str, Any]:
+    """Bridge rt.module_status.learning_gap_proposals() into AutoDream as proposals only (D10).
+
+    Never auto-approves proposals or mutates live skills; preserves all existing
+    sandbox probe and owner approval gates.
+    """
+    module_status = getattr(rt, "module_status", None)
+    if module_status is None or not callable(getattr(module_status, "learning_gap_proposals", None)):
+        return {"enabled": False, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+    autodream = getattr(rt, "autodream", None)
+    if autodream is None or not callable(getattr(autodream, "submit_skill_proposal", None)):
+        return {"enabled": True, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+
+    try:
+        raw_proposals = list(module_status.learning_gap_proposals() or ())
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed to collect module_status.learning_gap_proposals()", exc_info=True)
+        return {"enabled": True, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+
+    if not raw_proposals:
+        return {"enabled": True, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+
+    from jaeger_cognition.learning_loop import ClosedLearningLoop
+
+    loop = ClosedLearningLoop(autodream, research_fn=research_fn, require_research=False)
+    outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals)
+    ingested_ids = [o.proposal_id for o in outcomes if o.verified and o.proposal_id]
+    blocked_n = sum(1 for o in outcomes if o.status == "blocked")
+    skipped_n = sum(1 for o in outcomes if o.status == "skipped")
+    return {
+        "enabled": True,
+        "ingested": len(ingested_ids),
+        "skipped": skipped_n,
+        "blocked": blocked_n,
+        "proposal_ids": ingested_ids,
+        "outcomes": [o.to_dict() for o in outcomes],
+    }
 
 
 def autodream_http(rt: Any, action: str, body: dict[str, Any]) -> dict[str, Any]:

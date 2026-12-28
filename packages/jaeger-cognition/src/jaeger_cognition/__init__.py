@@ -2,6 +2,13 @@
 
 from .affect import AffectCue, analyze_assistant_affect, analyze_user_affect
 from .autodream import AutoDreamEngine, SkillProbeProtocol, parse_heartbeat_agenda, validate_skill_proposal
+from .learning_loop import (
+    ClosedLearningLoop,
+    LearningLoopOutcome,
+    VerificationResult,
+    default_independent_verifier,
+    draft_skill_from_gap,
+)
 from .capability_gap import (
     DEFAULT_MCP_CATALOG,
     PROPOSAL_TYPES,
@@ -71,6 +78,11 @@ __all__ = [
     "BoundingBox2D",
     "CameraIntrinsics",
     "CapabilityGapDetector",
+    "ClosedLearningLoop",
+    "LearningLoopOutcome",
+    "VerificationResult",
+    "default_independent_verifier",
+    "draft_skill_from_gap",
     "CapabilityProposal",
     "CharacterCard",
     "CharacterOverlay",
