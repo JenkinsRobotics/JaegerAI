@@ -35,7 +35,7 @@ final class SceneViews: NSObject {
         item.submenu = views
         miniature.title = "Miniature Scene"
         floating.title = "Floating Companion"
-        dashboard.title = "Activity Dashboard…"
+        dashboard.title = "Work…"
         for choice in [miniature, floating, dashboard] {
             choice.target = self
             views.addItem(choice)

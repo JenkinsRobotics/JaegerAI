@@ -25,7 +25,7 @@ struct SceneViewsTest {
         precondition(settings.menuSize == NSSize(width: 144, height: 96))
         precondition(settings.desktopSize == NSSize(width: 294, height: 196))
         precondition(settings.menuAlpha == 0.4 && settings.desktopAlpha == 0.7)
-        for title in ["Miniature Scene", "Floating Companion", "Activity Dashboard…"] {
+        for title in ["Miniature Scene", "Floating Companion", "Work…"] {
             menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
         }
         precondition(changes == [["menu": false], ["desktop": true]] && opened == 1)
