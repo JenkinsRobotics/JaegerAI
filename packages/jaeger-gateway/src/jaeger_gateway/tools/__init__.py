@@ -94,6 +94,8 @@ def register_all_platform_tools(runtime: Any) -> None:
     if getattr(runtime, "module_status", None) is not None:
         from .tools_module_status import register_module_status_tools
         register_module_status_tools(runtime, reg)
+    from .tools_work_live import register_work_live_tools
+    register_work_live_tools(runtime, reg)
     register_intake_tools(runtime, reg)
     register_knowledge_unified_tools(runtime, reg)
     register_personal_life_tools(runtime, reg)

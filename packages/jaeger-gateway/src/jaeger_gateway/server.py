@@ -1,7 +1,5 @@
 """Standalone aiohttp Gateway + WebUI composition root built on modular jaeger-* packages."""
-
 from __future__ import annotations
-
 import asyncio
 import inspect
 import json
@@ -672,6 +670,8 @@ def create_gateway_app(
         state_dir=store.db_path.parent if getattr(store, "db_path", None) is not None else None,
     )
     register_paperclip_adapter_routes(app)
+    from .routes_work_live import register_work_live_route
+    register_work_live_route(app)
     register_worldview_routes(app, store=store, hub=hub, worldview_provider=worldview_provider)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
     app[STATE_DIR_KEY] = _parity_state_dir

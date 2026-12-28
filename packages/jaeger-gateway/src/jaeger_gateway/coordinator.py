@@ -1,7 +1,5 @@
 """OpenCode single-fiber RunCoordinator with doorbell wake and zombie-fenced event publishing."""
-
 from __future__ import annotations
-
 import inspect
 import sqlite3
 import threading
@@ -12,33 +10,24 @@ from concurrent.futures import Future
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping
-
 if TYPE_CHECKING:
     from .idle_restart import IdleRestartController
-
 from jaeger_authority import redact_text
 from jaeger_loop.primitives import MailPriority, TurnMailbox
-
 from .event_journal_repo import unknown_tool_outcome
 from .store import GatewayStore
 from .stream import SessionEventHub, StaleWriterError
 from .visuals import extract_reply_visuals, merge_reply_media
 import logging
-
 logger = logging.getLogger(__name__)
-
 RunExecutor = Callable[[str, str, int, SessionEventHub, list[str]], Mapping[str, Any]]
 OWNER_SCHEDULE_PROPOSAL_ALLOWED: ContextVar[bool] = ContextVar("owner_schedule_proposal_allowed", default=False)
 ACTIVE_RUN_CONTEXT: ContextVar[dict[str, Any] | None] = ContextVar("active_run_context", default=None)
-
-
 class SubmissionMaterializationError(RuntimeError):
     """Raised when materializing a newly admitted submission fails (or replays that recorded failure)."""
-
     def __init__(self, message: str, *, replayed: bool = False) -> None:
         super().__init__(message)
         self.replayed = bool(replayed)
-
 
 @dataclass
 class _QueuedRun:
@@ -109,6 +98,18 @@ class RunCoordinator:
         with self._doorbell:
             return {"running": len(self._active_sessions) + workers, "running_workers": workers,
                     "queued": sum(map(len, self._queues.values()))}
+
+    def active_runs(self) -> list[dict[str, Any]]:
+        """Read-only active runs: session_id, request_id, generation for each active session."""
+        with self._doorbell:
+            return [
+                {
+                    "session_id": sid,
+                    "request_id": self._active_requests.get(sid, ""),
+                    "generation": int(self._active_generations.get(sid, 0)),
+                }
+                for sid in sorted(self._active_sessions)
+            ]
 
     def active_generation(self, session_id: str) -> int:
         """Return the active execution generation for ``session_id`` (0 when idle)."""

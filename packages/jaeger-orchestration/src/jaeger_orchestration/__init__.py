@@ -176,6 +176,8 @@ __all__ = [
     "GraphInterrupt",
     "HeavyModelLease",
     "KANBAN_COLUMNS",
+    "LiveWorkSources",
+    "build_live_work_snapshot",
     "KanbanBoard",
     "MILESTONE_STATUSES",
     "MILESTONE_TERMINAL",
@@ -280,6 +282,7 @@ from .goal_continuation import (
     audit_goal_continuation,
     reclaim_stale_board_claims,
 )
+from .live_work import LiveWorkSources, build_live_work_snapshot
 from .project_plans import (
     DeliverableCheckResult,
     ProjectStepSpec,

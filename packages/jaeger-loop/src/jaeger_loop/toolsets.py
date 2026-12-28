@@ -388,6 +388,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         exact_tools=(
             "persistent_goals",
             "propose_work_plan",
+            "work_live_snapshot",
             "task_board_list",
             "task_board_add",
             "task_board_update",

@@ -611,3 +611,5 @@ def bootstrap_runtime(
     _init_tools_models_and_coordinator(
         rt, model_id=model_id, static_ui_dir=rt.static_ui_dir, auth=auth, portable_core=effective_portable
     )
+    from .live_work_wiring import install_live_work
+    install_live_work(rt)
