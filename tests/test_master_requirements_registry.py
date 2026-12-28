@@ -151,10 +151,10 @@ def test_master_registry_validates_all_receipts_integrity_and_weights() -> None:
             assert len(rcpts) >= 1
 
     assert checked_receipts >= 5
-    assert scores["receipt_summary"]["unique_verified_receipts"] == 4
+    assert scores["receipt_summary"]["unique_verified_receipts"] == 5
     etb = scores["evidence_tier_breakdown"]
     assert etb["receipts_by_tier"]["gateway_api_integration"] == 1
-    assert etb["receipts_by_tier"]["conversational_model_execution"] == 2
+    assert etb["receipts_by_tier"]["conversational_model_execution"] == 3
     assert etb["receipts_by_tier"]["production_verification"] == 1
     assert sum(etb["requirements_by_highest_passing_tier"].values()) == len(data["requirements"])
     md = scorer.render_dashboard_markdown(data, scores)

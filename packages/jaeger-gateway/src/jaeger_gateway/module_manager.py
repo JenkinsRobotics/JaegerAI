@@ -1,6 +1,6 @@
 """16-Domain JMA Module Manager and Swappable Capability Registry for JaegerAI.
 
-Maps all 36 `jaeger-*` packages onto the 16 Jaeger Modular Architecture (JMA)
+Maps all 40 `jaeger-*` packages onto the 16 Jaeger Modular Architecture (JMA)
 domains, discovers installed modules at runtime without hard-importing optional
 add-ons, and provides a thread-safe `CapabilityRegistry` so module providers
 (e.g. compatibility adapters, memory backends, channel hubs, voice/vision
@@ -22,9 +22,12 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .modules import ModuleToggleRegistry
+
+if TYPE_CHECKING:
+    from jaeger_contracts.status import ModuleStatusPort
 
 _LOG = logging.getLogger(__name__)
 
@@ -100,8 +103,8 @@ JMA_DOMAINS: tuple[DomainSpec, ...] = (
     DomainSpec(
         id="automation",
         label="Automation",
-        description="Retries, supervision, fault recovery, and soak reliability",
-        packages=("jaeger-reliability",),
+        description="Retries, supervision, fault recovery, soak reliability, and personal operations (finance, shopping, travel)",
+        packages=("jaeger-finance", "jaeger-reliability", "jaeger-shopping", "jaeger-travel"),
         classification="core",
     ),
     DomainSpec(
@@ -149,8 +152,8 @@ JMA_DOMAINS: tuple[DomainSpec, ...] = (
     DomainSpec(
         id="observability",
         label="Observability",
-        description="Structured event bus, telemetry ledgers, and business analytics",
-        packages=("jaeger-business", "jaeger-events"),
+        description="Structured event bus, module status ledger, telemetry ledgers, and business analytics",
+        packages=("jaeger-business", "jaeger-events", "jaeger-status"),
         classification="hybrid",
     ),
 )
@@ -175,7 +178,14 @@ class CapabilityProvider:
     health_check: Callable[[], bool] | None = None
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
-    def to_dict(self, *, active: bool, installed: bool, healthy: bool) -> dict[str, Any]:
+    def to_dict(
+        self,
+        *,
+        active: bool,
+        installed: bool,
+        healthy: bool,
+        health_state: str = "unknown",
+    ) -> dict[str, Any]:
         return {
             "capability": self.capability,
             "provider_id": self.provider_id,
@@ -187,6 +197,7 @@ class CapabilityProvider:
             "active": active,
             "installed": installed,
             "healthy": healthy,
+            "health_state": health_state,
             "metadata": dict(self.metadata),
         }
 
@@ -200,7 +211,7 @@ def is_package_installed(package_name: str, *, repo_root: Path | None = None) ->
     mod_name = package_name.replace("-", "_")
     try:
         return importlib.util.find_spec(mod_name) is not None
-    except (ImportError, ValueError) as exc:
+    except (ImportError, ValueError, OSError) as exc:
         _LOG.debug("Package spec lookup failed for %s: %s", package_name, exc)
         return False
 
@@ -208,12 +219,18 @@ def is_package_installed(package_name: str, *, repo_root: Path | None = None) ->
 class CapabilityRegistry:
     """Thread-safe registry for discovering, resolving, and hot-swapping capability providers."""
 
-    def __init__(self, *, on_swap: Callable[[str, str], None] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        on_swap: Callable[[str, str], None] | None = None,
+        status_port: ModuleStatusPort | None = None,
+    ) -> None:
         self._lock = threading.RLock()
         self._providers: dict[str, dict[str, CapabilityProvider]] = {}
         self._active: dict[str, str] = {}
         self._instances: dict[tuple[str, str], Any] = {}
         self._on_swap = on_swap
+        self._status_port = status_port
 
     def register(self, provider: CapabilityProvider, *, activate: bool = False) -> None:
         if provider.domain not in JMA_DOMAIN_MAP:
@@ -312,14 +329,41 @@ class CapabilityRegistry:
                 provs_out: list[dict[str, Any]] = []
                 for p in self._providers[cap_name].values():
                     installed = is_package_installed(p.package)
-                    healthy = installed
-                    if installed and p.health_check is not None:
+                    if not installed:
+                        healthy = False
+                        health_state = "not_installed"
+                    elif p.health_check is not None:
                         try:
-                            healthy = bool(p.health_check())
+                            ok = bool(p.health_check())
                         except Exception as exc:
                             _LOG.debug("Health check failed for %s/%s: %s", cap_name, p.provider_id, exc, exc_info=True)
+                            ok = False
+                        healthy = ok
+                        health_state = "healthy" if ok else "failing"
+                    elif self._status_port is not None:
+                        try:
+                            answers = self._status_port.status_answer(p.package)
+                            if answers:
+                                health_state = answers[0].health.value
+                                healthy = health_state == "healthy"
+                            else:
+                                healthy = False
+                                health_state = "unknown"
+                        except Exception as exc:
+                            _LOG.debug("Status port lookup failed for %s/%s: %s", cap_name, p.provider_id, exc, exc_info=True)
                             healthy = False
-                    provs_out.append(p.to_dict(active=(p.provider_id == active_id), installed=installed, healthy=healthy))
+                            health_state = "unknown"
+                    else:
+                        healthy = False
+                        health_state = "unknown"
+                    provs_out.append(
+                        p.to_dict(
+                            active=(p.provider_id == active_id),
+                            installed=installed,
+                            healthy=healthy,
+                            health_state=health_state,
+                        )
+                    )
                 caps[cap_name] = {
                     "capability": cap_name,
                     "active_provider": active_id,
@@ -348,17 +392,27 @@ def _default_capability_providers() -> tuple[CapabilityProvider, ...]:
         CapabilityProvider("motor_control.minecraft", "jaeger-embodiment-minecraft", "motor_control", "jaeger-embodiment-minecraft", "Minecraft Mineflayer Embodiment", default_active=True),
         CapabilityProvider("connectivity.youtube", "jaeger-youtube", "connectivity", "jaeger-youtube", "YouTube Media & Knowledge Pipeline", default_active=True),
         CapabilityProvider("observability.events", "jaeger-events", "observability", "jaeger-events", "Structured Event Bus", default_active=True),
+        CapabilityProvider("observability.status", "jaeger-status", "observability", "jaeger-status", "Authoritative Module Status & Evidence Ledger", default_active=True),
     )
 
 
 class ModuleManager:
     """Unified 16-domain module discovery, toggle, and swappable capability manager."""
 
-    def __init__(self, state_dir: Path | str, *, toggles: ModuleToggleRegistry | None = None) -> None:
+    def __init__(
+        self,
+        state_dir: Path | str,
+        *,
+        toggles: ModuleToggleRegistry | None = None,
+        status_port: ModuleStatusPort | None = None,
+    ) -> None:
         self._state_dir = Path(state_dir).expanduser()
         self._toggles = toggles if toggles is not None else ModuleToggleRegistry(self._state_dir)
         self._lock = threading.RLock()
-        self.capabilities = CapabilityRegistry(on_swap=self._persist_provider_choice)
+        self.capabilities = CapabilityRegistry(
+            on_swap=self._persist_provider_choice,
+            status_port=status_port,
+        )
         for prov in _default_capability_providers():
             self.capabilities.register(prov)
         self._load_saved_providers()

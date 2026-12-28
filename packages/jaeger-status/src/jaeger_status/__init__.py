@@ -12,6 +12,7 @@ from .evaluator import compute_all_statuses, compute_module_status
 from .graph import ModuleGraph
 from .ingestion import StatusEventIngestor
 from .ledger import DEFAULT_LEDGER_PATH, EvidenceLedger
+from .registry_sync import derive_requirement_status, sync_master_registry
 from .service import (
     DEFAULT_TOOL_MODULE_PREFIXES,
     OWNER_APPROVAL_MODULES,
@@ -31,9 +32,11 @@ __all__ = [
     "compute_all_statuses",
     "compute_module_status",
     "compute_package_content_hash",
+    "derive_requirement_status",
     "discover_repo_packages",
     "find_repo_root",
     "learning_gaps_to_failure_records",
     "parse_architecture_section8",
     "parse_pyproject_jaeger_deps",
+    "sync_master_registry",
 ]

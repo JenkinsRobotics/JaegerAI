@@ -41,8 +41,11 @@ def test_module_manager_maps_all_16_jma_domains_and_swaps_capabilities(tmp_path:
     dom_snap = mgr.domains_snapshot()
     assert dom_snap["domain_count"] == 16
     assert len(JMA_DOMAINS) == 16
-    assert dom_snap["package_count"] == 36
+    assert dom_snap["package_count"] == 40
     assert dom_snap["installed_package_count"] >= 18
+    all_domain_packages = {pkg["name"] for dom in dom_snap["domains"] for pkg in dom["packages"]}
+    for expected_pkg in ("jaeger-finance", "jaeger-shopping", "jaeger-travel", "jaeger-status"):
+        assert expected_pkg in all_domain_packages
 
     # Register an alternate swappable memory provider and hot-swap cleanly
     alt = CapabilityProvider(
@@ -106,10 +109,115 @@ async def test_gateway_exposes_16_domain_and_capability_discovery_routes(tmp_pat
         assert r_dom.status == 200
         d_body = await r_dom.json()
         assert d_body["domain_count"] == 16
-        assert d_body["package_count"] == 36
+        assert d_body["package_count"] == 40
 
         r_cap = await client.get("/v1/system/capabilities")
         assert r_cap.status == 200
         c_body = await r_cap.json()
         assert "interfaces.compat.hermes" in c_body["capabilities"]
         assert "security.authority" in c_body["capabilities"]
+
+
+def test_capability_registry_never_treats_installed_as_healthy_without_evidence(tmp_path: Path) -> None:
+    from jaeger_contracts.status import HealthState, MaturityLevel, ModuleStatus
+    from jaeger_gateway import CapabilityRegistry
+
+    # Without health_check or status_port, an installed package MUST report unknown/False.
+    reg_plain = CapabilityRegistry()
+    reg_plain.register(
+        CapabilityProvider(
+            capability="observability.status",
+            provider_id="jaeger-status",
+            domain="observability",
+            package="jaeger-status",
+            label="Module Status",
+            default_active=True,
+        )
+    )
+    reg_plain.register(
+        CapabilityProvider(
+            capability="automation.missing",
+            provider_id="jaeger-nonexistent-pkg",
+            domain="automation",
+            package="jaeger-nonexistent-pkg",
+            label="Missing Pkg",
+            default_active=True,
+        )
+    )
+    reg_plain.register(
+        CapabilityProvider(
+            capability="automation.checked_ok",
+            provider_id="checked-ok",
+            domain="automation",
+            package="jaeger-status",
+            label="Checked OK",
+            health_check=lambda: True,
+            default_active=True,
+        )
+    )
+    reg_plain.register(
+        CapabilityProvider(
+            capability="automation.checked_fail",
+            provider_id="checked-fail",
+            domain="automation",
+            package="jaeger-status",
+            label="Checked Fail",
+            health_check=lambda: False,
+            default_active=True,
+        )
+    )
+    snap = reg_plain.snapshot()["capabilities"]
+
+    p_unknown = snap["observability.status"]["providers"][0]
+    assert p_unknown["installed"] is True
+    assert p_unknown["healthy"] is False
+    assert p_unknown["health_state"] == "unknown"
+
+    p_missing = snap["automation.missing"]["providers"][0]
+    assert p_missing["installed"] is False
+    assert p_missing["healthy"] is False
+    assert p_missing["health_state"] == "not_installed"
+
+    p_ok = snap["automation.checked_ok"]["providers"][0]
+    assert p_ok["installed"] is True
+    assert p_ok["healthy"] is True
+    assert p_ok["health_state"] == "healthy"
+
+    p_fail = snap["automation.checked_fail"]["providers"][0]
+    assert p_fail["installed"] is True
+    assert p_fail["healthy"] is False
+    assert p_fail["health_state"] == "failing"
+
+    # With status_port evidence, CapabilityRegistry and ModuleManager report evidence-backed health.
+    class _StubStatusPort:
+        def __init__(self, states: dict[str, HealthState]) -> None:
+            self._states = states
+
+        def status_answer(self, module: str | None = None) -> tuple[ModuleStatus, ...]:
+            state = self._states.get(module or "", HealthState.UNKNOWN)
+            return (
+                ModuleStatus(
+                    module=module or "unknown",
+                    maturity=MaturityLevel.UNIT_TESTED,
+                    health=state,
+                ),
+            )
+
+    port = _StubStatusPort(
+        {
+            "jaeger-status": HealthState.HEALTHY,
+            "jaeger-events": HealthState.DEGRADED,
+        }
+    )
+    mgr = ModuleManager(tmp_path, status_port=port)  # type: ignore[arg-type]
+    mgr_snap = mgr.capabilities.snapshot()["capabilities"]
+
+    st_prov = mgr_snap["observability.status"]["providers"][0]
+    assert st_prov["installed"] is True
+    assert st_prov["healthy"] is True
+    assert st_prov["health_state"] == "healthy"
+
+    ev_prov = mgr_snap["observability.events"]["providers"][0]
+    assert ev_prov["installed"] is True
+    assert ev_prov["healthy"] is False
+    assert ev_prov["health_state"] == "degraded"

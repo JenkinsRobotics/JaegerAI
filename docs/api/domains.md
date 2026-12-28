@@ -1,7 +1,7 @@
-# Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages
+# Jaeger Modular Architecture (JMA) — 16 Domains & 40 Packages
 
 Generated against `0.0.9-dev` commit `4384b7bb8`. Single source of truth: [`registry.json`](registry.json).
-Total packages: **36** (**34** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
+Total packages: **40** (**38** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
 Total tracked API doors: **803** (**663** runtime-verified).
 
 | Domain | Primary Packages | Doors | Registered / Handled / Referenced | Stubs |
@@ -14,14 +14,14 @@ Total tracked API doors: **803** (**663** runtime-verified).
 | **Personality** | `jaeger-avatar`, `jaeger-kokoro-tts` | 46 | 28 | 1 |
 | **Decision-making** | `jaeger-orchestration` | 53 | 53 | 42 |
 | **Skills & Tools** | `jaeger-mcp`, `jaeger-skills`, `jaeger-tools` | 62 | 62 | 12 |
-| **Automation** | `jaeger-reliability` | 21 | 21 | 1 |
+| **Automation** | `jaeger-finance`, `jaeger-reliability`, `jaeger-shopping`, `jaeger-travel` | 21 | 21 | 1 |
 | **Motor control** | `jaeger-choreography`, `jaeger-droid`, `jaeger-embodiment-minecraft` | 0 | 0 | 0 |
 | **Hardware** | `jaeger-hardware`, `jaeger-macos` | 4 | 4 | 0 |
 | **Interfaces** | `jaeger-acp`, `jaeger-design-tokens`, `jaeger-gateway`, `jaeger-lsp`, `jaeger-worldview` | 307 | 241 | 8 |
 | **Connectivity** | `jaeger-realtime`, `jaeger-satellite`, `jaeger-youtube` | 34 | 16 | 9 |
 | **Storage** | `jaeger-contracts` | 71 | 71 | 5 |
 | **Security** | `jaeger-authority` | 35 | 21 | 11 |
-| **Observability** | `jaeger-business`, `jaeger-events` | 24 | 24 | 1 |
+| **Observability** | `jaeger-business`, `jaeger-events`, `jaeger-status` | 24 | 24 | 1 |
 
 ## Domain Notes
 
@@ -59,7 +59,7 @@ Total tracked API doors: **803** (**663** runtime-verified).
 - **Doors (62):** handled: 20, referenced_in_source: 2, registered: 40
 
 ### Automation
-- **Packages:** `jaeger-reliability`
+- **Packages:** `jaeger-finance`, `jaeger-reliability`, `jaeger-shopping`, `jaeger-travel`
 - **Doors (21):** handled: 4, referenced_in_source: 1, registered: 16
 
 ### Motor control
@@ -89,7 +89,7 @@ Total tracked API doors: **803** (**663** runtime-verified).
 - **Boundary note:** Owned by `jaeger-authority` (fail-closed policy engine, sandboxes, privacy/redaction, destructive-command detectors) with gateway auth/vault modules in `jaeger-gateway`.
 
 ### Observability
-- **Packages:** `jaeger-business`, `jaeger-events`
+- **Packages:** `jaeger-business`, `jaeger-events`, `jaeger-status`
 - **Doors (24):** handled: 1, registered: 23
 
 ## Package Dependency Edges (Declared `pyproject.toml`)
@@ -119,5 +119,6 @@ Total tracked API doors: **803** (**663** runtime-verified).
 - `jaeger_protocols` -> `jaeger_contracts` (Communication -> Storage)
 - `jaeger_reliability` -> `jaeger_contracts` (Automation -> Storage)
 - `jaeger_skills` -> `jaeger_contracts` (Skills & Tools -> Storage)
+- `jaeger_status` -> `jaeger_contracts` (Observability -> Storage)
 - `jaeger_tools` -> `jaeger_authority` (Skills & Tools -> Security)
 - `jaeger_tools` -> `jaeger_contracts` (Skills & Tools -> Storage)

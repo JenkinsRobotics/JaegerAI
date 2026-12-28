@@ -48,7 +48,7 @@ JMA_DOMAINS: tuple[str, ...] = (
     "Observability",
 )
 
-# Primary 1-to-1 mapping of all 35 jaeger-* packages onto the 16 JMA domains.
+# Primary 1-to-1 mapping of all 40 jaeger-* packages onto the 16 JMA domains.
 PACKAGE_DOMAIN_MAP: dict[str, str] = {
     "jaeger-cognition": "Intelligence",
     "jaeger-loop": "Intelligence",
@@ -68,7 +68,10 @@ PACKAGE_DOMAIN_MAP: dict[str, str] = {
     "jaeger-mcp": "Skills & Tools",
     "jaeger-skills": "Skills & Tools",
     "jaeger-tools": "Skills & Tools",
+    "jaeger-finance": "Automation",
     "jaeger-reliability": "Automation",
+    "jaeger-shopping": "Automation",
+    "jaeger-travel": "Automation",
     "jaeger-choreography": "Motor control",
     "jaeger-droid": "Motor control",
     "jaeger-embodiment-minecraft": "Motor control",
@@ -86,6 +89,7 @@ PACKAGE_DOMAIN_MAP: dict[str, str] = {
     "jaeger-authority": "Security",
     "jaeger-business": "Observability",
     "jaeger-events": "Observability",
+    "jaeger-status": "Observability",
 }
 
 DOMAIN_NOTES: dict[str, str] = {
@@ -127,48 +131,114 @@ def _extract_set(source: str, var_name: str) -> set[str]:
     return set(re.findall(r'"([^"]+)"', match.group(1)))
 
 
+def _module_from_repo_file(repo_rel: str) -> str:
+    rel = Path(repo_rel)
+    parts = rel.parts
+    if "src" in parts:
+        idx = parts.index("src")
+        mod_parts = list(parts[idx + 1 :])
+    else:
+        mod_parts = list(parts)
+    if mod_parts and mod_parts[-1].endswith(".py"):
+        mod_parts[-1] = mod_parts[-1][:-3]
+    if mod_parts and mod_parts[-1] == "__init__":
+        mod_parts = mod_parts[:-1]
+    return ".".join(mod_parts)
+
+
 def _scan_gateway_sources() -> dict[str, Any]:
     sources: dict[str, str] = {}
+    sources_by_repo_rel: dict[str, str] = {}
+    basename_to_repo_rel: dict[str, str] = {}
     for py_path in sorted(GATEWAY_SRC.rglob("*.py")):
         if "__pycache__" in py_path.parts:
             continue
-        sources[str(py_path.relative_to(GATEWAY_SRC))] = py_path.read_text(encoding="utf-8", errors="ignore")
+        txt = py_path.read_text(encoding="utf-8", errors="ignore")
+        rel = str(py_path.relative_to(GATEWAY_SRC))
+        repo_rel = str(py_path.relative_to(REPO_ROOT))
+        sources[rel] = txt
+        sources_by_repo_rel[repo_rel] = txt
+        basename_to_repo_rel.setdefault(py_path.name, repo_rel)
 
     all_text = "\n".join(sources.values())
     reg_routes: set[tuple[str, str]] = set()
     honest_routes: set[tuple[str, str]] = set()
+    route_files: dict[tuple[str, str], str] = {}
+    honest_route_files: dict[tuple[str, str], str] = {}
+    path_files: dict[str, str] = {}
 
     by_basename = {Path(rel).name: txt for rel, txt in sources.items()}
     for rel, txt in sources.items():
+        repo_rel = str((GATEWAY_SRC / rel).relative_to(REPO_ROOT))
         bname = Path(rel).name
         for m in re.finditer(r'\.add_(get|post|put|patch|delete|head|options)\(\s*["\']([^"\']+)["\']', txt):
-            reg_routes.add((m.group(1).upper(), _norm_path(m.group(2))))
+            pair = (m.group(1).upper(), _norm_path(m.group(2)))
+            reg_routes.add(pair)
+            route_files.setdefault(pair, repo_rel)
+            path_files.setdefault(pair[1], repo_rel)
         for m in re.finditer(r'\.add_route\(\s*["\']([A-Z]+)["\']\s*,\s*["\']([^"\']+)["\']', txt):
-            reg_routes.add((m.group(1).upper(), _norm_path(m.group(2))))
+            pair = (m.group(1).upper(), _norm_path(m.group(2)))
+            reg_routes.add(pair)
+            route_files.setdefault(pair, repo_rel)
+            path_files.setdefault(pair[1], repo_rel)
         if bname == "phone_api_unsupported_honest.py":
             for m in re.finditer(r'\(\s*["\'](GET|POST|PUT|PATCH|DELETE)["\']\s*,\s*["\']([^"\']+)["\']\s*\)', txt):
                 pair = (m.group(1).upper(), _norm_path(m.group(2)))
                 honest_routes.add(pair)
                 reg_routes.add(pair)
+                honest_route_files.setdefault(pair, repo_rel)
+                route_files.setdefault(pair, repo_rel)
+                path_files.setdefault(pair[1], repo_rel)
         if bname == "phone_api_profiles_cron_git.py":
             for m in re.finditer(r'"(/api/skills/hub/[^"]+)"', txt):
-                reg_routes.add(("GET", _norm_path(m.group(1))))
+                pair = ("GET", _norm_path(m.group(1)))
+                reg_routes.add(pair)
+                route_files.setdefault(pair, repo_rel)
+                path_files.setdefault(pair[1], repo_rel)
         if bname == "routes_hermes_iphone_bridge.py":
             for m in re.finditer(r'path\s*==\s*"([^"]+)"\s*and\s*method\s*==\s*"([A-Z]+)"', txt):
-                reg_routes.add((m.group(2).upper(), _norm_path(m.group(1))))
+                pair = (m.group(2).upper(), _norm_path(m.group(1)))
+                reg_routes.add(pair)
+                route_files.setdefault(pair, repo_rel)
+                path_files.setdefault(pair[1], repo_rel)
         if bname == "plan_access.py":
             for m in re.finditer(r'\.add_(get|post)\(\s*["\']([^"\']+)["\']', txt):
-                reg_routes.add((m.group(1).upper(), _norm_path(m.group(2))))
+                pair = (m.group(1).upper(), _norm_path(m.group(2)))
+                reg_routes.add(pair)
+                route_files.setdefault(pair, repo_rel)
+                path_files.setdefault(pair[1], repo_rel)
 
     disp_txt = by_basename.get("phone_ws_rpc_dispatch.py", "")
     media_txt = by_basename.get("phone_ws_rpc_media_sys.py", "")
     parity_txt = by_basename.get("phone_ws_rpc_parity.py", "")
     actions_txt = by_basename.get("phone_ws_rpc_phone_actions.py", "")
+
+    ws_method_files: dict[str, str] = {}
+    for bname, var_names in (
+        ("phone_ws_rpc_dispatch.py", ("JAEGER_BACKED_WS_METHODS",)),
+        ("phone_ws_rpc_parity.py", ("PARITY_JAEGER_WS_METHODS", "PARITY_UNSUPPORTED_BILLING_METHODS")),
+        ("phone_ws_rpc_phone_actions.py", ("LIVE_PROBE_AND_ACTION_WS_METHODS",)),
+        ("phone_ws_rpc_media_sys.py", ("POLICY_BLOCKED_WS_METHODS", "UNSUPPORTED_WS_METHODS")),
+    ):
+        repo_rel = basename_to_repo_rel.get(bname)
+        txt = by_basename.get(bname, "")
+        if not repo_rel or not txt:
+            continue
+        for var_name in var_names:
+            for meth in _extract_set(txt, var_name):
+                ws_method_files.setdefault(meth, repo_rel)
+
     return {
         "all_text": all_text,
+        "sources_by_repo_rel": sources_by_repo_rel,
+        "basename_to_repo_rel": basename_to_repo_rel,
         "reg_routes": reg_routes,
         "reg_paths": {p for _, p in reg_routes},
         "honest_routes": honest_routes,
+        "route_files": route_files,
+        "honest_route_files": honest_route_files,
+        "path_files": path_files,
+        "ws_method_files": ws_method_files,
         "jaeger_backed_ws": (
             _extract_set(disp_txt, "JAEGER_BACKED_WS_METHODS")
             | _extract_set(parity_txt, "PARITY_JAEGER_WS_METHODS")
@@ -177,6 +247,69 @@ def _scan_gateway_sources() -> dict[str, Any]:
         "policy_blocked_ws": _extract_set(media_txt, "POLICY_BLOCKED_WS_METHODS"),
         "unsupported_ws": _extract_set(media_txt, "UNSUPPORTED_WS_METHODS") | _extract_set(parity_txt, "PARITY_UNSUPPORTED_BILLING_METHODS"),
     }
+
+
+def _resolve_entry_file(entry: dict[str, Any], scan: dict[str, Any]) -> str | None:
+    surface = entry["surface"]
+    name = entry["name"]
+    if surface == "Web routes":
+        method, path = name.split(" ", 1)
+        upper_method = "GET" if method.upper() == "WS" else method.upper()
+        pair = (upper_method, _norm_path(path))
+        return (
+            scan["honest_route_files"].get(pair)
+            or scan["route_files"].get(pair)
+            or scan["path_files"].get(pair[1])
+        )
+    if surface == "METHODS":
+        direct = scan["ws_method_files"].get(name)
+        if direct:
+            return direct
+    quote_double = f'"{name}"'
+    quote_single = f"'{name}'"
+    if surface == "EVENTS":
+        proto_rel = scan["basename_to_repo_rel"].get("phone_protocol.py")
+        if proto_rel:
+            proto_txt = scan["sources_by_repo_rel"].get(proto_rel, "")
+            if quote_double in proto_txt or quote_single in proto_txt:
+                return proto_rel
+    for repo_rel, txt in scan["sources_by_repo_rel"].items():
+        if quote_double in txt or quote_single in txt:
+            return repo_rel
+    return None
+
+
+def _reconcile_ownership(entry: dict[str, Any], scan: dict[str, Any]) -> None:
+    own = entry.get("ownership")
+    if not isinstance(own, dict):
+        return
+    matched_file = _resolve_entry_file(entry, scan)
+    existing_file = own.get("file")
+    existing_valid = bool(existing_file and (REPO_ROOT / str(existing_file)).is_file())
+
+    if own.get("kind") == "established":
+        if existing_valid:
+            own["proposed_file"] = None
+        elif matched_file and (REPO_ROOT / matched_file).is_file():
+            own["file"] = matched_file
+            own["module"] = _module_from_repo_file(matched_file)
+            own["proposed_file"] = None
+        else:
+            own["kind"] = "proposed"
+            own["file"] = None
+    else:
+        if matched_file and (REPO_ROOT / matched_file).is_file():
+            own["file"] = matched_file
+            own["module"] = _module_from_repo_file(matched_file)
+            own["proposed_file"] = None
+        else:
+            own["file"] = None
+            proposed_file = own.get("proposed_file")
+            if proposed_file and not (REPO_ROOT / str(proposed_file)).is_file():
+                moved = scan["basename_to_repo_rel"].get(Path(str(proposed_file)).name)
+                if moved:
+                    own["proposed_file"] = moved
+                    own["module"] = _module_from_repo_file(moved)
 
 
 def _classify_entry(entry: dict[str, Any], scan: dict[str, Any]) -> str:
@@ -298,7 +431,7 @@ def _write_domains_md(reg: dict[str, Any]) -> None:
     extras = sorted(p["package"] for p in reg["packages"] if p["kind"] != "python_manifest")
 
     lines = [
-        "# Jaeger Modular Architecture (JMA) — 16 Domains & 35 Packages",
+        f"# Jaeger Modular Architecture (JMA) — {len(JMA_DOMAINS)} Domains & {len(reg['packages'])} Packages",
         "",
         f"Generated against `0.0.9-dev` commit `{reg['revision']}`. Single source of truth: [`registry.json`](registry.json).",
         f"Total packages: **{len(reg['packages'])}** (**{py_manifests}** Python manifests + **{len(extras)}** non-Python packages: {', '.join(f'`{e}`' for e in extras)}).",
@@ -388,10 +521,34 @@ def validate(reg: dict[str, Any], stubs_doc: dict[str, Any]) -> list[str]:
             errors.append(f"{surf} count {actual} != {expected}")
     if reg.get("domains") != list(JMA_DOMAINS):
         errors.append("domains list does not match 16 JMA domains")
+    disk_pkgs = sorted(
+        p.name for p in PACKAGES_DIR.iterdir() if p.is_dir() and p.name.startswith("jaeger-")
+    )
+    reg_pkgs = sorted(str(p.get("package") or "") for p in (reg.get("packages") or []))
+    if reg_pkgs != disk_pkgs:
+        missing = sorted(set(disk_pkgs) - set(reg_pkgs))
+        phantom = sorted(set(reg_pkgs) - set(disk_pkgs))
+        errors.append(
+            f"packages mismatch with disk: missing={missing}, phantom={phantom}"
+        )
+    unmapped = sorted(set(disk_pkgs) - set(PACKAGE_DOMAIN_MAP))
+    if unmapped:
+        errors.append(f"packages missing from PACKAGE_DOMAIN_MAP: {unmapped}")
     pkg_domains = {p["domain"] for p in reg.get("packages") or []}
     missing_domains = set(JMA_DOMAINS) - pkg_domains
     if missing_domains:
         errors.append(f"domains without packages: {sorted(missing_domains)}")
+    missing_files: list[str] = []
+    for entry in entries:
+        own = entry.get("ownership") or {}
+        own_file = own.get("file")
+        if own_file and not (REPO_ROOT / str(own_file)).is_file():
+            missing_files.append(f"{entry['surface']} {entry['name']} -> {own_file}")
+    if missing_files:
+        sample = ", ".join(missing_files[:10])
+        errors.append(
+            f"{len(missing_files)} ownership.file path(s) do not exist on disk (e.g. {sample})"
+        )
     stub_by_id = {s["id"]: s["name"] for s in stubs_doc.get("stubs") or []}
     reg_stubs = {e["stub_id"]: e["name"] for e in entries if e.get("stub_id")}
     if reg_stubs != stub_by_id:
@@ -418,7 +575,11 @@ def main() -> int:
 
     scan = _scan_gateway_sources()
     packages, edges = _scan_packages()
-    reg["revision"] = _git_head_short()
+    head = _git_head_short()
+    if head != "unknown":
+        reg["revision"] = head
+    elif not reg.get("revision") or reg.get("revision") == "unknown":
+        reg["revision"] = "4384b7bb8"
     reg["domains"] = list(JMA_DOMAINS)
     reg["packages"] = packages
     reg["dependency_edges"] = edges
@@ -442,6 +603,7 @@ def main() -> int:
     for entry in reg["entries"]:
         status = _classify_entry(entry, scan)
         entry["repo_status"] = status
+        _reconcile_ownership(entry, scan)
         surf_bucket = summary.setdefault(entry["surface"], {})
         surf_bucket[status] = surf_bucket.get(status, 0) + 1
     reg["repo_summary"] = summary

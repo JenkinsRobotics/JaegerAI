@@ -1,6 +1,7 @@
 {
   "schema": "jaeger-master-requirements/v1",
-  "updated_utc": "2026-12-24T23:45:00Z",
+  "updated_utc": "2026-12-28T00:00:00Z",
+  "status_source": "jaeger-status",
   "acceptance_rules": {
     "category_threshold_pct": 80.0,
     "maturity_ladder": {
@@ -114,7 +115,14 @@
         "docs/evidence/receipts/rcpt_rc1_gateway_soak_and_models_5cd.json"
       ],
       "owner_acceptance": "accepted",
-      "remaining_blockers": []
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-contracts",
+        "jaeger-protocols",
+        "jaeger-events",
+        "jaeger-reliability"
+      ]
     },
     {
       "id": "A-02",
@@ -147,6 +155,10 @@
       "remaining_blockers": [
         "Multi-day OAuth refresh soak",
         "Nous & Google AI Ultra credentials"
+      ],
+      "modules": [
+        "jaeger-models",
+        "jaeger-gateway"
       ]
     },
     {
@@ -174,6 +186,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Produce signed live oMLX + 32 GB local-model pressure soak receipt in Wave 3"
+      ],
+      "modules": [
+        "jaeger-models",
+        "jaeger-orchestration"
       ]
     },
     {
@@ -204,6 +220,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Eliminate remaining ruff=1 slips in pre-settlement gate"
+      ],
+      "modules": [
+        "jaeger-loop",
+        "jaeger-lsp",
+        "jaeger-tools"
       ]
     },
     {
@@ -234,6 +255,12 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Isolated live runtime & owner-approved macOS GUI/browser verification"
+      ],
+      "modules": [
+        "jaeger-macos",
+        "jaeger-browser",
+        "jaeger-tools",
+        "jaeger-authority"
       ]
     },
     {
@@ -261,6 +288,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Live research reliability battery receipt"
+      ],
+      "modules": [
+        "jaeger-tools",
+        "jaeger-browser"
       ]
     },
     {
@@ -281,7 +312,7 @@
       "maturity_impl": "live_verified",
       "maturity_ops": "integration_tested",
       "test_evidence": [
-        "packages/jaeger-gateway/tests/test_e2e_runtime_autonomy_ws_parity.py",
+        "dev/benchmark/core_agent_parity/test_e2e_runtime_autonomy_ws_parity.py",
         "packages/jaeger-gateway/tests/test_core_agent_reliability_contract.py"
       ],
       "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
@@ -291,6 +322,12 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Isolated live multi-agent soak"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-loop",
+        "jaeger-gateway",
+        "jaeger-events"
       ]
     },
     {
@@ -322,6 +359,12 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Hard-kill cold-boot recovery proof"
+      ],
+      "modules": [
+        "jaeger-loop",
+        "jaeger-checkpoints",
+        "jaeger-evals",
+        "jaeger-gateway"
       ]
     },
     {
@@ -347,11 +390,18 @@
       ],
       "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
-        "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
+        "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json",
+        "docs/evidence/receipts/rcpt_conversational_skill_activation.json"
       ],
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Confirm selected skills enter live model context during CreativeBench Wave 3 run"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-skills",
+        "jaeger-tools",
+        "jaeger-loop"
       ]
     },
     {
@@ -381,6 +431,11 @@
         "Developer ID notarization",
         "Clean-Mac Finder walkthrough",
         "Headless FileVault recovery proof"
+      ],
+      "modules": [
+        "jaeger-macos",
+        "jaeger-gateway",
+        "jaeger-reliability"
       ]
     },
     {
@@ -412,6 +467,12 @@
       "remaining_blockers": [
         "Live B4 day-plan deny->approve->restart cross-client receipt",
         "End-to-end single-ID Agent/Character swap & rollback trace"
+      ],
+      "modules": [
+        "jaeger-authority",
+        "jaeger-contracts",
+        "jaeger-gateway",
+        "jaeger-orchestration"
       ]
     },
     {
@@ -439,6 +500,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Close remaining 140 unverified API doors"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols",
+        "jaeger-contracts"
       ]
     },
     {
@@ -466,6 +532,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Physical iPhone Wi-Fi<->cellular owner pilot"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols"
       ]
     },
     {
@@ -494,8 +564,11 @@
       ],
       "owner_acceptance": "pending",
       "remaining_blockers": [
-        "Nexus UI sidebar/menu wiring in Wave 3",
         "Isolated live verification"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-design-tokens"
       ]
     },
     {
@@ -524,8 +597,11 @@
       ],
       "owner_acceptance": "pending",
       "remaining_blockers": [
-        "Wire Nexus GroupChat panel in Wave 3 after concurrent UI handoff",
         "Isolated live runtime verification"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-events"
       ]
     },
     {
@@ -550,11 +626,18 @@
       ],
       "runtime_verification": "Wave 3 gateway_api_integration probe passed (real HTTP + SQLite WAL read-back, rcpt_wave3_isolated_runtime_qualification.json); maturity_ops honestly capped at integration_tested (70) until conversational_model_execution / real_external_integration / production_verification passes",
       "verification_receipts": [
-        "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
+        "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json",
+        "docs/evidence/receipts/rcpt_conversational_skill_activation.json"
       ],
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Isolated live runtime hook verification"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-skills",
+        "jaeger-tools",
+        "jaeger-mcp"
       ]
     },
     {
@@ -581,6 +664,10 @@
       "remaining_blockers": [
         "Wait for other agent handoff on Markdown.tsx/Composer.tsx",
         "Implement tables/Mermaid/attachments/Preview pane"
+      ],
+      "modules": [
+        "jaeger-design-tokens",
+        "jaeger-gateway"
       ]
     },
     {
@@ -610,6 +697,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Isolated live Settings->Providers browser check"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-models"
       ]
     },
     {
@@ -637,6 +728,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Add Composer fuzzy slash autocomplete after other agent handoff"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols"
       ]
     },
     {
@@ -664,6 +759,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Owner-approved live channel pilot (>=2 channels)"
+      ],
+      "modules": [
+        "jaeger-channels",
+        "jaeger-gateway"
       ]
     },
     {
@@ -695,6 +794,11 @@
       "remaining_blockers": [
         "Isolated dry-run on copied state fixture",
         "Owner approval before any personal ~/.hermes migration or scheduled backup activation"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-checkpoints",
+        "jaeger-reliability"
       ]
     },
     {
@@ -720,6 +824,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Await explicit handoff confirming concurrent multiuser work is ready"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-authority"
       ]
     },
     {
@@ -750,6 +858,11 @@
       "remaining_blockers": [
         "Live post-reload responsive browser check across 390/412/1024/1440px in light & dark modes",
         "External peer scoped-access live check"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-design-tokens",
+        "jaeger-orchestration"
       ]
     },
     {
@@ -770,13 +883,19 @@
       "maturity_impl": "integration_tested",
       "maturity_ops": "implemented",
       "test_evidence": [
-        "packages/jaeger-gateway/tests/test_mail_steward_service.py"
+        "packages/jaeger-gateway/tests/test_mail_steward_action_path.py",
+        "packages/jaeger-gateway/tests/test_mail_steward_control_path.py",
+        "packages/jaeger-macos/tests/test_mail_steward_core.py"
       ],
       "runtime_verification": "",
       "verification_receipts": [],
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Owner-approved live Mail Steward filing & undo pilot"
+      ],
+      "modules": [
+        "jaeger-macos",
+        "jaeger-gateway"
       ]
     },
     {
@@ -805,6 +924,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Owner-approved live Apple PIM & TCC Pilot 2"
+      ],
+      "modules": [
+        "jaeger-macos",
+        "jaeger-gateway"
       ]
     },
     {
@@ -833,8 +956,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live Gateway turn-to-SQLite qualification in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-finance",
+        "jaeger-gateway",
+        "jaeger-authority"
       ]
     },
     {
@@ -863,8 +989,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live Gateway turn-to-SQLite qualification in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-shopping",
+        "jaeger-gateway",
+        "jaeger-authority"
       ]
     },
     {
@@ -893,8 +1022,10 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live Gateway turn-to-SQLite qualification in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-travel",
+        "jaeger-gateway"
       ]
     },
     {
@@ -924,8 +1055,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live IntakeScheduler & local triage qualification in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-memory",
+        "jaeger-gateway",
+        "jaeger-orchestration"
       ]
     },
     {
@@ -955,8 +1089,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live daily/weekly briefing generation check in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-memory",
+        "jaeger-orchestration"
       ]
     },
     {
@@ -984,6 +1121,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Back declarative business tools with real handlers"
+      ],
+      "modules": [
+        "jaeger-business",
+        "jaeger-authority",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1011,6 +1153,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Multi-day accountability & physical iPhone continuity trial"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-memory",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1039,8 +1186,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live multi-source knowledge retrieval check in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-memory",
+        "jaeger-gateway",
+        "jaeger-cognition"
       ]
     },
     {
@@ -1069,6 +1219,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Owner-approved live YouTube playlist ingest & cleanup Pilot 3"
+      ],
+      "modules": [
+        "jaeger-youtube",
+        "jaeger-memory",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1099,6 +1254,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Isolated E2E turn-to-proposal verification"
+      ],
+      "modules": [
+        "jaeger-cognition",
+        "jaeger-memory",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1127,8 +1287,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live AutoDream skill-synthesis & probe trial in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-skills",
+        "jaeger-cognition",
+        "jaeger-evals"
       ]
     },
     {
@@ -1157,8 +1320,11 @@
         "docs/evidence/receipts/rcpt_wave3_isolated_runtime_qualification.json"
       ],
       "owner_acceptance": "pending",
-      "remaining_blockers": [
-        "Isolated live worktree self-improvement dry-run receipt in Wave 3"
+      "remaining_blockers": [],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-cognition",
+        "jaeger-evals"
       ]
     },
     {
@@ -1190,6 +1356,12 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "27-task installed battery & multi-day unattended workday soak"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-evals",
+        "jaeger-reliability",
+        "jaeger-status"
       ]
     },
     {
@@ -1219,6 +1391,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Run --extended-duration --verify-skill-context benchmark in Wave 3 and resolve v2 regression"
+      ],
+      "modules": [
+        "jaeger-evals",
+        "jaeger-skills",
+        "jaeger-loop"
       ]
     },
     {
@@ -1248,6 +1425,14 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "30-min live room Apple AEC full-duplex + barge-in bench proof (Pilot 4)"
+      ],
+      "modules": [
+        "jaeger-droid",
+        "jaeger-realtime",
+        "jaeger-wake",
+        "jaeger-whisper-stt",
+        "jaeger-kokoro-tts",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1279,6 +1464,13 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Physical JP01 UART + LED ring + E-Stop HIL bench proof (Pilot 4)"
+      ],
+      "modules": [
+        "jaeger-hardware",
+        "jaeger-droid",
+        "jaeger-choreography",
+        "jaeger-satellite",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1307,6 +1499,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Physical Elgato Stream Deck USB HID bench receipt (Pilot 4)"
+      ],
+      "modules": [
+        "jaeger-hardware",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1339,6 +1535,13 @@
       "remaining_blockers": [
         "Physical webcam/PTZ & <250ms E-Stop HIL proof (Pilot 4)",
         "60-minute live perception soak before promoting from experimental"
+      ],
+      "modules": [
+        "jaeger-vision",
+        "jaeger-cognition",
+        "jaeger-droid",
+        "jaeger-authority",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1367,6 +1570,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Live VRM lip-sync & opt-in USGS browser verification (Pilot 4)"
+      ],
+      "modules": [
+        "jaeger-avatar",
+        "jaeger-worldview",
+        "jaeger-gateway"
       ]
     },
     {
@@ -1395,6 +1603,10 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Owner visual acceptance of all 4 previews before any publish"
+      ],
+      "modules": [
+        "jaeger-design-tokens",
+        "jaeger-evals"
       ]
     },
     {
@@ -1424,6 +1636,11 @@
       "owner_acceptance": "pending",
       "remaining_blockers": [
         "Owner review of GitHub brand/README, marketing claims alignment, and 4-tier provenance display"
+      ],
+      "modules": [
+        "jaeger-evals",
+        "jaeger-contracts",
+        "jaeger-status"
       ]
     },
     {
@@ -1455,6 +1672,595 @@
       "remaining_blockers": [
         "Complete 7-day owner-approved software-only Hermes replacement trial",
         "Independent novice walkthrough & owner release authorization"
+      ],
+      "modules": [
+        "jaeger-status",
+        "jaeger-contracts",
+        "jaeger-evals",
+        "jaeger-gateway"
+      ]
+    }
+  ],
+  "linked_issues": [
+    {
+      "issue_id": "R1-01",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Paused goals can reactivate on budget continuation",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "D-06",
+        "C-09"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "R1-02",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Failed work journaled as completed without verified verdict",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "D-06",
+        "A-04"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "R1-03",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Restart recovery trusts stale verification receipt",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-08",
+        "D-06"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-checkpoints",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "R1-04",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Inconsistent background eligibility & prose-only progress",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "D-06",
+        "C-09"
+      ],
+      "modules": [
+        "jaeger-orchestration",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "R1-05",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Live step-1 bare-intent guard bypassed",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-04",
+        "A-09"
+      ],
+      "modules": [
+        "jaeger-loop"
+      ]
+    },
+    {
+      "issue_id": "R1-06",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Context compaction summarizer emitted bare-intent stub",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-08"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-loop"
+      ]
+    },
+    {
+      "issue_id": "R1-07",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Dispatcher shutdown race across event loops",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-07",
+        "D-06"
+      ],
+      "modules": [
+        "jaeger-orchestration"
+      ]
+    },
+    {
+      "issue_id": "R1-08",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Inaccurate status/digest reporting & checkpoint clobbering",
+      "priority": "P2",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-08",
+        "A-09",
+        "B-08"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-checkpoints",
+        "jaeger-memory"
+      ]
+    },
+    {
+      "issue_id": "R1-09",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Ollama residency eviction failure (ResidencyProbeError)",
+      "priority": "P2",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-03"
+      ],
+      "modules": [
+        "jaeger-models"
+      ]
+    },
+    {
+      "issue_id": "R2-01",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Archive races with incoming send",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-01",
+        "A-07"
+      ],
+      "modules": [
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "R2-02",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Hermes reconnect / replay metadata stripped",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "B-01",
+        "B-02"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols"
+      ]
+    },
+    {
+      "issue_id": "R2-03",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Background worker notifications lost at turn shutdown",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-07",
+        "D-06"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-orchestration",
+        "jaeger-events"
+      ]
+    },
+    {
+      "issue_id": "R2-04",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Internal settlement / check-back isolation is WebUI-only",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "B-01",
+        "B-02",
+        "B-12"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols"
+      ]
+    },
+    {
+      "issue_id": "R2-05",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Photo / attachment delivery contract (Gate 01 J001-J008)",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "B-02",
+        "B-06"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols",
+        "jaeger-vision"
+      ]
+    },
+    {
+      "issue_id": "R2-06",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Long-context >1,000-message truncation & group-turn duplicate persistence",
+      "priority": "P2",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-08",
+        "B-04"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-orchestration"
+      ]
+    },
+    {
+      "issue_id": "R2-07",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Recreated agent history & project-room isolation (J018)",
+      "priority": "P2",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "A-11",
+        "B-03",
+        "B-04"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-authority"
+      ]
+    },
+    {
+      "issue_id": "R3-01",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Unified /plan workflow (Codex & Antigravity parity)",
+      "priority": "P1",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "B-08",
+        "A-09"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-loop"
+      ]
+    },
+    {
+      "issue_id": "R3-02",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Slash menu drift & UX parity (UX-01-UX-08)",
+      "priority": "P2",
+      "status": "verified_offline",
+      "requirement_ids": [
+        "B-08",
+        "B-12"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-design-tokens",
+        "jaeger-orchestration"
+      ]
+    },
+    {
+      "issue_id": "R4-01",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Packaging & workspace dependency hygiene (pip check, uv workspace, Core wheel)",
+      "priority": "P1",
+      "status": "partial",
+      "requirement_ids": [
+        "A-10",
+        "B-01"
+      ],
+      "modules": [
+        "jaeger-whisper-stt",
+        "jaeger-kokoro-tts",
+        "jaeger-design-tokens",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "R4-02",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "CI & repo hygiene (iOS swift test, warnings, build-provenance)",
+      "priority": "P2",
+      "status": "partial",
+      "requirement_ids": [
+        "A-10",
+        "B-12",
+        "M-03"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-mcp"
+      ]
+    },
+    {
+      "issue_id": "R4-03",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Security & privacy egress enforcement & authenticated connector verification",
+      "priority": "P1",
+      "status": "partial",
+      "requirement_ids": [
+        "A-11",
+        "E-01",
+        "E-02",
+        "E-03"
+      ],
+      "modules": [
+        "jaeger-authority",
+        "jaeger-gateway",
+        "jaeger-droid",
+        "jaeger-hardware"
+      ]
+    },
+    {
+      "issue_id": "R4-04",
+      "source": "2026-12-27-reliability-parity-backlog",
+      "title": "Remaining qualification, infra (INF-01-INF-06) & YouTube pipeline",
+      "priority": "P2",
+      "status": "partial",
+      "requirement_ids": [
+        "A-01",
+        "D-02",
+        "D-06"
+      ],
+      "modules": [
+        "jaeger-reliability",
+        "jaeger-orchestration",
+        "jaeger-youtube",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "P0-PHOTO",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "P0: Photo delivery contract (immutable draft, binary upload, dedupe, vision proof)",
+      "priority": "P0",
+      "status": "partial",
+      "requirement_ids": [
+        "B-02",
+        "B-06"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols",
+        "jaeger-vision"
+      ]
+    },
+    {
+      "issue_id": "GATE-01",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 01: Photo contract, offline reconnect & queued text after failed image",
+      "priority": "P0",
+      "status": "fail",
+      "requirement_ids": [
+        "B-02",
+        "B-06",
+        "B-09"
+      ],
+      "modules": [
+        "jaeger-gateway",
+        "jaeger-protocols",
+        "jaeger-channels",
+        "jaeger-vision"
+      ]
+    },
+    {
+      "issue_id": "GATE-02",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 02: Scoped authority grants, expiration, cancellation & restart with zero unapproved effects",
+      "priority": "P0",
+      "status": "open",
+      "requirement_ids": [
+        "A-11",
+        "A-05",
+        "B-05"
+      ],
+      "modules": [
+        "jaeger-authority",
+        "jaeger-contracts",
+        "jaeger-tools",
+        "jaeger-mcp",
+        "jaeger-acp"
+      ]
+    },
+    {
+      "issue_id": "GATE-03",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 03: Crash recovery, restart event order, terminal receipts & backup restore",
+      "priority": "P0",
+      "status": "partial",
+      "requirement_ids": [
+        "A-01",
+        "A-08",
+        "B-10"
+      ],
+      "modules": [
+        "jaeger-reliability",
+        "jaeger-checkpoints",
+        "jaeger-events"
+      ]
+    },
+    {
+      "issue_id": "GATE-04",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 04: Fresh isolated macOS install, upgrade, rollback, reboot & clean CI",
+      "priority": "P0",
+      "status": "partial",
+      "requirement_ids": [
+        "A-10",
+        "M-03"
+      ],
+      "modules": [
+        "jaeger-macos",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "GATE-05",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 05: Hardware simulator & supervised physical motion safety (stop, timeout, reconnect, camera/mic release)",
+      "priority": "P0",
+      "status": "open",
+      "requirement_ids": [
+        "E-02",
+        "E-04"
+      ],
+      "modules": [
+        "jaeger-hardware",
+        "jaeger-droid",
+        "jaeger-satellite",
+        "jaeger-choreography"
+      ]
+    },
+    {
+      "issue_id": "GATE-06",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 06: Local/remote model switching, specialist cancellation/reclaim & 32 GB single-heavy-model residency",
+      "priority": "P1",
+      "status": "partial",
+      "requirement_ids": [
+        "A-02",
+        "A-03",
+        "A-07"
+      ],
+      "modules": [
+        "jaeger-models",
+        "jaeger-orchestration"
+      ]
+    },
+    {
+      "issue_id": "GATE-07",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 07: Post-restart memory, preference/correction persistence, session boundaries & owner preemption",
+      "priority": "P1",
+      "status": "partial",
+      "requirement_ids": [
+        "C-06",
+        "D-01",
+        "D-03",
+        "E-05"
+      ],
+      "modules": [
+        "jaeger-memory",
+        "jaeger-cognition",
+        "jaeger-loop",
+        "jaeger-worldview"
+      ]
+    },
+    {
+      "issue_id": "GATE-08",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 08: Cross-device authenticated Home, sidebar, transcript agreement, responsive & offline checks",
+      "priority": "P1",
+      "status": "partial",
+      "requirement_ids": [
+        "B-02",
+        "B-12"
+      ],
+      "modules": [
+        "jaeger-design-tokens",
+        "jaeger-gateway"
+      ]
+    },
+    {
+      "issue_id": "GATE-09",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 09: Voice permission denied, wake, barge-in, audio unplug/resume & avatar speaking state",
+      "priority": "P1",
+      "status": "open",
+      "requirement_ids": [
+        "E-01",
+        "E-05"
+      ],
+      "modules": [
+        "jaeger-realtime",
+        "jaeger-wake",
+        "jaeger-whisper-stt",
+        "jaeger-kokoro-tts",
+        "jaeger-avatar"
+      ]
+    },
+    {
+      "issue_id": "GATE-10",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 10: Isolated browser, LSP, skills, IDE/file edits, path containment & browser disconnect recovery",
+      "priority": "P1",
+      "status": "open",
+      "requirement_ids": [
+        "A-04",
+        "A-05",
+        "A-09",
+        "D-04"
+      ],
+      "modules": [
+        "jaeger-browser",
+        "jaeger-lsp",
+        "jaeger-skills"
+      ]
+    },
+    {
+      "issue_id": "GATE-11",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 11: Idle/sustained latency, peak RAM, disk growth, leaked tasks, redaction & exit receipts",
+      "priority": "P1",
+      "status": "open",
+      "requirement_ids": [
+        "D-06",
+        "D-07",
+        "M-03"
+      ],
+      "modules": [
+        "jaeger-evals",
+        "jaeger-status",
+        "jaeger-reliability"
+      ]
+    },
+    {
+      "issue_id": "GATE-12",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 12: Sandbox preview/deny/approve/reconcile for business, finance, shopping, travel & youtube",
+      "priority": "P2",
+      "status": "open",
+      "requirement_ids": [
+        "C-03",
+        "C-04",
+        "C-05",
+        "C-08",
+        "D-02"
+      ],
+      "modules": [
+        "jaeger-business",
+        "jaeger-finance",
+        "jaeger-shopping",
+        "jaeger-travel",
+        "jaeger-youtube"
+      ]
+    },
+    {
+      "issue_id": "GATE-13",
+      "source": "jaegerai-010-qualification-framework",
+      "title": "Gate 13: Isolated Minecraft embodiment pause, reconnect, stop & zero duplicate actions",
+      "priority": "P2",
+      "status": "open",
+      "requirement_ids": [
+        "E-02"
+      ],
+      "modules": [
+        "jaeger-embodiment-minecraft"
       ]
     }
   ]

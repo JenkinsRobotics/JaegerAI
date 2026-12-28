@@ -3,14 +3,14 @@
 > **Source of truth:** [ARCHITECTURE.md](ARCHITECTURE.md) is the single authoritative specification for repo structure, core agent vs. plumbing, and module ownership. This file is a supplementary deployment summary.
 
 
-Package names below use the `jaeger-` prefix. This is the intended deployment boundary; see [the master 0.0.9 → 0.1.0 Roadmap](../ROADMAP.md) and the [16-domain JMA package index](../api/domains.md) for the authoritative breakdown of all 35 `jaeger-*` packages. Several add-on packages are currently hard dependencies of the Gateway. An installed wheel does not mean its capabilities are enabled.
+Package names below use the `jaeger-` prefix. This is the intended deployment boundary aligned with [ARCHITECTURE.md Section 8](ARCHITECTURE.md#8-backend-module-catalog-40-standalone-packages); see [the master 0.0.9 → 0.1.0 Roadmap](../ROADMAP.md) and the [16-domain JMA package index](../api/domains.md) for the authoritative breakdown of all 40 `jaeger-*` packages. Several add-on packages are currently hard dependencies of the Gateway. An installed wheel does not mean its capabilities are enabled.
 
 | Classification | Packages |
 |---|---|
-| Core runtime | acp, authority, channels, checkpoints, cognition, contracts, events, gateway, loop, lsp, mcp, memory, models, orchestration, protocols, reliability, skills, tools |
-| Core host adapters | browser, macos, realtime, kokoro-tts, whisper-stt |
-| Core UI & development | design-tokens, evals |
-| Optional add-ons | avatar, business, choreography, droid, embodiment-minecraft, hardware, satellite, vision, wake, youtube |
+| Core agent & contracts | contracts, gateway, loop |
+| Core plumbing | authority, checkpoints, cognition, events, memory, models, orchestration, reliability, skills, status, tools |
+| Integration & verification plumbing | acp, browser, channels, evals, lsp, macos, mcp, protocols |
+| Optional add-ons | avatar, business, choreography, design-tokens, droid, embodiment-minecraft, finance, hardware, kokoro-tts, realtime, satellite, shopping, travel, vision, wake, whisper-stt, worldview, youtube |
 
 Move optional startup and public routes out of the shared embodiment bootstrap as each feature gets a real lifecycle. The OS-level E-Stop authority remains available independently of optional Droid controls. Keep the existing ResourceGovernor as the authority for model admission. Native and Nexus/Studio compatibility paths can be removed when no supported consumers remain. The working tree’s separate guest-profile work and scratch directories are outside this migration.
 
@@ -46,4 +46,4 @@ The reference checkout was at tag `v1.0.0` (`2e0157dd`). Jaeger already has a bo
 | 3 | [Batch tool-call normalization](https://github.com/NousResearch/hermes-agent/blob/v1.0.0/agent/tool_call_batches.py) | Normalize at provider ingress before persisting the newly received assistant turn. Test stable IDs and schema shapes over parallel calls, malformed arguments, duplicate IDs, and transport changes. Keep each call on Jaeger's existing authority path. |
 | 4 | [Durable subagent continuation](https://github.com/NousResearch/hermes-agent/releases/tag/v1.0.0) | Extend the existing ACP dispatch outcome and Gateway run journal with a continuation receipt. Verify a child can be resumed in its original worktree across restart. Surface ambiguous external tool outcomes for review before retry. |
 
-Use one compatibility suite across Ollama, OpenAI-compatible APIs (including oMLX), and Anthropic. Start with recorded provider frames for timeouts, truncated streams, and parallel tool calls. Qualify individual providers with opt-in live runs that assert the requested model answered, the persisted transcript is complete, and each tool side effect ran once. Browser reconnect tests cover Gateway admission and replay. Provider qualification has its own gate.
+Use one compatibility suite across MLX/oMLX local servers, OpenAI-compatible APIs, and Anthropic (Ollama is disallowed). Start with recorded provider frames for timeouts, truncated streams, and parallel tool calls. Qualify individual providers with opt-in live runs that assert the requested model answered, the persisted transcript is complete, and each tool side effect ran once. Browser reconnect tests cover Gateway admission and replay. Provider qualification has its own gate.

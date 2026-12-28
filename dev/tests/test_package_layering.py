@@ -7,41 +7,22 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 
-STANDALONE_PACKAGE_SRC_ROOTS = [
-    "packages/jaeger-contracts/src",
-    "packages/jaeger-events/src",
-    "packages/jaeger-gateway/src",
-    "packages/jaeger-reliability/src",
-    "packages/jaeger-models/src",
-    "packages/jaeger-authority/src",
-    "packages/jaeger-memory/src",
-    "packages/jaeger-tools/src",
-    "packages/jaeger-lsp/src",
-    "packages/jaeger-checkpoints/src",
-    "packages/jaeger-loop/src",
-    "packages/jaeger-orchestration/src",
-    "packages/jaeger-acp/src",
-    "packages/jaeger-skills/src",
-    "packages/jaeger-cognition/src",
-    "packages/jaeger-avatar/src",
-    "packages/jaeger-business/src",
-    "packages/jaeger-youtube/src",
-    "packages/jaeger-channels/src",
-    "packages/jaeger-embodiment-minecraft/src",
-    "packages/jaeger-hardware/src",
-    "packages/jaeger-droid/src",
-    "packages/jaeger-wake/src",
-    "packages/jaeger-choreography/src",
-    "packages/jaeger-satellite/src",
-    "packages/jaeger-realtime/src",
-    "packages/jaeger-vision/src",
-    "packages/jaeger-evals/src",
-    "packages/jaeger-protocols/src",
-    "packages/jaeger-mcp/src",
-    "packages/jaeger-macos/src",
-    "packages/jaeger-whisper-stt/jaeger_whisper_stt",
-    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts",
-]
+def _discover_standalone_package_src_roots() -> list[str]:
+    roots: list[str] = []
+    packages_dir = REPO / "packages"
+    for pkg_dir in sorted(
+        p for p in packages_dir.iterdir() if p.is_dir() and p.name.startswith("jaeger-")
+    ):
+        src_dir = pkg_dir / "src"
+        flat_dir = pkg_dir / pkg_dir.name.replace("-", "_")
+        if src_dir.is_dir():
+            roots.append(str(src_dir.relative_to(REPO)))
+        elif flat_dir.is_dir():
+            roots.append(str(flat_dir.relative_to(REPO)))
+    return roots
+
+
+STANDALONE_PACKAGE_SRC_ROOTS = _discover_standalone_package_src_roots()
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -69,6 +50,18 @@ def test_standalone_packages_have_zero_upward_or_legacy_imports() -> None:
             if bad:
                 violations.append(f"{py.relative_to(REPO)}: {bad}")
     assert not violations, "Forbidden upward/legacy imports:\n" + "\n".join(violations)
+
+
+def test_layering_scan_covers_all_required_standalone_packages() -> None:
+    scanned = set(STANDALONE_PACKAGE_SRC_ROOTS)
+    for pkg in (
+        "jaeger-finance",
+        "jaeger-shopping",
+        "jaeger-travel",
+        "jaeger-worldview",
+        "jaeger-status",
+    ):
+        assert f"packages/{pkg}/src" in scanned, f"{pkg} must be covered by layering scan"
 
 
 def test_legacy_monoliths_are_deleted() -> None:
