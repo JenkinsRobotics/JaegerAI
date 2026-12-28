@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fetchModuleStatus } from './moduleStatus.ts';
-import { listProjects, getProjectPlans, createProjectPlan, actOnProjectPlan } from './projectsPlans.ts';
+import { listProjects, getProjectPlans, createProjectPlan, actOnProjectPlan, visiblePlanActions } from './projectsPlans.ts';
 import { getAgentMemory, addAgentMemoryNote, deleteAgentMemoryNote } from './agentMemory.ts';
 import {
   listToolsCatalog,
@@ -11,6 +11,8 @@ import {
   runSkillImporter,
   getExecutionMode,
   setExecutionMode,
+  AUTONOMY_MODES,
+  resolveExecutionModeOptions,
   getAuthorizedSettings,
   updateAuthorizedSettings,
 } from './agentConfig.ts';
@@ -260,4 +262,41 @@ test('D5 tools catalog parses sources and slash_commands', async () => {
   ]);
   assert.equal(tools[0].source, 'packages/jaeger-gateway/src/jaeger_gateway/tool_workspace.py');
   assert.equal(tools[1].description, 'List commands');
+});
+
+test('R1 execution mode options exclude read_only and prefer server modes', () => {
+  assert.deepEqual([...AUTONOMY_MODES], [
+    'ask_on_write',
+    'auto_accept_edits',
+    'workspace_sandbox',
+    'full_access',
+  ]);
+  const fromServer = resolveExecutionModeOptions([
+    { id: 'read_only', label: 'Legacy', description: 'Should be filtered' },
+    { id: 'ask_on_write', label: 'Server Ask', description: 'From server' },
+    { id: 'full_access', label: 'Server Full', description: 'Full', disabled: true },
+  ]);
+  assert.deepEqual(fromServer.map((m) => m.id), ['ask_on_write', 'full_access']);
+  assert.equal(fromServer[0]?.label, 'Server Ask');
+  assert.equal(fromServer[1]?.disabled, true);
+  const fallback = resolveExecutionModeOptions(undefined);
+  assert.deepEqual(fallback.map((m) => m.id), [...AUTONOMY_MODES]);
+});
+
+test('R2 visiblePlanActions gates Pause to active and Cancel to active/paused', () => {
+  assert.deepEqual(visiblePlanActions('suggested'), {
+    canRun: true, canResume: false, canPause: false, canCancel: false,
+  });
+  assert.deepEqual(visiblePlanActions('active'), {
+    canRun: false, canResume: false, canPause: true, canCancel: true,
+  });
+  assert.deepEqual(visiblePlanActions('paused'), {
+    canRun: false, canResume: true, canPause: false, canCancel: true,
+  });
+  assert.deepEqual(visiblePlanActions('completed'), {
+    canRun: false, canResume: false, canPause: false, canCancel: false,
+  });
+  assert.deepEqual(visiblePlanActions('cancelled'), {
+    canRun: false, canResume: false, canPause: false, canCancel: false,
+  });
 });

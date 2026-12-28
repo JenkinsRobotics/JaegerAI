@@ -4,6 +4,7 @@ import { Glyph } from './Glyph.tsx';
 import {
   getAuthorizedSettings,
   getExecutionMode,
+  resolveExecutionModeOptions,
   setExecutionMode,
   updateAuthorizedSettings,
   type AuthorizedSettingsConfig,
@@ -12,14 +13,7 @@ import {
 } from '../gateway/agentConfig.ts';
 import { PhoneEditor, usePhoneTabs } from '../registry/PhoneTabs.tsx';
 
-/** Canonical AutonomyMode values (jaeger_contracts/types.py:120-127). */
-const MODES: readonly { id: AutonomyMode; label: string; desc: string }[] = [
-  { id: 'read_only', label: 'Read only', desc: 'Inspect and answer without editing files or running commands.' },
-  { id: 'ask_on_write', label: 'Ask for approval', desc: 'Always ask before editing files, running commands, or sending externally.' },
-  { id: 'auto_accept_edits', label: 'Auto-approve edits', desc: 'Approve workspace file edits automatically; ask for shell commands and external actions.' },
-  { id: 'workspace_sandbox', label: 'Auto-approve workspace', desc: 'Allow routine edits and commands in the workspace sandbox. Ask when needed.' },
-  { id: 'full_access', label: 'Full access', desc: 'Run commands, edits, and local work without nagging (hard safety floor still holds).' },
-];
+
 
 export default function General({ gateway, open }: TabProps) {
   const [cwd, setCwd] = useState<string>('');
@@ -79,7 +73,7 @@ export default function General({ gateway, open }: TabProps) {
     }
   }
 
-  const disabledModes = new Set((serverModes ?? []).filter((m) => m.disabled).map((m) => m.id));
+  const modeOptions = resolveExecutionModeOptions(serverModes);
 
   return (
     <section>
@@ -106,18 +100,18 @@ export default function General({ gateway, open }: TabProps) {
 
       <h2>Default Execution Mode</h2>
       <div className="ns-card">
-        {MODES.map((m) => (
+        {modeOptions.map((m) => (
           <label key={m.id} className="ns-row" style={{ cursor: 'pointer' }}>
             <input
               type="radio"
               name="jg-exec-mode"
               checked={mode === m.id}
-              disabled={busy || disabledModes.has(m.id)}
-              onChange={() => void changeMode(m.id)}
+              disabled={busy || Boolean(m.disabled)}
+              onChange={() => void changeMode(m.id as AutonomyMode)}
             />
             <span>
-              <strong>{m.label}</strong>
-              <small>{m.desc}{disabledModes.has(m.id) ? ' (unavailable in this build)' : ''}</small>
+              <strong>{m.label || m.id}</strong>
+              <small>{m.description || ''}{m.disabled ? ' (unavailable in this build)' : ''}</small>
             </span>
           </label>
         ))}

@@ -164,6 +164,7 @@ def emit_coordination_card(
     event_payload = {
         "session_id": sid,
         "message_id": msg_id,
+        "content": text,
         "metadata": meta_out,
     }
     hub = getattr(rt, "hub", None)
@@ -473,6 +474,7 @@ def emit_routine_wake(
         "hop_chain": [str(routine.bot_id)],
         "preview": preview,
         "routine_id": str(routine.routine_id),
+        "routine_name": str(getattr(routine, "name", "") or "").strip(),
         "trigger_type": clean_trigger,
     }
     msg_id = emit_coordination_card(

@@ -270,7 +270,10 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   useEffect(() => {
     if (!queue.length) { pause(false); awaiting.current = null; queuedAfterRowId.current = null; return; }
     if (state.pending?.requestId && !paused) awaiting.current = state.pending.requestId;
-    else if (streaming && !paused && !awaiting.current) awaiting.current = '__pending__';
+    else if (streaming && !paused && !awaiting.current) {
+      awaiting.current = '__pending__';
+      queuedAfterRowId.current = last?.id ?? null;
+    }
     if (!streaming && last?.kind === 'reply' && last.status !== 'complete') pause(true);
   }, [queue, state.pending, last, paused, streaming]);
 

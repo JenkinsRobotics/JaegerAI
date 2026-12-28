@@ -863,3 +863,43 @@ def test_d6_chief_coordinator_routine_settles_last_status_on_success_and_failure
         assert rt.routines.get(chief.routine_id).last_status == "failed"
     finally:
         coord.close()
+
+
+def test_routine_wake_live_payload_includes_routine_name_and_content(tmp_path) -> None:
+    from jaeger_gateway.runtime_modules.coordination_stream import emit_routine_wake
+    rt = _make_runtime(tmp_path)
+    hub_events: list[tuple[str, str, dict]] = []
+    bus_events: list[tuple[str, dict]] = []
+
+    class _Hub:
+        def publish(self, sid: str, event: str, payload: dict) -> None:
+            hub_events.append((sid, event, payload))
+
+    class _Bus:
+        def publish(self, event: str, payload: dict) -> None:
+            bus_events.append((event, payload))
+
+    rt.hub = _Hub()
+    rt.global_bus = _Bus()
+
+    class _Routine:
+        routine_id = "rt_live_name"
+        name = "CI Failure Triage"
+        bot_id = "chief"
+        instruction = "Check CI status"
+
+    out = emit_routine_wake(
+        rt,
+        _Routine(),
+        trigger_type="webhook",
+        chain_id="chain_live_name",
+        trigger_payload={"repo": "JaegerAI"},
+    )
+    assert out["message_id"] is not None
+    assert hub_events and hub_events[-1][1] == "coordination.stream"
+    payload = hub_events[-1][2]
+    assert payload["content"] == "Webhook · CI Failure Triage"
+    assert payload["metadata"]["routine_name"] == "CI Failure Triage"
+    assert bus_events and bus_events[-1][0] == "coordination.stream"
+    assert bus_events[-1][1]["content"] == "Webhook · CI Failure Triage"
+    assert bus_events[-1][1]["metadata"]["routine_name"] == "CI Failure Triage"

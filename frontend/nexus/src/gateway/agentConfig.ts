@@ -12,15 +12,41 @@
 //  - GET/PUT /v1/authorized/settings -> {ok, settings: {direct_chat, owner_autonomy}}
 //                                    (routes_tools_skills.py:304-326, authorized_tasks.py:186-193)
 
-export type AutonomyMode = 'read_only' | 'ask_on_write' | 'auto_accept_edits' | 'workspace_sandbox' | 'full_access';
+export type AutonomyMode = 'ask_on_write' | 'auto_accept_edits' | 'workspace_sandbox' | 'full_access';
 
 export const AUTONOMY_MODES: readonly AutonomyMode[] = [
-  'read_only',
   'ask_on_write',
   'auto_accept_edits',
   'workspace_sandbox',
   'full_access',
 ];
+
+export const DEFAULT_EXECUTION_MODE_OPTIONS: readonly ExecutionModeOption[] = [
+  { id: 'ask_on_write', label: 'Ask for approval', description: 'Always ask before editing files, running commands, or sending externally.' },
+  { id: 'auto_accept_edits', label: 'Auto-approve edits', description: 'Approve workspace file edits automatically; ask for shell commands and external actions.' },
+  { id: 'workspace_sandbox', label: 'Auto-approve workspace', description: 'Allow routine edits and commands in the workspace sandbox. Ask when needed.' },
+  { id: 'full_access', label: 'Full access', description: 'Run commands, edits, and local work without nagging (hard safety floor still holds).' },
+];
+
+export function resolveExecutionModeOptions(serverModes?: readonly ExecutionModeOption[]): ExecutionModeOption[] {
+  const valid = new Set<string>(AUTONOMY_MODES);
+  const byId = new Map(DEFAULT_EXECUTION_MODE_OPTIONS.map((m) => [m.id, m]));
+  if (serverModes && serverModes.length > 0) {
+    const filtered = serverModes
+      .filter((m) => valid.has(m.id))
+      .map((m) => {
+        const fb = byId.get(m.id);
+        return {
+          id: m.id,
+          label: m.label || fb?.label || m.id,
+          description: m.description || fb?.description || '',
+          disabled: Boolean(m.disabled),
+        };
+      });
+    if (filtered.length > 0) return filtered;
+  }
+  return DEFAULT_EXECUTION_MODE_OPTIONS.map((m) => ({ ...m }));
+}
 
 export interface ToolCatalogEntry {
   name: string;

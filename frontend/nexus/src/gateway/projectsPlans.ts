@@ -202,3 +202,18 @@ export async function resumeProject(
     fetchImpl,
   );
 }
+
+export function visiblePlanActions(statusOrState?: string | null): {
+  canRun: boolean;
+  canResume: boolean;
+  canPause: boolean;
+  canCancel: boolean;
+} {
+  const st = (statusOrState || 'suggested').trim().toLowerCase();
+  return {
+    canRun: st === 'suggested',
+    canResume: st === 'paused',
+    canPause: st === 'active',
+    canCancel: st === 'active' || st === 'paused',
+  };
+}

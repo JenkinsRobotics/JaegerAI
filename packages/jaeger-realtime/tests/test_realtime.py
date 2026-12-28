@@ -197,6 +197,8 @@ def test_hallucination_drops_whisper_outro_phrases_and_bridge_skips_empty_reply(
     assert is_hallucination("Thank you for watching.") is True
     assert is_hallucination("Thanks for listening!") is True
     assert is_hallucination("Subtitles by Amara.org") is True
+    assert is_hallucination("Amara.org") is True
+    assert is_hallucination("Community amara.org!") is True
     assert is_hallucination("Like and subscribe") is True
     assert is_hallucination("Check the watching list") is False
 

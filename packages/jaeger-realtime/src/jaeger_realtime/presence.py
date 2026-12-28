@@ -53,7 +53,7 @@ _WHISPER_EXACT_HALLUCINATIONS: frozenset[str] = frozenset({
 _WHISPER_SUBSTRING_HALLUCINATIONS: tuple[str, ...] = (
     "subtitles by",
     "transcribed by",
-    "amara.org",
+    "amara org",
     "captioning by",
     "captioned by",
     "thank you for watching",

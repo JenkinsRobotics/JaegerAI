@@ -238,3 +238,12 @@ test('history preserves tool cards on MessageRow for reload parity', () => {
     assert.equal(s.rows[0].tools?.[0].tool, 'read_file');
   }
 });
+
+test('Composer queue re-arms queuedAfterRowId when setting __pending__ for item 2+', async () => {
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('./Composer.tsx', import.meta.url), 'utf8');
+  assert.match(
+    src,
+    /else if \(streaming && !paused && !awaiting\.current\) \{\s*awaiting\.current = '__pending__';\s*queuedAfterRowId\.current = last\?\.id \?\? null;\s*\}/,
+  );
+});

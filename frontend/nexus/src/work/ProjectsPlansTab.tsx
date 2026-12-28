@@ -7,6 +7,7 @@ import {
   getProjectPlans,
   listProjects,
   resumeProject,
+  visiblePlanActions,
   type ProjectPlanAction,
   type ProjectPlanRecord,
   type ProjectPlansResponse,
@@ -325,24 +326,33 @@ export function ProjectsPlansTab() {
                     {plan.owner ? ' · ' + plan.owner : ''}
                   </span>
                 </div>
-                <div className="jg-plans-actions">
-                  {(plan.state || 'suggested') === 'suggested' ? (
-                    <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'run')}>
-                      <CheckCircle2 size={12} /> Approve &amp; Run
-                    </button>
-                  ) : null}
-                  {plan.state === 'paused' ? (
-                    <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'resume')}>
-                      <Play size={12} /> Resume
-                    </button>
-                  ) : null}
-                  <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'pause')}>
-                    <Pause size={12} /> Pause
-                  </button>
-                  <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'cancel')}>
-                    <XCircle size={12} /> Cancel
-                  </button>
-                </div>
+                {(() => {
+                  const actions = visiblePlanActions(plan.state || plan.status);
+                  return (
+                    <div className="jg-plans-actions">
+                      {actions.canRun ? (
+                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'run')}>
+                          <CheckCircle2 size={12} /> Approve &amp; Run
+                        </button>
+                      ) : null}
+                      {actions.canResume ? (
+                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'resume')}>
+                          <Play size={12} /> Resume
+                        </button>
+                      ) : null}
+                      {actions.canPause ? (
+                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'pause')}>
+                          <Pause size={12} /> Pause
+                        </button>
+                      ) : null}
+                      {actions.canCancel ? (
+                        <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'cancel')}>
+                          <XCircle size={12} /> Cancel
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })()}
               </div>
               {plan.reason ? <p className="jg-plans-muted">{plan.reason}</p> : null}
               {Array.isArray(plan.steps) && plan.steps.length > 0 ? (
