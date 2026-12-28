@@ -58,7 +58,7 @@ def require_local_owner_dispatch_turn(rt: Any, *, require_prompt: bool = True) -
     dispatch_sid = resolve_dispatch_session_id(rt)
     if not ctx.get("owner_local") or not sid or sid != dispatch_sid or _TRUSTED_SUPERVISED_SESSION.get() != sid:
         raise PermissionError("Work plan proposals require an interactive local owner turn in the active Dispatch.")
-    if hasattr(rt, "_workspace_for_session") and rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
+    if rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
         raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")
     if require_prompt:
         prompt = str(ctx.get("owner_prompt") or "").strip()
@@ -108,13 +108,10 @@ def propose_work_plan(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
         source=source_payload,
         title=args.get("title"), reason=args.get("reason"), items=args.get("items"),
     )
-    review_only = raw_review_only or bool(ctx.get("slash_plan_review_only"))
     auto_run = (
         kind == "requested"
-        and not review_only
         and plan.get("state") == "suggested"
-        and getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) != AutonomyMode.ASK_ON_WRITE
-        and rt.authorized_grants.get_settings().owner_autonomy
+        and owner_autonomy_allows_auto_run(rt, ctx=ctx, review_only=raw_review_only)
     )
     if auto_run:
         try:

@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from jaeger_contracts.completion import normalize_completion
 
@@ -603,20 +603,38 @@ class TaskBoard:
             ).fetchall()
         return [_row_to_item(r) for r in rows]
 
+    def list_authorized_plan_ids(self) -> list[str]:
+        """Return active (owner-authorized) plan ids that were not cancelled, without a row cap."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT plan_id FROM work_plans
+                   WHERE state = 'active'
+                     AND plan_id NOT IN (SELECT plan_id FROM plan_cancellations)
+                   ORDER BY created_at ASC"""
+            ).fetchall()
+        return [str(r["plan_id"]) for r in rows]
+
     def record_orphan_blocker(self, goal_id: str, reason: str, *, now: float | None = None) -> bool:
-        """Record an owner-visible board notification for an orphaned goal (deduplicated while unread)."""
+        """Record an owner-visible board notification for an orphaned goal.
+
+        Deduped against the latest orphan event for this goal, including after the owner reads it.
+        A new notification is written only when the blocker reason changes, or after the blocker
+        was resolved and later returned.
+        """
         gid = str(goal_id or "").strip()
         if not gid:
             return False
         ts = float(time.time() if now is None else now)
         marker_item_id = f"goal:{gid}"
+        body = str(reason or "Open goal has no actionable execution route.")
         with self._lock, self._connect() as conn:
-            existing = conn.execute(
-                """SELECT 1 FROM board_notifications
-                   WHERE item_id = ? AND event_type = 'goal.orphaned_blocker' AND read_at IS NULL""",
+            latest = conn.execute(
+                """SELECT event_type, body FROM board_notifications
+                   WHERE item_id = ? AND event_type IN ('goal.orphaned_blocker', 'goal.orphaned_resolved')
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""",
                 (marker_item_id,),
             ).fetchone()
-            if existing is not None:
+            if latest is not None and latest["event_type"] == "goal.orphaned_blocker" and latest["body"] == body:
                 return False
             conn.execute(
                 """INSERT INTO board_notifications
@@ -626,12 +644,55 @@ class TaskBoard:
                     f"bn_{uuid.uuid4().hex[:12]}",
                     marker_item_id,
                     f"Orphaned goal blocker: {gid}",
-                    str(reason or "Open goal has no actionable execution route."),
+                    body,
                     ts,
                 ),
             )
             conn.commit()
         return True
+
+    def resolve_cleared_orphan_blockers(self, still_orphaned: Iterable[str], *, now: float | None = None) -> list[str]:
+        """Mark previously notified orphan blockers resolved once the goal is no longer stranded."""
+        current = {str(x) for x in still_orphaned}
+        ts = float(time.time() if now is None else now)
+        resolved: list[str] = []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT item_id FROM board_notifications
+                   WHERE event_type IN ('goal.orphaned_blocker', 'goal.orphaned_resolved')
+                   GROUP BY item_id"""
+            ).fetchall()
+            for row in rows:
+                marker = str(row["item_id"])
+                if not marker.startswith("goal:"):
+                    continue
+                gid = marker[5:]
+                if gid in current:
+                    continue
+                latest = conn.execute(
+                    """SELECT event_type FROM board_notifications
+                       WHERE item_id = ? AND event_type IN ('goal.orphaned_blocker', 'goal.orphaned_resolved')
+                       ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                    (marker,),
+                ).fetchone()
+                if latest is None or latest["event_type"] != "goal.orphaned_blocker":
+                    continue
+                conn.execute(
+                    """INSERT INTO board_notifications
+                       (notification_id, item_id, event_id, recipient, event_type, title, body, read_at, created_at)
+                       VALUES (?, ?, '', 'owner', 'goal.orphaned_resolved', ?, ?, ?, ?)""",
+                    (
+                        f"bn_{uuid.uuid4().hex[:12]}",
+                        marker,
+                        f"Orphaned goal resolved: {gid}",
+                        "Goal is no longer stranded.",
+                        ts,
+                        ts,
+                    ),
+                )
+                resolved.append(gid)
+            conn.commit()
+        return resolved
 
     def list_plans_for_project(self, project_id: str) -> list[dict[str, Any]]:
         pid = str(project_id or "").strip()
@@ -2382,8 +2443,10 @@ class TaskBoardDispatcher:
                 now=t,
             )
             self._last_continuation_audit = continuation
+            orphaned_ids = [blocker["goal_id"] for blocker in continuation.get("orphaned_blockers", ())]
             for blocker in continuation.get("orphaned_blockers", ()):
                 self._board.record_orphan_blocker(blocker["goal_id"], blocker["reason"], now=t)
+            self._board.resolve_cleared_orphan_blockers(orphaned_ids, now=t)
             if not continuation["ok"]:
                 logger.warning("Goal continuation unaccounted goals: %s", continuation["unaccounted_goal_ids"])
             return {

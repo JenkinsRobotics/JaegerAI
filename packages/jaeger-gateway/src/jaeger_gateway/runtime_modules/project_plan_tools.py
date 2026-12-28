@@ -28,7 +28,7 @@ from .predictive_synthesis import (
 logger = logging.getLogger(__name__)
 
 _PROJECT_PLAN_MOVES = frozenset(
-    ("verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_cancel", "plan_dismiss")
+    ("verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_dismiss")
 )
 _WORK_STARTING_MOVES = frozenset(("plan_run", "plan_resume", "resume_project"))
 
@@ -133,7 +133,6 @@ def project_board_update(
     minutes: float | None = None,
     project_id: str = "",
     plan_id: str = "",
-    reopen_on_failure: bool = True,
 ) -> dict[str, Any]:
     """Extend task_board_update with owner-gated project plan actions, step verification, and restart resume."""
     move_norm = str(move or "").strip().lower()
@@ -171,7 +170,6 @@ def project_board_update(
                 workspace=ws,
                 assignment_runtime=getattr(rt, "assignments", None),
                 active_item_ids=active_ids,
-                reopen_on_failure=reopen_on_failure,
             )
             plan_ids = [p["id"] for p in list_project_plans(rt.task_board, pid)]
             res["stale_reclaim"] = reclaim_stale_board_claims(

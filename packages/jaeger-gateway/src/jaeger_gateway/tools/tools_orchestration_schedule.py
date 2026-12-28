@@ -277,11 +277,11 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             "type": "object",
             "properties": {
                 "item_id": {"type": "string"},
-                "move": {"type": "string", "enum": ["done", "failed", "ask", "later", "release", "cancel", "reopen", "verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_cancel", "plan_dismiss"]},
+                "move": {"type": "string", "enum": ["done", "failed", "ask", "later", "release", "cancel", "reopen", "verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_dismiss"]},
                 "text": {"type": "string", "description": "Verified result, question for owner, check-back note, or failure reason."},
                 "minutes": {"type": "number", "description": "For move='later': minutes until automatic wake (0.5 to 1440)."},
                 "project_id": {"type": "string", "description": "Required for project plan moves (verify_step, resume_project, plan_*)."},
-                "plan_id": {"type": "string", "description": "Required for plan_run, plan_pause, plan_resume, plan_cancel, plan_dismiss."},
+                "plan_id": {"type": "string", "description": "Required for plan_run, plan_pause, plan_resume, plan_dismiss."},
             },
             "required": ["move"],
         },

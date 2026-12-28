@@ -523,13 +523,6 @@ def test_f021_simultaneous_manual_vs_background_and_cold_restart_zero_replay(tmp
     assert s1_id not in restarted_launched
 
 
-def test_complete_project_step_has_no_unused_override_param() -> None:
-    import inspect
-
-    sig = inspect.signature(complete_project_step)
-    assert "allow_non_working_override" not in sig.parameters
-
-
 def test_audit_goal_continuation_handles_more_than_200_board_items(tmp_path: Path) -> None:
     board = TaskBoard(tmp_path / "state")
     # Insert 215 unrelated items so any 200-row cap would miss the goal item
@@ -618,15 +611,8 @@ def test_dispatcher_tick_reclaims_stale_claims_and_prevents_duplicate_restart_wo
     assert board.get(item_id).state == "failed"
 
 
-def test_dispatcher_surfaces_orphaned_goal_as_visible_owner_notification(tmp_path: Path) -> None:
-    from jaeger_orchestration.task_board import TaskBoardDispatcher
-
-    board = TaskBoard(tmp_path / "state")
-    # Record an orphan blocker directly via dispatcher audit path by injecting an open goal with no items
-    original_list_open = board.list_open_goal_ids
-    board.list_open_goal_ids = lambda: set(original_list_open()) | {"goal_orphaned_demo"}  # type: ignore[method-assign]
-
-    dispatcher = TaskBoardDispatcher(
+def _dispatcher_for(board: TaskBoard) -> TaskBoardDispatcher:
+    return TaskBoardDispatcher(
         board=board,
         list_bots=lambda: ["swe"],
         is_bot_free=lambda b: True,
@@ -634,17 +620,135 @@ def test_dispatcher_surfaces_orphaned_goal_as_visible_owner_notification(tmp_pat
         start_item=lambda item, bot_id, note: True,
         lease_grace_s=30.0,
     )
-    out = dispatcher.tick_once(now=2000.0)
-    assert out["continuation"]["ok"] is False
-    assert any(b["goal_id"] == "goal_orphaned_demo" for b in out["continuation"]["orphaned_blockers"])
-    assert any(b["goal_id"] == "goal_orphaned_demo" for b in dispatcher.last_continuation_audit["orphaned_blockers"])
 
-    # Visible owner notification recorded and deduplicated on second tick
-    notifs = board.list_notifications(recipient="owner", unread_only=True)
-    orphan_notifs = [n for n in notifs if n.get("event_type") == "goal.orphaned_blocker"]
-    assert len(orphan_notifs) == 1
-    assert "goal_orphaned_demo" in orphan_notifs[0]["title"]
 
-    dispatcher.tick_once(now=2010.0)
-    notifs2 = [n for n in board.list_notifications(recipient="owner", unread_only=True) if n.get("event_type") == "goal.orphaned_blocker"]
-    assert len(notifs2) == 1
+def _orphan_notes(board: TaskBoard) -> list[dict]:
+    return [n for n in board.list_notifications(recipient="owner") if n.get("event_type") == "goal.orphaned_blocker"]
+
+
+def test_dispatcher_surfaces_stranded_waiting_dependency_as_visible_blocker(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id="proj_strand",
+        title="Stranded dependency",
+        owner="swe",
+        steps=[
+            {"key": "s1", "title": "First", "brief": "Write a.txt", "owner": "swe", "deliverables": ["a.txt"]},
+            {
+                "key": "s2",
+                "title": "Second",
+                "brief": "Write b.txt",
+                "owner": "swe",
+                "deliverables": ["b.txt"],
+                "depends_on": ["s1"],
+            },
+        ],
+        auto_run=True,
+    )
+    s1, s2 = plan["item_ids"]
+    board.move(s1, "take", actor_kind="dispatcher", bot_id="swe")
+    board.move(s1, "failed", actor_kind="dispatcher", text="step failed")
+    assert board.get(s1).state == "failed"
+    assert board.get(s2).state == "waiting"
+
+    dispatcher = _dispatcher_for(board)
+    out = dispatcher.tick_once(now=3000.0)
+    blockers = out["continuation"]["orphaned_blockers"]
+    assert any(b["goal_id"] == plan["id"] and b["route"] == "orphaned" for b in blockers)
+    notes = _orphan_notes(board)
+    assert len(notes) == 1
+    assert plan["id"] in notes[0]["title"]
+
+    # Reading the notification must not cause the next tick to create it again.
+    board.ack_notification(notes[0]["notification_id"])
+    dispatcher.tick_once(now=3010.0)
+    assert len(_orphan_notes(board)) == 1
+
+    # Resolve the strand by reopening the failed dependency, then strand it again.
+    board.move(s1, "reopen", actor_kind="owner")
+    dispatcher.tick_once(now=3020.0)
+    if board.get(s1).state == "ready":
+        board.move(s1, "take", actor_kind="dispatcher", bot_id="swe")
+    board.move(s1, "failed", actor_kind="dispatcher", text="step failed again")
+    dispatcher.tick_once(now=3030.0)
+    assert len(_orphan_notes(board)) == 2
+
+
+def test_dispatcher_surfaces_authorized_plan_with_failed_remaining_steps(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id="proj_failed_plan",
+        title="All remaining failed",
+        owner="swe",
+        steps=[{"key": "s1", "title": "Only", "brief": "Write only.txt", "owner": "swe", "deliverables": ["only.txt"]}],
+        auto_run=True,
+    )
+    item_id = plan["item_ids"][0]
+    board.move(item_id, "take", actor_kind="dispatcher", bot_id="swe")
+    board.move(item_id, "failed", actor_kind="dispatcher", text="could not finish")
+    assert board.get(item_id).state == "failed"
+    assert plan["id"] not in board.list_open_goal_ids()
+
+    dispatcher = _dispatcher_for(board)
+    out = dispatcher.tick_once(now=4000.0)
+    assert any(b["goal_id"] == plan["id"] for b in out["continuation"]["orphaned_blockers"])
+    assert len(_orphan_notes(board)) == 1
+
+
+def test_cancelled_dismissed_and_done_plans_are_not_orphaned(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    cancelled = create_project_plan(
+        board,
+        project_id="proj_cancel",
+        title="Cancelled plan",
+        owner="swe",
+        steps=[{"key": "s1", "title": "C", "brief": "Write c.txt", "owner": "swe", "deliverables": ["c.txt"]}],
+        auto_run=True,
+    )
+    board.move_plan(cancelled["id"], "cancel", is_owner=True)
+
+    dismissed = create_project_plan(
+        board,
+        project_id="proj_dismiss",
+        title="Dismissed plan",
+        owner="swe",
+        steps=[{"key": "s1", "title": "D", "brief": "Write d.txt", "owner": "swe", "deliverables": ["d.txt"]}],
+        auto_run=False,
+    )
+    board.move_plan(dismissed["id"], "dismiss", is_owner=True)
+
+    done = create_project_plan(
+        board,
+        project_id="proj_done",
+        title="Done plan",
+        owner="swe",
+        steps=[{"key": "s1", "title": "E", "brief": "Write e.txt", "owner": "swe", "deliverables": ["e.txt"]}],
+        auto_run=True,
+    )
+    done_id = done["item_ids"][0]
+    board.move(done_id, "take", actor_kind="dispatcher", bot_id="swe")
+    board.move(done_id, "done", actor_kind="owner", verification={"status": "verified"})
+
+    audit = audit_goal_continuation(board, active_item_ids=[], stale_after_s=30.0)
+    orphan_ids = {b["goal_id"] for b in audit["orphaned_blockers"]}
+    assert cancelled["id"] not in orphan_ids
+    assert dismissed["id"] not in orphan_ids
+    assert done["id"] not in orphan_ids
+
+
+def test_dispatcher_releases_working_item_with_zero_holder_since(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    items = board.add_batch(
+        [{"key": "z", "title": "Zero lease", "brief": "lease missing"}],
+        created_by="owner",
+    )
+    item_id = items[0].item_id
+    board.move(item_id, "take", actor_kind="dispatcher", bot_id="swe")
+    with board._connect() as conn:
+        conn.execute("UPDATE board_items SET holder_since = 0 WHERE item_id = ?", (item_id,))
+        conn.commit()
+    dispatcher = _dispatcher_for(board)
+    out = dispatcher.tick_once(now=time.time() + 120.0)
+    assert item_id in out["reclaimed"]

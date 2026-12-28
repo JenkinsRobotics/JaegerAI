@@ -9,7 +9,7 @@ from typing import Any, Iterable
 
 logger = logging.getLogger(__name__)
 
-from .task_board import BOARD_OPEN_STATES, BoardError, TaskBoard, TaskBoardItem
+from .task_board import BOARD_OPEN_STATES, BoardError, TaskBoard, TaskBoardItem, _MAX_TRIES
 
 __all__ = [
     "GoalRouteStatus",
@@ -84,6 +84,17 @@ def _pick_route(
     return "orphaned", False, "Open goal has no actionable route, retry, or visible blocker."
 
 
+def _waiting_dependency_stranded(item: TaskBoardItem, board: TaskBoard) -> bool:
+    """True when a waiting item can never run because a dependency failed, was cancelled, or is missing."""
+    if not item.needs:
+        return False
+    for nid in item.needs:
+        dep = board.get(nid)
+        if dep is None or dep.state in ("failed", "cancelled"):
+            return True
+    return False
+
+
 def _classify_goal_items(
     goal_id: str,
     items: list[TaskBoardItem],
@@ -92,6 +103,7 @@ def _classify_goal_items(
     active_ids: frozenset[str],
     stale_after_s: float,
     now: float,
+    board: TaskBoard,
 ) -> GoalRouteStatus:
     open_items = [it for it in items if it.state in BOARD_OPEN_STATES]
     working = [it for it in open_items if it.state == "working"]
@@ -101,11 +113,14 @@ def _classify_goal_items(
         for it in working
         if it.later_at is None
         and it.item_id not in active_ids
-        and it.holder_since > 0
-        and (now - it.holder_since) >= stale_after_s
+        and (it.holder_since <= 0 or (now - it.holder_since) >= stale_after_s)
     ]
     ready = [it for it in open_items if it.state == "ready" and (it.later_at is None or it.later_at <= now)]
-    waiting = [it for it in open_items if it.state == "waiting"]
+    waiting_all = [it for it in open_items if it.state == "waiting"]
+    stranded_waiting = [it for it in waiting_all if _waiting_dependency_stranded(it, board)]
+    stranded_ids = {it.item_id for it in stranded_waiting}
+    waiting = [it for it in waiting_all if it.item_id not in stranded_ids]
+    deferred = [it for it in deferred if it.item_id not in stranded_ids]
     review = [it for it in open_items if it.state == "for_review"]
     needs_person = [it for it in open_items if it.state == "needs_person"]
 
@@ -119,6 +134,11 @@ def _classify_goal_items(
         needs_person_count=len(needs_person),
         waiting_count=len(waiting),
     )
+    if route == "orphaned" and stranded_waiting:
+        reason = (
+            f"{len(stranded_waiting)} waiting item(s) can never run because a dependency "
+            "failed, was cancelled, or is missing."
+        )
 
     return GoalRouteStatus(
         goal_id=goal_id,
@@ -152,7 +172,12 @@ def audit_goal_continuation(
     paused_set = set(board.paused_plan_ids()) | {str(x) for x in paused_goal_ids}
     scope = frozenset(str(x) for x in goal_ids) if goal_ids is not None else None
     open_goals = sorted(g for g in board.list_open_goal_ids() if scope is None or g in scope)
-    by_goal = board.list_items_for_goals(open_goals)
+    authorized = [
+        pid for pid in board.list_authorized_plan_ids()
+        if pid not in open_goals and (scope is None or pid in scope)
+    ]
+    audited = open_goals + authorized
+    by_goal = board.list_items_for_goals(audited)
     statuses: list[GoalRouteStatus] = []
     for gid in open_goals:
         statuses.append(
@@ -163,6 +188,34 @@ def audit_goal_continuation(
                 active_ids=active,
                 stale_after_s=stale_after_s,
                 now=ts,
+                board=board,
+            )
+        )
+    for pid in authorized:
+        items = by_goal.get(pid, [])
+        if not items:
+            continue
+        if any(it.state in BOARD_OPEN_STATES for it in items):
+            continue
+        if all(it.state == "done" for it in items):
+            continue
+        if not any(it.state in ("failed", "cancelled") for it in items):
+            continue
+        statuses.append(
+            GoalRouteStatus(
+                goal_id=pid,
+                route="orphaned",
+                accountable=False,
+                paused=False,
+                open_items=0,
+                working_items=0,
+                ready_items=0,
+                waiting_items=0,
+                review_items=0,
+                needs_person_items=0,
+                deferred_items=0,
+                stale_working_items=0,
+                reason="Authorized plan has no open steps and remaining steps failed or were cancelled.",
             )
         )
     unaccounted = [s.goal_id for s in statuses if not s.accountable]
@@ -183,14 +236,13 @@ def reclaim_stale_board_claims(
     active_item_ids: Iterable[str] = (),
     goal_ids: Iterable[str] | None = None,
     stale_after_s: float = 900.0,
-    max_attempts: int = 3,
+    max_attempts: int = _MAX_TRIES,
     now: float | None = None,
 ) -> dict[str, list[str]]:
     """Release stale working items with no live worker back to ready or failed."""
     ts = float(time.time() if now is None else now)
     active = frozenset(str(x) for x in active_item_ids)
     scope = frozenset(str(x) for x in goal_ids) if goal_ids is not None else None
-    paused = board.paused_plan_ids()
     reclaimed: list[str] = []
     exhausted: list[str] = []
     for item in board.list_all_working_items():
@@ -198,9 +250,7 @@ def reclaim_stale_board_claims(
             continue
         if scope is not None and item.goal_id not in scope:
             continue
-        if item.goal_id and item.goal_id in paused:
-            continue
-        if not item.holder_since or (ts - item.holder_since) < stale_after_s:
+        if item.holder_since and (ts - item.holder_since) < stale_after_s:
             continue
         try:
             if item.attempts >= max_attempts:

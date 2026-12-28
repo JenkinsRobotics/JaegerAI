@@ -592,10 +592,10 @@ def test_agent_tool_plan_run_resume_cancel_respect_owner_autonomy_and_negative_i
         assert res_resume["ok"] is False
         assert res_resume["code"] == "owner_approval_required"
 
-        # 3. plan_cancel from agent tool MUST NOT pass is_owner=True (rejected with board_forbidden)
+        # 3. plan_cancel is not an agent-tool move; cancellation stays on the owner review route.
         res_cancel = project_board_update(rt, move="plan_cancel", project_id=proj["project_id"], plan_id=plan["id"])
         assert res_cancel["ok"] is False
-        assert res_cancel["code"] == "board_forbidden"
+        assert board.list_plans_for_project(proj["project_id"])[0]["state"] == "paused"
 
         # 4. With Owner Autonomy ON, auto-run deliverable conflict is caught gracefully like predictive_synthesis
         owner_autonomy_flag["on"] = True
