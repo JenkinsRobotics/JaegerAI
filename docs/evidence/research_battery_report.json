@@ -1,0 +1,109 @@
+{
+  "total_tasks": 3,
+  "succeeded_tasks": 3,
+  "success_rate": 1.0,
+  "providers_used": [
+    "ddgs",
+    "bing_rss"
+  ],
+  "fallback_count": 2,
+  "backend_fallbacks": [
+    {
+      "topic": "Model Context Protocol JSON-RPC transport",
+      "query": "Model Context Protocol JSON-RPC transport",
+      "from": "duckduckgo",
+      "to": "bing_rss",
+      "reason": ""
+    },
+    {
+      "topic": "Model Context Protocol JSON-RPC transport",
+      "query": "Model Context Protocol JSON-RPC transport architecture comparison",
+      "from": "duckduckgo",
+      "to": "bing_rss",
+      "reason": ""
+    }
+  ],
+  "total_sources": 9,
+  "fetched_sources": 7,
+  "fetch_rate": 0.778,
+  "total_citations": 18,
+  "valid_citation_tasks": 3,
+  "invalid_citations": 0,
+  "avg_source_coverage": 1.0,
+  "elapsed_ms": 16404,
+  "results": [
+    {
+      "topic": "Python 3.12 dataclasses slots performance",
+      "ok": true,
+      "source_count": 3,
+      "fetched_count": 2,
+      "providers_used": [
+        "ddgs"
+      ],
+      "fallbacks": [],
+      "cited_indices": [
+        1,
+        2,
+        3
+      ],
+      "invalid_citations": [],
+      "source_coverage": 1.0,
+      "elapsed_ms": 5211,
+      "error": ""
+    },
+    {
+      "topic": "SQLite WAL mode concurrency",
+      "ok": true,
+      "source_count": 3,
+      "fetched_count": 3,
+      "providers_used": [
+        "ddgs"
+      ],
+      "fallbacks": [],
+      "cited_indices": [
+        1,
+        2,
+        3
+      ],
+      "invalid_citations": [],
+      "source_coverage": 1.0,
+      "elapsed_ms": 4906,
+      "error": ""
+    },
+    {
+      "topic": "Model Context Protocol JSON-RPC transport",
+      "ok": true,
+      "source_count": 3,
+      "fetched_count": 2,
+      "providers_used": [
+        "bing_rss"
+      ],
+      "fallbacks": [
+        {
+          "topic": "Model Context Protocol JSON-RPC transport",
+          "query": "Model Context Protocol JSON-RPC transport",
+          "from": "duckduckgo",
+          "to": "bing_rss",
+          "reason": ""
+        },
+        {
+          "topic": "Model Context Protocol JSON-RPC transport",
+          "query": "Model Context Protocol JSON-RPC transport architecture comparison",
+          "from": "duckduckgo",
+          "to": "bing_rss",
+          "reason": ""
+        }
+      ],
+      "cited_indices": [
+        1,
+        2,
+        3
+      ],
+      "invalid_citations": [],
+      "source_coverage": 1.0,
+      "elapsed_ms": 6287,
+      "error": ""
+    }
+  ],
+  "synthesis_mode": "deterministic_fallback_no_model"
+}

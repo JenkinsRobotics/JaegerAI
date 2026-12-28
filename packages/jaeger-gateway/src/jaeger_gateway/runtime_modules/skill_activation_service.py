@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from jaeger_skills import (
     WorkspaceSkillStore,
     clean_skill_name,
     discover_skill_references,
     format_relevant_skills_hint,
+    is_skill_disabled,
     load_skill_reference,
     retrieve_relevant_skills,
 )
@@ -62,18 +65,104 @@ def resolve_skill_stores(
     return stores
 
 
-def _effective_disabled_ids(rt: Any, disabled_ids: Iterable[str]) -> tuple[str, ...]:
+def _global_disabled_skill_ids(state_dir: Path | None) -> tuple[str, ...]:
+    if state_dir is None:
+        return ()
+    path = Path(state_dir) / "phone_bridge_state.json"
+    if not path.is_file():
+        return ()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.debug("Could not read global disabled skills from %s", path, exc_info=True)
+        return ()
+    sec = raw.get("skills_disabled") if isinstance(raw, dict) else None
+    if not isinstance(sec, dict):
+        return ()
+    out: list[str] = []
+    for k, v in sorted(sec.items()):
+        name = str(k or "").strip()
+        if name and v:
+            out.append(name if name.startswith("skill:") else f"skill:{name}")
+    return tuple(out)
+
+
+def _active_run_session_id() -> str:
+    try:
+        from ..coordinator import ACTIVE_RUN_CONTEXT
+
+        ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        return str(ctx.get("session_id") or "").strip()
+    except Exception:
+        logger.debug("Could not resolve current session id", exc_info=True)
+        return ""
+
+
+def _session_lineage(rt: Any, session_id: str) -> list[str]:
+    """Return [session_id, origin_session, parent_id, ...] walking subagent meta and parent links."""
+    lineage: list[str] = []
+    seen: set[str] = set()
+    queue: list[str] = [session_id.strip()] if session_id and session_id.strip() else []
+    subagents = getattr(rt, "subagents", None)
+    get_agent = getattr(subagents, "get_agent", None) if subagents is not None else None
+    meta_map = getattr(rt, "_subagent_meta", None)
+
+    def _enqueue(val: Any) -> None:
+        s = str(val or "").strip()
+        if s and s not in seen:
+            queue.append(s)
+
+    while queue and len(lineage) < 12:
+        cur = queue.pop(0)
+        if not cur or cur in seen:
+            continue
+        seen.add(cur)
+        lineage.append(cur)
+        if isinstance(meta_map, Mapping):
+            meta = meta_map.get(cur)
+            if isinstance(meta, Mapping):
+                _enqueue(meta.get("origin_session"))
+                _enqueue(meta.get("resumed_from"))
+                owner_origin = meta.get("owner_origin")
+                if isinstance(owner_origin, Mapping):
+                    _enqueue(owner_origin.get("session_id"))
+                elif owner_origin is not None:
+                    _enqueue(getattr(owner_origin, "session_id", None))
+        if callable(get_agent):
+            try:
+                rec = get_agent(cur) or {}
+                if isinstance(rec, Mapping):
+                    _enqueue(rec.get("origin_session"))
+                    _enqueue(rec.get("parent_id"))
+            except Exception:
+                logger.debug("Could not walk subagent lineage", exc_info=True)
+    return lineage
+
+
+def effective_disabled_skill_ids(
+    rt: Any,
+    disabled_ids: Iterable[str] = (),
+    *,
+    session_id: str | None = None,
+) -> tuple[str, ...]:
+    """Merge explicit, session-scoped (including subagent parent lineage & ACTIVE_RUN_CONTEXT), and global disabled skill IDs."""
     merged: list[str] = [str(item).strip() for item in disabled_ids if isinstance(item, str) and item.strip()]
-    sid = current_tool_session()
     state_dir = getattr(rt, "state_dir", None)
+    if state_dir is not None:
+        merged.extend(_global_disabled_skill_ids(Path(state_dir)))
+    sid = str(session_id or "").strip() or current_tool_session() or _active_run_session_id()
     if sid and state_dir is not None:
         try:
             from ..routes_session_context import session_disabled_context_ids
 
-            merged.extend(sorted(session_disabled_context_ids(Path(state_dir), sid)))
+            for anc_sid in _session_lineage(rt, sid):
+                merged.extend(sorted(session_disabled_context_ids(Path(state_dir), anc_sid)))
         except (ImportError, OSError, ValueError):
             logger.debug("Could not read session disabled context IDs for %s", sid, exc_info=True)
     return tuple(dict.fromkeys(merged))
+
+
+_effective_disabled_ids = effective_disabled_skill_ids
 
 
 def search_unified_skills_impl(
@@ -115,8 +204,9 @@ def search_unified_skills_impl(
                     "verified_runs": s.verified_runs,
                 }
                 for s in minecraft_skills.retrieve(query, top_k=max(1, cap))
+                if not is_skill_disabled(s.name, disabled_ids=eff_disabled)
             ]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Minecraft skill retrieval failed", exc_info=True)
 
     combined = (ws_hits + mc_hits)[:cap]
@@ -143,10 +233,15 @@ def load_unified_skill_bundle(
     workspace: Path | None = None,
     reference_path: str | None = None,
     include_references: bool = False,
+    disabled_ids: Iterable[str] = (),
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Load verified SKILL.md procedure text plus optional companion references."""
-    stores = resolve_skill_stores(rt, workspace=workspace, share_owner_context=True, state_first=True)
     clean_name = clean_skill_name(name)
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
+    if is_skill_disabled(clean_name, disabled_ids=eff_disabled):
+        raise PermissionError(f"Skill {clean_name!r} is disabled and cannot be loaded into context.")
+    stores = resolve_skill_stores(rt, workspace=workspace, share_owner_context=True, state_first=True)
     loaded_text: str | None = None
     loaded_dir: Path | None = None
     loaded_source = ""
@@ -159,11 +254,11 @@ def load_unified_skill_bundle(
             if legacy_auto_capture(text):
                 continue
             loaded_text = text
-            loaded_dir = store._skill_dir(clean_name)  # noqa: SLF001
+            loaded_dir = store._skill_dir(clean_name)
             loaded_source = source_label
             loaded_symlinks = allow_symlinks
             break
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Skill %r not found in %s store", clean_name, source_label, exc_info=True)
             continue
 
@@ -207,6 +302,7 @@ def load_unified_skill_bundle(
 
 
 __all__ = [
+    "effective_disabled_skill_ids",
     "load_unified_skill_bundle",
     "resolve_skill_stores",
     "search_unified_skills_impl",

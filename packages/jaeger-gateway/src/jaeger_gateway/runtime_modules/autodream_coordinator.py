@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import re
 import time
-from typing import Any, Mapping
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 
 from jaeger_cognition.initiative import text_overlap_ratio
 from jaeger_contracts import AutonomyMode, SandboxProfile
@@ -16,7 +20,6 @@ from .bot_dm_service import post_proactive_chat_briefing
 from .memory_wiki_service import sync_memory_md
 from .predictive_synthesis import predictive_synthesis_context
 from .turn_model_router import record_turn_telemetry
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +31,7 @@ def list_autonomous_work_items(rt: Any) -> list[dict[str, Any]]:
         for a in rt.subagents.list_agents(include_completed=False, limit=24):
             if a.get("status") == "running" and a.get("goal_id"):
                 running_goal_ids.add(str(a["goal_id"]))
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
 
     items: list[dict[str, Any]] = []
@@ -39,7 +42,7 @@ def list_autonomous_work_items(rt: Any) -> list[dict[str, Any]]:
         board_owned_goals = set(rt.task_board.list_open_goal_ids())
         if hasattr(rt.task_board, "paused_plan_ids"):
             paused_plans = set(rt.task_board.paused_plan_ids())
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
 
     for g in rt.learning.list_goals(status="active"):
@@ -67,7 +70,7 @@ def _load_live_goal(rt: Any, goal_id: Any) -> Any | None:
         return None
     try:
         return next((x for x in rt.learning.list_goals(status=None) if str(getattr(x, "goal_id", "") or "") == gid), None)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Failed to reload live goal %s", gid, exc_info=True)
         return None
 
@@ -81,7 +84,7 @@ def _goal_is_inactive(rt: Any, goal_id: Any) -> tuple[bool, Any | None]:
         try:
             if rt.task_board.is_plan_paused(gid):
                 return True, live
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Failed to check plan pause for %s", gid, exc_info=True)
     return False, live
 
@@ -302,7 +305,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                             f"Latest update:\n{summary}"
                         ),
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Suppressed exception", exc_info=True)
                 rt.initiative.record_action(
                     kind="goal_escalated",
@@ -385,7 +388,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                     summary,
                     urgent=False,
                 )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Autonomous worker finalize failed for %s", goal_id, exc_info=True)
             try:
                 rt.initiative.record_action(
@@ -395,7 +398,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
                     summary=f"Worker settlement raised {type(exc).__name__}: {str(exc)[:180]}",
                     detail={"goal_id": goal_id, "item_kind": item_kind},
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
     agent_id = rt.subagents.spawn(
@@ -435,7 +438,7 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
     try:
         cp_data = rt.store.get_session_checkpoints(resolve_dispatch_session_id(rt))
         checkpoints = list(cp_data.get("checkpoints") or [])
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
     facts: list[dict[str, Any]] = []
     try:
@@ -445,14 +448,278 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
                 facts.append(dict(f))
             elif hasattr(f, "key") and hasattr(f, "value"):
                 facts.append({"key": f.key, "value": f.value})
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Suppressed exception", exc_info=True)
-    return rt.autodream.run_cycle(
+    loop_allowed, loop_reason, loop_model = _learning_loop_gate(rt)
+    active_loop = _build_learning_loop(rt, model=loop_model) if loop_allowed else None
+    if loop_allowed and active_loop is None:
+        loop_allowed, loop_reason = False, "autodream_unavailable"
+    cycle = rt.autodream.run_cycle(
         checkpoints=checkpoints,
         facts=facts,
         synthesis_context=predictive_synthesis_context(rt),
+        learning_loop=active_loop,
     )
+    try:
+        gap_summary = ingest_status_learning_gaps(rt, learning_loop=active_loop, allow_rebuild=loop_allowed)
+    except Exception:
+        logger.debug("Gap proposal ingestion failed during AutoDream cycle", exc_info=True)
+        gap_summary = {"enabled": False, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+    if active_loop is not None:
+        initiative = getattr(rt, "initiative", None)
+        if initiative is not None and callable(getattr(initiative, "record_action", None)):
+            try:
+                attempts = int(getattr(active_loop, "research_attempts", 0) or 0)
+                if attempts > 0:
+                    verified_n = int(gap_summary.get("ingested") or 0)
+                    initiative.record_action(
+                        kind="learning_loop",
+                        status="acted",
+                        reason="autodream_learning_loop",
+                        summary=f"AutoDream learning loop attempted research {attempts} time(s); {verified_n} verified status-gap skill proposal(s) pending owner approval.",
+                        detail={"research_attempts": attempts, "ingested_status": verified_n},
+                    )
+            except Exception:
+                logger.debug("Could not record learning_loop initiative action", exc_info=True)
+    if isinstance(cycle, dict):
+        cycle = dict(cycle)
+        cycle["learning_loop"] = {"active": active_loop is not None, "reason": loop_reason}
+        cycle["status_gap_proposals"] = gap_summary
+    return cycle
 
+
+_FALSY = frozenset({"0", "false", "no", "off"})
+
+
+def _learning_loop_env_disabled() -> bool:
+    for var in ("JAEGER_AUTODREAM_LEARNING_LOOP_ENABLED", "JAEGER_AUTODREAM_RESEARCH_ENABLED"):
+        raw = os.environ.get(var, "").strip().lower()
+        if raw in _FALSY:
+            return True
+    return False
+
+
+def _autonomous_learning_model(rt: Any) -> Any:
+    """Resolve the autonomous background model, guarded by preflight; None when unavailable."""
+    from .turn_model_router import UnconfiguredModel, base_model, guard_with_preflight
+
+    background = getattr(rt, "_background_model", None)
+    if callable(background):
+        model = background(is_autonomous=True)
+    else:
+        model = base_model(rt) if getattr(rt, "model", None) is not None else None
+    if model is None or isinstance(model, UnconfiguredModel) or not callable(getattr(model, "complete", None)):
+        return None
+    return guard_with_preflight(rt, model, is_autonomous=True, allow_local_fallback=True)
+
+
+def _learning_loop_gate(rt: Any) -> tuple[bool, str, Any]:
+    """Allow the learning loop only under the same network policy as autonomous_goal_step.
+
+    Requires proactive/balanced auto_goal_mode, owner_autonomy on, and an autonomy mode other
+    than ASK_ON_WRITE. Missing or unreadable initiative/grant state fails closed.
+    """
+    if _learning_loop_env_disabled():
+        return False, "disabled_by_env", None
+    try:
+        model = _autonomous_learning_model(rt)
+    except Exception:
+        logger.debug("Could not resolve autonomous model for learning loop", exc_info=True)
+        model = None
+    if model is None:
+        return False, "model_unavailable", None
+    from .turn_model_router import UnconfiguredModel
+
+    if isinstance(model, UnconfiguredModel):
+        return False, "model_unavailable", None
+
+    initiative = getattr(rt, "initiative", None)
+    if initiative is None or not callable(getattr(initiative, "get_config", None)):
+        return False, "initiative_unavailable", None
+    try:
+        cfg = initiative.get_config()
+        if not isinstance(cfg, Mapping):
+            return False, "initiative_unavailable", None
+        if not cfg.get("enabled", True):
+            return False, "initiative_disabled", None
+        auto_mode = str(cfg.get("auto_goal_mode") or "").strip().lower()
+        if auto_mode not in ("proactive", "balanced"):
+            return False, ('initiative_manual_mode' if auto_mode == 'manual' else f"initiative_mode_not_network_allowed:{auto_mode or 'unset'}"), None
+        if callable(getattr(initiative, "status", None)):
+            st = initiative.status() or {}
+            max_h = int(cfg.get("max_actions_per_hour") or 1)
+            if int(st.get("actions_last_hour") or 0) >= max_h:
+                return False, "initiative_hourly_budget_exhausted", None
+    except Exception:
+        logger.debug("Initiative gate check failed; failing closed for learning loop", exc_info=True)
+        return False, "initiative_check_error", None
+
+    grants = getattr(rt, "authorized_grants", None)
+    if grants is None or not callable(getattr(grants, "get_settings", None)):
+        return False, "owner_autonomy_unavailable", None
+    try:
+        if not getattr(grants.get_settings(), "owner_autonomy", False):
+            return False, "owner_autonomy_disabled", None
+    except Exception:
+        logger.debug("Owner autonomy check failed; failing closed for learning loop", exc_info=True)
+        return False, "owner_autonomy_check_error", None
+
+    if getattr(rt, "_autonomy_mode", None) == AutonomyMode.ASK_ON_WRITE:
+        return False, "autonomy_ask_on_write", None
+
+    return True, "enabled", model
+
+
+def _build_learning_loop(rt: Any, *, model: Any, research_fn: Any = None) -> Any:
+    """Build a bounded ClosedLearningLoop backed by DeepResearchEngine + configured ModelPort."""
+    from jaeger_cognition.learning_loop import ClosedLearningLoop
+
+    autodream = getattr(rt, "autodream", None)
+    if autodream is None:
+        return None
+    eff_research = research_fn
+    if eff_research is None:
+        from jaeger_orchestration.deep_research import DeepResearchEngine
+        from jaeger_tools.web_search import web_search
+
+        engine = DeepResearchEngine(
+            search_fn=lambda q, lim: web_search(q, limit=lim, provider="auto", timeout_s=8.0, include_telemetry=True),
+            model=model,
+            reports_dir=(Path(rt.state_dir) / "reports") if getattr(rt, "state_dir", None) else None,
+        )
+        eff_research = lambda topic: engine.run(topic, max_queries=1, results_per_query=3, max_sources=3, fetch_pages=True, save=False)
+    return ClosedLearningLoop(autodream, research_fn=eff_research, model=model)
+
+
+def _record_durable_status_gap_proposal(rt: Any, prop: Mapping[str, Any], slug: str) -> bool:
+    """Persist a deduplicated, owner-visible proposal card on rt.board for a D10 status learning gap.
+
+    Returns True if a new durable card was created, False if already present or board unavailable.
+    Never creates fake skills and never auto-executes.
+    """
+    board = getattr(rt, "board", None)
+    if board is None or not callable(getattr(board, "create_card", None)):
+        return False
+    dedupe_tag = f"gap:{slug[:34]}"
+    try:
+        if callable(getattr(board, "list_cards", None)):
+            for existing in board.list_cards(limit=500):
+                tags = getattr(existing, "tags", ()) or ()
+                if dedupe_tag in tags:
+                    return False
+    except Exception:
+        logger.debug("Could not scan rt.board for existing status gap card %s", dedupe_tag, exc_info=True)
+        return False
+
+    title = str(prop.get("title") or f"Status learning gap: {slug}").strip()
+    summary = str(prop.get("summary") or "Module status learning gap detected.").strip()
+    artifact = prop.get("suggested_artifact") if isinstance(prop.get("suggested_artifact"), Mapping) else {}
+    ev_ids = [str(e) for e in (artifact.get("evidence_ids") or ()) if str(e).strip()]
+    gap_ids = [str(g) for g in (artifact.get("gap_ids") or ()) if str(g).strip()]
+    notes_lines = [
+        f"Proposal type: {prop.get('type', 'skill_draft')} (proposal-only; requires owner decision).",
+        f"Summary: {summary}",
+    ]
+    if gap_ids:
+        notes_lines.append(f"Gap IDs: {', '.join(gap_ids[:8])}")
+    if ev_ids:
+        notes_lines.append(f"Evidence IDs: {', '.join(ev_ids[:8])}")
+    try:
+        board.create_card(
+            title=f"[Learning Gap Proposal] {title[:140]}",
+            column="todo",
+            priority=2,
+            tags=["learning-gap", "jaeger-status", "proposal-only", "needs-decision", dedupe_tag],
+            notes=chr(10).join(notes_lines),
+        )
+    except Exception:
+        logger.debug("Failed to create durable board card for status gap %s", slug, exc_info=True)
+        return False
+
+    initiative = getattr(rt, "initiative", None)
+    if initiative is not None and callable(getattr(initiative, "record_action", None)):
+        try:
+            initiative.record_action(
+                kind="learning_gap_proposal",
+                status="proposed",
+                reason=f"jaeger_status:{slug[:80]}",
+                summary=f"Queued status learning-gap proposal: {title[:120]}",
+                detail={"slug": slug, "gap_ids": gap_ids[:8], "evidence_ids": ev_ids[:8], "proposal_only": True},
+            )
+        except Exception:
+            logger.debug("Could not record initiative entry for status gap %s", slug, exc_info=True)
+    return True
+
+
+def ingest_status_learning_gaps(
+    rt: Any,
+    *,
+    max_proposals: int = 3,
+    research_fn: Any = None,
+    learning_loop: Any = None,
+    model: Any = None,
+    allow_rebuild: bool = True,
+) -> dict[str, Any]:
+    """Bridge rt.module_status.learning_gap_proposals() (D10) into ClosedLearningLoop or durable board cards.
+
+    Non-skill proposals and fallback gaps (when the loop cannot run) become deduplicated
+    proposal-only Kanban cards tagged needs-decision (never fabricating fake skills or auto-executing).
+    """
+    module_status = getattr(rt, "module_status", None)
+    status_enabled = module_status is not None and callable(getattr(module_status, "learning_gap_proposals", None))
+    autodream = getattr(rt, "autodream", None)
+    if not status_enabled or autodream is None or not callable(getattr(autodream, "submit_skill_proposal", None)):
+        return {"enabled": status_enabled, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+
+    try:
+        raw_proposals = list(module_status.learning_gap_proposals() or ())
+    except Exception:
+        logger.debug("Failed to collect module_status.learning_gap_proposals()", exc_info=True)
+        return {"enabled": True, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+
+    if not raw_proposals:
+        return {"enabled": True, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+
+    from jaeger_cognition.learning_loop import ClosedLearningLoop
+
+    if learning_loop is not None:
+        loop = learning_loop
+    elif not allow_rebuild:
+        loop = ClosedLearningLoop(autodream, research_fn=None, model=None)
+    else:
+        eff_model = model
+        if eff_model is None:
+            allowed, _reason, gated_model = _learning_loop_gate(rt)
+            eff_model = gated_model if allowed else None
+        if eff_model is not None:
+            loop = _build_learning_loop(rt, model=eff_model, research_fn=research_fn)
+        else:
+            loop = ClosedLearningLoop(autodream, research_fn=None, model=None)
+
+    outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals, max_research_attempts=max_proposals)
+
+    durable_cards = 0
+    card_cap = max(1, min(int(max_proposals or 3), 20))
+    for prop, outcome in zip(raw_proposals, outcomes):
+        if durable_cards >= card_cap:
+            break
+        if outcome.stage in ("proposal_only", "proposal_only_no_research", "proposal_only_no_model") and _record_durable_status_gap_proposal(rt, prop, outcome.gap_slug):
+            durable_cards += 1
+
+    ingested_ids = [o.proposal_id for o in outcomes if o.verified and o.proposal_id]
+    proposals_only_n = sum(1 for o in outcomes if o.stage in ("proposal_only", "proposal_only_no_research", "proposal_only_no_model"))
+    blocked_n = sum(1 for o in outcomes if o.status == "blocked")
+    skipped_n = sum(1 for o in outcomes if o.status == "skipped")
+    return {
+        "enabled": True,
+        "ingested": len(ingested_ids),
+        "proposals_only": proposals_only_n,
+        "durable_cards_created": durable_cards,
+        "skipped": skipped_n,
+        "blocked": blocked_n,
+        "proposal_ids": ingested_ids,
+        "outcomes": [o.to_dict() for o in outcomes],
+    }
 
 def autodream_http(rt: Any, action: str, body: dict[str, Any]) -> dict[str, Any]:
     if action == "status":

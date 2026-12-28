@@ -125,6 +125,7 @@ from .memory_wiki_service import (
     evolve_auto_skill,
     read_auto_skill,
     save_auto_skill,
+    save_reflected_skill,
     sync_memory_md,
     synthesize_procedural_skill,
 )
@@ -330,7 +331,7 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         learning_store=rt.learning,
         world_model=rt.world,
         cognition_graph=rt.cognition_graph,
-        skill_saver=lambda name, md: save_auto_skill(rt, name, md),
+        skill_saver=lambda name, md: save_reflected_skill(rt, name, md),
         skill_evolver=lambda name, md: evolve_auto_skill(rt, name, md),
         skill_reader=lambda name: read_auto_skill(rt, name),
         skill_synthesizer=synthesize_procedural_skill,

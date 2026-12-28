@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from jaeger_memory import export_memory_markdown, sync_memory_markdown
 from jaeger_skills import (
@@ -56,7 +57,7 @@ def _lookup_project_repo_scope(
         if repo is None:
             store = getattr(rt, "store", None)
             if store is not None and hasattr(store, "_connect"):
-                with store._connect() as conn:  # noqa: SLF001
+                with store._connect() as conn:
                     row = conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'"
                     ).fetchone()
@@ -96,7 +97,7 @@ def _lookup_project_repo_scope(
             return raw_scope, proj_id
         if raw_scope in ("shared", "default"):
             return "default", proj_id
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not query project memory scope from ProjectsRepository", exc_info=True)
     return None
 
@@ -162,7 +163,7 @@ def list_memory_facts(
         return {"ok": True, "explanation": svc.explain_record(str(explain_id).strip()).to_dict()}
     cap = max(1, min(int(limit or 50), 200))
     q = (query or "").strip().lower()
-    with rt.memory._connect() as conn:  # noqa: SLF001
+    with rt.memory._connect() as conn:
         if subject:
             rows = conn.execute(
                 "SELECT subject, key, value, category, updated_at FROM facts WHERE subject = ? ORDER BY updated_at DESC LIMIT ?",
@@ -247,11 +248,11 @@ def forget_memory_fact(rt: Any, *, key: str, subject: str = "user") -> dict[str,
         if record_id.startswith("fact:") and getattr(rt, "identity", None) is not None:
             export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
         return {"deleted": record_id, "subject": subject, "removed_rows": res["count"], "removed": res["removed"]}
-    with rt.memory._connect() as conn:  # noqa: SLF001
+    with rt.memory._connect() as conn:
         cur = conn.execute("DELETE FROM facts WHERE subject = ? AND key = ?", (subject, clean_key))
         try:
             conn.execute("DELETE FROM memory_record_meta WHERE record_id = ?", (f"fact:{subject}:{clean_key}",))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("memory_record_meta table absent during forget_memory_fact", exc_info=True)
     export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
     return {"deleted": clean_key, "subject": subject, "removed_rows": cur.rowcount}
@@ -269,7 +270,25 @@ def read_auto_skill(rt: Any, name: str) -> str | None:
 
 
 def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
+    """Persist an owner-approved skill (e.g. AutoDream approve_proposal); never silently drops.
+
+    Existing learned-* skills are merged append-only so an approved draft cannot replace
+    owner edits. Non-learned approved skills keep the previous evolve behavior.
+    """
     store = WorkspaceSkillStore(rt.state_dir)
+    clean = str(name or "").strip()
+    if clean.lower().startswith("learned-"):
+        existing_path = Path(rt.state_dir) / "skills" / clean / "SKILL.md"
+        if existing_path.is_file():
+            from .skill_activation_service import effective_disabled_skill_ids
+
+            return _merge_into_existing_learned_skill(
+                store,
+                Path(rt.state_dir),
+                clean,
+                markdown,
+                eff_disabled=effective_disabled_skill_ids(rt),
+            )
     try:
         return store.save(name=name, markdown=markdown)
     except Exception:
@@ -278,6 +297,67 @@ def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
             "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
         ):
             return store.evolve(name=name, markdown=markdown)
+        raise
+
+
+def _merge_into_existing_learned_skill(
+    store: WorkspaceSkillStore,
+    state_dir: Path,
+    target_name: str,
+    incoming_md: str,
+    *,
+    eff_disabled: Iterable[str],
+    max_chars: int = 8000,
+) -> Path:
+    from jaeger_skills import is_skill_disabled, merge_learned_skill_markdown
+
+    target_path = state_dir / "skills" / target_name / "SKILL.md"
+    if is_skill_disabled(target_name, disabled_ids=eff_disabled):
+        return target_path
+    try:
+        existing_md = store.load(name=target_name)
+    except Exception:  # noqa: BLE001
+        return target_path
+    merged_md, changed = merge_learned_skill_markdown(existing_md, incoming_md, max_chars=max_chars)
+    if not changed:
+        return target_path
+    try:
+        return store.evolve(name=target_name, markdown=merged_md, base_markdown=existing_md)
+    except Exception:
+        logger.debug("Could not evolve learned skill %s; leaving existing skill unchanged", target_name, exc_info=True)
+        return target_path
+
+
+def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
+    """Persist an automatic PostTaskReflector skill with non-destructive merge/dedupe and disabled guards."""
+    from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
+
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    state_dir = Path(rt.state_dir)
+    store = WorkspaceSkillStore(state_dir)
+    eff_disabled = effective_disabled_skill_ids(rt)
+    if is_skill_disabled(name, disabled_ids=eff_disabled):
+        existing_path = state_dir / "skills" / name / "SKILL.md"
+        return existing_path if existing_path.is_file() else name
+
+    if str(name or "").strip().lower().startswith("learned-"):
+        dup = find_near_duplicate_learned_skill(state_dir, name, markdown)
+        if dup:
+            return _merge_into_existing_learned_skill(
+                store, state_dir, dup, markdown, eff_disabled=eff_disabled
+            )
+
+    try:
+        return store.save(name=name, markdown=markdown)
+    except Exception:
+        existing = read_auto_skill(rt, name)
+        if existing is not None and (
+            "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
+        ):
+            return _merge_into_existing_learned_skill(
+                store, state_dir, name, markdown, eff_disabled=eff_disabled
+            )
         raise
 
 
@@ -296,10 +376,9 @@ def synthesize_procedural_skill(evidence: Mapping[str, Any]) -> dict[str, str] |
     if not recovered and not (cmds and verified_after_edit and tool_count >= 4):
         return None
 
-    label_parts = [p.lstrip(".") for p in [*exts[:2], *cmds[:2]] if p]
-    if not label_parts:
-        label_parts = [t.replace("_", "-") for t in seq[:3]]
-    slug = "-".join(label_parts)[:40].strip("-")
+    from jaeger_skills import canonicalize_learned_slug
+
+    slug = canonicalize_learned_slug(exts, cmds, max_tokens=3)
     if not slug:
         return None
     skill_name = f"learned-{slug}"
@@ -353,6 +432,7 @@ def skills_index_prompt_block(
     workspace: Path | None = None,
     share_owner_context: bool = True,
     disabled_ids: Iterable[str] = (),
+    session_id: str | None = None,
     max_chars: int = 1000,
     max_skills: int = 24,
 ) -> str:
@@ -368,15 +448,15 @@ def skills_index_prompt_block(
         if not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("JAEGER_SHARED_SKILLS_DIR"):
             stores.append(("shared", _shared_skills_parent(), True))
 
-    excluded = tuple(
-        sorted(
-            item[6:]
-            for item in disabled_ids
-            if isinstance(item, str) and item.startswith("skill:") and len(item) > 6
-        )
-    )
-    if "skills:index" in set(disabled_ids):
+    from jaeger_skills import normalize_skill_exclusions
+
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
+    disabled_all, excluded_set = normalize_skill_exclusions(disabled_ids=eff_disabled)
+    if disabled_all:
         return ""
+    excluded = tuple(sorted(excluded_set))
 
     mtime_sig: list[tuple[str, float]] = []
     for _, root, _ in stores:
@@ -402,16 +482,56 @@ def skills_index_prompt_block(
     )
     try:
         rt._skills_index_cache = (cache_key, rendered)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logging.getLogger(__name__).debug("Unable to cache skills index on runtime", exc_info=True)
     return rendered
 
 
 def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
-    return WorkspaceSkillStore(rt.state_dir).evolve(name=name, markdown=markdown)
+    """Evolve an automatic reflector skill by non-destructively merging into learned-* skills.
+
+    Preserves existing text and owner edits, skips disabled skills, avoids duplicate lines,
+    and caps total length so learned-* skills improve without overwriting or unbounded growth.
+    """
+    from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
+
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    state_dir = Path(rt.state_dir)
+    clean = str(name or "").strip()
+    eff_disabled = effective_disabled_skill_ids(rt)
+    existing_path = state_dir / "skills" / clean / "SKILL.md"
+    if is_skill_disabled(clean, disabled_ids=eff_disabled):
+        return existing_path if existing_path.is_file() else clean
+    store = WorkspaceSkillStore(state_dir)
+    if clean.lower().startswith("learned-"):
+        if existing_path.is_file():
+            return _merge_into_existing_learned_skill(
+                store, state_dir, clean, markdown, eff_disabled=eff_disabled
+            )
+        dup = find_near_duplicate_learned_skill(state_dir, clean, markdown)
+        if dup:
+            return _merge_into_existing_learned_skill(
+                store, state_dir, dup, markdown, eff_disabled=eff_disabled
+            )
+    return store.evolve(name=clean, markdown=markdown)
 
 
-def load_unified_skill(rt: Any, *, name: str, workspace: Path | None = None) -> str:
+def load_unified_skill(
+    rt: Any,
+    *,
+    name: str,
+    workspace: Path | None = None,
+    disabled_ids: Iterable[str] = (),
+    session_id: str | None = None,
+) -> str:
+    from jaeger_skills import is_skill_disabled
+
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
+    if is_skill_disabled(name, disabled_ids=eff_disabled):
+        raise PermissionError(f"Skill {name!r} is disabled and cannot be loaded into context.")
     for root, allow_symlinks in (
         (rt.state_dir, False),
         (workspace or rt.workspace, False),
@@ -524,7 +644,8 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
         verdict = "safe"
         try:
             verdict = scan_skill_cached(md.parent, source="community", cache_dir=scan_cache_dir)[0].verdict
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.debug("Skill scan failed for %s", md.parent.name, exc_info=True)
             verdict = "unknown"
         found.append({
             "name": md.parent.name,

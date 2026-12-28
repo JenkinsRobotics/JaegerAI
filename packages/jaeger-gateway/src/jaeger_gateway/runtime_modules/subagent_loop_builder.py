@@ -371,7 +371,13 @@ def _prepare_child_tool_registry(
     return child_tools, excluded, rebound_meta_tools, read_only_child, confined_override
 
 
-def _build_child_skills_index(rt: Any, child_workspace: Path, child_tools: Any) -> str:
+def _build_child_skills_index(
+    rt: Any,
+    child_workspace: Path,
+    child_tools: Any,
+    *,
+    session_id: str | None = None,
+) -> str:
     """Build a compact progressive-disclosure skill index when the subagent has skill tools."""
     from .memory_wiki_service import skills_index_prompt_block
 
@@ -379,7 +385,12 @@ def _build_child_skills_index(rt: Any, child_workspace: Path, child_tools: Any) 
     if "load_workspace_skill" not in names:
         return ""
     return skills_index_prompt_block(
-        rt, workspace=child_workspace, share_owner_context=True, max_chars=1400, max_skills=14,
+        rt,
+        workspace=child_workspace,
+        share_owner_context=True,
+        session_id=session_id,
+        max_chars=1400,
+        max_skills=14,
     )
 
 
@@ -603,9 +614,21 @@ def build_subagent_loop(
         if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
+    origin_sid: str | None = str(meta.get("origin_session") or "").strip() or None
+    if not origin_sid and isinstance(origin, Mapping):
+        origin_sid = str(origin.get("session_id") or "").strip() or None
+    if not origin_sid:
+        try:
+            rec = rt.subagents.get_agent(child_id) or {}
+            if isinstance(rec, Mapping):
+                origin_sid = str(rec.get("parent_id") or "").strip() or None
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not resolve subagent origin_session for %s", child_id, exc_info=True)
+            origin_sid = None
+    effective_child_sid = origin_sid or child_id
     if bot is not None and origin and meta.get('specialist_binding'):
         from ..specialist_workspace import specialist_context
-        role_intro += specialist_context(rt, bot)
+        role_intro += specialist_context(rt, bot, session_id=effective_child_sid)
     model = _worker_model(
         rt, child_id, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
     )
@@ -632,7 +655,7 @@ def build_subagent_loop(
     _proj_id = _board_item.labels.get("project_id", "") if _board_item is not None else ""
     _proj_summary = resolve_project_summary_for_context(getattr(rt, "store", None), getattr(rt, "task_board", None), child_workspace, project_id=_proj_id)
     project_context = compile_project_context_block(child_workspace, project_summary=_proj_summary)
-    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools)
+    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools, session_id=effective_child_sid)
     specialist_memory_block = ""
     if specialist_mem_store is not None:
         try:

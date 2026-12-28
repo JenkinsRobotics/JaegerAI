@@ -15,6 +15,7 @@ Synthesizes industry self-improvement loops safely on a single 32 GB Apple Silic
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -24,8 +25,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .autodream_sandbox_gate import SkillProbeProtocol, run_sandbox_probe_gate
-import logging
+from .autodream_sandbox_gate import SkillProbeProtocol, has_passing_independent_verification, merge_preserved_independent_verification, run_sandbox_probe_gate
 
 logger = logging.getLogger(__name__)
 
@@ -300,11 +300,11 @@ class AutoDreamEngine:
                     salience=0.7,
                 )
                 nodes += 1
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         return nodes, edges
 
-    def _draft_friction_proposals(self) -> int:
+    def _draft_friction_proposals(self, *, learning_loop: Any = None) -> int:
         """Scan repeated failure/correction learnings and draft dry-run-verified SKILL.md proposals."""
         if self._learning is None or not hasattr(self._learning, "generalized_entries"):
             return 0
@@ -312,6 +312,16 @@ class AutoDreamEngine:
         entries.extend(self._learning.generalized_entries(scope="user_profile", limit=40))
         if len(entries) < 2:
             return 0
+        if learning_loop is not None:
+            from .learning_loop_model import draft_friction_proposals_via_loop
+            try:
+                loop_created = draft_friction_proposals_via_loop(self, [e for e in entries if getattr(e, "scope", "") != "user_profile"], learning_loop)
+            except Exception:
+                loop_created = 0
+                logger.debug("Learning loop failed while drafting friction proposals", exc_info=True)
+            entries = [e for e in entries if getattr(e, "scope", "") == "user_profile"]
+            if len(entries) < 2:
+                return loop_created
 
         # Group friction entries by their strongest non-generic tag
         generic = {"reflexion", "failure", "correction", "owner_turn", "owner_correction", "failure_reflection", "decision_log", "user_profile"}
@@ -323,7 +333,7 @@ class AutoDreamEngine:
             tag_groups.setdefault(bucket, []).append(e)
             tag_counts[bucket] += 1
 
-        created = 0
+        created = loop_created if learning_loop is not None else 0
         for bucket, count in tag_counts.most_common(3):
             if count < 2:
                 continue
@@ -383,7 +393,7 @@ class AutoDreamEngine:
                         tags=["autodream", "self-improvement", "needs-approval"],
                         notes=f"Proposal ID: {pid}\n{rationale}\nDry-run: {dry_status}\nApprove via POST /v1/cognition/autodream/proposals/{pid}/approve",
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Suppressed exception", exc_info=True)
         return created
 
@@ -499,12 +509,13 @@ class AutoDreamEngine:
         checkpoints: Sequence[Mapping[str, Any]] = (),
         facts: Sequence[Mapping[str, Any]] = (),
         synthesis_context: Mapping[str, Any] | None = None,
+        learning_loop: Any = None,
     ) -> dict[str, Any]:
         """Run one safe, bounded AutoDream maintenance & self-improvement cycle."""
         with self._activity_lock:
             self._active_cycles += 1
         try:
-            return self._run_cycle(checkpoints=checkpoints, facts=facts, synthesis_context=synthesis_context)
+            return self._run_cycle(checkpoints=checkpoints, facts=facts, synthesis_context=synthesis_context, learning_loop=learning_loop)
         finally:
             with self._activity_lock:
                 self._active_cycles -= 1
@@ -515,6 +526,7 @@ class AutoDreamEngine:
         checkpoints: Sequence[Mapping[str, Any]],
         facts: Sequence[Mapping[str, Any]],
         synthesis_context: Mapping[str, Any] | None,
+        learning_loop: Any = None,
     ) -> dict[str, Any]:
         pruned = 0
         if self._learning is not None and hasattr(self._learning, "consolidate"):
@@ -530,7 +542,7 @@ class AutoDreamEngine:
             try:
                 preds = self._graph.synthesize_predictions(context=dict(synthesis_context or {}))
                 predictions_count = len(preds)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
         agenda = parse_heartbeat_agenda(self._heartbeat_path)
@@ -543,10 +555,10 @@ class AutoDreamEngine:
                     value={"path": str(self._heartbeat_path), "open_count": len(open_agenda), "items": open_agenda[:12]},
                     source="autodream",
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
-        proposals_created = self._draft_friction_proposals() + self._draft_workflow_proposals()
+        proposals_created = self._draft_friction_proposals(learning_loop=learning_loop) + self._draft_workflow_proposals()
 
         summary = (
             f"AutoDream: consolidated (pruned={pruned}), graph (+{nodes_added}n/+{edges_added}e, "
@@ -691,6 +703,8 @@ class AutoDreamEngine:
                 "error": err,
             }
 
+        if not has_passing_independent_verification(prop):
+            return {"ok": False, "proposal_id": proposal_id, "slug": prop["slug"], "promotion_status": "blocked_sandbox", "sandbox_verdict": "MISSING_VERIFY", "error": "Learning-loop proposal lacks a passing independent verification receipt."}
         self._record_probe_outcome(
             proposal_id, status="pending", promotion_status="ready_for_promotion", verdict=verdict, report=report
         )
@@ -713,11 +727,17 @@ class AutoDreamEngine:
         report: Mapping[str, Any],
     ) -> None:
         with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT kind, sandbox_report_json FROM autodream_proposals WHERE proposal_id = ?", (proposal_id,)
+            ).fetchone()
+            stored = merge_preserved_independent_verification(
+                row["kind"] if row is not None else "", row["sandbox_report_json"] if row is not None else "", report
+            )
             conn.execute(
                 """UPDATE autodream_proposals
                    SET status = ?, promotion_status = ?, sandbox_verdict = ?, sandbox_report_json = ?
                    WHERE proposal_id = ?""",
-                (status, promotion_status, verdict, json.dumps(dict(report), default=str), proposal_id),
+                (status, promotion_status, verdict, json.dumps(stored, default=str), proposal_id),
             )
 
     def approve_proposal(
@@ -744,6 +764,8 @@ class AutoDreamEngine:
                 "error": "Proposal is blocked by sandbox verification and cannot be approved.",
             }
 
+        if not has_passing_independent_verification(prop):
+            return {"ok": False, "proposal_id": proposal_id, "promotion_status": "blocked_sandbox", "error": "Learning-loop proposal lacks a passing independent verification receipt."}
         ok, reason = validate_skill_proposal(prop["content_md"])
         if not ok:
             return {"ok": False, "error": f"Dry-run validation failed: {reason}"}

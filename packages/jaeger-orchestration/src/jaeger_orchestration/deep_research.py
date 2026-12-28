@@ -12,25 +12,89 @@ multi-round search/read/synthesize loops) using pure Python stdlib:
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
 import html
 import ipaddress
 import json
-from pathlib import Path
+import logging
 import re
 import socket
 import time
-from typing import Any, Callable
 import urllib.parse
 import urllib.request
 import uuid
-import logging
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript|svg)[^>]*>.*?</\1>", re.IGNORECASE | re.DOTALL)
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_CITATION_RE = re.compile(r"\[(\d+)\]")
+_TRACKING_PARAMS = frozenset({
+    "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content",
+    "fbclid", "gclid", "mc_cid", "mc_eid", "ref_src",
+})
+
+
+def _canonicalize_url(url: str) -> str:
+    """Normalize a URL for deduplication across sub-queries."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urllib.parse.urlsplit(raw)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return raw
+    kept_q = [
+        (k, v)
+        for k, v in urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+        if k.lower() not in _TRACKING_PARAMS
+    ]
+    path = parsed.path.rstrip("/") or "/"
+    return urllib.parse.urlunsplit((
+        parsed.scheme.lower(),
+        parsed.netloc.lower(),
+        path,
+        urllib.parse.urlencode(kept_q),
+        "",
+    ))
+
+
+_CODE_BLOCK_RE = re.compile(r"`{3}.*?`{3}|~~~.*?~~~", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
+def _citation_matches(markdown: str) -> list[int]:
+    """Return [n] citations, ignoring code, index expressions, and markdown links."""
+    text = _CODE_BLOCK_RE.sub(" ", str(markdown or ""))
+    text = _INLINE_CODE_RE.sub(" ", text)
+    out: list[int] = []
+    for m in _CITATION_RE.finditer(text):
+        prev = text[m.start() - 1] if m.start() > 0 else ""
+        if prev and (prev.isalnum() or prev in "_])"):
+            continue
+        nxt = text[m.end()] if m.end() < len(text) else ""
+        if nxt == "(":
+            continue
+        out.append(int(m.group(1)))
+    return out
+
+
+def extract_citations(markdown: str, source_count: int) -> dict[str, Any]:
+    """Extract and validate inline [N] citations against available source indices."""
+    matches = _citation_matches(markdown)
+    valid: list[int] = sorted({n for n in matches if 1 <= n <= source_count})
+    invalid: list[int] = sorted({n for n in matches if n < 1 or n > source_count})
+    coverage = round(len(valid) / source_count, 3) if source_count > 0 else 0.0
+    return {
+        "cited_indices": valid,
+        "invalid_citations": invalid,
+        "citation_count": len(matches),
+        "source_coverage": coverage,
+    }
+
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -115,6 +179,8 @@ class ResearchReport:
     created_at: float = field(default_factory=time.time)
     elapsed_ms: int = 0
     saved_dir: str = ""
+    backend_telemetry: dict[str, Any] = field(default_factory=dict)
+    citations: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self, *, include_html: bool = False) -> dict[str, Any]:
         d = {
@@ -129,6 +195,8 @@ class ResearchReport:
             "created_at": self.created_at,
             "elapsed_ms": self.elapsed_ms,
             "saved_dir": self.saved_dir,
+            "backend_telemetry": dict(self.backend_telemetry),
+            "citations": dict(self.citations),
         }
         if include_html:
             d["html_report"] = self.html_report
@@ -241,7 +309,7 @@ class DeepResearchEngine:
                         uniq.append(q[:180])
                 if uniq:
                     return uniq[:cap]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
         base = topic.strip()
         defaults = [base, f"{base} architecture comparison", f"{base} benchmarks limitations"]
@@ -269,7 +337,7 @@ class DeepResearchEngine:
                 body = str(res.get("content") or "").strip()
                 if body:
                     return body
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
         # Deterministic offline/fallback structured report
@@ -313,19 +381,48 @@ class DeepResearchEngine:
         raw_hits: list[dict[str, str]] = []
         per_q = max(1, min(int(results_per_query or 4), 8))
         cap_sources = max(1, min(int(max_sources or 6), 12))
+        providers_used: list[str] = []
+        fallbacks: list[dict[str, str]] = []
+        query_errors: list[dict[str, str]] = []
+        queries_succeeded = 0
 
         for q in queries:
             try:
                 res = self._search_fn(q, per_q)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                query_errors.append({"query": q, "error": f"{type(exc).__name__}: {exc}"[:200]})
                 continue
+            if not isinstance(res, dict):
+                query_errors.append({"query": q, "error": "invalid search response type"})
+                continue
+            queries_succeeded += 1
+            prov = str(res.get("provider") or "").strip()
+            if prov and prov not in providers_used:
+                providers_used.append(prov)
+            if res.get("fallback_from"):
+                fallbacks.append({
+                    "query": q,
+                    "from": str(res.get("fallback_from") or ""),
+                    "to": prov,
+                    "reason": str(res.get("fallback_reason") or "")[:200],
+                })
+            elif isinstance(res.get("fallbacks"), list):
+                for fb in res["fallbacks"]:
+                    if isinstance(fb, dict):
+                        fallbacks.append({
+                            "query": q,
+                            "from": str(fb.get("from") or ""),
+                            "to": str(fb.get("to") or prov),
+                            "reason": str(fb.get("reason") or "")[:200],
+                        })
             for item in (res.get("results") or []):
                 if not isinstance(item, dict):
                     continue
                 url = str(item.get("url") or "").strip()
-                if not url or url in seen_urls:
+                norm_url = _canonicalize_url(url)
+                if not url or not norm_url or norm_url in seen_urls:
                     continue
-                seen_urls.add(url)
+                seen_urls.add(norm_url)
                 raw_hits.append({
                     "title": str(item.get("title") or url)[:200],
                     "url": url[:500],
@@ -344,7 +441,8 @@ class DeepResearchEngine:
                 try:
                     excerpt = self._fetch_fn(hit["url"])
                     fetched = bool(excerpt)
-                except Exception:  # noqa: BLE001
+                except Exception:
+                    logger.debug("Research page fetch failed", exc_info=True)
                     excerpt = ""
                     fetched = False
             sources.append(
@@ -359,6 +457,16 @@ class DeepResearchEngine:
             )
 
         md = self._synthesize_markdown(clean_topic, queries, sources)
+        citations = extract_citations(md, len(sources))
+        backend_telemetry: dict[str, Any] = {
+            "providers_used": providers_used,
+            "fallbacks": fallbacks,
+            "fallback_count": len(fallbacks),
+            "query_errors": query_errors,
+            "queries_succeeded": queries_succeeded,
+            "queries_total": len(queries),
+            "fetched_sources": sum(1 for src in sources if src.fetched),
+        }
         visual_html = _render_visual_html(
             topic=clean_topic,
             sub_queries=queries,
@@ -390,6 +498,8 @@ class DeepResearchEngine:
                 "elapsed_ms": elapsed_ms,
                 "html_path": str(out_dir / "report.html"),
                 "markdown_path": str(out_dir / "report.md"),
+                "backend_telemetry": backend_telemetry,
+                "citations": citations,
             }
             (out_dir / "report.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
             saved_dir = str(out_dir)
@@ -404,6 +514,8 @@ class DeepResearchEngine:
             spinoff_prompt=spinoff,
             elapsed_ms=elapsed_ms,
             saved_dir=saved_dir,
+            backend_telemetry=backend_telemetry,
+            citations=citations,
         )
 
 
@@ -424,10 +536,204 @@ def list_research_reports(reports_dir: Path, *, limit: int = 25) -> list[dict[st
     return rows[: max(1, min(int(limit or 25), 100))]
 
 
+
+
+@dataclass(frozen=True)
+class ResearchBatteryTaskResult:
+    topic: str
+    ok: bool
+    source_count: int
+    fetched_count: int
+    providers_used: tuple[str, ...]
+    fallbacks: tuple[dict[str, str], ...]
+    cited_indices: tuple[int, ...]
+    invalid_citations: tuple[int, ...]
+    source_coverage: float
+    elapsed_ms: int
+    error: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "topic": self.topic,
+            "ok": self.ok,
+            "source_count": self.source_count,
+            "fetched_count": self.fetched_count,
+            "providers_used": list(self.providers_used),
+            "fallbacks": [dict(fb) for fb in self.fallbacks],
+            "cited_indices": list(self.cited_indices),
+            "invalid_citations": list(self.invalid_citations),
+            "source_coverage": self.source_coverage,
+            "elapsed_ms": self.elapsed_ms,
+            "error": self.error,
+        }
+
+
+@dataclass(frozen=True)
+class ResearchBatteryReport:
+    total_tasks: int
+    succeeded_tasks: int
+    success_rate: float
+    providers_used: tuple[str, ...]
+    fallback_count: int
+    backend_fallbacks: tuple[dict[str, str], ...]
+    total_sources: int
+    fetched_sources: int
+    fetch_rate: float
+    total_citations: int
+    valid_citation_tasks: int
+    invalid_citations: int
+    avg_source_coverage: float
+    elapsed_ms: int
+    results: tuple[ResearchBatteryTaskResult, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "total_tasks": self.total_tasks,
+            "succeeded_tasks": self.succeeded_tasks,
+            "success_rate": self.success_rate,
+            "providers_used": list(self.providers_used),
+            "fallback_count": self.fallback_count,
+            "backend_fallbacks": [dict(fb) for fb in self.backend_fallbacks],
+            "total_sources": self.total_sources,
+            "fetched_sources": self.fetched_sources,
+            "fetch_rate": self.fetch_rate,
+            "total_citations": self.total_citations,
+            "valid_citation_tasks": self.valid_citation_tasks,
+            "invalid_citations": self.invalid_citations,
+            "avg_source_coverage": self.avg_source_coverage,
+            "elapsed_ms": self.elapsed_ms,
+            "results": [r.to_dict() for r in self.results],
+        }
+
+
+def run_research_battery(
+    engine: DeepResearchEngine,
+    topics: list[str],
+    *,
+    max_queries: int = 2,
+    results_per_query: int = 3,
+    max_sources: int = 4,
+    fetch_pages: bool = True,
+    save: bool = False,
+    output_path: Path | None = None,
+) -> ResearchBatteryReport:
+    """Run a battery of research tasks and record success rate, backend fallbacks, and citations."""
+    t0 = time.monotonic()
+    task_results: list[ResearchBatteryTaskResult] = []
+    all_providers: list[str] = []
+    all_fallbacks: list[dict[str, str]] = []
+    total_sources = 0
+    fetched_sources = 0
+    total_citations = 0
+    valid_citation_tasks = 0
+    invalid_citations = 0
+    coverages: list[float] = []
+
+    for topic in topics:
+        t_task = time.monotonic()
+        try:
+            rep = engine.run(
+                topic,
+                max_queries=max_queries,
+                results_per_query=results_per_query,
+                max_sources=max_sources,
+                fetch_pages=fetch_pages,
+                save=save,
+            )
+            telem = rep.backend_telemetry or {}
+            cites = rep.citations or extract_citations(rep.markdown, len(rep.sources))
+            provs = tuple(str(p) for p in (telem.get("providers_used") or []) if p)
+            fbs = tuple(
+                {"topic": topic, **fb}
+                for fb in (telem.get("fallbacks") or [])
+                if isinstance(fb, dict)
+            )
+            for p in provs:
+                if p not in all_providers:
+                    all_providers.append(p)
+            all_fallbacks.extend(fbs)
+
+            src_n = len(rep.sources)
+            fetched_n = sum(1 for src in rep.sources if src.fetched)
+            cited = tuple(int(i) for i in (cites.get("cited_indices") or []))
+            invalid = tuple(int(i) for i in (cites.get("invalid_citations") or []))
+            cov = float(cites.get("source_coverage") or 0.0)
+            ok = src_n > 0 and len(cited) > 0 and len(invalid) == 0
+
+            total_sources += src_n
+            fetched_sources += fetched_n
+            total_citations += int(cites.get("citation_count") or len(cited))
+            invalid_citations += len(invalid)
+            if len(cited) > 0 and len(invalid) == 0:
+                valid_citation_tasks += 1
+            coverages.append(cov)
+
+            task_results.append(
+                ResearchBatteryTaskResult(
+                    topic=topic,
+                    ok=ok,
+                    source_count=src_n,
+                    fetched_count=fetched_n,
+                    providers_used=provs,
+                    fallbacks=fbs,
+                    cited_indices=cited,
+                    invalid_citations=invalid,
+                    source_coverage=cov,
+                    elapsed_ms=rep.elapsed_ms,
+                )
+            )
+        except Exception as exc:
+            logger.debug("Research battery task failed for %s", topic, exc_info=True)
+            task_results.append(
+                ResearchBatteryTaskResult(
+                    topic=topic,
+                    ok=False,
+                    source_count=0,
+                    fetched_count=0,
+                    providers_used=(),
+                    fallbacks=(),
+                    cited_indices=(),
+                    invalid_citations=(),
+                    source_coverage=0.0,
+                    elapsed_ms=int((time.monotonic() - t_task) * 1000),
+                    error=f"{type(exc).__name__}: {exc}"[:200],
+                )
+            )
+
+    total = len(task_results)
+    succeeded = sum(1 for r in task_results if r.ok)
+    report = ResearchBatteryReport(
+        total_tasks=total,
+        succeeded_tasks=succeeded,
+        success_rate=round(succeeded / total, 3) if total else 0.0,
+        providers_used=tuple(all_providers),
+        fallback_count=len(all_fallbacks),
+        backend_fallbacks=tuple(all_fallbacks),
+        total_sources=total_sources,
+        fetched_sources=fetched_sources,
+        fetch_rate=round(fetched_sources / total_sources, 3) if total_sources else 0.0,
+        total_citations=total_citations,
+        valid_citation_tasks=valid_citation_tasks,
+        invalid_citations=invalid_citations,
+        avg_source_coverage=round(sum(coverages) / len(coverages), 3) if coverages else 0.0,
+        elapsed_ms=int((time.monotonic() - t0) * 1000),
+        results=tuple(task_results),
+    )
+    if output_path is not None:
+        out = Path(output_path).expanduser().resolve()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report.to_dict(), indent=2), encoding="utf-8")
+    return report
+
+
 __all__ = [
     "DeepResearchEngine",
+    "ResearchBatteryReport",
+    "ResearchBatteryTaskResult",
     "ResearchReport",
     "ResearchSource",
+    "extract_citations",
     "list_research_reports",
+    "run_research_battery",
     "safe_fetch_text",
 ]

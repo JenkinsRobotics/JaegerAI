@@ -1,0 +1,46 @@
+{
+  "artifact_refs": [
+    {
+      "kind": "battery_report",
+      "path": "docs/evidence/research_battery_report.json",
+      "sha256": "7bc4500a74e9e9eccd04c3bd31501299d58ac2bb44a1c5caa989e0f039f5546e"
+    }
+  ],
+  "environment_class": "isolated_local_cli",
+  "evidence_tier": "live_free_backend_search_and_fetch",
+  "executed_utc": "2026-12-28T11:35:04.671086Z",
+  "git_commit": "32df16aeda403fe24522a93d990e4529a9ee469a",
+  "integrity_sha256": "7a4e43a0d2711ea4a5bd0807aaa74c1f9a0aeff2d3935095b35558ed223ead67",
+  "methodology": "Executed DeepResearchEngine via scripts/run_research_battery.py across 3 live technical topics using free/keyless web_search(provider='auto', include_telemetry=True) and SSRF-hardened safe_fetch_text ($0 paid API quota). Reports were synthesized by DeepResearchEngine's deterministic offline fallback (model=None; no LLM synthesis).",
+  "metrics": {
+    "avg_source_coverage": 1.0,
+    "elapsed_ms": 16404,
+    "fallback_count": 2,
+    "fetch_rate": 0.778,
+    "fetched_sources": 7,
+    "invalid_citations": 0,
+    "providers_used": [
+      "ddgs",
+      "bing_rss"
+    ],
+    "succeeded_tasks": 3,
+    "success_rate": 1.0,
+    "synthesis_mode": "deterministic_fallback_no_model",
+    "total_citations": 18,
+    "total_sources": 9,
+    "total_tasks": 3,
+    "valid_citation_tasks": 3
+  },
+  "outcome": "pass",
+  "owner_acceptance": "pending",
+  "receipt_id": "rcpt_research_reliability_battery",
+  "remaining_limitations": [
+    "Synthesis used DeepResearchEngine deterministic fallback (model=None); LLM-synthesized prose citations were not exercised in this $0 battery."
+  ],
+  "requirement_ids": [
+    "F-024"
+  ],
+  "runtime_build_id": "0.0.9+32df16aeda (free-backends; model=None deterministic synthesis)",
+  "schema": "jaeger-verification-receipt/v1",
+  "test_identity": "scripts/run_research_battery.py::live_free_backend_research_battery"
+}

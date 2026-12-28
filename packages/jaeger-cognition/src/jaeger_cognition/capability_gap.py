@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -481,7 +482,7 @@ class CapabilityGapDetector:
         proposal-only: never mutates files, tools, skills, or detector buffers.
         """
         records: list[FailureRecord] = []
-        ts = float(now) if now is not None else 0.0
+        ts = float(now) if now is not None else time.time()
 
         for gap in gaps:
             if isinstance(gap, Mapping):

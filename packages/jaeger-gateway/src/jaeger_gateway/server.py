@@ -576,7 +576,7 @@ def create_gateway_app(
         execution_mode_getter=execution_mode_getter, session_mode_getter=session_mode_getter,
     )
     register_tools_skills_routes(
-        app, tools_provider=tools_provider, tool_workspace=tool_workspace, skills_provider=skills_provider,
+        app, tools_provider=tools_provider, tool_workspace=tool_workspace, skills_provider=skills_provider, store=store,
         agent_importer=agent_importer, permission_rules_getter=permission_rules_getter,
         permission_rule_deleter=permission_rule_deleter, permission_rule_creator=permission_rule_creator,
         permission_rule_updater=permission_rule_updater,

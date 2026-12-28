@@ -3,12 +3,23 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Mapping
+import logging
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
 
 from aiohttp import web
 
+logger = logging.getLogger(__name__)
+
 from .permissions import is_catastrophic_action
-from .routes_helpers import ACTOR_KEY, is_owner_actor, owner_local_only, strict_json_object, valid_execution_choice
+from .routes_helpers import (
+    ACTOR_KEY,
+    is_owner_actor,
+    owner_local_only,
+    strict_json_object,
+    valid_execution_choice,
+)
 from .routes_workspace import register_workspace_routes
 from .tool_workspace import SourceConflict, ToolWorkspace
 
@@ -20,6 +31,7 @@ def register_tools_skills_routes(
     tools_provider: Callable[[], list[dict[str, Any]]] | None = None,
     tool_workspace: ToolWorkspace | None = None,
     skills_provider: Callable[[], list[dict[str, Any]]] | None = None,
+    store: Any = None,
     agent_importer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     permission_rules_getter: Callable[[], list[dict[str, Any]]] | None = None,
     permission_rule_deleter: Callable[[str], bool] | None = None,
@@ -80,10 +92,39 @@ def register_tools_skills_routes(
         items = (await asyncio.to_thread(skills_provider)) if skills_provider is not None else []
         return web.json_response({"ok": True, "skills": items, "count": len(items)})
 
-    async def list_commands(_request: web.Request) -> web.Response:
+    def _route_disabled_skill_ids(session_id: str) -> list[str]:
+        db_path = getattr(store, "db_path", None) if store is not None else None
+        if db_path is None:
+            return []
+        state_dir = Path(db_path).parent
+        disabled: list[str] = []
+        try:
+            from .runtime_modules.skill_activation_service import (
+                _global_disabled_skill_ids,
+            )
+
+            disabled.extend(_global_disabled_skill_ids(state_dir))
+        except Exception:
+            logger.debug("Could not read global disabled skill ids", exc_info=True)
+        if session_id:
+            try:
+                from .routes_session_context import session_disabled_context_ids
+
+                disabled.extend(sorted(session_disabled_context_ids(state_dir, session_id)))
+            except Exception:
+                logger.debug("Could not read session disabled skill ids", exc_info=True)
+        return list(dict.fromkeys(disabled))
+
+    async def list_commands(request: web.Request) -> web.Response:
         from .runtime_modules.slash_catalog import list_slash_commands
 
-        payload = await asyncio.to_thread(list_slash_commands, skills_provider=skills_provider)
+        sid = str(request.query.get("session_id") or "").strip()
+        disabled_ids = await asyncio.to_thread(_route_disabled_skill_ids, sid)
+        payload = await asyncio.to_thread(
+            list_slash_commands,
+            skills_provider=skills_provider,
+            disabled_ids=disabled_ids,
+        )
         return web.json_response(payload)
 
     async def list_importers_route(_request: web.Request) -> web.Response:
@@ -308,6 +349,7 @@ def register_tools_skills_routes(
         )
         if isinstance(res, dict) and res.get("ok", True) and res.get("autonomy_mode"):
             from pathlib import Path
+
             from .routes_helpers import STATE_DIR_KEY
             from .routes_nexus_v1 import sync_approval_mode_from_autonomy
 

@@ -235,3 +235,70 @@ def test_explicit_paid_provider_without_key_offline_returns_empty(
 
     assert res["results"] == []
     assert res["fallback_from"] == "brave"
+
+
+def test_auto_fallback_telemetry_records_failed_backend_and_dedupes_urls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_search_env(monkeypatch)
+    monkeypatch.setenv("SEARXNG_URL", "http://127.0.0.1:8888")
+    _no_ddgs(monkeypatch)
+
+    dup_ddg_html = (
+        '<a class="result__a" href="https://example.com/guide/?utm_source=test#top">Guide A</a>'
+        '<a class="result__snippet">First snippet.</a>'
+        '<a class="result__a" href="https://EXAMPLE.COM/guide">Guide B</a>'
+        '<a class="result__snippet">Duplicate URL snippet.</a>'
+        '<a class="result__a" href="javascript:void(0)">Bad Link</a>'
+        '<a class="result__snippet">Should be skipped.</a>'
+    )
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        if "127.0.0.1:8888" in req.full_url:
+            raise urllib.error.URLError("searxng down")
+        return io.BytesIO(dup_ddg_html.encode("utf-8"))
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    res = ws.web_search("jaeger modular ai", limit=5, include_telemetry=True)
+
+    assert res["provider"] == "duckduckgo"
+    assert res["fallback_from"] == "searxng"
+    assert "URLError" in res["fallback_reason"]
+    assert len(res["results"]) == 1
+    assert res["results"][0]["title"] == "Guide A"
+    assert any(a["provider"] == "searxng" and a["status"] == "error" for a in res["attempts"])
+    assert any(a["provider"] == "duckduckgo" and a["status"] == "ok" for a in res["attempts"])
+    assert any(fb["from"] == "searxng" and fb["to"] == "duckduckgo" for fb in res["fallbacks"])
+
+
+def test_duckduckgo_failure_falls_back_to_bing_rss_with_telemetry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _clear_search_env(monkeypatch)
+    _no_ddgs(monkeypatch)
+
+    bing_rss = (
+        '<?xml version="1.0" encoding="utf-8"?>'
+        "<rss><channel><item>"
+        "<title>Bing Fallback Result</title>"
+        "<link>https://example.org/bing-hit</link>"
+        "<description>Served by Bing RSS fallback.</description>"
+        "</item></channel></rss>"
+    )
+
+    def fake_urlopen(req: urllib.request.Request, timeout: float | None = None) -> io.BytesIO:
+        if "html.duckduckgo.com" in req.full_url:
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", {}, None)
+        if "www.bing.com" in req.full_url:
+            return io.BytesIO(bing_rss.encode("utf-8"))
+        raise AssertionError(f"unexpected URL: {req.full_url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    res = ws.web_search("python dataclasses", limit=3, include_telemetry=True)
+
+    assert res["provider"] == "bing_rss"
+    assert res["fallback_from"] == "duckduckgo"
+    assert "HTTPError" in res["fallback_reason"]
+    assert res["results"][0]["url"] == "https://example.org/bing-hit"
