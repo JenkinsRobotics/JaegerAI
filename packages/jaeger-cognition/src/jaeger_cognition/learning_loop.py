@@ -12,39 +12,34 @@ Connects:
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import json
 import logging
 import re
 import time
 import uuid
-from typing import Any, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass
+from typing import Any
 
 from .autodream import AutoDreamEngine, validate_skill_proposal
 from .autodream_sandbox_gate import run_sandbox_probe_gate
 from .learning_loop_model import (
-    BOILERPLATE_PHRASES,
     draft_skill_with_model,
     extract_research_sources,
+    learning_cooldown_active,
+    record_learning_cooldown,
     verify_skill_with_model,
 )
 
 logger = logging.getLogger(__name__)
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
-_CITATION_RE = re.compile(r"\[(\d+)\]")
-_WORD_RE = re.compile(r"[a-z0-9_]{3,}")
 _DRAFT_PREFIX_RE = re.compile(r"^\s*draft\s+skill\s*:\s*", re.IGNORECASE)
 _PRIVATE_PATTERNS = (
     re.compile(r"(?:/Users/|/home/|C:\\Users\\)[^\s]+", re.IGNORECASE),
     re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"),
     re.compile(r"\b(?:sk-|ghp_|xox[baprs]-|AIza)[A-Za-z0-9_-]{8,}\b"),
 )
-_STOPWORDS = frozenset({
-    "the", "and", "for", "with", "that", "this", "from", "when", "into", "your",
-    "use", "using", "check", "verify", "confirm", "before", "after", "only",
-    "proposal", "skill", "workflow", "verification", "citations", "research",
-})
 
 
 @dataclass(frozen=True)
@@ -132,9 +127,6 @@ def _gap_slug_for(prop: Mapping[str, Any]) -> str:
     return slug
 
 
-_extract_research_sources = extract_research_sources
-
-
 def draft_skill_from_gap(
     proposal: Mapping[str, Any] | Any,
     *,
@@ -145,10 +137,6 @@ def draft_skill_from_gap(
     prop = _normalize_proposal_dict(proposal)
     slug = _gap_slug_for(prop)
     return draft_skill_with_model(prop, slug=slug, research_payload=research_payload, model=model)
-
-
-def _content_terms(text: str) -> set[str]:
-    return {w for w in _WORD_RE.findall((text or "").lower()) if w not in _STOPWORDS}
 
 
 def default_independent_verifier(
@@ -189,13 +177,23 @@ class ClosedLearningLoop:
         self._verifier_model = verifier_model if verifier_model is not None else model
         self._drafter_fn = drafter_fn
         self._custom_verifier_fn = verifier_fn
+        self.research_attempts = 0
+        self.draft_attempts = 0
 
     def _existing_slugs(self) -> set[str]:
         try:
             rows = self._autodream.list_proposals(status=None, limit=200)
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.debug("Could not list existing AutoDream proposal slugs", exc_info=True)
             return set()
         return {str(r.get("slug") or "").strip().lower() for r in rows if r.get("slug")}
+
+
+    def _cooldown(self, slug: str, reason: str) -> None:
+        try:
+            record_learning_cooldown(self._autodream, slug, reason)
+        except Exception:
+            logger.debug("Could not record learning cooldown for %s", slug, exc_info=True)
 
     def run_for_proposal(
         self,
@@ -226,6 +224,19 @@ class ClosedLearningLoop:
                 skipped_reason="duplicate_slug_already_in_autodream",
             )
 
+        try:
+            cooling = learning_cooldown_active(self._autodream, slug)
+        except Exception:
+            logger.debug("Could not read learning cooldown for %s", slug, exc_info=True)
+            cooling = False
+        if cooling:
+            return LearningLoopOutcome(
+                gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
+                stage="cooldown", status="skipped", promotion_status="skipped",
+                sandbox_verdict="skipped", verified=False,
+                skipped_reason="learning_retry_cooldown_active",
+            )
+
         if self._research_fn is None:
             return LearningLoopOutcome(
                 gap_slug=slug, proposal_id=str(prop.get("proposal_id") or ""), source=source,
@@ -245,16 +256,19 @@ class ClosedLearningLoop:
         # Stage 1: Privacy-sanitized research
         query = sanitize_research_query(prop)
         if not query:
+            self._cooldown(slug, "empty_sanitized_research_query")
             return LearningLoopOutcome(
                 gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
                 stage="research", status="blocked", promotion_status="blocked_research",
                 sandbox_verdict="not_run", verified=False,
                 verification_reasons=("empty_sanitized_research_query",),
             )
+        self.research_attempts += 1
         try:
             research_payload = self._research_fn(query)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Learning loop research failed for %s: %s", slug, exc, exc_info=True)
+            self._cooldown(slug, f"research_failed:{type(exc).__name__}")
             return LearningLoopOutcome(
                 gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
                 stage="research", status="blocked", promotion_status="blocked_research",
@@ -263,6 +277,7 @@ class ClosedLearningLoop:
             )
         sources = extract_research_sources(research_payload)
         if not sources:
+            self._cooldown(slug, "research_returned_zero_sources")
             return LearningLoopOutcome(
                 gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
                 stage="research", status="blocked", promotion_status="blocked_research",
@@ -271,6 +286,7 @@ class ClosedLearningLoop:
             )
 
         # Stage 2: Model-backed SKILL.md drafting (uses research synthesis + sources + gap evidence)
+        self.draft_attempts += 1
         try:
             if self._drafter_fn is not None:
                 draft_slug, title, content_md, rationale = self._drafter_fn(prop, slug, research_payload)
@@ -278,8 +294,9 @@ class ClosedLearningLoop:
                 draft_slug, title, content_md, rationale = draft_skill_with_model(
                     prop, slug=slug, research_payload=research_payload, model=self._model,
                 )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.debug("Learning loop model draft failed for %s: %s", slug, exc, exc_info=True)
+            self._cooldown(slug, f"draft_failed:{type(exc).__name__}")
             return LearningLoopOutcome(
                 gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
                 stage="draft", status="blocked", promotion_status="blocked_draft",
@@ -298,23 +315,17 @@ class ClosedLearningLoop:
         )
         kind = "status_learning_gap" if source == "jaeger-status" else "capability_gap_skill"
         pid = f"prop_{uuid.uuid4().hex[:10]}"
-        known.add(draft_slug.lower())
-
         # Stage 3: Validate & practice in sandbox BEFORE inserting into AutoDream DB
         ok_dry, dry_status = validate_skill_proposal(content_md)
         if not ok_dry:
-            receipt = {"dry_run_ok": False, "reason": dry_status, "independent_verification": {"passed": False, "reasons": [f"dry_run_failed:{dry_status}"]}}
-            self._insert_proposal_row(
-                pid=pid, slug=draft_slug, kind=kind, title=title, rationale=rationale, content_md=content_md,
-                status="blocked", evidence_count=evidence_count, dry_run_status=dry_status,
-                promotion_status="blocked_sandbox", sandbox_verdict="BLOCK", report=receipt,
-            )
+            self._cooldown(slug, f"draft_invalid:{dry_status}")
             return LearningLoopOutcome(
-                gap_slug=draft_slug, proposal_id=pid, source=source, proposal_type=prop_type,
-                stage="dry_run", status="blocked", promotion_status="blocked_sandbox",
-                sandbox_verdict="BLOCK", verified=False, verification_reasons=(f"dry_run_failed:{dry_status}",),
+                gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
+                stage="dry_run", status="blocked", promotion_status="blocked_draft",
+                sandbox_verdict="not_run", verified=False, verification_reasons=(f"dry_run_failed:{dry_status}",),
                 research_sources=len(sources),
             )
+        known.add(draft_slug.lower())
 
         safe, sb_verdict, sb_report, sb_err = run_sandbox_probe_gate(
             proposal_id=pid, slug=draft_slug, content_md=content_md,
@@ -351,7 +362,8 @@ class ClosedLearningLoop:
                 v_res = default_independent_verifier(
                     content_md, research_payload, sb_report, proposal=prop, model=self._verifier_model,
                 )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            logger.debug("Independent verifier raised for %s", draft_slug, exc_info=True)
             v_res = VerificationResult(
                 passed=False,
                 checks={"verifier_exception": False},
@@ -364,6 +376,19 @@ class ClosedLearningLoop:
             "research_sources": len(sources),
             "independent_verification": v_res.to_dict(),
         }
+        transient = (not v_res.passed) and any(
+            str(r).startswith(("verifier_model_unavailable", "verifier_model_error", "verifier_unparseable_output", "verifier_missing_checks", "verifier_raised"))
+            for r in v_res.reasons
+        )
+        if transient:
+            known.discard(draft_slug.lower())
+            self._cooldown(slug, ";".join(v_res.reasons)[:200] or "verifier_unavailable")
+            return LearningLoopOutcome(
+                gap_slug=slug, proposal_id="", source=source, proposal_type=prop_type,
+                stage="independent_verification", status="blocked", promotion_status="verifier_unavailable",
+                sandbox_verdict=sb_verdict, verified=False, verification_reasons=v_res.reasons,
+                research_sources=len(sources),
+            )
         if not v_res.passed:
             receipt["safe"] = False
             self._insert_proposal_row(
@@ -407,7 +432,7 @@ class ClosedLearningLoop:
         report: Mapping[str, Any],
     ) -> None:
         now = time.time()
-        with self._autodream._lock, self._autodream._connect() as conn:  # noqa: SLF001
+        with self._autodream._lock, self._autodream._connect() as conn:
             conn.execute(
                 """INSERT INTO autodream_proposals
                    (proposal_id, slug, kind, title, rationale, content_md, status,
@@ -441,7 +466,9 @@ class ClosedLearningLoop:
                 break
             outcome = self.run_for_proposal(prop, existing_slugs=existing)
             outcomes.append(outcome)
-            if outcome.stage in ("research", "draft", "dry_run", "sandbox_probe", "independent_verification", "ready_for_promotion"):
+            if outcome.stage in ("research", "draft", "dry_run", "sandbox_probe", "independent_verification", "ready_for_promotion") or (
+                outcome.stage == "dry_run"
+            ):
                 research_attempts += 1
             if outcome.proposal_id and outcome.stage in ("ready_for_promotion", "sandbox_probe", "independent_verification"):
                 created += 1
@@ -449,7 +476,6 @@ class ClosedLearningLoop:
 
 
 __all__ = [
-    "BOILERPLATE_PHRASES",
     "ClosedLearningLoop",
     "LearningLoopOutcome",
     "VerificationResult",

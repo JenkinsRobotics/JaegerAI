@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 logger = logging.getLogger(__name__)
@@ -162,6 +162,7 @@ def list_slash_commands(
         except Exception:  # noqa: BLE001
             logger.debug("discover_skills failed in list_slash_commands", exc_info=True)
     from jaeger_skills import is_skill_disabled
+
     from .skill_activation_service import effective_disabled_skill_ids
 
     eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id) if rt is not None else tuple(disabled_ids)
@@ -203,6 +204,7 @@ def _discover_skill_index(
 ) -> dict[str, dict[str, Any]]:
     """Build a lowercase skill-name -> metadata map for inline `/<skill-name>` invocation."""
     from jaeger_skills import is_skill_disabled
+
     from .skill_activation_service import effective_disabled_skill_ids
 
     eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id) if rt is not None else tuple(disabled_ids)

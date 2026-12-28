@@ -17,11 +17,11 @@ improves without slowing down interactive responses:
 from __future__ import annotations
 
 import logging
-from pathlib import Path
 import re
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 logger = logging.getLogger(__name__)

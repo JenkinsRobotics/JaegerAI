@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from aiohttp import web
 
+logger = logging.getLogger(__name__)
+
 from .permissions import is_catastrophic_action
-from .routes_helpers import ACTOR_KEY, is_owner_actor, owner_local_only, strict_json_object, valid_execution_choice
+from .routes_helpers import (
+    ACTOR_KEY,
+    is_owner_actor,
+    owner_local_only,
+    strict_json_object,
+    valid_execution_choice,
+)
 from .routes_workspace import register_workspace_routes
 from .tool_workspace import SourceConflict, ToolWorkspace
 
@@ -89,18 +99,20 @@ def register_tools_skills_routes(
         state_dir = Path(db_path).parent
         disabled: list[str] = []
         try:
-            from .runtime_modules.skill_activation_service import _global_disabled_skill_ids
+            from .runtime_modules.skill_activation_service import (
+                _global_disabled_skill_ids,
+            )
 
             disabled.extend(_global_disabled_skill_ids(state_dir))
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:
+            logger.debug("Could not read global disabled skill ids", exc_info=True)
         if session_id:
             try:
                 from .routes_session_context import session_disabled_context_ids
 
                 disabled.extend(sorted(session_disabled_context_ids(state_dir, session_id)))
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug("Could not read session disabled skill ids", exc_info=True)
         return list(dict.fromkeys(disabled))
 
     async def list_commands(request: web.Request) -> web.Response:
@@ -337,6 +349,7 @@ def register_tools_skills_routes(
         )
         if isinstance(res, dict) and res.get("ok", True) and res.get("autonomy_mode"):
             from pathlib import Path
+
             from .routes_helpers import STATE_DIR_KEY
             from .routes_nexus_v1 import sync_approval_mode_from_autonomy
 

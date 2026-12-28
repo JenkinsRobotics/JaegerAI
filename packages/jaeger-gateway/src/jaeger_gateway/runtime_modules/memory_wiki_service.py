@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from jaeger_memory import export_memory_markdown, sync_memory_markdown
 from jaeger_skills import (
@@ -56,7 +57,7 @@ def _lookup_project_repo_scope(
         if repo is None:
             store = getattr(rt, "store", None)
             if store is not None and hasattr(store, "_connect"):
-                with store._connect() as conn:  # noqa: SLF001
+                with store._connect() as conn:
                     row = conn.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='projects'"
                     ).fetchone()
@@ -96,7 +97,7 @@ def _lookup_project_repo_scope(
             return raw_scope, proj_id
         if raw_scope in ("shared", "default"):
             return "default", proj_id
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not query project memory scope from ProjectsRepository", exc_info=True)
     return None
 
@@ -162,7 +163,7 @@ def list_memory_facts(
         return {"ok": True, "explanation": svc.explain_record(str(explain_id).strip()).to_dict()}
     cap = max(1, min(int(limit or 50), 200))
     q = (query or "").strip().lower()
-    with rt.memory._connect() as conn:  # noqa: SLF001
+    with rt.memory._connect() as conn:
         if subject:
             rows = conn.execute(
                 "SELECT subject, key, value, category, updated_at FROM facts WHERE subject = ? ORDER BY updated_at DESC LIMIT ?",
@@ -247,11 +248,11 @@ def forget_memory_fact(rt: Any, *, key: str, subject: str = "user") -> dict[str,
         if record_id.startswith("fact:") and getattr(rt, "identity", None) is not None:
             export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
         return {"deleted": record_id, "subject": subject, "removed_rows": res["count"], "removed": res["removed"]}
-    with rt.memory._connect() as conn:  # noqa: SLF001
+    with rt.memory._connect() as conn:
         cur = conn.execute("DELETE FROM facts WHERE subject = ? AND key = ?", (subject, clean_key))
         try:
             conn.execute("DELETE FROM memory_record_meta WHERE record_id = ?", (f"fact:{subject}:{clean_key}",))
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("memory_record_meta table absent during forget_memory_fact", exc_info=True)
     export_memory_markdown(rt.memory, rt.state_dir, identity_profile=rt.identity.get().to_dict())
     return {"deleted": clean_key, "subject": subject, "removed_rows": cur.rowcount}
@@ -303,12 +304,17 @@ def _merge_into_existing_learned_skill(
     merged_md, changed = merge_learned_skill_markdown(existing_md, incoming_md, max_chars=max_chars)
     if not changed:
         return target_path
-    return store.evolve(name=target_name, markdown=merged_md, base_markdown=existing_md)
+    try:
+        return store.evolve(name=target_name, markdown=merged_md, base_markdown=existing_md)
+    except Exception:
+        logger.debug("Could not evolve learned skill %s; leaving existing skill unchanged", target_name, exc_info=True)
+        return target_path
 
 
 def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
     """Persist an automatic PostTaskReflector skill with non-destructive merge/dedupe and disabled guards."""
     from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
+
     from .skill_activation_service import effective_disabled_skill_ids
 
     state_dir = Path(rt.state_dir)
@@ -426,6 +432,7 @@ def skills_index_prompt_block(
             stores.append(("shared", _shared_skills_parent(), True))
 
     from jaeger_skills import normalize_skill_exclusions
+
     from .skill_activation_service import effective_disabled_skill_ids
 
     eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
@@ -458,7 +465,7 @@ def skills_index_prompt_block(
     )
     try:
         rt._skills_index_cache = (cache_key, rendered)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logging.getLogger(__name__).debug("Unable to cache skills index on runtime", exc_info=True)
     return rendered
 
@@ -470,6 +477,7 @@ def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
     and caps total length so learned-* skills improve without overwriting or unbounded growth.
     """
     from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
+
     from .skill_activation_service import effective_disabled_skill_ids
 
     state_dir = Path(rt.state_dir)
@@ -501,6 +509,7 @@ def load_unified_skill(
     session_id: str | None = None,
 ) -> str:
     from jaeger_skills import is_skill_disabled
+
     from .skill_activation_service import effective_disabled_skill_ids
 
     eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
@@ -618,7 +627,8 @@ def discover_skills(rt: Any) -> list[dict[str, Any]]:
         verdict = "safe"
         try:
             verdict = scan_skill_cached(md.parent, source="community", cache_dir=scan_cache_dir)[0].verdict
-        except Exception:  # noqa: BLE001
+        except Exception:
+            logger.debug("Skill scan failed for %s", md.parent.name, exc_info=True)
             verdict = "unknown"
         found.append({
             "name": md.parent.name,

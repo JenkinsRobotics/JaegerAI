@@ -12,19 +12,20 @@ multi-round search/read/synthesize loops) using pure Python stdlib:
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
 import html
 import ipaddress
 import json
-from pathlib import Path
+import logging
 import re
 import socket
 import time
-from typing import Any, Callable
 import urllib.parse
 import urllib.request
 import uuid
-import logging
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -288,7 +289,7 @@ class DeepResearchEngine:
                         uniq.append(q[:180])
                 if uniq:
                     return uniq[:cap]
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
         base = topic.strip()
         defaults = [base, f"{base} architecture comparison", f"{base} benchmarks limitations"]
@@ -316,7 +317,7 @@ class DeepResearchEngine:
                 body = str(res.get("content") or "").strip()
                 if body:
                     return body
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
         # Deterministic offline/fallback structured report
@@ -420,7 +421,8 @@ class DeepResearchEngine:
                 try:
                     excerpt = self._fetch_fn(hit["url"])
                     fetched = bool(excerpt)
-                except Exception:  # noqa: BLE001
+                except Exception:
+                    logger.debug("Research page fetch failed", exc_info=True)
                     excerpt = ""
                     fetched = False
             sources.append(
@@ -660,7 +662,8 @@ def run_research_battery(
                     elapsed_ms=rep.elapsed_ms,
                 )
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
+            logger.debug("Research battery task failed for %s", topic, exc_info=True)
             task_results.append(
                 ResearchBatteryTaskResult(
                     topic=topic,

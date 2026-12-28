@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-from functools import partial
 import json
 import logging
 import os
-from pathlib import Path
 import re
 import sys
-from typing import Any, Mapping
+from collections.abc import Mapping
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+from typing import Any
 
 from jaeger_authority import MacOsSeatbeltSandbox
 from jaeger_cognition import compile_project_context_block
@@ -27,10 +28,15 @@ from jaeger_models import (
 )
 from jaeger_models.invocation import complete_model
 from jaeger_orchestration import PriorityTier, SpecialistBot
-from jaeger_tools import ToolRegistry, ToolSpec, register_builtin_tools, register_progressive_tool_bridge
+from jaeger_tools import (
+    ToolRegistry,
+    ToolSpec,
+    register_builtin_tools,
+    register_progressive_tool_bridge,
+)
 
-from ..client_controls import requires_owner_context
 from ..clarifications import clarification_tool_result
+from ..client_controls import requires_owner_context
 from ..store import AGENT_SESSION_ID
 from .approval_coordinator import request_tool_approval
 from .approval_policy import (
@@ -293,20 +299,20 @@ def guard_local_model_port(
     from jaeger_models.preflight import PreflightGuardedModel
     kw = dict(governor=governor, owner_tag=owner_tag, is_autonomous=is_autonomous, fallback_factory=fallback_factory)
     if isinstance(model, PreflightGuardedModel):
-        guarded_inner = guard_local_model_port(model._inner, **kw)  # noqa: SLF001
-        if guarded_inner is model._inner:  # noqa: SLF001
+        guarded_inner = guard_local_model_port(model._inner, **kw)
+        if guarded_inner is model._inner:
             return model
         return PreflightGuardedModel(
-            guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,  # noqa: SLF001
-            allow_local_fallback=model._allow_local_fallback,  # noqa: SLF001
-            local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,  # noqa: SLF001
+            guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,
+            allow_local_fallback=model._allow_local_fallback,
+            local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,
         )
     if isinstance(model, JevRoutedModel):
         return JevRoutedModel(
             local_model=guard_local_model_port(model.local_model, **kw),
             cloud_model=guard_local_model_port(model.cloud_model, **kw),
-            router=model.router, default_target=model._default_target,  # noqa: SLF001
-            resource_policy=model._resource_policy, rests=model.rests,  # noqa: SLF001
+            router=model.router, default_target=model._default_target,
+            resource_policy=model._resource_policy, rests=model.rests,
         )
     if isinstance(model, StickyFallbackModel):
         return replace(
@@ -402,15 +408,15 @@ def _register_confined_child_builtins(
         allow_network=child_elevated,
         shell_timeout_s=120.0 if child_elevated else 45.0,
     )
-    for name in list(child_tools._tools.keys()):  # noqa: SLF001
-        spec = child_tools._tools[name]  # noqa: SLF001
+    for name in list(child_tools._tools.keys()):
+        spec = child_tools._tools[name]
         if (
             name in excluded
             or name in rebound_meta_tools
             or requires_owner_context(name)
             or (read_only_child and not spec.read_only)
         ):
-            child_tools._tools.pop(name, None)  # noqa: SLF001
+            child_tools._tools.pop(name, None)
 
 
 def _prepare_child_tool_registry(
@@ -501,7 +507,7 @@ def _subagent_scratch_and_roots(role: str, effective_profile: SandboxProfile | N
     scratch_dir = cache_root / "agent-workspaces" / safe_role_slug
     try:
         scratch_dir.mkdir(parents=True, exist_ok=True)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("Could not create subagent scratch dir %s", scratch_dir, exc_info=True)
     extra = (
         scratch_dir.resolve(),
@@ -599,10 +605,10 @@ def build_subagent_loop(
         is_autonomous=is_autonomous,
         extra_writable_roots=extra_writable,
     )
-    for name, spec in source_registry._tools.items():  # noqa: SLF001
+    for name, spec in source_registry._tools.items():
         if name in excluded or name in rebound_meta_tools or requires_owner_context(name):
             continue
-        if confined_override and (name in child_tools._tools or name.startswith("pty_")):  # noqa: SLF001
+        if confined_override and (name in child_tools._tools or name.startswith("pty_")):
             continue
         if read_only_child and not spec.read_only:
             continue
@@ -647,7 +653,7 @@ def build_subagent_loop(
                         wait=bool(args.get("wait", False)),
                     )
                     return ToolResult("message_bot", bool(res.get("ok")), output=json.dumps(res, ensure_ascii=False))
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     logger.warning("Subagent message_bot failed (%s -> %s): %s", _role, args.get("target_bot_id"), exc, exc_info=True)
                     return ToolResult("message_bot", False, error=str(exc))
 
@@ -736,7 +742,8 @@ def build_subagent_loop(
                 if isinstance(h, Mapping) and h.get("enabled", True)
                 and str(h.get("alias") or h.get("name") or h.get("host_id") or "").strip()
             )
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.debug("Could not load remote host keywords", exc_info=True)
         remote_keywords = ()
     progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
     subagent_router = _SubagentToolsetRouter(

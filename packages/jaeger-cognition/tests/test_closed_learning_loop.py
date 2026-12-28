@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from jaeger_cognition import (
     AutoDreamEngine,
@@ -299,7 +300,7 @@ def test_learning_loop_approval_bypass_is_blocked_without_independent_verificati
     assert saved == []
 
 
-def test_citation_renumbering_and_capped_research_attempts(tmp_path: Path) -> None:
+def test_citation_original_indices_and_capped_research_attempts(tmp_path: Path) -> None:
     from jaeger_cognition.learning_loop_model import extract_research_sources
 
     sources = extract_research_sources(
@@ -311,7 +312,7 @@ def test_citation_renumbering_and_capped_research_attempts(tmp_path: Path) -> No
         }
     )
     assert len(sources) == 1
-    assert sources[0]["index"] == "1"
+    assert sources[0]["index"] == "2"  # original index kept so report citations still match
 
     ad = AutoDreamEngine(tmp_path / "state", skill_probe_fn=sandbox_probe_skill)
     calls = {"n": 0}
@@ -329,7 +330,11 @@ def test_citation_renumbering_and_capped_research_attempts(tmp_path: Path) -> No
 
 def test_coordinator_gating_and_d10_durable_board_cards_with_evidence(tmp_path: Path, monkeypatch: Any) -> None:
     from jaeger_contracts import EvidenceKind, EvidenceOutcome, ModuleNode
-    from jaeger_gateway.runtime_modules.autodream_coordinator import _learning_loop_gate, ingest_status_learning_gaps, run_autodream_cycle
+    from jaeger_gateway.runtime_modules.autodream_coordinator import (
+        _learning_loop_gate,
+        ingest_status_learning_gaps,
+        run_autodream_cycle,
+    )
     from jaeger_orchestration.board import KanbanBoard
     from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService
 
@@ -367,8 +372,8 @@ def test_coordinator_gating_and_d10_durable_board_cards_with_evidence(tmp_path: 
             model=fake_model,
             module_status=_Adapter(),
             store=SimpleNamespace(get_session_checkpoints=lambda _sid: {"checkpoints": []}),
-            memory=SimpleNamespace(list_facts=lambda: []),
-            world=SimpleNamespace(snapshot=lambda: {}),
+            memory=SimpleNamespace(list_facts=list),
+            world=SimpleNamespace(snapshot=dict),
             learning=SimpleNamespace(list_goals=lambda **_kw: [], generalized_entries=lambda **_kw: []),
         )
 
@@ -407,7 +412,9 @@ def test_coordinator_gating_and_d10_durable_board_cards_with_evidence(tmp_path: 
 
 
 def test_d10_durable_cards_capped_and_deduped_across_cycles(tmp_path: Path, monkeypatch: Any) -> None:
-    from jaeger_gateway.runtime_modules.autodream_coordinator import ingest_status_learning_gaps
+    from jaeger_gateway.runtime_modules.autodream_coordinator import (
+        ingest_status_learning_gaps,
+    )
     from jaeger_orchestration.board import KanbanBoard
 
     monkeypatch.setenv("JAEGER_AUTODREAM_LEARNING_LOOP_ENABLED", "0")

@@ -7,9 +7,10 @@ import math
 import os
 import re
 from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 import yaml
 
@@ -32,13 +33,7 @@ _GLOBAL_DISABLE_IDS = frozenset({"skills:index", "skills:auto"})
 _PROTECTED_SUFFIXES = ("ss", "us", "is", "js", "ts", "os", "cs")
 
 _STOPWORDS = frozenset(
-    "a about add after agent all also an and any are as at be been before being build building but by can change "
-    "could day did do does doing done evening file files find for from get give good had has have hello help "
-    "helpful here hey hi how in into is it its jaeger just like look make making me more morning most my need "
-    "new no nope not now of ok okay on only or our out over playbook please procedure read set should show skill "
-    "skills so some step steps stuff such tell than thank thanks that the their them then there these they thing "
-    "things this those to today up us use used using very want was way we were what when where which who why "
-    "will with workflow would write yes you your".split()
+    ["a", "about", "add", "after", "agent", "all", "also", "an", "and", "any", "are", "as", "at", "be", "been", "before", "being", "build", "building", "but", "by", "can", "change", "could", "day", "did", "do", "does", "doing", "done", "evening", "file", "files", "find", "for", "from", "get", "give", "good", "had", "has", "have", "hello", "help", "helpful", "here", "hey", "hi", "how", "in", "into", "is", "it", "its", "jaeger", "just", "like", "look", "make", "making", "me", "more", "morning", "most", "my", "need", "new", "no", "nope", "not", "now", "of", "ok", "okay", "on", "only", "or", "our", "out", "over", "playbook", "please", "procedure", "read", "set", "should", "show", "skill", "skills", "so", "some", "step", "steps", "stuff", "such", "tell", "than", "thank", "thanks", "that", "the", "their", "them", "then", "there", "these", "they", "thing", "things", "this", "those", "to", "today", "up", "us", "use", "used", "using", "very", "want", "was", "way", "we", "were", "what", "when", "where", "which", "who", "why", "will", "with", "workflow", "would", "write", "yes", "you", "your"]
 )
 
 _PARSED_DOC_CACHE: dict[tuple[str, int, int], _ParsedSkillDoc] = {}
@@ -283,6 +278,7 @@ def is_skill_disabled(
     try:
         canonical = clean_skill_name(raw)
     except ValueError:
+        logger.debug("Ignoring invalid disabled skill id %r", raw, exc_info=True)
         return False
     return canonical in excluded
 

@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from jaeger_skills import (
     WorkspaceSkillStore,
@@ -92,7 +93,8 @@ def _active_run_session_id() -> str:
 
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
         return str(ctx.get("session_id") or "").strip()
-    except Exception:  # noqa: BLE001
+    except Exception:
+        logger.debug("Could not resolve current session id", exc_info=True)
         return ""
 
 
@@ -130,8 +132,8 @@ def _session_lineage(rt: Any, session_id: str) -> list[str]:
                 if isinstance(rec, Mapping):
                     _enqueue(rec.get("origin_session"))
                     _enqueue(rec.get("parent_id"))
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug("Could not walk subagent lineage", exc_info=True)
     return lineage
 
 
@@ -202,7 +204,7 @@ def search_unified_skills_impl(
                 for s in minecraft_skills.retrieve(query, top_k=max(1, cap))
                 if not is_skill_disabled(s.name, disabled_ids=eff_disabled)
             ]
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Minecraft skill retrieval failed", exc_info=True)
 
     combined = (ws_hits + mc_hits)[:cap]
@@ -250,11 +252,11 @@ def load_unified_skill_bundle(
             if legacy_auto_capture(text):
                 continue
             loaded_text = text
-            loaded_dir = store._skill_dir(clean_name)  # noqa: SLF001
+            loaded_dir = store._skill_dir(clean_name)
             loaded_source = source_label
             loaded_symlinks = allow_symlinks
             break
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Skill %r not found in %s store", clean_name, source_label, exc_info=True)
             continue
 

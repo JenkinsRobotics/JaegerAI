@@ -20,8 +20,8 @@ deterministic 401/403/429 responses.
 from __future__ import annotations
 
 import html
-import logging
 import json
+import logging
 import os
 import re
 import time

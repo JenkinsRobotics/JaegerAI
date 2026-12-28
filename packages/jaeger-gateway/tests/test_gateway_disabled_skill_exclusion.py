@@ -7,9 +7,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from jaeger_skills import WorkspaceSkillStore
-from jaeger_tools.registry import bind_tool_session
-
 from jaeger_gateway.runtime_modules.memory_wiki_service import (
     load_unified_skill,
     skills_index_prompt_block,
@@ -24,6 +21,8 @@ from jaeger_gateway.runtime_modules.slash_catalog import (
 )
 from jaeger_gateway.specialist_workspace import specialist_context
 from jaeger_gateway.specialist_workspace import workspace as init_specialist_ws
+from jaeger_skills import WorkspaceSkillStore
+from jaeger_tools.registry import bind_tool_session
 
 
 def _make_rt(tmp_path: Path) -> SimpleNamespace:
@@ -144,7 +143,9 @@ def test_slash_expansion_sees_session_disable_via_active_run_context_without_too
     """Real turn_runner.py:283 path: ACTIVE_RUN_CONTEXT is set before any tool session is bound."""
     from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
     from jaeger_gateway.routes_session_context import _save_all_overrides
-    from jaeger_gateway.runtime_modules.slash_catalog import expand_workflow_slash_command
+    from jaeger_gateway.runtime_modules.slash_catalog import (
+        expand_workflow_slash_command,
+    )
 
     rt = _make_rt(tmp_path)
     _save_all_overrides(rt.state_dir, {"sess-turn-1": {"disabled_ids": ["skill:accessibility-engineering"]}})
@@ -167,6 +168,7 @@ def test_slash_expansion_sees_session_disable_via_active_run_context_without_too
 def test_v1_commands_route_filters_global_and_session_disabled_skills(tmp_path: Path) -> None:
     """Real HTTP GET /v1/commands route enforces both global phone_bridge_state and session disables."""
     import asyncio
+
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
     from jaeger_gateway.routes_session_context import _save_all_overrides
@@ -213,7 +215,9 @@ def test_v1_commands_route_filters_global_and_session_disabled_skills(tmp_path: 
 def test_subagent_inherits_parent_session_disabled_skills(tmp_path: Path) -> None:
     """Child subagent index, specialist context, and load_unified_skill_bundle inherit parent disables."""
     from jaeger_gateway.routes_session_context import _save_all_overrides
-    from jaeger_gateway.runtime_modules.subagent_loop_builder import _build_child_skills_index
+    from jaeger_gateway.runtime_modules.subagent_loop_builder import (
+        _build_child_skills_index,
+    )
 
     rt = _make_rt(tmp_path)
     _save_all_overrides(rt.state_dir, {"parent-sess-1": {"disabled_ids": ["skill:accessibility-engineering"]}})
@@ -241,7 +245,9 @@ def test_subagent_inherits_parent_session_disabled_skills(tmp_path: Path) -> Non
 def test_delegated_subagent_inherits_origin_session_disabled_skills(tmp_path: Path) -> None:
     """Real subagent_delegator.py shape: parent_id is AGENT_SESSION_ID while real caller is _subagent_meta[child_id]['origin_session']."""
     from jaeger_gateway.routes_session_context import _save_all_overrides
-    from jaeger_gateway.runtime_modules.subagent_loop_builder import _build_child_skills_index
+    from jaeger_gateway.runtime_modules.subagent_loop_builder import (
+        _build_child_skills_index,
+    )
     from jaeger_gateway.store import AGENT_SESSION_ID
 
     rt = _make_rt(tmp_path)

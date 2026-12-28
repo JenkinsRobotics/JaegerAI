@@ -131,6 +131,7 @@ def has_passing_independent_verification(prop: Mapping[str, Any]) -> bool:
     try:
         rep = json.loads(str(prop.get("sandbox_report_json") or "{}"))
     except (ValueError, TypeError):
+        logger.debug("Unreadable sandbox_report_json; treating verification receipt as missing", exc_info=True)
         return False
     iv = rep.get("independent_verification") if isinstance(rep, Mapping) else None
     return isinstance(iv, Mapping) and iv.get("passed") is True
@@ -154,10 +155,10 @@ def merge_preserved_independent_verification(
 
 __all__ = [
     "LEARNING_LOOP_PROPOSAL_KINDS",
-    "has_passing_independent_verification",
-    "merge_preserved_independent_verification",
     "SkillProbeProtocol",
+    "has_passing_independent_verification",
     "materialize_skill_candidate",
+    "merge_preserved_independent_verification",
     "normalize_probe_result",
     "run_sandbox_probe_gate",
 ]

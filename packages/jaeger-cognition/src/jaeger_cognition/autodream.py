@@ -15,6 +15,7 @@ Synthesizes industry self-improvement loops safely on a single 32 GB Apple Silic
 from __future__ import annotations
 
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -25,7 +26,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from .autodream_sandbox_gate import SkillProbeProtocol, has_passing_independent_verification, merge_preserved_independent_verification, run_sandbox_probe_gate
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -300,7 +300,7 @@ class AutoDreamEngine:
                     salience=0.7,
                 )
                 nodes += 1
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         return nodes, edges
 
@@ -314,7 +314,14 @@ class AutoDreamEngine:
             return 0
         if learning_loop is not None:
             from .learning_loop_model import draft_friction_proposals_via_loop
-            return draft_friction_proposals_via_loop(self, entries, learning_loop)
+            try:
+                loop_created = draft_friction_proposals_via_loop(self, [e for e in entries if getattr(e, "scope", "") != "user_profile"], learning_loop)
+            except Exception:
+                loop_created = 0
+                logger.debug("Learning loop failed while drafting friction proposals", exc_info=True)
+            entries = [e for e in entries if getattr(e, "scope", "") == "user_profile"]
+            if len(entries) < 2:
+                return loop_created
 
         # Group friction entries by their strongest non-generic tag
         generic = {"reflexion", "failure", "correction", "owner_turn", "owner_correction", "failure_reflection", "decision_log", "user_profile"}
@@ -326,7 +333,7 @@ class AutoDreamEngine:
             tag_groups.setdefault(bucket, []).append(e)
             tag_counts[bucket] += 1
 
-        created = 0
+        created = loop_created if learning_loop is not None else 0
         for bucket, count in tag_counts.most_common(3):
             if count < 2:
                 continue
@@ -386,7 +393,7 @@ class AutoDreamEngine:
                         tags=["autodream", "self-improvement", "needs-approval"],
                         notes=f"Proposal ID: {pid}\n{rationale}\nDry-run: {dry_status}\nApprove via POST /v1/cognition/autodream/proposals/{pid}/approve",
                     )
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("Suppressed exception", exc_info=True)
         return created
 
@@ -535,7 +542,7 @@ class AutoDreamEngine:
             try:
                 preds = self._graph.synthesize_predictions(context=dict(synthesis_context or {}))
                 predictions_count = len(preds)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
         agenda = parse_heartbeat_agenda(self._heartbeat_path)
@@ -548,7 +555,7 @@ class AutoDreamEngine:
                     value={"path": str(self._heartbeat_path), "open_count": len(open_agenda), "items": open_agenda[:12]},
                     source="autodream",
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
 
         proposals_created = self._draft_friction_proposals(learning_loop=learning_loop) + self._draft_workflow_proposals()

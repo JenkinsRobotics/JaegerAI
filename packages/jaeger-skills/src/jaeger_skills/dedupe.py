@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Iterable, Sequence
 
 from .store import clean_skill_name
+
+logger = logging.getLogger(__name__)
 
 _TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
 _FRONTMATTER_NAME_RE = re.compile(r"(?m)^name:\s*\S+\s*$")
@@ -93,13 +96,13 @@ def canonicalize_learned_slug(
     try:
         return clean_skill_name(slug)
     except ValueError:
+        logger.debug("Canonical learned slug rejected by clean_skill_name", exc_info=True)
         return ""
 
 
 def _slug_tokens_from_name(name: str) -> set[str]:
     stem = str(name or "").strip().lower()
-    if stem.startswith("learned-"):
-        stem = stem[len("learned-") :]
+    stem = stem.removeprefix("learned-")
     out: set[str] = set()
     for part in _TOKEN_SPLIT_RE.split(stem):
         norm = _normalize_token(part)
@@ -170,6 +173,7 @@ def find_near_duplicate_learned_skill(
         try:
             existing_md = md_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
+            logger.debug("Could not read existing skill %s", md_path, exc_info=True)
             continue
         if not _is_auto_learned_markdown(existing_md):
             continue
@@ -215,9 +219,13 @@ def _extract_candidate_lines(markdown: str) -> list[str]:
         if rest:
             body = rest
     lines: list[str] = []
+    in_fence = False
     for raw in body.splitlines():
         s = raw.strip()
-        if not s or s.startswith("#") or s == "---":
+        if s.startswith((chr(96) * 3, "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence or not s or s.startswith("#") or s == "---":
             continue
         if s.startswith(("-", "*", "+")) or re.match(r"^\d+[.)]\s+", s):
             lines.append(s)
@@ -261,10 +269,26 @@ def merge_learned_skill_markdown(
     if not additions:
         return base, False
 
-    has_section = _REFINEMENTS_HEADING.lower() in base.lower()
-    prefix = "\n" if has_section else f"\n\n{_REFINEMENTS_HEADING}\n"
-    out = base.rstrip()
-    budget = max_chars - len(out) - len(prefix) - 1
+    base_lines = base.rstrip().splitlines()
+    section_idx = next((i for i, ln in enumerate(base_lines) if ln.strip().lower() == _REFINEMENTS_HEADING.lower()), None)
+    if section_idx is None:
+        before, after = base.rstrip(), ""
+        prefix = f"\n\n{_REFINEMENTS_HEADING}\n"
+    else:
+        end_idx = len(base_lines)
+        in_fence = False
+        for j in range(section_idx + 1, len(base_lines)):
+            st = base_lines[j].strip()
+            if st.startswith((chr(96) * 3, "~~~")):
+                in_fence = not in_fence
+                continue
+            if not in_fence and st.startswith("#"):
+                end_idx = j
+                break
+        before = "\n".join(base_lines[:end_idx]).rstrip()
+        after = "\n".join(base_lines[end_idx:]).strip("\n")
+        prefix = "\n"
+    budget = max_chars - len(before) - len(after) - len(prefix) - 2
     if budget <= 0:
         return base, False
 
@@ -280,7 +304,9 @@ def merge_learned_skill_markdown(
     if not kept:
         return base, False
 
-    merged = out + prefix + "\n".join(kept) + "\n"
+    merged = before + prefix + "\n".join(kept) + "\n"
+    if after:
+        merged += "\n" + after + "\n"
     return merged, True
 
 

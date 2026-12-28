@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
-from pathlib import Path
 import subprocess
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 for pkg_src in sorted((REPO_ROOT / "packages").glob("*/src")):
     if str(pkg_src) not in sys.path:
         sys.path.insert(0, str(pkg_src))
 
-from jaeger_orchestration.deep_research import DeepResearchEngine, run_research_battery  # noqa: E402
-from jaeger_tools.web_search import web_search  # noqa: E402
+from jaeger_orchestration.deep_research import DeepResearchEngine, run_research_battery
+from jaeger_tools.web_search import web_search
 
 DEFAULT_TOPICS: tuple[str, ...] = (
     "Python 3.12 dataclasses slots performance",
@@ -104,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             "test_identity": "scripts/run_research_battery.py::live_free_backend_research_battery",
             "environment_class": "isolated_local_cli",
             "evidence_tier": "live_free_backend_search_and_fetch",
-            "executed_utc": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            "executed_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             "git_commit": commit_sha,
             "runtime_build_id": f"0.0.9+{commit_sha[:10]} (free-backends; model=None deterministic synthesis)",
             "methodology": (

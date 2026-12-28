@@ -9,12 +9,16 @@ Uses the existing ModelPort.complete(...) contract (same interface as DeepResear
 
 from __future__ import annotations
 
-from collections import Counter
 import json
+import logging
 import re
-from typing import Any, Mapping, Sequence
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from .autodream import validate_skill_proposal
+
+logger = logging.getLogger(__name__)
 
 _CITATION_RE = re.compile(r"\[(\d+)\]")
 _FENCE_RE = re.compile(r"^\s*`{3}(?:markdown|md|yaml|json)?\s*\n(.*?)\n`{3}\s*$", re.DOTALL | re.IGNORECASE)
@@ -43,14 +47,18 @@ def strip_outer_code_fence(text: str) -> str:
 
 
 def extract_research_sources(research_payload: Any) -> list[dict[str, str]]:
-    """Extract non-empty research sources and renumber valid entries sequentially 1..N."""
+    """Extract non-empty research sources, keeping each source's original citation index.
+
+    The research report markdown cites sources by their original index, so indices are not
+    renumbered when empty sources are dropped.
+    """
     if research_payload is None:
         return []
     raw_sources: Any = None
     if isinstance(research_payload, Mapping):
         raw_sources = research_payload.get("sources")
     elif hasattr(research_payload, "sources"):
-        raw_sources = getattr(research_payload, "sources")
+        raw_sources = research_payload.sources
     if not isinstance(raw_sources, Sequence) or isinstance(raw_sources, (str, bytes)):
         return []
     out: list[dict[str, str]] = []
@@ -59,12 +67,20 @@ def extract_research_sources(research_payload: Any) -> list[dict[str, str]]:
             title = str(src.get("title") or src.get("url") or f"Source {idx}").strip()[:180]
             url = str(src.get("url") or "").strip()[:400]
             snippet = str(src.get("excerpt") or src.get("snippet") or "").strip()[:400]
+            raw_index = src.get("index")
         else:
             title = str(getattr(src, "title", "") or getattr(src, "url", "") or f"Source {idx}").strip()[:180]
             url = str(getattr(src, "url", "") or "").strip()[:400]
             snippet = str(getattr(src, "excerpt", "") or getattr(src, "snippet", "") or "").strip()[:400]
+            raw_index = getattr(src, "index", None)
+        try:
+            cite_index = int(raw_index) if raw_index is not None and str(raw_index).strip() else idx
+        except (TypeError, ValueError):
+            cite_index = idx
+        if cite_index < 1:
+            cite_index = idx
         if (url or title) and snippet:
-            out.append({"index": str(len(out) + 1), "title": title, "url": url, "snippet": snippet})
+            out.append({"index": str(cite_index), "title": title, "url": url, "snippet": snippet})
     return out
 
 
@@ -81,6 +97,61 @@ def _extract_model_text(res: Any) -> str:
     if isinstance(res, Mapping):
         return str(res.get("content") or res.get("text") or "").strip()
     return str(getattr(res, "content", "") or "").strip()
+
+
+_THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_FENCED_BLOCK_RE = re.compile(r"`{3}(?:markdown|md)?[ \t]*\n(.*?)`{3}", re.DOTALL | re.IGNORECASE)
+_FRONTMATTER_START_RE = re.compile(r"(?m)^---[ \t]*$")
+_NAME_LINE_RE = re.compile(r"(?m)^name\s*:.*$")
+MAX_CANDIDATE_CHARS = 12000
+
+
+def normalize_model_draft(text: str, slug: str) -> str:
+    """Strip reasoning blocks, preambles, and fences; force frontmatter name=slug and an autodream tag."""
+    raw = _THINK_RE.sub("", str(text or "")).strip()
+    if not raw.startswith("---"):
+        for m in _FENCED_BLOCK_RE.finditer(raw):
+            inner = m.group(1).strip()
+            if inner.startswith("---"):
+                raw = inner
+                break
+    raw = strip_outer_code_fence(raw)
+    if not raw.startswith("---"):
+        m = _FRONTMATTER_START_RE.search(raw)
+        if m is not None:
+            raw = raw[m.start():].strip()
+    if not raw.startswith("---\n"):
+        return raw
+    end = raw.find("\n---", 4)
+    if end < 0:
+        return raw
+    header = raw[4:end]
+    body = raw[end:]
+    if _NAME_LINE_RE.search(header):
+        header = _NAME_LINE_RE.sub(f"name: {slug}", header, count=1)
+    else:
+        header = f"name: {slug}\n" + header
+    lines = header.splitlines()
+    tag_idx = next((i for i, ln in enumerate(lines) if ln.strip().startswith("tags:")), None)
+    if tag_idx is None:
+        lines.append("tags:")
+        lines.append("  - autodream")
+    else:
+        tag_line = lines[tag_idx].strip()
+        if tag_line != "tags:":
+            inline = tag_line.split(":", 1)[1].strip().strip("[]")
+            items = [t.strip().strip("'\"") for t in inline.split(",") if t.strip()]
+            lines[tag_idx] = "tags:"
+            for j, item in enumerate(items):
+                lines.insert(tag_idx + 1 + j, f"  - {item}")
+        block = []
+        for ln in lines[tag_idx + 1:]:
+            if not ln.strip().startswith("- "):
+                break
+            block.append(ln.strip())
+        if "- autodream" not in block:
+            lines.insert(tag_idx + 1, "  - autodream")
+    return "---\n" + "\n".join(lines) + body
 
 
 def draft_skill_with_model(
@@ -141,7 +212,7 @@ def draft_skill_with_model(
             {"role": "user", "content": user_prompt},
         ]
     )
-    content_md = strip_outer_code_fence(_extract_model_text(res))
+    content_md = normalize_model_draft(_extract_model_text(res), slug)
     if not content_md:
         raise ValueError("Model returned empty SKILL.md draft.")
 
@@ -167,7 +238,7 @@ def _parse_verifier_json(raw_text: str) -> dict[str, Any] | None:
         if isinstance(obj, dict):
             return obj
     except ValueError:
-        pass
+        logger.debug("Verifier output was not a bare JSON object; trying embedded object", exc_info=True)
     m = _JSON_OBJ_RE.search(cleaned)
     if not m:
         return None
@@ -175,7 +246,25 @@ def _parse_verifier_json(raw_text: str) -> dict[str, Any] | None:
         obj = json.loads(m.group(0))
         return obj if isinstance(obj, dict) else None
     except ValueError:
+        logger.debug("Verifier output contained no parseable JSON object", exc_info=True)
         return None
+
+
+_CODE_BLOCK_RE = re.compile(r"`{3}.*?`{3}|~~~.*?~~~", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
+def citation_indices(content_md: str) -> list[int]:
+    """Return [n] citation indices, ignoring fenced/inline code and index expressions like items[0]."""
+    text = _CODE_BLOCK_RE.sub(" ", str(content_md or ""))
+    text = _INLINE_CODE_RE.sub(" ", text)
+    out: list[int] = []
+    for m in _CITATION_RE.finditer(text):
+        prev = text[m.start() - 1] if m.start() > 0 else ""
+        if prev and (prev.isalnum() or prev in "_])"):
+            continue
+        out.append(int(m.group(1)))
+    return out
 
 
 def verify_skill_with_model(
@@ -198,9 +287,10 @@ def verify_skill_with_model(
     citations_ok = False
     citation_reason = ""
     if has_research:
-        matches = [int(m.group(1)) for m in _CITATION_RE.finditer(content_md)]
-        invalid = sorted({n for n in matches if n < 1 or n > len(sources)})
-        valid = sorted({n for n in matches if 1 <= n <= len(sources)})
+        matches = citation_indices(content_md)
+        known_indices = {int(src["index"]) for src in sources}
+        invalid = sorted({n for n in matches if n not in known_indices})
+        valid = sorted({n for n in matches if n in known_indices})
         if invalid:
             citation_reason = f"invalid citation indices: {invalid}"
         elif not valid:
@@ -210,7 +300,9 @@ def verify_skill_with_model(
     else:
         citation_reason = "missing research sources"
 
+    within_bound = len(content_md or "") <= MAX_CANDIDATE_CHARS
     checks: dict[str, bool] = {
+        "within_size_bound": within_bound,
         "frontmatter_valid": ok_dry,
         "sandbox_safe": sandbox_safe,
         "no_boilerplate": no_boilerplate,
@@ -218,6 +310,8 @@ def verify_skill_with_model(
         "citations_valid": citations_ok,
     }
     reasons: list[str] = []
+    if not within_bound:
+        reasons.append(f"candidate_exceeds_{MAX_CANDIDATE_CHARS}_chars")
     if not ok_dry:
         reasons.append(f"dry_run_failed:{dry_reason}")
     if not sandbox_safe:
@@ -265,7 +359,7 @@ def verify_skill_with_model(
         f"Research Synthesis:\n{research_md[:1800]}\n\n"
         f"Research Sources:\n{sources_summary}\n\n"
         f"Sandbox Probe Result:\n{sandbox_summary}\n\n"
-        f"Candidate SKILL.md:\n{content_md[:3500]}\n"
+        f"Candidate SKILL.md:\n{content_md}\n"
     )
     try:
         raw_res = model.complete(
@@ -275,7 +369,8 @@ def verify_skill_with_model(
             ]
         )
         parsed = _parse_verifier_json(_extract_model_text(raw_res))
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
+        logger.debug("Independent verifier model call failed", exc_info=True)
         checks["independent_model_review"] = False
         reasons.append(f"verifier_model_error:{type(exc).__name__}")
         return False, checks, tuple(reasons)
@@ -327,6 +422,9 @@ def build_friction_gap_proposals(
     }
     tag_groups: dict[str, list[Any]] = {}
     tag_counts: Counter[str] = Counter()
+    entries = [e for e in entries if str(getattr(e, "scope", "") or "") != "user_profile"]
+    if len(entries) < 2:
+        return []
     for e in entries:
         tags = getattr(e, "tags", ()) or ()
         scope = getattr(e, "scope", "")
@@ -339,7 +437,9 @@ def build_friction_gap_proposals(
     for bucket, count in tag_counts.most_common(max_buckets):
         if count < 2:
             continue
-        clean_bucket = _SLUG_RE.sub("-", bucket.lower()).strip("-")[:36] or "reliability"
+        from .autodream import _slugify
+
+        clean_bucket = _slugify(bucket)
         slug = f"autodream-{clean_bucket}"
         if slug.lower() in existing_slugs:
             continue
@@ -366,14 +466,50 @@ def build_friction_gap_proposals(
 
 
 
+LEARNING_COOLDOWN_S = 24 * 3600.0
+_COOLDOWN_DDL = (
+    "CREATE TABLE IF NOT EXISTS autodream_learning_cooldowns "
+    "(slug TEXT PRIMARY KEY, until_ts REAL NOT NULL, reason TEXT NOT NULL DEFAULT '')"
+)
+
+
+def learning_cooldown_active(autodream: Any, slug: str, *, now: float | None = None) -> bool:
+    """Return True while slug is inside its durable learning-loop retry cooldown."""
+    import time
+
+    ts = time.time() if now is None else float(now)
+    with autodream._lock, autodream._connect() as conn:
+        conn.execute(_COOLDOWN_DDL)
+        row = conn.execute("SELECT until_ts FROM autodream_learning_cooldowns WHERE slug = ?", (slug.lower(),)).fetchone()
+    return row is not None and float(row["until_ts"]) > ts
+
+
+def record_learning_cooldown(autodream: Any, slug: str, reason: str, *, cooldown_s: float = LEARNING_COOLDOWN_S) -> None:
+    """Persist a retry cooldown for slug after a transient research/draft/verifier failure."""
+    import time
+
+    with autodream._lock, autodream._connect() as conn:
+        conn.execute(_COOLDOWN_DDL)
+        conn.execute(
+            "INSERT OR REPLACE INTO autodream_learning_cooldowns (slug, until_ts, reason) VALUES (?, ?, ?)",
+            (slug.lower(), time.time() + float(cooldown_s), str(reason or "")[:200]),
+        )
+
+
 def draft_friction_proposals_via_loop(autodream: Any, entries: Sequence[Any], learning_loop: Any) -> int:
     """Route recurring friction buckets through ClosedLearningLoop without creating duplicate proposals."""
-    with autodream._lock, autodream._connect() as conn:  # noqa: SLF001
+    with autodream._lock, autodream._connect() as conn:
         existing = {str(r["slug"] or "").lower() for r in conn.execute("SELECT slug FROM autodream_proposals").fetchall()}
     props = build_friction_gap_proposals(entries, existing_slugs=existing, max_buckets=3)
     if not props:
         return 0
-    outcomes = learning_loop.run_batch(props, max_proposals=2, max_research_attempts=2)
+    try:
+        outcomes = learning_loop.run_batch(props, max_proposals=2, max_research_attempts=2)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).debug("Learning loop failed while routing friction proposals", exc_info=True)
+        return 0
     created = 0
     card_creator = getattr(autodream, "_board_card_creator", None)
     for o in outcomes:
@@ -389,18 +525,22 @@ def draft_friction_proposals_via_loop(autodream: Any, entries: Sequence[Any], le
                     tags=["autodream", "self-improvement", "needs-decision", "needs-approval"],
                     notes=f"Proposal ID: {o.proposal_id}" + chr(10) + f"Approve via POST /v1/cognition/autodream/proposals/{o.proposal_id}/approve",
                 )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:
+                logger.debug("Could not create approval board card for %s", o.proposal_id, exc_info=True)
     return created
 
 
 __all__ = [
     "BOILERPLATE_PHRASES",
     "build_friction_gap_proposals",
+    "citation_indices",
     "draft_friction_proposals_via_loop",
     "draft_skill_with_model",
     "extract_research_markdown",
     "extract_research_sources",
+    "learning_cooldown_active",
+    "normalize_model_draft",
+    "record_learning_cooldown",
     "strip_outer_code_fence",
     "verify_skill_with_model",
 ]
