@@ -5,7 +5,7 @@ from aiohttp import web
 
 from .routes_navigation import owner_body
 
-KEYS = ('office', 'mac', 'logs', 'feed', 'creator', 'developer', 'robotics')
+KEYS = ('market', 'office', 'mac', 'logs', 'feed', 'creator', 'developer', 'robotics')
 
 
 def register_market_sidebar_routes(app, store):

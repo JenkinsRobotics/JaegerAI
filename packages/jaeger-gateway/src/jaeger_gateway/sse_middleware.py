@@ -201,6 +201,7 @@ class _SseLoopMiddleware:
                         "error": err_text,
                         "duration_ms": duration_ms,
                         "step": ctx.step,
+                        "unconfirmed": True,
                     },
                     generation=self._generation,
                 )

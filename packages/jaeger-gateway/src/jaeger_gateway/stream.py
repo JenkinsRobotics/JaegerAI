@@ -118,7 +118,7 @@ class SessionEventHub:
                 "session_id": env.session_id,
                 "generation": int(env.generation),
             }
-            if request_id and self._save_tool_receipt is not None and event in ("tool.started", "tool.completed", "tool.failed"):
+            if request_id and self._save_tool_receipt is not None and event in ("tool.started", "tool.completed", "tool.failed") and not payload.get("unconfirmed"):
                 receipt = {"status": event.removeprefix("tool.")}
                 # tool.started is published synchronously before dispatch. Persist no arguments.
                 fields = ("call_id", "tool", "step")
