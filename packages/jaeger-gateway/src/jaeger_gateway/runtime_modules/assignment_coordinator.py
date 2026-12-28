@@ -641,7 +641,7 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
     # F-022: Dispatch ready owner-origin assignments ahead of claiming/running background wakes
     # without dropping any queued background work.
     for asg in rt.assignments.list_assignments(status=("queued", "resume"), limit=16, ready_only=True):
-        if asg.board_item_id or asg.origin != "person":
+        if asg.board_item_id or asg.origin != "person" or getattr(asg, "initiated_by", "") == "background":
             continue
         if running_cnt >= 3:
             break
@@ -723,6 +723,31 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
     return {"acted": fired_any, "summary": "Dispatched due check-back/assignment" if fired_any else ""}
 
 
+
+def coordinate_bots_initiated_by(requester: str) -> str:
+    """F-022: classify who initiated a coordinate_bots dispatch.
+
+    Owner direct DMs (requester sess_bot_*) are always owner-initiated. Otherwise the
+    dispatch comes from the Chief turn that called the coordinate_bots tool: a reactive
+    system wake (ctx reactive_wake) or a scheduled routine turn (sess_job_*) is
+    background work and must not jump ahead of owner messages. With no active turn
+    context the dispatch is treated as owner-initiated (previous behavior).
+    """
+    if str(requester or "").startswith("sess_bot_"):
+        return ""
+    try:
+        from ..coordinator import ACTIVE_RUN_CONTEXT
+
+        ctx = ACTIVE_RUN_CONTEXT.get() or {}
+    except Exception:  # noqa: BLE001
+        return ""
+    if ctx.get("reactive_wake") is True:
+        return "background"
+    if str(ctx.get("session_id") or "").startswith(("sess_job_", "sess_auto_")):
+        return "background"
+    return ""
+
+
 def coordinate_bots(
     rt: Any,
     *,
@@ -789,6 +814,7 @@ def coordinate_bots(
             brief=clean_msg,
             requester=str(requester or "chief"),
             origin="person",
+            initiated_by=coordinate_bots_initiated_by(str(requester or "chief")),
             mode="consult" if consult else ("notify" if reply == "none" else "work"),
             reply=reply,
             rework=rework,
