@@ -20,11 +20,30 @@ def current_live_work_runtime() -> Any:
     return _RUNTIME
 
 
+def _without_private_text(event: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Keep chat prompts and tool output off the global event feed.
+
+    /v1/events/recent and /v1/events/global are cross-session surfaces, and the
+    workbench privacy contract forbids one project's prompt or file contents from
+    appearing there. Turn prompts (run.task) and output_preview are therefore
+    blanked on published work.* deltas; the Live Work views render the task line
+    only when it is non-empty, and the reducer only uses tool.finished to clear
+    current_tool.
+    """
+    run = body.get("run")
+    if isinstance(run, Mapping) and run.get("kind") == "turn" and run.get("task"):
+        body["run"] = {**dict(run), "task": ""}
+    if event == "work.tool.finished" and body.get("output_preview"):
+        body["output_preview"] = ""
+    return body
+
+
 def _publish(rt: Any, event: str, payload: Mapping[str, Any]) -> None:
     bus = getattr(rt, "global_bus", None)
     if bus is None or not callable(getattr(bus, "publish", None)):
         return
     body = {"schema": LIVE_WORK_SCHEMA, **dict(payload)}
+    body = _without_private_text(event, body)
     try:
         bus.publish(event, body)
     except Exception:
