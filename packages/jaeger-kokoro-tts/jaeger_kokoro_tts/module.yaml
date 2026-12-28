@@ -20,7 +20,7 @@ kind: engine
 # /act/speech/voice0/say and /act/speech/voice1/say.
 #
 # This module NO LONGER OPENS THE SPEAKER. It publishes synthesised
-# audio on /act/speaker/pcm and jaeger_os.nodes.audio_io plays it —
+# audio on /act/speaker/pcm and the JaegerAI audio path plays it —
 # which is what lets the wake chimes share the same device (they were
 # always a second producer, each opening it independently), and what
 # gives the echo canceller the played audio for free.
@@ -36,11 +36,11 @@ tools: [text_to_speech]
 factory: jaeger_kokoro_tts:make_tts_node
 config: kokoro_tts        # its group/key in the settings catalog
 # Carried over from the old plugin.yaml's `requires.libraries` block
-# (pre-0.8 M1, jaeger_os/plugins/kokoro_tts/plugin.yaml) — the
+# (pre-0.8 M1 plugin manifest) — the
 # libraries the engine actually imports at runtime. The availability
-# gate (jaeger_os/agent/availability.py) probes these with
+# check used by JaegerAI probes these with
 # importlib.util.find_spec before reporting text_to_speech available.
-# The app path publishes PCM to JaegerOS and never imports a hardware
+# The app path publishes PCM to JaegerAI and never imports a hardware
 # backend. ``sounddevice`` is only an optional standalone/dev backend;
 # requiring it here would incorrectly make the TTS engine unavailable on a
 # deployment whose AudioIONode uses AVAudio or remote hardware.

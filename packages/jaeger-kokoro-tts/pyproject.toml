@@ -4,11 +4,11 @@
 # engine module. The module IS the engine (see
 # jaeger_kokoro_tts/__init__.py). Two real consumers
 # (JaegerAI product + JP01 non-AI console) triggered the graduation to
-# its own repo (THREE_TIER_STRUCTURE.md's split triggers). Pins
-# jaeger-os ONLY — never jaeger-ai — a robot must be able to speak
-# without the AI product installed.
+# its own repo (THREE_TIER_STRUCTURE.md's split triggers). Standalone
+# JaegerAI package: bus and logging come from in-package _bus_compat.py,
+# so it does not depend on a jaeger-os wheel.
 #
-# Installs editable (PEP 660), same model as jaeger-os/jaeger-ai.
+# Installs editable (PEP 660).
 # Version single-sourced from jaeger_kokoro_tts/__init__.py; runtime
 # deps single-sourced from requirements.txt.
 
