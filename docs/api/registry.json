@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "5a5ccef20",
+  "revision": "1edd0c37a",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,

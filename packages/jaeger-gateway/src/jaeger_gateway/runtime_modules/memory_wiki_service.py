@@ -278,16 +278,20 @@ def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
     store = WorkspaceSkillStore(rt.state_dir)
     clean = str(name or "").strip()
     if clean.lower().startswith("learned-"):
+        from jaeger_skills import is_skill_disabled
+        from .skill_activation_service import effective_disabled_skill_ids
+
+        eff_disabled = effective_disabled_skill_ids(rt)
+        if is_skill_disabled(clean, disabled_ids=eff_disabled):
+            raise PermissionError(f"Skill '{clean}' is disabled; cannot save approved draft")
         existing_path = Path(rt.state_dir) / "skills" / clean / "SKILL.md"
         if existing_path.is_file():
-            from .skill_activation_service import effective_disabled_skill_ids
-
             return _merge_into_existing_learned_skill(
                 store,
                 Path(rt.state_dir),
                 clean,
                 markdown,
-                eff_disabled=effective_disabled_skill_ids(rt),
+                eff_disabled=eff_disabled,
             )
     try:
         return store.save(name=name, markdown=markdown)

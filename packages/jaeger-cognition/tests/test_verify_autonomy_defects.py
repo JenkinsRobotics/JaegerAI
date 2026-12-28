@@ -120,3 +120,55 @@ def test_d5_owner_origin_namedtuple_contributes_session_lineage() -> None:
     )
     lineage = _session_lineage(rt, "child-1")
     assert "owner-chat-session" in lineage
+
+
+def test_n1_approving_disabled_learned_skill_returns_error_without_saving(tmp_path: Path) -> None:
+    """N1: approving a draft for a disabled learned-* skill must not report saved or mark approved."""
+    import json
+    from types import SimpleNamespace
+    import pytest
+    from jaeger_cognition.autodream import AutoDreamEngine
+    from jaeger_gateway.runtime_modules.memory_wiki_service import save_auto_skill
+
+    state_dir = tmp_path / "state"
+    skill_dir = state_dir / "skills" / "learned-python-pytest"
+    skill_dir.mkdir(parents=True)
+    skill_md = skill_dir / "SKILL.md"
+    original_text = (
+        "---\nname: learned-python-pytest\ndescription: Owner pytest skill\n---\n\n"
+        "# learned-python-pytest\n\n## Procedure\n1. Keep owner instructions.\n"
+    )
+    skill_md.write_text(original_text, encoding="utf-8")
+
+    (state_dir / "phone_bridge_state.json").write_text(
+        json.dumps({"skills_disabled": {"learned-python-pytest": True}}),
+        encoding="utf-8",
+    )
+
+    rt = SimpleNamespace(state_dir=state_dir, workspace=tmp_path)
+    draft_md = (
+        "---\nname: learned-python-pytest\ndescription: Draft pytest skill\n---\n\n"
+        "# learned-python-pytest\n\n## Procedure\n1. Run pytest with -q and inspect failures.\n"
+    )
+
+    with pytest.raises(PermissionError, match="disabled"):
+        save_auto_skill(rt, "learned-python-pytest", draft_md)
+    assert skill_md.read_text(encoding="utf-8") == original_text
+
+    dream = AutoDreamEngine(
+        state_dir,
+        skill_saver=lambda slug, md: save_auto_skill(rt, slug, md),
+    )
+    prop = dream.submit_skill_proposal(
+        slug="learned-python-pytest",
+        title="Pytest draft",
+        content_md=draft_md,
+        verify=False,
+    )
+    res = dream.approve_proposal(prop["proposal_id"], require_sandbox_probe=False)
+    assert res["ok"] is False
+    assert "disabled" in res["error"].lower()
+    assert "saved" not in res
+    assert skill_md.read_text(encoding="utf-8") == original_text
+    pending = [p for p in dream.list_proposals(status="pending") if p["proposal_id"] == prop["proposal_id"]]
+    assert len(pending) == 1

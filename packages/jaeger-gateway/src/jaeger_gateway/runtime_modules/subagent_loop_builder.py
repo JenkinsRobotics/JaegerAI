@@ -452,6 +452,22 @@ def _register_report_to_parent_tool(rt: Any, child_tools: Any, child_id: str, ro
 
 
 
+def _resolve_child_origin_session(rt: Any, child_id: str, meta: Mapping[str, Any], origin: Any) -> str:
+    """Resolve the effective origin session ID for child skill/context disable inheritance."""
+    origin_sid: str | None = str(meta.get("origin_session") or "").strip() or None
+    if not origin_sid and isinstance(origin, Mapping):
+        origin_sid = str(origin.get("session_id") or "").strip() or None
+    if not origin_sid:
+        try:
+            rec = rt.subagents.get_agent(child_id) or {}
+            if isinstance(rec, Mapping):
+                origin_sid = str(rec.get("parent_id") or "").strip() or None
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not resolve subagent origin_session for %s", child_id, exc_info=True)
+            origin_sid = None
+    return origin_sid or child_id
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -614,18 +630,7 @@ def build_subagent_loop(
         if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
-    origin_sid: str | None = str(meta.get("origin_session") or "").strip() or None
-    if not origin_sid and isinstance(origin, Mapping):
-        origin_sid = str(origin.get("session_id") or "").strip() or None
-    if not origin_sid:
-        try:
-            rec = rt.subagents.get_agent(child_id) or {}
-            if isinstance(rec, Mapping):
-                origin_sid = str(rec.get("parent_id") or "").strip() or None
-        except Exception:  # noqa: BLE001
-            logger.debug("Could not resolve subagent origin_session for %s", child_id, exc_info=True)
-            origin_sid = None
-    effective_child_sid = origin_sid or child_id
+    effective_child_sid = _resolve_child_origin_session(rt, child_id, meta, origin)
     if bot is not None and origin and meta.get('specialist_binding'):
         from ..specialist_workspace import specialist_context
         role_intro += specialist_context(rt, bot, session_id=effective_child_sid)

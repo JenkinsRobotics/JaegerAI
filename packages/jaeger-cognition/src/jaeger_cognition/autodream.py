@@ -778,22 +778,19 @@ class AutoDreamEngine:
 
         saved_path = ""
         if self._skill_saver is not None:
-            res = self._skill_saver(prop["slug"], prop["content_md"])
+            try:
+                res = self._skill_saver(prop["slug"], prop["content_md"])
+            except PermissionError as exc:
+                return {"ok": False, "error": str(exc)}
             saved_path = str(res) if res else prop["slug"]
         now = time.time()
         with self._lock, self._connect() as conn:
-            conn.execute(
-                "UPDATE autodream_proposals SET status = 'approved', promotion_status = 'approved', decided_at = ? WHERE proposal_id = ?",
-                (now, proposal_id),
-            )
+            conn.execute("UPDATE autodream_proposals SET status = 'approved', promotion_status = 'approved', decided_at = ? WHERE proposal_id = ?", (now, proposal_id))
         return {"ok": True, "proposal_id": proposal_id, "slug": prop["slug"], "status": "approved", "saved": saved_path}
 
     def reject_proposal(self, proposal_id: str) -> dict[str, Any]:
         with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "UPDATE autodream_proposals SET status = 'rejected', decided_at = ? WHERE proposal_id = ?",
-                (time.time(), proposal_id),
-            )
+            cur = conn.execute("UPDATE autodream_proposals SET status = 'rejected', decided_at = ? WHERE proposal_id = ?", (time.time(), proposal_id))
             if cur.rowcount == 0:
                 return {"ok": False, "error": f"Proposal not found: {proposal_id}"}
         return {"ok": True, "proposal_id": proposal_id, "status": "rejected"}
