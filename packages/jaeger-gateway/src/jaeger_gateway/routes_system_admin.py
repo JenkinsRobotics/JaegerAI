@@ -20,6 +20,7 @@ from .machine_identity import _resolve_machine_name
 from .module_manager import ModuleManager
 from .modules import ModuleToggleRegistry
 from .routes_perception_controls import capture_enabled
+from .runtime_modules.module_status_adapter import is_module_status_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +101,7 @@ def register_system_admin_routes(
     subsystem_supervisor: Any = None,
     model_ledger: Any = None,
     models_provider: Callable[[], dict[str, Any]] | None = None,
+    status_port: Any = None,
 ) -> ModuleToggleRegistry:
     """Register `/health`, `/v1/system/*`, `/v1/diagnostics`, and `/v1/onboarding*` routes."""
     modules = modules_registry if modules_registry is not None else ModuleToggleRegistry(store.db_path.parent)
@@ -791,7 +793,11 @@ def register_system_admin_routes(
     app.router.add_get("/v1/diagnostics/summary", diagnostics_summary)
     app.router.add_post("/v1/system/diagnostics-token/rotate", rotate_diag_token)
     app.router.add_get("/v1/system/provenance", get_system_provenance)
-    _register_module_manager_routes(app, ModuleManager(store.db_path.parent, toggles=modules))
+    effective_status_port = status_port if is_module_status_enabled() else None
+    _register_module_manager_routes(
+        app,
+        ModuleManager(store.db_path.parent, toggles=modules, status_port=effective_status_port),
+    )
     return modules
 
 
