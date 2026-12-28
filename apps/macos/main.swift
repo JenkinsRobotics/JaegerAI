@@ -14,6 +14,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
     private var webView: WKWebView?
+    private var themeBridge: ThemeBridge?
     private var gatewayStatusMenuItem: NSMenuItem?
     private static let iconKey = "JaegerSelectedAppIcon"
     private static let iconChoices: [(title: String, resource: String)] = [
@@ -171,6 +172,9 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
             window.isReleasedWhenClosed = false
             window.contentView = view
             ShellChrome.apply(to: window, webView: view)
+            let bridge = ThemeBridge(gateway: gateway)
+            bridge.install(in: view, window: window)
+            themeBridge = bridge
             window.center()
             window.setFrameAutosaveName("JaegerAI")
             self.window = window
@@ -260,6 +264,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     private func switchGateway(to next: URL) {
         gateway = next
+        themeBridge?.gateway = next
         retryUntil = Date().addingTimeInterval(10)
         window?.title = windowTitle(for: next)
         gatewayStatusMenuItem?.title = "Gateway: \(GatewayConfig.displayHost(for: next))"

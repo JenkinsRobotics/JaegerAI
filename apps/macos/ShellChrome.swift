@@ -51,6 +51,122 @@ enum ShellChrome {
         }
         objc_setAssociatedObject(window, &CanvasSync.key, sync, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
+
+    /// Nexus in-app theme, posted as { "theme": "dark" | "light" | "system" }.
+    enum NexusTheme: String {
+        case dark, light, system
+    }
+
+    /// Accepts only a one-key dictionary whose theme is dark, light, or system.
+    static func parseTheme(_ body: Any) -> NexusTheme? {
+        guard let dict = body as? [String: Any], dict.count == 1,
+              let raw = dict["theme"] as? String else { return nil }
+        return NexusTheme(rawValue: raw)
+    }
+
+    /// Main frame and the loaded gateway origin only. Port 0 means the scheme default.
+    static func acceptsThemeMessage(
+        isMainFrame: Bool,
+        originProtocol: String,
+        originHost: String,
+        originPort: Int,
+        gateway: URL
+    ) -> Bool {
+        guard isMainFrame,
+              let scheme = gateway.scheme?.lowercased(),
+              let host = gateway.host?.lowercased() else { return false }
+        let expectedPort = gateway.port ?? (scheme == "https" ? 443 : 80)
+        let normalized = originPort == 0 ? (originProtocol.lowercased() == "https" ? 443 : 80) : originPort
+        return originProtocol.lowercased() == scheme
+            && originHost.lowercased() == host
+            && normalized == expectedPort
+    }
+
+    /// Applies a Nexus theme to the native frame.
+    /// dark and light pin the window appearance and both canvas colours.
+    /// system clears the pin so the window follows macOS and the existing KVO sync.
+    /// Unknown strings are ignored and return false.
+    @discardableResult
+    static func applyTheme(_ theme: String, to window: NSWindow, webView: WKWebView) -> Bool {
+        guard let parsed = NexusTheme(rawValue: theme) else { return false }
+        switch parsed {
+        case .dark:
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.backgroundColor = darkCanvas
+            webView.underPageBackgroundColor = darkCanvas
+        case .light:
+            window.appearance = NSAppearance(named: .aqua)
+            window.backgroundColor = lightCanvas
+            webView.underPageBackgroundColor = lightCanvas
+        case .system:
+            window.appearance = nil
+            window.backgroundColor = canvas
+            refreshUnderPage(window: window, webView: webView)
+        }
+        return true
+    }
+
+    private static func refreshUnderPage(window: NSWindow, webView: WKWebView) {
+        if let sync = objc_getAssociatedObject(window, &CanvasSync.key) as? CanvasSync {
+            sync.refresh()
+        } else {
+            webView.underPageBackgroundColor = resolvedCanvas(for: window.effectiveAppearance)
+        }
+    }
+}
+
+/// Receives window.webkit.messageHandlers.jaegerTheme.postMessage({ theme }).
+/// The user content controller retains the weak wrapper; the app retains this bridge.
+@MainActor
+final class ThemeBridge: NSObject, WKScriptMessageHandler {
+    var gateway: URL
+    private weak var window: NSWindow?
+
+    init(gateway: URL) {
+        self.gateway = gateway
+    }
+
+    func install(in view: WKWebView, window: NSWindow) {
+        self.window = window
+        let controller = view.configuration.userContentController
+        controller.removeScriptMessageHandler(forName: "jaegerTheme", contentWorld: .page)
+        controller.add(WeakThemeHandler(self), contentWorld: .page, name: "jaegerTheme")
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        let origin = message.frameInfo.securityOrigin
+        guard let view = message.webView, let window = view.window ?? window,
+              ShellChrome.acceptsThemeMessage(
+                isMainFrame: message.frameInfo.isMainFrame,
+                originProtocol: origin.protocol,
+                originHost: origin.host,
+                originPort: origin.port,
+                gateway: gateway
+              ),
+              let current = view.url,
+              ShellChrome.acceptsThemeMessage(
+                isMainFrame: true,
+                originProtocol: current.scheme ?? "",
+                originHost: current.host ?? "",
+                originPort: current.port ?? 0,
+                gateway: gateway
+              ),
+              let theme = ShellChrome.parseTheme(message.body) else { return }
+        ShellChrome.applyTheme(theme.rawValue, to: window, webView: view)
+    }
+}
+
+/// Breaks the retain cycle from WKUserContentController to the script handler.
+private final class WeakThemeHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(userContentController, didReceive: message)
+    }
 }
 
 /// Keeps the web view's under-page background on the Nexus canvas for the window's appearance.

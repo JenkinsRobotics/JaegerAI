@@ -176,9 +176,10 @@ def test_dark_light_canvas_uses_dynamic_token_colors():
     # refreshed whenever the window appearance changes.
     assert "webView.underPageBackgroundColor = ShellChrome.resolvedCanvas(for: window.effectiveAppearance)" in chrome
     assert "effectiveAppearance, options: [.new]" in chrome
-    # The window must not be pinned to dark; it follows the system appearance.
-    assert "darkAqua)" not in chrome.replace("bestMatch(from: [.aqua, .darkAqua])", "")
-    assert "window.appearance = nil" in chrome
+    # Initial chrome must not pin the window to dark; it follows the system appearance.
+    apply = _section(chrome, "static func apply(to window: NSWindow, webView: WKWebView)", "/// Nexus in-app theme")
+    assert "window.appearance = nil" in apply
+    assert "NSAppearance(named: .darkAqua)" not in apply
     assert "#0b0b18" not in chrome and "#121212" not in chrome and "#fcfcfc" not in chrome
 
 
@@ -861,3 +862,123 @@ def test_native_to_webui_bridge_contract_is_unchanged():
     assert 'addScriptMessageHandler(self, contentWorld: .page, name: "jaegerProject")' in picker
     assert "ProjectPicker(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)" in main
     assert "MailAuthBridge(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)" in main
+
+
+PROBE = Path(__file__).resolve().parent / "macos" / "InstalledMenuProbe.swift"
+
+
+def test_installed_menu_probe_targets_current_nexus_pages():
+    probe = PROBE.read_text()
+    for retired in ("dialog.ja-awake", "ja-awake", "Ready to wake Jaeger", "Wake Up Jaeger", "Close Awake"):
+        assert retired not in probe
+    assert 'data-slot=\\"settings-home-heading\\"' in probe
+    assert "jg-work-shell h1.jg-page-header-title" in probe
+    assert "textarea.nx-chat-input" in probe
+    assert 'perform(menu, "Settings…")' in probe
+    assert 'perform(views, "Work…")' in probe
+
+
+def test_theme_bridge_is_registered_with_a_weak_handler():
+    chrome = CHROME.read_text()
+    main = (MACOS / "main.swift").read_text()
+    assert 'name: "jaegerTheme"' in chrome
+    assert "WeakThemeHandler" in chrome
+    assert "weak var target" in chrome
+    assert "ThemeBridge(gateway: gateway)" in chrome or "let bridge = ThemeBridge(gateway: gateway)" in main
+    assert "bridge.install(in: view, window: window)" in main
+    assert "themeBridge?.gateway = next" in main
+    assert "message.frameInfo.isMainFrame" in chrome
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit theme bridge")
+def test_installed_menu_probe_compiles_with_the_mac_app(tmp_path):
+    sources = tmp_path / "sources"
+    sources.mkdir()
+    for source in sorted(MACOS.glob("*.swift")):
+        (sources / source.name).write_text(source.read_text())
+    main = sources / "main.swift"
+    main.write_text(main.read_text() + "\n" + PROBE.read_text())
+    subprocess.run(
+        ["xcrun", "swiftc", "-module-cache-path", str(tmp_path / "swift-cache"),
+         "-typecheck", *map(str, sorted(sources.glob("*.swift")))],
+        check=True, timeout=180,
+    )
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit theme bridge")
+def test_jaeger_theme_switches_dark_light_system_and_rejects_bad_payloads(tmp_path):
+    harness = tmp_path / "main.swift"
+    harness.write_text(r"""
+import AppKit
+import WebKit
+
+func hex(_ color: NSColor?, in appearance: NSAppearance) -> String {
+    guard let color else { return "nil" }
+    var out = ""
+    appearance.performAsCurrentDrawingAppearance {
+        let c = color.usingColorSpace(.sRGB)!
+        out = String(format: "#%02x%02x%02x", Int((c.redComponent * 255).rounded()),
+                     Int((c.greenComponent * 255).rounded()), Int((c.blueComponent * 255).rounded()))
+    }
+    return out
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 700),
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                      backing: .buffered, defer: false)
+window.isReleasedWhenClosed = false
+let webView = WKWebView(frame: .zero)
+ShellChrome.apply(to: window, webView: webView)
+precondition(window.appearance == nil)
+
+precondition(ShellChrome.applyTheme("dark", to: window, webView: webView))
+precondition(window.appearance?.name == .darkAqua)
+precondition(hex(window.backgroundColor, in: window.effectiveAppearance) == "#0b1018")
+precondition(hex(webView.underPageBackgroundColor, in: window.effectiveAppearance) == "#0b1018")
+
+precondition(ShellChrome.applyTheme("light", to: window, webView: webView))
+precondition(window.appearance?.name == .aqua)
+precondition(hex(window.backgroundColor, in: window.effectiveAppearance) == "#eef1f6")
+precondition(hex(webView.underPageBackgroundColor, in: window.effectiveAppearance) == "#eef1f6")
+
+precondition(ShellChrome.applyTheme("system", to: window, webView: webView))
+precondition(window.appearance == nil)
+app.appearance = NSAppearance(named: .darkAqua)
+RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+precondition(hex(window.backgroundColor, in: window.effectiveAppearance) == "#0b1018")
+precondition(hex(webView.underPageBackgroundColor, in: window.effectiveAppearance) == "#0b1018")
+app.appearance = NSAppearance(named: .aqua)
+RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+precondition(hex(window.backgroundColor, in: window.effectiveAppearance) == "#eef1f6")
+precondition(hex(webView.underPageBackgroundColor, in: window.effectiveAppearance) == "#eef1f6")
+
+precondition(ShellChrome.applyTheme("dark", to: window, webView: webView))
+precondition(!ShellChrome.applyTheme("sepia", to: window, webView: webView))
+precondition(window.appearance?.name == .darkAqua)
+precondition(hex(window.backgroundColor, in: window.effectiveAppearance) == "#0b1018")
+precondition(ShellChrome.parseTheme(["theme": "light"]) == .light)
+precondition(ShellChrome.parseTheme(["theme": "dark"]) == .dark)
+precondition(ShellChrome.parseTheme(["theme": "system"]) == .system)
+precondition(ShellChrome.parseTheme(["theme": "sepia"]) == nil)
+precondition(ShellChrome.parseTheme(["theme": "dark", "extra": "1"]) == nil)
+precondition(ShellChrome.parseTheme("dark") == nil)
+precondition(ShellChrome.parseTheme(["theme": 1]) == nil)
+
+let gateway = URL(string: "http://127.0.0.1:33418/")!
+precondition(ShellChrome.acceptsThemeMessage(isMainFrame: true, originProtocol: "http", originHost: "127.0.0.1", originPort: 33418, gateway: gateway))
+precondition(!ShellChrome.acceptsThemeMessage(isMainFrame: false, originProtocol: "http", originHost: "127.0.0.1", originPort: 33418, gateway: gateway))
+precondition(!ShellChrome.acceptsThemeMessage(isMainFrame: true, originProtocol: "http", originHost: "example.com", originPort: 33418, gateway: gateway))
+precondition(!ShellChrome.acceptsThemeMessage(isMainFrame: true, originProtocol: "https", originHost: "127.0.0.1", originPort: 33418, gateway: gateway))
+precondition(!ShellChrome.acceptsThemeMessage(isMainFrame: true, originProtocol: "http", originHost: "127.0.0.1", originPort: 8790, gateway: gateway))
+print("theme bridge ok")
+""")
+    executable = tmp_path / "theme"
+    subprocess.run(
+        ["xcrun", "swiftc", "-module-cache-path", str(tmp_path / "swift-cache"),
+         str(CHROME), str(harness), "-framework", "WebKit", "-o", str(executable)],
+        check=True, timeout=120,
+    )
+    result = subprocess.run([str(executable)], check=True, timeout=20, capture_output=True, text=True)
+    assert result.stdout.strip() == "theme bridge ok"

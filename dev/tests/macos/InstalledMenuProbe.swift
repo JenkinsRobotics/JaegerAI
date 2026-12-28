@@ -29,51 +29,58 @@ extension JaegerApp {
         func waitForAction(_ title: String) async throws {
             try await waitFor(title) { menu.item(withTitle: title)?.action != nil }
         }
-        let ready = "!!document.querySelector('.ja-awake-rail')"
-        let wakeButton = """
-            Array.from(document.querySelectorAll('[role="dialog"] button')).find(button =>
-                button.textContent.trim() === 'Wake Up Jaeger' && !button.disabled && button.getClientRects().length)
+        // Current Nexus Settings and Work are pages, not a retired awake dialog.
+        // Finish Setup only opens the window. Settings dispatches jaeger:awake, which
+        // Nexus handles by navigating to Settings. Views > Work dispatches
+        // jaeger:activity, which navigates to the Work page.
+        let nexusReady = "!!document.querySelector('textarea.nx-chat-input, section.nx-setup')"
+        let settingsPage = "!!document.querySelector('main.ns [data-slot=\"settings-home-heading\"]')"
+        let workPage = """
+            Array.from(document.querySelectorAll('.jg-work-shell h1.jg-page-header-title')).some(heading =>
+                heading.textContent.trim() === 'Work')
             """
+        let chatComposer = "!!document.querySelector('textarea.nx-chat-input')"
         try await waitForAction("Finish Setup…")
         guard menu.item(withTitle: "Wake Up") == nil else { throw failure("Premature menu Wake Up") }
         window.close()
         guard !window.isVisible else { throw failure("Close did not hide setup") }
         try perform(menu, "Finish Setup…")
-        try await waitFor("WebKit setup", seconds: 35) {
+        try await waitFor("Nexus setup window", seconds: 35) {
             guard window.isVisible else { return false }
-            return await js("document.body.innerText.includes('Ready to wake Jaeger') && !!(\(wakeButton))")
+            return await js(nexusReady)
         }
         try perform(menu, "Settings…")
         try perform(views, "Work…")
-        guard await js("!document.querySelector('dialog.ja-awake[open]') && !!(\(wakeButton))")
+        guard await js("!(\(settingsPage)) && !(\(workPage)) && (\(nexusReady))")
         else { throw failure("Menu bypassed first wake setup") }
         try mark("setup-visible")
         try await waitFor("Gateway confirmation before first Wake") {
             FileManager.default.fileExists(atPath: "setup-confirmed")
         }
-        guard menu.item(withTitle: "Finish Setup…") != nil,
-              await js("(\(wakeButton)).click(); true") else { throw failure("Missing first Wake") }
+        // Nexus no longer exposes a web control that records first_wake. The native
+        // Finish Setup item only reopens this window while first_wake is unset, so
+        // the menu stays on Finish Setup until the Gateway lifetime has started.
+        guard menu.item(withTitle: "Finish Setup…") != nil else { throw failure("Setup menu changed early") }
         try await waitForAction("Sleep")
         try await waitFor("fresh first chat") {
             await js("""
-                \(ready) && !document.querySelector('dialog.ja-awake[open]') &&
-                !document.body.innerText.includes('Ready to wake Jaeger') &&
-                !!document.querySelector('[role=textbox][contenteditable=true]') &&
-                !document.querySelector('[data-slot="aui_user-message-root"], [data-role="assistant"]')
+                \(chatComposer) && !(\(settingsPage)) && !(\(workPage)) &&
+                !document.querySelector('.nx-chat-row-user, .nx-chat-row-assistant')
                 """)
         }
-        print("PASS Finish Setup opened WebKit and Wake Up Jaeger entered a fresh chat")
+        print("PASS Finish Setup opened Nexus and the first chat is ready")
         try perform(menu, "Settings…")
-        let panel = "document.querySelector('dialog.ja-awake')"
-        try await waitFor("awake settings") {
-            await js("\(panel)?.open && \(panel).querySelector('[aria-pressed=true]')?.textContent === 'Settings'")
+        try await waitFor("Nexus settings") {
+            await js("\(settingsPage) && !(\(workPage))")
         }
         try perform(views, "Work…")
-        try await waitFor("activity dashboard") {
-            await js("\(panel)?.open && \(panel).querySelector('[aria-pressed=true]')?.textContent === 'Activity'")
+        try await waitFor("Nexus work") {
+            await js("(\(workPage)) && !(\(settingsPage))")
         }
-        _ = await js("\(panel).querySelector('[aria-label=\"Close Awake\"]').click(); true")
-        try await waitFor("panel close") { await js("!\(panel)?.open") }
+        try perform(menu, "New Chat")
+        try await waitFor("chat after settings and work") {
+            await js("\(chatComposer) && !(\(settingsPage)) && !(\(workPage))")
+        }
 
         for title in ["Miniature Scene", "Floating Companion"] {
             let start = views.item(withTitle: title)?.state
@@ -95,7 +102,7 @@ extension JaegerApp {
         _ = await js("window.testBeforeReload = true")
         try perform(menu, "Reload")
         try await waitFor("fresh WebKit document", seconds: 30) {
-            await js("!window.testBeforeReload && \(ready)")
+            await js("!window.testBeforeReload && \(nexusReady)")
         }
         window.close()
         guard !window.isVisible else { throw failure("Close did not hide window") }
