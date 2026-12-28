@@ -7,6 +7,15 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 
+# Non-Python / asset packages under packages/jaeger-* that do not use a Python
+# src/ or flat module layout, but are still included in the layering scan so any
+# helper scripts (e.g. build.py) are checked and no package silently falls out.
+NON_PYTHON_ASSET_PACKAGES: tuple[str, ...] = (
+    "jaeger-browser",
+    "jaeger-design-tokens",
+)
+
+
 def _discover_standalone_package_src_roots() -> list[str]:
     roots: list[str] = []
     packages_dir = REPO / "packages"
@@ -19,6 +28,8 @@ def _discover_standalone_package_src_roots() -> list[str]:
             roots.append(str(src_dir.relative_to(REPO)))
         elif flat_dir.is_dir():
             roots.append(str(flat_dir.relative_to(REPO)))
+        elif pkg_dir.name in NON_PYTHON_ASSET_PACKAGES:
+            roots.append(str(pkg_dir.relative_to(REPO)))
     return roots
 
 
@@ -52,6 +63,22 @@ def test_standalone_packages_have_zero_upward_or_legacy_imports() -> None:
     assert not violations, "Forbidden upward/legacy imports:\n" + "\n".join(violations)
 
 
+def test_non_gateway_standalone_packages_never_import_jaeger_gateway() -> None:
+    violations: list[str] = []
+    for rel_root in STANDALONE_PACKAGE_SRC_ROOTS:
+        if rel_root.startswith("packages/jaeger-gateway"):
+            continue
+        root = REPO / rel_root
+        for py in sorted(root.rglob("*.py")):
+            if "tests" in py.relative_to(root).parts:
+                continue
+            if "jaeger_gateway" in _imported_modules(py):
+                violations.append(str(py.relative_to(REPO)))
+    assert not violations, "Standalone packages must not import jaeger_gateway:\n" + "\n".join(
+        violations
+    )
+
+
 def test_layering_scan_covers_all_required_standalone_packages() -> None:
     scanned = set(STANDALONE_PACKAGE_SRC_ROOTS)
     for pkg in (
@@ -62,6 +89,18 @@ def test_layering_scan_covers_all_required_standalone_packages() -> None:
         "jaeger-status",
     ):
         assert f"packages/{pkg}/src" in scanned, f"{pkg} must be covered by layering scan"
+    for asset_pkg in NON_PYTHON_ASSET_PACKAGES:
+        assert f"packages/{asset_pkg}" in scanned, f"{asset_pkg} must be covered by layering scan"
+
+    # Every packages/jaeger-* directory must be represented in the scan roots.
+    covered_pkgs = {Path(r).parts[1] for r in scanned}
+    all_pkgs = {
+        p.name
+        for p in (REPO / "packages").iterdir()
+        if p.is_dir() and p.name.startswith("jaeger-")
+    }
+    uncovered = sorted(all_pkgs - covered_pkgs)
+    assert not uncovered, f"Packages outside layering scan roots: {uncovered}"
 
 
 def test_legacy_monoliths_are_deleted() -> None:
