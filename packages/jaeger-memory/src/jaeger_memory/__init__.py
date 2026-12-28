@@ -8,6 +8,7 @@ from . import (
     history_processors,
     learning,
     markdown_sync,
+    specialist_memory,
     statusbar,
     transparency,
     unified_knowledge,
@@ -42,6 +43,11 @@ from .learning import (
     LearningEntry,
     PersistentGoal,
     PersistentLearningStore,
+)
+from .specialist_memory import (
+    SpecialistMemoryNote,
+    SpecialistMemoryStore,
+    normalize_specialist_id,
 )
 from .statusbar import (
     EPHEMERAL_MARKER,
@@ -127,7 +133,11 @@ __all__ = [
     "GitCheckpointManager",
     "LocalWikiStore",
     "RegexTimeoutError",
+    "SpecialistMemoryNote",
+    "SpecialistMemoryStore",
     "SqliteStateMemory",
+    "normalize_specialist_id",
+    "specialist_memory",
     "ToolOutputOffloader",
     "TrimResult",
     "WIKI_SECTIONS",
