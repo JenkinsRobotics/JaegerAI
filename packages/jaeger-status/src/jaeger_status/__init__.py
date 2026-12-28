@@ -8,11 +8,17 @@ from .catalog import (
     parse_architecture_section8,
     parse_pyproject_jaeger_deps,
 )
+from .evaluator import compute_all_statuses, compute_module_status
 from .graph import ModuleGraph
+from .ledger import DEFAULT_LEDGER_PATH, EvidenceLedger
 
 __all__ = [
+    "DEFAULT_LEDGER_PATH",
+    "EvidenceLedger",
     "ModuleGraph",
     "build_module_nodes",
+    "compute_all_statuses",
+    "compute_module_status",
     "compute_package_content_hash",
     "discover_repo_packages",
     "find_repo_root",
