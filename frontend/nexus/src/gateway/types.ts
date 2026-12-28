@@ -441,6 +441,8 @@ export interface Gateway {
     followDefault?(sid:string|null):Promise<RoutingInfo>;
     microphoneEnabled?(): Promise<boolean>;
     transcribe(clip:Blob,signal:AbortSignal):Promise<string>;
+    speak?(text:string,opts?:{voice?:string;format?:'pcm'|'wav'|'mp3';signal?:AbortSignal}):Promise<{pcm?:string;rate?:number;data_url?:string;provider?:string}>;
+    openSpeakStream?():WebSocket;
     steer(sid:string,prompt:string):Promise<void>;
   };
   workspace?: {

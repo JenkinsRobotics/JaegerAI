@@ -124,3 +124,13 @@ export function voice() {
     },
   };
 }
+
+export type VoiceSpeaker = ReturnType<typeof voice>;
+
+let _sharedSpeaker: VoiceSpeaker | null = null;
+
+/** Shared Web Audio PCM speaker driving both Nexus chat TTS and AvatarPanel lip-sync. */
+export function getSharedSpeaker(): VoiceSpeaker {
+  if (!_sharedSpeaker) _sharedSpeaker = voice();
+  return _sharedSpeaker;
+}

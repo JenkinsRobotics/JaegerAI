@@ -1,8 +1,8 @@
-// Real-time hands-free Voice Conversation engine for Nexus:
-// 1. Adaptive Web Audio VAD with 350ms pre-roll ring buffer (zero clipped first words)
-// 2. Full-duplex barge-in: speaking over Jaeger interrupts Kokoro playback + active Gateway run
-// 3. Ordered sentence-streaming Kokoro TTS: speaks the first sentence in ~1.5-3s instead of
-//    waiting for the full turn to finish, stripping markdown so speech sounds natural.
+// Real-time hands-free Full-Duplex Voice Conversation engine for Nexus:
+// 1. AudioWorkletNode capture (with clean ScriptProcessorNode fallback) + adaptive Web Audio VAD
+//    with 350ms pre-roll ring buffer (zero clipped first words)
+// 2. Full-duplex barge-in: speaking over Jaeger interrupts Kokoro PCM playback + active Gateway run
+// 3. Ordered sentence-streaming Kokoro MLX TTS over /api/audio/speak-stream WebSocket (with HTTP fallback)
 import { pcm16k } from './attach.ts';
 
 export type VoicePhase = 'off' | 'listening' | 'hearing' | 'thinking' | 'speaking';
@@ -26,7 +26,6 @@ export function cleanSpeechText(raw: string): string {
 export function extractReadySentences(buffer: string, minChars = 28): [string[], string] {
   const ready: string[] = [];
   let rest = buffer;
-  // Split after sentence-ending punctuation followed by whitespace, or on blank-line paragraph break
   const re = /([\s\S]*?(?:[.!?](?=\s|$)|\n\n))([\s\S]*)/;
   while (rest.length >= minChars) {
     const m = re.exec(rest);
@@ -34,7 +33,6 @@ export function extractReadySentences(buffer: string, minChars = 28): [string[],
     const candidate = m[1].trim();
     const tail = m[2];
     if (candidate.length < minChars && tail.length > 0 && !candidate.endsWith('\n\n')) {
-      // Accumulate tiny fragments ("OK.", "1.") with the next sentence for natural cadence
       const m2 = re.exec(tail);
       if (!m2) break;
       const joined = `${candidate} ${m2[1].trim()}`.trim();
@@ -49,6 +47,42 @@ export function extractReadySentences(buffer: string, minChars = 28): [string[],
     rest = tail;
   }
   return [ready, rest];
+}
+
+/** Wrap base64-encoded 16-bit little-endian mono PCM into a standard RIFF WAV Blob (zero ffmpeg needed on gateway). */
+export function pcm16Base64ToWavBlob(pcmBase64: string, sampleRate = 16000): Blob {
+  const raw = atob(pcmBase64);
+  const pcmLen = raw.length;
+  const buf = new ArrayBuffer(44 + pcmLen);
+  const view = new DataView(buf);
+  const writeStr = (offset: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + pcmLen, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // byte rate
+  view.setUint16(32, 2, true); // block align
+  view.setUint16(34, 16, true); // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, pcmLen, true);
+  const out = new Uint8Array(buf, 44);
+  for (let i = 0; i < pcmLen; i++) out[i] = raw.charCodeAt(i);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let out = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    out += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(out);
 }
 
 export interface SentenceStreamer {
@@ -83,7 +117,6 @@ export function createSentenceStreamer(opts: {
     const myGen = gen;
     inflight += 1;
     opts.onSpeakingChange?.(true);
-    // Start synthesis immediately for low latency, but play in strict FIFO order via `chain`
     const synthPromise = opts.synthesize(clip).catch(() => ({ pcm: undefined, rate: undefined }));
     chain = chain.then(async () => {
       try {
@@ -115,7 +148,6 @@ export function createSentenceStreamer(opts: {
         enqueue(rawBuf);
         rawBuf = '';
       } else if (spokenChars === 0 && finalText?.trim()) {
-        // Fallback if backend sent whole reply without streaming deltas
         const [ready, rest] = extractReadySentences(finalText, 24);
         for (const s of ready) enqueue(s);
         if (rest.trim()) enqueue(rest);
@@ -132,13 +164,244 @@ export function createSentenceStreamer(opts: {
   };
 }
 
-export interface VoiceConversationHandle {
-  stop: () => Promise<void>;
-  setMuted: (muted: boolean) => void;
+export interface SpeakStreamSocketLike {
+  readyState: number;
+  binaryType?: string;
+  onopen: ((ev: never) => void) | null;
+  onmessage: ((ev: MessageEvent) => void) | null;
+  onerror: ((ev: never) => void) | null;
+  onclose: ((ev: never) => void) | null;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export interface SpeakStreamPlayer {
+  speakSentence(text: string, voice?: string): Promise<void>;
+  bargeIn(): void;
+  close(): void;
 }
 
 /**
+ * Streaming Kokoro MLX TTS client over /api/audio/speak-stream WebSocket:
+ * - Plays incremental 24 kHz mono PCM16 binary chunks directly into `playPcm` as Kokoro generates them
+ * - Sends `{ type: "barge_in" }` over the WS and immediately stops local playback on interruption
+ * - Falls back cleanly to HTTP `fallbackSpeak` if the WebSocket cannot connect
+ */
+export function createSpeakStreamPlayer(opts: {
+  openSocket?: () => SpeakStreamSocketLike;
+  fallbackSpeak?: (text: string, voice?: string, signal?: AbortSignal) => Promise<{ pcm?: string; rate?: number }>;
+  playPcm: (pcmBase64: string, rate: number) => void;
+  stopPlayback: () => void;
+}): SpeakStreamPlayer {
+  let ws: SpeakStreamSocketLike | null = null;
+  let wsReady: Promise<SpeakStreamSocketLike | null> | null = null;
+  let gen = 0;
+  let httpAbort: AbortController | null = null;
+  let activeResolve: (() => void) | null = null;
+  let activeRate = 24000;
+  let activeTailByte: number | null = null;
+
+  const finishActive = () => {
+    activeTailByte = null;
+    const done = activeResolve;
+    activeResolve = null;
+    done?.();
+  };
+
+  const dropSocket = () => {
+    if (ws) {
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.onclose = null;
+      try { ws.close(); } catch { /* already closed */ }
+    }
+    ws = null;
+    wsReady = null;
+    finishActive();
+  };
+
+  const ensureSocket = (): Promise<SpeakStreamSocketLike | null> => {
+    if (!opts.openSocket) return Promise.resolve(null);
+    if (ws && ws.readyState === 1) return Promise.resolve(ws);
+    if (wsReady) return wsReady;
+    wsReady = new Promise<SpeakStreamSocketLike | null>((resolve) => {
+      let sock: SpeakStreamSocketLike;
+      try {
+        sock = opts.openSocket!();
+      } catch {
+        wsReady = null;
+        resolve(null);
+        return;
+      }
+      sock.binaryType = 'arraybuffer';
+      let settled = false;
+      const settle = (value: SpeakStreamSocketLike | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      sock.onopen = () => {
+        ws = sock;
+        settle(sock);
+      };
+      sock.onerror = () => {
+        if (!settled) {
+          ws = null;
+          wsReady = null;
+          settle(null);
+        }
+        finishActive();
+      };
+      sock.onclose = () => {
+        if (ws === sock) {
+          ws = null;
+          wsReady = null;
+        }
+        if (!settled) settle(null);
+        finishActive();
+      };
+    });
+    return wsReady;
+  };
+
+  return {
+    async speakSentence(text: string, voice = ''): Promise<void> {
+      const clean = cleanSpeechText(text);
+      if (!clean) return;
+      const myGen = gen;
+      const sock = await ensureSocket();
+      if (myGen !== gen) return;
+      if (sock && sock.readyState === 1) {
+        activeRate = 24000;
+        activeTailByte = null;
+        await new Promise<void>((resolve) => {
+          activeResolve = resolve;
+          sock.onmessage = (ev) => {
+            if (myGen !== gen) {
+              finishActive();
+              return;
+            }
+            const data = ev.data;
+            if (typeof data === 'string') {
+              try {
+                const msg = JSON.parse(data) as { type?: string; sample_rate?: number };
+                if (msg.type === 'meta' && typeof msg.sample_rate === 'number') {
+                  activeRate = msg.sample_rate;
+                } else if (msg.type === 'done' || msg.type === 'cancelled' || msg.type === 'error') {
+                  finishActive();
+                }
+              } catch { /* ignore malformed frame */ }
+              return;
+            }
+            const pushBytes = (raw: Uint8Array) => {
+              if (myGen !== gen || !raw.length) return;
+              let bytes = raw;
+              if (activeTailByte !== null) {
+                const merged = new Uint8Array(raw.length + 1);
+                merged[0] = activeTailByte;
+                merged.set(raw, 1);
+                activeTailByte = null;
+                bytes = merged;
+              }
+              if (bytes.length % 2 === 1) {
+                activeTailByte = bytes[bytes.length - 1];
+                bytes = bytes.subarray(0, bytes.length - 1);
+              }
+              if (bytes.length >= 2) {
+                opts.playPcm(bytesToBase64(bytes), activeRate);
+              }
+            };
+            if (data instanceof ArrayBuffer) {
+              pushBytes(new Uint8Array(data));
+            } else if (ArrayBuffer.isView(data)) {
+              pushBytes(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+            } else if (typeof Blob !== 'undefined' && data instanceof Blob) {
+              void data.arrayBuffer().then((ab) => pushBytes(new Uint8Array(ab)));
+            }
+          };
+          try {
+            sock.send(JSON.stringify({ type: 'speak', text: clean, voice, format: 'pcm' }));
+          } catch {
+            dropSocket();
+          }
+        });
+        return;
+      }
+
+      if (opts.fallbackSpeak) {
+        httpAbort?.abort();
+        const ctl = new AbortController();
+        httpAbort = ctl;
+        try {
+          const res = await opts.fallbackSpeak(clean, voice, ctl.signal);
+          if (myGen === gen && res?.pcm) {
+            opts.playPcm(res.pcm, res.rate || 24000);
+          }
+        } catch { /* aborted or unavailable */ }
+      }
+    },
+
+    bargeIn() {
+      gen += 1;
+      httpAbort?.abort();
+      httpAbort = null;
+      opts.stopPlayback();
+      if (ws && ws.readyState === 1) {
+        try { ws.send(JSON.stringify({ type: 'barge_in' })); } catch { /* ignore */ }
+      }
+      finishActive();
+    },
+
+    close() {
+      gen += 1;
+      httpAbort?.abort();
+      httpAbort = null;
+      opts.stopPlayback();
+      dropSocket();
+    },
+  };
+}
+
+export interface VoiceConversationHandle {
+  stop: () => Promise<void>;
+  setMuted: (muted: boolean) => void;
+  flushUtterance: () => void;
+  readonly captureBackend: 'worklet' | 'script_processor';
+}
+
+const VAD_WORKLET_SOURCE = `
+class JaegerVadCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buf = new Float32Array(2048);
+    this._offset = 0;
+  }
+  process(inputs) {
+    const channel = inputs[0] && inputs[0][0];
+    if (!channel || !channel.length) return true;
+    let i = 0;
+    while (i < channel.length) {
+      const take = Math.min(channel.length - i, 2048 - this._offset);
+      this._buf.set(channel.subarray(i, i + take), this._offset);
+      this._offset += take;
+      i += take;
+      if (this._offset >= 2048) {
+        const frame = this._buf;
+        this._buf = new Float32Array(2048);
+        this._offset = 0;
+        this.port.postMessage(frame, [frame.buffer]);
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('jaeger-vad-capture', JaegerVadCaptureProcessor);
+`;
+
+/**
  * Continuous hands-free VAD microphone session:
+ * - Uses AudioWorkletNode (off-main-thread capture) with clean fallback to ScriptProcessorNode
  * - Calibrates ambient room noise floor automatically
  * - Keeps a 350ms pre-roll ring buffer so the start of speech is never clipped
  * - Triggers `onBargeIn()` when the user speaks over active TTS playback
@@ -152,7 +415,7 @@ export async function startVoiceConversation(opts: {
   onVadState: (state: 'listening' | 'hearing') => void;
   onLevel?: (level: number) => void;
 }): Promise<VoiceConversationHandle> {
-  const device = localStorage.getItem('jaeger.webui.microphone');
+  const device = typeof localStorage !== 'undefined' ? localStorage.getItem('jaeger.webui.microphone') : null;
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       ...(device ? { deviceId: { ideal: device } } : {}),
@@ -165,7 +428,8 @@ export async function startVoiceConversation(opts: {
   if (ctx.state === 'suspended') await ctx.resume();
   const sampleRate = ctx.sampleRate;
   const src = ctx.createMediaStreamSource(stream);
-  const node = ctx.createScriptProcessor(2048, 1, 1);
+  const silentSink = ctx.createGain();
+  silentSink.gain.value = 0;
 
   const frameMs = (2048 / sampleRate) * 1000;
   const preRollMaxFrames = Math.max(3, Math.ceil(360 / frameMs));
@@ -191,17 +455,15 @@ export async function startVoiceConversation(opts: {
       offset += chunk.length;
     }
     speechChunks = [];
-    // Require at least ~260ms of real audio before sending to Whisper STT
     if (total < sampleRate * 0.26) return;
     opts.onUtterance(pcm16k(merged, sampleRate));
   };
 
-  node.onaudioprocess = ev => {
+  const processFrame = (input: Float32Array) => {
     if (closed || muted) {
       opts.onLevel?.(0);
       return;
     }
-    const input = ev.inputBuffer.getChannelData(0);
     let sumSq = 0;
     for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
     const rms = Math.sqrt(sumSq / input.length);
@@ -223,29 +485,28 @@ export async function startVoiceConversation(opts: {
         consecutiveLoudMs += frameMs;
         const onsetRequiredMs = speakingNow ? 220 : 140;
         if (consecutiveLoudMs >= onsetRequiredMs) {
-          // If assistant is currently speaking or busy, trigger instant barge-in!
-          if ((speakingNow || busyNow) && Date.now() > bargeInCooldownUntil) {
-            bargeInCooldownUntil = Date.now() + 900;
-            opts.onBargeIn();
-          }
           inSpeech = true;
           speechMs = consecutiveLoudMs;
           silenceMs = 0;
-          speechChunks = [...preRoll];
+          speechChunks = preRoll.slice();
           preRoll.length = 0;
+          if ((speakingNow || busyNow) && Date.now() >= bargeInCooldownUntil) {
+            bargeInCooldownUntil = Date.now() + 900;
+            opts.onBargeIn();
+          }
           opts.onVadState('hearing');
         }
       } else {
         consecutiveLoudMs = 0;
         if (!speakingNow) {
-          // Slowly adapt ambient noise floor while quiet
-          noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.03) * 0.04;
+          noiseFloor = noiseFloor * 0.96 + rms * 0.04;
+          if (noiseFloor < 0.004) noiseFloor = 0.004;
+          if (noiseFloor > 0.03) noiseFloor = 0.03;
         }
       }
       return;
     }
 
-    // Currently capturing active user speech
     speechChunks.push(copy);
     speechMs += frameMs;
     if (rms > baseThresh * 0.78) {
@@ -254,8 +515,8 @@ export async function startVoiceConversation(opts: {
       silenceMs += frameMs;
     }
 
-    // End of utterance after ~950ms natural silence, or hard cap at 25s
-    if (silenceMs >= 950 || speechMs >= 25_000) {
+    const silenceNeededMs = speechMs > 1600 ? 780 : 950;
+    if (silenceMs >= silenceNeededMs || speechMs >= 16000) {
       inSpeech = false;
       consecutiveLoudMs = 0;
       silenceMs = 0;
@@ -265,38 +526,99 @@ export async function startVoiceConversation(opts: {
     }
   };
 
-  const silentGain = ctx.createGain();
-  silentGain.gain.value = 0;
-  src.connect(node);
-  node.connect(silentGain);
-  silentGain.connect(ctx.destination);
+  let captureBackend: 'worklet' | 'script_processor' = 'script_processor';
+  let workletNode: AudioWorkletNode | null = null;
+  let scriptNode: ScriptProcessorNode | null = null;
+  let workletUrl: string | null = null;
+
+  const canUseWorklet =
+    typeof AudioWorkletNode !== 'undefined' &&
+    Boolean(ctx.audioWorklet) &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function';
+
+  if (canUseWorklet) {
+    try {
+      workletUrl = URL.createObjectURL(new Blob([VAD_WORKLET_SOURCE], { type: 'application/javascript' }));
+      await ctx.audioWorklet.addModule(workletUrl);
+      workletNode = new AudioWorkletNode(ctx, 'jaeger-vad-capture', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        channelCount: 1,
+      });
+      workletNode.port.onmessage = (ev: MessageEvent<Float32Array>) => {
+        if (ev.data instanceof Float32Array) processFrame(ev.data);
+      };
+      src.connect(workletNode);
+      workletNode.connect(silentSink);
+      silentSink.connect(ctx.destination);
+      captureBackend = 'worklet';
+    } catch {
+      if (workletUrl) {
+        URL.revokeObjectURL(workletUrl);
+        workletUrl = null;
+      }
+      workletNode = null;
+    }
+  }
+
+  if (!workletNode) {
+    scriptNode = ctx.createScriptProcessor(2048, 1, 1);
+    scriptNode.onaudioprocess = (ev) => {
+      processFrame(ev.inputBuffer.getChannelData(0));
+    };
+    src.connect(scriptNode);
+    scriptNode.connect(silentSink);
+    silentSink.connect(ctx.destination);
+    captureBackend = 'script_processor';
+  }
+
   opts.onVadState('listening');
 
   return {
+    captureBackend,
     setMuted(m: boolean) {
-      muted = Boolean(m);
-      if (muted) {
-        preRoll.length = 0;
+      muted = m;
+      if (m) {
+        inSpeech = false;
         consecutiveLoudMs = 0;
-        silenceMs = 0;
-        speechMs = 0;
-        if (inSpeech) {
-          inSpeech = false;
-          speechChunks = [];
-          opts.onVadState('listening');
-        }
+        speechChunks = [];
+        preRoll.length = 0;
+        opts.onLevel?.(0);
       }
     },
+    flushUtterance() {
+      if (closed || !inSpeech) return;
+      inSpeech = false;
+      consecutiveLoudMs = 0;
+      silenceMs = 0;
+      speechMs = 0;
+      opts.onVadState('listening');
+      emitUtterance();
+    },
     async stop() {
-      if (closed) return;
       closed = true;
-      preRoll.length = 0;
+      inSpeech = false;
+      consecutiveLoudMs = 0;
       speechChunks = [];
-      node.onaudioprocess = null;
+      preRoll.length = 0;
       opts.onLevel?.(0);
-      try { node.disconnect(); } catch { /* ignore */ }
-      try { silentGain.disconnect(); } catch { /* ignore */ }
       try { src.disconnect(); } catch { /* ignore */ }
+      if (workletNode) {
+        workletNode.port.onmessage = null;
+        try { workletNode.disconnect(); } catch { /* ignore */ }
+        workletNode = null;
+      }
+      if (scriptNode) {
+        scriptNode.onaudioprocess = null;
+        try { scriptNode.disconnect(); } catch { /* ignore */ }
+        scriptNode = null;
+      }
+      if (workletUrl) {
+        URL.revokeObjectURL(workletUrl);
+        workletUrl = null;
+      }
+      try { silentSink.disconnect(); } catch { /* ignore */ }
       stream.getTracks().forEach(t => { try { t.stop(); } catch { /* ignore */ } });
       try { await ctx.close(); } catch { /* ignore */ }
     },

@@ -1212,6 +1212,31 @@ export class RestClient {
       if(!response.ok||!result.transcript?.trim())throw new Error(result.error||result.notice||'No speech detected.');
       return String(result.transcript).trim();
     },
+    speak:async (text:string,opts?:{voice?:string;format?:'pcm'|'wav'|'mp3';signal?:AbortSignal})=>{
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+      if (this.authToken) headers.Authorization = `Bearer ${this.authToken}`;
+      const response = await this.fetchImpl(this.base + '/api/audio/speak', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ text, voice: opts?.voice || '', format: opts?.format || 'pcm' }),
+        signal: opts?.signal,
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'Local speech synthesis failed.');
+      return {
+        pcm: typeof result.pcm === 'string' ? result.pcm : undefined,
+        rate: typeof result.rate === 'number' ? result.rate : (typeof result.sample_rate === 'number' ? result.sample_rate : 24000),
+        data_url: typeof result.data_url === 'string' ? result.data_url : undefined,
+        provider: typeof result.provider === 'string' ? result.provider : undefined,
+      };
+    },
+    openSpeakStream:()=>{
+      const wsBase = this.base.replace(/^http/i, 'ws');
+      const url = this.authToken
+        ? `${wsBase}/api/audio/speak-stream?token=${encodeURIComponent(this.authToken)}`
+        : `${wsBase}/api/audio/speak-stream`;
+      return new WebSocket(url);
+    },
     steer:async (sid:string,prompt:string)=>{
       const result=await this.call<Json>('POST',`/v1/sessions/${encodeURIComponent(sid)}/steer`,{prompt,existing_only:true});
       if(result.steered!==true)throw new Error('Reply no longer accepts steering.');

@@ -52,7 +52,7 @@ import type { Target } from './status/FooterMenu.tsx';
 import { useMarketTabs } from './app-shell/useMarketTabs.ts';
 import { useSettingsAppearance } from './settings/preferences.ts';
 import { SettingsHome } from './settings/SettingsHome.tsx';
-import { voice } from './voice.ts';
+import { getSharedSpeaker } from './voice.ts';
 
 import NavAgents from './destinations/agents.tsx';
 import NavConnections from './destinations/connections.tsx';
@@ -74,7 +74,7 @@ const LazyLogs = lazy(() => import('./Logs.tsx').then((m) => ({ default: m.Logs 
 // Single authoritative Gateway client and Application Runtime outside React component lifecycles.
 const gateway = createGateway();
 const runtime = new JaegerAppRuntime(gateway);
-const speaker = voice();
+const speaker = getSharedSpeaker();
 
 import {NavIcon} from './registry/NavIcon.tsx';
 const Home = lazy(()=>import('./overview/Home.tsx'));

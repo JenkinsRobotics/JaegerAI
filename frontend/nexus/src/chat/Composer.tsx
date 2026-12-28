@@ -145,7 +145,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const savedEffort = effortFromValue(state.routing?.reasoning_effort);
   const shownEffort = visibleEffort(savedEffort, effortSave);
   const prompt = withAttachments(text, docs) || (images.length ? 'Describe the attached images.' : '');
-  const voice = useBarVoice(state, api, setNotice, (s) => { setText((t) => (t ? t + ' ' + s : s)); textarea.current?.focus(); }, (s) => onSend(s, []));
+  const voice = useBarVoice(state, api, setNotice, (s) => { setText((t) => (t ? t + ' ' + s : s)); textarea.current?.focus(); }, (s) => onSend(s, []), onStop);
   const lock = reading || sending || offline;
 
   const session = useRef(sid);
@@ -510,6 +510,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             </>
           )}
           {menu === 'voice' && <>
+            <button role="switch" aria-checked={voice.mode === 'talk'} disabled={!!voice.mode && voice.mode !== 'talk'} onClick={() => { close(); if (voice.mode === 'talk') voice.stop(); else void voice.start('talk'); }}><i /><span>Talk mode (hands-free)<small>Full-duplex MLX voice with instant barge-in.</small></span></button>
             <button onClick={() => { close(); voice.mode === 'dictate' ? voice.finish() : void voice.start('dictate'); }}><Mic size={14} />{voice.mode === 'dictate' ? 'Finish dictation' : 'Dictate message'}</button>
             <button role="switch" aria-checked={voice.mode === 'wake'} disabled={!!voice.mode && voice.mode !== 'wake'} onClick={() => { if (voice.mode === 'wake') voice.stop(); else void voice.start('wake'); }}><i /><span>Wake word<small>Say “Hey Jaeger” and a message to draft it. Listens while this tab is visible.</small></span></button>
             <button role="switch" aria-checked={voice.read} onClick={() => voice.setRead(!voice.read)}><i />Read replies aloud</button>

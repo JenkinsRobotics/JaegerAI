@@ -3,19 +3,35 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
-import shutil
-from pathlib import Path
 import json
 import logging
+import shutil
+import threading
 import time
 import uuid
-from typing import Any, Callable
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 from aiohttp import WSMsgType, web
 
-from .phone_api_state import PhoneBridgeState, json_error, no_store_json, read_json_object
-from ...routes_chat_audio import _synthesize_mp3_local
+from ...local_voice_mlx import (
+    KOKORO_SAMPLE_RATE,
+    active_stt_provider,
+    kokoro_mlx_available,
+    pcm16_to_mp3,
+    pcm16_to_wav,
+    synthesize_audio,
+    synthesize_pcm_stream,
+)
+from .phone_api_state import (
+    PhoneBridgeState,
+    json_error,
+    no_store_json,
+    read_json_object,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +88,6 @@ def register_phone_local_models_and_audio_routes(
     workspace_root: Path | None = None,
 ) -> None:
     """Register Jaeger-backed /api/local-models/* and /api/audio/*-stream routes."""
-    synth = synthesize_fn or _synthesize_mp3_local
 
     async def local_catalog(request: web.Request) -> web.Response:
         await require_auth(request)
@@ -297,53 +312,216 @@ def register_phone_local_models_and_audio_routes(
     app.router.add_post("/api/local-models/runtime/install", local_runtime_install)
     app.router.add_post("/api/local-models/sideload", local_sideload)
 
-    _register_audio_stream_routes(app, require_auth=require_auth, synth=synth, transcribe_clip_fn=transcribe_clip_fn)
+    _register_audio_stream_routes(app, require_auth=require_auth, custom_synth=synthesize_fn, transcribe_clip_fn=transcribe_clip_fn)
 
 
-def _register_audio_stream_routes(
-    app: web.Application,
+
+def _make_speak_stream_handler(
     *,
     require_auth: Callable[[web.Request], Any],
-    synth: Callable[..., bytes],
-    transcribe_clip_fn: Callable[..., dict[str, Any]] | None,
-) -> None:
+    custom_synth: Callable[..., bytes] | None,
+) -> Callable[[web.Request], Any]:
     async def speak_stream_ws(request: web.Request) -> web.StreamResponse:
         await require_auth(request)
         ws = web.WebSocketResponse(max_msg_size=4 * 1024 * 1024)
         await ws.prepare(request)
-        async for msg in ws:
-            if msg.type != WSMsgType.TEXT:
-                continue
-            try:
-                payload = json.loads(msg.data)
-            except ValueError:
-                await ws.send_json({"type": "error", "detail": "Invalid JSON payload."})
-                continue
-            msg_type = str(payload.get("type") or "").strip().lower()
-            if msg_type in ("cancel", "stop", "barge_in"):
-                await ws.send_json({"type": "cancelled"})
-                continue
-            text = str(payload.get("text") or "").strip()
-            voice = str(payload.get("voice") or "").strip()
-            if not text:
-                await ws.send_json({"type": "error", "detail": "text is required."})
-                continue
-            try:
-                audio = await asyncio.to_thread(synth, text, voice=voice)
-            except Exception as exc:
-                logger.exception("Local TTS stream failed")
+        send_lock = asyncio.Lock()
+        active_task: asyncio.Task[None] | None = None
+        active_cancel: threading.Event | None = None
+
+        async def _send_json_safe(data: dict[str, Any]) -> None:
+            async with send_lock:
                 if not ws.closed:
-                    await ws.send_json({"type": "error", "detail": f"Local TTS failed: {exc}"})
-                continue
-            chunk_size = 32768
-            for i in range(0, len(audio), chunk_size):
-                if ws.closed:
-                    break
-                await ws.send_bytes(audio[i : i + chunk_size])
-            if not ws.closed:
-                await ws.send_json({"type": "done", "bytes": len(audio), "mime_type": "audio/mpeg", "provider": "macos_say"})
+                    await ws.send_json(data)
+
+        async def _send_bytes_safe(data: bytes) -> None:
+            async with send_lock:
+                if not ws.closed:
+                    await ws.send_bytes(data)
+
+        async def _cancel_active() -> None:
+            nonlocal active_task, active_cancel
+            if active_cancel is not None:
+                active_cancel.set()
+            task = active_task
+            active_task = None
+            active_cancel = None
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+        async def _stream_kokoro_pcm(
+            text: str, voice: str, cancel_ev: threading.Event,
+        ) -> tuple[int, int, str]:
+            loop = asyncio.get_running_loop()
+            queue: asyncio.Queue[tuple[bytes, int, str] | BaseException | None] = asyncio.Queue(maxsize=16)
+
+            def _produce() -> None:
+                try:
+                    for item in synthesize_pcm_stream(text, voice=voice, cancel_event=cancel_ev):
+                        if cancel_ev.is_set():
+                            break
+                        loop.call_soon_threadsafe(queue.put_nowait, item)
+                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    loop.call_soon_threadsafe(queue.put_nowait, exc)
+                finally:
+                    loop.call_soon_threadsafe(queue.put_nowait, None)
+
+            worker = loop.run_in_executor(None, _produce)
+            total_bytes = 0
+            sr = KOKORO_SAMPLE_RATE
+            provider = "kokoro_mlx"
+            meta_sent = False
+            try:
+                while True:
+                    if cancel_ev.is_set() or ws.closed:
+                        break
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    if isinstance(item, BaseException):
+                        raise item
+                    pcm_chunk, chunk_sr, chunk_provider = item
+                    sr = chunk_sr
+                    provider = chunk_provider
+                    if not meta_sent:
+                        meta_sent = True
+                        await _send_json_safe({
+                            "type": "meta",
+                            "mime_type": "audio/pcm",
+                            "sample_rate": sr,
+                            "provider": provider,
+                        })
+                    for i in range(0, len(pcm_chunk), 32768):
+                        if cancel_ev.is_set() or ws.closed:
+                            return total_bytes, sr, provider
+                        part = pcm_chunk[i : i + 32768]
+                        await _send_bytes_safe(part)
+                        total_bytes += len(part)
+                return total_bytes, sr, provider
+            finally:
+                cancel_ev.set()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await worker
+
+        async def _run_speak(text: str, voice: str, fmt: str, cancel_ev: threading.Event) -> None:
+            try:
+                if custom_synth is None and fmt == "pcm" and kokoro_mlx_available():
+                    try:
+                        total, sr, provider = await _stream_kokoro_pcm(text, voice, cancel_ev)
+                        if not cancel_ev.is_set() and not ws.closed:
+                            await _send_json_safe({
+                                "type": "done",
+                                "bytes": total,
+                                "mime_type": "audio/pcm",
+                                "sample_rate": sr,
+                                "provider": provider,
+                            })
+                        return
+                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                        if cancel_ev.is_set() or ws.closed:
+                            return
+                        logger.warning("Kokoro MLX PCM stream failed, falling back: %s", exc)
+
+                if custom_synth is not None:
+                    audio = await asyncio.to_thread(custom_synth, text, voice=voice)
+                    mime_type, provider, sr = "audio/mpeg", "custom", KOKORO_SAMPLE_RATE
+                elif kokoro_mlx_available():
+                    def _synth_mlx_encoded() -> tuple[bytes, str, str, int]:
+                        parts: list[bytes] = []
+                        rate = KOKORO_SAMPLE_RATE
+                        for chunk, chunk_sr, _prov in synthesize_pcm_stream(text, voice=voice, cancel_event=cancel_ev):
+                            if cancel_ev.is_set():
+                                return b"", "audio/mpeg", "kokoro_mlx", rate
+                            parts.append(chunk)
+                            rate = chunk_sr
+                        pcm = b"".join(parts)
+                        if not pcm or cancel_ev.is_set():
+                            return b"", "audio/mpeg", "kokoro_mlx", rate
+                        if fmt == "wav":
+                            return pcm16_to_wav(pcm, rate), "audio/wav", "kokoro_mlx", rate
+                        return pcm16_to_mp3(pcm, rate), "audio/mpeg", "kokoro_mlx", rate
+
+                    try:
+                        audio, mime_type, provider, sr = await asyncio.to_thread(_synth_mlx_encoded)
+                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                        if cancel_ev.is_set() or ws.closed:
+                            return
+                        logger.warning("Kokoro MLX stream failed, falling back to macOS say: %s", exc)
+                        audio, mime_type, provider, sr = await asyncio.to_thread(
+                            synthesize_audio, text, voice=voice, fmt=fmt,
+                        )
+                else:
+                    audio, mime_type, provider, sr = await asyncio.to_thread(
+                        synthesize_audio, text, voice=voice, fmt=fmt,
+                    )
+
+                if cancel_ev.is_set() or ws.closed:
+                    return
+                await _send_json_safe({
+                    "type": "meta",
+                    "mime_type": mime_type,
+                    "sample_rate": sr,
+                    "provider": provider,
+                })
+                for i in range(0, len(audio), 32768):
+                    if cancel_ev.is_set() or ws.closed:
+                        return
+                    await _send_bytes_safe(audio[i : i + 32768])
+                if not cancel_ev.is_set() and not ws.closed:
+                    await _send_json_safe({
+                        "type": "done",
+                        "bytes": len(audio),
+                        "mime_type": mime_type,
+                        "sample_rate": sr,
+                        "provider": provider,
+                    })
+            except asyncio.CancelledError:
+                cancel_ev.set()
+                raise
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.exception("Local TTS stream failed")
+                if not cancel_ev.is_set() and not ws.closed:
+                    await _send_json_safe({"type": "error", "detail": f"Local TTS failed: {exc}"})
+
+        try:
+            async for msg in ws:
+                if msg.type != WSMsgType.TEXT:
+                    continue
+                try:
+                    payload = json.loads(msg.data)
+                except ValueError:
+                    await _send_json_safe({"type": "error", "detail": "Invalid JSON payload."})
+                    continue
+                msg_type = str(payload.get("type") or "").strip().lower()
+                if msg_type in ("cancel", "stop", "barge_in"):
+                    await _cancel_active()
+                    await _send_json_safe({"type": "cancelled"})
+                    continue
+                text = str(payload.get("text") or "").strip()
+                voice = str(payload.get("voice") or "").strip()
+                fmt = str(payload.get("format") or "mp3").strip().lower()
+                if fmt not in ("pcm", "wav", "mp3"):
+                    fmt = "mp3"
+                if not text:
+                    await _send_json_safe({"type": "error", "detail": "text is required."})
+                    continue
+                await _cancel_active()
+                active_cancel = threading.Event()
+                active_task = asyncio.create_task(_run_speak(text, voice, fmt, active_cancel))
+        finally:
+            await _cancel_active()
         return ws
 
+    return speak_stream_ws
+
+
+def _make_transcribe_stream_handler(
+    *,
+    require_auth: Callable[[web.Request], Any],
+    transcribe_clip_fn: Callable[..., dict[str, Any]] | None,
+) -> Callable[[web.Request], Any]:
     async def transcribe_stream_ws(request: web.Request) -> web.StreamResponse:
         await require_auth(request)
         from ...routes_perception_controls import capture_enabled
@@ -383,11 +561,11 @@ def _register_audio_stream_routes(
         if ws.closed:
             return ws
         if not buf:
-            await ws.send_json({"type": "transcript", "text": "", "final": True, "provider": "local_whisper"})
+            await ws.send_json({"type": "transcript", "text": "", "final": True, "provider": active_stt_provider()})
             await ws.close()
             return ws
         if transcribe_clip_fn is None:
-            await ws.send_json({"type": "error", "detail": "Local Whisper transcription is unavailable."})
+            await ws.send_json({"type": "error", "detail": "Local transcription is unavailable."})
             await ws.close()
             return ws
         try:
@@ -397,12 +575,33 @@ def _register_audio_stream_routes(
                 if isinstance(res, dict)
                 else str(res or "").strip()
             )
-            await ws.send_json({"type": "transcript", "text": text, "final": True, "provider": "local_whisper"})
-        except Exception as exc:
+            provider = (
+                str((res or {}).get("provider") or active_stt_provider())
+                if isinstance(res, dict)
+                else active_stt_provider()
+            )
+            await ws.send_json({"type": "transcript", "text": text, "final": True, "provider": provider})
+        except (OSError, RuntimeError, ValueError) as exc:
             logger.exception("Local transcription stream failed")
             await ws.send_json({"type": "error", "detail": f"Local transcription failed: {exc}"})
         await ws.close()
         return ws
 
-    app.router.add_get("/api/audio/speak-stream", speak_stream_ws)
-    app.router.add_get("/api/audio/transcribe-stream", transcribe_stream_ws)
+    return transcribe_stream_ws
+
+
+def _register_audio_stream_routes(
+    app: web.Application,
+    *,
+    require_auth: Callable[[web.Request], Any],
+    custom_synth: Callable[..., bytes] | None = None,
+    transcribe_clip_fn: Callable[..., dict[str, Any]] | None,
+) -> None:
+    app.router.add_get(
+        "/api/audio/speak-stream",
+        _make_speak_stream_handler(require_auth=require_auth, custom_synth=custom_synth),
+    )
+    app.router.add_get(
+        "/api/audio/transcribe-stream",
+        _make_transcribe_stream_handler(require_auth=require_auth, transcribe_clip_fn=transcribe_clip_fn),
+    )

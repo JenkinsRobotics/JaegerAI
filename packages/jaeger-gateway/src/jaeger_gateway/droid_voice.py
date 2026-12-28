@@ -1,12 +1,21 @@
-"""Bounded, local transcription for owner-recorded Droid chat clips."""
+"""Bounded, local transcription for owner-recorded Droid and Nexus chat voice clips."""
 
+from __future__ import annotations
+
+import io
 import json
+import logging
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
+
+from .local_voice_mlx import parakeet_mlx_available, transcribe_wav_mlx
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_WAKE_ALIASES = ("jaeger", "jager", "yeager", "yager", "droid", "assistant")
 
@@ -40,7 +49,7 @@ _WHISPER_EXACT_HALLUCINATIONS: frozenset[str] = frozenset({
 _WHISPER_SUBSTRING_HALLUCINATIONS: tuple[str, ...] = (
     "subtitles by",
     "transcribed by",
-    "amara.org",
+    "amara org",
     "captioning by",
     "captioned by",
     "mbc news",
@@ -139,6 +148,35 @@ def detect_voice_intent(transcript: str, *, extra_aliases: tuple[str, ...] = ())
     return None
 
 
+def _is_16k_mono_pcm_wav(audio: bytes) -> bool:
+    """Return True when *audio* is already a 16 kHz mono 16-bit PCM WAV (no ffmpeg needed)."""
+    if len(audio) < 44 or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+        return False
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as wf:
+            return (
+                wf.getnchannels() == 1
+                and wf.getsampwidth() == 2
+                and wf.getframerate() == 16000
+                and wf.getnframes() > 0
+                and wf.getnframes() <= 16000 * 25
+            )
+    except (wave.Error, EOFError, ValueError):
+        logger.debug("Audio is not a 16 kHz mono PCM16 WAV; will decode with ffmpeg", exc_info=True)
+        return False
+
+
+def _transcribe_wav_whisper_cli(wav: Path, report: Path) -> str:
+    whisper = shutil.which("whisper-cli")
+    model = Path(os.environ.get("JAEGER_DROID_WHISPER_MODEL", "~/.whisper/ggml-base.en.bin")).expanduser()
+    if not whisper or not model.is_file():
+        raise RuntimeError("Local Droid voice requires MLX Parakeet or whisper-cli + a Whisper model.")
+    whisper_cmd = [whisper, "-m", str(model), "-f", str(wav), "-nt", "-t", "4", "-ng", "-oj", "-of", str(report)]
+    subprocess.run(whisper_cmd, capture_output=True, check=True, timeout=30)
+    segments = json.loads(report.with_suffix(".json").read_text())["transcription"]
+    return " ".join(segment["text"].strip() for segment in segments).replace("[BLANK_AUDIO]", "").strip()
+
+
 def transcribe_clip(
     audio: bytes,
     *,
@@ -148,23 +186,29 @@ def transcribe_clip(
     from .speaker_gate import verify_voice
     try:
         from .sound_gate import background_label
-    except Exception:  # noqa: BLE001 - macOS SoundAnalysis framework optional on headless/non-macOS hosts
-        background_label = lambda _path: None  # noqa: E731
-    ffmpeg = shutil.which("ffmpeg")
-    whisper = shutil.which("whisper-cli")
-    model = Path(os.environ.get("JAEGER_DROID_WHISPER_MODEL", "~/.whisper/ggml-base.en.bin")).expanduser()
-    if not ffmpeg or not whisper or not model.is_file():
-        raise RuntimeError("Local Droid voice requires ffmpeg, whisper-cli, and a Whisper model.")
+    except ImportError:
+        background_label = lambda _path: None
+
+    direct_wav = _is_16k_mono_pcm_wav(audio)
+    ffmpeg = None if direct_wav else shutil.which("ffmpeg")
+    if not direct_wav and not ffmpeg:
+        raise RuntimeError("Local Droid voice requires ffmpeg to decode non-WAV audio.")
+
     with tempfile.TemporaryDirectory(prefix="jaeger-droid-voice-") as folder:
         scratch = Path(folder)
         wav = scratch / "clip.wav"
         report = scratch / "transcript"
         try:
-            subprocess.run(
-                [ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0",
-                 "-t", "20", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav)],
-                input=audio, capture_output=True, check=True, timeout=10,
-            )
+            if direct_wav:
+                wav.write_bytes(audio)
+            else:
+                subprocess.run(
+                    [
+                        ffmpeg, "-nostdin", "-v", "error", "-protocol_whitelist", "pipe", "-i", "pipe:0",
+                        "-t", "20", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(wav),
+                    ],
+                    input=audio, capture_output=True, check=True, timeout=10,
+                )
             background = background_label(wav)
             if background:
                 return {"transcript": "", "notice": f"Background audio detected ({background}). Clip held locally."}
@@ -173,19 +217,25 @@ def transcribe_clip(
                 decision = verify_voice(wav, enroll)
                 if decision:
                     return {"transcript": "", "notice": decision}
-            whisper_cmd = [whisper, "-m", str(model), "-f", str(wav), "-nt", "-t", "4", "-ng", "-oj", "-of", str(report)]
-            subprocess.run(
-                whisper_cmd,
-                capture_output=True, check=True, timeout=30,
-            )
-            segments = json.loads(report.with_suffix(".json").read_text())["transcription"]
-            transcript = " ".join(segment["text"].strip() for segment in segments).replace("[BLANK_AUDIO]", "").strip()
+
+            transcript = ""
+            provider = "local_whisper"
+            if parakeet_mlx_available():
+                try:
+                    transcript = transcribe_wav_mlx(wav)
+                    provider = "mlx_parakeet"
+                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    logger.warning("MLX Parakeet STT failed, falling back to whisper-cli: %s", exc)
+                    transcript = _transcribe_wav_whisper_cli(wav, report)
+            else:
+                transcript = _transcribe_wav_whisper_cli(wav, report)
+
             if is_whisper_hallucination(transcript):
-                return {"transcript": "", "notice": "Silence or non-speech audio ignored."}
+                return {"transcript": "", "notice": "Silence or non-speech audio ignored.", "provider": provider}
             intent = detect_voice_intent(transcript)
-            result: dict[str, str] = {"transcript": transcript}
+            result: dict[str, str] = {"transcript": transcript, "provider": provider}
             if intent:
                 result["intent"] = intent
             return result
-        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
             raise RuntimeError("Local speech transcription failed or timed out.") from None
