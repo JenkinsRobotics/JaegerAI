@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import csv
+import io
 import json
 import re
 import subprocess
@@ -117,6 +119,41 @@ def _git_head_short() -> str:
         check=False,
     )
     return proc.stdout.strip() or "unknown"
+
+
+def _git_revision_is_valid_ancestor(revision: str) -> tuple[bool, str]:
+    if not revision or revision == "unknown":
+        return False, "revision is missing or 'unknown'"
+    if not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+        return False, f"revision '{revision}' is not a valid hex commit hash"
+    if not (REPO_ROOT / ".git").exists():
+        return True, ""
+    cat_proc = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(REPO_ROOT), "cat-file", "-t", revision],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if cat_proc.returncode != 0 or cat_proc.stdout.strip() != "commit":
+        return False, f"revision '{revision}' is not a valid git commit in this repo"
+    anc_proc = subprocess.run(
+        ["git", "--no-optional-locks", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", revision, "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if anc_proc.returncode != 0:
+        return False, f"revision '{revision}' is not an ancestor of HEAD"
+    return True, ""
+
+
+_PROPOSED_FILE_FALLBACKS: dict[str, str] = {
+    "billing_disabled.py": "phone_ws_rpc_media_sys.py",
+}
+
+_VERIFIED_LEVELS: frozenset[str] = frozenset({"behavior_verified", "recovery_verified"})
 
 
 def _norm_path(path: str) -> str:
@@ -306,7 +343,10 @@ def _reconcile_ownership(entry: dict[str, Any], scan: dict[str, Any]) -> None:
             own["file"] = None
             proposed_file = own.get("proposed_file")
             if proposed_file and not (REPO_ROOT / str(proposed_file)).is_file():
-                moved = scan["basename_to_repo_rel"].get(Path(str(proposed_file)).name)
+                base_name = Path(str(proposed_file)).name
+                moved = scan["basename_to_repo_rel"].get(base_name)
+                if not moved and base_name in _PROPOSED_FILE_FALLBACKS:
+                    moved = scan["basename_to_repo_rel"].get(_PROPOSED_FILE_FALLBACKS[base_name])
                 if moved:
                     own["proposed_file"] = moved
                     own["module"] = _module_from_repo_file(moved)
@@ -376,7 +416,7 @@ def _scan_packages() -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     return pkg_rows, edges
 
 
-def _write_csv(entries: list[dict[str, Any]]) -> None:
+def _render_csv(entries: list[dict[str, Any]]) -> str:
     fields = [
         "surface",
         "name",
@@ -393,29 +433,35 @@ def _write_csv(entries: list[dict[str, Any]]) -> None:
         "verification_status",
         "verified",
     ]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=fields)
+    writer.writeheader()
+    for entry in entries:
+        own = entry.get("ownership") or {}
+        writer.writerow(
+            {
+                "surface": entry["surface"],
+                "name": entry["name"],
+                "domain": entry["domain"],
+                "feature": entry.get("feature") or "",
+                "ios": str(bool(entry.get("ios"))).lower(),
+                "repo_status": entry.get("repo_status") or "",
+                "source_status": entry.get("source_status") or "",
+                "ownership_kind": own.get("kind") or "",
+                "module": own.get("module") or "",
+                "stub_id": entry.get("stub_id") or "",
+                "packet": entry.get("packet") or "",
+                "verification_level": entry.get("verification_level") or "registered",
+                "verification_status": entry.get("verification_status") or "",
+                "verified": str(bool(entry.get("verified"))).lower(),
+            }
+        )
+    return buf.getvalue()
+
+
+def _write_csv(entries: list[dict[str, Any]]) -> None:
     with REGISTRY_CSV.open("w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=fields)
-        writer.writeheader()
-        for entry in entries:
-            own = entry.get("ownership") or {}
-            writer.writerow(
-                {
-                    "surface": entry["surface"],
-                    "name": entry["name"],
-                    "domain": entry["domain"],
-                    "feature": entry.get("feature") or "",
-                    "ios": str(bool(entry.get("ios"))).lower(),
-                    "repo_status": entry.get("repo_status") or "",
-                    "source_status": entry.get("source_status") or "",
-                    "ownership_kind": own.get("kind") or "",
-                    "module": own.get("module") or "",
-                    "stub_id": entry.get("stub_id") or "",
-                    "packet": entry.get("packet") or "",
-                    "verification_level": entry.get("verification_level") or "registered",
-                    "verification_status": entry.get("verification_status") or "",
-                    "verified": str(bool(entry.get("verified"))).lower(),
-                }
-            )
+        handle.write(_render_csv(entries))
 
 
 def _write_domains_md(reg: dict[str, Any]) -> None:
@@ -505,7 +551,56 @@ def _write_module_index_md(reg: dict[str, Any]) -> None:
     MODULE_INDEX_MD.write_text("\n".join(lines), encoding="utf-8")
 
 
-def validate(reg: dict[str, Any], stubs_doc: dict[str, Any]) -> list[str]:
+def _compute_refreshed_registry(
+    reg: dict[str, Any],
+    *,
+    update_revision: bool = True,
+) -> dict[str, Any]:
+    refreshed = copy.deepcopy(reg)
+    scan = _scan_gateway_sources()
+    packages, edges = _scan_packages()
+    if update_revision:
+        head = _git_head_short()
+        if head != "unknown":
+            refreshed["revision"] = head
+        elif not refreshed.get("revision") or refreshed.get("revision") == "unknown":
+            refreshed["revision"] = "4384b7bb8"
+    refreshed["domains"] = list(JMA_DOMAINS)
+    refreshed["packages"] = packages
+    refreshed["dependency_edges"] = edges
+    refreshed["stub_artifact"] = "docs/api/jr_stub_manifest.json"
+    ext_json = API_DIR / "extensions.json"
+    if ext_json.is_file():
+        ext_doc = json.loads(ext_json.read_text(encoding="utf-8"))
+        refreshed["extension_registries"] = [
+            {
+                "id": str(ext.get("id") or ""),
+                "package": str(ext.get("package") or ""),
+                "path": "docs/api/extensions.json",
+                "contracts_count": len(ext.get("contracts") or []),
+            }
+            for ext in ext_doc.get("extensions") or []
+            if isinstance(ext, dict)
+        ]
+    refreshed["regeneration"] = "python3 scripts/refresh_api_registry.py"
+
+    summary: dict[str, dict[str, int]] = {}
+    for entry in refreshed["entries"]:
+        status = _classify_entry(entry, scan)
+        entry["repo_status"] = status
+        _reconcile_ownership(entry, scan)
+        surf_bucket = summary.setdefault(entry["surface"], {})
+        surf_bucket[status] = surf_bucket.get(status, 0) + 1
+    refreshed["repo_summary"] = summary
+    return refreshed
+
+
+def validate(
+    reg: dict[str, Any],
+    stubs_doc: dict[str, Any],
+    *,
+    check_drift: bool = False,
+) -> list[str]:
     errors: list[str] = []
     entries = reg.get("entries") or []
     if reg.get("counts") != EXPECTED_COUNTS:
@@ -538,21 +633,84 @@ def validate(reg: dict[str, Any], stubs_doc: dict[str, Any]) -> list[str]:
     missing_domains = set(JMA_DOMAINS) - pkg_domains
     if missing_domains:
         errors.append(f"domains without packages: {sorted(missing_domains)}")
+
+    rev_ok, rev_err = _git_revision_is_valid_ancestor(str(reg.get("revision") or ""))
+    if not rev_ok:
+        errors.append(f"invalid revision: {rev_err}")
+
     missing_files: list[str] = []
+    missing_proposed_files: list[str] = []
+    verified_mismatches: list[str] = []
     for entry in entries:
         own = entry.get("ownership") or {}
         own_file = own.get("file")
         if own_file and not (REPO_ROOT / str(own_file)).is_file():
             missing_files.append(f"{entry['surface']} {entry['name']} -> {own_file}")
+        proposed_file = own.get("proposed_file")
+        if proposed_file and not (REPO_ROOT / str(proposed_file)).is_file():
+            missing_proposed_files.append(f"{entry['surface']} {entry['name']} -> {proposed_file}")
+        expected_verified = str(entry.get("verification_level") or "") in _VERIFIED_LEVELS
+        if bool(entry.get("verified")) != expected_verified:
+            verified_mismatches.append(
+                f"{entry['surface']} {entry['name']} (verified={entry.get('verified')}, level={entry.get('verification_level')})"
+            )
     if missing_files:
         sample = ", ".join(missing_files[:10])
         errors.append(
             f"{len(missing_files)} ownership.file path(s) do not exist on disk (e.g. {sample})"
         )
+    if missing_proposed_files:
+        sample = ", ".join(missing_proposed_files[:10])
+        errors.append(
+            f"{len(missing_proposed_files)} ownership.proposed_file path(s) do not exist on disk (e.g. {sample})"
+        )
+    if verified_mismatches:
+        sample = ", ".join(verified_mismatches[:10])
+        errors.append(
+            f"{len(verified_mismatches)} entry verified/verification_level mismatch(es) (e.g. {sample})"
+        )
+
     stub_by_id = {s["id"]: s["name"] for s in stubs_doc.get("stubs") or []}
     reg_stubs = {e["stub_id"]: e["name"] for e in entries if e.get("stub_id")}
     if reg_stubs != stub_by_id:
         errors.append(f"stub manifest mismatch: reg={len(reg_stubs)} vs manifest={len(stub_by_id)}")
+
+    if check_drift:
+        expected_reg = _compute_refreshed_registry(reg, update_revision=False)
+        status_drifts: list[str] = []
+        ownership_drifts: list[str] = []
+        for cur, exp in zip(entries, expected_reg["entries"]):
+            if cur.get("repo_status") != exp.get("repo_status"):
+                status_drifts.append(
+                    f"{cur['surface']} {cur['name']}: {cur.get('repo_status')} != {exp.get('repo_status')}"
+                )
+            if cur.get("ownership") != exp.get("ownership"):
+                ownership_drifts.append(f"{cur['surface']} {cur['name']}")
+        if status_drifts:
+            sample = ", ".join(status_drifts[:10])
+            errors.append(
+                f"{len(status_drifts)} entry repo_status drift(s) vs source (e.g. {sample})"
+            )
+        if ownership_drifts:
+            sample = ", ".join(ownership_drifts[:10])
+            errors.append(
+                f"{len(ownership_drifts)} entry ownership drift(s) vs source (e.g. {sample})"
+            )
+        if reg.get("repo_summary") != expected_reg.get("repo_summary"):
+            errors.append("repo_summary drifted from source scan")
+        if reg.get("packages") != expected_reg.get("packages"):
+            errors.append("packages metadata drifted from disk")
+        if reg.get("dependency_edges") != expected_reg.get("dependency_edges"):
+            errors.append("dependency_edges drifted from pyproject.toml declarations")
+        if not REGISTRY_CSV.is_file():
+            errors.append(f"missing CSV export: {REGISTRY_CSV}")
+        else:
+            with REGISTRY_CSV.open("r", encoding="utf-8", newline="") as handle:
+                actual_csv = handle.read()
+            expected_csv = _render_csv(entries)
+            if actual_csv != expected_csv:
+                errors.append("docs/api/registry.csv drifted from docs/api/registry.json")
+
     return errors
 
 
@@ -564,7 +722,7 @@ def main() -> int:
     reg = json.loads(REGISTRY_JSON.read_text(encoding="utf-8"))
     stubs_doc = json.loads(STUBS_JSON.read_text(encoding="utf-8"))
     if args.check:
-        errs = validate(reg, stubs_doc)
+        errs = validate(reg, stubs_doc, check_drift=True)
         if errs:
             print("INVALID:")
             for err in errs:
@@ -573,54 +731,21 @@ def main() -> int:
         print("OK:", reg["counts"], "revision:", reg.get("revision"))
         return 0
 
-    scan = _scan_gateway_sources()
-    packages, edges = _scan_packages()
-    head = _git_head_short()
-    if head != "unknown":
-        reg["revision"] = head
-    elif not reg.get("revision") or reg.get("revision") == "unknown":
-        reg["revision"] = "4384b7bb8"
-    reg["domains"] = list(JMA_DOMAINS)
-    reg["packages"] = packages
-    reg["dependency_edges"] = edges
-    reg["stub_artifact"] = "docs/api/jr_stub_manifest.json"
-    ext_json = API_DIR / "extensions.json"
-    if ext_json.is_file():
-        ext_doc = json.loads(ext_json.read_text(encoding="utf-8"))
-        reg["extension_registries"] = [
-            {
-                "id": str(ext.get("id") or ""),
-                "package": str(ext.get("package") or ""),
-                "path": "docs/api/extensions.json",
-                "contracts_count": len(ext.get("contracts") or []),
-            }
-            for ext in ext_doc.get("extensions") or []
-            if isinstance(ext, dict)
-        ]
-    reg["regeneration"] = "python3 scripts/refresh_api_registry.py"
+    reg = _compute_refreshed_registry(reg, update_revision=True)
 
-    summary: dict[str, dict[str, int]] = {}
-    for entry in reg["entries"]:
-        status = _classify_entry(entry, scan)
-        entry["repo_status"] = status
-        _reconcile_ownership(entry, scan)
-        surf_bucket = summary.setdefault(entry["surface"], {})
-        surf_bucket[status] = surf_bucket.get(status, 0) + 1
-    reg["repo_summary"] = summary
-
-    errs = validate(reg, stubs_doc)
+    errs = validate(reg, stubs_doc, check_drift=False)
     if errs:
         print("INVALID AFTER REFRESH:")
         for err in errs:
             print(" -", err)
         return 1
 
-    REGISTRY_JSON.write_text(json.dumps(reg, indent=2) + "\n", encoding="utf-8")
+    REGISTRY_JSON.write_text(json.dumps(reg, indent=2) + chr(10), encoding="utf-8")
     _write_csv(reg["entries"])
     _write_domains_md(reg)
     _write_module_index_md(reg)
     print("Refreshed docs/api/ at revision", reg["revision"])
-    print("Summary:", json.dumps(summary, indent=2))
+    print("Summary:", json.dumps(reg["repo_summary"], indent=2))
     return 0
 
 

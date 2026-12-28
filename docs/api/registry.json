@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "4384b7bb8",
+  "revision": "27e3c56c8",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -10470,9 +10470,9 @@
       "source_status": "candidate",
       "ownership": {
         "kind": "established",
-        "module": "jaeger_orchestration.board",
-        "handler": "boards",
-        "file": "packages/jaeger-orchestration/src/jaeger_orchestration/board.py",
+        "module": "jaeger_gateway.compat.hermes.phone_api_kanban",
+        "handler": "list_boards",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_api_kanban.py",
         "proposed_file": null
       },
       "hermes_source": "plugins/kanban/dashboard/plugin_api.py#1498",
@@ -17454,10 +17454,10 @@
       "source_status": "not-in-baseline",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.billing_disabled",
+        "module": "jaeger_gateway.compat.hermes.phone_ws_rpc_media_sys",
         "handler": null,
         "file": null,
-        "proposed_file": "packages/jaeger-gateway/src/jaeger_gateway/billing_disabled.py"
+        "proposed_file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_ws_rpc_media_sys.py"
       },
       "hermes_source": null,
       "stub_id": null,
