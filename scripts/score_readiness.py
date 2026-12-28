@@ -21,6 +21,11 @@ from pathlib import Path
 from typing import Any
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT_FOR_IMPORTS = _SCRIPTS_DIR.parent
+for _pkg_src in sorted((_REPO_ROOT_FOR_IMPORTS / "packages").glob("jaeger-*/src")):
+    _pkg_src_str = str(_pkg_src)
+    if _pkg_src_str not in sys.path:
+        sys.path.insert(0, _pkg_src_str)
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
@@ -149,15 +154,38 @@ def derive_module_status_snapshot(
     *,
     repo_root: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Derive deterministic per-requirement module status via jaeger-status without touching ~/.jaeger."""
+    """Derive deterministic per-requirement module status from committed receipts via jaeger-status."""
     from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService, sync_master_registry
 
     root = _infer_repo_root(registry_path, repo_root)
+    from jaeger_status import StatusEventIngestor
+
     graph = ModuleGraph.from_repo(root, compute_hashes=False)
+    registry_data = json.loads(Path(registry_path).read_text(encoding="utf-8"))
+    modules_by_requirement = {
+        str(req.get("id") or ""): [str(m) for m in (req.get("modules") or []) if str(m).strip()]
+        for req in registry_data.get("requirements") or []
+        if isinstance(req, dict)
+    }
     with tempfile.TemporaryDirectory(prefix="jaeger-score-status-") as tmpdir:
         ledger = EvidenceLedger(db_path=Path(tmpdir) / "status.sqlite3")
         service = ModuleStatusService(graph=graph, ledger=ledger)
+        ingestor = StatusEventIngestor(graph=graph, ledger=ledger, default_producer="score_readiness")
+        receipts_dir = root / "docs" / "evidence" / "receipts"
         try:
+            for receipt_path in sorted(receipts_dir.glob("*.json")):
+                try:
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(receipt, dict):
+                    continue
+                linked_modules: list[str] = []
+                for rid in receipt.get("requirement_ids") or []:
+                    linked_modules.extend(modules_by_requirement.get(str(rid), []))
+                linked_modules = list(dict.fromkeys(linked_modules))
+                if linked_modules:
+                    ingestor.ingest_receipt_file(receipt_path, modules=linked_modules)
             return sync_master_registry(registry_path, service, repo_root=root)
         finally:
             ledger.close()
