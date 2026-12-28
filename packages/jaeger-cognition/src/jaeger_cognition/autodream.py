@@ -304,7 +304,7 @@ class AutoDreamEngine:
             logger.debug("Suppressed exception", exc_info=True)
         return nodes, edges
 
-    def _draft_friction_proposals(self) -> int:
+    def _draft_friction_proposals(self, *, learning_loop: Any = None) -> int:
         """Scan repeated failure/correction learnings and draft dry-run-verified SKILL.md proposals."""
         if self._learning is None or not hasattr(self._learning, "generalized_entries"):
             return 0
@@ -312,6 +312,9 @@ class AutoDreamEngine:
         entries.extend(self._learning.generalized_entries(scope="user_profile", limit=40))
         if len(entries) < 2:
             return 0
+        if learning_loop is not None:
+            from .learning_loop_model import draft_friction_proposals_via_loop
+            return draft_friction_proposals_via_loop(self, entries, learning_loop)
 
         # Group friction entries by their strongest non-generic tag
         generic = {"reflexion", "failure", "correction", "owner_turn", "owner_correction", "failure_reflection", "decision_log", "user_profile"}
@@ -499,12 +502,13 @@ class AutoDreamEngine:
         checkpoints: Sequence[Mapping[str, Any]] = (),
         facts: Sequence[Mapping[str, Any]] = (),
         synthesis_context: Mapping[str, Any] | None = None,
+        learning_loop: Any = None,
     ) -> dict[str, Any]:
         """Run one safe, bounded AutoDream maintenance & self-improvement cycle."""
         with self._activity_lock:
             self._active_cycles += 1
         try:
-            return self._run_cycle(checkpoints=checkpoints, facts=facts, synthesis_context=synthesis_context)
+            return self._run_cycle(checkpoints=checkpoints, facts=facts, synthesis_context=synthesis_context, learning_loop=learning_loop)
         finally:
             with self._activity_lock:
                 self._active_cycles -= 1
@@ -515,6 +519,7 @@ class AutoDreamEngine:
         checkpoints: Sequence[Mapping[str, Any]],
         facts: Sequence[Mapping[str, Any]],
         synthesis_context: Mapping[str, Any] | None,
+        learning_loop: Any = None,
     ) -> dict[str, Any]:
         pruned = 0
         if self._learning is not None and hasattr(self._learning, "consolidate"):
@@ -546,7 +551,7 @@ class AutoDreamEngine:
             except Exception:  # noqa: BLE001
                 logger.debug("Suppressed exception", exc_info=True)
 
-        proposals_created = self._draft_friction_proposals() + self._draft_workflow_proposals()
+        proposals_created = self._draft_friction_proposals(learning_loop=learning_loop) + self._draft_workflow_proposals()
 
         summary = (
             f"AutoDream: consolidated (pruned={pruned}), graph (+{nodes_added}n/+{edges_added}e, "

@@ -449,45 +449,114 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
                 facts.append({"key": f.key, "value": f.value})
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
+    loop_allowed, loop_reason, loop_model = _learning_loop_gate(rt)
+    active_loop = _build_learning_loop(rt, model=loop_model) if loop_allowed else None
     cycle = rt.autodream.run_cycle(
         checkpoints=checkpoints,
         facts=facts,
         synthesis_context=predictive_synthesis_context(rt),
+        learning_loop=active_loop,
     )
     try:
-        gap_summary = ingest_status_learning_gaps(rt)
+        gap_summary = ingest_status_learning_gaps(rt, learning_loop=active_loop)
     except Exception:  # noqa: BLE001
         logger.debug("Gap proposal ingestion failed during AutoDream cycle", exc_info=True)
-        gap_summary = {"enabled": False, "ingested": 0, "proposals_only": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+        gap_summary = {"enabled": False, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+    if active_loop is not None:
+        initiative = getattr(rt, "initiative", None)
+        if initiative is not None and callable(getattr(initiative, "record_action", None)):
+            try:
+                acted_n = int((cycle.get("proposals_created") or 0) if isinstance(cycle, Mapping) else 0) + int(gap_summary.get("ingested") or 0)
+                if acted_n > 0:
+                    initiative.record_action(
+                        kind="learning_loop",
+                        status="acted",
+                        reason="autodream_learning_loop",
+                        summary=f"AutoDream learning loop produced {acted_n} verified skill proposal(s) pending owner approval.",
+                        detail={"ingested_status": gap_summary.get("ingested", 0), "proposals_created": cycle.get("proposals_created", 0) if isinstance(cycle, Mapping) else 0},
+                    )
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not record learning_loop initiative action", exc_info=True)
     if isinstance(cycle, dict):
         cycle = dict(cycle)
+        cycle["learning_loop"] = {"active": active_loop is not None, "reason": loop_reason}
         cycle["status_gap_proposals"] = gap_summary
     return cycle
 
 
-def _autodream_research_enabled() -> bool:
-    return os.environ.get("JAEGER_AUTODREAM_RESEARCH_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
+_FALSY = frozenset({"0", "false", "no", "off"})
 
 
-def _build_gated_research_fn(rt: Any) -> Any:
-    """Return a bounded, free-backend DeepResearchEngine callable when JAEGER_AUTODREAM_RESEARCH_ENABLED=1."""
-    if not _autodream_research_enabled():
-        return None
-    from jaeger_orchestration.deep_research import DeepResearchEngine
-    from jaeger_tools.web_search import web_search
+def _learning_loop_env_disabled() -> bool:
+    for var in ("JAEGER_AUTODREAM_LEARNING_LOOP_ENABLED", "JAEGER_AUTODREAM_RESEARCH_ENABLED"):
+        raw = os.environ.get(var, "").strip().lower()
+        if raw in _FALSY:
+            return True
+    return False
+
+
+def _learning_loop_gate(rt: Any) -> tuple[bool, str, Any]:
+    """Allow the model-backed learning loop in normal operation when model + autonomy/initiative budget allow."""
+    if _learning_loop_env_disabled():
+        return False, "disabled_by_env", None
     from .turn_model_router import base_model
 
     model = None
     try:
-        model = base_model(rt)
+        if getattr(rt, "model", None) is not None:
+            model = base_model(rt)
     except Exception:  # noqa: BLE001
         model = None
-    engine = DeepResearchEngine(
-        search_fn=lambda q, lim: web_search(q, limit=lim, provider="auto", timeout_s=8.0, include_telemetry=True),
-        model=model,
-        reports_dir=(Path(rt.state_dir) / "reports") if getattr(rt, "state_dir", None) else None,
-    )
-    return lambda topic: engine.run(topic, max_queries=1, results_per_query=3, max_sources=3, fetch_pages=True, save=False)
+    if model is None or not callable(getattr(model, "complete", None)):
+        return False, "model_unavailable", None
+
+    initiative = getattr(rt, "initiative", None)
+    if initiative is not None and callable(getattr(initiative, "get_config", None)):
+        try:
+            cfg = initiative.get_config() or {}
+            if not cfg.get("enabled", True):
+                return False, "initiative_disabled", None
+            if str(cfg.get("auto_goal_mode") or "").strip().lower() == "manual":
+                return False, "initiative_manual_mode", None
+            if callable(getattr(initiative, "status", None)):
+                st = initiative.status() or {}
+                max_h = int(cfg.get("max_actions_per_hour") or 1)
+                if int(st.get("actions_last_hour") or 0) >= max_h:
+                    return False, "initiative_hourly_budget_exhausted", None
+        except Exception:  # noqa: BLE001
+            logger.debug("Initiative gate check failed; failing closed for learning loop", exc_info=True)
+            return False, "initiative_check_error", None
+
+    grants = getattr(rt, "authorized_grants", None)
+    if grants is not None and callable(getattr(grants, "get_settings", None)):
+        try:
+            if not getattr(grants.get_settings(), "owner_autonomy", True):
+                return False, "owner_autonomy_disabled", None
+        except Exception:  # noqa: BLE001
+            return False, "owner_autonomy_check_error", None
+
+    return True, "enabled", model
+
+
+def _build_learning_loop(rt: Any, *, model: Any, research_fn: Any = None) -> Any:
+    """Build a bounded ClosedLearningLoop backed by DeepResearchEngine + configured ModelPort."""
+    from jaeger_cognition.learning_loop import ClosedLearningLoop
+
+    autodream = getattr(rt, "autodream", None)
+    if autodream is None:
+        return None
+    eff_research = research_fn
+    if eff_research is None:
+        from jaeger_orchestration.deep_research import DeepResearchEngine
+        from jaeger_tools.web_search import web_search
+
+        engine = DeepResearchEngine(
+            search_fn=lambda q, lim: web_search(q, limit=lim, provider="auto", timeout_s=8.0, include_telemetry=True),
+            model=model,
+            reports_dir=(Path(rt.state_dir) / "reports") if getattr(rt, "state_dir", None) else None,
+        )
+        eff_research = lambda topic: engine.run(topic, max_queries=1, results_per_query=3, max_sources=3, fetch_pages=True, save=False)  # noqa: E731
+    return ClosedLearningLoop(autodream, research_fn=eff_research, model=model)
 
 
 def _record_durable_status_gap_proposal(rt: Any, prop: Mapping[str, Any], slug: str) -> bool:
@@ -529,7 +598,7 @@ def _record_durable_status_gap_proposal(rt: Any, prop: Mapping[str, Any], slug: 
             column="todo",
             priority=2,
             tags=["learning-gap", "jaeger-status", "proposal-only", "needs-decision", dedupe_tag],
-            notes="\n".join(notes_lines),
+            notes=chr(10).join(notes_lines),
         )
     except Exception:  # noqa: BLE001
         logger.debug("Failed to create durable board card for status gap %s", slug, exc_info=True)
@@ -555,11 +624,13 @@ def ingest_status_learning_gaps(
     *,
     max_proposals: int = 3,
     research_fn: Any = None,
+    learning_loop: Any = None,
+    model: Any = None,
 ) -> dict[str, Any]:
-    """Bridge rt.module_status.learning_gap_proposals() (D10) into AutoDream / board as proposals only.
+    """Bridge rt.module_status.learning_gap_proposals() (D10) into ClosedLearningLoop or durable board cards.
 
-    When opt-in research is OFF (default), status learning gaps are persisted as deduplicated
-    proposal-only Kanban board cards (without fabricating skills or auto-executing).
+    Non-skill proposals and fallback gaps (when the loop cannot run) become deduplicated
+    proposal-only Kanban cards tagged needs-decision (never fabricating fake skills or auto-executing).
     """
     module_status = getattr(rt, "module_status", None)
     status_enabled = module_status is not None and callable(getattr(module_status, "learning_gap_proposals", None))
@@ -578,8 +649,18 @@ def ingest_status_learning_gaps(
 
     from jaeger_cognition.learning_loop import ClosedLearningLoop
 
-    eff_research = research_fn if research_fn is not None else _build_gated_research_fn(rt)
-    loop = ClosedLearningLoop(autodream, research_fn=eff_research)
+    if learning_loop is not None:
+        loop = learning_loop
+    else:
+        eff_model = model
+        if eff_model is None:
+            allowed, _reason, gated_model = _learning_loop_gate(rt)
+            eff_model = gated_model if allowed else None
+        if research_fn is not None or eff_model is not None:
+            loop = _build_learning_loop(rt, model=eff_model, research_fn=research_fn) if eff_model is not None else ClosedLearningLoop(autodream, research_fn=research_fn, model=None)
+        else:
+            loop = ClosedLearningLoop(autodream, research_fn=None, model=None)
+
     outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals, max_research_attempts=max_proposals)
 
     durable_cards = 0
@@ -587,12 +668,12 @@ def ingest_status_learning_gaps(
     for prop, outcome in zip(raw_proposals, outcomes):
         if durable_cards >= card_cap:
             break
-        if outcome.stage in ("proposal_only", "proposal_only_no_research"):
+        if outcome.stage in ("proposal_only", "proposal_only_no_research", "proposal_only_no_model"):
             if _record_durable_status_gap_proposal(rt, prop, outcome.gap_slug):
                 durable_cards += 1
 
     ingested_ids = [o.proposal_id for o in outcomes if o.verified and o.proposal_id]
-    proposals_only_n = sum(1 for o in outcomes if o.stage in ("proposal_only", "proposal_only_no_research"))
+    proposals_only_n = sum(1 for o in outcomes if o.stage in ("proposal_only", "proposal_only_no_research", "proposal_only_no_model"))
     blocked_n = sum(1 for o in outcomes if o.status == "blocked")
     skipped_n = sum(1 for o in outcomes if o.status == "skipped")
     return {

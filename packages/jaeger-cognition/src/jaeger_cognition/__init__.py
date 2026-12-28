@@ -10,6 +10,11 @@ from .learning_loop import (
     draft_skill_from_gap,
     sanitize_research_query,
 )
+from .learning_loop_model import (
+    build_friction_gap_proposals,
+    draft_skill_with_model,
+    verify_skill_with_model,
+)
 from .capability_gap import (
     DEFAULT_MCP_CATALOG,
     PROPOSAL_TYPES,
@@ -85,6 +90,9 @@ __all__ = [
     "default_independent_verifier",
     "draft_skill_from_gap",
     "sanitize_research_query",
+    "build_friction_gap_proposals",
+    "draft_skill_with_model",
+    "verify_skill_with_model",
     "CapabilityProposal",
     "CharacterCard",
     "CharacterOverlay",
