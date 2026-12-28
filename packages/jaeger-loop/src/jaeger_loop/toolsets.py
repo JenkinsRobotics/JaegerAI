@@ -10,11 +10,14 @@ chains, while capping active schemas at `max_active=24`.
 
 from __future__ import annotations
 
+import logging
 import re
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,7 @@ def _evaluate_status_filter(status_filter: Any, tool_name: str) -> tuple[bool, s
         else:
             return True, ""
     except Exception:  # noqa: BLE001
+        logger.debug("status_filter lookup failed for %s", tool_name, exc_info=True)
         return True, ""
 
     if result is None:

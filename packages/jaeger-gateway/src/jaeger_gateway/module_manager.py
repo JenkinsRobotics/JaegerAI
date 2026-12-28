@@ -329,33 +329,7 @@ class CapabilityRegistry:
                 provs_out: list[dict[str, Any]] = []
                 for p in self._providers[cap_name].values():
                     installed = is_package_installed(p.package)
-                    if not installed:
-                        healthy = False
-                        health_state = "not_installed"
-                    elif p.health_check is not None:
-                        try:
-                            ok = bool(p.health_check())
-                        except Exception as exc:
-                            _LOG.debug("Health check failed for %s/%s: %s", cap_name, p.provider_id, exc, exc_info=True)
-                            ok = False
-                        healthy = ok
-                        health_state = "healthy" if ok else "failing"
-                    elif self._status_port is not None:
-                        try:
-                            answers = self._status_port.status_answer(p.package)
-                            if answers:
-                                health_state = answers[0].health.value
-                                healthy = health_state == "healthy"
-                            else:
-                                healthy = False
-                                health_state = "unknown"
-                        except Exception as exc:
-                            _LOG.debug("Status port lookup failed for %s/%s: %s", cap_name, p.provider_id, exc, exc_info=True)
-                            healthy = False
-                            health_state = "unknown"
-                    else:
-                        healthy = False
-                        health_state = "unknown"
+                    healthy, health_state = _evaluate_provider_health(p, installed, self._status_port)
                     provs_out.append(
                         p.to_dict(
                             active=(p.provider_id == active_id),
@@ -371,6 +345,43 @@ class CapabilityRegistry:
                     "count": len(provs_out),
                 }
             return {"ok": True, "capabilities": caps, "count": len(caps)}
+
+
+def _evaluate_provider_health(
+    provider: CapabilityProvider,
+    installed: bool,
+    status_port: ModuleStatusPort | None,
+) -> tuple[bool, str]:
+    if not installed:
+        return False, "not_installed"
+    if provider.health_check is not None:
+        try:
+            ok = bool(provider.health_check())
+        except Exception as exc:
+            _LOG.debug(
+                "Health check failed for %s/%s: %s",
+                provider.capability,
+                provider.provider_id,
+                exc,
+                exc_info=True,
+            )
+            ok = False
+        return ok, "healthy" if ok else "failing"
+    if status_port is not None:
+        try:
+            answers = status_port.status_answer(provider.package)
+            if answers:
+                health_state = answers[0].health.value
+                return health_state == "healthy", health_state
+        except Exception as exc:
+            _LOG.debug(
+                "Status port lookup failed for %s/%s: %s",
+                provider.capability,
+                provider.provider_id,
+                exc,
+                exc_info=True,
+            )
+    return False, "unknown"
 
 
 def _default_capability_providers() -> tuple[CapabilityProvider, ...]:

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
@@ -28,6 +29,8 @@ from jaeger_contracts import (
 
 from .graph import ModuleGraph
 from .ledger import EvidenceLedger
+
+logger = logging.getLogger(__name__)
 
 _ASSIGNMENT_EVENTS = frozenset(
     {
@@ -272,6 +275,7 @@ def _parse_iso_timestamp(raw: Any) -> float | None:
     try:
         dt = datetime.fromisoformat(normalized)
     except ValueError:
+        logger.debug("Ignoring invalid ISO timestamp %r", raw, exc_info=True)
         return None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
@@ -453,6 +457,7 @@ class StatusEventIngestor:
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            logger.debug("Failed to read receipt file %s", path, exc_info=True)
             return ()
 
         if not isinstance(raw, Mapping):

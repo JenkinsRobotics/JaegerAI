@@ -130,6 +130,7 @@ class GatewayModuleStatusAdapter:
             try:
                 enabled = bool(is_enabled_fn(toggle_id))
             except KeyError:
+                logger.debug("Module toggle %r not registered; skipping", toggle_id, exc_info=True)
                 continue
             if not enabled:
                 disabled.update(packages)

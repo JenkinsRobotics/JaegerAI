@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import deque
 from pathlib import Path
 from typing import Sequence
@@ -9,6 +10,8 @@ from typing import Sequence
 from jaeger_contracts import ModuleNode
 
 from .catalog import build_module_nodes, compute_package_content_hash, find_repo_root
+
+logger = logging.getLogger(__name__)
 
 
 class ModuleGraph:
@@ -127,7 +130,12 @@ class ModuleGraph:
                 try:
                     return candidate.resolve().relative_to(self._repo_root).as_posix()
                 except ValueError:
-                    pass
+                    logger.debug(
+                        "Path %r is outside repo root %s; using normalized path",
+                        raw_path,
+                        self._repo_root,
+                        exc_info=True,
+                    )
         while text.startswith("./"):
             text = text[2:]
         return text.rstrip("/")

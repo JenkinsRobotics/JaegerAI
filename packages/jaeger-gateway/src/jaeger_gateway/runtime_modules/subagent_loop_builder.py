@@ -499,6 +499,48 @@ def _subagent_scratch_and_roots(role: str, effective_profile: SandboxProfile | N
     return scratch_dir, extra
 
 
+def _register_report_to_parent_tool(rt: Any, child_tools: Any, child_id: str, role: str) -> None:
+    def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
+        msg = str(args.get("message") or "").strip()[:1200]
+        status = str(args.get("status") or "progress").strip().lower()
+        if not msg:
+            return ToolResult("report_to_parent", False, error="message is required")
+        rec = rt.subagents.get_agent(child_id) or {}
+        recipient = str(rec.get("parent_id") or AGENT_SESSION_ID)
+        res = rt.subagents.send_message(child_id, recipient, f"[{status}] {msg}", kind=f"subagent_{status}")
+        append_agent_session(
+            rt,
+            f"@{role}",
+            f"[{status}] {msg}",
+            kind=f"subagent_{status}",
+            meta={"agent_id": child_id, "role": role},
+        )
+        rt.global_bus.publish(
+            "subagent.report",
+            {"agent_id": child_id, "role": role, "status": status, "message": msg[:300]},
+        )
+        return ToolResult("report_to_parent", True, output=json.dumps(res, ensure_ascii=False))
+
+    child_tools.register(
+        ToolSpec(
+            name="report_to_parent",
+            description="Push a live progress milestone, artifact, or blocker message back to the parent coordinator mid-run.",
+            schema={
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "Concise update or blocker for Jaeger/owner."},
+                    "status": {"type": "string", "enum": ["progress", "milestone", "blocked", "done"], "default": "progress"},
+                },
+                "required": ["message"],
+            },
+            handler=_report_to_parent,
+            read_only=True,
+            tier="read_only",
+            source="jaeger-orchestration",
+        )
+    )
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -650,46 +692,7 @@ def build_subagent_loop(
         child_tools.register(spec)
 
     register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
-
-    def _report_to_parent(args: Mapping[str, Any]) -> ToolResult:
-        msg = str(args.get("message") or "").strip()[:1200]
-        status = str(args.get("status") or "progress").strip().lower()
-        if not msg:
-            return ToolResult("report_to_parent", False, error="message is required")
-        rec = rt.subagents.get_agent(child_id) or {}
-        recipient = str(rec.get("parent_id") or AGENT_SESSION_ID)
-        res = rt.subagents.send_message(child_id, recipient, f"[{status}] {msg}", kind=f"subagent_{status}")
-        append_agent_session(
-            rt,
-            f"@{role}",
-            f"[{status}] {msg}",
-            kind=f"subagent_{status}",
-            meta={"agent_id": child_id, "role": role},
-        )
-        rt.global_bus.publish(
-            "subagent.report",
-            {"agent_id": child_id, "role": role, "status": status, "message": msg[:300]},
-        )
-        return ToolResult("report_to_parent", True, output=json.dumps(res, ensure_ascii=False))
-
-    child_tools.register(
-        ToolSpec(
-            name="report_to_parent",
-            description="Push a live progress milestone, artifact, or blocker message back to the parent coordinator mid-run.",
-            schema={
-                "type": "object",
-                "properties": {
-                    "message": {"type": "string", "description": "Concise update or blocker for Jaeger/owner."},
-                    "status": {"type": "string", "enum": ["progress", "milestone", "blocked", "done"], "default": "progress"},
-                },
-                "required": ["message"],
-            },
-            handler=_report_to_parent,
-            read_only=True,
-            tier="read_only",
-            source="jaeger-orchestration",
-        )
-    )
+    _register_report_to_parent_tool(rt, child_tools, child_id, role)
     role_intro = (
         bot.instructions
         if bot is not None and bot.instructions
