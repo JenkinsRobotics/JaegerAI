@@ -236,3 +236,37 @@ def test_subagent_inherits_parent_session_disabled_skills(tmp_path: Path) -> Non
 
     with pytest.raises(PermissionError, match="disabled"):
         load_unified_skill_bundle(rt, name="accessibility-engineering", session_id="child-worker-1")
+
+
+def test_delegated_subagent_inherits_origin_session_disabled_skills(tmp_path: Path) -> None:
+    """Real subagent_delegator.py shape: parent_id is AGENT_SESSION_ID while real caller is _subagent_meta[child_id]['origin_session']."""
+    from jaeger_gateway.routes_session_context import _save_all_overrides
+    from jaeger_gateway.runtime_modules.subagent_loop_builder import _build_child_skills_index
+    from jaeger_gateway.store import AGENT_SESSION_ID
+
+    rt = _make_rt(tmp_path)
+    _save_all_overrides(rt.state_dir, {"user-chat-session-42": {"disabled_ids": ["skill:accessibility-engineering"]}})
+
+    child_id = "sub_delegate_99"
+    rt._subagent_meta = {
+        child_id: {
+            "agent_id": child_id,
+            "role": "coder",
+            "goal_id": "",
+            "read_only": False,
+            "origin_session": "user-chat-session-42",
+            "owner_origin": {"session_id": "user-chat-session-42"},
+        }
+    }
+    rt.subagents = SimpleNamespace(
+        get_agent=lambda aid: {"agent_id": aid, "parent_id": AGENT_SESSION_ID} if aid == child_id else None
+    )
+    fake_tools = SimpleNamespace(list_tools=lambda: [{"name": "load_workspace_skill"}])
+
+    # Even when session_id=child_id (as during subagent loop execution), origin_session disables apply
+    idx = _build_child_skills_index(rt, rt.workspace, fake_tools, session_id=child_id)
+    assert "accessibility-engineering" not in idx
+    assert "pytest-hygiene" in idx
+
+    with pytest.raises(PermissionError, match="disabled"):
+        load_unified_skill_bundle(rt, name="accessibility-engineering", session_id=child_id)

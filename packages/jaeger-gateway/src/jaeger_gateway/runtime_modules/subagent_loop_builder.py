@@ -709,16 +709,20 @@ def build_subagent_loop(
         if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
-    parent_sid: str | None = None
-    try:
-        rec = rt.subagents.get_agent(child_id) or {}
-        if isinstance(rec, Mapping):
-            parent_sid = str(rec.get("parent_id") or "").strip() or None
-    except Exception:  # noqa: BLE001
-        parent_sid = None
+    origin_sid: str | None = str(meta.get("origin_session") or "").strip() or None
+    if not origin_sid and isinstance(origin, Mapping):
+        origin_sid = str(origin.get("session_id") or "").strip() or None
+    if not origin_sid:
+        try:
+            rec = rt.subagents.get_agent(child_id) or {}
+            if isinstance(rec, Mapping):
+                origin_sid = str(rec.get("parent_id") or "").strip() or None
+        except Exception:  # noqa: BLE001
+            origin_sid = None
+    effective_child_sid = origin_sid or child_id
     if bot is not None and origin and meta.get('specialist_binding'):
         from ..specialist_workspace import specialist_context
-        role_intro += specialist_context(rt, bot, session_id=parent_sid or child_id)
+        role_intro += specialist_context(rt, bot, session_id=effective_child_sid)
     model = _worker_model(
         rt, child_id, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
     )
@@ -740,7 +744,7 @@ def build_subagent_loop(
         extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
     )
     project_context = compile_project_context_block(child_workspace)
-    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools, session_id=parent_sid or child_id)
+    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools, session_id=effective_child_sid)
     loop = AgentLoop(
         model=model,
         tools=child_tools,

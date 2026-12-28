@@ -97,24 +97,41 @@ def _active_run_session_id() -> str:
 
 
 def _session_lineage(rt: Any, session_id: str) -> list[str]:
-    """Return [session_id, parent_id, ...] walking up subagent parent links."""
+    """Return [session_id, origin_session, parent_id, ...] walking subagent meta and parent links."""
     lineage: list[str] = []
     seen: set[str] = set()
-    cur = session_id.strip()
+    queue: list[str] = [session_id.strip()] if session_id and session_id.strip() else []
     subagents = getattr(rt, "subagents", None)
     get_agent = getattr(subagents, "get_agent", None) if subagents is not None else None
-    while cur and cur not in seen and len(lineage) < 8:
+    meta_map = getattr(rt, "_subagent_meta", None)
+
+    def _enqueue(val: Any) -> None:
+        s = str(val or "").strip()
+        if s and s not in seen:
+            queue.append(s)
+
+    while queue and len(lineage) < 12:
+        cur = queue.pop(0)
+        if not cur or cur in seen:
+            continue
         seen.add(cur)
         lineage.append(cur)
-        parent = ""
+        if isinstance(meta_map, Mapping):
+            meta = meta_map.get(cur)
+            if isinstance(meta, Mapping):
+                _enqueue(meta.get("origin_session"))
+                _enqueue(meta.get("resumed_from"))
+                owner_origin = meta.get("owner_origin")
+                if isinstance(owner_origin, Mapping):
+                    _enqueue(owner_origin.get("session_id"))
         if callable(get_agent):
             try:
                 rec = get_agent(cur) or {}
                 if isinstance(rec, Mapping):
-                    parent = str(rec.get("parent_id") or "").strip()
+                    _enqueue(rec.get("origin_session"))
+                    _enqueue(rec.get("parent_id"))
             except Exception:  # noqa: BLE001
-                parent = ""
-        cur = parent
+                pass
     return lineage
 
 
