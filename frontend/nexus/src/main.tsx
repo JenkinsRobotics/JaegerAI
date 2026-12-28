@@ -23,7 +23,8 @@ import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
 import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
-import { installMacMenuBridge, notifyNativeTheme, type NativeTheme } from './shell/macMenuBridge.ts';
+import { installMacMenuBridge, notifyNativeTheme } from './shell/macMenuBridge.ts';
+import { nativeThemeToNotify } from './shell/nativeThemeGate.ts';
 import { applyMacSceneBudget, installSceneBudgetScheduler } from './shell/sceneBudget.ts';
 import './shell/scene-budget.css';
 import { composerDraftStore } from './chat/composer-store.ts';
@@ -46,6 +47,7 @@ import { useStatusBar } from './status/useStatusBar.ts';
 import { StatusBar } from './status/StatusBar.tsx';
 import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
 import { onOpenStatusSheet } from './status/statusEvents.ts';
+import { openStatusSheetView } from './status/status-sheet-state.ts';
 import { WorkView, type WorkTabId } from './work/WorkView.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
 import type { Target } from './status/FooterMenu.tsx';
@@ -116,8 +118,12 @@ function applyDocumentTheme(): void {
         ? 'light'
         : 'dark';
   root.dataset.theme = resolved;
-  const nativeTheme: NativeTheme = pref === 'light' || pref === 'system' ? pref : 'dark';
-  notifyNativeTheme(nativeTheme);
+  const nativeTheme = nativeThemeToNotify({
+    queryTheme,
+    savedTheme: root.dataset.nexusTheme,
+    appearanceSettled: root.dataset.nexusAppearanceReady === '1',
+  });
+  if (nativeTheme) notifyNativeTheme(nativeTheme);
 
   const queryGlass = params?.get('glass');
   if (queryGlass === 'liquid' || queryGlass === 'thermal' || queryGlass === 'opaque') {
@@ -314,8 +320,9 @@ function App() {
   // Global custom event hook for opening the compact Jaeger Status sheet (also usable by Lane 1 Chat badge)
   useEffect(() => {
     return onOpenStatusSheet((detail) => {
-      setStatusSheetSection(detail?.section ?? 'overview');
-      setStatusSheetOpen(true);
+      const next = openStatusSheetView(detail);
+      setStatusSheetSection(next.section);
+      setStatusSheetOpen(next.open);
     });
   }, []);
 
@@ -698,6 +705,20 @@ function App() {
           refresh={bar.refresh}
         />
       )}
+
+      <StatusSheet
+        open={statusSheetOpen}
+        initialSection={statusSheetSection}
+        gateway={gateway}
+        activeModel={bar.facts.primaryModel || undefined}
+        gatewayConnected={bar.connection === 'connected'}
+        estopActive={Boolean(bar.facts.estop?.active)}
+        onToggleEstop={() => {
+          void bar.setEstop(!bar.facts.estop?.active);
+        }}
+        onOpenSystemDiagnostics={() => navigate('machine')}
+        onClose={() => setStatusSheetOpen(false)}
+      />
 
       {layoutsOpen && (
         <LayoutsDrawer
