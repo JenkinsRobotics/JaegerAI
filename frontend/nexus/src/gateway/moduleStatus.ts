@@ -38,6 +38,8 @@ export interface ModuleStatusSummary {
   degraded: number;
   failing: number;
   stale: number;
+  disabled: number;
+  not_installed: number;
   unknown: number;
 }
 
@@ -77,6 +79,8 @@ export async function fetchModuleStatus(
       degraded: Number(summaryRaw.degraded ?? 0),
       failing: Number(summaryRaw.failing ?? 0),
       stale: Number(summaryRaw.stale ?? 0),
+      disabled: Number(summaryRaw.disabled ?? 0),
+      not_installed: Number(summaryRaw.not_installed ?? 0),
       unknown: Number(summaryRaw.unknown ?? 0),
     },
     modules: modulesRaw.map((m: Record<string, unknown>) => ({

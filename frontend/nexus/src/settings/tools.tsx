@@ -18,13 +18,18 @@ export default function Tools({ open }: TabProps) {
     setError(null);
     try {
       const [catalog, active] = await Promise.allSettled([listToolsCatalog(), listActiveTools()]);
-      const list =
-        catalog.status === 'fulfilled' && catalog.value.length > 0
-          ? catalog.value
-          : active.status === 'fulfilled'
-            ? active.value
-            : [];
-      setTools(list);
+      const merged: ToolCatalogEntry[] = [];
+      const seen = new Set<string>();
+      for (const group of [active, catalog]) {
+        if (group.status !== 'fulfilled') continue;
+        for (const entry of group.value) {
+          const key = (entry.kind ?? 'tool') + ':' + entry.name;
+          if (!entry.name || seen.has(key)) continue;
+          seen.add(key);
+          merged.push(entry);
+        }
+      }
+      setTools(merged);
       if (catalog.status === 'rejected' && active.status === 'rejected') {
         setError('Unable to load tools from Gateway.');
       }
@@ -95,7 +100,7 @@ export default function Tools({ open }: TabProps) {
                 {t.description ? <div style={{ fontSize: 12, opacity: 0.75 }}>{t.description}</div> : null}
               </div>
               <span style={{ fontSize: 11, opacity: 0.7, whiteSpace: 'nowrap' }}>
-                {t.read_only ? 'read-only' : 'action'}
+                {t.kind === 'slash_command' ? 'slash command' : t.kind === 'source' ? 'tool source' : t.read_only ? 'read-only' : 'action'}
                 {t.source ? ' · ' + t.source : ''}
               </span>
             </div>

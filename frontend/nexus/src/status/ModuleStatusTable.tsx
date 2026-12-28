@@ -88,6 +88,8 @@ export function ModuleStatusTable() {
         <span className="jg-mod-pill jg-mod-pill--ok">Healthy: {data?.summary.healthy ?? 0}</span>
         <span className="jg-mod-pill jg-mod-pill--warn">Degraded: {data?.summary.degraded ?? 0}</span>
         <span className="jg-mod-pill jg-mod-pill--err">Failing: {data?.summary.failing ?? 0}</span>
+        <span className="jg-mod-pill jg-mod-pill--muted">Disabled: {data?.summary.disabled ?? 0}</span>
+        <span className="jg-mod-pill jg-mod-pill--muted">Not installed: {data?.summary.not_installed ?? 0}</span>
         <span className="jg-mod-pill jg-mod-pill--muted">Unknown: {data?.summary.unknown ?? 0}</span>
         <span className="jg-mod-total">{data?.total_modules ?? 0} modules</span>
         <button
@@ -122,6 +124,8 @@ export function ModuleStatusTable() {
           <option value="degraded">Degraded</option>
           <option value="failing">Failing</option>
           <option value="stale">Stale</option>
+          <option value="disabled">Disabled</option>
+          <option value="not_installed">Not installed</option>
           <option value="unknown">Unknown</option>
         </select>
       </div>

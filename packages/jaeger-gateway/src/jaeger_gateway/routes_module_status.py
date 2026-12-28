@@ -19,6 +19,8 @@ _EMPTY_SUMMARY: dict[str, int] = {
     "degraded": 0,
     "failing": 0,
     "stale": 0,
+    "disabled": 0,
+    "not_installed": 0,
     "unknown": 0,
 }
 

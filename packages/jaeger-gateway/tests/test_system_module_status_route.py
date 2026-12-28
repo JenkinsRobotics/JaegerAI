@@ -136,3 +136,69 @@ async def test_module_status_route_returns_evidence_backed_modules_when_enabled(
         assert missing.status == 404
     finally:
         await client.close()
+
+
+class _MixedHealthPort:
+    def __init__(self) -> None:
+        self._items = (
+            ModuleStatus(
+                module="mod-disabled",
+                maturity=MaturityLevel.UNIT_TESTED,
+                health=HealthState.DISABLED,
+                reasons=("Turned off",),
+            ),
+            ModuleStatus(
+                module="mod-missing",
+                maturity=MaturityLevel.UNIT_TESTED,
+                health=HealthState.NOT_INSTALLED,
+                reasons=("Not installed",),
+            ),
+            ModuleStatus(
+                module="mod-unknown",
+                maturity=MaturityLevel.UNIT_TESTED,
+                health=HealthState.UNKNOWN,
+                reasons=("No evidence",),
+            ),
+        )
+
+    def status_answer(self, module: str | None = None) -> tuple[ModuleStatus, ...]:
+        if module is None:
+            return self._items
+        for item in self._items:
+            if item.module == module:
+                return (item,)
+        raise KeyError(f"Unknown module {module!r}")
+
+
+@pytest.mark.asyncio
+async def test_module_status_summary_counts_disabled_and_not_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JAEGER_MODULE_STATUS_ENABLED", "1")
+    client = await _make_client(tmp_path, _MixedHealthPort())
+    try:
+        resp = await client.get("/v1/system/module-status")
+        assert resp.status == 200
+        data = await resp.json()
+        assert data["summary"]["disabled"] == 1
+        assert data["summary"]["not_installed"] == 1
+        assert data["summary"]["unknown"] == 1
+        assert data["summary"]["healthy"] == 0
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_module_status_disabled_flag_includes_disabled_and_not_installed_counters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("JAEGER_MODULE_STATUS_ENABLED", raising=False)
+    client = await _make_client(tmp_path, _StubStatusPort())
+    try:
+        resp = await client.get("/v1/system/module-status")
+        data = await resp.json()
+        assert data["summary"]["disabled"] == 0
+        assert data["summary"]["not_installed"] == 0
+        assert data["summary"]["unknown"] == 0
+    finally:
+        await client.close()

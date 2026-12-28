@@ -39,7 +39,7 @@ export default function Skills(_props: TabProps) {
     setError(null);
     setNotice(null);
     try {
-      await runSkillImporter(importerId);
+      await runSkillImporter(importerId, { dryRun: false });
       setNotice('Imported skills from ' + importerId + '.');
       await load();
     } catch (err: unknown) {

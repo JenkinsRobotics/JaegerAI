@@ -1,4 +1,26 @@
 // Typed API adapter for Settings agent-config surfaces: tools, skills, execution mode, and authorized settings.
+// Payload shapes read from packages/jaeger-gateway/src/jaeger_gateway/:
+//  - GET  /v1/tools/catalog        -> {sources: [{path, label}], slash_commands: [{name, usage?, description?, category?, surface}]}
+//                                    (routes_tools_skills.py:60-61, tool_workspace.py:60-85)
+//  - GET  /v1/tools                -> {ok, tools: [...], count}
+//  - GET  /v1/skills/importers     -> {ok, sources: [{source, path, docs, skill_count}], count}
+//                                    (routes_tools_skills.py:130-133, jaeger_skills/importer.py:73-90)
+//  - POST /v1/skills/import        -> body {source, dry_run} (routes_tools_skills.py:135-143)
+//  - GET  /v1/execution-mode       -> {ok, autonomy_mode, elevated, modes: [{id, label, description, disabled?}]}
+//                                    (runtime_modules/execution_mode_service.py:96-127)
+//  - PUT  /v1/execution-mode       -> body {autonomy_mode} (routes_tools_skills.py:335-348, routes_helpers.py:89-99)
+//  - GET/PUT /v1/authorized/settings -> {ok, settings: {direct_chat, owner_autonomy}}
+//                                    (routes_tools_skills.py:304-326, authorized_tasks.py:186-193)
+
+export type AutonomyMode = 'read_only' | 'ask_on_write' | 'auto_accept_edits' | 'workspace_sandbox' | 'full_access';
+
+export const AUTONOMY_MODES: readonly AutonomyMode[] = [
+  'read_only',
+  'ask_on_write',
+  'auto_accept_edits',
+  'workspace_sandbox',
+  'full_access',
+];
 
 export interface ToolCatalogEntry {
   name: string;
@@ -7,6 +29,8 @@ export interface ToolCatalogEntry {
   source?: string;
   read_only?: boolean;
   enabled?: boolean;
+  /** Where this row came from: workspace tool source, slash command, or registered tool. */
+  kind?: 'source' | 'slash_command' | 'tool';
 }
 
 export interface SkillCatalogEntry {
@@ -19,22 +43,35 @@ export interface SkillCatalogEntry {
 }
 
 export interface SkillImporterEntry {
+  /** Importer source key, sent back as {source} to POST /v1/skills/import. */
   id: string;
+  source: string;
   label?: string;
   description?: string;
+  path?: string;
+  docs?: string[];
+  skill_count?: number;
   available?: boolean;
 }
 
+export interface ExecutionModeOption {
+  id: string;
+  label?: string;
+  description?: string;
+  disabled?: boolean;
+}
+
 export interface ExecutionModeConfig {
+  /** Canonical AutonomyMode value from data.autonomy_mode. */
   mode: string;
-  options?: Array<{ id: string; label?: string; description?: string } | string>;
+  autonomy_mode: string;
+  elevated?: boolean;
+  options?: ExecutionModeOption[];
 }
 
 export interface AuthorizedSettingsConfig {
-  enabled?: boolean;
-  default_ttl_seconds?: number;
-  max_ttl_seconds?: number;
-  [key: string]: unknown;
+  direct_chat: boolean;
+  owner_autonomy: boolean;
 }
 
 async function cfgReq<T>(path: string, init?: RequestInit, fetchImpl: typeof fetch = fetch): Promise<T> {
@@ -53,19 +90,53 @@ async function cfgReq<T>(path: string, init?: RequestInit, fetchImpl: typeof fet
   return body as T;
 }
 
+function rec(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 export async function listToolsCatalog(fetchImpl?: typeof fetch): Promise<ToolCatalogEntry[]> {
-  const data = await cfgReq<{ tools?: ToolCatalogEntry[]; catalog?: ToolCatalogEntry[] }>(
+  const data = await cfgReq<{ sources?: unknown[]; slash_commands?: unknown[] }>(
     '/v1/tools/catalog',
     { method: 'GET' },
     fetchImpl,
   );
-  const raw = Array.isArray(data.catalog) ? data.catalog : Array.isArray(data.tools) ? data.tools : [];
-  return raw;
+  const sources = Array.isArray(data.sources) ? data.sources : [];
+  const slash = Array.isArray(data.slash_commands) ? data.slash_commands : [];
+  const out: ToolCatalogEntry[] = [];
+  for (const raw of sources) {
+    const r = rec(raw);
+    const path = str(r.path);
+    if (!path) continue;
+    out.push({
+      name: str(r.label) || path,
+      source: path,
+      description: path,
+      category: 'Tool source',
+      kind: 'source',
+    });
+  }
+  for (const raw of slash) {
+    const r = rec(raw);
+    const name = str(r.name);
+    if (!name) continue;
+    out.push({
+      name: '/' + name.replace(/^\//, ''),
+      description: str(r.description) || str(r.usage) || undefined,
+      category: str(r.category) || 'Slash command',
+      source: str(r.surface) || undefined,
+      kind: 'slash_command',
+    });
+  }
+  return out;
 }
 
 export async function listActiveTools(fetchImpl?: typeof fetch): Promise<ToolCatalogEntry[]> {
   const data = await cfgReq<{ tools?: ToolCatalogEntry[] }>('/v1/tools', { method: 'GET' }, fetchImpl);
-  return Array.isArray(data.tools) ? data.tools : [];
+  return Array.isArray(data.tools) ? data.tools.map((t) => ({ ...t, kind: t.kind ?? 'tool' })) : [];
 }
 
 export async function listSkillsCatalog(fetchImpl?: typeof fetch): Promise<SkillCatalogEntry[]> {
@@ -74,65 +145,113 @@ export async function listSkillsCatalog(fetchImpl?: typeof fetch): Promise<Skill
 }
 
 export async function listSkillImporters(fetchImpl?: typeof fetch): Promise<SkillImporterEntry[]> {
-  const data = await cfgReq<{ importers?: SkillImporterEntry[] }>(
+  const data = await cfgReq<{ sources?: unknown[]; importers?: unknown[] }>(
     '/v1/skills/importers',
     { method: 'GET' },
     fetchImpl,
   );
-  return Array.isArray(data.importers) ? data.importers : [];
+  const raw = Array.isArray(data.sources) ? data.sources : Array.isArray(data.importers) ? data.importers : [];
+  const out: SkillImporterEntry[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      out.push({ id: item, source: item, label: item });
+      continue;
+    }
+    const r = rec(item);
+    const source = str(r.source) || str(r.id);
+    if (!source) continue;
+    const count = typeof r.skill_count === 'number' ? r.skill_count : undefined;
+    const path = str(r.path) || undefined;
+    out.push({
+      id: source,
+      source,
+      label: str(r.label) || source,
+      path,
+      docs: Array.isArray(r.docs) ? r.docs.map(String) : undefined,
+      skill_count: count,
+      description:
+        str(r.description) ||
+        [path, typeof count === 'number' ? count + ' skill' + (count === 1 ? '' : 's') : ''].filter(Boolean).join(' · ') ||
+        undefined,
+      available: typeof r.available === 'boolean' ? r.available : true,
+    });
+  }
+  return out;
 }
 
 export async function runSkillImporter(
-  importerId: string,
-  fetchImpl?: typeof fetch,
+  source: string,
+  opts?: { dryRun?: boolean; fetchImpl?: typeof fetch },
 ): Promise<Record<string, unknown>> {
   return cfgReq<Record<string, unknown>>(
     '/v1/skills/import',
-    { method: 'POST', body: JSON.stringify({ importer: importerId }) },
-    fetchImpl,
+    { method: 'POST', body: JSON.stringify({ source, dry_run: opts?.dryRun ?? false }) },
+    opts?.fetchImpl,
   );
 }
 
-export async function getExecutionMode(fetchImpl?: typeof fetch): Promise<ExecutionModeConfig> {
-  const data = await cfgReq<{ mode?: string; execution_mode?: string; options?: ExecutionModeConfig['options'] }>(
-    '/v1/execution-mode',
-    { method: 'GET' },
-    fetchImpl,
-  );
+function toExecutionMode(data: Record<string, unknown>, fallback = ''): ExecutionModeConfig {
+  const mode = str(data.autonomy_mode) || str(data.mode) || str(data.execution_mode) || fallback;
+  const options = Array.isArray(data.modes)
+    ? data.modes.map((m) => {
+        const r = rec(m);
+        return {
+          id: str(r.id),
+          label: str(r.label) || undefined,
+          description: str(r.description) || undefined,
+          disabled: typeof r.disabled === 'boolean' ? r.disabled : undefined,
+        };
+      }).filter((m) => m.id)
+    : undefined;
   return {
-    mode: data.mode ?? data.execution_mode ?? 'standard',
-    options: data.options,
+    mode,
+    autonomy_mode: mode,
+    elevated: typeof data.elevated === 'boolean' ? data.elevated : undefined,
+    options,
   };
 }
 
+export async function getExecutionMode(fetchImpl?: typeof fetch): Promise<ExecutionModeConfig> {
+  const data = await cfgReq<Record<string, unknown>>('/v1/execution-mode', { method: 'GET' }, fetchImpl);
+  return toExecutionMode(data);
+}
+
 export async function setExecutionMode(
-  mode: string,
+  autonomyMode: AutonomyMode | string,
   fetchImpl?: typeof fetch,
 ): Promise<ExecutionModeConfig> {
-  const data = await cfgReq<{ mode?: string; execution_mode?: string; options?: ExecutionModeConfig['options'] }>(
+  const data = await cfgReq<Record<string, unknown>>(
     '/v1/execution-mode',
-    { method: 'PUT', body: JSON.stringify({ mode }) },
+    { method: 'PUT', body: JSON.stringify({ autonomy_mode: autonomyMode }) },
     fetchImpl,
   );
+  return toExecutionMode(data, autonomyMode);
+}
+
+function toAuthorized(data: Record<string, unknown>): AuthorizedSettingsConfig {
+  const s = rec(data.settings ?? data);
   return {
-    mode: data.mode ?? data.execution_mode ?? mode,
-    options: data.options,
+    direct_chat: typeof s.direct_chat === 'boolean' ? s.direct_chat : true,
+    owner_autonomy: typeof s.owner_autonomy === 'boolean' ? s.owner_autonomy : true,
   };
 }
 
 export async function getAuthorizedSettings(fetchImpl?: typeof fetch): Promise<AuthorizedSettingsConfig> {
-  const data = await cfgReq<{ settings?: AuthorizedSettingsConfig }>('/v1/authorized/settings', { method: 'GET' }, fetchImpl);
-  return data.settings ?? (data as unknown as AuthorizedSettingsConfig);
+  const data = await cfgReq<Record<string, unknown>>('/v1/authorized/settings', { method: 'GET' }, fetchImpl);
+  return toAuthorized(data);
 }
 
 export async function updateAuthorizedSettings(
   patch: Partial<AuthorizedSettingsConfig>,
   fetchImpl?: typeof fetch,
 ): Promise<AuthorizedSettingsConfig> {
-  const data = await cfgReq<{ settings?: AuthorizedSettingsConfig }>(
+  const body: Partial<AuthorizedSettingsConfig> = {};
+  if (typeof patch.direct_chat === 'boolean') body.direct_chat = patch.direct_chat;
+  if (typeof patch.owner_autonomy === 'boolean') body.owner_autonomy = patch.owner_autonomy;
+  const data = await cfgReq<Record<string, unknown>>(
     '/v1/authorized/settings',
-    { method: 'PUT', body: JSON.stringify(patch) },
+    { method: 'PUT', body: JSON.stringify(body) },
     fetchImpl,
   );
-  return data.settings ?? (data as unknown as AuthorizedSettingsConfig);
+  return toAuthorized(data);
 }

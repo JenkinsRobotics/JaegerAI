@@ -12,7 +12,9 @@ export interface ProjectRecord {
 }
 
 export interface ProjectPlanStep {
+  /** Normalized step id (backend summary steps use \`item_id\`). */
   id: string;
+  item_id?: string;
   title: string;
   state: string;
   owner?: string;
@@ -21,7 +23,9 @@ export interface ProjectPlanStep {
 }
 
 export interface ProjectPlanRecord {
+  /** Normalized plan id (backend summary plans use \`plan_id\`; \`_plan_view\` uses \`id\`). */
   id: string;
+  plan_id?: string;
   title: string;
   state?: string;
   status?: string;
@@ -55,7 +59,45 @@ export interface CreateProjectPlanInput {
   auto_run?: boolean;
 }
 
-export type ProjectPlanAction = 'approve' | 'run' | 'pause' | 'resume' | 'cancel' | 'complete';
+/** Exact TaskBoard.move_plan action enum (task_board.py:811-814). 'run' approves and enqueues a suggested plan. */
+export type ProjectPlanAction = 'run' | 'pause' | 'resume' | 'cancel' | 'dismiss';
+
+
+type Raw = Record<string, unknown>;
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
+}
+
+/** Normalize a backend step view (\`item_id\`) onto \`id\`. */
+export function normalizePlanStep(raw: unknown): ProjectPlanStep {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Raw;
+  const id = str(r.item_id) || str(r.id);
+  return {
+    ...(r as Partial<ProjectPlanStep>),
+    id,
+    item_id: id,
+    title: str(r.title),
+    state: str(r.state),
+    owner: typeof r.owner === 'string' ? r.owner : undefined,
+  } as ProjectPlanStep;
+}
+
+/** Normalize a backend plan view (\`plan_id\` from get_project_execution_summary, \`id\` from _plan_view). */
+export function normalizePlan(raw: unknown): ProjectPlanRecord {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Raw;
+  const id = str(r.plan_id) || str(r.id);
+  const steps = Array.isArray(r.steps) ? r.steps.map(normalizePlanStep) : undefined;
+  return {
+    ...(r as Partial<ProjectPlanRecord>),
+    id,
+    plan_id: id,
+    title: str(r.title),
+    state: typeof r.state === 'string' ? r.state : undefined,
+    owner: typeof r.owner === 'string' ? r.owner : undefined,
+    steps,
+  } as ProjectPlanRecord;
+}
 
 async function jsonReq<T>(path: string, init?: RequestInit, fetchImpl: typeof fetch = fetch): Promise<T> {
   const res = await fetchImpl(path, {
@@ -94,11 +136,19 @@ export async function getProjectPlans(
   projectId: string,
   fetchImpl?: typeof fetch,
 ): Promise<ProjectPlansResponse> {
-  return jsonReq<ProjectPlansResponse>(
+  const data = await jsonReq<ProjectPlansResponse>(
     '/v1/projects/' + encodeURIComponent(projectId) + '/plans',
     { method: 'GET' },
     fetchImpl,
   );
+  const summary = (data.summary && typeof data.summary === 'object' ? data.summary : {}) as ProjectPlansSummary;
+  return {
+    ...data,
+    summary: {
+      ...summary,
+      plans: Array.isArray(summary.plans) ? summary.plans.map(normalizePlan) : [],
+    },
+  };
 }
 
 export async function createProjectPlan(
@@ -106,11 +156,12 @@ export async function createProjectPlan(
   input: CreateProjectPlanInput,
   fetchImpl?: typeof fetch,
 ): Promise<{ ok: boolean; plan: ProjectPlanRecord }> {
-  return jsonReq<{ ok: boolean; plan: ProjectPlanRecord }>(
+  const data = await jsonReq<{ ok: boolean; plan: unknown }>(
     '/v1/projects/' + encodeURIComponent(projectId) + '/plans',
     { method: 'POST', body: JSON.stringify(input) },
     fetchImpl,
   );
+  return { ok: data.ok, plan: normalizePlan(data.plan) };
 }
 
 export async function actOnProjectPlan(
@@ -119,11 +170,13 @@ export async function actOnProjectPlan(
   action: ProjectPlanAction,
   fetchImpl?: typeof fetch,
 ): Promise<{ ok: boolean; plan: ProjectPlanRecord }> {
-  return jsonReq<{ ok: boolean; plan: ProjectPlanRecord }>(
+  if (!planId) throw new Error('Plan id is required for a plan action.');
+  const data = await jsonReq<{ ok: boolean; plan: unknown }>(
     '/v1/projects/' + encodeURIComponent(projectId) + '/plans/' + encodeURIComponent(planId) + '/action',
     { method: 'POST', body: JSON.stringify({ action }) },
     fetchImpl,
   );
+  return { ok: data.ok, plan: normalizePlan(data.plan) };
 }
 
 export async function verifyProjectStep(

@@ -7,20 +7,25 @@ import {
   setExecutionMode,
   updateAuthorizedSettings,
   type AuthorizedSettingsConfig,
+  type AutonomyMode,
+  type ExecutionModeOption,
 } from '../gateway/agentConfig.ts';
 import { PhoneEditor, usePhoneTabs } from '../registry/PhoneTabs.tsx';
 
-const MODES = [
-  { id: 'ask', label: 'Ask before edits', desc: 'Prompt for approval before modifying files or running commands.' },
-  { id: 'edits', label: 'Auto-accept edits', desc: 'Apply code edits automatically; ask for shell or external actions.' },
-  { id: 'auto', label: 'Autonomous', desc: 'Run routine tasks automatically within permission rules.' },
+/** Canonical AutonomyMode values (jaeger_contracts/types.py:120-127). */
+const MODES: readonly { id: AutonomyMode; label: string; desc: string }[] = [
+  { id: 'read_only', label: 'Read only', desc: 'Inspect and answer without editing files or running commands.' },
+  { id: 'ask_on_write', label: 'Ask for approval', desc: 'Always ask before editing files, running commands, or sending externally.' },
+  { id: 'auto_accept_edits', label: 'Auto-approve edits', desc: 'Approve workspace file edits automatically; ask for shell commands and external actions.' },
+  { id: 'workspace_sandbox', label: 'Auto-approve workspace', desc: 'Allow routine edits and commands in the workspace sandbox. Ask when needed.' },
+  { id: 'full_access', label: 'Full access', desc: 'Run commands, edits, and local work without nagging (hard safety floor still holds).' },
 ];
 
 export default function General({ gateway, open }: TabProps) {
   const [cwd, setCwd] = useState<string>('');
-  const [mode, setMode] = useState<string>('ask');
+  const [mode, setMode] = useState<string>('');
+  const [serverModes, setServerModes] = useState<ExecutionModeOption[] | undefined>(undefined);
   const [authCfg, setAuthCfg] = useState<AuthorizedSettingsConfig | null>(null);
-  const [ttl, setTtl] = useState<string>('3600');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,25 +34,29 @@ export default function General({ gateway, open }: TabProps) {
   useEffect(() => {
     let alive = true;
     gateway.workspace?.defaultCwd?.().then((v) => { if (alive && v) setCwd(v); }).catch(() => {});
-    getExecutionMode().then((m) => { if (alive && m.mode) setMode(m.mode); }).catch(() => {});
-    getAuthorizedSettings()
-      .then((s) => {
+    getExecutionMode()
+      .then((m) => {
         if (!alive) return;
-        setAuthCfg(s);
-        if (typeof s.default_ttl_seconds === 'number') setTtl(String(s.default_ttl_seconds));
+        if (m.autonomy_mode) setMode(m.autonomy_mode);
+        setServerModes(m.options);
       })
+      .catch((err: unknown) => {
+        if (alive) setError(err instanceof Error ? err.message : 'Unable to load execution mode');
+      });
+    getAuthorizedSettings()
+      .then((s) => { if (alive) setAuthCfg(s); })
       .catch(() => {});
     return () => { alive = false; };
   }, [gateway]);
 
-  async function changeMode(next: string) {
+  async function changeMode(next: AutonomyMode) {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       const updated = await setExecutionMode(next);
-      setMode(updated.mode);
-      setNotice('Default execution mode set to ' + updated.mode + '.');
+      setMode(updated.autonomy_mode || next);
+      setNotice('Default execution mode set to ' + (updated.autonomy_mode || next) + '.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to update execution mode');
     } finally {
@@ -55,26 +64,22 @@ export default function General({ gateway, open }: TabProps) {
     }
   }
 
-  async function saveAuthorized(e: React.FormEvent) {
-    e.preventDefault();
-    const num = Number(ttl);
-    if (!Number.isFinite(num) || num < 60) {
-      setError('TTL must be at least 60 seconds.');
-      return;
-    }
+  async function toggleAuthorized(key: keyof AuthorizedSettingsConfig, value: boolean) {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const updated = await updateAuthorizedSettings({ default_ttl_seconds: Math.round(num) });
+      const updated = await updateAuthorizedSettings({ [key]: value });
       setAuthCfg(updated);
-      setNotice('Authorized run defaults saved.');
+      setNotice('Authorized settings saved.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save authorized settings');
     } finally {
       setBusy(false);
     }
   }
+
+  const disabledModes = new Set((serverModes ?? []).filter((m) => m.disabled).map((m) => m.id));
 
   return (
     <section>
@@ -107,36 +112,44 @@ export default function General({ gateway, open }: TabProps) {
               type="radio"
               name="jg-exec-mode"
               checked={mode === m.id}
-              disabled={busy}
+              disabled={busy || disabledModes.has(m.id)}
               onChange={() => void changeMode(m.id)}
             />
             <span>
               <strong>{m.label}</strong>
-              <small>{m.desc}</small>
+              <small>{m.desc}{disabledModes.has(m.id) ? ' (unavailable in this build)' : ''}</small>
             </span>
           </label>
         ))}
       </div>
 
       <h2>Authorized Runs</h2>
-      <form className="ns-card" onSubmit={(e) => void saveAuthorized(e)} style={{ padding: 12, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-          Default grant TTL (seconds)
+      <div className="ns-card">
+        <label className="ns-row" style={{ cursor: 'pointer' }}>
           <input
-            type="number"
-            min={60}
-            step={60}
-            value={ttl}
-            onChange={(e) => setTtl(e.target.value)}
-            disabled={busy}
-            style={{ width: 100, padding: '4px 8px' }}
+            type="checkbox"
+            checked={authCfg?.direct_chat ?? true}
+            disabled={busy || !authCfg}
+            onChange={(e) => void toggleAuthorized('direct_chat', e.target.checked)}
           />
+          <span>
+            <strong>Direct Chat</strong>
+            <small>Allow authorized direct-chat tasks (tone and sensitivity controls).</small>
+          </span>
         </label>
-        <button type="submit" disabled={busy}>Save</button>
-        {authCfg && typeof authCfg.enabled === 'boolean' ? (
-          <span style={{ fontSize: 12, opacity: 0.72 }}>Status: {authCfg.enabled ? 'Enabled' : 'Disabled'}</span>
-        ) : null}
-      </form>
+        <label className="ns-row" style={{ cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={authCfg?.owner_autonomy ?? true}
+            disabled={busy || !authCfg}
+            onChange={(e) => void toggleAuthorized('owner_autonomy', e.target.checked)}
+          />
+          <span>
+            <strong>Owner Autonomy</strong>
+            <small>Allow routine grants for owner-authorized autonomous work.</small>
+          </span>
+        </label>
+      </div>
 
       <h2>Phone Bottom Bar</h2>
       <div className="ns-card" style={{ padding: 12 }}>

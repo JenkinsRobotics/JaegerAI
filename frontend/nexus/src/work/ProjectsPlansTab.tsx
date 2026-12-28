@@ -133,6 +133,10 @@ export function ProjectsPlansTab() {
 
   async function handlePlanAction(planId: string, action: ProjectPlanAction) {
     if (!selectedId) return;
+    if (!planId) {
+      setError('This plan has no id, so the action cannot be sent.');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -322,16 +326,20 @@ export function ProjectsPlansTab() {
                   </span>
                 </div>
                 <div className="jg-plans-actions">
-                  <button type="button" className="jg-plans-btn" disabled={busy} onClick={() => void handlePlanAction(plan.id, 'approve')}>
-                    <CheckCircle2 size={12} /> Approve
-                  </button>
-                  <button type="button" className="jg-plans-btn" disabled={busy} onClick={() => void handlePlanAction(plan.id, 'run')}>
-                    <Play size={12} /> Run
-                  </button>
-                  <button type="button" className="jg-plans-btn" disabled={busy} onClick={() => void handlePlanAction(plan.id, 'pause')}>
+                  {(plan.state || 'suggested') === 'suggested' ? (
+                    <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'run')}>
+                      <CheckCircle2 size={12} /> Approve &amp; Run
+                    </button>
+                  ) : null}
+                  {plan.state === 'paused' ? (
+                    <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'resume')}>
+                      <Play size={12} /> Resume
+                    </button>
+                  ) : null}
+                  <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'pause')}>
                     <Pause size={12} /> Pause
                   </button>
-                  <button type="button" className="jg-plans-btn" disabled={busy} onClick={() => void handlePlanAction(plan.id, 'cancel')}>
+                  <button type="button" className="jg-plans-btn" disabled={busy || !plan.id} onClick={() => void handlePlanAction(plan.id, 'cancel')}>
                     <XCircle size={12} /> Cancel
                   </button>
                 </div>
