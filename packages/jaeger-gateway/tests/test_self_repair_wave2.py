@@ -1,9 +1,11 @@
 """Regression tests for BUG-116..BUG-119 in the self-repair loop (real git repos in temp dirs)."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from jaeger_gateway.runtime_modules import self_repair_service as srs
@@ -15,14 +17,24 @@ from jaeger_gateway.runtime_modules.self_repair_service import (
     self_repair_verify,
 )
 from jaeger_gateway.self_repair_watchdog import execute_repair_plan
-from test_self_repair_pipeline import (
-    _free_port,
-    _git,
-    _kill_pid,
-    _make_runtime,
-    _make_stub_repo,
-    _start_stub,
-)
+
+
+def _load_sibling(name: str) -> ModuleType:
+    """Load a sibling test module by path so collection works under --import-mode=importlib."""
+    spec = importlib.util.spec_from_file_location(f"_sibling_{name}", Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_pipeline = _load_sibling("test_self_repair_pipeline")
+_free_port = _pipeline._free_port
+_git = _pipeline._git
+_kill_pid = _pipeline._kill_pid
+_make_runtime = _pipeline._make_runtime
+_make_stub_repo = _pipeline._make_stub_repo
+_start_stub = _pipeline._start_stub
 
 
 def _prepared_verified(rt: Any, slug: str, content: str, rel: str = "app_mod.py") -> dict[str, Any]:
@@ -319,3 +331,106 @@ def test_tool_apply_override_flag(tmp_path: Path) -> None:
         rt, {"action": "apply", "repair_id": rid, "dry_run": True, "require_peer_verification": False}
     )
     assert res["ok"] is True
+
+
+
+# ---------------------------------------------------------------- D2: tool schema
+
+
+def test_self_repair_tool_schema_exposes_peer_verify_and_new_args() -> None:
+    from jaeger_gateway.tools.tools_core_chat import register_core_chat_tools
+
+    specs: dict[str, dict[str, Any]] = {}
+
+    def reg(name: str, description: str, schema: dict[str, Any], handler: Any, **kw: Any) -> None:
+        specs[name] = schema
+
+    register_core_chat_tools(SimpleNamespace(portable_core=False), reg)
+    schema = specs["self_repair"]
+    props = schema["properties"]
+    assert props["action"]["enum"] == ["prepare", "verify", "peer_verify", "apply", "status"]
+    for key in ("verifier", "notes"):
+        assert props[key]["type"] == "string"
+    assert props["verdict"]["enum"] == ["approved", "rejected"]
+    assert props["require_peer_verification"]["type"] == "boolean"
+    assert props["require_peer_verification"]["default"] is True
+    assert props["full_ci"]["type"] == "boolean"
+    assert props["full_ci"]["default"] is False
+
+
+# ---------------------------------------------------------------- D3: untracked content in fingerprint
+
+
+def test_editing_existing_untracked_file_invalidates_verification_and_peer_receipt(tmp_path: Path) -> None:
+    from jaeger_gateway.runtime_modules.self_repair_service import _worktree_fingerprint
+
+    repo, state_dir = _make_stub_repo(tmp_path)
+    rt = _make_runtime(repo, state_dir)
+    prep = self_repair_prepare(rt, slug="untracked", skip_editable_check=True)
+    wt = Path(prep["worktree_path"])
+    (wt / "new_helper.py").write_text("VALUE = 1\n", encoding="utf-8")
+    rid = prep["repair_id"]
+    assert self_repair_verify(rt, repair_id=rid, verify_level="minimal")["ok"] is True
+    _peer_ok(rt, rid)
+    before = _worktree_fingerprint(wt)
+
+    # Tamper with the contents of the already-untracked file (status still shows '?? new_helper.py').
+    (wt / "new_helper.py").write_text("VALUE = 2  # tampered\n", encoding="utf-8")
+    assert "?? new_helper.py" in _git(wt, "status", "--porcelain")
+    assert _worktree_fingerprint(wt) != before
+
+    res = self_repair_apply(rt, repair_id=rid, dry_run=True, spawn_watchdog=False)
+    assert res["ok"] is False
+    assert "changed after verification" in res["error"]
+    assert "VALUE = 2" in (wt / "new_helper.py").read_text(encoding="utf-8")
+
+
+def test_peer_verify_refuses_after_untracked_tamper(tmp_path: Path) -> None:
+    repo, state_dir = _make_stub_repo(tmp_path)
+    rt = _make_runtime(repo, state_dir)
+    prep = self_repair_prepare(rt, slug="untracked2", skip_editable_check=True)
+    wt = Path(prep["worktree_path"])
+    (wt / "notes_new.txt").write_text("one\n", encoding="utf-8")
+    rid = prep["repair_id"]
+    assert self_repair_verify(rt, repair_id=rid, verify_level="minimal")["ok"] is True
+    (wt / "notes_new.txt").write_text("two\n", encoding="utf-8")
+    res = record_peer_verification(
+        rt, repair_id=rid, verifier="reliability_auditor", fingerprint_fn=srs._worktree_fingerprint
+    )
+    assert res["ok"] is False
+
+
+# ---------------------------------------------------------------- D4: staged-only changes
+
+
+def test_staged_only_nexus_change_is_detected_and_verified(tmp_path: Path, monkeypatch: Any) -> None:
+    repo, state_dir = _make_stub_repo(tmp_path)
+    rt = _make_runtime(repo, state_dir)
+    prep = self_repair_prepare(rt, slug="staged", skip_editable_check=True)
+    _nexus_fixture(prep)
+    wt = Path(prep["worktree_path"])
+    _git(wt, "add", "frontend/nexus")
+    assert _git(wt, "status", "--porcelain").startswith("A ")
+    changed = srs._changed_files_in_worktree(wt, prep["base_sha"])
+    assert "frontend/nexus/src/App.tsx" in changed
+    calls = _record_commands(monkeypatch)
+    ver = self_repair_verify(rt, repair_id=prep["repair_id"], verify_level="minimal")
+    assert ver["ok"] is True, ver
+    assert [c[0] for c in calls] == ["nexus_tsc", "nexus_test"]
+
+
+def test_staged_only_worktree_change_triggers_live_overlap_check(tmp_path: Path) -> None:
+    repo, state_dir = _make_stub_repo(tmp_path)
+    rt = _make_runtime(repo, state_dir)
+    prep = self_repair_prepare(rt, slug="stagedoverlap", skip_editable_check=True)
+    wt = Path(prep["worktree_path"])
+    (wt / "app_mod.py").write_text("VALUE = 'v2'\nCRASH_ON_BOOT = False\n", encoding="utf-8")
+    _git(wt, "add", "app_mod.py")
+    rid = prep["repair_id"]
+    assert self_repair_verify(rt, repair_id=rid, verify_level="minimal")["ok"] is True
+    _peer_ok(rt, rid)
+    (repo / "app_mod.py").write_text("VALUE = 'owner wip'\nCRASH_ON_BOOT = False\n", encoding="utf-8")
+    res = self_repair_apply(rt, repair_id=rid, dry_run=True, spawn_watchdog=False)
+    assert res["ok"] is False
+    assert "overlap" in res["error"] and "app_mod.py" in res["error"]
+    assert (repo / "app_mod.py").read_text(encoding="utf-8") == "VALUE = 'owner wip'\nCRASH_ON_BOOT = False\n"

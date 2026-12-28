@@ -1,10 +1,27 @@
 """BUG-116 regression tests for WorktreePool.merge_back with a dirty target checkout."""
 from __future__ import annotations
 
+import importlib.util
+from types import ModuleType
+
 from pathlib import Path
 
 from jaeger_tools.worktree_pool import WorktreePool
-from test_worktree_pool import _init_repo, _make_pool, _run_git
+
+
+def _load_sibling(name: str) -> ModuleType:
+    """Load a sibling test module by path so collection works under --import-mode=importlib."""
+    spec = importlib.util.spec_from_file_location(f"_sibling_{name}", Path(__file__).with_name(f"{name}.py"))
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_pool_helpers = _load_sibling("test_worktree_pool")
+_init_repo = _pool_helpers._init_repo
+_make_pool = _pool_helpers._make_pool
+_run_git = _pool_helpers._run_git
 
 
 def _lease_with_commit(pool: WorktreePool, repo: Path, owner: str, rel: str, content: str):
