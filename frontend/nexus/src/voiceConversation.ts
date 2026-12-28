@@ -92,9 +92,11 @@ export function createSentenceStreamer(opts: {
           opts.playPcm(res.pcm, res.rate || 24000);
         }
       } finally {
-        inflight = Math.max(0, inflight - 1);
-        if (myGen === gen && inflight === 0) {
-          opts.onSpeakingChange?.(false);
+        if (myGen === gen) {
+          inflight = Math.max(0, inflight - 1);
+          if (inflight === 0) {
+            opts.onSpeakingChange?.(false);
+          }
         }
       }
     });
@@ -263,25 +265,37 @@ export async function startVoiceConversation(opts: {
     }
   };
 
+  const silentGain = ctx.createGain();
+  silentGain.gain.value = 0;
   src.connect(node);
-  node.connect(ctx.destination);
+  node.connect(silentGain);
+  silentGain.connect(ctx.destination);
   opts.onVadState('listening');
 
   return {
     setMuted(m: boolean) {
       muted = Boolean(m);
-      if (muted && inSpeech) {
-        inSpeech = false;
-        speechChunks = [];
+      if (muted) {
+        preRoll.length = 0;
         consecutiveLoudMs = 0;
-        opts.onVadState('listening');
+        silenceMs = 0;
+        speechMs = 0;
+        if (inSpeech) {
+          inSpeech = false;
+          speechChunks = [];
+          opts.onVadState('listening');
+        }
       }
     },
     async stop() {
       if (closed) return;
       closed = true;
+      preRoll.length = 0;
+      speechChunks = [];
+      node.onaudioprocess = null;
       opts.onLevel?.(0);
       try { node.disconnect(); } catch { /* ignore */ }
+      try { silentGain.disconnect(); } catch { /* ignore */ }
       try { src.disconnect(); } catch { /* ignore */ }
       stream.getTracks().forEach(t => { try { t.stop(); } catch { /* ignore */ } });
       try { await ctx.close(); } catch { /* ignore */ }

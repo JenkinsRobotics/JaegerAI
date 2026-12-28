@@ -31,8 +31,36 @@ def _wake_words_from_env(defaults: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys([*defaults, *extra]))
 
 
-# Whisper hallucinates bracketed sound descriptions on noise/silence.
-_HALLUCINATION_RE = re.compile(r"^\s*[\[\(\*♪].*[\]\)\*♪]\s*$")
+# Whisper hallucinates bracketed sound descriptions and common YouTube/broadcast outros on noise/silence.
+_HALLUCINATION_RE = re.compile(r"^\s*[\[\(\*♪♫♩♬].*[\]\)\*♪♫♩♬]\s*$")
+_WHISPER_EXACT_HALLUCINATIONS: frozenset[str] = frozenset({
+    "thank you for watching",
+    "thanks for watching",
+    "thank you so much for watching",
+    "thanks so much for watching",
+    "thank you for listening",
+    "thanks for listening",
+    "please subscribe",
+    "like and subscribe",
+    "please like and subscribe",
+    "subscribe to the channel",
+    "subscribe to my channel",
+    "see you in the next video",
+    "see you in the next one",
+    "mbc news",
+    "all rights reserved",
+})
+_WHISPER_SUBSTRING_HALLUCINATIONS: tuple[str, ...] = (
+    "subtitles by",
+    "transcribed by",
+    "amara.org",
+    "captioning by",
+    "captioned by",
+    "thank you for watching",
+    "thanks for watching",
+    "like and subscribe",
+    "subscribe to the channel",
+)
 
 _GATE_TAG_RE = re.compile(r"<\s*(ignore|reply)\s*>", re.IGNORECASE)
 _GATE_END_TAG_RE = re.compile(r"</\s*(?:reply|ignore)\s*>", re.IGNORECASE)
@@ -48,7 +76,15 @@ def is_hallucination(text: str) -> bool:
     cleaned = (text or "").strip()
     if not cleaned:
         return True
-    return bool(_HALLUCINATION_RE.match(cleaned))
+    if _HALLUCINATION_RE.match(cleaned):
+        return True
+    norm = re.sub(r"[^\w\s']", " ", cleaned.lower())
+    norm = re.sub(r"\s+", " ", norm).strip()
+    if not norm:
+        return True
+    if norm in _WHISPER_EXACT_HALLUCINATIONS:
+        return True
+    return any(marker in norm for marker in _WHISPER_SUBSTRING_HALLUCINATIONS)
 
 
 def is_farewell(text: str) -> bool:
