@@ -578,6 +578,7 @@ function App() {
                   onTogglePane={() => setWorkbench(openPanelInSideGroup(workbench, 'browser'))}
                   onOpenLayouts={() => setLayoutsOpen(true)}
                   onOpenSettings={(tab) => navigate(tab ? `settings:${tab}` : 'settings')}
+                  onOpenMachine={() => navigate('machine')}
                 />
               }
               overview={
