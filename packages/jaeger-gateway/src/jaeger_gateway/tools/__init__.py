@@ -72,6 +72,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     from .tools_mail_steward import register_mail_steward_tools
     from .tools_media_browser import register_media_browser_tools
     from .tools_memory_goals import register_memory_goals_tools
+    from .tools_module_status import register_module_status_tools
     from .tools_orchestration_schedule import register_orchestration_schedule_tools
     from .tools_personal_life import register_personal_life_tools
     from .tools_remote_nodes import register_remote_nodes_tools
@@ -91,6 +92,7 @@ def register_all_platform_tools(runtime: Any) -> None:
     register_mail_steward_tools(runtime, reg)
     register_remote_nodes_tools(runtime, reg)
     register_memory_goals_tools(runtime, reg)
+    register_module_status_tools(runtime, reg)
     register_intake_tools(runtime, reg)
     register_knowledge_unified_tools(runtime, reg)
     register_personal_life_tools(runtime, reg)

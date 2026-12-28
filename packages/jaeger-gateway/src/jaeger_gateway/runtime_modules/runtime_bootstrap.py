@@ -129,6 +129,7 @@ from .memory_wiki_service import (
     synthesize_procedural_skill,
 )
 from .model_residency import register_default_residency_backends
+from .module_status_adapter import init_module_status_adapter
 from .proactive_agenda import autonomous_agenda_step
 from .runtime_config_helpers import (
     _env_truthy,
@@ -294,6 +295,7 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     rt.delivery_circuit_breaker = DeliveryCircuitBreaker(
         state_path=rt.state_dir / "delivery_circuit_state.json",
     )
+    init_module_status_adapter(rt)
 
 
 def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:

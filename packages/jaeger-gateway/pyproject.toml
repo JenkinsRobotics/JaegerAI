@@ -28,6 +28,7 @@ dependencies = [
     "jaeger-realtime",
     "jaeger-reliability",
     "jaeger-skills",
+    "jaeger-status",
     "jaeger-tools",
 ]
 

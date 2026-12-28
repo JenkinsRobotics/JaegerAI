@@ -113,6 +113,12 @@ class ModularGatewayRuntime:
                 ledger.close()
             except Exception:  # noqa: BLE001
                 logger.debug("DeliveryLedger close failed", exc_info=True)
+        module_status = self.__dict__.get("module_status")
+        if module_status is not None:
+            try:
+                module_status.close()
+            except Exception:  # noqa: BLE001
+                logger.debug("GatewayModuleStatusAdapter close failed", exc_info=True)
         if not any(k in self.__dict__ for k in ("_scheduler_thread", "coordinator", "mcp", "sysmon", "browser_manager", "subagents")):
             if "_scheduler_stop" in self.__dict__:
                 self.__dict__["_scheduler_stop"].set()
