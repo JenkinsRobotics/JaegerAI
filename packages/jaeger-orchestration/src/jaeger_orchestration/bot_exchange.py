@@ -14,7 +14,24 @@ __all__ = [
     "BotExchangeStore",
     "RoutineError",
     "collapse_consecutive_exchanges",
+    "normalize_exchange_priority",
 ]
+
+
+def normalize_exchange_priority(priority: Any) -> tuple[str, bool]:
+    """Normalize priority input into (label, wake_on_reply)."""
+    if priority is False:
+        return "low", False
+    if priority is True or priority is None:
+        return "normal", True
+    raw = str(priority).strip().lower()
+    if not raw or raw in ("normal", "true", "1", "default"):
+        return "normal", True
+    if raw == "high":
+        return "high", True
+    if raw in ("low", "false", "0", "none", "fyi", "no_wake"):
+        return "low", False
+    return "normal", True
 
 
 class RoutineError(ValueError):
@@ -73,6 +90,14 @@ class BotExchangeStore:
                 conn.execute("ALTER TABLE bot_exchanges ADD COLUMN reply_to_exchange_id TEXT NOT NULL DEFAULT ''")
             if "hop_chain" not in cols:
                 conn.execute("ALTER TABLE bot_exchanges ADD COLUMN hop_chain TEXT NOT NULL DEFAULT '[]'")
+            if "origin_session" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN origin_session TEXT NOT NULL DEFAULT ''")
+            if "chain_id" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN chain_id TEXT NOT NULL DEFAULT ''")
+            if "priority" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'")
+            if "wake_on_reply" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN wake_on_reply INTEGER NOT NULL DEFAULT 1")
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -86,6 +111,14 @@ class BotExchangeStore:
                 out["hop_chain"] = []
         elif not isinstance(raw_chain, list):
             out["hop_chain"] = []
+        out["origin_session"] = str(out.get("origin_session") or "")
+        out["chain_id"] = str(out.get("chain_id") or "")
+        out["priority"] = str(out.get("priority") or "normal")
+        out["wake_on_reply"] = bool(out.get("wake_on_reply", 1))
+        out["ask_id"] = out.get("exchange_id", "")
+        out["from_bot"] = out.get("source_bot_id", "")
+        out["to_bot"] = out.get("target_bot_id", "")
+        out["replying_to"] = out.get("reply_to_exchange_id", "")
         return out
 
     def enqueue(
@@ -99,6 +132,9 @@ class BotExchangeStore:
         hops: int = 0,
         hop_chain: Sequence[str] | None = None,
         agent_created_at: float | None = None,
+        origin_session: str = "",
+        chain_id: str = "",
+        priority: bool | str = True,
     ) -> dict[str, Any]:
         src = str(source_bot_id or "").strip().lower()
         dst = str(target_bot_id or "").strip().lower()
@@ -115,6 +151,9 @@ class BotExchangeStore:
         eid = f"bx_{uuid.uuid4().hex[:10]}"
         born = float(agent_created_at or 0.0)
         now = max(time.time(), born)
+        clean_origin = str(origin_session or "").strip()
+        clean_chain_id = str(chain_id or "").strip()
+        priority_label, wake_flag = normalize_exchange_priority(priority)
         with self._lock, self._connect() as conn:
             if assignment_key:
                 conn.execute("BEGIN IMMEDIATE")
@@ -123,25 +162,56 @@ class BotExchangeStore:
             conn.execute(
                 """INSERT INTO bot_exchanges(
                        exchange_id, source_bot_id, target_bot_id, request_text, status, hops, hop_chain,
-                       created_at, updated_at, reply_to_exchange_id, assignment_key
-                   ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)""",
-                (eid, src, dst, body, int(hops), json.dumps(chain), now, now, reply_to_exchange_id, assignment_key),
+                       created_at, updated_at, reply_to_exchange_id, assignment_key,
+                       origin_session, chain_id, priority, wake_on_reply
+                   ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    eid, src, dst, body, int(hops), json.dumps(chain), now, now,
+                    reply_to_exchange_id, assignment_key,
+                    clean_origin, clean_chain_id, priority_label, 1 if wake_flag else 0,
+                ),
             )
         return {
             "exchange_id": eid,
+            "ask_id": eid,
             "reply_to_exchange_id": reply_to_exchange_id,
+            "replying_to": reply_to_exchange_id,
             "assignment_key": assignment_key,
             "source_bot_id": src,
+            "from_bot": src,
             "target_bot_id": dst,
+            "to_bot": dst,
             "request_text": body,
             "reply_text": "",
             "detail": "",
             "status": "queued",
             "hops": int(hops),
             "hop_chain": chain,
+            "origin_session": clean_origin,
+            "chain_id": clean_chain_id,
+            "priority": priority_label,
+            "wake_on_reply": wake_flag,
             "created_at": now,
             "updated_at": now,
         }
+
+    def count_outstanding(self, source_bot_id: str, *, origin_session: str = "") -> int:
+        src = str(source_bot_id or "").strip().lower()
+        clean_origin = str(origin_session or "").strip()
+        with self._lock, self._connect() as conn:
+            if clean_origin:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS c FROM bot_exchanges "
+                    "WHERE source_bot_id = ? AND origin_session = ? AND status IN ('queued', 'running')",
+                    (src, clean_origin),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS c FROM bot_exchanges "
+                    "WHERE source_bot_id = ? AND status IN ('queued', 'running')",
+                    (src,),
+                ).fetchone()
+        return int(row["c"]) if row is not None else 0
 
     def assignment_head(self, target: str, key: str, born: float) -> str:
         with self._connect() as conn:

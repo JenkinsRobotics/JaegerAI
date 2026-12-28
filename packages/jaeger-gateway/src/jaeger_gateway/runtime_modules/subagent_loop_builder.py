@@ -542,26 +542,10 @@ def build_subagent_loop(
             spec = replace(spec, handler=_bound_check_back)
         elif name == "message_bot":
             def _bound_message_bot(args: Mapping[str, Any], _role: str = role, _cid: str = child_id) -> ToolResult:
-                from .grokbot_team_service import send_async_bot_message
+                from .coordination_stream import invoke_subagent_message_bot
 
-                rec = rt.subagents.get_agent(_cid) or {}
-                gid = str((rt._subagent_meta.get(_cid) or {}).get("goal_id") or rec.get("goal_id") or "").strip()
-                chains_map = getattr(rt, "_exchange_hop_chains", None) or {}
-                inherited = chains_map.get(gid) if gid else None
-                chain = tuple(inherited) if inherited else (str(_role or "worker").strip().lower(),)
                 try:
-                    if args.get("reply_to_exchange_id") or args.get("assignment_key"):
-                        raise ValueError("Only the coordinator can resume a handoff.")
-                    res = send_async_bot_message(
-                        rt,
-                        source_bot_id=str(_role or "worker").strip().lower(),
-                        target_bot_id=str(args.get("target_bot_id") or ""),
-                        text=str(args.get("text") or ""),
-                        hop_chain=chain,
-                        max_hops=int(args["max_hops"]) if args.get("max_hops") is not None else None,
-                        dispatch=bool(args.get("dispatch", True)),
-                        wait=bool(args.get("wait", False)),
-                    )
+                    res = invoke_subagent_message_bot(rt, role=_role, child_id=_cid, args=args)
                     return ToolResult("message_bot", bool(res.get("ok")), output=json.dumps(res, ensure_ascii=False))
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("Subagent message_bot failed (%s -> %s): %s", _role, args.get("target_bot_id"), exc, exc_info=True)

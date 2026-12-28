@@ -172,6 +172,58 @@ class ReactiveWakeCoordinator:
             raise
         return True
 
+    def admit_peer_reply(
+        self,
+        *,
+        session_id: str | None,
+        dedup_key: str,
+        message: str,
+    ) -> tuple[bool, str]:
+        """Enqueue a coordinator wake for a settled peer exchange with dedup and depth cap."""
+        sid = session_id or resolve_dispatch_session_id(self._rt)
+        key = f"peer_reply:{dedup_key}"
+        with self._lock:
+            if self._closed:
+                return False, "closed"
+            if key in self._delivered_keys:
+                return False, "duplicate"
+            depth = self._depths.get(sid, 0)
+            if depth >= MAX_REACTIVE_WAKE_DEPTH:
+                return False, "depth"
+        if not self._can_wake(sid):
+            return False, "blocked"
+        with self._lock:
+            if self._closed:
+                return False, "closed"
+            if key in self._delivered_keys:
+                return False, "duplicate"
+            depth = self._depths.get(sid, 0)
+            if depth >= MAX_REACTIVE_WAKE_DEPTH:
+                return False, "depth"
+            self._depths[sid] = depth + 1
+            self._delivered_keys.add(key)
+            if len(self._delivered_keys) > 2048:
+                self._delivered_keys.clear()
+                self._delivered_keys.add(key)
+        wake_digest = hashlib.sha256(f"{sid}\0{key}".encode("utf-8")).hexdigest()[:16]
+        request_id = f"rwake_{wake_digest}"
+        try:
+            self._rt.coordinator.submit(
+                sid,
+                message,
+                request_id=request_id,
+                multitask_strategy="enqueue",
+                owner_schedule_proposal_allowed=False,
+                owner_authenticated=False,
+                system_wake=True,
+            )
+        except Exception:
+            with self._lock:
+                self._depths[sid] = max(0, self._depths.get(sid, 0) - 1)
+                self._delivered_keys.discard(key)
+            raise
+        return True, ""
+
     def on_assignment_wake(self, *, session_id: str | None, summary_lines: list[str], dedup_key: str) -> bool:
         """Wake the dispatch chat when root `coordinate_bots` assignments settle."""
         target_sid = session_id or resolve_dispatch_session_id(self._rt)

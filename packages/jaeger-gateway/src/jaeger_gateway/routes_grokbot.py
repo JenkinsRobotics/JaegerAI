@@ -52,6 +52,10 @@ def register_grokbot_routes(
     event_activator = ctx.get("activate_event_routines")
     routine_runner = ctx.get("run_routine_now")
     bot_messenger = ctx.get("send_async_bot_message")
+    _roster = ctx.get("roster") or getattr(ctx.get("agent_runtime"), "bot_roster", None)
+    if _roster is not None:
+        from .routes_helpers import BOT_ROSTER_KEY
+        app[BOT_ROSTER_KEY] = _roster
 
     # These stores hold private work, including messages, revision history
     # and bot badges. Webhooks retain their separate per-routine token.
@@ -478,17 +482,26 @@ def register_grokbot_routes(
             return body
         try:
             raw_chain = body.get("hop_chain")
-            res = await asyncio.to_thread(
-                bot_messenger,
-                source_bot_id=str(body.get("source_bot_id") or "chief"),
-                target_bot_id=str(body.get("target_bot_id") or ""),
-                text=str(body.get("text") or ""),
-                hops=int(body.get("hops") or 0),
-                hop_chain=raw_chain if isinstance(raw_chain, list) else None,
-                max_hops=int(body["max_hops"]) if body.get("max_hops") is not None else None,
-                dispatch=bool(body.get("dispatch", True)),
-                wait=bool(body.get("wait", False)),
-            )
+            msg_kwargs: dict[str, Any] = {
+                "source_bot_id": str(body.get("source_bot_id") or body.get("from_bot") or "chief"),
+                "target_bot_id": str(body.get("target_bot_id") or body.get("to_bot") or ""),
+                "text": str(body.get("text") or ""),
+                "hops": int(body.get("hops") or 0),
+                "hop_chain": raw_chain if isinstance(raw_chain, list) else None,
+                "max_hops": int(body["max_hops"]) if body.get("max_hops") is not None else None,
+                "dispatch": bool(body.get("dispatch", True)),
+                "wait": bool(body.get("wait", False)),
+            }
+            if body.get("origin_session"):
+                msg_kwargs["origin_session"] = str(body["origin_session"])
+            if body.get("chain_id"):
+                msg_kwargs["chain_id"] = str(body["chain_id"])
+            if "priority" in body:
+                msg_kwargs["priority"] = body["priority"]
+            reply_ref = str(body.get("reply_to_exchange_id") or body.get("replying_to") or "").strip()
+            if reply_ref:
+                msg_kwargs["reply_to_exchange_id"] = reply_ref
+            res = await asyncio.to_thread(bot_messenger, **msg_kwargs)
             return web.json_response(res, status=201)
         except Exception as exc:  # noqa: BLE001
             logger.debug("handled exception in routes_grokbot", exc_info=True)

@@ -85,6 +85,9 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             max_hops=int(args["max_hops"]) if args.get("max_hops") is not None else None,
             dispatch=bool(args.get("dispatch", True)),
             wait=bool(args.get("wait", False)),
+            origin_session=str(args.get("origin_session") or "").strip(),
+            chain_id=str(args.get("chain_id") or "").strip(),
+            priority=args.get("priority", True),
         )
 
     def _upsert_live_page(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -237,6 +240,15 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "text": {"type": "string"},
                 "wait": {"type": "boolean", "default": False},
                 "max_hops": {"type": "integer"},
+                "origin_session": {"type": "string"},
+                "chain_id": {"type": "string"},
+                "priority": {
+                    "oneOf": [
+                        {"type": "boolean"},
+                        {"type": "string", "enum": ["normal", "high", "low"]},
+                    ],
+                    "default": True,
+                },
             },
             "required": ["target_bot_id", "text"],
         },

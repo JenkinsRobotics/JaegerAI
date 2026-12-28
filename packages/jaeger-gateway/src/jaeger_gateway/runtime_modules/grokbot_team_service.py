@@ -29,6 +29,17 @@ from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..store import MAIN_CHAT_SESSION_ID
 from .acp_turn_runner import execute_acp_bot_turn
 from .bot_dm_service import append_bot_dm_message, ensure_bot_dm_session
+from .coordination_stream import (
+    ACTIVE_CHAIN_ID,
+    MAX_PEER_FAN_OUT,
+    emit_peer_message_card,
+    emit_routine_wake,
+    get_active_chain_id,
+    handle_peer_exchange_settled,
+    pop_exchange_chain_id,
+    resolve_exchange_origin,
+    set_exchange_chain_id,
+)
 from .grokbot_team_events import (
     activate_event_routines_impl,
     rotate_routine_webhook_token,
@@ -63,7 +74,14 @@ def _routine_profile(rt: Any, folder: str) -> SandboxProfile:
     return SandboxProfile(workspace=target, allow_network=False, read_only_default=True)
 
 
-def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+def dispatch_routine_run(
+    rt: Any,
+    routine: BotRoutine,
+    *,
+    trigger_payload: Mapping[str, Any] | None = None,
+    chain_id: str = "",
+    trigger_type: str = "",
+) -> dict[str, Any]:
     """Spawn an asynchronous subagent run for a due or webhook-triggered BotRoutine."""
     if rt.governor.snapshot().get("estop_active"):
         rt.routines.record_outcome(routine.routine_id, "blocked_estop")
@@ -85,11 +103,25 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         rt.routines.record_outcome(routine.routine_id, 'blocked_scope')
         return {'ok': False, 'error': 'invalid_routine_scope'}
     sid = ensure_bot_dm_session(rt, routine.bot_id)
+    effective_trigger = str(trigger_type or getattr(routine, "trigger_type", "") or "").strip().lower()
+    effective_chain_id = str(chain_id or "").strip()
+    if effective_trigger in ("webhook", "event"):
+        if not effective_chain_id:
+            effective_chain_id = f"wake_{routine.routine_id}_{int(time.time() * 1000)}"
+        emit_routine_wake(
+            rt,
+            routine,
+            trigger_type=effective_trigger,
+            chain_id=effective_chain_id,
+            trigger_payload=trigger_payload,
+        )
     t0 = time.monotonic()
 
     def _on_complete(result: Mapping[str, Any]) -> None:
         res = dict(result or {})
         aid = str(res.get("agent_id") or "")
+        if effective_chain_id and aid:
+            pop_exchange_chain_id(rt, aid)
         elapsed_ms = int((time.monotonic() - t0) * 1000)
         try:
             bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", routine.bot_id)
@@ -112,10 +144,16 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         if routine.deliver_to == "main_chat":
             rt.store.main_chat_session()
             dispatch_sid = getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID)
-            msg_id = rt.store.append_message(
-                dispatch_sid, "assistant", body,
-                metadata={"routine_id": routine.routine_id, "bot_id": routine.bot_id, "source": "routine"},
-            )
+            routine_meta: dict[str, Any] = {
+                "routine_id": routine.routine_id,
+                "bot_id": routine.bot_id,
+                "source": "routine",
+            }
+            if effective_chain_id:
+                routine_meta["chain_id"] = effective_chain_id
+            if effective_trigger:
+                routine_meta["trigger_type"] = effective_trigger
+            msg_id = rt.store.append_message(dispatch_sid, "assistant", body, metadata=routine_meta)
             rt.hub.publish_scheduled_result(
                 session_id=dispatch_sid, job_id=routine.routine_id, message_id=msg_id,
                 content=body, created_at=time.time(),
@@ -202,7 +240,12 @@ def dispatch_routine_run(rt: Any, routine: BotRoutine, *, trigger_payload: Mappi
         "task": f"[routine] {routine.name}",
         "started_at": time.time(),
     }
-    return {"ok": True, "agent_id": agent_id, "routine_id": routine.routine_id, "bot_id": routine.bot_id}
+    if effective_chain_id:
+        set_exchange_chain_id(rt, agent_id, effective_chain_id)
+    out = {"ok": True, "agent_id": agent_id, "routine_id": routine.routine_id, "bot_id": routine.bot_id}
+    if effective_chain_id:
+        out["chain_id"] = effective_chain_id
+    return out
 
 
 def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
@@ -328,6 +371,7 @@ def trigger_routine_webhook(
     *,
     raw_body: bytes = b"",
     signature: str = "",
+    chain_id: str = "",
 ) -> dict[str, Any]:
     routine = rt.routines.get(routine_id)
     if routine is None:
@@ -358,7 +402,14 @@ def trigger_routine_webhook(
     # completed/failed inside dispatch, and recording afterwards would
     # overwrite that outcome with 'running'.
     rt.routines.record_trigger_run(routine.routine_id, now=now)
-    res = dispatch_routine_run(rt, routine, trigger_payload=payload)
+    effective_chain = str(chain_id or "").strip() or f"wake_{routine.routine_id}_{int(now * 1000)}"
+    res = dispatch_routine_run(
+        rt,
+        routine,
+        trigger_payload=payload,
+        chain_id=effective_chain,
+        trigger_type="webhook",
+    )
     if not res.get("ok"):
         rt.routines.record_outcome(routine.routine_id, str(res.get("error") or "failed"))
     return res
@@ -496,6 +547,7 @@ def _settle_bot_exchange(
                 "preview": reply[:200],
             },
         )
+        handle_peer_exchange_settled(rt, settled=settled)
         return settled
     except Exception as exc:  # noqa: BLE001
         logger.warning("Failed to settle bot exchange %s: %s", eid, exc, exc_info=True)
@@ -516,6 +568,9 @@ def send_async_bot_message(
     dispatch: bool = True,
     wait: bool = False,
     timeout_s: float = 120.0,
+    origin_session: str = "",
+    chain_id: str = "",
+    priority: bool | str = True,
 ) -> dict[str, Any]:
     """Enqueue a hop-capped, cycle-checked bot-to-bot exchange (supports jaeger_loop, local oMLX/Ollama, and ACP bots)."""
     src = str(source_bot_id or "chief").strip().lower()
@@ -542,11 +597,18 @@ def send_async_bot_message(
             status=429,
         )
 
+    origin_sid = resolve_exchange_origin(rt, src=src, dst=dst, explicit_origin=origin_session)
     target_bot = None if dst == "chief" else rt.bot_roster.get(dst)
     if dst != "chief" and target_bot is None:
         raise RoutineError("unknown_bot", f"Target bot '@{dst}' not found in roster.", status=404)
     if target_bot is not None and not getattr(target_bot, "enabled", True):
         raise RoutineError("bot_disabled", f"Target bot '@{dst}' is disabled.", status=409)
+    if src == "chief" and rt.bot_exchanges.count_outstanding("chief", origin_session=origin_sid) >= MAX_PEER_FAN_OUT:
+        raise RoutineError(
+            "fan_out_limit",
+            f"Coordinator reached max outstanding peer fan-out ({MAX_PEER_FAN_OUT}).",
+            status=429,
+        )
 
     history = ""
     if assignment_key:
@@ -576,6 +638,11 @@ def send_async_bot_message(
             + json.dumps(record, ensure_ascii=False) + "\nCurrent assignment:\n"
         )
 
+    effective_chain_id = str(chain_id or "").strip() or get_active_chain_id(rt, origin_session=origin_sid)
+    if not effective_chain_id and reply_to_exchange_id:
+        prev_ex = rt.bot_exchanges.get(reply_to_exchange_id)
+        if prev_ex is not None:
+            effective_chain_id = str(prev_ex.get("chain_id") or "")
     next_chain = [*prior_chain, dst]
     ex = rt.bot_exchanges.enqueue(
         source_bot_id=src,
@@ -586,7 +653,11 @@ def send_async_bot_message(
         agent_created_at=born if assignment_key else 0,
         hops=effective_hops + 1,
         hop_chain=next_chain,
+        origin_session=origin_sid,
+        chain_id=effective_chain_id,
+        priority=priority,
     )
+    emit_peer_message_card(rt, ex=ex)
     rt.global_bus.publish(
         "bot.exchange",
         {
@@ -618,12 +689,14 @@ def send_async_bot_message(
     if target_bot is not None and getattr(target_bot, "backend", "jaeger_loop") == "acp":
         def _run_acp() -> dict[str, Any]:
             tok = _ACTIVE_BOT_HOP_CHAIN.set(tuple(next_chain))
+            ctok = ACTIVE_CHAIN_ID.set(effective_chain_id)
             try:
                 res = execute_acp_bot_turn(rt, target_bot, sid, prompt, generation=1, hub=rt.hub)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("ACP bot exchange %s failed: %s", eid, exc, exc_info=True)
                 res = {"ok": False, "verdict": "error", "error": str(exc), "content": ""}
             finally:
+                ACTIVE_CHAIN_ID.reset(ctok)
                 _ACTIVE_BOT_HOP_CHAIN.reset(tok)
             settled = _settle_bot_exchange(rt, eid=eid, src=src, dst=dst, result=res)
             return {"res": dict(res), "exchange": settled or ex}
@@ -656,6 +729,8 @@ def send_async_bot_message(
         chains_map = {}
         rt._exchange_hop_chains = chains_map
     chains_map[eid] = tuple(next_chain)
+    if effective_chain_id:
+        set_exchange_chain_id(rt, eid, effective_chain_id)
 
     profile = _bot_sandbox_profile(rt)
     done_ev = threading.Event()
@@ -663,6 +738,7 @@ def send_async_bot_message(
 
     def _on_complete(result: Mapping[str, Any]) -> None:
         chains_map.pop(eid, None)
+        pop_exchange_chain_id(rt, eid)
         settled = _settle_bot_exchange(rt, eid=eid, src=src, dst=dst, result=result)
         settled_box["exchange"] = settled or ex
         done_ev.set()
@@ -685,6 +761,7 @@ def send_async_bot_message(
             )
         except Exception:
             chains_map.pop(eid, None)
+            pop_exchange_chain_id(rt, eid)
             _settle_bot_exchange(rt, eid=eid, src=src, dst=dst,
                                  result={"ok": False, "error": "Worker failed to start"})
             raise
