@@ -468,6 +468,100 @@ class CapabilityGapDetector:
         proposals.sort(key=lambda p: (-p.confidence, -p.evidence.occurrence_count, p.proposal_id))
         return proposals
 
+    def detect_from_status_gaps(
+        self,
+        gaps: Sequence[Any],
+        *,
+        now: float | None = None,
+    ) -> list[CapabilityProposal]:
+        """Synthesize proposal-only ``CapabilityProposal`` items from module status learning gaps.
+
+        Accepts ``LearningGap`` objects or compatible mappings via duck typing so
+        ``jaeger-cognition`` retains zero cross-package dependencies. Strictly
+        proposal-only: never mutates files, tools, skills, or detector buffers.
+        """
+        records: list[FailureRecord] = []
+        ts = float(now) if now is not None else 0.0
+
+        for gap in gaps:
+            if isinstance(gap, Mapping):
+                gap_id = str(gap.get("gap_id") or "").strip()
+                module = str(gap.get("module") or "").strip()
+                gap_kind = str(gap.get("kind") or "unfulfilled_intent").strip()
+                summary = str(gap.get("summary") or "").strip()
+                severity = str(gap.get("severity") or "low").strip()
+                raw_evidence_ids = gap.get("evidence_ids") or ()
+            else:
+                gap_id = str(getattr(gap, "gap_id", "") or "").strip()
+                module = str(getattr(gap, "module", "") or "").strip()
+                gap_kind = str(getattr(gap, "kind", "unfulfilled_intent") or "unfulfilled_intent").strip()
+                summary = str(getattr(gap, "summary", "") or "").strip()
+                severity = str(getattr(gap, "severity", "low") or "low").strip()
+                raw_evidence_ids = getattr(gap, "evidence_ids", ()) or ()
+
+            if not module and not summary:
+                continue
+
+            evidence_ids = tuple(
+                dict.fromkeys(str(eid).strip() for eid in raw_evidence_ids if str(eid).strip())
+            )
+            failure_kind = (
+                "unknown_tool_outcome"
+                if gap_kind in ("failing_module", "degraded_module")
+                else "unfulfilled_intent"
+            )
+            records.append(
+                FailureRecord(
+                    kind=failure_kind,
+                    tool_name=module,
+                    intent=summary or f"Resolve {gap_kind} for {module}",
+                    error=f"{gap_kind}: {summary}" if summary else gap_kind,
+                    timestamp=ts,
+                    domain=module,
+                    record_id=gap_id,
+                    metadata={
+                        "proposal_only": True,
+                        "evidence_ids": list(evidence_ids),
+                        "gap_id": gap_id,
+                        "gap_kind": gap_kind,
+                        "severity": severity,
+                        "module": module,
+                    },
+                )
+            )
+
+        if not records:
+            return []
+
+        clusters = self.cluster_records(records)
+        proposals: list[CapabilityProposal] = []
+        for cluster_key, items in clusters.items():
+            proposal = self._build_proposal(cluster_key, items)
+            merged_evidence_ids = list(
+                dict.fromkeys(
+                    str(eid)
+                    for item in items
+                    for eid in (item.metadata.get("evidence_ids") or ())
+                    if str(eid).strip()
+                )
+            )
+            merged_gap_ids = list(
+                dict.fromkeys(
+                    str(item.metadata.get("gap_id") or item.record_id)
+                    for item in items
+                    if str(item.metadata.get("gap_id") or item.record_id).strip()
+                )
+            )
+            proposal.suggested_artifact["proposal_only"] = True
+            proposal.suggested_artifact["requires_owner_approval"] = True
+            proposal.suggested_artifact["evidence_ids"] = merged_evidence_ids
+            proposal.suggested_artifact["gap_ids"] = merged_gap_ids
+            proposal.suggested_artifact["source"] = "jaeger-status"
+            proposals.append(proposal)
+
+        proposals.sort(key=lambda p: (-p.confidence, -p.evidence.occurrence_count, p.proposal_id))
+        return proposals
+
 
 __all__ = [
     "CapabilityGapDetector",

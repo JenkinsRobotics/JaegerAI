@@ -157,3 +157,83 @@ def test_threshold_session_diversity_and_time_window_filtering() -> None:
     props = wide.detect(records)
     assert len(props) == 1
     assert props[0].suggested_artifact["preset_id"] == "slack"
+
+
+def test_detect_from_status_gaps_emits_proposal_only_with_evidence_ids() -> None:
+    from jaeger_contracts import (
+        Evidence,
+        EvidenceKind,
+        EvidenceOutcome,
+        ModuleNode,
+    )
+    from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService
+
+    graph = ModuleGraph(
+        (
+            ModuleNode(
+                name="jaeger-finance",
+                folder="packages/jaeger-finance",
+                category="integration",
+                python_package="jaeger_finance",
+                content_hash="hash_fin",
+            ),
+            ModuleNode(
+                name="jaeger-browser",
+                folder="packages/jaeger-browser",
+                category="integration",
+                python_package="jaeger_browser",
+                content_hash="hash_browser_v2",
+            ),
+        )
+    )
+
+    with EvidenceLedger(":memory:") as ledger:
+        svc = ModuleStatusService(graph=graph, ledger=ledger)
+        svc.record_evidence(
+            Evidence(
+                evidence_id="ev_fin_fail_1",
+                module="jaeger-finance",
+                kind=EvidenceKind.PACKAGE_TEST_RESULT,
+                source="pytest",
+                outcome=EvidenceOutcome.FAIL,
+                commit_sha="deadbeef",
+                package_hash="hash_fin",
+                timestamp=1_700_000_000.0,
+                producer="test_capability_gap",
+            )
+        )
+        svc.record_evidence(
+            Evidence(
+                evidence_id="ev_browser_old_1",
+                module="jaeger-browser",
+                kind=EvidenceKind.PACKAGE_TEST_RESULT,
+                source="pytest",
+                outcome=EvidenceOutcome.PASS,
+                commit_sha="deadbeef",
+                package_hash="hash_browser_v1",
+                timestamp=1_700_000_010.0,
+                producer="test_capability_gap",
+            )
+        )
+
+        gaps = svc.learning_gaps()
+        assert len(gaps) == 2
+
+        detector = CapabilityGapDetector(min_occurrences=3)
+        proposals = detector.detect_from_status_gaps(gaps, now=1_700_000_100.0)
+
+        assert len(proposals) == 2
+        # Detector internal buffer is untouched (proposal-only, side-effect free)
+        assert detector.detect() == []
+
+        all_evidence_ids: set[str] = set()
+        for prop in proposals:
+            assert isinstance(prop, CapabilityProposal)
+            assert prop.type in PROPOSAL_TYPES
+            assert prop.suggested_artifact["proposal_only"] is True
+            assert prop.suggested_artifact["requires_owner_approval"] is True
+            assert prop.suggested_artifact["source"] == "jaeger-status"
+            all_evidence_ids.update(prop.suggested_artifact["evidence_ids"])
+
+        assert {"ev_fin_fail_1", "ev_browser_old_1"} <= all_evidence_ids
+
