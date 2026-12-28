@@ -25,22 +25,28 @@ def test_subagent_memory_tools_bound_to_own_role(tmp_path: Path):
     _register_specialist_memory_tools(rt, ops_tools, "ops", read_only_child=True)
 
     assert sm_coder is not None
-    assert "specialist_memory_record" in coder_tools._tools
-    assert "specialist_memory_recall" in coder_tools._tools
-    assert "specialist_memory_record" not in ops_tools._tools
-    assert "specialist_memory_recall" in ops_tools._tools
+    assert "specialist_memory" in coder_tools._tools
+    assert "specialist_memory" in ops_tools._tools
+    assert "specialist_memory_record" not in coder_tools._tools
+    assert "specialist_memory_recall" not in coder_tools._tools
+    # Read-only workers get the same tool, restricted to recall.
+    assert ops_tools._tools["specialist_memory"].read_only is True
+    assert ops_tools._tools["specialist_memory"].schema["properties"]["mode"]["enum"] == ["recall"]
+    assert coder_tools._tools["specialist_memory"].schema["properties"]["mode"]["enum"] == ["recall", "record"]
+    denied = ops_tools._tools["specialist_memory"].handler({"mode": "record", "content": "should not be saved"})
+    assert denied.ok is False
 
-    rec_res = coder_tools._tools["specialist_memory_record"].handler(
-        {"content": "Keep SQLite WAL mode enabled", "key": "sqlite_mode", "tags": ["db"]}
+    rec_res = coder_tools._tools["specialist_memory"].handler(
+        {"mode": "record", "content": "Keep SQLite WAL mode enabled", "key": "sqlite_mode", "tags": ["db"]}
     )
     assert rec_res.ok is True
 
-    coder_recall = coder_tools._tools["specialist_memory_recall"].handler({"query": "WAL"})
+    coder_recall = coder_tools._tools["specialist_memory"].handler({"query": "WAL"})
     assert coder_recall.ok is True
     assert coder_recall.output["count"] == 1
     assert coder_recall.output["notes"][0]["key"] == "sqlite_mode"
 
-    ops_recall = ops_tools._tools["specialist_memory_recall"].handler({"query": "WAL"})
+    ops_recall = ops_tools._tools["specialist_memory"].handler({"query": "WAL"})
     assert ops_recall.ok is True
     assert ops_recall.output["count"] == 0
 

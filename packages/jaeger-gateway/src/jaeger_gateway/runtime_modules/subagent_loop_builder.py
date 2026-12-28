@@ -87,10 +87,9 @@ _SUBAGENT_PINNED_TOOLS: tuple[str, ...] = (
     "tool_search",
     "tool_describe",
     "tool_call",
-    # F-020: specialists must always be able to record/recall their own durable notes.
-    # Record is only registered for non-read-only workers, so it is skipped when absent.
-    "specialist_memory_recall",
-    "specialist_memory_record",
+    # F-020: one combined specialist memory tool (mode recall|record) keeps a single
+    # pinned slot, so search_files/glob and role tools are not crowded out.
+    "specialist_memory",
 )
 
 _ROLE_DEFAULT_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -197,6 +196,15 @@ class _SubagentToolsetRouter:
         ):
             for web_tool in ("web_search", "web_fetch"):
                 _add(web_tool)
+
+        # 1c. Keep workspace search tools active: one memory slot plus role tools
+        # would otherwise push them past the 16-schema cap.
+        _add("search_files")
+        if not (
+            "research" in self._role
+            or self._role in ("analyst", "creative_producer", "creator")
+        ):
+            _add("glob")
 
         # 2. Fill remaining slots from matched role + prompt domain toolsets
         by_name = {ts.name: ts for ts in self._base.toolsets}
@@ -601,62 +609,75 @@ def _register_specialist_memory_tools(
         limit = int(args.get("limit") or 12)
         notes = recall_specialist_notes(sm, memory_id, query=query, category=category, limit=limit)
         return ToolResult(
-            "specialist_memory_recall",
+            "specialist_memory",
             True,
-            output={"specialist_id": memory_id, "count": len(notes), "notes": [n.to_dict() for n in notes]},
+            output={
+                "mode": "recall",
+                "specialist_id": memory_id,
+                "count": len(notes),
+                "notes": [n.to_dict() for n in notes],
+            },
         )
 
+    def _record(args: Mapping[str, Any]) -> ToolResult:
+        content = str(args.get("content") or "").strip()
+        if not content:
+            return ToolResult("specialist_memory", False, error="content is required for mode 'record'")
+        key = str(args.get("key") or "").strip()
+        category = str(args.get("category") or "note").strip() or "note"
+        raw_tags = args.get("tags") or ()
+        tags = tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
+        note = sm.record(memory_id, content, key=key, category=category, tags=tags, source="specialist")
+        return ToolResult("specialist_memory", True, output={"mode": "record", **note.to_dict()})
+
+    def _memory(args: Mapping[str, Any]) -> ToolResult:
+        mode = str(args.get("mode") or "").strip().lower()
+        if not mode:
+            mode = "record" if (not read_only_child and str(args.get("content") or "").strip()) else "recall"
+        if mode == "recall":
+            return _recall(args)
+        if mode == "record":
+            if read_only_child:
+                return ToolResult("specialist_memory", False, error="this worker is read-only; only mode 'recall' is allowed")
+            return _record(args)
+        return ToolResult("specialist_memory", False, error="mode must be 'recall' or 'record'")
+
+    if read_only_child:
+        description = (
+            f"Recall durable memory notes belonging strictly to your own specialist namespace (@{memory_id}). "
+            "This worker is read-only, so only mode 'recall' is available."
+        )
+        properties: dict[str, Any] = {
+            "mode": {"type": "string", "enum": ["recall"], "default": "recall"},
+        }
+    else:
+        description = (
+            f"Read or save durable memory notes in your own isolated specialist namespace (@{memory_id}). "
+            "mode 'recall' returns your notes (optionally filtered by query/category); "
+            "mode 'record' saves a note (requires content; a stable key updates an existing note)."
+        )
+        properties = {
+            "mode": {"type": "string", "enum": ["recall", "record"], "description": "recall (default) or record."},
+            "content": {"type": "string", "description": "For mode 'record': fact, preference, or lesson to remember."},
+            "key": {"type": "string", "description": "For mode 'record': optional stable key to update an existing note."},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        }
+    properties.update({
+        "query": {"type": "string", "description": "For mode 'recall': optional search keywords."},
+        "category": {"type": "string", "description": "Optional category filter (recall) or category (record)."},
+        "limit": {"type": "integer", "default": 12, "minimum": 1, "maximum": 50},
+    })
     child_tools.register(
         ToolSpec(
-            name="specialist_memory_recall",
-            description=f"Recall durable memory notes belonging strictly to your own specialist namespace (@{memory_id}).",
-            schema={
-                "type": "object",
-                "properties": {
-                    "query": {"type": "string", "description": "Optional search keywords."},
-                    "category": {"type": "string", "description": "Optional category filter."},
-                    "limit": {"type": "integer", "default": 12, "minimum": 1, "maximum": 50},
-                },
-            },
-            handler=_recall,
-            read_only=True,
-            tier="read_only",
+            name="specialist_memory",
+            description=description,
+            schema={"type": "object", "properties": properties},
+            handler=_memory,
+            read_only=read_only_child,
+            tier="read_only" if read_only_child else "workspace_write",
             source="jaeger-memory",
         )
     )
-
-    if not read_only_child:
-        def _record(args: Mapping[str, Any]) -> ToolResult:
-            content = str(args.get("content") or "").strip()
-            if not content:
-                return ToolResult("specialist_memory_record", False, error="content is required")
-            key = str(args.get("key") or "").strip()
-            category = str(args.get("category") or "note").strip() or "note"
-            raw_tags = args.get("tags") or ()
-            tags = tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
-            note = sm.record(memory_id, content, key=key, category=category, tags=tags, source="specialist")
-            return ToolResult("specialist_memory_record", True, output=note.to_dict())
-
-        child_tools.register(
-            ToolSpec(
-                name="specialist_memory_record",
-                description=f"Record a durable memory note in your own isolated specialist namespace (@{memory_id}).",
-                schema={
-                    "type": "object",
-                    "properties": {
-                        "content": {"type": "string", "description": "Fact, preference, or lesson to remember."},
-                        "key": {"type": "string", "description": "Optional stable key to update an existing note."},
-                        "category": {"type": "string", "default": "note"},
-                        "tags": {"type": "array", "items": {"type": "string"}},
-                    },
-                    "required": ["content"],
-                },
-                handler=_record,
-                read_only=False,
-                tier="workspace_write",
-                source="jaeger-memory",
-            )
-        )
     return sm
 
 
@@ -855,12 +876,14 @@ def build_subagent_loop(
             logger.debug("Specialist memory prompt block unavailable", exc_info=True)
     specialist_memory_instruction = ""
     if specialist_mem_store is not None:
-        can_record = not read_only_child and child_tools.get_spec("specialist_memory_record") is not None
-        specialist_memory_instruction = "Your durable specialist memory: recall older notes with `specialist_memory_recall`."
+        can_record = not read_only_child and child_tools.get_spec("specialist_memory") is not None
+        specialist_memory_instruction = (
+            "Your durable specialist memory: recall older notes with `specialist_memory` (mode `recall`)."
+        )
         if can_record:
             specialist_memory_instruction += (
                 " When you learn a durable lesson, preference, decision, or verified fact worth keeping"
-                " for future tasks, save it with `specialist_memory_record` (use a stable `key` to update it)."
+                " for future tasks, save it with `specialist_memory` (mode `record`; use a stable `key` to update it)."
             )
         specialist_memory_instruction += "\n"
 

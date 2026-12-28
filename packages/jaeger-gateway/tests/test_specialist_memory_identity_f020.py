@@ -46,8 +46,8 @@ async def test_worker_coder_note_visible_to_owner_via_systems_principal_and_reve
     tools = ToolRegistry(workspace=tmp_path)
     assert _register_specialist_memory_tools(rt, tools, "coder", read_only_child=False) is not None
 
-    rec = tools._tools["specialist_memory_record"].handler(
-        {"content": "Worker coder note: run ruff before commit", "key": "lint"}
+    rec = tools._tools["specialist_memory"].handler(
+        {"mode": "record", "content": "Worker coder note: run ruff before commit", "key": "lint"}
     )
     assert rec.ok is True
     assert rec.output["specialist_id"] == "systems_principal"
@@ -70,7 +70,7 @@ async def test_worker_coder_note_visible_to_owner_via_systems_principal_and_reve
             json={"content": "Owner note: prefer pathlib", "key": "paths"},
         )
         assert r.status == 201
-        recalled = tools._tools["specialist_memory_recall"].handler({"query": "pathlib"})
+        recalled = tools._tools["specialist_memory"].handler({"query": "pathlib"})
         assert recalled.output["count"] == 1
         assert recalled.output["notes"][0]["key"] == "paths"
         assert recalled.output["specialist_id"] == "systems_principal"
@@ -90,7 +90,7 @@ def test_legacy_alias_notes_written_before_canonicalization_still_visible(tmp_pa
     rt = SimpleNamespace(state_dir=tmp_path, _specialist_memory=sm)
     tools = ToolRegistry(workspace=tmp_path)
     _register_specialist_memory_tools(rt, tools, "systems_principal", read_only_child=True)
-    out = tools._tools["specialist_memory_recall"].handler({})
+    out = tools._tools["specialist_memory"].handler({})
     assert [n["key"] for n in out.output["notes"]] == ["legacy"]
     assert "Old note stored" in slb.render_specialist_memory_block(sm, "rivet")
 
@@ -103,7 +103,7 @@ def test_memory_open_failure_does_not_break_registration(tmp_path: Path, monkeyp
     rt = SimpleNamespace(state_dir=tmp_path)
     tools = ToolRegistry(workspace=tmp_path)
     assert _register_specialist_memory_tools(rt, tools, "coder", read_only_child=False) is None
-    assert "specialist_memory_recall" not in tools._tools
+    assert "specialist_memory" not in tools._tools
 
 
 def test_memory_read_failure_does_not_break_registration(tmp_path: Path):
