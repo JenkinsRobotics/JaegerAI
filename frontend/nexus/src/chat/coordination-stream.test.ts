@@ -4,7 +4,7 @@ import { classifyMessage } from './routine-filter.ts';
 import { parseCoordinationMetadata } from './coordination-model.ts';
 import { emptyState, reduce } from './state.ts';
 import { translateEvent } from '../gateway/index.ts';
-import { GlobalEventsClient, type EventSourceLike } from '../gateway/global-events.ts';
+import { GlobalEventsClient, parseCoordinationStreamPayload, type EventSourceLike } from '../gateway/global-events.ts';
 
 describe('coordination_stream inline dispatcher stream', () => {
   it('classifyMessage keeps coordination_stream as chat even when failed or routine', () => {
@@ -44,7 +44,7 @@ describe('coordination_stream inline dispatcher stream', () => {
     });
     assert.ok(pr);
     assert.equal(pr.label, 'Reply from @alpha');
-    assert.equal(pr.targetSessionId, 'sess_bot_alpha');
+    assert.equal(pr.targetSessionId, null);
 
     const rw = parseCoordinationMetadata({
       source: 'coordination_stream',
@@ -156,5 +156,86 @@ describe('coordination_stream inline dispatcher stream', () => {
     assert.equal(received.length, 1);
     client.close();
     assert.equal(closed, true);
+  });
+
+  it('accepts numeric message_id from live coordination.stream payloads (D-1)', () => {
+    const parsed = parseCoordinationStreamPayload({
+      session_id: 'sess_dispatch',
+      message_id: 1842,
+      content: 'Webhook · Morning brief',
+      metadata: { source: 'coordination_stream', kind: 'routine_wake', routine_id: 'morning-brief', status: 'completed' },
+    });
+    assert.ok(parsed);
+    assert.equal(parsed.messageId, '1842');
+
+    const translated = translateEvent(
+      {
+        seq: 2,
+        event: 'coordination.stream',
+        session_id: 'sess_dispatch',
+        payload: {
+          session_id: 'sess_dispatch',
+          message_id: 77,
+          metadata: { source: 'coordination_stream', kind: 'peer_message', to_bot: 'alpha', status: 'queued' },
+        },
+      },
+      new Map(),
+    );
+    assert.equal(translated.length, 1);
+    if (translated[0].type === 'coordination.stream') assert.equal(translated[0].messageId, '77');
+  });
+
+  it('does not synthesize sess_bot_<id> when target_session_id is absent (D-3)', () => {
+    const pr = parseCoordinationMetadata({
+      source: 'coordination_stream',
+      kind: 'peer_reply',
+      from_bot: 'alpha',
+      to_bot: 'jaeger',
+      status: 'completed',
+    });
+    assert.ok(pr);
+    assert.equal(pr.targetSessionId, null);
+  });
+
+  it('prefers routine display name from content over routine_id (D-4)', () => {
+    const named = parseCoordinationMetadata(
+      {
+        source: 'coordination_stream',
+        kind: 'routine_wake',
+        routine_id: 'rt_123',
+        trigger_type: 'webhook',
+        status: 'completed',
+      },
+      'Webhook · Morning brief',
+    );
+    assert.ok(named);
+    assert.equal(named.label, 'Webhook · Morning brief');
+
+    const explicit = parseCoordinationMetadata(
+      {
+        source: 'coordination_stream',
+        kind: 'routine_wake',
+        routine_id: 'rt_123',
+        routine_name: 'Morning brief',
+        trigger_type: 'event',
+        status: 'completed',
+      },
+      'ignored',
+    );
+    assert.ok(explicit);
+    assert.equal(explicit.label, 'Event · Morning brief');
+  });
+
+  it('restarts GlobalEventsClient after close (D-5)', () => {
+    let opens = 0;
+    const client = new GlobalEventsClient('http://127.0.0.1:33418', () => {
+      opens += 1;
+      return { addEventListener() {}, onerror: null, close() {} };
+    });
+    client.start();
+    client.close();
+    client.start();
+    assert.equal(opens, 2);
+    client.close();
   });
 });

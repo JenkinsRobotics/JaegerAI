@@ -49,7 +49,7 @@ export function parseCoordinationMetadata(
 
   const fromBot = str(metadata.from_bot);
   const toBot = str(metadata.to_bot);
-  const routineName = str(metadata.routine_name) || str(metadata.routine_id) || 'Routine';
+  const routineName = str(metadata.routine_name);
   const triggerType = str(metadata.trigger_type).toLowerCase() || null;
 
   let label = '';
@@ -63,11 +63,21 @@ export function parseCoordinationMetadata(
   } else {
     botId = toBot || fromBot || null;
     const prefix = triggerType === 'webhook' ? 'Webhook' : 'Event';
-    label = `${prefix} · ${routineName}`;
+    const contentTitle = str(fallbackContent);
+    const formatted = /^(Webhook|Event)\s*·\s*.+/i.test(contentTitle);
+    if (routineName) {
+      label = `${prefix} · ${routineName}`;
+    } else if (formatted) {
+      label = contentTitle;
+    } else if (contentTitle && contentTitle !== str(metadata.preview)) {
+      label = `${prefix} · ${contentTitle}`;
+    } else {
+      label = `${prefix} · ${str(metadata.routine_id) || 'Routine'}`;
+    }
   }
 
   const explicitTarget = str(metadata.target_session_id);
-  const targetSessionId = explicitTarget || (botId ? `sess_bot_${botId}` : null);
+  const targetSessionId = explicitTarget || null;
   const preview = str(metadata.preview) || str(fallbackContent);
   const hop = typeof metadata.hop === 'number' && Number.isFinite(metadata.hop) ? metadata.hop : null;
   const hopChain = Array.isArray(metadata.hop_chain)

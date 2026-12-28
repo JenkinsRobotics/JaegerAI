@@ -21,6 +21,7 @@ import {
   summarizeWorktreePool,
 } from './worktree-bar-model.ts';
 import './worktree-bar.css';
+import { NativeProjectPick } from './NativeProjectPick.tsx';
 
 export type WorkspaceWorktreeBarProps = {
   gateway: Gateway;
@@ -158,6 +159,8 @@ export function WorkspaceWorktreeBar({
           <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
           <span className="nx-wt-pill-text">{folderName}</span>
         </button>
+
+        <NativeProjectPick gateway={gateway} sessionId={sessionId} offline={offline} />
 
         <button
           type="button"

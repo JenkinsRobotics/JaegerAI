@@ -20,11 +20,17 @@ function asStr(v: unknown): string {
   return typeof v === 'string' ? v.trim() : '';
 }
 
+/** Message ids are strings in history rows but JSON integers (SQLite rowid) on live coordination.stream events. */
+function asId(v: unknown): string {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return asStr(v);
+}
+
 export function parseCoordinationStreamPayload(raw: unknown): Extract<GatewayEvent, { type: 'coordination.stream' }> | null {
   if (!isRecord(raw)) return null;
   const payload = isRecord(raw.payload) ? raw.payload : raw;
   const sessionId = asStr(payload.session_id) || asStr(raw.session_id);
-  const messageId = asStr(payload.message_id) || asStr(raw.message_id) || asStr(payload.id);
+  const messageId = asId(payload.message_id) || asId(raw.message_id) || asId(payload.id);
   const metaRaw = isRecord(payload.metadata) ? payload.metadata : isRecord(raw.metadata) ? raw.metadata : null;
   if (!sessionId || !messageId || !metaRaw) return null;
   const source = asStr(metaRaw.source);
@@ -89,7 +95,8 @@ export class GlobalEventsClient {
   }
 
   start(): void {
-    if (this.closed || this.source || !this.createSource) return;
+    this.closed = false;
+    if (this.source || !this.createSource) return;
     const es = this.createSource(this.buildUrl());
     this.source = es;
 
