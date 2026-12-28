@@ -30,6 +30,7 @@ from .bot_dm_service import (
 )
 from .subagent_delegator import capture_worker_route, message_subagent, specialist_binding
 from .turn_model_router import record_turn_telemetry
+from .worker_context import build_session_worker_context
 
 logger = logging.getLogger(__name__)
 
@@ -460,25 +461,40 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
     extra = f"\n[Answer / Follow-up]: {rec.answer}\n" if rec.answer else ""
     if is_direct_dm:
         try:
-            recent_dm = [
-                m for m in rt.store.list_messages(rec.requester, limit=12, latest=True)
-                if (m.get("metadata") or {}).get("status") != "running"
-            ][-8:]
-            if len(recent_dm) > 1:
-                transcript = "\n".join(
-                    f"{m.get('role', 'user')}: {str(m.get('content') or '').strip()[:360]}"
-                    for m in recent_dm[:-1]
-                )
-                if transcript:
-                    extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
+            transcript = build_session_worker_context(
+                rt.store,
+                rec.requester,
+                current_task=rec.brief,
+                drop_last=True,
+                fetch_limit=80,
+                max_total_chars=8_000,
+                recent_count=16,
+            )
+            if transcript:
+                extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
+        except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
+    elif rec.requester and rec.requester != "chief":
+        try:
+            transcript = build_session_worker_context(
+                rt.store,
+                rec.requester,
+                current_task=rec.brief,
+                drop_last=False,
+                fetch_limit=60,
+                max_total_chars=5_000,
+                recent_count=12,
+            )
+            if transcript:
+                extra = f"\n[Requester Thread Context]:\n{transcript}\n" + extra
         except Exception:  # noqa: BLE001
             logger.debug("Suppressed exception", exc_info=True)
     if rec.outcome == "continue" and rec.result:
-        extra += f"\n[Continuing in place — previous progress]: {rec.result[:600]}\n"
+        extra += f"\n[Continuing in place — previous progress]: {rec.result[:2000]}\n"
     if rec.outcome == "restart_rerun":
         extra += "\n[Rerunning once after restart — verify any partial work before redoing.]\n"
     if rec.outcome == "owner_resume":
-        extra += f"\n[Resume note]: {rec.outcome_detail}\n[Previous progress]: {rec.result[:600]}\n"
+        extra += f"\n[Resume note]: {rec.outcome_detail}\n[Previous progress]: {rec.result[:2000]}\n"
 
     if rec.status == "resume":
         child_results = rt.assignments.list_assignments(parent_id=assignment_id, limit=12)
