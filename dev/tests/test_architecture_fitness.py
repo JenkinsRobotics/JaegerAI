@@ -126,7 +126,6 @@ ENFORCED_MODULAR_FILES = (
     "packages/jaeger-gateway/src/jaeger_gateway/routes_embodiment.py",
     "packages/jaeger-gateway/src/jaeger_gateway/routes_nexus_compat.py",
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_deck_service.py",
-    "packages/jaeger-gateway/src/jaeger_gateway/nexus_deck_actions.py",
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_http_compat.py",
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_media_compat.py",
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_screen_helpers.py",

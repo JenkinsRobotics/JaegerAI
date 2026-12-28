@@ -302,10 +302,6 @@
     "packages/jaeger-gateway/src/jaeger_gateway/navigation_library.py": {
       "JH001": 1
     },
-    "packages/jaeger-gateway/src/jaeger_gateway/nexus_deck_actions.py": {
-      "JH001": 10,
-      "JH003": 2
-    },
     "packages/jaeger-gateway/src/jaeger_gateway/nexus_deck_service.py": {
       "JH001": 1,
       "JH003": 4
