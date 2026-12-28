@@ -552,3 +552,165 @@ async def test_webhook_routine_wake_chain_propagation_and_event_wake(tmp_path: P
     assert len(ev_cards) == 1
     assert ev_cards[0]["content"] == "Event · GitHub PR Alert"
     assert ev_cards[0]["metadata"]["chain_id"].startswith(f"wake_{ev_routine.routine_id}_")
+
+
+def test_d1_reply_card_is_persisted_before_idle_coordinator_turn_starts(tmp_path: Path) -> None:
+    import threading
+    from jaeger_gateway.coordinator import RunCoordinator
+    from jaeger_gateway.stream import SessionEventHub
+
+    rt = _make_runtime(tmp_path)
+    hub = SessionEventHub()
+    saw_card: list[bool] = []
+    started = threading.Event()
+
+    def execute(session_id: str, prompt: str, _gen: int, _hub: Any, _images: Any = None) -> dict[str, Any]:
+        rows = rt.store.list_messages(session_id)
+        saw_card.append(any((m.get("metadata") or {}).get("kind") == "peer_reply" for m in rows))
+        started.set()
+        return {"ok": True, "content": "continued"}
+
+    coord = RunCoordinator(store=rt.store, hub=hub, executor=execute)
+    rt.coordinator = coord
+    rt.reactive_wake = ReactiveWakeCoordinator(rt, debounce_s=0.01)
+    try:
+        res = send_async_bot_message(
+            rt, source_bot_id="chief", target_bot_id="systems_principal", text="check order", priority=True
+        )
+        _settle_bot_exchange(
+            rt,
+            eid=res["exchange"]["exchange_id"],
+            src="chief",
+            dst="systems_principal",
+            result={"ok": True, "content": "ordered"},
+        )
+        assert started.wait(5.0), "idle coordinator did not start the reply wake"
+        assert saw_card == [True]
+        rows = rt.store.list_messages(MAIN_CHAT_SESSION_ID)
+        cards = [m for m in rows if (m.get("metadata") or {}).get("kind") == "peer_reply"]
+        assert len(cards) == 1
+    finally:
+        coord.close()
+
+
+def test_d2_chief_webhook_runs_once_via_coordinator_and_specialist_main_chat_does_not_wake_chief(
+    tmp_path: Path,
+) -> None:
+    rt = _make_runtime(tmp_path)
+    chief = rt.routines.save_routine(
+        bot_id="chief",
+        name="Chief webhook",
+        instruction="Dispatch the next step.",
+        trigger_type="webhook",
+        deliver_to="main_chat",
+    )
+    out = trigger_routine_webhook(rt, chief.routine_id, chief.webhook_token, {"n": 1})
+    assert out["ok"] is True
+    assert out.get("dispatched_via") == "coordinator"
+    assert len(rt.coordinator.submissions) == 1
+    assert rt.coordinator.submissions[0]["multitask_strategy"] == "enqueue"
+    assert rt.coordinator.submissions[0]["system_wake"] is True
+    assert rt.subagents.spawned == []
+
+    # Duplicate delivery of the same chain must not spawn a subagent either.
+    dup = trigger_routine_webhook(
+        rt, chief.routine_id, chief.webhook_token, {"n": 1}, chain_id=out["chain_id"]
+    )
+    assert dup.get("dispatched_via") == "coordinator"
+    assert len(rt.coordinator.submissions) == 1
+    assert rt.subagents.spawned == []
+
+    specialist = rt.routines.save_routine(
+        bot_id="systems_principal",
+        name="Specialist main chat",
+        instruction="Summarize the build.",
+        trigger_type="webhook",
+        deliver_to="main_chat",
+    )
+    spec = trigger_routine_webhook(rt, specialist.routine_id, specialist.webhook_token, {"n": 2})
+    assert spec["ok"] is True
+    assert spec.get("dispatched_via") != "coordinator"
+    assert len(rt.coordinator.submissions) == 1
+    assert len(rt.subagents.spawned) == 1
+    assert rt.subagents.spawned[0]["role"] == "systems_principal"
+    cards = [
+        m for m in rt.store.list_messages(MAIN_CHAT_SESSION_ID)
+        if (m.get("metadata") or {}).get("kind") == "routine_wake"
+    ]
+    assert len(cards) == 2
+
+
+@pytest.mark.asyncio
+async def test_d3_session_list_canonical_id_follows_recreated_bot(tmp_path: Path) -> None:
+    from jaeger_gateway.routes_helpers import BOT_ROSTER_KEY
+
+    store = GatewayStore(tmp_path / "sessions.sqlite3")
+    store.main_chat_session()
+    roster = _StubRoster([_StubBot("systems_principal", "Systems Principal", created_at=1_700_000_000.0)])
+    rt = SimpleNamespace(store=store, bot_roster=roster)
+    ensure_bot_dm_session(rt, "systems_principal")
+    legacy_id = "sess_phone_home_systems_principal"
+    store.create_session(session_id=legacy_id, title="Legacy Home", metadata={"bot_id": "systems_principal"})
+
+    recreated = 1_700_500_000.0
+    roster._bots["systems_principal"] = _StubBot("systems_principal", "Systems Principal", created_at=recreated)
+    expected = f"sess_bot_systems_principal_{int(recreated * 1_000_000)}"
+
+    app = web.Application()
+
+    @web.middleware
+    async def auth_mw(request: web.Request, handler: Any) -> web.StreamResponse:
+        request[ACTOR_KEY] = "owner:local"
+        request[SCOPES_KEY] = frozenset({"*"})
+        return await handler(request)
+
+    app.middlewares.append(auth_mw)
+    app[BOT_ROSTER_KEY] = roster
+    register_nexus_v1_routes(app, store=store, bot_roster=roster)
+    register_session_routes(app, store=store, coordinator=None, hub=_RecordingHub())
+
+    async with TestClient(TestServer(app)) as client:
+        opened = await client.post(
+            "/v1/sessions/with-agent",
+            json={"agent_id": "systems_principal", "persistent": True, "canonical": True},
+        )
+        assert opened.status == 200
+        opened_id = (await opened.json())["session"]["session_id"]
+        assert opened_id == expected
+        listed = await client.get("/v1/sessions?archived=include")
+        assert listed.status == 200
+        rows = {s["session_id"]: s for s in (await listed.json())["sessions"]}
+        assert rows[legacy_id]["canonical_session_id"] == opened_id
+
+
+def test_d4_duplicate_replying_to_wakes_coordinator_once(tmp_path: Path) -> None:
+    rt = _make_runtime(tmp_path)
+    first = send_async_bot_message(rt, source_bot_id="chief", target_bot_id="coder", text="original ask")
+    ask = first["exchange"]["exchange_id"]
+    _settle_bot_exchange(rt, eid=ask, src="chief", dst="coder", result={"ok": True, "content": "done"})
+    assert len(rt.coordinator.submissions) == 1
+
+    second = rt.bot_exchanges.enqueue(
+        source_bot_id="chief",
+        target_bot_id="reviewer",
+        text="follow up one",
+        reply_to_exchange_id=ask,
+        origin_session=MAIN_CHAT_SESSION_ID,
+    )
+    third = rt.bot_exchanges.enqueue(
+        source_bot_id="chief",
+        target_bot_id="researcher",
+        text="follow up two",
+        reply_to_exchange_id=ask,
+        origin_session=MAIN_CHAT_SESSION_ID,
+    )
+    _settle_bot_exchange(rt, eid=second["exchange_id"], src="chief", dst="reviewer", result={"ok": True, "content": "a"})
+    _settle_bot_exchange(rt, eid=third["exchange_id"], src="chief", dst="researcher", result={"ok": True, "content": "b"})
+
+    replies = [
+        m for m in rt.store.list_messages(MAIN_CHAT_SESSION_ID)
+        if (m.get("metadata") or {}).get("kind") == "peer_reply"
+    ]
+    assert len(replies) == 3
+    # The original ask woke once; the two later exchanges share replying_to and add only one more wake.
+    assert len(rt.coordinator.submissions) == 2

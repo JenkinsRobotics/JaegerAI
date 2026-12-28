@@ -216,12 +216,22 @@ def emit_peer_message_card(rt: Any, *, ex: Mapping[str, Any]) -> int | None:
     )
 
 
+def _peer_wake_keys(ask_id: str, replying_to: str) -> list[str]:
+    keys = [ask_id] if ask_id else []
+    reply_ref = str(replying_to or "").strip()
+    if reply_ref and reply_ref not in keys:
+        keys.append(f"to:{reply_ref}")
+    return keys
+
+
 def _submit_peer_wake(
     rt: Any,
     *,
     origin_sid: str,
     ask_id: str,
     wake_msg: str,
+    replying_to: str = "",
+    check_only: bool = False,
 ) -> tuple[bool, str]:
     reactive = getattr(rt, "reactive_wake", None)
     if reactive is not None and hasattr(reactive, "admit_peer_reply"):
@@ -230,6 +240,8 @@ def _submit_peer_wake(
                 session_id=origin_sid,
                 dedup_key=ask_id,
                 message=wake_msg,
+                replying_to=replying_to,
+                check_only=check_only,
             )
         except Exception:  # noqa: BLE001
             logger.debug("reactive_wake.admit_peer_reply failed for %s", ask_id, exc_info=True)
@@ -237,9 +249,12 @@ def _submit_peer_wake(
     coord = getattr(rt, "coordinator", None)
     if coord is not None and hasattr(coord, "submit"):
         seen = _bounded_set(rt, "_emitted_peer_wakes")
-        if ask_id in seen:
+        keys = _peer_wake_keys(ask_id, replying_to)
+        if any(key in seen for key in keys):
             return False, "duplicate"
-        seen.add(ask_id)
+        if check_only:
+            return True, ""
+        seen.update(keys)
         digest = hashlib.sha256(f"{origin_sid}\0peer_reply:{ask_id}".encode("utf-8")).hexdigest()[:16]
         try:
             coord.submit(
@@ -253,7 +268,7 @@ def _submit_peer_wake(
             )
             return True, ""
         except Exception:  # noqa: BLE001
-            seen.discard(ask_id)
+            seen.difference_update(keys)
             logger.debug("coordinator.submit peer wake failed for %s", ask_id, exc_info=True)
             return False, "error"
     return False, "unavailable"
@@ -275,22 +290,27 @@ def handle_peer_exchange_settled(rt: Any, *, settled: Mapping[str, Any]) -> dict
     priority_label = str(settled.get("priority") or "normal")
     wake_on_reply = bool(settled.get("wake_on_reply", True)) and priority_label != "low"
 
+    replying_to = str(settled.get("reply_to_exchange_id") or "").strip()
     woken = False
     wake_skipped = ""
+    wake_eligible = False
+    wake_msg = ""
     if wake_on_reply:
-        if chain_id:
-            set_session_chain_id(rt, origin_sid, chain_id)
         wake_msg = (
             f"[Peer Reply from @{dst} (ask_id={ask_id}, status={status}"
             + (f", chain_id={chain_id}" if chain_id else "")
             + f")]\n{reply_preview}\n\n"
             "Act on this specialist reply and continue the coordination chain or update the owner concisely."
         )
-        woken, wake_skipped = _submit_peer_wake(
+        # Decide eligibility (dedup + depth) without starting the turn, so the
+        # reply card is persisted before an idle coordinator can begin.
+        wake_eligible, wake_skipped = _submit_peer_wake(
             rt,
             origin_sid=origin_sid,
             ask_id=ask_id,
             wake_msg=wake_msg,
+            replying_to=replying_to,
+            check_only=True,
         )
 
     target_sid = ensure_bot_dm_session(rt, dst)
@@ -323,6 +343,18 @@ def handle_peer_exchange_settled(rt: Any, *, settled: Mapping[str, Any]) -> dict
         metadata=metadata,
         dedupe_key=f"peer_reply:{ask_id}" if ask_id else "",
     )
+    if wake_on_reply and wake_eligible:
+        if chain_id:
+            set_session_chain_id(rt, origin_sid, chain_id)
+        woken, submit_skipped = _submit_peer_wake(
+            rt,
+            origin_sid=origin_sid,
+            ask_id=ask_id,
+            wake_msg=wake_msg,
+            replying_to=replying_to,
+        )
+        if not woken and submit_skipped:
+            wake_skipped = submit_skipped
     return {
         "emitted": msg_id is not None,
         "message_id": msg_id,
@@ -378,14 +410,16 @@ def emit_routine_wake(
     )
 
     dispatcher_woken = False
-    is_dispatcher_wake = (
-        str(routine.bot_id).strip().lower() == "chief"
-        or str(getattr(routine, "deliver_to", "")).strip().lower() == "main_chat"
-    )
+    # Only a routine owned by the dispatcher itself wakes chief. A specialist
+    # routine that delivers to main_chat is still run by that specialist.
+    is_dispatcher_wake = str(routine.bot_id).strip().lower() == "chief"
     coord = getattr(rt, "coordinator", None)
     if is_dispatcher_wake and coord is not None and hasattr(coord, "submit"):
         seen_submits = _bounded_set(rt, "_emitted_wake_submits")
-        if chain_id not in seen_submits:
+        if chain_id in seen_submits:
+            # Duplicate delivery of a chain already handed to the coordinator.
+            dispatcher_woken = True
+        else:
             seen_submits.add(chain_id)
             digest = hashlib.sha256(f"{dispatch_sid}\0routine_wake:{chain_id}".encode("utf-8")).hexdigest()[:16]
             wake_prompt = (

@@ -18,6 +18,7 @@ from .routes_helpers import (
     external_session_guard,
     is_owner_actor,
     optional_json_body,
+    BOT_ROSTER_KEY,
     has_owner_access,
     owner_local_only,
     strict_json_object,
@@ -217,6 +218,7 @@ def register_session_routes(
         visibility = ApprovalAudience.from_request(request).sessions
         include_external = owner_local_only(request)
         is_owner = include_external or has_owner_access(request)
+        bot_roster = request.app.get(BOT_ROSTER_KEY)
 
         def _fetch_and_enrich() -> list[dict[str, Any]]:
             rows = list_aligned_web_sessions(
@@ -240,7 +242,9 @@ def register_session_routes(
 
                     agent_slug = str(row.get("agent_id") or sid.removeprefix("sess_phone_home_"))
                     if agent_slug and agent_slug not in ("jaeger", "default"):
-                        row["canonical_session_id"] = resolve_canonical_bot_session_id(store, agent_slug)
+                        row["canonical_session_id"] = resolve_canonical_bot_session_id(
+                            store, agent_slug, bot_roster=bot_roster
+                        )
             return rows
 
         sessions = await asyncio.to_thread(_fetch_and_enrich)

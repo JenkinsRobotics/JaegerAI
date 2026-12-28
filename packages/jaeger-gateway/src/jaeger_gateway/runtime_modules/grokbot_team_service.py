@@ -108,13 +108,22 @@ def dispatch_routine_run(
     if effective_trigger in ("webhook", "event"):
         if not effective_chain_id:
             effective_chain_id = f"wake_{routine.routine_id}_{int(time.time() * 1000)}"
-        emit_routine_wake(
+        wake = emit_routine_wake(
             rt,
             routine,
             trigger_type=effective_trigger,
             chain_id=effective_chain_id,
             trigger_payload=trigger_payload,
         )
+        if wake.get("dispatcher_woken"):
+            # The dispatcher turn runs this routine; do not also spawn a subagent.
+            return {
+                "ok": True,
+                "routine_id": routine.routine_id,
+                "bot_id": routine.bot_id,
+                "chain_id": effective_chain_id,
+                "dispatched_via": "coordinator",
+            }
     t0 = time.monotonic()
 
     def _on_complete(result: Mapping[str, Any]) -> None:
