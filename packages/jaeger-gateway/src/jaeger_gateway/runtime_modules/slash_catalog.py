@@ -476,11 +476,13 @@ def expand_workflow_slash_command(
     *,
     rt: Any = None,
     available_skills: Mapping[str, Mapping[str, Any]] | None = None,
+    disabled_ids: Sequence[str] = (),
+    session_id: str | None = None,
 ) -> tuple[str, dict[str, Any]] | None:
     """Expand workflow slash commands and `/<skill>` tokens anywhere in ``prompt`` into directives + harness flags."""
-    parsed = extract_inline_slash_commands(prompt, rt=rt, available_skills=available_skills)
+    parsed = extract_inline_slash_commands(prompt, rt=rt, available_skills=available_skills, disabled_ids=disabled_ids, session_id=session_id)
     if parsed is None and (workflow := infer_engineering_workflow(prompt)):
-        parsed = extract_inline_slash_commands(f"{workflow} {prompt}", rt=rt, available_skills=available_skills)
+        parsed = extract_inline_slash_commands(f"{workflow} {prompt}", rt=rt, available_skills=available_skills, disabled_ids=disabled_ids, session_id=session_id)
     if parsed is None:
         return None
     meta = {k: v for k, v in parsed.items() if k != "directive"}

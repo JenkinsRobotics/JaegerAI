@@ -119,7 +119,7 @@ def test_slash_catalog_never_injects_disabled_skill(tmp_path: Path) -> None:
 
         enabled = extract_inline_slash_commands("/pytest-hygiene check tests", rt=rt)
         assert enabled is not None
-        assert "ENABLED_PROCEDURE" in enabled["prompt"]
+        assert "ENABLED_PROCEDURE" in enabled["directive"]
 
 
 def test_specialist_context_omits_disabled_assigned_skills(tmp_path: Path) -> None:
@@ -131,7 +131,7 @@ def test_specialist_context_omits_disabled_assigned_skills(tmp_path: Path) -> No
         kind="agent",
         skills=["accessibility-engineering", "pytest-hygiene"],
     )
-    init_specialist_ws(rt.state_dir, bot, listing=False)
+    init_specialist_ws(rt.state_dir, bot, patch={"skills": ["accessibility-engineering", "pytest-hygiene"]}, listing=False)
     ctx = specialist_context(rt, bot)
     assert "accessibility-engineering" not in ctx
     assert "pytest-hygiene" in ctx
