@@ -30,7 +30,7 @@ def on_goal_status_changed(rt: Any, goal_id: str | None, status: str) -> dict[st
                         rt.task_board.move(item.item_id, "cancel", actor_kind="owner", text=f"Goal {gid} marked {clean_status}")
                         board_cnt += 1
                     except BoardError:
-                        pass
+                        logger.debug("Board item %s could not be cancelled for goal %s", item.item_id, gid, exc_info=True)
         except Exception:  # noqa: BLE001
             logger.debug("Cascade board cancel skipped for goal %s", gid, exc_info=True)
     if cb_cnt or asg_ids or board_cnt:

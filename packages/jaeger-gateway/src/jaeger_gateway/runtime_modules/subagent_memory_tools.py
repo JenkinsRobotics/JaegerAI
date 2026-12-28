@@ -44,8 +44,8 @@ def _specialist_memory_store(rt: Any) -> Any:
         return None
     try:
         setattr(rt, "_specialist_memory", sm)
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception:  # noqa: BLE001 - caching the store is optional
+        logger.debug("Could not cache specialist memory store on runtime", exc_info=True)
     return sm
 
 
