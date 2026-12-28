@@ -47,6 +47,45 @@ from jaeger_models import (
 )
 
 
+def _cloud_first_fallback_ids(rt: Any, primary_id: str, cfg: Any, *, local_ids: tuple[str, ...] = ()) -> list[str]:
+    """Failover legs for a cloud route: configured cloud routes, then other subscription buckets, then local."""
+    from jaeger_models.fallback_chain import cloud_first_fallback_ids
+
+    configured = [
+        str(getattr(cfg, key, "") or "").strip()
+        for key in ("research_model", "coding_model", "background", "jev_cloud_model", "fallback")
+    ]
+    buckets: list[str] = []
+    allow_sub_failover = True
+    manager = getattr(getattr(rt, "plan_access", None), "manager", None)
+    if manager is not None:
+        try:
+            allow_sub_failover = bool(manager.get_policy().get("allow_subscription_failover", True))
+        except Exception:  # noqa: BLE001
+            allow_sub_failover = True
+    if allow_sub_failover:
+        try:
+            buckets = list(subscription_bucket_fallbacks(primary_id))
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not discover subscription fallback buckets", exc_info=True)
+        xai = getattr(rt, "xai_access", None)
+        if xai is not None and not primary_id.startswith(("xai-oauth:", "grok:")):
+            try:
+                if xai.connected():
+                    xai_models = xai.list_models()
+                    if xai_models:
+                        buckets.insert(0, str(xai_models[0]["id"]))
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not read xAI models for fallback", exc_info=True)
+    return cloud_first_fallback_ids(
+        primary_id,
+        configured_ids=configured,
+        bucket_ids=buckets,
+        local_ids=local_ids,
+        is_cloud=is_cloud_model_id,
+    )
+
+
 def base_model(rt: Any) -> Any:
     return getattr(rt.model, "active_model", rt.model)
 
@@ -488,13 +527,18 @@ def resolve_model_or_tier(
                 or (cfg.jev_local_model if cfg.jev_local_model and not is_cloud_model_id(cfg.jev_local_model) else "")
             ).strip()
             if local_fb and local_fb != resolved.model_id and not isinstance(model, StickyFallbackModel):
-                fb_mod = build_runtime_model(rt, model=local_fb)
-                _apply_model_reasoning_effort(rt, fb_mod, local_fb, cfg)
-                model = StickyFallbackModel(
-                    primary=model,
-                    fallbacks=(fb_mod,),
-                    rests=getattr(rt, "provider_rests", None),
-                )
+                fb_ids = _cloud_first_fallback_ids(rt, resolved.model_id, cfg, local_ids=(local_fb,))
+                fallbacks = []
+                for fid in fb_ids:
+                    fb_mod = build_runtime_model(rt, model=fid)
+                    _apply_model_reasoning_effort(rt, fb_mod, fid, cfg)
+                    fallbacks.append(fb_mod)
+                if fallbacks:
+                    model = StickyFallbackModel(
+                        primary=model,
+                        fallbacks=tuple(fallbacks),
+                        rests=getattr(rt, "provider_rests", None),
+                    )
         return model, f"tier:{resolved.tier}"
     primary = build_runtime_model(rt, model=raw)
     _apply_model_reasoning_effort(rt, primary, raw, cfg)
@@ -505,13 +549,18 @@ def resolve_model_or_tier(
             or (cfg.background if cfg.background and not is_cloud_model_id(cfg.background) else "")
         ).strip()
         if local_fb and local_fb != raw:
-            fb_mod = build_runtime_model(rt, model=local_fb)
-            _apply_model_reasoning_effort(rt, fb_mod, local_fb, cfg)
-            return StickyFallbackModel(
-                primary=primary,
-                fallbacks=(fb_mod,),
-                rests=getattr(rt, "provider_rests", None),
-            ), "override"
+            fb_ids = _cloud_first_fallback_ids(rt, raw, cfg, local_ids=(local_fb,))
+            fallbacks = []
+            for fid in fb_ids:
+                fb_mod = build_runtime_model(rt, model=fid)
+                _apply_model_reasoning_effort(rt, fb_mod, fid, cfg)
+                fallbacks.append(fb_mod)
+            if fallbacks:
+                return StickyFallbackModel(
+                    primary=primary,
+                    fallbacks=tuple(fallbacks),
+                    rests=getattr(rt, "provider_rests", None),
+                ), "override"
     return primary, "override"
 
 
@@ -659,10 +708,14 @@ def background_model(
             return m
         if cloud_bg_id:
             m = build_runtime_model(rt, model=cloud_bg_id)
-            if local_id and local_id != cloud_bg_id:
+            fb_ids = _cloud_first_fallback_ids(
+                rt, cloud_bg_id, cfg,
+                local_ids=(local_id,) if local_id and local_id != cloud_bg_id else (),
+            )
+            if fb_ids:
                 return StickyFallbackModel(
                     primary=m,
-                    fallbacks=(build_runtime_model(rt, model=local_id),),
+                    fallbacks=tuple(build_runtime_model(rt, model=fid) for fid in fb_ids),
                     classify_failure=rt.reliability.classify_error,
                     rests=getattr(rt, "provider_rests", None),
                 )

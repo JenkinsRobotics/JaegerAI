@@ -27,6 +27,7 @@ __all__ = [
     "FallbackStep",
     "SharedProviderRestRegistry",
     "build_carryover_prompt",
+    "cloud_first_fallback_ids",
     "classify_provider_error",
     "extract_error_rest_info",
     "is_network_reachable",
@@ -56,7 +57,12 @@ _CREDITS_RE = re.compile(
 _RATE_RE = re.compile(r"(?:rate[_\s]*limit|too\s+many\s+requests|\b429\b)", re.IGNORECASE)
 _OVERLOAD_RE = re.compile(r"(?:overloaded|server[_\s]*error|service\s+unavailable|\b50[234]\b|\b529\b)", re.IGNORECASE)
 _AUTH_RE = re.compile(r"(?:authentication[_\s]*failed|unauthorized|signed\s*out|invalid\s+api\s+key|\b401\b|-32000)", re.IGNORECASE)
-_MISSING_MODEL_RE = re.compile(r"(?:model[_\s]*not[_\s]*found|model[_\s]*not[_\s]*supported|model.{0,60}not\s+supported|unknown\s+model|invalid[_\s]*model|does\s+not\s+exist)", re.IGNORECASE)
+_MISSING_MODEL_RE = re.compile(
+    r"(?:model[_\s]*not[_\s]*found|model[_\s]*not[_\s]*supported|model.{0,60}not\s+supported|unknown\s+model|invalid[_\s]*model"
+    # A bare "does not exist" also describes missing files, sessions, and tools; require "model" nearby.
+    r"|\bmodels?\b[^\n]{0,80}?\bdoes\s+not\s+exist\b|\bdoes\s+not\s+exist\b[^\n]{0,40}?\bmodels?\b)",
+    re.IGNORECASE,
+)
 _NOT_STARTING_RE = re.compile(r"(?:not\s+installed|command\s+not\s+found|exited\s+before|failed\s+to\s+start|timed?\s*out)", re.IGNORECASE)
 _CONTEXT_FULL_RE = re.compile(r"(?:context\s+length\s+exceeded|maximum\s+context|prompt\s+is\s+too\s+long)", re.IGNORECASE)
 
@@ -323,3 +329,44 @@ class FallbackChainExecutor:
                 return {"ok": False, "reason": reason.value, "error": err_txt, "attempts": attempts}
 
         return {"ok": False, "reason": "all_fallbacks_exhausted", "attempts": attempts}
+
+
+def cloud_first_fallback_ids(
+    primary_id: str,
+    *,
+    configured_ids: Sequence[str] = (),
+    bucket_ids: Sequence[str] = (),
+    local_ids: Sequence[str] = (),
+    is_cloud: Callable[[str], bool],
+    allow_external_acp: bool | None = None,
+) -> list[str]:
+    """Order failover legs for a cloud model: other cloud routes first, local legs last.
+
+    Cloud candidates come from the routing config (``configured_ids``, in the order given)
+    and then from available subscription buckets (``bucket_ids``). Nothing is hardcoded:
+    the caller passes whatever the current config and discovery report. The primary, blanks,
+    duplicates, and metered-only routes the caller excluded are dropped. ``agy-acp:`` routes
+    are skipped unless the primary itself is an ``agy-acp:`` route (external ACP bridge).
+    """
+    primary = str(primary_id or "").strip()
+    if allow_external_acp is None:
+        allow_external_acp = primary.lower().startswith("agy-acp:")
+    ordered: list[str] = []
+    seen = {primary.lower()} if primary else set()
+
+    def _add(candidate: str, *, want_cloud: bool) -> None:
+        cid = str(candidate or "").strip()
+        if not cid or cid.lower() in seen:
+            return
+        if bool(is_cloud(cid)) != want_cloud:
+            return
+        if want_cloud and cid.lower().startswith("agy-acp:") and not allow_external_acp:
+            return
+        seen.add(cid.lower())
+        ordered.append(cid)
+
+    for cid in (*configured_ids, *bucket_ids):
+        _add(cid, want_cloud=True)
+    for lid in local_ids:
+        _add(lid, want_cloud=False)
+    return ordered

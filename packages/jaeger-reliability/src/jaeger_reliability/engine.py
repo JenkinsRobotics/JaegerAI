@@ -36,6 +36,24 @@ class FailoverReason(str, Enum):
     FATAL = "fatal"
 
 
+_FILESYSTEM_MISS_NAMES = frozenset({"filenotfounderror", "isadirectoryerror", "notadirectoryerror"})
+
+# Model-missing messages only. A bare "does not exist" also describes missing files,
+# sessions, tools, and paths, so it counts only when the same message names a model.
+_MODEL_MISSING_MARKERS = (
+    "model_not_supported",
+    "model_not_found",
+    "not supported when using",
+    "model is not supported",
+    "unknown model",
+    "invalid_model",
+    "invalid model",
+)
+_MODEL_DOES_NOT_EXIST_RE = re.compile(
+    r"\bmodels?\b[^\n]{0,80}?\b(?:does not exist|doesn't exist|doesnt exist)\b"
+    r"|\b(?:does not exist|doesn't exist)\b[^\n]{0,40}?\bmodels?\b"
+)
+
 _QUOTA_MARKERS = (
     "insufficient_quota",
     "insufficient quota",
@@ -84,21 +102,13 @@ def classify_error(error: BaseException) -> str:
 
     if status in (401, 403) or "authenticat" in name or "permissiondenied" in name:
         return FailoverReason.AUTH.value
-    if (
+    # A missing local file is never a missing model, even though the class name contains "notfound".
+    filesystem_miss = isinstance(error, FileNotFoundError) or name in _FILESYSTEM_MISS_NAMES
+    if not filesystem_miss and (
         status == 404
         or "notfound" in name
-        or any(
-            k in msg
-            for k in (
-                "model_not_supported",
-                "model_not_found",
-                "not supported when using",
-                "model is not supported",
-                "unknown model",
-                "invalid_model",
-                "does not exist",
-            )
-        )
+        or any(k in msg for k in _MODEL_MISSING_MARKERS)
+        or _MODEL_DOES_NOT_EXIST_RE.search(msg) is not None
     ):
         return FailoverReason.NOT_FOUND.value
     if any(k in msg for k in ("local model slot unavailable", "eviction_failed")):

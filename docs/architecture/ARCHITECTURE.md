@@ -368,7 +368,7 @@ Everything in `~/GitHub/JaegerAI` has one designated home. Runtime state, virtua
 |---|---|---|
 | `packages/jaeger-*` | 39 standalone, independently testable Python/UI packages. **All backend core and plumbing lives here.** | Active (enforced by `dev/tests/test_package_layering.py`) |
 | `jaeger_ai/` | Thin top-level CLI/launcher and host wrappers (imports `packages/jaeger-*`; packages NEVER import `jaeger_ai`). | Active (thin shell only) |
-| `frontend/nexus/` | Canonical WebUI (React/TypeScript). Frontend is currently on hold; do not add backend logic here. | Active (on hold) |
+| `frontend/nexus/` | Canonical WebUI (React/TypeScript). Do not add backend logic here. | Active |
 | `apps/` | Native thin shells (`apps/macos`, `apps/ios`) projecting canonical Gateway state. | Active (thin shells) |
 | `scripts/` | Build, verification, packaging, and developer automation scripts (`jaeger-build.py`, etc.). | Active |
 | `dev/` | Benchmarks, verification harnesses, layering tests (`dev/tests/test_package_layering.py`), and developer docs. | Active |
@@ -391,7 +391,7 @@ JaegerAI is structured around **one core agent** surrounded by **modular plumbin
 - **The Core Agent (`packages/jaeger-loop` + `packages/jaeger-contracts`):**
   - `packages/jaeger-contracts` defines zero-dependency SPI protocols (`ModelPort`, `ToolPort`, `MemoryPort`, `EventPort`, `CompletionVerdict`, wire envelopes). Every module plugs into the core through these contracts.
   - `packages/jaeger-loop` **is the Jaeger Agent core** (`AgentLoop`, `run_turn`, `TurnHarness`, convergence & loop-halt guards, quality gates, bounded retries, `VerificationReceipt`, and safety/cancel scopes).
-  - *Historical note:* The legacy `packages/jaeger-agent` monolith was retired and deleted; `dev/tests/test_package_layering.py` enforces that it does not return.
+  - *Historical note:* The old `packages/jaeger-agent` package was removed from the tree by the clean-slate modular baseline (`966fd4235`, 2026-11-25). Its last full copy is preserved in git history at `cca271904` ("archive: pre-clean-slate legacy monolith"), and its responsibilities were split into the standalone `packages/jaeger-*` modules, with the turn loop now in `packages/jaeger-loop`. The separate donor repo `~/GitHub/jaeger-module-agent` still holds a standalone `jaeger_agent` package. `dev/tests/test_package_layering.py` enforces that `packages/jaeger-agent` does not return.
 - **The Control Plane Host (`packages/jaeger-gateway`):**
   - Single-fiber HTTP/WS/SSE server that wires the core agent (`jaeger-loop`) to the repo's plumbing modules, owns `InstanceLayout` under `~/.jaeger`, serves clients, and runs the Hermes compatibility adapter (`jaeger_gateway.compat.hermes`).
 - **The Plumbing (`packages/jaeger-*`):**
@@ -464,7 +464,7 @@ Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `ja
 | `packages/jaeger-shopping` | Price watchlist & warranty/return tracking (fail-closed) | None | Shopping SQLite (when enabled) |
 | `packages/jaeger-travel` | Timezone-aware itineraries & packing lists | None | Travel SQLite (when enabled) |
 | `packages/jaeger-youtube` | YouTube playlist KB, research packs, OTIO studio & media archive | None | `youtube_references.sqlite3`, `youtube_studio.sqlite3`, `media_archive.sqlite3`, `personal_feed.sqlite3` |
-| `packages/jaeger-design-tokens` | Shared UI design tokens (TypeScript/CSS; frontend on hold) | None | None |
+| `packages/jaeger-design-tokens` | Shared UI design tokens (TypeScript/CSS) | None | None |
 
 ---
 
@@ -486,7 +486,7 @@ Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `ja
    - **(Planned)** Lazy capability registration in `packages/jaeger-gateway` so optional add-ons (`avatar`, `droid`, `hardware`, `vision`, `youtube`) are not hard imports.
    - **(Planned)** Closing the end-to-end research → sandbox practice → independent verification → AutoDream skill-promotion loop (`D-03`/`D-04`).
    - **(Planned)** Live qualification of `ComputerUseController` (`A-05`) and realtime voice/screen presence (`jaeger-realtime` + `jaeger-droid`).
-   - **(Planned)** Frontend/UI unification (currently on hold).
+   - **(Planned)** Frontend/UI unification.
 
 ---
 

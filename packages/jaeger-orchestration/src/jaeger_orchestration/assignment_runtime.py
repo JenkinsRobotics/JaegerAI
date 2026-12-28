@@ -161,6 +161,132 @@ def _row_to_record(row: sqlite3.Row) -> AssignmentRecord:
     )
 
 
+def resolve_reconcile_workspace(workspace: Path | str | None = None) -> Path:
+    """Workspace that holds board deliverables: explicit, else JAEGER_WORKSPACE, else the process cwd."""
+    import os
+
+    if workspace is not None and str(workspace).strip():
+        return Path(workspace).expanduser().resolve()
+    env = str(os.environ.get("JAEGER_WORKSPACE") or "").strip()
+    return Path(env or Path.cwd()).expanduser().resolve()
+
+
+def _json_pointer_get(doc: Any, pointer: str) -> Any:
+    if pointer == "":
+        return doc
+    cur = doc
+    for raw in pointer.split("/")[1:]:
+        key = raw.replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, Mapping):
+            if key not in cur:
+                raise KeyError(key)
+            cur = cur[key]
+        elif isinstance(cur, list):
+            cur = cur[int(key)]
+        else:
+            raise KeyError(key)
+    return cur
+
+
+def build_deliverable_reconciler(
+    state_dir: Path | str,
+    workspace: Path | str | None = None,
+) -> Callable[[AssignmentRecord], dict[str, Any] | None]:
+    """Reconciler for outward-acted assignments cut by a restart.
+
+    Looks up the assignment's board item (`board_item_id`) and its declared completion
+    contract (expected workspace deliverables plus optional JSON checks). Returns
+    status "completed" only when every declared deliverable exists as a regular file
+    inside the workspace, is non-empty, was modified at or after the assignment started,
+    and passes its checks. Never replays or runs anything; read-only on disk.
+    """
+    board_db = Path(state_dir).expanduser().resolve() / "task_board.sqlite3"
+
+    def _reconcile(rec: AssignmentRecord) -> dict[str, Any] | None:
+        from jaeger_contracts.completion import normalize_completion
+
+        board_item_id = str(getattr(rec, "board_item_id", "") or "").strip()
+        if not board_item_id:
+            return {"status": "unverified", "detail": "no board item, so no declared deliverables to verify"}
+        if not board_db.is_file():
+            return {"status": "unverified", "detail": "task board not found"}
+        try:
+            conn = sqlite3.connect(f"file:{board_db}?mode=ro", uri=True, timeout=5.0)
+            try:
+                row = conn.execute(
+                    "SELECT completion_json FROM board_items WHERE item_id = ?", (board_item_id,)
+                ).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            return {"status": "unverified", "detail": f"task board unreadable: {exc}"[:200]}
+        if row is None:
+            return {"status": "unverified", "detail": f"board item {board_item_id} not found"}
+        try:
+            raw = json.loads(row[0] or "{}")
+        except ValueError:
+            raw = {}
+        if not raw:
+            return {"status": "unverified", "detail": f"board item {board_item_id} declares no deliverables"}
+        try:
+            spec = normalize_completion(raw)
+        except ValueError as exc:
+            return {"status": "unverified", "detail": f"invalid deliverable contract: {exc}"[:200]}
+
+        root = resolve_reconcile_workspace(workspace)
+        since = float(rec.started_at or rec.created_at or 0.0)
+        verified: list[dict[str, Any]] = []
+        for name in spec["artifacts"]:
+            target = root / name
+            probe = root
+            for part in name.split("/"):
+                probe = probe / part
+                if probe.is_symlink():
+                    return {"status": "unverified", "detail": f"deliverable path uses a symlink: {name}"}
+            try:
+                target.resolve().relative_to(root)
+            except ValueError:
+                return {"status": "unverified", "detail": f"deliverable escapes the workspace: {name}"}
+            if not target.is_file():
+                return {"status": "unverified", "detail": f"expected deliverable missing: {name}"}
+            st = target.stat()
+            if st.st_size <= 0:
+                return {"status": "unverified", "detail": f"expected deliverable is empty: {name}"}
+            if since and st.st_mtime < since:
+                return {
+                    "status": "unverified",
+                    "detail": f"deliverable {name} was not modified during this assignment",
+                }
+            for check in spec.get("checks", []):
+                if check["path"] != name:
+                    continue
+                try:
+                    doc = json.loads(target.read_text(encoding="utf-8"))
+                    actual = _json_pointer_get(doc, check["pointer"])
+                except (OSError, ValueError, KeyError, IndexError, TypeError):
+                    return {"status": "unverified", "detail": f"deliverable check unreadable: {name}{check['pointer']}"}
+                if actual != check["equals"]:
+                    return {"status": "unverified", "detail": f"deliverable check failed: {name}{check['pointer']}"}
+            verified.append({"path": name, "size": st.st_size, "mtime": st.st_mtime})
+        names = ", ".join(v["path"] for v in verified)
+        return {
+            "status": "completed",
+            "result": f"Deliverables verified on disk after restart without replay: {names}",
+            "evidence": {
+                **dict(rec.evidence or {}),
+                "verification": {
+                    "status": "verified",
+                    "kind": "workspace_files",
+                    "board_item_id": board_item_id,
+                    "artifacts": verified,
+                    "reconciled_after_restart": True,
+                },
+            },
+        }
+
+    return _reconcile
+
+
 class AssignmentRuntime:
     """SQLite WAL assignment ledger, loop guard, restart reconciler, and parent wake lane."""
 
@@ -858,6 +984,7 @@ class AssignmentRuntime:
         self,
         *,
         outward_reconciler: Callable[[AssignmentRecord], Mapping[str, Any] | None] | None = None,
+        workspace: Path | str | None = None,
     ) -> dict[str, Any]:
         """OpenMausBot §5 restart policy: rerun clean cut turns once; inspect outward-acted turns without replaying."""
         now = time.time()
@@ -892,6 +1019,8 @@ class AssignmentRuntime:
                 elif rec.outward_actions:
                     finished_actions, in_flight_actions = self._summarize_outward_actions(rec.outward_actions)
                     probe = None
+                    if outward_reconciler is None:
+                        outward_reconciler = build_deliverable_reconciler(self._dir, workspace)
                     if callable(outward_reconciler):
                         try:
                             probe = outward_reconciler(rec)

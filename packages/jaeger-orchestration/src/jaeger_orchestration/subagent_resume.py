@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 import time
 
 logger = logging.getLogger(__name__)
@@ -468,9 +469,10 @@ class SubagentResumeController:
         *,
         dispatch: Callable[[AssignmentRecord, ResumeSpec, str], Any] | None = None,
         outward_reconciler: Callable[[AssignmentRecord], Mapping[str, Any] | None] | None = None,
+        workspace: Path | str | None = None,
     ) -> dict[str, Any]:
         """Reconcile interrupted runs on boot and auto-resume eligible safe assignments once."""
-        reconciled = self.runtime.reconcile_on_boot(outward_reconciler=outward_reconciler)
+        reconciled = self.runtime.reconcile_on_boot(outward_reconciler=outward_reconciler, workspace=workspace)
         resumed: list[str] = []
         deferred_manual: list[str] = []
         dispatch_errors: list[dict[str, str]] = []
