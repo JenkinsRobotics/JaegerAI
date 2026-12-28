@@ -21,6 +21,14 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from jaeger_tools.dirty_overlap import (
+    StagedIndexLift,
+    changed_paths,
+    dirty_overlap_error,
+    restore_local_changes,
+    snapshot_local_changes,
+)
+
 logger = logging.getLogger("jaeger.self_repair_watchdog")
 
 
@@ -293,6 +301,7 @@ def execute_repair_plan(plan_path: Path) -> dict[str, Any]:
     lock_path = state_dir / "run" / "self_repair.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock_fh = lock_path.open("a+", encoding="utf-8")
+    local_changes = None
     try:
         fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
@@ -311,15 +320,17 @@ def execute_repair_plan(plan_path: Path) -> dict[str, Any]:
 
     try:
         drain = _drain_gateway(base_url, state_dir, port, timeout_s=drain_timeout_s)
-        dirty = _git(repo, "status", "--porcelain")
-        if dirty.returncode != 0 or dirty.stdout.strip():
+        touched = changed_paths(repo, commit_range)
+        overlap_error = dirty_overlap_error(repo, touched)
+        if overlap_error:
+            dirty = _git(repo, "status", "--porcelain")
             receipt = {
                 "repair_id": repair_id,
                 "status": "aborted_dirty_repo",
                 "session_id": plan.get("session_id") or "",
                 "prev_head": prev_head,
                 "active_head": prev_head,
-                "detail": dirty.stdout.strip()[:400] or dirty.stderr.strip()[:400],
+                "detail": (overlap_error + " " + dirty.stdout.strip())[:400],
                 "drain": drain,
                 "delivered": False,
                 "elapsed_s": round(time.monotonic() - started, 2),
@@ -327,6 +338,7 @@ def execute_repair_plan(plan_path: Path) -> dict[str, Any]:
             _deliver_receipt(base_url, state_dir, port, receipt_path, receipt)
             return receipt
 
+        local_changes = snapshot_local_changes(repo)
         _git(repo, "update-ref", rollback_ref, prev_head)
         if not bool(plan.get("apply_in_place", False)) and target_branch and target_branch != prev_branch:
             co = _git(repo, "checkout", "-B", target_branch, prev_head)
@@ -344,10 +356,14 @@ def execute_repair_plan(plan_path: Path) -> dict[str, Any]:
                 _deliver_receipt(base_url, state_dir, port, receipt_path, receipt)
                 return receipt
 
-        cp = _git(repo, "cherry-pick", commit_range, timeout=60.0)
+        with StagedIndexLift(repo):
+            cp = _git(repo, "cherry-pick", commit_range, timeout=60.0)
+            if cp.returncode != 0:
+                _git(repo, "cherry-pick", "--abort")
         if cp.returncode != 0:
-            _git(repo, "cherry-pick", "--abort")
             _rollback_repo(repo, prev_branch, rollback_ref, prev_head)
+            restore_local_changes(repo, local_changes)
+            local_changes.cleanup()
             receipt = {
                 "repair_id": repair_id,
                 "status": "aborted_cherry_pick_conflict",
@@ -397,6 +413,7 @@ def execute_repair_plan(plan_path: Path) -> dict[str, Any]:
         if broken_pid > 0 and broken_pid != old_pid:
             _stop_old_pid(broken_pid, timeout_s=5.0)
         rolled = _rollback_repo(repo, prev_branch, rollback_ref, prev_head)
+        restore_local_changes(repo, local_changes)
         _spawn_gateway(plan, old_pid=broken_pid or old_pid)
         rb_probe = _probe_health(
             base_url,
@@ -426,6 +443,8 @@ def execute_repair_plan(plan_path: Path) -> dict[str, Any]:
         _deliver_receipt(base_url, state_dir, port, receipt_path, receipt)
         return receipt
     finally:
+        if local_changes is not None:
+            local_changes.cleanup()
         try:
             fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
         except OSError:

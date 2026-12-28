@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from jaeger_gateway.runtime_modules.self_repair_peer import record_peer_verification
 from jaeger_gateway.runtime_modules.self_repair_service import (
     deliver_pending_repair_receipts,
     self_repair_apply,
@@ -185,6 +186,7 @@ def test_self_repair_happy_path_and_auto_rollback_on_boot_crash(tmp_path: Path) 
         ver = self_repair_verify(rt, repair_id=prep["repair_id"], test_paths=["test_app_mod.py"], verify_level="minimal")
         assert ver["ok"] is True and ver["verified"] is True
 
+        assert record_peer_verification(rt, repair_id=prep["repair_id"], verifier="reliability_auditor")["ok"]
         arm = self_repair_apply(
             rt,
             repair_id=prep["repair_id"],
@@ -218,6 +220,7 @@ def test_self_repair_happy_path_and_auto_rollback_on_boot_crash(tmp_path: Path) 
         ver2 = self_repair_verify(rt, repair_id=prep2["repair_id"], test_paths=["test_app_mod.py"], verify_level="minimal")
         assert ver2["ok"] is True
 
+        assert record_peer_verification(rt, repair_id=prep2["repair_id"], verifier="reliability_auditor")["ok"]
         arm2 = self_repair_apply(
             rt,
             repair_id=prep2["repair_id"],

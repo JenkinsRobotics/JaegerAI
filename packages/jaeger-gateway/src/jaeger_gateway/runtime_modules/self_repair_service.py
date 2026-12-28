@@ -16,9 +16,12 @@ from jaeger_orchestration.self_improvement_pipeline import (
     PROTECTED_BRANCHES,
     validate_patch_safety,
 )
+from jaeger_tools.dirty_overlap import dirty_overlap_error
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..store import MAIN_CHAT_SESSION_ID
+from .self_repair_peer import peer_verification_error, record_peer_verification
+from .self_repair_verify_extra import run_extra_checks
 
 logger = logging.getLogger(__name__)
 
@@ -179,8 +182,13 @@ def self_repair_verify(
     repair_id: str,
     test_paths: Sequence[str] | None = None,
     verify_level: str = "stage0",
+    full_ci: bool = False,
 ) -> dict[str, Any]:
-    """Run fail-closed safety, import, Stage-0, and targeted pytest checks inside the repair worktree."""
+    """Run fail-closed safety, import, Stage-0, and targeted pytest checks inside the repair worktree.
+
+    Also runs the frontend/nexus typecheck and tests when frontend/nexus files changed,
+    and the full ./jaeger verify ci gate when full_ci=True.
+    """
     meta_path = _repair_dir(rt) / f"{repair_id}.meta.json"
     if not meta_path.is_file():
         return {"ok": False, "error": f"Unknown repair_id: {repair_id}"}
@@ -209,10 +217,15 @@ def self_repair_verify(
         (tmp_root / "home").mkdir(parents=True, exist_ok=True)
         (tmp_root / "state").mkdir(parents=True, exist_ok=True)
 
-        def _run_check(name: str, cmd: list[str], timeout_s: float = 120.0) -> bool:
+        def _run_check(
+            name: str,
+            cmd: list[str],
+            timeout_s: float = 120.0,
+            cwd: Path | None = None,
+        ) -> bool:
             proc = subprocess.run(
                 cmd,
-                cwd=str(wt_path),
+                cwd=str(cwd or wt_path),
                 env=env,
                 capture_output=True,
                 text=True,
@@ -269,12 +282,19 @@ def self_repair_verify(
                 ):
                     return {"ok": False, "repair_id": repair_id, "changed_files": changed, "checks": checks}
 
+        if not run_extra_checks(wt_path, changed, checks, _run_check, full_ci=bool(full_ci)):
+            meta["verified"] = False
+            meta["verified_fingerprint"] = ""
+            _atomic_write_json(meta_path, meta)
+            return {"ok": False, "repair_id": repair_id, "changed_files": changed, "checks": checks}
+
     fp = _worktree_fingerprint(wt_path)
     meta["verified"] = True
     meta["verified_fingerprint"] = fp
     meta["verification"] = {
         "verified_at": time.time(),
         "verify_level": verify_level,
+        "full_ci": bool(full_ci),
         "changed_files": changed,
         "checks": checks,
     }
@@ -314,6 +334,7 @@ def self_repair_apply(
     boot_timeout_s: float = 30.0,
     stability_soak_s: float = 2.0,
     spawn_watchdog: bool = True,
+    require_peer_verification: bool = True,
 ) -> dict[str, Any]:
     """Commit verified worktree edits, checkpoint WAL, and arm the detached rollback-safe watchdog."""
     if getattr(rt, "portable_core", False):
@@ -343,9 +364,15 @@ def self_repair_apply(
             "ok": False,
             "error": f"Refusing to apply directly onto protected branch '{prev_branch}' without explicit allow_protected_branch=True.",
         }
-    dirty = _git(repo, "status", "--porcelain")
-    if dirty.returncode != 0 or dirty.stdout.strip():
-        return {"ok": False, "error": "Live repository has uncommitted changes; clean or stash them before self_repair apply."}
+    if require_peer_verification:
+        peer_error = peer_verification_error(rt, repair_id, meta)
+        if peer_error:
+            return {"ok": False, "error": peer_error, "peer_verification_required": True}
+
+    # Unrelated uncommitted owner edits in the live checkout are preserved; only overlap blocks.
+    overlap_error = dirty_overlap_error(repo, changed)
+    if overlap_error:
+        return {"ok": False, "error": overlap_error.replace("merge-back", "self_repair apply")}
 
     # Commit uncommitted worktree changes onto the isolated worktree branch so cherry-pick is atomic.
     wt_dirty = _git(wt_path, "status", "--porcelain")
@@ -521,6 +548,16 @@ def self_repair_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             repair_id=str(args.get("repair_id") or "").strip(),
             test_paths=args.get("test_paths") if isinstance(args.get("test_paths"), list) else None,
             verify_level=str(args.get("verify_level") or "stage0").strip().lower(),
+            full_ci=bool(args.get("full_ci", False)),
+        )
+    if action == "peer_verify":
+        return record_peer_verification(
+            rt,
+            repair_id=str(args.get("repair_id") or "").strip(),
+            verifier=str(args.get("verifier") or "").strip(),
+            verdict=str(args.get("verdict") or "approved").strip().lower(),
+            notes=str(args.get("notes") or ""),
+            fingerprint_fn=_worktree_fingerprint,
         )
     if action == "apply":
         return self_repair_apply(
@@ -530,8 +567,9 @@ def self_repair_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
             allow_protected_branch=bool(args.get("allow_protected_branch", False)),
             apply_in_place=bool(args.get("apply_in_place", False)),
             dry_run=bool(args.get("dry_run", False)),
+            require_peer_verification=bool(args.get("require_peer_verification", True)),
         )
     if action == "status":
         rid = str(args.get("repair_id") or "").strip() or None
         return self_repair_status(rt, repair_id=rid)
-    return {"ok": False, "error": f"Unsupported self_repair action: {action!r}. Use prepare, verify, apply, or status."}
+    return {"ok": False, "error": f"Unsupported self_repair action: {action!r}. Use prepare, verify, peer_verify, apply, or status."}
