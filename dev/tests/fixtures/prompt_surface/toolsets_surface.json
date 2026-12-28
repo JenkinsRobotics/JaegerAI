@@ -32,7 +32,8 @@
         "jaeger_settings_inspect",
         "jaeger_settings_update",
         "self_health",
-        "mcp_manage"
+        "mcp_manage",
+        "module_status"
       ],
       "name": "settings_runtime",
       "prefixes": [
