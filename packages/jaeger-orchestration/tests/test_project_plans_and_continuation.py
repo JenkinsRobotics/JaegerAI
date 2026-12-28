@@ -315,7 +315,7 @@ def test_f021_goal_continuation_section5_regression_matrix(tmp_path: Path) -> No
     )
     tick_idle = dispatcher.tick_once(now=now + 5)
     assert dispatched == []
-    assert tick_idle.get("started", []) == []
+    assert tick_idle.get("started") == 0
 
     # 6. Stale claim detection & bounded reclaim
     audit_stale = audit_goal_continuation(board, active_item_ids=[], stale_after_s=60.0, now=now + 120.0)
