@@ -360,38 +360,156 @@ Paths below are relative to [Gateway runtime modules](../../packages/jaeger-gate
 
 ---
 
-## 6. Package Inventory (39 Standalone Packages)
+## 6. Repository Folder Structure (Actual Current Layout)
 
-Tracked directories under `packages/` (client roots: `apps/macos`, `apps/ios`, `frontend/nexus`). Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `jaeger_agent`, or `jaeger_os` (enforced by `dev/tests/test_package_layering.py`).
+Everything in `~/GitHub/JaegerAI` has one designated home. Runtime state, virtual environments (`~/.jaeger/venv`), and WebUI build outputs (`~/.cache/jaeger/web`) live **outside** the repository.
 
-- **Turn & Contracts (9):** [gateway](../../packages/jaeger-gateway), [loop](../../packages/jaeger-loop), [authority](../../packages/jaeger-authority), [contracts](../../packages/jaeger-contracts), [events](../../packages/jaeger-events), [protocols](../../packages/jaeger-protocols), [checkpoints](../../packages/jaeger-checkpoints), [reliability](../../packages/jaeger-reliability), [evals](../../packages/jaeger-evals)
-- **Reasoning & Work (6):** [cognition](../../packages/jaeger-cognition), [memory](../../packages/jaeger-memory), [models](../../packages/jaeger-models), [orchestration](../../packages/jaeger-orchestration), [skills](../../packages/jaeger-skills), [worldview](../../packages/jaeger-worldview)
-- **Tools & Integrations (7):** [acp](../../packages/jaeger-acp), [browser](../../packages/jaeger-browser), [channels](../../packages/jaeger-channels), [lsp](../../packages/jaeger-lsp), [macos](../../packages/jaeger-macos), [mcp](../../packages/jaeger-mcp), [tools](../../packages/jaeger-tools)
-- **Devices & Presentation (12):** [avatar](../../packages/jaeger-avatar), [choreography](../../packages/jaeger-choreography), [design-tokens](../../packages/jaeger-design-tokens), [droid](../../packages/jaeger-droid), [embodiment-minecraft](../../packages/jaeger-embodiment-minecraft), [hardware](../../packages/jaeger-hardware), [kokoro-tts](../../packages/jaeger-kokoro-tts), [realtime](../../packages/jaeger-realtime), [satellite](../../packages/jaeger-satellite), [vision](../../packages/jaeger-vision), [wake](../../packages/jaeger-wake), [whisper-stt](../../packages/jaeger-whisper-stt)
-- **Domain Features (5):** [business](../../packages/jaeger-business), [finance](../../packages/jaeger-finance), [shopping](../../packages/jaeger-shopping), [travel](../../packages/jaeger-travel), [youtube](../../packages/jaeger-youtube)
+| Folder | Role | Status |
+|---|---|---|
+| `packages/jaeger-*` | 39 standalone, independently testable Python/UI packages. **All backend core and plumbing lives here.** | Active (enforced by `dev/tests/test_package_layering.py`) |
+| `jaeger_ai/` | Thin top-level CLI/launcher and host wrappers (imports `packages/jaeger-*`; packages NEVER import `jaeger_ai`). | Active (thin shell only) |
+| `frontend/nexus/` | Canonical WebUI (React/TypeScript). Frontend is currently on hold; do not add backend logic here. | Active (on hold) |
+| `apps/` | Native thin shells (`apps/macos`, `apps/ios`) projecting canonical Gateway state. | Active (thin shells) |
+| `scripts/` | Build, verification, packaging, and developer automation scripts (`jaeger-build.py`, etc.). | Active |
+| `dev/` | Benchmarks, verification harnesses, layering tests (`dev/tests/test_package_layering.py`), and developer docs. | Active |
+| `docs/` | Authoritative specifications (`docs/architecture/ARCHITECTURE.md` is the single architecture source of truth), API registry, roadmaps, and evidence receipts. | Active |
+| `extensions/` | Optional plugin extensions (e.g., OpenJarvis translators, browser axtree helpers). | Active (optional) |
+| `skills/` | Built-in workspace skill definitions (`SKILL.md`). Runtime user/learned skills live in `~/.jaeger/skills/`. | Active |
+| `tests/` | Repo-level integration/smoke tests spanning multiple packages. Package unit tests live inside `packages/jaeger-*/tests/`. | Active |
+| `tools/` | Developer helper utilities and codegen scripts. | Active |
+| `examples/` | Public example configs, character cards, and chassis manifests (zero personal data). | Active |
+| `licenses/` | Third-party license notices and attribution files (MIT Nous Research for Hermes patterns, Apache-2.0 NOTICE for AetherStudio). | Active |
+| `clients/` | Legacy/auxiliary client adapters. | Maintenance |
+| `out/` | Local generated outputs (never committed as source). | Scratch / ignored |
 
 ---
 
-## 7. Documentation Layout, Enforcement & Non-Negotiables
+## 7. Core Agent vs. Repo Plumbing
+
+JaegerAI is structured around **one core agent** surrounded by **modular plumbing packages inside this repository**:
+
+- **The Core Agent (`packages/jaeger-loop` + `packages/jaeger-contracts`):**
+  - `packages/jaeger-contracts` defines zero-dependency SPI protocols (`ModelPort`, `ToolPort`, `MemoryPort`, `EventPort`, `CompletionVerdict`, wire envelopes). Every module plugs into the core through these contracts.
+  - `packages/jaeger-loop` **is the Jaeger Agent core** (`AgentLoop`, `run_turn`, `TurnHarness`, convergence & loop-halt guards, quality gates, bounded retries, `VerificationReceipt`, and safety/cancel scopes).
+  - *Historical note:* The legacy `packages/jaeger-agent` monolith was retired and deleted; `dev/tests/test_package_layering.py` enforces that it does not return.
+- **The Control Plane Host (`packages/jaeger-gateway`):**
+  - Single-fiber HTTP/WS/SSE server that wires the core agent (`jaeger-loop`) to the repo's plumbing modules, owns `InstanceLayout` under `~/.jaeger`, serves clients, and runs the Hermes compatibility adapter (`jaeger_gateway.compat.hermes`).
+- **The Plumbing (`packages/jaeger-*`):**
+  - Models & routing (`jaeger-models`), reliability & failover (`jaeger-reliability`), authority & sandboxing (`jaeger-authority`), tools (`jaeger-tools`), memory & learning (`jaeger-memory`), skills (`jaeger-skills`), orchestration & task board (`jaeger-orchestration`), cognition & AutoDream (`jaeger-cognition`), events (`jaeger-events`), checkpoints (`jaeger-checkpoints`), integrations (`jaeger-mcp`, `jaeger-acp`, `jaeger-lsp`, `jaeger-macos`, `jaeger-browser`, `jaeger-channels`, `jaeger-protocols`), evaluation (`jaeger-evals`), and optional domain/embodiment add-ons.
+- **External Dependencies (Cannot Come From This Repo):**
+  - Local Apple Silicon inference runtime (`oMLX` / `MLX` server binaries; Ollama is disallowed).
+  - Cloud LLM subscription CLIs / OAuth endpoints (`codex`, `grok`, `agy-acp` / Antigravity, ChatGPT OAuth). Raw `GEMINI_API_KEY` and `OPENAI_API_KEY` remain archived and unwired.
+  - OS services (macOS Accessibility/TCC, AppleEvents, LaunchAgents, optional hardware drivers).
+
+---
+
+## 8. Backend Module Catalog (39 Standalone Packages)
+
+Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `jaeger_agent`, or `jaeger_os` (enforced by `dev/tests/test_package_layering.py`). All entries below reflect **actual current code**; planned boundaries are explicitly marked **(Planned)**.
+
+### 8.1 Core Agent & Contracts
+
+| Package (Folder) | Responsibility | Public Interface | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
+|---|---|---|---|---|
+| `packages/jaeger-contracts` | Zero-dependency SPI ports, wire envelopes, completion/receipt types, droid ports | `ports`, `types`, `wire`, `completion`, `droid_ports` | None | None |
+| `packages/jaeger-loop` | **Core Agent:** `AgentLoop`, turn execution, bounded retries, loop-halt guard, verification receipts, quality gate | `AgentLoop`, `run_turn`, `TurnHarness`, `VerificationReceipt`, `verify_commands` | `contracts`, `events`, `models`, `tools`, `memory`, `reliability` | None (stateless core; state passed via ports) |
+| `packages/jaeger-gateway` | Single-fiber control-plane server, `InstanceLayout`, turn wiring, WS/SSE streaming, Hermes compat API | `GatewayServer`, `Runtime`, `runtime_modules/*`, `routes_*`, `compat.hermes` | Core runtime + host adapter packages (lazy optional add-ons **(Planned)**) | `modular_gateway.sqlite3`, `identity.json`, `model_routing.json`, `execution_mode.json`, `approval_mode.json`, `bot_roster.json`, `modules.json`, `vault.db`, `delivery_ledger.sqlite3`, `mobile_bridge.sqlite3`, `document_uploads.sqlite3`, `live_pages.sqlite3`, `rooms.sqlite3`, `webhooks.sqlite3`, `web_push.db`, `peer_links.db`, `run/` |
+
+### 8.2 Core Plumbing
+
+| Package (Folder) | Responsibility | Public Interface | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
+|---|---|---|---|---|
+| `packages/jaeger-authority` | Fail-closed `PolicyEngine`, approval modes, sandbox rules, secret/path inspectors | `PolicyEngine`, `AutonomyMode`, `ApprovalMode`, `HardwareSafetyInspector` | `contracts` | `authorized_grants.json`, `agent-safety/` |
+| `packages/jaeger-reliability` | Error classification, failover decisions, storage/disk guards, soak monitor | `classify_error`, `ErrorDecision`, `StorageGuard`, `SoakMonitor` | `contracts` | `soak_monitor.sqlite3` |
+| `packages/jaeger-events` | Replay-safe typed `EventBus` and frame-aligned `StreamingDeltaBatcher` | `EventBus`, `StreamingDeltaBatcher`, event types | `contracts` | In-memory / streamed (persisted via gateway store) |
+| `packages/jaeger-checkpoints` | Shadow-Git workspace checkpoints, diffs, and 1-step rollback | `CheckpointManager` | `contracts` | `agent-undo-trash/`, checkpoint refs |
+| `packages/jaeger-models` | Provider catalog, cloud CLI/OAuth adapters, `oMLX` residency/eviction, `PreflightGate`, `HybridRoutingConfig`, `ProviderFallbackChain`, `IntelligenceUsageManager` | `CliSubscriptionModel`, `OmlxModel`, `PreflightGate`, `ProviderFallbackChain`, `HybridRoutingConfig`, `IntelligenceUsageManager` | `contracts` | `model_telemetry.sqlite3`, `intelligence_usage.sqlite3`, `cloud_models.json`, `model_visibility.json` |
+| `packages/jaeger-tools` | `ToolRegistry`, argument coercion/validation, sandboxed shell/file/web/browser tools, worktree pool | `ToolRegistry`, `ToolResult`, `web_search`, `browser_guard`, `browser_verify`, `WorktreePool` | `contracts`, `authority` | `worktree_pool.sqlite3` (when active) |
+| `packages/jaeger-memory` | SQLite WAL semantic/episodic memory, `LearningMemoryStore` (`learning_entries`, `persistent_goals`), compaction, PKM intake, wiki | `MemoryStore`, `LearningMemoryStore`, `ContextCompactor`, `UnifiedKnowledge`, `intake` | `contracts`, `authority`, `macos` | `jaeger_memory.sqlite3`, `learning_memory.sqlite3`, `memory_transparency.db`, `intake/`, `MEMORY.md`, `USER.md` |
+| `packages/jaeger-skills` | Skill parsing, indexing, retrieval, linting, AST/credential guard, sandbox probe | `SkillStore`, `SkillIndex`, `retrieve_skills`, `SkillSandboxProbe`, `skills_guard` | `contracts` | `skills/` |
+| `packages/jaeger-orchestration` | `AssignmentRuntime`, `SubagentOrchestrator`, `SubagentResumeController`, `TaskBoard`, `TaskBoardDispatcher`, `CheckBackStore`, `RoutineStore`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `AssignmentRuntime`, `SubagentOrchestrator`, `TaskBoard`, `TaskBoardDispatcher`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `contracts`, `events`, `loop` | `runtime.sqlite3`, `task_board.sqlite3`, `board.sqlite3`, `check_backs.sqlite3`, `bot_routines.sqlite3`, `mailboxes.sqlite3`, `workflows.sqlite3`, `self_improvement_pipeline.sqlite3`, `roadmaps.sqlite3` |
+| `packages/jaeger-cognition` | 24/7 cognitive life loop, `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine`, routine learning | `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine` | `contracts` | `world_model.sqlite3`, `cognition_graph.sqlite3`, `cognition_initiative.sqlite3`, `cognition_autodream.sqlite3`, `owner_timeline.sqlite3`, `HEARTBEAT.md` |
+
+### 8.3 Integration & Verification Plumbing
+
+| Package (Folder) | Responsibility | Public Interface | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
+|---|---|---|---|---|
+| `packages/jaeger-acp` | Agent Client Protocol (ACP) JSON-RPC stdio adapter | `AcpClient`, `AcpSession` | None | None |
+| `packages/jaeger-mcp` | Fail-closed MCP client/server runtime & schema cache | `McpRuntime`, `McpPolicy` | `contracts` | `mcp_servers.json`, `mcp_schema_cache.json` |
+| `packages/jaeger-lsp` | Post-edit syntax, type, and lint diagnostics | `LspDiagnostics` | `contracts` | None |
+| `packages/jaeger-macos` | Serialized AppleEvents/TCC bridges & approval-gated `ComputerUseController` | `ComputerUseController`, Mail/Calendar/Notes/Reminders bridges | `contracts` | `mail_steward/` |
+| `packages/jaeger-browser` | Session-scoped browser automation host | Browser session API | None | None |
+| `packages/jaeger-channels` | Multi-channel notification & messaging relay + pairing | `ChannelRelay`, `ChannelPairing` | None | `channels.sqlite3`, `channel_pairing.sqlite3` |
+| `packages/jaeger-protocols` | AG-UI, A2UI, ACP, and Hive protocol adapters | `ag_ui`, `a2ui`, `hive` | `contracts` | `hive/` (`hive_state.sqlite3`) |
+| `packages/jaeger-evals` | Agent, creative, pressure, and maintenance benchmarks | `AgentBenchmark`, `CreativeBenchmark`, `PressureBenchmark` | None | `benchmarks/` |
+
+### 8.4 Optional Add-Ons (Devices, Embodiment, Presentation, Domain Features — Default OFF unless Enabled)
+
+| Package (Folder) | Responsibility | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
+|---|---|---|---|
+| `packages/jaeger-droid` | Host Droid Mode (Insta360 gimbal, full-duplex voice, reflex, sensory gate) | `contracts` | `droid/`, `droid-speaker.npy` |
+| `packages/jaeger-hardware` | JP01 robotics serial bus, L2 `EStopLatch`, `SafetySupervisorDaemon`, servos | `contracts` | `droid/estop.lock` |
+| `packages/jaeger-vision` | Rolling frame buffer, `SharedCameraHub`, live vision reasoner | None | None (in-RAM bounded) |
+| `packages/jaeger-wake` | Offline wake-word engine & room-standby gate | None | None |
+| `packages/jaeger-realtime` | Ambient voice presence & `<ignore>/<reply>` speech gate | None | None |
+| `packages/jaeger-whisper-stt` | Local Whisper STT slot engine | None | `models/` |
+| `packages/jaeger-kokoro-tts` | Local Kokoro TTS slot engine | None | `models/` |
+| `packages/jaeger-avatar` | 2D/3D VRM/GLB/Rive avatar backend & viseme sync | None | `avatars/`, `characters/` |
+| `packages/jaeger-choreography` | Keyframe timelines & safety rehearsal validator | None | None |
+| `packages/jaeger-satellite` | Edge MCU / ESP32-S3 Opus/PCM & serial/WS bridge | None | None |
+| `packages/jaeger-embodiment-minecraft` | Headless Mineflayer bridge & Voyager skill library | None | `minecraft_embodiment.sqlite3`, `minecraft_skills.sqlite3` |
+| `packages/jaeger-worldview` | Geospatial Worldview extension (currently fixture-backed) | None | None |
+| `packages/jaeger-business` | Autonomous business team roles, spend caps, SOPs | None | `business.sqlite3` |
+| `packages/jaeger-finance` | Personal finance ledger, budgets, recurring bills (fail-closed) | None | Finance SQLite (when enabled) |
+| `packages/jaeger-shopping` | Price watchlist & warranty/return tracking (fail-closed) | None | Shopping SQLite (when enabled) |
+| `packages/jaeger-travel` | Timezone-aware itineraries & packing lists | None | Travel SQLite (when enabled) |
+| `packages/jaeger-youtube` | YouTube playlist KB, research packs, OTIO studio & media archive | None | `youtube_references.sqlite3`, `youtube_studio.sqlite3`, `media_archive.sqlite3`, `personal_feed.sqlite3` |
+| `packages/jaeger-design-tokens` | Shared UI design tokens (TypeScript/CSS; frontend on hold) | None | None |
+
+---
+
+## 9. Rules for Where New Code Goes & How Modules Are Replaced
+
+1. **Where new code goes:**
+   - Core turn behavior (retries, loop-halt, verification receipts, quality gates) → `packages/jaeger-loop`.
+   - New cross-package interfaces/types → `packages/jaeger-contracts` first.
+   - Model adapters, routing, preflight, failover → `packages/jaeger-models` (error classification in `packages/jaeger-reliability`).
+   - Assignments, subagents, task board, recovery, deep research, self-improvement → `packages/jaeger-orchestration`.
+   - Gateway HTTP/WS routes and runtime wiring → `packages/jaeger-gateway` (keep business logic in the domain package, not in route handlers).
+   - Never add code to retired paths (`packages/jaeger-agent`, `packages/jaeger-os`, `jaeger_ai/core/gateway/`).
+2. **How a module is replaced:**
+   - Implement the replacement against the existing `packages/jaeger-contracts` SPI port (e.g., `ModelPort`, `ToolPort`, `MemoryPort`).
+   - Wire the new implementation in `packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/runtime_bootstrap.py` behind a config flag or provider selector.
+   - Run `dev/tests/test_package_layering.py` and the package's unit + integration tests before switching the default.
+   - Never delete an existing Jaeger feature without archiving it first to `~/Desktop/Jaeger-removed-features-2026-11-16/<feature>/` with a `README.md` and an `INDEX.md` entry.
+3. **Planned architectural work (clearly marked as Planned, not yet complete):**
+   - **(Planned)** Lazy capability registration in `packages/jaeger-gateway` so optional add-ons (`avatar`, `droid`, `hardware`, `vision`, `youtube`) are not hard imports.
+   - **(Planned)** Closing the end-to-end research → sandbox practice → independent verification → AutoDream skill-promotion loop (`D-03`/`D-04`).
+   - **(Planned)** Live qualification of `ComputerUseController` (`A-05`) and realtime voice/screen presence (`jaeger-realtime` + `jaeger-droid`).
+   - **(Planned)** Frontend/UI unification (currently on hold).
+
+---
+
+## 10. Documentation Layout, Enforcement & Non-Negotiables
 
 ```text
 docs/architecture/
-├── ARCHITECTURE.md          <- Single master specification (this file)
-├── PACKAGE_OWNERSHIP.md     <- Package ownership & layering
-├── CORE_MODULE_MAP.md       <- Source-code mapping
+├── ARCHITECTURE.md          <- Single authoritative source of truth (this file)
+├── PACKAGE_OWNERSHIP.md     <- Supplementary Owns vs. Must-Not-Own summary (defers to ARCHITECTURE.md)
+├── CORE_MODULE_MAP.md       <- Supplementary deployment classification (defers to ARCHITECTURE.md)
 ├── TEST_ARCHITECTURE.md     <- Verification requirements
 └── THREAT_MODEL.md          <- Security & authority boundaries
 ```
 
 ### Architecture Drift Guards
 - Standalone packages cannot import legacy application internals (`dev/tests/test_package_layering.py`).
-- New persistent stores require an explicit ownership entry in Section 3 above.
+- New persistent stores require an explicit ownership entry in Sections 3 and 8 above.
 - New schedulers must justify why existing `TaskBoardDispatcher` / `RoutineStore` infrastructure is insufficient.
 - New execution paths must pass through the shared `Authority Kernel` and `AgentLoop` / `SubagentOrchestrator` lifecycle contracts.
 - Historical docs (`git show 66bca550d:docs/architecture/ARCHITECTURE.md`) are preserved in git history and must not present superseded module names (`packages/jaeger-agent`, removed `WorkState`) as current.
 
 ### Non-Negotiable Platform Requirements
-- **Independent & Model-Independent:** Operates without requiring an external agent framework; inference providers are interchangeable.
+- **Independent & Model-Independent:** Operates without requiring an external agent framework; inference providers are interchangeable. Cloud subscriptions are primary for the droid; local inference is MLX/oMLX only (no Ollama).
 - **Persistent & Embedded:** SQLite WAL + in-process `asyncio`; zero mandatory Redis, RabbitMQ, Postgres, or Docker daemons.
 - **Resource-Conscious & Offline-Capable:** Engineered for 32 GB Apple Silicon (`ResourceGovernor`, max 1 heavy local model resident at a time).
 - **Multi-Agent, Verifiable & Recoverable:** Specialized workers cooperate under one executive, require verified evidence before declaring completion, and reconcile before replay after restarts.

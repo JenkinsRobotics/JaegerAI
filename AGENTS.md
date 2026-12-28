@@ -1,6 +1,6 @@
 # JaegerAI — Developer & Agent Operating Guide
 
-Follow the [0.0.9 product scope and identity contract](docs/release-0.0.9/PRODUCT_SCOPE.md). Jaeger AI is the platform; Jaeger is the default primary Agent and dispatcher. Bot is a legacy alias, not another worker type. Subagents are temporary. Characters are optional presentation, never authority. Preserve compatibility identifiers and session ownership.
+Follow the [Master System Architecture](docs/architecture/ARCHITECTURE.md) — the **single source of truth** for repository folder structure, the core agent (`packages/jaeger-loop` + `packages/jaeger-contracts`), backend plumbing modules, `~/.jaeger` state ownership, and module replacement rules — and the [0.0.9 product scope and identity contract](docs/release-0.0.9/PRODUCT_SCOPE.md). Jaeger AI is the platform; Jaeger is the default primary Agent and dispatcher. Bot is a legacy alias, not another worker type. Subagents are temporary. Characters are optional presentation, never authority. Preserve compatibility identifiers and session ownership.
 
 ## Golden Rules
 

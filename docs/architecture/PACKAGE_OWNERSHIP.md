@@ -1,5 +1,8 @@
 # JaegerAI Package Ownership Contract (`Owns` vs. `Must Not Own`)
 
+> **Source of truth:** [ARCHITECTURE.md](ARCHITECTURE.md) is the single authoritative specification for repo structure, core agent vs. plumbing, and module ownership. This file is a supplementary quick-reference table.
+
+
 Enforces **JaegerTemplate Law 1** (*one copy of every truth*), **Law 2** (*nervous-system layering enforced in CI*), and **AetherStudio's One Canonical Engine** rule across JaegerAI.
 
 | Package / Surface | Owns | Must Not Own |

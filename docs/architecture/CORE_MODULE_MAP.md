@@ -1,5 +1,8 @@
 # Core module refactor map
 
+> **Source of truth:** [ARCHITECTURE.md](ARCHITECTURE.md) is the single authoritative specification for repo structure, core agent vs. plumbing, and module ownership. This file is a supplementary deployment summary.
+
+
 Package names below use the `jaeger-` prefix. This is the intended deployment boundary; see [the master 0.0.9 → 0.1.0 Roadmap](../ROADMAP.md) and the [16-domain JMA package index](../api/domains.md) for the authoritative breakdown of all 35 `jaeger-*` packages. Several add-on packages are currently hard dependencies of the Gateway. An installed wheel does not mean its capabilities are enabled.
 
 | Classification | Packages |
