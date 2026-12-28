@@ -187,3 +187,54 @@ test('a completed reply clears the running label left by an earlier turn.state',
   const s = replay(open(), { type: 'turn.state', state: 'running' }, { type: 'message.complete', requestId: 'open-1', content: 'OK' });
   assert.equal(s.turnState, null);
 });
+
+test('tool-first turn without message.delta completes cleanly and keeps tool cards', () => {
+  const s = replay(
+    open(),
+    { type: 'sent', id: 'u1', text: 'Check files' },
+    { type: 'tool.start', callId: 'c1', tool: 'shell', args: { cmd: 'ls' } },
+    { type: 'tool.complete', callId: 'c1', tool: 'shell', output: 'README.md' },
+    { type: 'message.complete', requestId: 'r_tool_only', content: 'Found README.md' },
+  );
+  assert.equal(s.pending, null);
+  assert.equal(isStreaming(s), false);
+  assert.equal(s.rows.length, 2);
+  const reply = s.rows[1];
+  assert.equal(reply.kind, 'reply');
+  if (reply.kind === 'reply') {
+    assert.equal(reply.requestId, 'r_tool_only');
+    assert.equal(reply.answer, 'Found README.md');
+    assert.equal(reply.tools.length, 1);
+    assert.equal(reply.tools[0].callId, 'c1');
+    assert.equal(reply.tools[0].status, 'complete');
+  }
+});
+
+test('running and recovering turnState count as streaming and clear on stop', () => {
+  const running = reduce(open(), { type: 'turn.state', state: 'running' });
+  assert.equal(isStreaming(running), true);
+  const stopped = reduce(running, { type: 'stopped' });
+  assert.equal(stopped.turnState, null);
+  assert.equal(isStreaming(stopped), false);
+});
+
+test('history preserves tool cards on MessageRow for reload parity', () => {
+  const s = reduce(open(), {
+    type: 'history',
+    messages: [
+      {
+        id: 'm1',
+        role: 'assistant',
+        content: 'Checked.',
+        createdAt: 100,
+        tools: [{ callId: 'tc_1', tool: 'read_file', status: 'complete', output: 'ok' }],
+      },
+    ],
+  });
+  assert.equal(s.rows.length, 1);
+  assert.equal(s.rows[0].kind, 'message');
+  if (s.rows[0].kind === 'message') {
+    assert.equal(s.rows[0].tools?.length, 1);
+    assert.equal(s.rows[0].tools?.[0].tool, 'read_file');
+  }
+});

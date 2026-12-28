@@ -655,6 +655,10 @@ class RunCoordinator:
             if stopped or result.get("verification"):
                 # Intermediate candidate answers may have claimed success before a repair.
                 presentation = [part for part in presentation if part["type"] != "text"]
+                if stopped:
+                    for part in presentation:
+                        if part["type"] == "tool" and part.get("status") == "running":
+                            part.update(status="failed", error="Stopped before a result was confirmed.")
                 presentation.append({"type": "text", "text": content})
             asst_metadata: dict[str, Any] = {
                 "request_id": item.request_id,
@@ -677,8 +681,9 @@ class RunCoordinator:
             compact_trace = build_compact_tool_trace(result.get("tool_calls"))
             if compact_trace:
                 asst_metadata["tool_trace"] = compact_trace
+            asst_msg_id = 0
             if not result.get("group_messages_persisted"):
-                self._safe_append_message(item.session_id, "assistant", content, metadata=asst_metadata)
+                asst_msg_id = self._safe_append_message(item.session_id, "assistant", content, metadata=asst_metadata)
             settle("interrupted" if stopped else "failed" if incomplete else "completed", result)
             with self._doorbell:
                 next_q = self._queue_snapshot_locked(item.session_id)
@@ -690,6 +695,7 @@ class RunCoordinator:
                 "content": content,
                 "queue_remaining": len(next_q),
                 "queue": next_q,
+                **({"message_id": asst_msg_id} if asst_msg_id > 0 else {}),
             }
             if incomplete:
                 completed_payload["error"] = result.get("error") or content

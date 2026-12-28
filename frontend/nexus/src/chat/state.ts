@@ -25,7 +25,7 @@ export type OpenRequest = {
 };
 
 /** A message as history returned it, or as the person just typed it. */
-export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; images?: string[]; inputId?: string; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
+export type MessageRow = { kind: 'message'; id: string; role: 'user' | 'assistant'; content: string; createdAt: number; error?: string; thinking?: string; tools?: ToolCall[]; images?: string[]; inputId?: string; metadata?: Record<string, unknown>; classification?: Exclude<MessageClassification, 'system'> };
 export type SystemEventItem = { id: string; source: string; content: string; createdAt: number; metadata?: Record<string, unknown> };
 export type ReplyStatus = 'complete' | 'stopped' | 'failed';
 /** A finished (or failed) assistant reply. A failed one is retryable when it has a prompt. */
@@ -97,6 +97,7 @@ function toMessageRow(m: HistoryMessage, classification: Exclude<MessageClassifi
     createdAt: m.createdAt,
     error: m.error,
     thinking: m.thinking,
+    ...(m.tools?.length ? { tools: m.tools } : {}),
     ...(m.metadata ? { metadata: m.metadata } : {}),
     ...(classification !== 'chat' ? { classification } : {}),
   };
@@ -183,7 +184,7 @@ function lastUserTextBefore(state: ChatState, rowId: string): string | undefined
 }
 
 export function isStreaming(state: ChatState): boolean {
-  return state.pending !== null;
+  return state.pending !== null || state.turnState === 'running' || state.turnState === 'recovering';
 }
 
 /** The gateway's `request.open` kinds that are questions for the person (approval, clarify); any other kind opens a reply. */
@@ -310,8 +311,8 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
 
     case 'message.complete': {
       const d = state.pending;
-      if (d && d.requestId === action.requestId) {
-        const row = finishDraft(d, 'complete');
+      if (d && (d.requestId === action.requestId || d.requestId === '')) {
+        const row = finishDraft(d.requestId === '' ? { ...d, requestId: action.requestId } : d, 'complete');
         if (action.content && action.content !== row.answer) row.answer = action.content;
         return { ...state, rows: replaceReply(state.rows, row), pending: null, turnState: null };
       }
@@ -367,8 +368,10 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case 'resend.failed':
       return { ...state, rows: [...state.rows, { kind: 'failed', id: `resend:${Date.now()}`, message: action.message, prompt: action.prompt, ...(action.images?.length ? { images: action.images } : {}), ...(action.inputId ? { inputId: action.inputId } : {}) }] };
 
-    case 'stopped':
-      return finishPending(state, 'stopped');
+    case 'stopped': {
+      const next = finishPending(state, 'stopped');
+      return next.turnState === 'running' || next.turnState === 'recovering' ? { ...next, turnState: null } : next;
+    }
 
     case 'sessions.loaded':
       return { ...state, sessions: action.sessions, sessionsLoaded: true };

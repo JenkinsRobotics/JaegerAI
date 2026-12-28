@@ -452,6 +452,11 @@ const RowView = memo(function RowView({
         </div>
         {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}
+        {row.tools?.length ? (
+          <div className="nx-chat-tools">
+            {row.tools.map((tool) => <ToolCard key={tool.callId} tool={tool} onOpenReview={onOpenReview} />)}
+          </div>
+        ) : null}
         {row.content ? <Markdown text={row.content} onPopOut={onPopOutCode} /> : null}
         {checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
         <CopyMeta text={row.content} createdAt={row.createdAt} />
@@ -535,15 +540,24 @@ function ReplyView({
 }
 
 
+function hasDisplayArgs(args: unknown): boolean {
+  if (args === undefined || args === null || args === '') return false;
+  if (typeof args === 'object' && !Array.isArray(args)) {
+    return Object.keys(args as Record<string, unknown>).length > 0;
+  }
+  return true;
+}
+
 function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
   const showPopOut = Boolean(onOpenReview && isWorkspaceFileTool(tool.tool));
+  const argsSummary = hasDisplayArgs(tool.args) ? summarize(tool.args) : '';
   return (
     <div className={`nx-chat-tool nx-chat-tool-${tool.status}`}>
       <span className="nx-chat-tool-icon"><Wrench size={13} /></span>
       <span className="nx-chat-tool-name">{tool.tool}</span>
       <span className="nx-chat-tool-status">{tool.status === 'running' ? <span className="nx-chat-spinner" /> : null}{label}</span>
-      {tool.args !== undefined && tool.status === 'running' ? <span className="nx-chat-tool-detail">{summarize(tool.args)}</span> : null}
+      {argsSummary && tool.status === 'running' ? <span className="nx-chat-tool-detail">{argsSummary}</span> : null}
       {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
       {showPopOut ? (
         <button type="button" className="jg-popout-btn" onClick={onOpenReview} aria-label={`Inspect ${tool.tool} in right panel`}>

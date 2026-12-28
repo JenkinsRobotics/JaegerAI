@@ -1,7 +1,7 @@
 // The gateway client against a fake WebSocket gateway. Run: npm test (node --test).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createGateway, GatewayRpcError, type GatewayEvent } from './index.ts';
+import { createGateway, toHistoryMessage, GatewayRpcError, type GatewayEvent } from './index.ts';
 import { RpcSocket } from './ws.ts';
 import { startFakeWsServer, type FakeClient, type FakeFrame, type FakeWsServer } from './testkit.ts';
 
@@ -499,4 +499,27 @@ test('aggregate photo wire limit rejects locally, preserving the socket for text
     assert.equal(await gateway.send(SESSION, 'fits', [photo, photo]), 'req_1');
     assert.equal(calls('client.hello').length, 1);
   });
+});
+
+test('toHistoryMessage preserves tool cards from persisted metadata.presentation', () => {
+  const msg = toHistoryMessage({
+    id: 42,
+    role: 'assistant',
+    content: 'Done.',
+    created_at: 1700000000,
+    metadata: {
+      presentation: [
+        { type: 'thinking', text: 'checking' },
+        { type: 'tool', callId: 'tc_a', toolName: 'shell', status: 'completed', output: 'ok', durationMs: 25 },
+        { type: 'tool', callId: 'tc_b', toolName: 'read_file', status: 'failed', error: 'ENOENT' },
+        { type: 'text', text: 'Done.' },
+      ],
+    },
+  });
+  assert.ok(msg);
+  assert.equal(msg.thinking, 'checking');
+  assert.deepEqual(msg.tools, [
+    { callId: 'tc_a', tool: 'shell', status: 'complete', output: 'ok', durationMs: 25 },
+    { callId: 'tc_b', tool: 'read_file', status: 'error', error: 'ENOENT' },
+  ]);
 });

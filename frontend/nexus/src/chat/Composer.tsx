@@ -7,7 +7,7 @@ import { BarModels } from './BarModels.tsx';
 import { useBarVoice } from './BarVoice.tsx';
 import { type Attachment, safeLink, withAttachments } from './bar.ts';
 import './bar.css';
-import type { ChatState } from './state.ts';
+import { isStreaming, type ChatState } from './state.ts';
 import type { ModelInfo, RoutingInfo, SessionInteractiveMode, SlashCommandSpec } from '../gateway/index.ts';
 import { EFFORTS, effortFromValue, effortLabel, effortNeedsSave, effortTitle, visibleEffort, type Effort, type EffortSave } from './composer-model.ts';
 import { composerDraftStore } from './composer-store.ts';
@@ -139,7 +139,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const anchor = useRef<HTMLButtonElement | null>(null);
   const textarea = focusRef ?? owned;
 
-  const streaming = !!state.pending;
+  const streaming = isStreaming(state);
   const offline = !!disabled;
   const current = currentModel(state.models, state.routing);
   const savedEffort = effortFromValue(state.routing?.reasoning_effort);
@@ -264,19 +264,23 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const last = state.rows.at(-1);
   const [draining, setDraining] = useState(false);
   const awaiting = useRef<string | null>(null);
+  const queuedAfterRowId = useRef<string | null>(null);
   const [paused, pause] = useState(false);
 
   useEffect(() => {
-    if (!queue.length) { pause(false); awaiting.current = null; return; }
+    if (!queue.length) { pause(false); awaiting.current = null; queuedAfterRowId.current = null; return; }
     if (state.pending?.requestId && !paused) awaiting.current = state.pending.requestId;
+    else if (streaming && !paused && !awaiting.current) awaiting.current = '__pending__';
     if (!streaming && last?.kind === 'reply' && last.status !== 'complete') pause(true);
   }, [queue, state.pending, last, paused, streaming]);
 
   useEffect(() => {
     const item = queue[0];
     if (!item || paused || streaming || lock || item.sid !== sid || draining || last?.kind !== 'reply' || last.status !== 'complete') return;
-    if (!awaiting.current || last.requestId !== awaiting.current) return;
+    const matched = awaiting.current === last.requestId || (awaiting.current === '__pending__' && last.id !== queuedAfterRowId.current);
+    if (!matched) return;
     awaiting.current = null;
+    queuedAfterRowId.current = null;
     setDraining(true);
     void composerDraftStore.deliverHead(item, () => onSend(item.prompt, item.images, item.inputId))
       .catch(() => false)
@@ -294,6 +298,10 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     if (streaming && !steer && sid) {
       if (paused) { setNotice('Edit or remove paused messages before queuing another.'); return; }
       const inputId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? `in_${crypto.randomUUID()}` : `in_${Date.now()}`;
+      if (!awaiting.current) {
+        awaiting.current = state.pending?.requestId || '__pending__';
+        queuedAfterRowId.current = last?.id ?? null;
+      }
       enqueue((q) => [...q, { sid, prompt, images, inputId }]);
       clear();
       return;

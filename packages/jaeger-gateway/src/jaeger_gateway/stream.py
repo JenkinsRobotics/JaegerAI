@@ -223,7 +223,7 @@ class SessionEventHub:
                 card = tools.get(call_id)
                 if card is None:
                     card = {"type": "tool", "callId": call_id,
-                            "toolName": str(payload.get("tool") or "tool"), "status": "running"}
+                            "toolName": str(payload.get("tool") or payload.get("tool_name") or "tool"), "status": "running"}
                     tools[call_id] = card
                     parts.append(card)
                 if kind != "tool.started":
