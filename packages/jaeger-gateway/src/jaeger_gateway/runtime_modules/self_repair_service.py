@@ -95,8 +95,9 @@ def _validate_repair_files(changed_files: Sequence[str], *, branch_name: str) ->
 def _changed_files_in_worktree(wt_path: Path, base_sha: str) -> list[str]:
     files: set[str] = set()
     for cmd in (
-        ("diff", "--name-only", f"{base_sha}..HEAD"),
-        ("diff", "--name-only"),
+        ("diff", "--name-only", "--no-renames", f"{base_sha}..HEAD"),
+        ("diff", "--name-only", "--no-renames"),
+        ("diff", "--name-only", "--no-renames", "--cached"),
         ("ls-files", "--others", "--exclude-standard"),
     ):
         proc = _git(wt_path, *cmd)
@@ -114,7 +115,33 @@ def _worktree_fingerprint(wt_path: Path) -> str:
     diff = _git(wt_path, "diff", "HEAD").stdout
     import hashlib
 
-    return hashlib.sha256(f"{head}\0{stat}\0{diff}".encode("utf-8")).hexdigest()[:24]
+    # git diff HEAD omits untracked files and status only lists their names, so hash
+    # the content of every untracked file too (BUG-119 integrity).
+    untracked = _git(wt_path, "ls-files", "--others", "--exclude-standard", "-z")
+    parts = [hashlib.sha256(f"{head}\0{stat}\0{diff}".encode("utf-8")).hexdigest()]
+    for rel in sorted(p for p in untracked.stdout.split("\0") if p):
+        parts.append(rel)
+        parts.append(_untracked_entry_digest(wt_path / rel))
+    return hashlib.sha256("\0".join(parts).encode("utf-8", "surrogateescape")).hexdigest()[:24]
+
+
+def _untracked_entry_digest(path: Path) -> str:
+    import hashlib
+
+    try:
+        if path.is_symlink():
+            return "link:" + hashlib.sha256(os.readlink(path).encode("utf-8", "surrogateescape")).hexdigest()
+        if path.is_file():
+            digest = hashlib.sha256()
+            with path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            return "file:" + digest.hexdigest()
+        if path.is_dir():
+            return "dir"
+    except OSError:
+        return "unreadable"
+    return "missing"
 
 
 def self_repair_prepare(
