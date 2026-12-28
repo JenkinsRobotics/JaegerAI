@@ -28,6 +28,20 @@ AsyncResponder = Callable[[str], Awaitable[str] | AsyncIterator[str]]
 AsyncTtsFn = Callable[[str, threading.Event], Awaitable[None]]
 
 
+
+def _current_task_cancelling() -> bool:
+    """True when the task running handle_utterance_async was itself cancelled."""
+    current = asyncio.current_task()
+    return current is not None and current.cancelling() > 0
+
+
+async def _cancel_child(task: asyncio.Task[Any]) -> None:
+    if not task.done():
+        task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
 class FullDuplexVoiceBridge:
     """Coordinates continuous room listening, echo rejection, LLM gating, and barge-in."""
 
@@ -232,8 +246,11 @@ class FullDuplexVoiceBridge:
         llm_task = asyncio.create_task(_run_llm())
         self._active_llm_task = llm_task
         try:
-            raw_reply = await llm_task
+            raw_reply = await asyncio.shield(llm_task)
         except asyncio.CancelledError:
+            if _current_task_cancelling():
+                await _cancel_child(llm_task)
+                raise
             return {
                 "action": "cancelled",
                 "decision": decision.to_dict(),
@@ -284,9 +301,12 @@ class FullDuplexVoiceBridge:
         tts_task = asyncio.create_task(_run_tts())
         self._active_tts_task = tts_task
         try:
-            await tts_task
+            await asyncio.shield(tts_task)
         except asyncio.CancelledError:
             tts_cancel_ev.set()
+            if _current_task_cancelling():
+                await _cancel_child(tts_task)
+                raise
             return {
                 "action": "cancelled",
                 "decision": decision.to_dict(),

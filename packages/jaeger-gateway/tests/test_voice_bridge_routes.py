@@ -284,3 +284,91 @@ def test_transcribe_stream_barge_in_cancels_shared_bridge_session() -> None:
         assert not session.has_active_turn
 
     asyncio.run(_run())
+
+
+def test_default_gateway_app_resolves_runtime_responder_and_override_wins() -> None:
+    from concurrent.futures import Future
+
+    from jaeger_gateway.compat.hermes.phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+    from jaeger_gateway.voice_bridge import resolve_voice_bridge_responder
+
+    calls: list[tuple[str, str]] = []
+
+    class _Coordinator:
+        def submit(self, session_id: str, prompt: str, **_kw):
+            calls.append((session_id, prompt))
+            fut: Future = Future()
+            fut.set_result({"content": f"runtime reply: {prompt}"})
+            return "rid-1", fut
+
+    class _Runtime:
+        coordinator = _Coordinator()
+
+    async def _run() -> None:
+        app = _build_app()
+        app[PHONE_RUNTIME_KEY] = _Runtime()
+        responder = resolve_voice_bridge_responder(app, "prod")
+        assert callable(responder)
+        reply = await responder("hello there")
+        assert reply == "runtime reply: hello there"
+        assert calls == [("voice-bridge:prod", "hello there")]
+
+        async with TestClient(TestServer(app)) as client, client.ws_connect(
+            "/api/audio/speak-stream?session_id=prod"
+        ) as ws:
+            await ws.send_json({"type": "utterance", "text": "hello there", "request_id": "u-1"})
+            turn = None
+            for _ in range(15):
+                msg = await ws.receive(timeout=3.0)
+                if msg.type == web.WSMsgType.TEXT:
+                    data = msg.json()
+                    assert data.get("detail") != "Voice bridge responder is not configured."
+                    if data.get("type") == "turn":
+                        turn = data
+                        break
+            assert turn is not None
+            assert turn["action"] == "reply"
+            assert "runtime reply: hello there" in turn["reply"]
+
+        async def override(prompt: str) -> str:
+            return f"override: {prompt}"
+
+        app[VOICE_BRIDGE_RESPONDER_KEY] = override
+        assert resolve_voice_bridge_responder(app, "prod") is override
+
+    asyncio.run(_run())
+
+
+def test_idle_second_barge_in_tags_cancelled_with_last_request_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _run() -> None:
+        def fake_stream(text: str, *, voice: str = "", cancel_event=None):
+            yield b"\x01\x00\x02\x00", 24000, "kokoro_mlx"
+
+        monkeypatch.setattr(local_models, "kokoro_mlx_available", lambda: True)
+        monkeypatch.setattr(local_models, "synthesize_pcm_stream", fake_stream)
+
+        app = _build_app()
+        async with TestClient(TestServer(app)) as client, client.ws_connect(
+            "/api/audio/speak-stream?session_id=idle-tag"
+        ) as ws:
+            await ws.send_json({
+                "type": "speak",
+                "text": "Hello tagged stream.",
+                "format": "pcm",
+                "request_id": "req-1",
+            })
+            while True:
+                msg = await ws.receive(timeout=2.0)
+                if msg.type == web.WSMsgType.TEXT and msg.json().get("type") == "done":
+                    break
+            await ws.send_json({"type": "barge_in"})
+            first = await ws.receive_json(timeout=2.0)
+            assert first["type"] == "cancelled"
+            assert first["request_id"] == "req-1"
+            await ws.send_json({"type": "barge_in"})
+            second = await ws.receive_json(timeout=2.0)
+            assert second["type"] == "cancelled"
+            assert second.get("request_id") == "req-1"
+
+    asyncio.run(_run())
+

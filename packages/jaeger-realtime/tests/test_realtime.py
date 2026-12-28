@@ -325,3 +325,120 @@ def test_async_barge_in_cancels_inflight_tts_and_sets_cancel_event() -> None:
         assert not bridge.has_active_turn
 
     asyncio.run(_run())
+
+
+def test_external_cancel_of_turn_task_reraises_and_cancels_llm_child() -> None:
+    import asyncio
+
+    async def _run() -> None:
+        llm_started = asyncio.Event()
+        llm_cancelled = asyncio.Event()
+
+        async def slow_stream(prompt: str):
+            llm_started.set()
+            try:
+                yield "Starting "
+                await asyncio.sleep(10)
+                yield "never"
+            except asyncio.CancelledError:
+                llm_cancelled.set()
+                raise
+
+        bridge = FullDuplexVoiceBridge(
+            responder=lambda _t: "",
+            async_responder=slow_stream,
+            async_tts=lambda _t, _ev: asyncio.sleep(0),
+        )
+        turn = asyncio.create_task(
+            bridge.handle_utterance_async("Hey Jaeger, give me a slow explanation", now=300.0)
+        )
+        await asyncio.wait_for(llm_started.wait(), timeout=2.0)
+        turn.cancel()
+        raised = False
+        try:
+            await turn
+        except asyncio.CancelledError:
+            raised = True
+        assert raised
+        assert turn.cancelled() is True
+        assert llm_cancelled.is_set()
+        assert not bridge.has_active_turn
+
+    asyncio.run(_run())
+
+
+def test_external_cancel_during_tts_reraises_and_sets_tts_cancel_event() -> None:
+    import asyncio
+
+    async def _run() -> None:
+        tts_started = asyncio.Event()
+        tts_cancelled = asyncio.Event()
+        seen_event = False
+
+        async def responder(prompt: str) -> str:
+            return f"<reply>Reply for {prompt}</reply>"
+
+        async def slow_tts(text: str, cancel_ev) -> None:
+            nonlocal seen_event
+            tts_started.set()
+            try:
+                await asyncio.sleep(10)
+            except asyncio.CancelledError:
+                seen_event = cancel_ev.is_set()
+                tts_cancelled.set()
+                raise
+
+        bridge = FullDuplexVoiceBridge(
+            responder=lambda _t: "",
+            async_responder=responder,
+            async_tts=slow_tts,
+        )
+        turn = asyncio.create_task(
+            bridge.handle_utterance_async("Hey Jaeger, speak slowly", now=400.0)
+        )
+        await asyncio.wait_for(tts_started.wait(), timeout=2.0)
+        turn.cancel()
+        raised = False
+        try:
+            await turn
+        except asyncio.CancelledError:
+            raised = True
+        assert raised
+        assert turn.cancelled() is True
+        assert tts_cancelled.is_set()
+        assert seen_event
+        assert not bridge.has_active_turn
+
+    asyncio.run(_run())
+
+
+def test_barge_in_cancel_active_still_returns_cancelled_result_without_raising() -> None:
+    import asyncio
+
+    async def _run() -> None:
+        started = asyncio.Event()
+
+        async def slow_stream(prompt: str):
+            started.set()
+            yield "part "
+            await asyncio.sleep(10)
+            yield "never"
+
+        bridge = FullDuplexVoiceBridge(
+            responder=lambda _t: "",
+            async_responder=slow_stream,
+            async_tts=lambda _t, _ev: asyncio.sleep(0),
+        )
+        turn = asyncio.create_task(
+            bridge.handle_utterance_async("Hey Jaeger, give me a slow explanation", now=500.0)
+        )
+        await asyncio.wait_for(started.wait(), timeout=2.0)
+        info = await bridge.cancel_active("barge_in")
+        result = await asyncio.wait_for(turn, timeout=2.0)
+        assert info["llm_cancelled"] is True
+        assert result["action"] == "cancelled"
+        assert result["stage"] == "llm"
+        assert turn.cancelled() is False
+
+    asyncio.run(_run())
+

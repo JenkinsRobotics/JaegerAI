@@ -290,9 +290,10 @@ export function createSpeakStreamPlayer(opts: {
                 const msg = JSON.parse(data) as {
                   type?: string;
                   sample_rate?: number;
-                  request_id?: string;
+                  request_id?: string | number;
                 };
-                if (typeof msg.request_id === 'string' && msg.request_id && msg.request_id !== reqId) {
+                const frameId = msg.request_id == null || msg.request_id === '' ? '' : String(msg.request_id);
+                if (frameId && frameId !== reqId) {
                   return;
                 }
                 if (msg.type === 'meta') {
@@ -301,10 +302,14 @@ export function createSpeakStreamPlayer(opts: {
                     activeRate = msg.sample_rate;
                   }
                 } else if (msg.type === 'cancelled') {
-                  if (msg.request_id === reqId || metaReceived) {
+                  // Every speak from this client is tagged with reqId. An untagged
+                  // cancelled (idle barge_in ack, or a legacy frame) cannot be
+                  // attributed to this sentence, so it must never end it early.
+                  if (frameId === reqId) {
                     finishActive();
                   }
                 } else if (msg.type === 'done' || msg.type === 'error') {
+                  // Legacy servers omit request_id on done/error; those still finish.
                   finishActive();
                 }
               } catch { /* ignore malformed frame */ }

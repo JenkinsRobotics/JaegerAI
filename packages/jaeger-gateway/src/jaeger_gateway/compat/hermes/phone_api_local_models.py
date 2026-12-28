@@ -28,8 +28,8 @@ from ...local_voice_mlx import (
     synthesize_pcm_stream,
 )
 from ...voice_bridge import (
-    VOICE_BRIDGE_RESPONDER_KEY,
     ensure_voice_bridge_registry,
+    resolve_voice_bridge_responder,
 )
 from .phone_api_state import (
     PhoneBridgeState,
@@ -445,6 +445,7 @@ def _make_speak_stream_handler(
         active_task: asyncio.Task[None] | None = None
         active_cancel: threading.Event | None = None
         active_request_id: str | None = None
+        last_request_id: str | None = None
 
         async def _send_json_safe(data: dict[str, Any]) -> None:
             async with send_lock:
@@ -528,7 +529,7 @@ def _make_speak_stream_handler(
             text: str, voice: str, fmt: str, req_id: str | None, in_active_dialog: bool,
         ) -> None:
             current_task = asyncio.current_task()
-            responder = request.app.get(VOICE_BRIDGE_RESPONDER_KEY)
+            responder = resolve_voice_bridge_responder(request.app, session_id)
             if not callable(responder):
                 await _send_json_safe(_with_request_id({
                     "type": "error", "detail": "Voice bridge responder is not configured.",
@@ -568,7 +569,10 @@ def _make_speak_stream_handler(
                 msg_type = str(payload.get("type") or "").strip().lower()
                 req_id = str(payload.get("request_id") or "").strip() or None
                 if msg_type in ("cancel", "stop", "barge_in"):
-                    cancelled_req_id = req_id or active_request_id
+                    # Fall back to the most recent request id so an idle barge_in
+                    # after the active request finished is still tagged, and a
+                    # client can drop it as stale instead of ending the next sentence.
+                    cancelled_req_id = req_id or active_request_id or last_request_id
                     cancel_info = await _cancel_active(msg_type)
                     cancel_frame: dict[str, Any] = {"type": "cancelled"}
                     if cancelled_req_id:
@@ -588,6 +592,8 @@ def _make_speak_stream_handler(
                 if msg_type == "utterance":
                     await _cancel_active("new_utterance")
                     active_request_id = req_id
+                    if req_id:
+                        last_request_id = req_id
                     in_dialog = bool(payload.get("in_active_dialog", True))
                     active_task = asyncio.create_task(_run_utterance(text, voice, fmt, req_id, in_dialog))
                     bridge_session.register_utterance(active_task)
@@ -595,6 +601,8 @@ def _make_speak_stream_handler(
                 await _cancel_active("new_speak")
                 active_cancel = threading.Event()
                 active_request_id = req_id
+                if req_id:
+                    last_request_id = req_id
                 active_task = asyncio.create_task(_run_speak(text, voice, fmt, active_cancel, req_id))
                 bridge_session.register_tts(active_task, active_cancel, text)
         finally:

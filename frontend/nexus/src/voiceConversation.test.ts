@@ -327,3 +327,84 @@ test('late cancelled frame after bargeIn does not prematurely resolve the next s
   assert.equal(s2Resolved, true);
   player.close();
 });
+
+test('untagged cancelled after the next sentence meta does not resolve that sentence early (D-1)', async () => {
+  const sentFrames: string[] = [];
+  let fakeWs!: SpeakStreamSocketLike;
+
+  const player = createSpeakStreamPlayer({
+    openSocket: () => {
+      fakeWs = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data: string) { sentFrames.push(data); },
+        close() { fakeWs.readyState = 3; },
+      };
+      queueMicrotask(() => {
+        fakeWs.readyState = 1;
+        fakeWs.onopen?.({} as never);
+      });
+      return fakeWs;
+    },
+    playPcm: () => {},
+    stopPlayback: () => {},
+  });
+
+  const s1 = player.speakSentence('Sentence one before barge-in.', 'af_heart');
+  await new Promise((r) => setTimeout(r, 15));
+  player.bargeIn();
+  await s1;
+  player.bargeIn();
+
+  let s2Resolved = false;
+  const s2 = player.speakSentence('Sentence two after barge-in.', 'af_heart').then(() => {
+    s2Resolved = true;
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'meta', sample_rate: 24000, request_id: 'req-2' }) } as MessageEvent);
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'cancelled' }) } as MessageEvent);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(s2Resolved, false);
+
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'done' }) } as MessageEvent);
+  await s2;
+  assert.equal(s2Resolved, true);
+  player.close();
+});
+
+test('cancelled tagged with this sentence request_id ends it', async () => {
+  let fakeWs!: SpeakStreamSocketLike;
+  const player = createSpeakStreamPlayer({
+    openSocket: () => {
+      fakeWs = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send() {},
+        close() { fakeWs.readyState = 3; },
+      };
+      queueMicrotask(() => {
+        fakeWs.readyState = 1;
+        fakeWs.onopen?.({} as never);
+      });
+      return fakeWs;
+    },
+    playPcm: () => {},
+    stopPlayback: () => {},
+  });
+  let resolved = false;
+  const p = player.speakSentence('Sentence cancelled by its own id.', 'af_heart').then(() => { resolved = true; });
+  await new Promise((r) => setTimeout(r, 15));
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'meta', sample_rate: 24000 }) } as MessageEvent);
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'cancelled', request_id: 'req-1' }) } as MessageEvent);
+  await p;
+  assert.equal(resolved, true);
+  player.close();
+});
+

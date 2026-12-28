@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -160,6 +161,56 @@ VOICE_BRIDGE_RESPONDER_KEY: web.AppKey[Any] = web.AppKey(
 )
 
 
+logger = logging.getLogger(__name__)
+
+_RUNTIME_RESPOND_TIMEOUT_S = 180.0
+
+
+def _phone_runtime(app: web.Application) -> Any | None:
+    """Return the gateway runtime stored on the app, if the server installed one."""
+    from .compat.hermes.phone_ws_rpc_dispatch import PHONE_RUNTIME_KEY
+
+    return app.get(PHONE_RUNTIME_KEY)
+
+
+def make_runtime_voice_responder(app: web.Application, session_id: str = "default") -> AsyncVoiceResponder:
+    """Default production responder: run the utterance through the runtime's chat coordinator."""
+
+    async def _respond(prompt: str) -> str:
+        runtime = _phone_runtime(app)
+        coordinator = getattr(runtime, "coordinator", None) if runtime is not None else None
+        if coordinator is None:
+            raise RuntimeError("Voice bridge responder is not configured.")
+        submit = getattr(coordinator, "submit", None)
+        if submit is None:
+            raise RuntimeError("Voice bridge responder is not configured.")
+        sid = f"voice-bridge:{str(session_id or 'default').strip() or 'default'}"
+        _rid, fut = submit(sid, prompt, voice_mode=True)
+        try:
+            outcome = await asyncio.to_thread(fut.result, _RUNTIME_RESPOND_TIMEOUT_S)
+        except asyncio.CancelledError:
+            cancel = getattr(coordinator, "cancel_active", None)
+            if callable(cancel):
+                try:
+                    await asyncio.to_thread(cancel, sid, reason="voice barge-in")
+                except (OSError, RuntimeError, ValueError) as exc:
+                    logger.debug("voice bridge coordinator cancel failed: %s", exc)
+            raise
+        if isinstance(outcome, dict):
+            return str(outcome.get("content") or outcome.get("text") or "")
+        return str(outcome or "")
+
+    return _respond
+
+
+def resolve_voice_bridge_responder(app: web.Application, session_id: str = "default") -> AsyncVoiceResponder:
+    """Explicit VOICE_BRIDGE_RESPONDER_KEY wins; otherwise use the runtime chat coordinator."""
+    override = app.get(VOICE_BRIDGE_RESPONDER_KEY)
+    if callable(override):
+        return override
+    return make_runtime_voice_responder(app, session_id)
+
+
 def ensure_voice_bridge_registry(app: web.Application) -> VoiceBridgeRegistry:
     """Attach a VoiceBridgeRegistry to the aiohttp app if not already present."""
     registry = app.get(VOICE_BRIDGE_REGISTRY_KEY)
@@ -176,4 +227,6 @@ __all__ = [
     "GatewayVoiceBridgeSession",
     "VoiceBridgeRegistry",
     "ensure_voice_bridge_registry",
+    "make_runtime_voice_responder",
+    "resolve_voice_bridge_responder",
 ]
