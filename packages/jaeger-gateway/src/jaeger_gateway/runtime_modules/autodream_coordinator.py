@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import re
 import time
 from typing import Any, Mapping
@@ -452,11 +454,84 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
         facts=facts,
         synthesis_context=predictive_synthesis_context(rt),
     )
-    status_gaps = ingest_status_learning_gaps(rt)
+    try:
+        gap_summary = ingest_status_learning_gaps(rt)
+    except Exception:  # noqa: BLE001
+        logger.debug("Gap proposal ingestion failed during AutoDream cycle", exc_info=True)
+        gap_summary = {"enabled": False, "ingested": 0, "proposals_only": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
     if isinstance(cycle, dict):
         cycle = dict(cycle)
-        cycle["status_gap_proposals"] = status_gaps
+        cycle["status_gap_proposals"] = gap_summary
     return cycle
+
+
+def _autodream_research_enabled(rt: Any) -> bool:
+    env_flag = os.environ.get("JAEGER_AUTODREAM_RESEARCH_ENABLED", "").strip().lower()
+    if env_flag in ("1", "true", "yes", "on"):
+        return True
+    settings = getattr(rt, "settings", None)
+    if settings is not None and callable(getattr(settings, "get", None)):
+        try:
+            cfg = settings.get() or {}
+            if isinstance(cfg, Mapping) and cfg.get("autodream_research_enabled") is True:
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+    return False
+
+
+def _collect_runtime_capability_gaps(rt: Any) -> list[dict[str, Any]]:
+    """Collect ordinary capability-gap proposals from recurring runtime failure lessons in rt.learning."""
+    learning = getattr(rt, "learning", None)
+    if learning is None or not callable(getattr(learning, "generalized_entries", None)):
+        return []
+    try:
+        entries = list(learning.generalized_entries(scope="decision_log", limit=60) or ())
+    except Exception:  # noqa: BLE001
+        return []
+    if len(entries) < 2:
+        return []
+    from jaeger_cognition.capability_gap import CapabilityGapDetector, FailureRecord
+
+    records: list[FailureRecord] = []
+    for entry in entries:
+        tags = tuple(str(t).strip().lower() for t in (getattr(entry, "tags", ()) or ()) if str(t).strip())
+        if not any(t in ("failure", "failure_reflection", "reflexion", "correction", "missing_tool") for t in tags):
+            continue
+        content = str(getattr(entry, "content", "") or "").strip()
+        if not content:
+            continue
+        specific = [t for t in tags if t not in ("failure", "failure_reflection", "reflexion", "correction", "decision_log", "owner_turn")]
+        domain = specific[0] if specific else "runtime"
+        records.append(
+            FailureRecord(
+                kind="unknown_tool_outcome",
+                tool_name=domain,
+                intent=content[:180],
+                error=content[:180],
+                timestamp=float(getattr(entry, "updated_at", 0.0) or getattr(entry, "created_at", 0.0) or time.time()),
+                domain=domain,
+                session_id=str(getattr(entry, "entry_id", "") or ""),
+            )
+        )
+    if not records:
+        return []
+    detector = CapabilityGapDetector(min_occurrences=2, min_distinct_sessions=1)
+    return [p.to_dict() for p in detector.detect(records)]
+
+
+def _build_gated_research_fn(rt: Any) -> Any:
+    """Return a bounded, free-backend DeepResearchEngine callable when AutoDream research is opted in."""
+    if not _autodream_research_enabled(rt):
+        return None
+    from jaeger_orchestration.deep_research import DeepResearchEngine
+    from jaeger_tools.web_search import web_search
+
+    engine = DeepResearchEngine(
+        search_fn=lambda q, lim: web_search(q, limit=lim, provider="auto", timeout_s=8.0, include_telemetry=True),
+        reports_dir=(Path(rt.state_dir) / "reports") if getattr(rt, "state_dir", None) else None,
+    )
+    return lambda topic: engine.run(topic, max_queries=1, results_per_query=3, max_sources=3, fetch_pages=True, save=False)
 
 
 def ingest_status_learning_gaps(
@@ -465,43 +540,46 @@ def ingest_status_learning_gaps(
     max_proposals: int = 3,
     research_fn: Any = None,
 ) -> dict[str, Any]:
-    """Bridge rt.module_status.learning_gap_proposals() into AutoDream as proposals only (D10).
+    """Bridge rt.module_status.learning_gap_proposals() (D10) and runtime capability gaps into AutoDream as proposals only.
 
-    Never auto-approves proposals or mutates live skills; preserves all existing
-    sandbox probe and owner approval gates.
+    Never auto-approves proposals or mutates live skills; if research is disabled, leaves gaps
+    as proposals without fabricating boilerplate skills.
     """
     module_status = getattr(rt, "module_status", None)
-    if module_status is None or not callable(getattr(module_status, "learning_gap_proposals", None)):
-        return {"enabled": False, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+    status_enabled = module_status is not None and callable(getattr(module_status, "learning_gap_proposals", None))
     autodream = getattr(rt, "autodream", None)
     if autodream is None or not callable(getattr(autodream, "submit_skill_proposal", None)):
-        return {"enabled": True, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+        return {"enabled": status_enabled, "ingested": 0, "proposals_only": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
 
-    try:
-        raw_proposals = list(module_status.learning_gap_proposals() or ())
-    except Exception:  # noqa: BLE001
-        logger.debug("Failed to collect module_status.learning_gap_proposals()", exc_info=True)
-        return {"enabled": True, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+    raw_proposals: list[dict[str, Any]] = []
+    if status_enabled:
+        try:
+            raw_proposals.extend(list(module_status.learning_gap_proposals() or ()))
+        except Exception:  # noqa: BLE001
+            logger.debug("Failed to collect module_status.learning_gap_proposals()", exc_info=True)
+    raw_proposals.extend(_collect_runtime_capability_gaps(rt))
 
     if not raw_proposals:
-        return {"enabled": True, "ingested": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+        return {"enabled": status_enabled, "ingested": 0, "proposals_only": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
 
     from jaeger_cognition.learning_loop import ClosedLearningLoop
 
-    loop = ClosedLearningLoop(autodream, research_fn=research_fn, require_research=False)
+    eff_research = research_fn if research_fn is not None else _build_gated_research_fn(rt)
+    loop = ClosedLearningLoop(autodream, research_fn=eff_research)
     outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals)
     ingested_ids = [o.proposal_id for o in outcomes if o.verified and o.proposal_id]
+    proposals_only_n = sum(1 for o in outcomes if o.stage in ("proposal_only", "proposal_only_no_research"))
     blocked_n = sum(1 for o in outcomes if o.status == "blocked")
     skipped_n = sum(1 for o in outcomes if o.status == "skipped")
     return {
-        "enabled": True,
+        "enabled": status_enabled,
         "ingested": len(ingested_ids),
+        "proposals_only": proposals_only_n,
         "skipped": skipped_n,
         "blocked": blocked_n,
         "proposal_ids": ingested_ids,
         "outcomes": [o.to_dict() for o in outcomes],
     }
-
 
 def autodream_http(rt: Any, action: str, body: dict[str, Any]) -> dict[str, Any]:
     if action == "status":

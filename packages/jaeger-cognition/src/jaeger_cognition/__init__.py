@@ -8,6 +8,7 @@ from .learning_loop import (
     VerificationResult,
     default_independent_verifier,
     draft_skill_from_gap,
+    sanitize_research_query,
 )
 from .capability_gap import (
     DEFAULT_MCP_CATALOG,
@@ -83,6 +84,7 @@ __all__ = [
     "VerificationResult",
     "default_independent_verifier",
     "draft_skill_from_gap",
+    "sanitize_research_query",
     "CapabilityProposal",
     "CharacterCard",
     "CharacterOverlay",
