@@ -20,10 +20,10 @@ Exported from `jaeger_loop` (`__all__`, 83 names): `AgentLoop`, `LoopMiddleware`
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-events`, `jaeger-models`, `jaeger-tools`, `jaeger-memory`, `jaeger-reliability`.
+- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-events`, `jaeger-lsp`, `jaeger-models`, `jaeger-tools`, `jaeger-memory`, `jaeger-reliability`.
 - Declared external packages: none.
 - Sibling packages imported in source: `jaeger-contracts`, `jaeger-events`, `jaeger-lsp`, `jaeger-memory`, `jaeger-models`, `jaeger-reliability`, `jaeger-tools`.
-- Imported but not declared in `pyproject.toml`: `jaeger-lsp`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

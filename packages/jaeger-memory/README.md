@@ -17,7 +17,7 @@ SQLite checkpoints & memory, disk tool-output offloading, pure context assembly,
 
 ## Public API
 
-Exported from `jaeger_memory` (`__all__`, 69 names): `SqliteStateMemory`, `SpecialistMemoryStore`, `UnifiedKnowledgeFacade`, `LocalWikiStore`.
+Exported from `jaeger_memory` (`__all__`, 84 names): `SqliteStateMemory`, `SpecialistMemoryStore`, `UnifiedKnowledgeFacade`, `LocalWikiStore`.
 
 ## Dependencies and boundaries
 

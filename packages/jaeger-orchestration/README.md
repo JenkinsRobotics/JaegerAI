@@ -17,14 +17,14 @@ Subagent orchestration with spawn permission intersection, eviction-safe SQLite 
 
 ## Public API
 
-Exported from `jaeger_orchestration` (`__all__`, 126 names): `SubagentOrchestrator`, `AssignmentRuntime`, `TaskBoard`, `RoutineStore`, `ResourceGovernor`.
+Exported from `jaeger_orchestration` (`__all__`, 134 names): `SubagentOrchestrator`, `AssignmentRuntime`, `TaskBoard`, `RoutineStore`, `ResourceGovernor`.
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-events`, `jaeger-loop`.
+- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-events`, `jaeger-loop`, `jaeger-models`.
 - Declared external packages: none.
 - Sibling packages imported in source: `jaeger-contracts`, `jaeger-models`.
-- Imported but not declared in `pyproject.toml`: `jaeger-models`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

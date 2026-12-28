@@ -21,10 +21,10 @@ Exported from `jaeger_tools` (`__all__`, 92 names): `ToolRegistry`, `WorktreePoo
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-authority`.
+- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-authority`, `jaeger-lsp`, `jaeger-macos`.
 - Declared external packages: none.
 - Sibling packages imported in source: `jaeger-authority`, `jaeger-contracts`, `jaeger-lsp`, `jaeger-macos`.
-- Imported but not declared in `pyproject.toml`: `jaeger-lsp`, `jaeger-macos`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

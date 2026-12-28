@@ -20,10 +20,10 @@ Exported from `jaeger_acp` (`__all__`, 13 names): `AcpSession`, `AcpAgentBridge`
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): none.
+- Declared sibling packages (`pyproject.toml`): `jaeger-models`.
 - Declared external packages: none.
 - Sibling packages imported in source: `jaeger-models`.
-- Imported but not declared in `pyproject.toml`: `jaeger-models`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

@@ -20,10 +20,10 @@ Exported from `jaeger_evals` (`__all__`, 97 names): `AgentBenchmarkReport`, `Cre
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): none.
+- Declared sibling packages (`pyproject.toml`): `jaeger-tools`.
 - Declared external packages: none.
 - Sibling packages imported in source: `jaeger-tools`.
-- Imported but not declared in `pyproject.toml`: `jaeger-tools`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

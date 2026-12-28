@@ -20,10 +20,11 @@ Exported from `jaeger_droid` (`__all__`, 53 names): `HostDroidEmbodiment`, `Droi
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`.
+- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-wake`.
+- Declared optional sibling packages (`pyproject.toml`): `voice`: `jaeger-kokoro-tts`.
 - Declared external packages: `opencv-python-headless`.
 - Sibling packages imported in source: `jaeger-contracts`, `jaeger-kokoro-tts`, `jaeger-wake`.
-- Imported but not declared in `pyproject.toml`: `jaeger-kokoro-tts`, `jaeger-wake`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

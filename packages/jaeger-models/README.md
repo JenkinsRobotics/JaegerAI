@@ -21,10 +21,10 @@ Exported from `jaeger_models` (`__all__`, 197 names): `PreflightGate`.
 
 ## Dependencies and boundaries
 
-- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`.
+- Declared sibling packages (`pyproject.toml`): `jaeger-contracts`, `jaeger-reliability`.
 - Declared external packages: `httpx`.
 - Sibling packages imported in source: `jaeger-contracts`, `jaeger-reliability`.
-- Imported but not declared in `pyproject.toml`: `jaeger-reliability`.
+- Imported but not declared in `pyproject.toml`: none.
 - Must not import `jaeger_ai`, `jaeger_agent` or `jaeger_os` (`dev/tests/test_package_layering.py`).
 - Do not import `jaeger_gateway`; the Gateway wires this package in.
 - Package map and edit rules: root `ARCHITECTURE.md`.

@@ -413,43 +413,43 @@ Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `ja
 | Package (Folder) | Responsibility | Public Interface | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
 |---|---|---|---|---|
 | `packages/jaeger-contracts` | Zero-dependency SPI ports, wire envelopes, completion/receipt types, droid ports | `ports`, `types`, `wire`, `completion`, `droid_ports` | None | None |
-| `packages/jaeger-loop` | **Core Agent:** `AgentLoop`, turn execution, bounded retries, loop-halt guard, verification receipts, quality gate | `AgentLoop`, `run_turn`, `TurnHarness`, `VerificationReceipt`, `verify_commands` | `contracts`, `events`, `models`, `tools`, `memory`, `reliability` | None (stateless core; state passed via ports) |
-| `packages/jaeger-gateway` | Single-fiber control-plane server, `InstanceLayout`, turn wiring, WS/SSE streaming, Hermes compat API | `GatewayServer`, `Runtime`, `runtime_modules/*`, `routes_*`, `compat.hermes` | Core runtime + host adapter packages (lazy optional add-ons **(Planned)**) | `modular_gateway.sqlite3`, `identity.json`, `model_routing.json`, `execution_mode.json`, `approval_mode.json`, `bot_roster.json`, `modules.json`, `vault.db`, `delivery_ledger.sqlite3`, `mobile_bridge.sqlite3`, `document_uploads.sqlite3`, `live_pages.sqlite3`, `rooms.sqlite3`, `webhooks.sqlite3`, `web_push.db`, `peer_links.db`, `run/` |
+| `packages/jaeger-loop` | **Core Agent:** `AgentLoop`, turn execution, bounded retries, loop-halt guard, verification receipts, quality gate | `AgentLoop`, `run_turn`, `TurnHarness`, `VerificationReceipt`, `verify_commands` | `contracts`, `events`, `lsp`, `models`, `tools`, `memory`, `reliability` | None (stateless core; state passed via ports) |
+| `packages/jaeger-gateway` | Single-fiber control-plane server, `InstanceLayout`, turn wiring, WS/SSE streaming, Hermes compat API | `GatewayServer`, `Runtime`, `runtime_modules/*`, `routes_*`, `compat.hermes` | `acp`, `authority`, `channels`, `checkpoints`, `cognition`, `contracts`, `events`, `loop`, `lsp`, `macos`, `mcp`, `memory`, `models`, `orchestration`, `protocols`, `realtime`, `reliability`, `skills`, `status`, `tools`; optional `business`: `business`; `minecraft`: `embodiment-minecraft`; `personal-life`: `finance`, `shopping`, `travel`; `voice`: `kokoro-tts`, `whisper-stt`; `addons`: `avatar`, `choreography`, `droid`, `hardware`, `satellite`, `vision`, `wake`, `worldview`, `youtube`; `full`: `avatar`, `business`, `choreography`, `droid`, `embodiment-minecraft`, `finance`, `hardware`, `satellite`, `shopping`, `travel`, `vision`, `wake`, `worldview`, `youtube` | `modular_gateway.sqlite3`, `identity.json`, `model_routing.json`, `execution_mode.json`, `approval_mode.json`, `bot_roster.json`, `modules.json`, `vault.db`, `delivery_ledger.sqlite3`, `mobile_bridge.sqlite3`, `document_uploads.sqlite3`, `live_pages.sqlite3`, `rooms.sqlite3`, `webhooks.sqlite3`, `web_push.db`, `peer_links.db`, `run/` |
 
 ### 8.2 Core Plumbing
 
 | Package (Folder) | Responsibility | Public Interface | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
 |---|---|---|---|---|
-| `packages/jaeger-authority` | Fail-closed `PolicyEngine`, approval modes, sandbox rules, secret/path inspectors | `PolicyEngine`, `AutonomyMode`, `ApprovalMode`, `HardwareSafetyInspector` | `contracts` | `authorized_grants.json`, `agent-safety/` |
+| `packages/jaeger-authority` | Fail-closed `PolicyEngine`, approval modes, sandbox rules, secret/path inspectors | `PolicyEngine`, `AutonomyMode`, `ApprovalMode`, `HardwareSafetyInspector` | `contracts`, `events` | `authorized_grants.json`, `agent-safety/` |
 | `packages/jaeger-reliability` | Error classification, failover decisions, storage/disk guards, soak monitor | `classify_error`, `ErrorDecision`, `StorageGuard`, `SoakMonitor` | `contracts` | `soak_monitor.sqlite3` |
 | `packages/jaeger-events` | Replay-safe typed `EventBus` and frame-aligned `StreamingDeltaBatcher` | `EventBus`, `StreamingDeltaBatcher`, event types | `contracts` | In-memory / streamed (persisted via gateway store) |
 | `packages/jaeger-checkpoints` | Shadow-Git workspace checkpoints, diffs, and 1-step rollback | `CheckpointManager` | `contracts` | `agent-undo-trash/`, checkpoint refs |
-| `packages/jaeger-models` | Provider catalog, cloud CLI/OAuth adapters, `oMLX` residency/eviction, `PreflightGate`, `HybridRoutingConfig`, `ProviderFallbackChain`, `IntelligenceUsageManager` | `CliSubscriptionModel`, `OmlxModel`, `PreflightGate`, `ProviderFallbackChain`, `HybridRoutingConfig`, `IntelligenceUsageManager` | `contracts` | `model_telemetry.sqlite3`, `intelligence_usage.sqlite3`, `cloud_models.json`, `model_visibility.json` |
-| `packages/jaeger-tools` | `ToolRegistry`, argument coercion/validation, sandboxed shell/file/web/browser tools, worktree pool | `ToolRegistry`, `ToolResult`, `web_search`, `browser_guard`, `browser_verify`, `WorktreePool` | `contracts`, `authority` | `worktree_pool.sqlite3` (when active) |
+| `packages/jaeger-models` | Provider catalog, cloud CLI/OAuth adapters, `oMLX` residency/eviction, `PreflightGate`, `HybridRoutingConfig`, `ProviderFallbackChain`, `IntelligenceUsageManager` | `CliSubscriptionModel`, `OmlxModel`, `PreflightGate`, `ProviderFallbackChain`, `HybridRoutingConfig`, `IntelligenceUsageManager` | `contracts`, `reliability` | `model_telemetry.sqlite3`, `intelligence_usage.sqlite3`, `cloud_models.json`, `model_visibility.json` |
+| `packages/jaeger-tools` | `ToolRegistry`, argument coercion/validation, sandboxed shell/file/web/browser tools, worktree pool | `ToolRegistry`, `ToolResult`, `web_search`, `browser_guard`, `browser_verify`, `WorktreePool` | `contracts`, `authority`, `lsp`, `macos` | `worktree_pool.sqlite3` (when active) |
 | `packages/jaeger-memory` | SQLite WAL semantic/episodic memory, `LearningMemoryStore` (`learning_entries`, `persistent_goals`), compaction, PKM intake, wiki | `MemoryStore`, `LearningMemoryStore`, `ContextCompactor`, `UnifiedKnowledge`, `intake` | `contracts`, `authority`, `macos` | `jaeger_memory.sqlite3`, `learning_memory.sqlite3`, `memory_transparency.db`, `intake/`, `MEMORY.md`, `USER.md` |
 | `packages/jaeger-skills` | Skill parsing, indexing, retrieval, linting, AST/credential guard, sandbox probe | `SkillStore`, `SkillIndex`, `retrieve_skills`, `SkillSandboxProbe`, `skills_guard` | `contracts` | `skills/` |
-| `packages/jaeger-orchestration` | `AssignmentRuntime`, `SubagentOrchestrator`, `SubagentResumeController`, `TaskBoard`, `TaskBoardDispatcher`, `CheckBackStore`, `RoutineStore`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `AssignmentRuntime`, `SubagentOrchestrator`, `TaskBoard`, `TaskBoardDispatcher`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `contracts`, `events`, `loop` | `runtime.sqlite3`, `task_board.sqlite3`, `board.sqlite3`, `check_backs.sqlite3`, `bot_routines.sqlite3`, `mailboxes.sqlite3`, `workflows.sqlite3`, `self_improvement_pipeline.sqlite3`, `roadmaps.sqlite3` |
-| `packages/jaeger-cognition` | 24/7 cognitive life loop, `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine`, routine learning | `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine` | `contracts` | `world_model.sqlite3`, `cognition_graph.sqlite3`, `cognition_initiative.sqlite3`, `cognition_autodream.sqlite3`, `owner_timeline.sqlite3`, `HEARTBEAT.md` |
+| `packages/jaeger-orchestration` | `AssignmentRuntime`, `SubagentOrchestrator`, `SubagentResumeController`, `TaskBoard`, `TaskBoardDispatcher`, `CheckBackStore`, `RoutineStore`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `AssignmentRuntime`, `SubagentOrchestrator`, `TaskBoard`, `TaskBoardDispatcher`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `contracts`, `events`, `loop`, `models` | `runtime.sqlite3`, `task_board.sqlite3`, `board.sqlite3`, `check_backs.sqlite3`, `bot_routines.sqlite3`, `mailboxes.sqlite3`, `workflows.sqlite3`, `self_improvement_pipeline.sqlite3`, `roadmaps.sqlite3` |
+| `packages/jaeger-cognition` | 24/7 cognitive life loop, `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine`, routine learning | `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine` | `contracts`, `memory`, `orchestration` | `world_model.sqlite3`, `cognition_graph.sqlite3`, `cognition_initiative.sqlite3`, `cognition_autodream.sqlite3`, `owner_timeline.sqlite3`, `HEARTBEAT.md` |
 | `packages/jaeger-status` | Authoritative module catalog, dependency graph, append-only evidence ledger, and computed maturity/health/impact/repair status | `ModuleCatalog`, `ModuleGraph`, `EvidenceLedger`, `ModuleStatusService`, `StatusEventIngestor` | `contracts` | `module_status.sqlite3` |
 
 ### 8.3 Integration & Verification Plumbing
 
 | Package (Folder) | Responsibility | Public Interface | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
 |---|---|---|---|---|
-| `packages/jaeger-acp` | Agent Client Protocol (ACP) JSON-RPC stdio adapter | `AcpClient`, `AcpSession` | None | None |
-| `packages/jaeger-mcp` | Fail-closed MCP client/server runtime & schema cache | `McpRuntime`, `McpPolicy` | `contracts` | `mcp_servers.json`, `mcp_schema_cache.json` |
+| `packages/jaeger-acp` | Agent Client Protocol (ACP) JSON-RPC stdio adapter | `AcpClient`, `AcpSession` | `models` | None |
+| `packages/jaeger-mcp` | Fail-closed MCP client/server runtime & schema cache | `McpRuntime`, `McpPolicy` | `contracts`, `tools` | `mcp_servers.json`, `mcp_schema_cache.json` |
 | `packages/jaeger-lsp` | Post-edit syntax, type, and lint diagnostics | `LspDiagnostics` | `contracts` | None |
 | `packages/jaeger-macos` | Serialized AppleEvents/TCC bridges & approval-gated `ComputerUseController` | `ComputerUseController`, Mail/Calendar/Notes/Reminders bridges | `contracts` | `mail_steward/` |
 | `packages/jaeger-browser` | Session-scoped browser automation host | Browser session API | None | None |
-| `packages/jaeger-channels` | Multi-channel notification & messaging relay + pairing | `ChannelRelay`, `ChannelPairing` | None | `channels.sqlite3`, `channel_pairing.sqlite3` |
+| `packages/jaeger-channels` | Multi-channel notification & messaging relay + pairing | `ChannelRelay`, `ChannelPairing` | `authority` | `channels.sqlite3`, `channel_pairing.sqlite3` |
 | `packages/jaeger-protocols` | AG-UI, A2UI, ACP, and Hive protocol adapters | `ag_ui`, `a2ui`, `hive` | `contracts` | `hive/` (`hive_state.sqlite3`) |
-| `packages/jaeger-evals` | Agent, creative, pressure, and maintenance benchmarks | `AgentBenchmark`, `CreativeBenchmark`, `PressureBenchmark` | None | `benchmarks/` |
+| `packages/jaeger-evals` | Agent, creative, pressure, and maintenance benchmarks | `AgentBenchmark`, `CreativeBenchmark`, `PressureBenchmark` | `tools` | `benchmarks/` |
 
 ### 8.4 Optional Add-Ons (Devices, Embodiment, Presentation, Domain Features — Default OFF unless Enabled)
 
 | Package (Folder) | Responsibility | Allowed `jaeger-*` Dependencies | Owned State under `~/.jaeger` |
 |---|---|---|---|
-| `packages/jaeger-droid` | Host Droid Mode (Insta360 gimbal, full-duplex voice, reflex, sensory gate) | `contracts` | `droid/`, `droid-speaker.npy` |
+| `packages/jaeger-droid` | Host Droid Mode (Insta360 gimbal, full-duplex voice, reflex, sensory gate) | `contracts`, `wake`; optional `voice`: `kokoro-tts` | `droid/`, `droid-speaker.npy` |
 | `packages/jaeger-hardware` | JP01 robotics serial bus, L2 `EStopLatch`, `SafetySupervisorDaemon`, servos | `contracts` | `droid/estop.lock` |
 | `packages/jaeger-vision` | Rolling frame buffer, `SharedCameraHub`, live vision reasoner | None | None (in-RAM bounded) |
 | `packages/jaeger-wake` | Offline wake-word engine & room-standby gate | None | None |
@@ -467,6 +467,28 @@ Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `ja
 | `packages/jaeger-travel` | Timezone-aware itineraries & packing lists | None | Travel SQLite (when enabled) |
 | `packages/jaeger-youtube` | YouTube playlist KB, research packs, OTIO studio & media archive | None | `youtube_references.sqlite3`, `youtube_studio.sqlite3`, `media_archive.sqlite3`, `personal_feed.sqlite3` |
 | `packages/jaeger-design-tokens` | Shared UI design tokens (TypeScript/CSS) | None | None |
+
+
+### 8.5 Declared sibling edges and future `jaeger-contracts` port narrowing
+
+Section 8 lists the sibling `jaeger-*` dependencies declared in each `packages/jaeger-*/pyproject.toml`, including required `dependencies` and `optional-dependencies`. `jaeger-gateway` is the composition root, so its required and optional sibling edges are composition wiring rather than candidates to hide behind a port.
+
+These declared sibling edges are candidates to narrow down to `jaeger-contracts` ports in a future refactor. Each was checked against the current manifests:
+
+- `jaeger-acp` -> `jaeger-models`
+- `jaeger-authority` -> `jaeger-events`
+- `jaeger-channels` -> `jaeger-authority`
+- `jaeger-cognition` -> `jaeger-memory`, `jaeger-orchestration`
+- `jaeger-droid` -> `jaeger-wake`; optional `voice`: `jaeger-kokoro-tts`
+- `jaeger-evals` -> `jaeger-tools`
+- `jaeger-loop` -> `jaeger-events`, `jaeger-lsp`, `jaeger-models`, `jaeger-tools`, `jaeger-memory`, `jaeger-reliability`
+- `jaeger-mcp` -> `jaeger-tools`
+- `jaeger-memory` -> `jaeger-authority`, `jaeger-macos`
+- `jaeger-models` -> `jaeger-reliability`
+- `jaeger-orchestration` -> `jaeger-events`, `jaeger-loop`, `jaeger-models`
+- `jaeger-tools` -> `jaeger-authority`, `jaeger-lsp`, `jaeger-macos`
+
+Edges that already target only `jaeger-contracts` are not listed. Packages with no declared sibling dependency are not listed.
 
 ---
 
@@ -505,6 +527,7 @@ docs/architecture/
 
 ### Architecture Drift Guards
 - Standalone packages cannot import legacy application internals (`dev/tests/test_package_layering.py`).
+- Package READMEs and Section 8 allowed `jaeger-*` dependencies must match declared sibling dependencies (`dev/tests/test_architecture_docs_drift.py`, `scripts/check_architecture_docs_drift.py --check`).
 - New persistent stores require an explicit ownership entry in Sections 3 and 8 above.
 - New schedulers must justify why existing `TaskBoardDispatcher` / `RoutineStore` infrastructure is insufficient.
 - New execution paths must pass through the shared `Authority Kernel` and `AgentLoop` / `SubagentOrchestrator` lifecycle contracts.
