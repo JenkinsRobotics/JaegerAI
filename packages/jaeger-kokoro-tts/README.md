@@ -174,15 +174,11 @@ pytest jaeger_kokoro_tts/tests
 python -m jaeger_kokoro_tts.tests.test_module_contract
 ```
 
-Bind the `tts` slot into a running JaegerOS instance — `discover_modules()`
-finds this module automatically once it's installed (it registers itself
-under the `jaeger_os.module_roots` entry-point group; JaegerOS never
-imports or names this package directly):
+Load the `tts` slot factory from this standalone JaegerAI package:
 
 ```python
-from jaeger_os.core.modules import discover_modules
-modules = discover_modules()
-modules["tts"]  # -> this module, factory jaeger_kokoro_tts:make_tts_node
+from jaeger_kokoro_tts import make_tts_node
+# factory: make_tts_node(bus, config)
 ```
 
 ## Architecture

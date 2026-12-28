@@ -120,15 +120,11 @@ pytest jaeger_whisper_stt/tests
 python -m jaeger_whisper_stt.tests.test_module_contract
 ```
 
-Bind the `stt` slot into a running JaegerOS instance — `discover_modules()`
-finds this module automatically once it's installed (it registers itself
-under the `jaeger_os.module_roots` entry-point group; JaegerOS never
-imports or names this package directly):
+Load the `stt` slot factory from this standalone JaegerAI package:
 
 ```python
-from jaeger_os.core.modules import discover_modules
-modules = discover_modules()
-modules["stt"]  # -> this module, factory jaeger_whisper_stt:make_audio_session_node
+from jaeger_whisper_stt import make_audio_session_node
+# factory: make_audio_session_node(bus, config)
 ```
 
 Pick the method in `[config.stt].stt_mode`, or try one directly with
