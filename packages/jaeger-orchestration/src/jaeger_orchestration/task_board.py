@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Sequence
+from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from jaeger_contracts.completion import normalize_completion
 
@@ -422,7 +422,7 @@ class TaskBoard:
             raise BoardError("board_bad_input", "Provide one to fifteen template items.", status=400)
         graph: dict[str, TaskBoardItem] = {}
         for raw in items:
-            if not isinstance(raw, dict) or set(raw) - {"key", "title", "brief", "needs", "for_bot", "priority", "completion"}:
+            if not isinstance(raw, dict) or set(raw) - {"key", "title", "brief", "needs", "for_bot", "priority", "completion", "labels"}:
                 raise BoardError("board_bad_input", "Unsupported template item fields.", status=400)
             key = raw.get("key")
             title = raw.get("title")
@@ -510,6 +510,8 @@ class TaskBoard:
             identity = ["chat", source["session_id"], source["message_id"]]
         elif kind == "legacy_card" and source.get("card_id"):
             identity = [kind, source["card_id"]]
+        elif kind == "project" and source.get("project_id"):
+            identity = [kind, str(source["project_id"]).strip(), str(source.get("plan_key") or title).strip()]
         else:
             raise BoardError("board_bad_input", "Unsupported plan source.", status=400)
         self._validate_local_dag(items)
@@ -559,6 +561,147 @@ class TaskBoard:
                 """SELECT * FROM work_plans
                    ORDER BY (state = 'dismissed'), updated_at DESC LIMIT ?""",
                 (max(1, min(limit, 60)),),
+            ).fetchall()
+            return [self._plan_view(conn, row) for row in rows]
+
+    def list_items_for_goals(self, goal_ids: Sequence[str]) -> dict[str, list[TaskBoardItem]]:
+        """Return all board items grouped by goal_id without the global list_items cap."""
+        ids = [str(g).strip() for g in goal_ids if str(g).strip()]
+        if not ids:
+            return {}
+        placeholders = ",".join("?" for _ in ids)
+        with self._lock, self._connect() as conn:
+            plan_to_parent: dict[str, str] = {}
+            for prow in conn.execute(
+                f"SELECT plan_id, json_extract(source_json, '$.goal_id') AS parent_gid "
+                f"FROM work_plans WHERE json_extract(source_json, '$.goal_id') IN ({placeholders})",
+                tuple(ids),
+            ).fetchall():
+                if prow["plan_id"] and prow["parent_gid"]:
+                    plan_to_parent[str(prow["plan_id"])] = str(prow["parent_gid"])
+            query_ids = sorted(set(ids) | set(plan_to_parent.keys()))
+            q_placeholders = ",".join("?" for _ in query_ids)
+            rows = conn.execute(
+                f"SELECT * FROM board_items WHERE goal_id IN ({q_placeholders}) ORDER BY created_at ASC",
+                tuple(query_ids),
+            ).fetchall()
+        grouped: dict[str, list[TaskBoardItem]] = {g: [] for g in ids}
+        for row in rows:
+            item = _row_to_item(row)
+            if item.goal_id in grouped:
+                grouped[item.goal_id].append(item)
+            parent = plan_to_parent.get(item.goal_id)
+            if parent and parent in grouped:
+                grouped[parent].append(item)
+        return grouped
+
+    def list_all_working_items(self) -> list[TaskBoardItem]:
+        """Return all currently working board items without the global list_items cap."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM board_items WHERE state = 'working' ORDER BY holder_since ASC"
+            ).fetchall()
+        return [_row_to_item(r) for r in rows]
+
+    def list_authorized_plan_ids(self) -> list[str]:
+        """Return active (owner-authorized) plan ids that were not cancelled, without a row cap."""
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT plan_id FROM work_plans
+                   WHERE state = 'active'
+                     AND plan_id NOT IN (SELECT plan_id FROM plan_cancellations)
+                   ORDER BY created_at ASC"""
+            ).fetchall()
+        return [str(r["plan_id"]) for r in rows]
+
+    def record_orphan_blocker(self, goal_id: str, reason: str, *, now: float | None = None) -> bool:
+        """Record an owner-visible board notification for an orphaned goal.
+
+        Deduped against the latest orphan event for this goal, including after the owner reads it.
+        A new notification is written only when the blocker reason changes, or after the blocker
+        was resolved and later returned.
+        """
+        gid = str(goal_id or "").strip()
+        if not gid:
+            return False
+        ts = float(time.time() if now is None else now)
+        marker_item_id = f"goal:{gid}"
+        body = str(reason or "Open goal has no actionable execution route.")
+        with self._lock, self._connect() as conn:
+            latest = conn.execute(
+                """SELECT event_type, body FROM board_notifications
+                   WHERE item_id = ? AND event_type IN ('goal.orphaned_blocker', 'goal.orphaned_resolved')
+                   ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                (marker_item_id,),
+            ).fetchone()
+            if latest is not None and latest["event_type"] == "goal.orphaned_blocker" and latest["body"] == body:
+                return False
+            conn.execute(
+                """INSERT INTO board_notifications
+                   (notification_id, item_id, event_id, recipient, event_type, title, body, read_at, created_at)
+                   VALUES (?, ?, '', 'owner', 'goal.orphaned_blocker', ?, ?, NULL, ?)""",
+                (
+                    f"bn_{uuid.uuid4().hex[:12]}",
+                    marker_item_id,
+                    f"Orphaned goal blocker: {gid}",
+                    body,
+                    ts,
+                ),
+            )
+            conn.commit()
+        return True
+
+    def resolve_cleared_orphan_blockers(self, still_orphaned: Iterable[str], *, now: float | None = None) -> list[str]:
+        """Mark previously notified orphan blockers resolved once the goal is no longer stranded."""
+        current = {str(x) for x in still_orphaned}
+        ts = float(time.time() if now is None else now)
+        resolved: list[str] = []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT item_id FROM board_notifications
+                   WHERE event_type IN ('goal.orphaned_blocker', 'goal.orphaned_resolved')
+                   GROUP BY item_id"""
+            ).fetchall()
+            for row in rows:
+                marker = str(row["item_id"])
+                if not marker.startswith("goal:"):
+                    continue
+                gid = marker[5:]
+                if gid in current:
+                    continue
+                latest = conn.execute(
+                    """SELECT event_type FROM board_notifications
+                       WHERE item_id = ? AND event_type IN ('goal.orphaned_blocker', 'goal.orphaned_resolved')
+                       ORDER BY created_at DESC, rowid DESC LIMIT 1""",
+                    (marker,),
+                ).fetchone()
+                if latest is None or latest["event_type"] != "goal.orphaned_blocker":
+                    continue
+                conn.execute(
+                    """INSERT INTO board_notifications
+                       (notification_id, item_id, event_id, recipient, event_type, title, body, read_at, created_at)
+                       VALUES (?, ?, '', 'owner', 'goal.orphaned_resolved', ?, ?, ?, ?)""",
+                    (
+                        f"bn_{uuid.uuid4().hex[:12]}",
+                        marker,
+                        f"Orphaned goal resolved: {gid}",
+                        "Goal is no longer stranded.",
+                        ts,
+                        ts,
+                    ),
+                )
+                resolved.append(gid)
+            conn.commit()
+        return resolved
+
+    def list_plans_for_project(self, project_id: str) -> list[dict[str, Any]]:
+        pid = str(project_id or "").strip()
+        if not pid:
+            return []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM work_plans WHERE json_extract(source_json, '$.project_id') = ? ORDER BY updated_at DESC",
+                (pid,),
             ).fetchall()
             return [self._plan_view(conn, row) for row in rows]
 
@@ -2170,6 +2313,8 @@ class TaskBoardDispatcher:
         self._loop: asyncio.AbstractEventLoop | None = None
         self._wake_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
+        self._last_continuation_audit: dict[str, Any] = {}
+        self._last_unaccounted_goal_ids: frozenset[str] | None = None
         self._board.on_change(self.poke)
 
     def poke(self) -> None:
@@ -2182,27 +2327,30 @@ class TaskBoardDispatcher:
             except RuntimeError:
                 pass
 
+    @property
+    def last_continuation_audit(self) -> dict[str, Any]:
+        return dict(self._last_continuation_audit)
+
     def tick_once(self, *, now: float | None = None) -> dict[str, Any]:
         """Single synchronous dispatch pass (safe for tests and asyncio.to_thread)."""
+        from .goal_continuation import audit_goal_continuation, reclaim_stale_board_claims
+
         with self._lock:
             t = now if now is not None else time.time()
-            reconciled = 0
             woken = 0
             started = 0
 
-            # 1. Reconcile working items whose turn died without settling (lease expired)
-            for item in self._board.list_items(state="working"):
-                if item.later_at is not None:
-                    continue
-                if (t - item.holder_since) < self._lease_grace_s:
-                    continue
-                if self._is_item_active(item.item_id):
-                    continue
-                try:
-                    self._board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, now=t)
-                    reconciled += 1
-                except BoardError:
-                    pass
+            # 1. Reconcile working items whose turn died without settling (bounded-retry stale-claim reclaim)
+            pre_active_ids = [
+                it.item_id for it in self._board.list_all_working_items() if self._is_item_active(it.item_id)
+            ]
+            reclaim_out = reclaim_stale_board_claims(
+                self._board,
+                active_item_ids=pre_active_ids,
+                stale_after_s=self._lease_grace_s,
+                now=t,
+            )
+            reconciled = len(reclaim_out["reclaimed"]) + len(reclaim_out["exhausted"])
 
             if not self._can_dispatch():
                 return {"reconciled": reconciled, "woken": 0, "started": 0, "paused": True}
@@ -2286,7 +2434,34 @@ class TaskBoardDispatcher:
                     except BoardError:
                         pass
 
-            return {"reconciled": reconciled, "woken": woken, "started": started, "active_slots": active_slots}
+            active_ids = [
+                it.item_id for it in self._board.list_all_working_items() if self._is_item_active(it.item_id)
+            ]
+            continuation = audit_goal_continuation(
+                self._board,
+                active_item_ids=active_ids,
+                stale_after_s=self._lease_grace_s,
+                now=t,
+            )
+            self._last_continuation_audit = continuation
+            orphaned_ids = [blocker["goal_id"] for blocker in continuation.get("orphaned_blockers", ())]
+            for blocker in continuation.get("orphaned_blockers", ()):
+                self._board.record_orphan_blocker(blocker["goal_id"], blocker["reason"], now=t)
+            self._board.resolve_cleared_orphan_blockers(orphaned_ids, now=t)
+            unaccounted = frozenset(str(g) for g in continuation.get("unaccounted_goal_ids", ()))
+            if unaccounted != (self._last_unaccounted_goal_ids or frozenset()):
+                if unaccounted:
+                    logger.warning("Goal continuation unaccounted goals: %s", sorted(unaccounted))
+                self._last_unaccounted_goal_ids = unaccounted
+            return {
+                "reconciled": reconciled,
+                "reclaimed": reclaim_out["reclaimed"],
+                "exhausted": reclaim_out["exhausted"],
+                "woken": woken,
+                "started": started,
+                "active_slots": active_slots,
+                "continuation": continuation,
+            }
 
     async def _run_loop(self) -> None:
         self._loop = asyncio.get_running_loop()

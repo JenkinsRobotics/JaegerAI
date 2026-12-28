@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Mapping
 
 INSTRUCTION_FILENAMES: tuple[str, ...] = (
     "JAEGER.md",
@@ -132,23 +133,74 @@ def discover_project_instructions(
     return found
 
 
+def compile_project_plan_context(
+    summary: Mapping[str, Any] | None,
+    *,
+    max_chars: int = 4_000,
+) -> str:
+    """Render a multi-step project execution summary into a bounded prompt context block."""
+    if not isinstance(summary, Mapping) or not summary.get("plans"):
+        return ""
+    pid = str(summary.get("project_id") or "project").strip()
+    counts = summary.get("counts") if isinstance(summary.get("counts"), Mapping) else {}
+    owners = [str(o) for o in (summary.get("owners") or ()) if str(o).strip()]
+    lines = [
+        f"Active multi-step project ({pid}): "
+        f"{int(counts.get('done', 0))}/{int(counts.get('total', 0))} steps verified done, "
+        f"{int(counts.get('working', 0))} working, {int(counts.get('ready', 0))} ready, "
+        f"{int(counts.get('waiting', 0))} waiting.",
+    ]
+    if owners:
+        lines.append(f"Owners: {', '.join(owners)}")
+    for plan in summary.get("plans") or ():
+        if not isinstance(plan, Mapping):
+            continue
+        lines.append(f"Plan [{plan.get('state', 'unknown')}] {plan.get('title', '')} ({plan.get('plan_id', '')}):")
+        for step in plan.get("steps") or ():
+            if not isinstance(step, Mapping):
+                continue
+            delivs = ", ".join(str(d) for d in (step.get("deliverables") or ()))
+            deps = ", ".join(str(d) for d in (step.get("depends_on") or ()))
+            owner = str(step.get("owner") or "unassigned")
+            ver = step.get("verification") if isinstance(step.get("verification"), Mapping) else {}
+            ver_tag = " [verified]" if ver.get("status") == "verified" else ""
+            dep_tag = f" deps=[{deps}]" if deps else ""
+            lines.append(
+                f"  - ({step.get('state', '?')}{ver_tag}) {step.get('title', '')} "
+                f"owner={owner} deliverables=[{delivs}]{dep_tag}"
+            )
+    blockers = [b for b in (summary.get("blockers") or ()) if isinstance(b, Mapping)]
+    if blockers:
+        lines.append("Blockers:")
+        for b in blockers[:6]:
+            lines.append(f"  - [{b.get('state', 'blocked')}] {b.get('title', '')}: {str(b.get('detail') or '')[:160]}")
+    rendered = "\n".join(lines).strip()
+    if len(rendered) > max_chars:
+        rendered = rendered[:max_chars].rstrip() + "\n... [truncated]"
+    return rendered
+
+
 def compile_project_context_block(
     workspace: Path,
     *,
     max_file_chars: int = 8_000,
     max_total_chars: int = 16_000,
+    project_summary: Mapping[str, Any] | None = None,
 ) -> str:
-    """Render discovered project instructions as a prompt-ready context block (or empty string)."""
+    """Render discovered project instructions and optional active multi-step plan state."""
     files = discover_project_instructions(
         workspace,
         max_file_chars=max_file_chars,
         max_total_chars=max_total_chars,
     )
-    if not files:
-        return ""
-    sections = ["\nProject instructions (auto-loaded from workspace):"]
-    for item in files:
-        sections.append(f"\n--- {item.rel_path} ---\n{item.content}")
+    sections: list[str] = []
+    if files:
+        sections.append("\nProject instructions (auto-loaded from workspace):")
+        for item in files:
+            sections.append(f"\n--- {item.rel_path} ---\n{item.content}")
+    plan_block = compile_project_plan_context(project_summary)
+    if plan_block:
+        sections.append(f"\n{plan_block}")
     return "\n".join(sections)
 
 
@@ -156,5 +208,6 @@ __all__ = [
     "INSTRUCTION_FILENAMES",
     "ProjectInstructionFile",
     "compile_project_context_block",
+    "compile_project_plan_context",
     "discover_project_instructions",
 ]

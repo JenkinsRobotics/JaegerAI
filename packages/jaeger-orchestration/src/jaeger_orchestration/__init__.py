@@ -253,3 +253,20 @@ __all__ = [
     "validate_output",
     "validate_kept_note",
 ]
+from .goal_continuation import (
+    GoalRouteStatus,
+    audit_goal_continuation,
+    reclaim_stale_board_claims,
+)
+from .project_plans import (
+    DeliverableCheckResult,
+    ProjectStepSpec,
+    complete_project_step,
+    create_project_plan,
+    get_project_execution_summary,
+    list_project_plans,
+    plan_project_from_objective,
+    plan_project_from_roadmap,
+    resume_project_after_restart,
+    verify_step_deliverables,
+)

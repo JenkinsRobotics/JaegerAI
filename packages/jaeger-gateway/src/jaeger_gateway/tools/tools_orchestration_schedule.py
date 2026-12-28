@@ -7,6 +7,11 @@ from typing import Any
 
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION, _TURN_WORKERS
 from . import ToolRegFn
+from ..runtime_modules.project_plan_tools import (
+    project_board_list,
+    project_board_update,
+    propose_project_work_plan,
+)
 
 
 def _dispatch_wait(args: Mapping[str, Any]) -> dict[str, Any]:
@@ -193,7 +198,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
         {"type": "object", "properties": {
             "kind": {"type": "string", "enum": ["requested", "inferred"]},
             "review_only": {"type": "boolean", "description": "Save without auto-approval or queueing."},
-            "title": {"type": "string"}, "reason": {"type": "string"},
+            "title": {"type": "string"}, "reason": {"type": "string"}, "project_id": {"type": "string"}, "owner": {"type": "string"}, "plan_key": {"type": "string"},
             "items": {"type": "array", "minItems": 1, "maxItems": 15, "items": {
                 "type": "object", "properties": {
                     "key": {"type": "string"}, "title": {"type": "string"}, "brief": {"type": "string"},
@@ -208,7 +213,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 }, "required": ["key", "title", "brief", "completion"],
             }},
         }, "required": ["kind", "title", "reason", "items"]},
-        runtime._propose_work_plan,
+        lambda args: propose_project_work_plan(runtime, args),
         read_only=False,
         source="jaeger-orchestration",
     )
@@ -258,9 +263,10 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             "type": "object",
             "properties": {
                 "state": {"type": "string", "description": "Optional filter: waiting, ready, working, needs_person, done, failed, cancelled."},
+                "project_id": {"type": "string", "description": "Optional project_id to include multi-step project plan summary and scoped continuation audit."},
             },
         },
-        lambda args: runtime._task_board_list(state=str(args.get("state") or "")),
+        lambda args: project_board_list(runtime, state=str(args.get("state") or ""), project_id=str(args.get("project_id") or "")),
         read_only=True,
         source="jaeger-orchestration",
     )
@@ -271,17 +277,22 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             "type": "object",
             "properties": {
                 "item_id": {"type": "string"},
-                "move": {"type": "string", "enum": ["done", "failed", "ask", "later", "release", "cancel", "reopen"]},
+                "move": {"type": "string", "enum": ["done", "failed", "ask", "later", "release", "cancel", "reopen", "verify_step", "resume_project", "plan_run", "plan_pause", "plan_resume", "plan_dismiss"]},
                 "text": {"type": "string", "description": "Verified result, question for owner, check-back note, or failure reason."},
                 "minutes": {"type": "number", "description": "For move='later': minutes until automatic wake (0.5 to 1440)."},
+                "project_id": {"type": "string", "description": "Required for project plan moves (verify_step, resume_project, plan_*)."},
+                "plan_id": {"type": "string", "description": "Required for plan_run, plan_pause, plan_resume, plan_dismiss."},
             },
-            "required": ["item_id", "move"],
+            "required": ["move"],
         },
-        lambda args: runtime._task_board_update(
-            item_id=str(args["item_id"]),
+        lambda args: project_board_update(
+            runtime,
+            item_id=str(args.get("item_id") or ""),
             move=str(args["move"]),
             text=str(args.get("text") or ""),
             minutes=float(args["minutes"]) if args.get("minutes") is not None else None,
+            project_id=str(args.get("project_id") or ""),
+            plan_id=str(args.get("plan_id") or ""),
         ),
         read_only=False,
         source="jaeger-orchestration",

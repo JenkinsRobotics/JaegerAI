@@ -19,6 +19,9 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+_PROJECT_PLAN_PROMPT = r"\bproject\s+plans?\b"
+_PROJECT_PLAN_PROMPT_RE = re.compile(_PROJECT_PLAN_PROMPT, re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class DomainToolset:
@@ -408,6 +411,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         prefixes=("session_", "goal_", "task_board"),
         patterns=_rx(
             r"\b(?:persistent\s+goal|project\s+goals?|top-priority\s+.*goal|work\s+plan|task\s*board|kanban|backlog\s+cards?|board\s+items?|open\s+tasks?|queued\s+tasks?|scheduled?\s+(?:a\s+)?(?:recurring\s+)?job|cron|routines?|automations?|recurring|follow[\s-]?ups?|live\s+pages?)\b",
+            _PROJECT_PLAN_PROMPT,
             r"\b(?:focus\s+threads?|chat\s+sidebar|past\s+chat\s+sessions?|chat\s+sessions?|delete\s+old\s+.*threads?|restart\s+gateway)\b",
         ),
     ),
@@ -563,6 +567,12 @@ class DomainToolsetRouter:
         # Keep discovery and the two core prompt tools reachable in a crowded domain.
         for name in ("tool_search", "tool_describe", "tool_call", "self_health", "ask_user"):
             _add(name)
+
+        # Project-plan requests also match the coding domain ("create ... project"),
+        # whose exact tools can fill the 24-schema cap before work-plan tools.
+        if _PROJECT_PLAN_PROMPT_RE.search(prompt_text or ""):
+            for name in ("propose_work_plan", "task_board_list", "task_board_update"):
+                _add(name)
 
         # Select the explicit controls from every matching domain before any broad prefix.
         matched = []
