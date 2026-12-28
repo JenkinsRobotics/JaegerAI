@@ -11,8 +11,10 @@ chains, while capping active schemas at `max_active=24`.
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,69 @@ class ToolsetPlan:
     domains: tuple[str, ...]
     active_tools: tuple[str, ...]
     deferred_tools: tuple[str, ...]
+    excluded_tools: tuple[tuple[str, str], ...] = ()
+
+
+_PINNED_CORE_TOOLS: frozenset[str] = frozenset(
+    {"tool_search", "tool_describe", "tool_call", "self_health", "ask_user"}
+)
+
+_DEFAULT_STATUS_FILTER_LOCK = threading.Lock()
+_DEFAULT_STATUS_FILTER: Any | None = None
+
+
+def set_default_status_filter(status_filter: Any | None) -> None:
+    """Register or clear the process-wide optional default status filter."""
+    global _DEFAULT_STATUS_FILTER
+    with _DEFAULT_STATUS_FILTER_LOCK:
+        _DEFAULT_STATUS_FILTER = status_filter
+
+
+def get_default_status_filter() -> Any | None:
+    """Return the currently registered default status filter, or None."""
+    with _DEFAULT_STATUS_FILTER_LOCK:
+        return _DEFAULT_STATUS_FILTER
+
+
+def _evaluate_status_filter(status_filter: Any, tool_name: str) -> tuple[bool, str]:
+    """Evaluate a duck-typed status filter for a single tool; fails open on error."""
+    try:
+        eligibility_fn = getattr(status_filter, "tool_eligibility", None)
+        if callable(eligibility_fn):
+            result = eligibility_fn(tool_name)
+        elif callable(status_filter):
+            result = status_filter(tool_name)
+        else:
+            return True, ""
+    except Exception:  # noqa: BLE001
+        return True, ""
+
+    if result is None:
+        return True, ""
+
+    if isinstance(result, tuple) and len(result) >= 2:
+        eligible = bool(result[0])
+        if not eligible:
+            reason = str(result[1] or "").strip() or "excluded by status filter"
+            return False, reason
+        return True, ""
+
+    if hasattr(result, "eligible"):
+        if not bool(result.eligible):
+            reason = str(getattr(result, "reason", "") or "").strip()
+            if not reason:
+                mod = str(getattr(result, "module", "") or "").strip()
+                raw_health = getattr(result, "health", "unavailable")
+                health_str = (
+                    str(raw_health.value)
+                    if hasattr(raw_health, "value")
+                    else str(raw_health or "unavailable")
+                )
+                reason = f"module {mod} is {health_str}"
+            return False, reason
+        return True, ""
+
+    return True, ""
 
 
 def _rx(*exprs: str) -> tuple[re.Pattern[str], ...]:
@@ -59,6 +124,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
             "jaeger_settings_update",
             "self_health",
             "mcp_manage",
+            "module_status",
         ),
         prefixes=("jaeger_settings_",),
         patterns=_rx(
@@ -386,9 +452,11 @@ class DomainToolsetRouter:
         toolsets: Sequence[DomainToolset] = DEFAULT_DOMAIN_TOOLSETS,
         *,
         extra_domain_keywords: Mapping[str, Sequence[str]] | None = None,
+        status_filter: Any | None = None,
     ) -> None:
         self._toolsets = tuple(toolsets)
         self._by_name = {ts.name: ts for ts in self._toolsets}
+        self._status_filter = status_filter
         self._extra_patterns: dict[str, tuple[re.Pattern[str], ...]] = {}
         for dom_name, keywords in (extra_domain_keywords or {}).items():
             cleaned = [str(k).strip() for k in keywords if str(k or "").strip() and len(str(k).strip()) >= 2]
@@ -429,9 +497,36 @@ class DomainToolsetRouter:
         max_active: int = 24,
         max_domains: int = 2,
         hint_domains: Sequence[str] = (),
+        status_filter: Any | None = None,
     ) -> ToolsetPlan:
         cap = max(6, min(int(max_active), 24))
-        avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
+        raw_avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
+
+        effective_filter = (
+            status_filter
+            if status_filter is not None
+            else (self._status_filter if self._status_filter is not None else get_default_status_filter())
+        )
+
+        excluded: list[tuple[str, str]] = []
+        if effective_filter is not None:
+            avail: list[str] = []
+            excluded_seen: set[str] = set()
+            for nm in raw_avail:
+                if nm in _PINNED_CORE_TOOLS:
+                    avail.append(nm)
+                    continue
+                if nm in excluded_seen:
+                    continue
+                eligible, reason = _evaluate_status_filter(effective_filter, nm)
+                if not eligible:
+                    excluded.append((nm, reason))
+                    excluded_seen.add(nm)
+                else:
+                    avail.append(nm)
+        else:
+            avail = raw_avail
+
         avail_set = set(avail)
         domains = self.classify_domains(prompt_text, max_domains=max_domains)
         if domains == ("core_chat",) and hint_domains:
@@ -476,7 +571,12 @@ class DomainToolsetRouter:
                 _add(exact)
 
         deferred = [nm for nm in avail if nm not in seen]
-        return ToolsetPlan(domains=domains, active_tools=tuple(active), deferred_tools=tuple(deferred))
+        return ToolsetPlan(
+            domains=domains,
+            active_tools=tuple(active),
+            deferred_tools=tuple(deferred),
+            excluded_tools=tuple(excluded),
+        )
 
 
 __all__ = [
@@ -484,4 +584,6 @@ __all__ = [
     "DomainToolset",
     "DomainToolsetRouter",
     "ToolsetPlan",
+    "get_default_status_filter",
+    "set_default_status_filter",
 ]

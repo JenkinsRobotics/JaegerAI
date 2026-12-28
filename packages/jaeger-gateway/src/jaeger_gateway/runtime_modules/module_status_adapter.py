@@ -16,6 +16,7 @@ from typing import Any
 
 from jaeger_cognition import CapabilityGapDetector
 from jaeger_contracts import EventEnvelope
+from jaeger_loop.toolsets import get_default_status_filter, set_default_status_filter
 from jaeger_status import (
     EvidenceLedger,
     ModuleGraph,
@@ -199,7 +200,9 @@ class GatewayModuleStatusAdapter:
         return [priority.to_dict() for priority in self.service.repair_priorities()]
 
     def close(self) -> None:
-        """Unsubscribe all bus listeners and close the SQLite evidence ledger."""
+        """Unsubscribe all bus listeners, clear toolset status filter, and close the SQLite evidence ledger."""
+        if get_default_status_filter() is self.service:
+            set_default_status_filter(None)
         unsubs = list(self._unsubscribers)
         self._unsubscribers.clear()
         for unsub in unsubs:
@@ -217,6 +220,7 @@ def init_module_status_adapter(rt: Any) -> GatewayModuleStatusAdapter | None:
         return None
     adapter = GatewayModuleStatusAdapter(rt)
     adapter.attach_event_buses(rt)
+    set_default_status_filter(adapter.service)
     rt.module_status = adapter
     return adapter
 

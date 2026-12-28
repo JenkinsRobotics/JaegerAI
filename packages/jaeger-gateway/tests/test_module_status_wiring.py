@@ -9,8 +9,6 @@ from typing import Any
 
 import pytest
 from jaeger_events import EventBus
-from jaeger_tools import ToolRegistry
-
 from jaeger_gateway.global_events import GlobalEventBus
 from jaeger_gateway.modules import ModuleToggleRegistry
 from jaeger_gateway.runtime_modules.module_status_adapter import (
@@ -21,6 +19,8 @@ from jaeger_gateway.runtime_modules.module_status_adapter import (
 )
 from jaeger_gateway.tools import make_tool_registrar
 from jaeger_gateway.tools.tools_module_status import register_module_status_tools
+from jaeger_loop.toolsets import get_default_status_filter, set_default_status_filter
+from jaeger_tools import ToolRegistry
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -71,11 +71,13 @@ def test_flag_off_is_complete_noop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv(MODULE_STATUS_FLAG, raising=False)
+    set_default_status_filter(None)
     rt = _make_stub_runtime(tmp_path)
 
     adapter = init_module_status_adapter(rt)
     assert adapter is None
     assert rt.module_status is None
+    assert get_default_status_filter() is None
     assert not (rt.state_dir / "module_status.sqlite3").exists()
 
     reg = make_tool_registrar(rt)
@@ -93,6 +95,7 @@ def test_flag_on_wiring_ingestion_tools_and_proposals(
     adapter = init_module_status_adapter(rt)
     assert isinstance(adapter, GatewayModuleStatusAdapter)
     assert rt.module_status is adapter
+    assert get_default_status_filter() is adapter.service
     assert (rt.state_dir / "module_status.sqlite3").is_file()
 
     try:
@@ -212,6 +215,7 @@ def test_flag_on_wiring_ingestion_tools_and_proposals(
             assert artifact.get("source") == "jaeger-status"
     finally:
         adapter.close()
+    assert get_default_status_filter() is None
 
 
 def test_disabled_modules_provider_respects_toggle_registry(
@@ -234,6 +238,7 @@ def test_disabled_modules_provider_respects_toggle_registry(
         assert wv_status.health.value == "disabled"
     finally:
         adapter.close()
+    assert get_default_status_filter() is None
 
 
 def test_close_unsubscribes_listeners(
@@ -245,9 +250,11 @@ def test_close_unsubscribes_listeners(
     adapter = init_module_status_adapter(rt)
     assert adapter is not None
     assert len(adapter._unsubscribers) == 2
+    assert get_default_status_filter() is adapter.service
 
     adapter.close()
     assert adapter._unsubscribers == []
+    assert get_default_status_filter() is None
 
     # Publishing after close must not raise or attempt writes to the closed ledger.
     rt.events.publish(
