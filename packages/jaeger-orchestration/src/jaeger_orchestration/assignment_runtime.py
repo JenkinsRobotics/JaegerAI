@@ -46,6 +46,11 @@ _VALID_MODES = frozenset({"work", "consult", "notify"})
 _VALID_REPLIES = frozenset({"resume", "poll", "none"})
 
 
+_READY_OWNER_FIRST_ORDER = (
+    "CASE WHEN origin = 'person' AND initiated_by != 'background' THEN 0 ELSE 1 END ASC, created_at ASC"
+)
+_UPDATED_DESC_ORDER = "updated_at DESC"
+
 @dataclass
 class TurnEvidence:
     """Harness-observed evidence from one execution of an assignment (never trusted from model prose alone)."""
@@ -1333,7 +1338,7 @@ class AssignmentRuntime:
         params.append(max(1, min(int(limit), 200)))
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM assignments {where} ORDER BY {'CASE WHEN origin = \'person\' AND initiated_by != \'background\' THEN 0 ELSE 1 END ASC, created_at ASC' if ready_only else 'updated_at DESC'} LIMIT ?",
+                f"SELECT * FROM assignments {where} ORDER BY {_READY_OWNER_FIRST_ORDER if ready_only else _UPDATED_DESC_ORDER} LIMIT ?",
                 params,
             ).fetchall()
         return [_row_to_record(r) for r in rows]

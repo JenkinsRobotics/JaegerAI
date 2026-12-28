@@ -11,7 +11,6 @@ from jaeger_gateway.runtime_modules.subagent_delegator import _update_completed_
 from jaeger_gateway.runtime_modules.worker_context import (
     build_bounded_history_context,
     build_prior_execution_trace,
-    build_session_worker_context,
 )
 
 

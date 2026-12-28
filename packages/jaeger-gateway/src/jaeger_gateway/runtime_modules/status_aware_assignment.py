@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
 from typing import Any
 
 from jaeger_contracts.status import HealthState, ModuleStatusPort
@@ -70,6 +69,56 @@ def extract_paths_from_text(text: str) -> list[str]:
     return seen[:20]
 
 
+def _append_unique(items: list[str], values: Any) -> None:
+    for value in values or ():
+        if value and str(value) not in items:
+            items.append(str(value))
+
+
+def _collect_plan_impact(
+    impact: Any,
+    *,
+    affected_names: list[str],
+    statuses_by_mod: dict[str, Any],
+    evidence_ids: list[str],
+    approval_reasons: list[str],
+    requires_owner_approval: bool,
+) -> bool:
+    """Fold a plan_impact result into the accumulators; returns the owner-approval flag."""
+    for mod in getattr(impact, "affected_modules", ()) or ():
+        if mod not in affected_names:
+            affected_names.append(str(mod))
+    for st in getattr(impact, "module_statuses", ()) or ():
+        statuses_by_mod[str(st.module)] = st
+    _append_unique(evidence_ids, getattr(impact, "evidence_ids", ()))
+    if getattr(impact, "requires_owner_approval", False):
+        requires_owner_approval = True
+    _append_unique(approval_reasons, getattr(impact, "approval_reasons", ()))
+    return requires_owner_approval
+
+
+def _collect_mentioned_nodes(
+    port: Any,
+    lower_text: str,
+    *,
+    affected_names: list[str],
+    statuses_by_mod: dict[str, Any],
+    evidence_ids: list[str],
+) -> None:
+    """Add modules whose names are mentioned in the task text, with their statuses."""
+    if not callable(getattr(port, "list_nodes", None)):
+        return
+    for node in port.list_nodes():
+        name = str(getattr(node, "name", "") or "")
+        if not (name and name.lower() in lower_text and name not in statuses_by_mod):
+            continue
+        if name not in affected_names:
+            affected_names.append(name)
+        for st in port.status_answer(name):
+            statuses_by_mod[str(st.module)] = st
+            _append_unique(evidence_ids, getattr(st, "evidence_ids", ()))
+
+
 def evaluate_assignment_status(
     rt: Any,
     *,
@@ -91,33 +140,22 @@ def evaluate_assignment_status(
 
     try:
         if paths and callable(getattr(port, "plan_impact", None)):
-            impact = port.plan_impact(paths)
-            for mod in getattr(impact, "affected_modules", ()) or ():
-                if mod not in affected_names:
-                    affected_names.append(str(mod))
-            for st in getattr(impact, "module_statuses", ()) or ():
-                statuses_by_mod[str(st.module)] = st
-            for eid in getattr(impact, "evidence_ids", ()) or ():
-                if eid and eid not in evidence_ids:
-                    evidence_ids.append(str(eid))
-            if getattr(impact, "requires_owner_approval", False):
-                requires_owner_approval = True
-            for r in getattr(impact, "approval_reasons", ()) or ():
-                if r and r not in approval_reasons:
-                    approval_reasons.append(str(r))
+            requires_owner_approval = _collect_plan_impact(
+                port.plan_impact(paths),
+                affected_names=affected_names,
+                statuses_by_mod=statuses_by_mod,
+                evidence_ids=evidence_ids,
+                approval_reasons=approval_reasons,
+                requires_owner_approval=requires_owner_approval,
+            )
 
-        lower_text = combined.lower()
-        if callable(getattr(port, "list_nodes", None)):
-            for node in port.list_nodes():
-                name = str(getattr(node, "name", "") or "")
-                if name and name.lower() in lower_text and name not in statuses_by_mod:
-                    if name not in affected_names:
-                        affected_names.append(name)
-                    for st in port.status_answer(name):
-                        statuses_by_mod[str(st.module)] = st
-                        for eid in getattr(st, "evidence_ids", ()) or ():
-                            if eid and eid not in evidence_ids:
-                                evidence_ids.append(str(eid))
+        _collect_mentioned_nodes(
+            port,
+            combined.lower(),
+            affected_names=affected_names,
+            statuses_by_mod=statuses_by_mod,
+            evidence_ids=evidence_ids,
+        )
     except Exception:  # noqa: BLE001
         logger.debug("Status-aware assignment lookup failed; continuing without advisory", exc_info=True)
         return None

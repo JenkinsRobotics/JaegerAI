@@ -8,19 +8,19 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
 from jaeger_contracts import SandboxProfile
-from jaeger_orchestration import BOARD_OPEN_STATES, BoardError, SpecialistBot, TurnEvidence
+from jaeger_orchestration import SpecialistBot, TurnEvidence
 
 from ..agent_registry import (
     LEGACY_ROLE_ALIASES,
     list_canonical_agents,
     resolve_agent_id,
     resolve_role_or_agent_id,
-    sort_workers_by_priority,
 )
 from ..store import AGENT_SESSION_ID
 from ..visuals import INLINE_VISUALS_PROMPT_GUIDE
+from .assignment_goal_lifecycle import on_goal_status_changed as on_goal_status_changed, sync_goal_from_task_board as sync_goal_from_task_board
+from .assignment_specialists import _builtin_specialist_bot as _builtin_specialist_bot, list_dispatchable_specialists as list_dispatchable_specialists
 from .assignment_reporting import _reconcile_stalled_active_goals, _settlement_lines
 from .bot_dm_service import (
     append_agent_session,
@@ -107,131 +107,6 @@ def extract_turn_evidence(res: Mapping[str, Any], *, model_id: str = "") -> Turn
         steps=int(res.get("steps") or 0),
         model_id=model_id,
     )
-
-
-def on_goal_status_changed(rt: Any, goal_id: str | None, status: str) -> dict[str, Any]:
-    """Cascade-cancel pending check-backs, queued assignments, and open board items when a goal is paused/completed/abandoned."""
-    gid = str(goal_id or "").strip()
-    clean_status = str(status or "").strip().lower()
-    if not gid or clean_status not in ("paused", "completed", "abandoned"):
-        return {"cancelled_check_backs": 0, "cancelled_assignments": 0, "cancelled_board_items": 0}
-    cb_cnt = rt.check_backs.cancel_for_goal(gid) if hasattr(rt, "check_backs") else 0
-    asg_ids = rt.assignments.cancel_for_goal(gid, reason=f"Goal {gid} marked {clean_status}") if hasattr(rt, "assignments") else []
-    board_cnt = 0
-    if hasattr(rt, "task_board") and clean_status in ("completed", "abandoned"):
-        try:
-            for item in rt.task_board.list_items(goal_id=gid, limit=100):
-                if item.state in BOARD_OPEN_STATES:
-                    try:
-                        rt.task_board.move(item.item_id, "cancel", actor_kind="owner", text=f"Goal {gid} marked {clean_status}")
-                        board_cnt += 1
-                    except BoardError:
-                        pass
-        except Exception:  # noqa: BLE001
-            logger.debug("Cascade board cancel skipped for goal %s", gid, exc_info=True)
-    if cb_cnt or asg_ids or board_cnt:
-        append_agent_session(
-            rt,
-            "dispatcher",
-            f"Cascade-stopped goal `{gid}` ({clean_status}): cancelled {cb_cnt} check-back(s), {len(asg_ids)} assignment(s), {board_cnt} board item(s).",
-            kind="cascade_cancel",
-            meta={
-                "goal_id": gid,
-                "status": clean_status,
-                "cancelled_check_backs": cb_cnt,
-                "cancelled_assignments": len(asg_ids),
-                "cancelled_board_items": board_cnt,
-            },
-        )
-    return {"cancelled_check_backs": cb_cnt, "cancelled_assignments": len(asg_ids), "cancelled_board_items": board_cnt}
-
-
-def sync_goal_from_task_board(rt: Any, goal_id: str | None) -> bool:
-    """Mark a linked PersistentGoal completed only after board settlement and checkpoint acceptance."""
-    gid = str(goal_id or "").strip()
-    if not gid or not hasattr(rt, "task_board") or not hasattr(rt, "learning"):
-        return False
-    candidate_gid = rt.task_board.settled_goal_id(gid)
-    if not candidate_gid:
-        return False
-    goal_obj = next((g for g in rt.learning.list_goals(status=None) if g.goal_id == candidate_gid), None)
-    if goal_obj is None or goal_obj.status != "active":
-        return False
-    checkpoint = goal_obj.checkpoint or {}
-    if checkpoint.get("remaining") or checkpoint.get("verified", goal_obj.domain != "engineering") is not True:
-        return False
-    rt.learning.upsert_goal(
-        goal_id=goal_obj.goal_id,
-        domain=goal_obj.domain,
-        title=goal_obj.title,
-        status="completed",
-        priority=goal_obj.priority,
-        checkpoint={**(goal_obj.checkpoint or {}), "completed_via": "task_board", "completed_at": time.time()},
-        notes=goal_obj.notes,
-    )
-    on_goal_status_changed(rt, goal_obj.goal_id, "completed")
-    return True
-
-
-def _builtin_specialist_bot(agent_id: str) -> SpecialistBot | None:
-    for spec in BUILTIN_SPECIALIST_AGENTS:
-        if spec.agent_id == agent_id:
-            instr = (
-                str(getattr(spec, "instructions", "") or getattr(spec, "system_prompt", "")).strip()
-                or f"You are Jaeger's {spec.name} ({spec.role}). {spec.description}"
-            )
-            return SpecialistBot(
-                bot_id=spec.agent_id,
-                name=spec.name,
-                specialty=spec.role or spec.description,
-                instructions=instr,
-                enabled=True,
-                builtin=True,
-            )
-    return None
-
-
-def list_dispatchable_specialists(rt: Any) -> list[SpecialistBot]:
-    """Return enabled specialists across BotRoster, BUILTIN_SPECIALIST_AGENTS, and custom profiles (Tier 1 first)."""
-    roster = getattr(rt, "bot_roster", None)
-    has_list = roster is not None and hasattr(roster, "list_bots")
-    all_roster = list(roster.list_bots()) if has_list else []
-    # Respect an intentionally empty desktop-first BotRoster (no phantom specialists).
-    allow_builtin_fallback = (not has_list) or bool(all_roster)
-    disabled_canonical = {
-        resolve_role_or_agent_id(b.bot_id)
-        for b in all_roster
-        if not b.enabled
-    } | {b.bot_id.lower() for b in all_roster if not b.enabled}
-    out: list[SpecialistBot] = [b for b in all_roster if b.enabled]
-    seen_canonical = {resolve_role_or_agent_id(b.bot_id) for b in out} | {b.bot_id.lower() for b in out}
-    if allow_builtin_fallback:
-        for spec in BUILTIN_SPECIALIST_AGENTS:
-            if spec.agent_id in seen_canonical or spec.agent_id in disabled_canonical:
-                continue
-            synth = _builtin_specialist_bot(spec.agent_id)
-            if synth is not None:
-                out.append(synth)
-                seen_canonical.add(spec.agent_id)
-    store = getattr(rt, "store", None)
-    if store is not None and allow_builtin_fallback:
-        for entry in list_canonical_agents(store=store, roster=roster, include_runners=False):
-            cid = str(entry.get("agent_id") or "").strip().lower()
-            if not cid or cid in seen_canonical or cid in disabled_canonical or not entry.get("enabled", True):
-                continue
-            out.append(
-                SpecialistBot(
-                    bot_id=cid,
-                    name=str(entry.get("name") or cid),
-                    specialty=str(entry.get("specialty") or entry.get("description") or "Specialist"),
-                    instructions=str(entry.get("instructions") or f"You are Jaeger's {entry.get('name') or cid} specialist."),
-                    model_override=str(entry.get("model_override") or ""),
-                    enabled=True,
-                    builtin=bool(entry.get("builtin", False)),
-                )
-            )
-            seen_canonical.add(cid)
-    return sort_workers_by_priority(out)
 
 
 def resolve_dispatch_bot_id(rt: Any, raw_id: str) -> str | None:
