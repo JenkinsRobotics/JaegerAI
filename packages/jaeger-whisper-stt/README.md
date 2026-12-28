@@ -27,8 +27,9 @@ topics, tools, and factory) — the seam
 [`discover_modules()`](https://github.com/JenkinsRobotics/JaegerOS/blob/main/jaeger_os/core/modules.py)
 reads to bind a slot to this module at boot.
 
-It pins [JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) **only**
-— never [JaegerAI](https://github.com/JenkinsRobotics/JaegerAI) — so a
+It is a standalone JaegerAI package and does not pin
+[JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) or
+[JaegerAI](https://github.com/JenkinsRobotics/JaegerAI), so a
 robot body can listen without the AI product installed at all. Two real
 consumers today: the JaegerAI product and JP01's non-AI console.
 
@@ -86,6 +87,7 @@ JaegerWhisperSTT/           ← the repo: packaging, docs, license
     ├── node.py             ← AudioSessionNode (setup → tick → teardown)
     ├── offline.py          ← reusable file transcription + export API
     ├── cli.py              ← `jaeger-whisper-stt` standalone driver
+    ├── _bus_compat.py      ← in-package bus and logging compatibility
     ├── engine/             ← the six STT methods + the registry
     └── tests/
 ```
@@ -178,17 +180,17 @@ always-listening room context, a desktop GUI, and timed production monitoring.
 ## Architecture
 
 JaegerWhisperSTT is an **engine module** — the third tier in the Jaeger
-ecosystem's four-tier map, pinning JaegerOS and consumed by JaegerAI or
+ecosystem's four-tier map, consumed by JaegerAI or
 any other JaegerOS project that needs the `stt` slot filled:
 
 ```
-JaegerOS      ← the framework this repo pins. Never forked, never edited.
+JaegerOS      ← the framework this module was written for. Never forked, never edited.
 
 JaegerAI      ← the Mind — one of two real consumers of this module.
                 Installs it as an optional extra (.[whisper_stt]).
 
-Modules       ← YOU ARE HERE. stt slot. Pins JaegerOS ONLY — never
-                JaegerAI — so a robot body can listen standalone.
+Modules       ← YOU ARE HERE. stt slot. Standalone — does not pin
+                JaegerOS or JaegerAI — so a robot body can listen standalone.
 
 Projects      ← JP01's non-AI console — the other real consumer.
 ```
@@ -205,7 +207,7 @@ rather than duplicated.
 
 | Repo | Tier | What |
 |---|---|---|
-| [JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) | Framework | Bus, node, modules/slots, supervisor, safety, contract, capability layer. This repo pins it, only it. |
+| [JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) | Framework | Bus, node, modules/slots, supervisor, safety, contract, capability layer. This repo does not pin it. |
 | [JaegerAI](https://github.com/JenkinsRobotics/JaegerAI) | Mind (product) | Installs this module as an optional extra for voice. |
 | [JaegerKokoroTTS](https://github.com/JenkinsRobotics/JaegerKokoroTTS) | Engine module (`tts` slot) | The speaking sibling — same discipline, own repo. |
 | **JaegerWhisperSTT** | Engine module (`stt` slot) | This repo. |

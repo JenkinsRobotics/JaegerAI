@@ -27,8 +27,9 @@ topics, tools, and factory) — the seam
 [`discover_modules()`](https://github.com/JenkinsRobotics/JaegerOS/blob/main/jaeger_os/core/modules.py)
 reads to bind a slot to this module at boot.
 
-It pins [JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) **only**
-— never [JaegerAI](https://github.com/JenkinsRobotics/JaegerAI) — so a
+It is a standalone JaegerAI package and does not pin
+[JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) or
+[JaegerAI](https://github.com/JenkinsRobotics/JaegerAI), so a
 robot body can speak without the AI product installed at all. Two real
 consumers today: the JaegerAI product and JP01's non-AI console.
 
@@ -78,8 +79,9 @@ cd JaegerKokoroTTS
 pip install -e .
 ```
 
-Pins `jaeger-os` (transport, node lifecycle, audio driver, and settings
-metadata) plus Kokoro's runtime libraries — see `requirements.txt`.
+Standalone JaegerAI package. Runtime libraries are Kokoro's own
+third-party libraries (`kokoro`, `sounddevice`, `numpy`,
+`huggingface_hub`) — see `requirements.txt`.
 `sounddevice` is used only by the standalone direct player; a JaegerOS app
 routes audio through its configured driver.
 
@@ -100,6 +102,8 @@ JaegerKokoroTTS/            ← the repo: packaging, docs, license
     ├── config.py            ← this module's settings-catalog slice
     ├── node.py              ← TTSNode + the Synthesizer Protocol
     ├── engine.py            ← the Kokoro engine
+    ├── _engine_helpers.py   ← synthesis, cache, SSML, and audio helpers
+    ├── _bus_compat.py       ← in-package bus and logging compatibility
     ├── bus_player.py        ← publishes to the audio driver
     ├── persistent_player.py ← owns a device directly (no-bus path)
     ├── cli.py               ← `jaeger-kokoro-tts` standalone driver
@@ -183,17 +187,17 @@ from jaeger_kokoro_tts import make_tts_node
 ## Architecture
 
 JaegerKokoroTTS is an **engine module** — the third tier in the Jaeger
-ecosystem's four-tier map, pinning JaegerOS and consumed by JaegerAI or
+ecosystem's four-tier map, consumed by JaegerAI or
 any other JaegerOS project that needs the `tts` slot filled:
 
 ```
-JaegerOS      ← the framework this repo pins. Never forked, never edited.
+JaegerOS      ← the framework this module was written for. Never forked, never edited.
 
 JaegerAI      ← the Mind — one of two real consumers of this module.
                 Installs it as an optional extra (.[kokoro_tts]).
 
-Modules       ← YOU ARE HERE. tts slot. Pins JaegerOS ONLY — never
-                JaegerAI — so a robot body can speak standalone.
+Modules       ← YOU ARE HERE. tts slot. Standalone — does not pin
+                JaegerOS or JaegerAI — so a robot body can speak standalone.
 
 Projects      ← JP01's non-AI console — the other real consumer.
 ```
@@ -210,7 +214,7 @@ rather than duplicated.
 
 | Repo | Tier | What |
 |---|---|---|
-| [JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) | Framework | Bus, node, modules/slots, supervisor, safety, contract, capability layer. This repo pins it, only it. |
+| [JaegerOS](https://github.com/JenkinsRobotics/JaegerOS) | Framework | Bus, node, modules/slots, supervisor, safety, contract, capability layer. This repo does not pin it. |
 | [JaegerAI](https://github.com/JenkinsRobotics/JaegerAI) | Mind (product) | Installs this module as an optional extra for voice. |
 | **JaegerKokoroTTS** | Engine module (`tts` slot) | This repo. |
 | [JaegerWhisperSTT](https://github.com/JenkinsRobotics/JaegerWhisperSTT) | Engine module (`stt` slot) | The listening sibling — same discipline, own repo. |
