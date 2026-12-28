@@ -15,6 +15,7 @@ from jaeger_contracts import (
     MaturityLevel,
     ModuleNode,
 )
+from jaeger_contracts import EvidenceConflictError
 from jaeger_status import (
     DEFAULT_LEDGER_PATH,
     EvidenceLedger,
@@ -25,7 +26,7 @@ from jaeger_status import (
 
 
 def _make_evidence(
-    evidence_id: str,
+    evidence_id: str = "",
     *,
     module: str = "jaeger-core",
     kind: EvidenceKind = EvidenceKind.PACKAGE_TEST_RESULT,
@@ -39,8 +40,11 @@ def _make_evidence(
     details: dict | None = None,
     idempotency_key: str = "",
 ) -> Evidence:
+    merged_details = dict(details or {})
+    if evidence_id and "test_label" not in merged_details:
+        merged_details["test_label"] = evidence_id
     return Evidence(
-        evidence_id=evidence_id,
+        evidence_id="",
         module=module,
         kind=kind,
         source=source,
@@ -50,7 +54,7 @@ def _make_evidence(
         timestamp=timestamp,
         producer=producer,
         receipt_ref=receipt_ref,
-        details=details or {},
+        details=merged_details,
         idempotency_key=idempotency_key,
     )
 
@@ -98,14 +102,15 @@ def test_ledger_enables_wal_and_enforces_append_only(tmp_path: Path) -> None:
             mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
             assert str(mode).lower() == "wal"
 
-            assert ledger.append(_make_evidence("ev-1")) is True
+            ev1 = _make_evidence("ev-1")
+            assert ledger.append(ev1) is True
             assert ledger.count() == 1
 
             with pytest.raises((sqlite3.IntegrityError, sqlite3.OperationalError), match="append-only"):
-                conn.execute("UPDATE evidence SET outcome = 'fail' WHERE evidence_id = 'ev-1'")
+                conn.execute("UPDATE evidence SET outcome = 'fail' WHERE evidence_id = ?", (ev1.evidence_id,))
 
             with pytest.raises((sqlite3.IntegrityError, sqlite3.OperationalError), match="append-only"):
-                conn.execute("DELETE FROM evidence WHERE evidence_id = 'ev-1'")
+                conn.execute("DELETE FROM evidence WHERE evidence_id = ?", (ev1.evidence_id,))
         finally:
             conn.close()
     finally:
@@ -114,18 +119,58 @@ def test_ledger_enables_wal_and_enforces_append_only(tmp_path: Path) -> None:
 
 def test_ledger_idempotent_inserts_ordering_and_validation(tmp_path: Path) -> None:
     with EvidenceLedger(tmp_path / "status.sqlite3") as ledger:
-        ev1 = _make_evidence("ev-1", timestamp=100.0, idempotency_key="idem-1")
-        ev1_dup_key = _make_evidence("ev-1-other-id", timestamp=101.0, idempotency_key="idem-1")
-        ev1_dup_id = _make_evidence("ev-1", timestamp=102.0, idempotency_key="idem-different")
+        ev1 = _make_evidence("ev-1", timestamp=100.0)
+        ev1_replay = _make_evidence("ev-1", timestamp=100.0)
 
         assert ledger.append(ev1) is True
-        assert ledger.append(ev1_dup_key) is False
-        assert ledger.append(ev1_dup_id) is False
+        assert ledger.append(ev1_replay) is False
         assert ledger.count() == 1
 
-        # Deterministic idempotency_key when omitted: identical payload deduplicates.
-        ev2 = _make_evidence("ev-2", timestamp=200.0, idempotency_key="")
-        ev2_same_payload = _make_evidence("ev-2-clone", timestamp=200.0, idempotency_key="")
+        # Original cases used caller-supplied ids/keys that differ from the stored row.
+        # D2 rejects a non-content evidence_id or idempotency_key with ValueError
+        # instead of silently returning False, and D1 raises EvidenceConflictError
+        # when the same content id is reused with a conflicting payload.
+        with pytest.raises(ValueError, match="idempotency_key"):
+            ledger.append(_make_evidence("ev-1-other-id", timestamp=101.0, idempotency_key="idem-1"))
+        with pytest.raises(ValueError, match="evidence_id"):
+            ledger.append(
+                Evidence(
+                    evidence_id="ev-1",
+                    module="jaeger-core",
+                    kind=EvidenceKind.PACKAGE_TEST_RESULT,
+                    source="pytest",
+                    outcome=EvidenceOutcome.PASS,
+                    commit_sha="abc1234",
+                    package_hash="hash-v1",
+                    timestamp=102.0,
+                    producer="test",
+                    idempotency_key="idem-different",
+                )
+            )
+        assert ledger.count() == 1
+
+        # Same content-derived evidence_id with a conflicting payload is rejected (D1).
+        conflicting = Evidence(
+            evidence_id=ev1.evidence_id,
+            module=ev1.module,
+            kind=ev1.kind,
+            source=ev1.source,
+            outcome=EvidenceOutcome.FAIL,
+            commit_sha=ev1.commit_sha,
+            package_hash=ev1.package_hash,
+            timestamp=ev1.timestamp,
+            producer=ev1.producer,
+            receipt_ref=ev1.receipt_ref,
+            details=dict(ev1.details),
+        )
+        with pytest.raises(EvidenceConflictError):
+            ledger.append(conflicting)
+        assert ledger.count() == 1
+
+        # Deterministic content-derived evidence_id / idempotency_key: identical payload deduplicates.
+        ev2 = _make_evidence(timestamp=200.0)
+        ev2_same_payload = _make_evidence(timestamp=200.0)
+        assert ev2.evidence_id == ev2_same_payload.evidence_id
         assert ledger.append(ev2) is True
         assert ledger.append(ev2_same_payload) is False
         assert ledger.count() == 2
@@ -140,20 +185,20 @@ def test_ledger_idempotent_inserts_ordering_and_validation(tmp_path: Path) -> No
         assert ledger.append(ev3) is True
         assert ledger.count() == 3
 
-        fetched = ledger.get("ev-3")
+        fetched = ledger.get(ev3.evidence_id)
         assert fetched is not None
-        assert fetched.evidence_id == "ev-3"
-        assert fetched.details == {"run": 2}
-        assert fetched.idempotency_key != ""
+        assert fetched.evidence_id == ev3.evidence_id
+        assert dict(fetched.details) == {"run": 2, "test_label": "ev-3"}
+        assert fetched.idempotency_key == ev3.evidence_id
         assert ledger.get("non-existent") is None
 
         ordered = ledger.list_for_module("jaeger-core")
-        assert [ev.evidence_id for ev in ordered] == ["ev-3", "ev-2", "ev-1"]
+        assert [ev.evidence_id for ev in ordered] == [ev3.evidence_id, ev2.evidence_id, ev1.evidence_id]
         assert [ev.evidence_id for ev in ledger.list_for_module("jaeger-core", limit=2)] == [
-            "ev-3",
-            "ev-2",
+            ev3.evidence_id,
+            ev2.evidence_id,
         ]
-        assert [ev.evidence_id for ev in ledger.list_all(limit=2)] == ["ev-3", "ev-2"]
+        assert [ev.evidence_id for ev in ledger.list_all(limit=2)] == [ev3.evidence_id, ev2.evidence_id]
 
         with pytest.raises(ValueError, match="module"):
             ledger.append(_make_evidence("ev-bad-mod", module="  "))
@@ -314,33 +359,30 @@ def test_status_fresh_outcomes_and_stale_hash_drift(tmp_path: Path) -> None:
 def test_failing_dependency_degrades_direct_and_transitive_dependents(tmp_path: Path) -> None:
     graph = _make_chain_graph()
     with EvidenceLedger(tmp_path / "status.sqlite3") as ledger:
-        ledger.append(
-            _make_evidence(
-                "ev-base-fail",
-                module="jaeger-base",
-                outcome=EvidenceOutcome.FAIL,
-                package_hash="hash-base-v1",
-                timestamp=100.0,
-            )
+        ev_base = _make_evidence(
+            "ev-base-fail",
+            module="jaeger-base",
+            outcome=EvidenceOutcome.FAIL,
+            package_hash="hash-base-v1",
+            timestamp=100.0,
         )
-        ledger.append(
-            _make_evidence(
-                "ev-mid-pass",
-                module="jaeger-mid",
-                outcome=EvidenceOutcome.PASS,
-                package_hash="hash-mid-v1",
-                timestamp=101.0,
-            )
+        ev_mid = _make_evidence(
+            "ev-mid-pass",
+            module="jaeger-mid",
+            outcome=EvidenceOutcome.PASS,
+            package_hash="hash-mid-v1",
+            timestamp=101.0,
         )
-        ledger.append(
-            _make_evidence(
-                "ev-app-pass",
-                module="jaeger-app",
-                outcome=EvidenceOutcome.PASS,
-                package_hash="hash-app-v1",
-                timestamp=102.0,
-            )
+        ev_app = _make_evidence(
+            "ev-app-pass",
+            module="jaeger-app",
+            outcome=EvidenceOutcome.PASS,
+            package_hash="hash-app-v1",
+            timestamp=102.0,
         )
+        ledger.append(ev_base)
+        ledger.append(ev_mid)
+        ledger.append(ev_app)
 
         statuses = compute_all_statuses(graph=graph, ledger=ledger, now=200.0)
         assert statuses["jaeger-base"].health == HealthState.FAILING
@@ -350,13 +392,13 @@ def test_failing_dependency_degrades_direct_and_transitive_dependents(tmp_path: 
         assert mid.health == HealthState.DEGRADED
         assert mid.degraded_by == ("jaeger-base",)
         assert "degraded by failing dependency: jaeger-base" in mid.reasons
-        assert mid.evidence_ids == ("ev-mid-pass", "ev-base-fail")
+        assert mid.evidence_ids == (ev_mid.evidence_id, ev_base.evidence_id)
 
         app = statuses["jaeger-app"]
         assert app.health == HealthState.DEGRADED
         assert app.degraded_by == ("jaeger-base",)
         assert "degraded by failing dependency: jaeger-base" in app.reasons
-        assert app.evidence_ids == ("ev-app-pass", "ev-base-fail")
+        assert app.evidence_ids == (ev_app.evidence_id, ev_base.evidence_id)
 
         # Single-module lookup matches compute_all_statuses dependency propagation.
         single_app = compute_module_status("jaeger-app", graph=graph, ledger=ledger, now=200.0)

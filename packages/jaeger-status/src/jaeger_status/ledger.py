@@ -4,15 +4,31 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
-from jaeger_contracts import Evidence, EvidenceKind, EvidenceOutcome
+from jaeger_contracts import (
+    Evidence,
+    EvidenceConflictError,
+    EvidenceKind,
+    EvidenceOutcome,
+    canonical_evidence_details_json,
+    compute_evidence_id,
+)
 
 DEFAULT_LEDGER_PATH: Path = Path.home() / ".jaeger" / "module_status.sqlite3"
+
+
+def default_ledger_path() -> Path:
+    """Resolve the default ledger path: JAEGER_STATE_DIR first, then ~/.jaeger."""
+    raw_state = str(os.environ.get("JAEGER_STATE_DIR") or "").strip()
+    if raw_state:
+        return Path(raw_state).expanduser() / "module_status.sqlite3"
+    return Path.home() / ".jaeger" / "module_status.sqlite3"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS evidence (
@@ -65,12 +81,7 @@ _SELECT_COLUMNS = (
 
 
 def _canonical_details_json(details: Any) -> str:
-    return json.dumps(
-        dict(details or {}),
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
-    )
+    return canonical_evidence_details_json(details)
 
 
 def _compute_idempotency_key(evidence: Evidence, details_json: str) -> str:
@@ -90,6 +101,21 @@ def _compute_idempotency_key(evidence: Evidence, details_json: str) -> str:
         separators=(",", ":"),
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _canonical_row_tuple(evidence: Evidence, details_json: str) -> tuple[Any, ...]:
+    return (
+        evidence.module,
+        evidence.kind.value,
+        evidence.source,
+        evidence.outcome.value,
+        evidence.commit_sha,
+        evidence.package_hash,
+        float(evidence.timestamp),
+        evidence.producer,
+        evidence.receipt_ref,
+        details_json,
+    )
 
 
 def _row_to_evidence(row: tuple[Any, ...]) -> Evidence:
@@ -132,7 +158,7 @@ class EvidenceLedger:
         self._closed = False
 
         if db_path is None:
-            resolved_path: Path | str = DEFAULT_LEDGER_PATH
+            resolved_path: Path | str = default_ledger_path()
         elif isinstance(db_path, str) and db_path == ":memory:":
             resolved_path = ":memory:"
         else:
@@ -159,9 +185,7 @@ class EvidenceLedger:
         return self._db_path
 
     def append(self, evidence: Evidence) -> bool:
-        """Append an evidence record idempotently; return True if inserted, False if duplicate."""
-        if not evidence.evidence_id or not evidence.evidence_id.strip():
-            raise ValueError("evidence.evidence_id must be a non-empty string")
+        """Append an evidence record idempotently; reject conflicting payloads or mismatched ids."""
         if not evidence.module or not evidence.module.strip():
             raise ValueError("evidence.module must be a non-empty string")
         if not evidence.source or not evidence.source.strip():
@@ -170,17 +194,85 @@ class EvidenceLedger:
             raise ValueError("evidence.producer must be a non-empty string")
 
         details_json = _canonical_details_json(evidence.details)
-        idempotency_key = (
-            evidence.idempotency_key.strip()
-            if evidence.idempotency_key and evidence.idempotency_key.strip()
-            else _compute_idempotency_key(evidence, details_json)
+        content_digest = compute_evidence_id(
+            module=evidence.module,
+            kind=evidence.kind,
+            source=evidence.source,
+            outcome=evidence.outcome,
+            commit_sha=evidence.commit_sha,
+            package_hash=evidence.package_hash,
+            timestamp=float(evidence.timestamp),
+            producer=evidence.producer,
+            receipt_ref=evidence.receipt_ref,
+            details=evidence.details,
         )
+        evidence_id = (
+            evidence.evidence_id.strip()
+            if evidence.evidence_id and evidence.evidence_id.strip()
+            else content_digest
+        )
+        incoming_tuple = _canonical_row_tuple(evidence, details_json)
 
         with self._lock:
             with self._conn:
-                cursor = self._conn.execute(
+                existing = self._conn.execute(
+                    f"SELECT {_SELECT_COLUMNS} FROM evidence WHERE evidence_id = ?",
+                    (evidence_id,),
+                ).fetchone()
+                if existing is not None:
+                    existing_tuple = (
+                        str(existing[1]),
+                        str(existing[2]),
+                        str(existing[3]),
+                        str(existing[4]),
+                        str(existing[5]),
+                        str(existing[6]),
+                        float(existing[7]),
+                        str(existing[8]),
+                        str(existing[9] or ""),
+                        str(existing[10] or "{}"),
+                    )
+                    if existing_tuple == incoming_tuple:
+                        return False
+                    raise EvidenceConflictError(
+                        f"Conflicting payload for existing evidence_id {evidence_id!r}"
+                    )
+
+                if evidence_id != content_digest:
+                    raise ValueError(
+                        f"evidence.evidence_id {evidence_id!r} does not match content digest {content_digest!r}"
+                    )
+                if evidence.idempotency_key and evidence.idempotency_key.strip() != content_digest:
+                    raise ValueError(
+                        f"evidence.idempotency_key {evidence.idempotency_key!r} does not match content digest {content_digest!r}"
+                    )
+
+                existing_by_key = self._conn.execute(
+                    f"SELECT {_SELECT_COLUMNS} FROM evidence WHERE idempotency_key = ?",
+                    (content_digest,),
+                ).fetchone()
+                if existing_by_key is not None:
+                    existing_tuple = (
+                        str(existing_by_key[1]),
+                        str(existing_by_key[2]),
+                        str(existing_by_key[3]),
+                        str(existing_by_key[4]),
+                        str(existing_by_key[5]),
+                        str(existing_by_key[6]),
+                        float(existing_by_key[7]),
+                        str(existing_by_key[8]),
+                        str(existing_by_key[9] or ""),
+                        str(existing_by_key[10] or "{}"),
+                    )
+                    if existing_tuple == incoming_tuple:
+                        return False
+                    raise EvidenceConflictError(
+                        f"Conflicting payload for existing idempotency_key {content_digest!r}"
+                    )
+
+                self._conn.execute(
                     """
-                    INSERT OR IGNORE INTO evidence (
+                    INSERT INTO evidence (
                         evidence_id,
                         module,
                         kind,
@@ -196,7 +288,7 @@ class EvidenceLedger:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        evidence.evidence_id,
+                        content_digest,
                         evidence.module,
                         evidence.kind.value,
                         evidence.source,
@@ -207,10 +299,10 @@ class EvidenceLedger:
                         evidence.producer,
                         evidence.receipt_ref,
                         details_json,
-                        idempotency_key,
+                        content_digest,
                     ),
                 )
-                return cursor.rowcount == 1
+                return True
 
     def get(self, evidence_id: str) -> Evidence | None:
         """Fetch a single evidence record by ``evidence_id``."""
@@ -313,4 +405,4 @@ class EvidenceLedger:
         self.close()
 
 
-__all__ = ["DEFAULT_LEDGER_PATH", "EvidenceLedger"]
+__all__ = ["DEFAULT_LEDGER_PATH", "EvidenceConflictError", "EvidenceLedger", "compute_evidence_id"]

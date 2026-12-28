@@ -99,6 +99,10 @@ def test_flag_on_wiring_ingestion_tools_and_proposals(
     assert (rt.state_dir / "module_status.sqlite3").is_file()
 
     try:
+        # D2: startup ingests committed on-disk readiness receipts automatically.
+        initial_contracts_count = len(adapter.ledger.list_for_module("jaeger-contracts"))
+        assert adapter.ledger.count() >= 1
+
         # 1. EventBus ingestion: unverified claim without receipt is ignored.
         rt.events.publish(
             "package.test_result",
@@ -109,7 +113,7 @@ def test_flag_on_wiring_ingestion_tools_and_proposals(
             },
             session_id="default",
         )
-        assert adapter.ledger.list_for_module("jaeger-contracts") == ()
+        assert len(adapter.ledger.list_for_module("jaeger-contracts")) == initial_contracts_count
 
         # 2. EventBus ingestion: verified receipt event creates evidence and updates health.
         rt.events.publish(
@@ -125,10 +129,11 @@ def test_flag_on_wiring_ingestion_tools_and_proposals(
             session_id="default",
         )
         contracts_ev = adapter.ledger.list_for_module("jaeger-contracts")
-        assert len(contracts_ev) == 1
+        assert len(contracts_ev) == initial_contracts_count + 1
         assert contracts_ev[0].receipt_ref == "receipt-contracts-001"
 
         # 3. GlobalEventBus ingestion: verified failing receipt event creates failing evidence.
+        initial_status_count = len(adapter.ledger.list_for_module("jaeger-status"))
         rt.global_bus.publish(
             "package.test_result",
             {
@@ -141,7 +146,7 @@ def test_flag_on_wiring_ingestion_tools_and_proposals(
             },
         )
         status_ev = adapter.ledger.list_for_module("jaeger-status")
-        assert len(status_ev) == 1
+        assert len(status_ev) == initial_status_count + 1
         assert status_ev[0].outcome.value == "fail"
 
         # 4. Register read-only module_status tool and verify ToolSpec metadata.

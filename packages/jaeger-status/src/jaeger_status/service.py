@@ -83,6 +83,22 @@ _REPAIR_BASE_SEVERITY: dict[HealthState, float] = {
     HealthState.STALE: 30.0,
 }
 
+_CORE_CATEGORIES: frozenset[str] = frozenset({"core_agent", "core_plumbing"})
+
+_CATEGORY_REPAIR_WEIGHT: dict[str, float] = {
+    "core_agent": 1.5,
+    "core_plumbing": 1.5,
+    "integration": 1.2,
+    "optional_addon": 1.0,
+}
+
+_CATEGORY_GAP_ORDER: dict[str, int] = {
+    "core_agent": 0,
+    "core_plumbing": 1,
+    "integration": 2,
+    "optional_addon": 3,
+}
+
 _INELIGIBLE_HEALTH_STATES: frozenset[HealthState] = frozenset(
     {
         HealthState.FAILING,
@@ -167,6 +183,7 @@ class ModuleStatusService:
         disabled_modules_provider: Callable[[], Collection[str]] | None = None,
         not_installed_modules_provider: Callable[[], Collection[str]] | None = None,
         tool_module_map: Mapping[str, str] | None = None,
+        tool_module_map_provider: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
         self._graph: ModuleGraph = (
             graph if graph is not None else ModuleGraph.from_repo(repo_root)
@@ -177,10 +194,15 @@ class ModuleStatusService:
         )
         self._disabled_modules_provider = disabled_modules_provider
         self._not_installed_modules_provider = not_installed_modules_provider
+        self._tool_module_map_provider = tool_module_map_provider
         self._tool_module_map: dict[str, str] = {
-            str(k).strip().lower(): str(v).strip()
-            for k, v in (tool_module_map or {}).items()
-            if str(k).strip() and str(v).strip()
+            "browser_gotchas": "jaeger-tools",
+            "browser_verify_local": "jaeger-tools",
+            **{
+                str(k).strip().lower(): str(v).strip()
+                for k, v in (tool_module_map or {}).items()
+                if str(k).strip() and str(v).strip()
+            },
         }
 
     @property
@@ -333,10 +355,13 @@ class ModuleStatusService:
                 summary = f"Module {module_name} is degraded: {detail}"
             elif status.health == HealthState.UNKNOWN:
                 category = node.category if node is not None else ""
-                if not status.evidence_ids and category in _UNKNOWN_GAP_CATEGORIES:
+                if not status.evidence_ids:
                     severity = "low"
                     kind = "missing_evidence"
-                    summary = f"Module {module_name} has no recorded verification evidence"
+                    cat_label = category or "uncategorized"
+                    summary = (
+                        f"Module {module_name} ({cat_label}) has no recorded verification evidence"
+                    )
                 else:
                     continue
             else:
@@ -354,7 +379,16 @@ class ModuleStatusService:
                 )
             )
 
-        gaps.sort(key=lambda g: (_GAP_SEVERITY_ORDER.get(g.severity, 99), g.module))
+        gaps.sort(
+            key=lambda g: (
+                _GAP_SEVERITY_ORDER.get(g.severity, 99),
+                _CATEGORY_GAP_ORDER.get(
+                    (self._graph.get_node(g.module).category if self._graph.get_node(g.module) else ""),
+                    99,
+                ),
+                g.module,
+            )
+        )
         return tuple(gaps)
 
     def repair_priorities(self) -> tuple[RepairPriority, ...]:
@@ -362,12 +396,18 @@ class ModuleStatusService:
         priorities: list[RepairPriority] = []
 
         for module_name, status in statuses.items():
+            node = self._graph.get_node(module_name)
+            category = node.category if node is not None else ""
             base_severity = _REPAIR_BASE_SEVERITY.get(status.health)
             if base_severity is None:
-                continue
+                if status.health == HealthState.UNKNOWN and category in _CORE_CATEGORIES:
+                    base_severity = 10.0
+                else:
+                    continue
 
+            category_weight = _CATEGORY_REPAIR_WEIGHT.get(category, 1.0)
             dependent_count = len(self._graph.transitive_dependents(module_name))
-            score = round(base_severity * (1.0 + 0.5 * dependent_count), 3)
+            score = round(base_severity * category_weight * (1.0 + 0.5 * dependent_count), 3)
             reason = (
                 "; ".join(status.reasons)
                 if status.reasons
@@ -388,6 +428,10 @@ class ModuleStatusService:
                     recommended_action = (
                         "Inspect partial verification receipts and prepare a scoped remediation patch"
                     )
+            elif status.health == HealthState.UNKNOWN:
+                recommended_action = (
+                    "Run package verification to establish baseline evidence for core module"
+                )
             else:
                 recommended_action = (
                     "Re-run package verification to refresh stale evidence"
@@ -416,6 +460,12 @@ class ModuleStatusService:
         normalized = tool_name.strip().lower()
         if not normalized:
             return ""
+
+        if self._tool_module_map_provider is not None:
+            dynamic_map = self._tool_module_map_provider() or {}
+            dyn_mapped = dynamic_map.get(normalized) or dynamic_map.get(tool_name.strip())
+            if dyn_mapped:
+                return str(dyn_mapped).strip()
 
         if normalized in self._tool_module_map:
             return self._tool_module_map[normalized]
@@ -463,6 +513,53 @@ class ModuleStatusService:
             reason="",
             evidence_ids=status.evidence_ids,
         )
+
+    def filter_tools(
+        self,
+        tool_names: Sequence[str],
+    ) -> dict[str, tuple[bool, str]]:
+        """Batch-evaluate tool eligibility with a single catalog/ledger snapshot.
+
+        Avoids re-hashing all workspace packages once per tool during turn
+        toolset routing (O(1) snapshot instead of O(N_tools * N_packages)).
+        """
+        statuses = self._compute_all()
+        dynamic_map = (
+            dict(self._tool_module_map_provider() or {})
+            if self._tool_module_map_provider is not None
+            else {}
+        )
+        results: dict[str, tuple[bool, str]] = {}
+        for raw_name in tool_names:
+            name = str(raw_name).strip()
+            if not name or name in results:
+                continue
+            normalized = name.lower()
+            resolved = ""
+            if dynamic_map:
+                dyn = dynamic_map.get(normalized) or dynamic_map.get(name)
+                if dyn:
+                    resolved = str(dyn).strip()
+            if not resolved and normalized in self._tool_module_map:
+                resolved = self._tool_module_map[normalized]
+            if not resolved:
+                for prefix, pkg in DEFAULT_TOOL_MODULE_PREFIXES:
+                    if normalized.startswith(prefix):
+                        resolved = pkg
+                        break
+            if not resolved:
+                results[name] = (True, "unmapped tool; default allow")
+                continue
+            status = statuses.get(resolved)
+            if status is not None and status.health in _INELIGIBLE_HEALTH_STATES:
+                detail = f" ({status.reasons[0]})" if status.reasons else ""
+                results[name] = (
+                    False,
+                    f"module {resolved} is {status.health.value}{detail}",
+                )
+            else:
+                results[name] = (True, "")
+        return results
 
 
 __all__ = [

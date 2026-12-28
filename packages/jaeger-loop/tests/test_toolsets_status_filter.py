@@ -293,7 +293,7 @@ def test_integration_with_real_module_status_service(tmp_path: Path) -> None:
         now = time.time()
         service.record_evidence(
             Evidence(
-                evidence_id="ev-droid-fail-1",
+                evidence_id="",
                 module="jaeger-droid",
                 kind=EvidenceKind.PACKAGE_TEST_RESULT,
                 source="pytest",
@@ -308,7 +308,7 @@ def test_integration_with_real_module_status_service(tmp_path: Path) -> None:
         )
         service.record_evidence(
             Evidence(
-                evidence_id="ev-browser-pass-1",
+                evidence_id="",
                 module="jaeger-browser",
                 kind=EvidenceKind.PACKAGE_TEST_RESULT,
                 source="pytest",

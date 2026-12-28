@@ -11,8 +11,11 @@ is always derived deterministically from evidence and module metadata.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 from typing import Any, Mapping, Protocol, Sequence, runtime_checkable
 
 
@@ -133,6 +136,75 @@ class ModuleNode:
         )
 
 
+class EvidenceConflictError(ValueError):
+    """Raised when an evidence_id is replayed with a conflicting payload."""
+
+
+def _freeze_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return MappingProxyType({str(k): _freeze_value(v) for k, v in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(_freeze_value(v) for v in value)
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_freeze_value(v) for v in value)
+    return value
+
+
+def _unfreeze_value(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {str(k): _unfreeze_value(v) for k, v in value.items()}
+    if isinstance(value, tuple):
+        return [_unfreeze_value(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return sorted((_unfreeze_value(v) for v in value), key=str)
+    return value
+
+
+def canonical_evidence_details_json(details: Mapping[str, Any] | None) -> str:
+    """Serialize evidence details deterministically for content hashing and comparison."""
+    return json.dumps(
+        _unfreeze_value(details or {}),
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+
+
+def compute_evidence_id(
+    *,
+    module: str,
+    kind: EvidenceKind | str,
+    source: str,
+    outcome: EvidenceOutcome | str,
+    commit_sha: str,
+    package_hash: str,
+    timestamp: float,
+    producer: str,
+    receipt_ref: str = "",
+    details: Mapping[str, Any] | None = None,
+) -> str:
+    """Compute the canonical SHA-256 content digest for an Evidence payload."""
+    kind_val = kind.value if isinstance(kind, EvidenceKind) else str(kind)
+    outcome_val = outcome.value if isinstance(outcome, EvidenceOutcome) else str(outcome)
+    details_json = canonical_evidence_details_json(details)
+    payload = json.dumps(
+        [
+            str(module),
+            kind_val,
+            str(source),
+            outcome_val,
+            str(commit_sha),
+            str(package_hash),
+            float(timestamp),
+            str(producer),
+            str(receipt_ref or ""),
+            details_json,
+        ],
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 @dataclass(frozen=True)
 class Evidence:
     """Immutable evidence record contributed by verification or runtime producers."""
@@ -150,6 +222,41 @@ class Evidence:
     details: Mapping[str, Any] = field(default_factory=dict)
     idempotency_key: str = ""
 
+    def __post_init__(self) -> None:
+        frozen_details = _freeze_value(dict(self.details or {}))
+        object.__setattr__(self, "details", frozen_details)
+        digest = compute_evidence_id(
+            module=self.module,
+            kind=self.kind,
+            source=self.source,
+            outcome=self.outcome,
+            commit_sha=self.commit_sha,
+            package_hash=self.package_hash,
+            timestamp=float(self.timestamp),
+            producer=self.producer,
+            receipt_ref=self.receipt_ref,
+            details=frozen_details,
+        )
+        if not self.evidence_id or not self.evidence_id.strip():
+            object.__setattr__(self, "evidence_id", digest)
+        if not self.idempotency_key or not self.idempotency_key.strip():
+            object.__setattr__(self, "idempotency_key", digest)
+
+    def content_digest(self) -> str:
+        """Return the canonical SHA-256 content digest for this evidence record."""
+        return compute_evidence_id(
+            module=self.module,
+            kind=self.kind,
+            source=self.source,
+            outcome=self.outcome,
+            commit_sha=self.commit_sha,
+            package_hash=self.package_hash,
+            timestamp=float(self.timestamp),
+            producer=self.producer,
+            receipt_ref=self.receipt_ref,
+            details=self.details,
+        )
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "evidence_id": self.evidence_id,
@@ -162,7 +269,7 @@ class Evidence:
             "timestamp": self.timestamp,
             "producer": self.producer,
             "receipt_ref": self.receipt_ref,
-            "details": dict(self.details),
+            "details": _unfreeze_value(self.details),
             "idempotency_key": self.idempotency_key,
         }
 
@@ -398,6 +505,7 @@ __all__ = [
     "MATURITY_ORDER",
     "MATURITY_SCORES",
     "Evidence",
+    "EvidenceConflictError",
     "EvidenceKind",
     "EvidenceOutcome",
     "HealthState",
@@ -409,4 +517,6 @@ __all__ = [
     "ModuleStatusPort",
     "RepairPriority",
     "ToolEligibility",
+    "canonical_evidence_details_json",
+    "compute_evidence_id",
 ]

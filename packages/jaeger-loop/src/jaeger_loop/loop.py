@@ -328,15 +328,25 @@ class AgentLoop:
         """Append-only promote deferred tools to the tail (preserves LLM prompt KV-cache prefix)."""
         if not self._active_tool_order:
             return []
+        from .toolsets import get_default_status_filter
+        status_filter = get_default_status_filter()
         added: list[str] = []
         for nm in names:
             if len(self._active_tool_order) >= max_total:
                 break
             clean = str(nm or "").strip()
-            if clean and clean not in self._active_tool_set:
-                self._active_tool_order.append(clean)
-                self._active_tool_set.add(clean)
-                added.append(clean)
+            if not clean or clean in self._active_tool_set:
+                continue
+            if status_filter is not None:
+                try:
+                    elig = status_filter.tool_eligibility(clean)
+                    if not elig.eligible:
+                        continue
+                except Exception:  # noqa: BLE001
+                    logger.debug("Status filter check failed during promotion of %s", clean, exc_info=True)
+            self._active_tool_order.append(clean)
+            self._active_tool_set.add(clean)
+            added.append(clean)
         return added
 
     def _effective_system_prompt(self) -> str:
@@ -754,7 +764,16 @@ class AgentLoop:
         self._active_tool_set = set(plan.active_tools)
         deferred_set = set(plan.deferred_tools)
         deferred = [t for t in all_tools if str(t["name"]) in deferred_set]
-        self._deferred_catalog_block = _format_deferred_catalog(deferred)
+        catalog_block = _format_deferred_catalog(deferred)
+        excluded_pairs = tuple(getattr(plan, "excluded_tools", ()) or ())
+        if excluded_pairs:
+            summary = "; ".join(f"{nm} ({reason})" for nm, reason in excluded_pairs[:16])
+            catalog_block = (
+                f"{catalog_block}\n[Unavailable tools excluded by module status: {summary}]"
+                if catalog_block
+                else f"\n[Unavailable tools excluded by module status: {summary}]"
+            )
+        self._deferred_catalog_block = catalog_block
 
     def run_turn(
         self,

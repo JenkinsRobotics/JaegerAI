@@ -152,34 +152,32 @@ def test_sync_master_registry_derives_status_with_evidence_ids(tmp_path: Path) -
         models_hash = graph.compute_package_hash("jaeger-models")
         gateway_hash = graph.compute_package_hash("jaeger-gateway")
 
-        service.record_evidence(
-            Evidence(
-                evidence_id="ev_models_unit_1",
-                module="jaeger-models",
-                kind=EvidenceKind.PACKAGE_TEST_RESULT,
-                outcome=EvidenceOutcome.PASS,
-                timestamp=now,
-                commit_sha="abc1234",
-                package_hash=models_hash,
-                source="pytest",
-                producer="test_registry_sync",
-                details={"summary": "jaeger-models unit tests passed"},
-            )
+        ev_models = Evidence(
+            evidence_id="",
+            module="jaeger-models",
+            kind=EvidenceKind.PACKAGE_TEST_RESULT,
+            outcome=EvidenceOutcome.PASS,
+            timestamp=now,
+            commit_sha="abc1234",
+            package_hash=models_hash,
+            source="pytest",
+            producer="test_registry_sync",
+            details={"summary": "jaeger-models unit tests passed"},
         )
-        service.record_evidence(
-            Evidence(
-                evidence_id="ev_gateway_live_1",
-                module="jaeger-gateway",
-                kind=EvidenceKind.READINESS_RECEIPT,
-                outcome=EvidenceOutcome.PASS,
-                timestamp=now,
-                commit_sha="abc1234",
-                package_hash=gateway_hash,
-                source="readiness",
-                producer="test_registry_sync",
-                details={"summary": "jaeger-gateway live soak passed"},
-            )
+        ev_gateway = Evidence(
+            evidence_id="",
+            module="jaeger-gateway",
+            kind=EvidenceKind.READINESS_RECEIPT,
+            outcome=EvidenceOutcome.PASS,
+            timestamp=now,
+            commit_sha="abc1234",
+            package_hash=gateway_hash,
+            source="readiness",
+            producer="test_registry_sync",
+            details={"summary": "jaeger-gateway live soak passed"},
         )
+        service.record_evidence(ev_models)
+        service.record_evidence(ev_gateway)
 
         derived = sync_master_registry(REGISTRY_PATH, service, repo_root=REPO_ROOT)
         assert len(derived) == 47
@@ -190,8 +188,8 @@ def test_sync_master_registry_derives_status_with_evidence_ids(tmp_path: Path) -
         assert a02["status_source"] == "jaeger-status"
         assert a02["maturity"] == MaturityLevel.UNIT_TESTED.value
         assert a02["health"] == HealthState.HEALTHY.value
-        assert "ev_models_unit_1" in a02["evidence_ids"]
-        assert "ev_gateway_live_1" in a02["evidence_ids"]
+        assert ev_models.evidence_id in a02["evidence_ids"]
+        assert ev_gateway.evidence_id in a02["evidence_ids"]
 
         # Hand-set fields on requirement never override derived status
         fake_req = {
@@ -203,7 +201,7 @@ def test_sync_master_registry_derives_status_with_evidence_ids(tmp_path: Path) -
         derived_x99 = derive_requirement_status(fake_req, service)
         assert derived_x99["maturity"] == MaturityLevel.UNIT_TESTED.value
         assert derived_x99["health"] == HealthState.HEALTHY.value
-        assert derived_x99["evidence_ids"] == ["ev_models_unit_1"]
+        assert derived_x99["evidence_ids"] == [ev_models.evidence_id]
     finally:
         service.close()
 

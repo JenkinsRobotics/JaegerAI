@@ -81,11 +81,11 @@ EVENT_KIND_MAP: dict[str, EvidenceKind] = {
     **{ev: EvidenceKind.PACKAGE_TEST_RESULT for ev in _PACKAGE_TEST_EVENTS},
 }
 
-_PASS_OUTCOMES = frozenset({"pass", "passed", "ok", "completed", "success", "healthy"})
+_PASS_OUTCOMES = frozenset({"pass", "passed", "ok", "completed", "success", "healthy", "done", "verified", "applied"})
 _PARTIAL_OUTCOMES = frozenset({"partial", "degraded"})
-_FAIL_OUTCOMES = frozenset({"fail", "failed", "rolled_back", "unhealthy"})
+_FAIL_OUTCOMES = frozenset({"fail", "failed", "rolled_back", "unhealthy", "blocked", "aborted"})
 _ERROR_OUTCOMES = frozenset({"error", "crashed", "timeout"})
-_SKIPPED_OUTCOMES = frozenset({"skipped"})
+_SKIPPED_OUTCOMES = frozenset({"skipped", "not_requested"})
 
 
 def _non_empty_str(value: Any) -> str | None:
@@ -111,6 +111,20 @@ def _short_hash(value: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
+def _is_valid_check_entry(entry: Any) -> bool:
+    if isinstance(entry, str):
+        return bool(entry.strip())
+    if isinstance(entry, Mapping):
+        return any(
+            (isinstance(v, str) and bool(v.strip()))
+            or isinstance(v, bool)
+            or (isinstance(v, (int, float)) and not isinstance(v, bool))
+            or (isinstance(v, (list, tuple, Mapping)) and len(v) > 0)
+            for v in entry.values()
+        )
+    return False
+
+
 def _extract_verification_dict_ref(verification: Mapping[str, Any]) -> str | None:
     if not verification:
         return None
@@ -120,24 +134,48 @@ def _extract_verification_dict_ref(verification: Mapping[str, Any]) -> str | Non
             return ref
 
     checks = verification.get("checks")
-    if isinstance(checks, (list, tuple)) and len(checks) > 0:
+    if isinstance(checks, (list, tuple)) and any(_is_valid_check_entry(c) for c in checks):
         return f"verification:checks:{_short_hash(checks)}"
 
+    artifacts = verification.get("artifacts")
+    has_artifacts = isinstance(artifacts, (list, tuple)) and any(
+        _non_empty_str(a) is not None for a in artifacts
+    )
+    status_str = (_non_empty_str(verification.get("status")) or "").lower()
+    has_status_verdict = status_str in {
+        "verified",
+        "passed",
+        "pass",
+        "ok",
+        "failed",
+        "fail",
+        "error",
+        "partial",
+    }
     has_bool_verdict = isinstance(verification.get("passed"), bool) or isinstance(
         verification.get("ok"), bool
     )
-    if has_bool_verdict:
-        has_evidence = (
-            _non_empty_str(verification.get("evidence")) is not None
-            or (
-                isinstance(verification.get("evidence"), (Mapping, list, tuple))
-                and len(verification["evidence"]) > 0
-            )
-            or _non_empty_str(verification.get("command")) is not None
-            or _is_int(verification.get("exit_code"))
+    has_evidence = (
+        has_artifacts
+        or _non_empty_str(verification.get("evidence")) is not None
+        or (
+            isinstance(verification.get("evidence"), (Mapping, list, tuple))
+            and len(verification["evidence"]) > 0
         )
-        if has_evidence:
-            return f"verification:{_short_hash(verification)}"
+        or _non_empty_str(verification.get("command")) is not None
+        or _is_int(verification.get("exit_code"))
+        or (
+            has_status_verdict
+            and (
+                _non_empty_str(verification.get("summary")) is not None
+                or _non_empty_str(verification.get("detail")) is not None
+                or _non_empty_str(verification.get("check")) is not None
+                or status_str in {"verified", "failed"}
+            )
+        )
+    )
+    if (has_bool_verdict or has_status_verdict) and has_evidence:
+        return f"verification:{_short_hash(verification)}"
 
     return None
 
@@ -230,7 +268,7 @@ def _normalize_outcome_value(raw: Any) -> EvidenceOutcome | None:
     return None
 
 
-def _normalize_outcome(event_type: str, payload: Mapping[str, Any]) -> EvidenceOutcome:
+def _normalize_outcome(event_type: str, payload: Mapping[str, Any]) -> EvidenceOutcome | None:
     kind = EVENT_KIND_MAP.get(event_type)
 
     if kind == EvidenceKind.PACKAGE_TEST_RESULT:
@@ -245,7 +283,10 @@ def _normalize_outcome(event_type: str, payload: Mapping[str, Any]) -> EvidenceO
             return EvidenceOutcome.SKIPPED
         return EvidenceOutcome.PASS
 
-    for key in ("outcome", "verdict", "status", "result"):
+    if event_type in ("self_repair.rolled_back", "subagent.failed"):
+        return EvidenceOutcome.FAIL
+
+    for key in ("outcome", "verdict", "status", "state", "result"):
         normalized = _normalize_outcome_value(payload.get(key))
         if normalized is not None:
             return normalized
@@ -261,10 +302,7 @@ def _normalize_outcome(event_type: str, payload: Mapping[str, Any]) -> EvidenceO
             if normalized is not None:
                 return normalized
 
-    if event_type in ("self_repair.rolled_back", "subagent.failed"):
-        return EvidenceOutcome.FAIL
-
-    return EvidenceOutcome.PASS
+    return None
 
 
 def _parse_iso_timestamp(raw: Any) -> float | None:
@@ -306,21 +344,37 @@ class StatusEventIngestor:
         ledger: EvidenceLedger,
         commit_sha: str = "",
         default_producer: str = "jaeger-status",
+        envelope_translator: Callable[[EventEnvelope], EventEnvelope | None] | None = None,
+        verify_receipt_refs: bool = False,
     ) -> None:
         self._graph = graph
         self._ledger = ledger
         self._commit_sha = str(commit_sha or "")
         self._default_producer = _non_empty_str(default_producer) or "jaeger-status"
+        self._envelope_translator = envelope_translator
+        self._verify_receipt_refs = bool(verify_receipt_refs)
+        self._req_module_map: dict[str, tuple[str, ...]] | None = None
 
     def attach(
         self,
         bus: EventBusPort,
         *,
         bus_id: str = "default",
-        session_ids: Sequence[str] = ("default",),
+        session_ids: Sequence[str] | None = None,
     ) -> Callable[[], None]:
         """Replay missed durable history for ``session_ids``, then subscribe to live events."""
-        for session_id in session_ids:
+        if session_ids is None:
+            discovered: list[str] = ["default"]
+            list_sessions_fn = getattr(bus, "session_ids", None)
+            if callable(list_sessions_fn):
+                for sid in list_sessions_fn():
+                    if str(sid) not in discovered:
+                        discovered.append(str(sid))
+            target_sessions: Sequence[str] = tuple(discovered)
+        else:
+            target_sessions = session_ids
+
+        for session_id in target_sessions:
             self.replay_from_bus(bus, bus_id=bus_id, session_id=session_id)
 
         def _handler(envelope: EventEnvelope) -> None:
@@ -343,7 +397,12 @@ class StatusEventIngestor:
             return 0
 
         cursor = self._ledger.get_cursor(bus_id, session_id)
-        envelopes = history_fn(session_id, since_seq=cursor)
+        all_envelopes = history_fn(session_id, since_seq=0)
+        if all_envelopes and max(ev.seq for ev in all_envelopes) < cursor:
+            envelopes = all_envelopes
+            cursor = 0
+        else:
+            envelopes = [ev for ev in all_envelopes if ev.seq > cursor]
         inserted_count = 0
         for ev in envelopes:
             if ev.seq <= cursor:
@@ -361,6 +420,12 @@ class StatusEventIngestor:
         bus_id: str = "default",
     ) -> tuple[Evidence, ...]:
         """Validate and ingest a single ``EventEnvelope``; returns newly inserted ``Evidence``."""
+        if self._envelope_translator is not None:
+            translated = self._envelope_translator(envelope)
+            if translated is None:
+                return ()
+            envelope = translated
+
         kind = EVENT_KIND_MAP.get(envelope.event_type)
         if kind is None:
             return ()
@@ -369,12 +434,16 @@ class StatusEventIngestor:
         receipt_ref = _extract_receipt_ref(envelope.event_type, payload)
         if receipt_ref is None:
             return ()
+        if self._verify_receipt_refs and not self._receipt_ref_resolves(receipt_ref, payload):
+            return ()
 
         modules = self._resolve_target_modules(payload)
         if not modules:
             return ()
 
         outcome = _normalize_outcome(envelope.event_type, payload)
+        if outcome is None:
+            return ()
         commit_sha = (
             _non_empty_str(payload.get("commit_sha"))
             or _non_empty_str(payload.get("git_commit"))
@@ -396,17 +465,9 @@ class StatusEventIngestor:
 
         inserted: list[Evidence] = []
         for module in modules:
-            pkg_hash = self._resolve_package_hash(module, payload)
-            if envelope.seq > 0:
-                idem_key = f"bus:{bus_id}:{envelope.session_id}:{int(envelope.seq)}:{module}"
-            else:
-                idem_key = (
-                    f"event:{envelope.event_type}:{module}:{receipt_ref}:"
-                    f"{outcome.value}:{commit_sha}:{pkg_hash}:{timestamp}"
-                )
-            evidence_id = f"ev-{hashlib.sha256(idem_key.encode('utf-8')).hexdigest()[:16]}"
+            pkg_hash = self._resolve_package_hash(module, payload, evidence_commit=commit_sha, is_live_event=True)
             record = Evidence(
-                evidence_id=evidence_id,
+                evidence_id="",
                 module=module,
                 kind=kind,
                 source=envelope.event_type,
@@ -417,7 +478,7 @@ class StatusEventIngestor:
                 producer=producer,
                 receipt_ref=receipt_ref,
                 details=details,
-                idempotency_key=idem_key,
+                idempotency_key="",
             )
             if self._ledger.append(record):
                 inserted.append(record)
@@ -477,7 +538,9 @@ class StatusEventIngestor:
 
         outcome = _normalize_outcome_value(raw.get("outcome"))
         if outcome is None:
-            outcome = _normalize_outcome_value(raw.get("status")) or EvidenceOutcome.PASS
+            outcome = _normalize_outcome_value(raw.get("status"))
+        if outcome is None:
+            return ()
 
         resolved_commit = (
             str(commit_sha)
@@ -506,11 +569,9 @@ class StatusEventIngestor:
 
         inserted: list[Evidence] = []
         for module in target_modules:
-            pkg_hash = self._resolve_package_hash(module, raw)
-            idem_key = f"receipt:{receipt_ref}:{module}:{resolved_commit}:{pkg_hash}"
-            evidence_id = f"ev-{hashlib.sha256(idem_key.encode('utf-8')).hexdigest()[:16]}"
+            pkg_hash = self._resolve_package_hash(module, raw, evidence_commit=resolved_commit, is_live_event=False)
             record = Evidence(
-                evidence_id=evidence_id,
+                evidence_id="",
                 module=module,
                 kind=EvidenceKind.REGISTRY_RECEIPT,
                 source=str(path),
@@ -521,7 +582,7 @@ class StatusEventIngestor:
                 producer=producer,
                 receipt_ref=receipt_ref,
                 details=details,
-                idempotency_key=idem_key,
+                idempotency_key="",
             )
             if self._ledger.append(record):
                 inserted.append(record)
@@ -560,19 +621,102 @@ class StatusEventIngestor:
             # Keep explicit module names when provided in a test/receipt outside the catalog.
             resolved = explicit
 
+        if not resolved:
+            req_ids = _collect_string_list(payload.get("requirement_ids"))
+            if req_ids:
+                req_map = self._load_requirement_module_map()
+                for rid in req_ids:
+                    for mod in req_map.get(rid, ()) :
+                        if self._graph.get_node(mod) is not None:
+                            resolved.append(mod)
         return tuple(dict.fromkeys(resolved))
 
-    def _resolve_package_hash(self, module: str, payload: Mapping[str, Any]) -> str:
+    def _load_requirement_module_map(self) -> dict[str, tuple[str, ...]]:
+        if self._req_module_map is not None:
+            return self._req_module_map
+        mapping: dict[str, tuple[str, ...]] = {}
+        repo_root = getattr(self._graph, "_repo_root", None)
+        if repo_root is not None:
+            reg_path = Path(repo_root) / "docs" / "requirements" / "master_registry.json"
+            if reg_path.is_file():
+                try:
+                    reg_data = json.loads(reg_path.read_text(encoding="utf-8"))
+                    for req in reg_data.get("requirements") or ():
+                        if not isinstance(req, Mapping):
+                            continue
+                        req_id = _non_empty_str(req.get("id"))
+                        if not req_id:
+                            continue
+                        mods = tuple(
+                            m
+                            for m in _collect_string_list(req.get("modules"))
+                            if self._graph.get_node(m) is not None
+                        )
+                        if mods:
+                            mapping[req_id] = mods
+                except (OSError, ValueError):
+                    logger.debug(
+                        "Failed reading master_registry.json for receipt attribution",
+                        exc_info=True,
+                    )
+        self._req_module_map = mapping
+        return mapping
+
+    def _receipt_ref_resolves(self, receipt_ref: str, payload: Mapping[str, Any]) -> bool:
+        if receipt_ref.startswith(("verification:", "readiness:")):
+            return True
+        if _non_empty_str(payload.get("repair_id")) == receipt_ref:
+            return True
+        if _non_empty_str(payload.get("command")) is not None and any(
+            _is_int(payload.get(f)) for f in ("passed", "failed", "errors", "skipped", "exit_code")
+        ):
+            return True
+        candidate = Path(receipt_ref).expanduser()
+        if candidate.is_file():
+            return True
+        repo_root = getattr(self._graph, "_repo_root", None)
+        if repo_root is not None:
+            root_path = Path(repo_root)
+            if (root_path / receipt_ref).is_file():
+                return True
+            receipts_dir = root_path / "docs" / "evidence" / "receipts"
+            if (receipts_dir / receipt_ref).is_file() or (receipts_dir / f"{receipt_ref}.json").is_file():
+                return True
+        return False
+
+    def _resolve_package_hash(
+        self,
+        module: str,
+        payload: Mapping[str, Any],
+        *,
+        evidence_commit: str = "",
+        is_live_event: bool = True,
+    ) -> str:
         package_hashes = payload.get("package_hashes")
         if isinstance(package_hashes, Mapping):
             specific = _non_empty_str(package_hashes.get(module))
             if specific is not None:
                 return specific
 
-        explicit_hash = _non_empty_str(payload.get("package_hash"))
+        explicit_hash = _non_empty_str(payload.get("package_hash")) or _non_empty_str(
+            payload.get("content_hash")
+        )
         if explicit_hash is not None:
             return explicit_hash
 
+        ev_commit = str(evidence_commit or "").strip()
+        boot_commit = self._commit_sha.strip()
+        if ev_commit:
+            if boot_commit and (
+                ev_commit == boot_commit
+                or ev_commit.startswith(boot_commit)
+                or boot_commit.startswith(ev_commit)
+            ):
+                if self._graph.get_node(module) is not None:
+                    return self._graph.compute_package_hash(module)
+            return ""
+        if not is_live_event:
+            return ""
         if self._graph.get_node(module) is not None:
             return self._graph.compute_package_hash(module)
         return ""

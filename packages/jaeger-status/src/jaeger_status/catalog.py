@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import threading
+import time
 import re
 import tomllib
 from pathlib import Path
@@ -14,9 +16,27 @@ _BACKTICK_RE = re.compile(r"`([^`]+)`")
 _PEP508_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _PEP503_NORM_RE = re.compile(r"[-_.]+")
 
-_EXCLUDED_DIR_NAMES = frozenset({"__pycache__"})
-_EXCLUDED_FILE_NAMES = frozenset({".DS_Store"})
-_EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo"})
+_EXCLUDED_DIR_NAMES = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        ".turbo",
+        ".next",
+        ".cache",
+        "build",
+        "htmlcov",
+        ".tox",
+        ".eggs",
+    }
+)
+_EXCLUDED_FILE_NAMES = frozenset({".DS_Store", "Thumbs.db"})
+_EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo", ".pyd"})
 
 
 def find_repo_root(start: Path | None = None) -> Path:
@@ -214,40 +234,47 @@ def _is_excluded_rel_path(rel_path: Path) -> bool:
     return False
 
 
+_PACKAGE_HASH_CACHE_LOCK = threading.Lock()
+# (signature, digest, computed_at_ns)
+_PACKAGE_HASH_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], str, int]] = {}
+# Git-style racy-clean margin: a cached digest is trusted only when every file
+# mtime is more than this many nanoseconds older than the time the digest was computed.
+_RACY_MTIME_MARGIN_NS = 2_000_000_000
+
+
 def compute_package_content_hash(package_dir: Path) -> str:
-    """Compute a deterministic SHA-256 hex digest over package metadata and source files."""
+    """Compute a deterministic SHA-256 hex digest over all real source, manifests, and tests.
+
+    Uses a stat-signature cache (rel_posix, st_size, st_mtime_ns) so repeated
+    evaluations avoid re-reading unchanged files. The cached digest is reused
+    only when the signature matches and every file mtime is safely older than
+    the time that digest was computed. Otherwise the file bytes are rehashed,
+    so a same-size rewrite that preserves mtime is still detected.
+    """
     root = Path(package_dir)
-    files: list[tuple[str, Path]] = []
+    files: list[tuple[str, Path, int, int]] = []
 
-    for manifest_name in ("pyproject.toml", "package.json"):
-        manifest_path = root / manifest_name
-        if manifest_path.is_file():
-            files.append((manifest_name, manifest_path))
-
-    src_dir = root / "src"
-    if src_dir.is_dir():
-        for file_path in src_dir.rglob("*"):
+    if root.is_dir():
+        for file_path in root.rglob("*"):
             if not file_path.is_file():
                 continue
             rel = file_path.relative_to(root)
             if _is_excluded_rel_path(rel):
                 continue
-            files.append((rel.as_posix(), file_path))
-    else:
-        flat_pkg = root / root.name.replace("-", "_")
-        if flat_pkg.is_dir() and (flat_pkg / "__init__.py").is_file():
-            for file_path in flat_pkg.rglob("*"):
-                if not file_path.is_file():
-                    continue
-                rel = file_path.relative_to(root)
-                if _is_excluded_rel_path(rel):
-                    continue
-                files.append((rel.as_posix(), file_path))
+            st = file_path.stat()
+            files.append((rel.as_posix(), file_path, st.st_size, st.st_mtime_ns))
 
     files.sort(key=lambda item: item[0])
+    cache_key = str(root.resolve()) if root.exists() else str(root)
+    sig = tuple((rel_posix, size, mtime_ns) for rel_posix, _, size, mtime_ns in files)
+
+    with _PACKAGE_HASH_CACHE_LOCK:
+        cached = _PACKAGE_HASH_CACHE.get(cache_key)
+        if cached is not None and cached[0] == sig and _cached_digest_is_trustworthy(sig, cached[2]):
+            return cached[1]
 
     hasher = hashlib.sha256()
-    for rel_posix, file_path in files:
+    for rel_posix, file_path, _, _ in files:
         content = file_path.read_bytes()
         hasher.update(rel_posix.encode("utf-8"))
         hasher.update(b"\x00")
@@ -256,7 +283,22 @@ def compute_package_content_hash(package_dir: Path) -> str:
         hasher.update(content)
         hasher.update(b"\x00")
 
-    return hasher.hexdigest()
+    digest = hasher.hexdigest()
+    with _PACKAGE_HASH_CACHE_LOCK:
+        _PACKAGE_HASH_CACHE[cache_key] = (sig, digest, time.time_ns())
+    return digest
+
+
+def _cached_digest_is_trustworthy(
+    sig: tuple[tuple[str, int, int], ...],
+    computed_at_ns: int,
+) -> bool:
+    """Return True only when every cached file mtime is safely older than computed_at_ns."""
+    threshold = computed_at_ns - _RACY_MTIME_MARGIN_NS
+    for _rel, _size, mtime_ns in sig:
+        if mtime_ns >= threshold:
+            return False
+    return True
 
 
 def discover_repo_packages(repo_root: Path) -> tuple[str, ...]:

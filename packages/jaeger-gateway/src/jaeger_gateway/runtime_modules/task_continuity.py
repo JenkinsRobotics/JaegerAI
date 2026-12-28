@@ -158,11 +158,19 @@ class ScopedToolsetRouter:
         )
         if not self._promoted:
             return plan
-        avail = [str(t).strip() for t in available_tools if str(t or "").strip()]
+        excluded_tools = tuple(getattr(plan, "excluded_tools", ()) or ())
+        excluded_set = {str(nm) for nm, _reason in excluded_tools}
+        avail = [
+            str(t).strip()
+            for t in available_tools
+            if str(t or "").strip() and str(t).strip() not in excluded_set
+        ]
         avail_set = set(avail)
         active = list(plan.active_tools)
         cap = max(6, min(int(max_active), 32))
         for name in self._promoted:
+            if name in excluded_set:
+                continue
             if name in avail_set and name not in active:
                 if len(active) >= cap:
                     evict_idx = next(
@@ -179,7 +187,12 @@ class ScopedToolsetRouter:
                     active.append(name)
         active_set = set(active)
         deferred = tuple(t for t in avail if t not in active_set)
-        return type(plan)(domains=plan.domains, active_tools=tuple(active), deferred_tools=deferred)
+        return type(plan)(
+            domains=plan.domains,
+            active_tools=tuple(active),
+            deferred_tools=deferred,
+            excluded_tools=excluded_tools,
+        )
 
 
 def build_compact_tool_trace(raw_tcs: Any) -> list[dict[str, Any]]:
