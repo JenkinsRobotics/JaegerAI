@@ -411,7 +411,7 @@ async def test_authenticated_phone_transcribe_stream_ws_blocked_when_mic_disable
     _register_audio_stream_routes(
         app,
         require_auth=_allow_auth,
-        synth=lambda _t, **_kw: b"",
+        custom_synth=lambda _t, **_kw: b"",
         transcribe_clip_fn=lambda raw, **_kw: (stt_calls.append(len(raw)) or {"text": "heard it"}),
     )
 
