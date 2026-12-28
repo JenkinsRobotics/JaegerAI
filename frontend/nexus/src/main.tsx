@@ -21,6 +21,7 @@ import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
 import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
+import { installMacMenuBridge } from './shell/macMenuBridge.ts';
 import { composerDraftStore } from './chat/composer-store.ts';
 import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
@@ -231,9 +232,26 @@ function App() {
         }
       },
     });
+    const disposeMacBridge = installMacMenuBridge({
+      onNewChat: () => {
+        setChatRequest({});
+        runtime.navigate('chat');
+      },
+      onOpenSession: (sid) => {
+        setChatRequest({ sid });
+        runtime.navigate('chat');
+      },
+      onOpenActivity: () => {
+        runtime.navigate('work');
+      },
+      onOpenSettings: () => {
+        runtime.navigate('settings');
+      },
+    });
     return () => {
       disposeSizeClass();
       disposeIOSBridge();
+      disposeMacBridge();
       mq?.removeEventListener?.('change', onThemeChange);
       window.removeEventListener('message', onMessage);
       runtime.dispose();
