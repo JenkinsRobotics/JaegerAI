@@ -109,20 +109,20 @@ test('session isolation and origin pinning across tabs', async () => {
     const nav1 = await w.req('/jaeger/action', {
       method: 'POST',
       body: {
-        action: 'supervised-open',
+        action: 'navigate',
         page_id: id1,
         approved_origin: 'https://example.com',
         url: 'https://example.com/page1',
       },
     });
     assert.equal(nav1.status, 200);
-    assert.equal(nav1.data.url, 'https://example.com/page1');
+    assert.equal(nav1.data.pages.find((p) => p.id === id1).url, 'https://example.com/page1');
 
     // Cross-origin navigation on pinned tab1 must fail closed
     const crossOrigin = await w.req('/jaeger/action', {
       method: 'POST',
       body: {
-        action: 'supervised-open',
+        action: 'navigate',
         page_id: id1,
         approved_origin: 'https://evil.example.net',
         url: 'https://evil.example.net/phish',
@@ -142,14 +142,14 @@ test('session isolation and origin pinning across tabs', async () => {
     const nav2 = await w.req('/jaeger/action', {
       method: 'POST',
       body: {
-        action: 'supervised-open',
+        action: 'navigate',
         page_id: id2,
         approved_origin: 'https://docs.example.org',
         url: 'https://docs.example.org/guide',
       },
     });
     assert.equal(nav2.status, 200);
-    assert.equal(nav2.data.url, 'https://docs.example.org/guide');
+    assert.equal(nav2.data.pages.find((p) => p.id === id2).url, 'https://docs.example.org/guide');
   } finally {
     const exit = await w.stop();
     assert.equal(exit.code, 0);
