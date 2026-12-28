@@ -116,12 +116,26 @@ def tool(call_id, tool_name, **args):
     }
 
 
+def _is_compaction_summary_request(messages):
+    if len(messages) != 1 or messages[0].get("role") != "user":
+        return False
+    content = str(messages[0].get("content") or "")
+    return content.startswith("Update the running engineering handoff summary") or (
+        "## Goal & Constraints" in content and "## Exact Next Step" in content
+    )
+
+
 def provider(role, script):
     """Drive a bounded script with only the messages visible to that worker."""
     step = 0
 
     def complete(messages, _options):
         nonlocal step
+        # Context compaction asks the same model for a handoff summary. That side
+        # request is not a scripted turn, so it must not advance the script step
+        # (otherwise the script sees step 4 where it asserts step 3).
+        if _is_compaction_summary_request(messages):
+            return {"content": ""}
         step += 1
         return script(step, messages)
 
@@ -277,6 +291,10 @@ def test_worker_reviews_actual_patch_in_separate_checkout(gateway, defective):
         assert dispatch["verdict"] == "complete", (dispatch, proof)
         assert dispatch["content"] == "Assigned the repair and independent review."
         assert len(jobs) == 2, (dispatch, proof)
+        # Both delegates must have launched before the lead model is swapped:
+        # BackgroundRoute.validate rejects a launch once rt.model is no longer
+        # the captured lead (Inherited model selection changed before launch).
+        assert reviewed.wait(20), "Reviewer never finished"
         rt.model = provider("lead", compare)
         _, turn = rt.coordinator.submit(
             sid,
