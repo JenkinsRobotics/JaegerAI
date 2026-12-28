@@ -29,12 +29,6 @@ dynamic = ["version", "dependencies"]
 # see jaeger_whisper_stt/cli.py.
 jaeger-whisper-stt = "jaeger_whisper_stt.cli:main"
 
-[project.entry-points."jaeger_os.module_roots"]
-# The out-of-tree discover_modules() seam (0.9 step 4 split) — see
-# jaeger_whisper_stt/module_roots.py. JaegerOS finds this WITHOUT ever
-# naming jaeger_whisper_stt; it only knows the group.
-jaeger_whisper_stt = "jaeger_whisper_stt.module_roots:roots"
-
 [tool.setuptools.dynamic]
 version = {attr = "jaeger_whisper_stt.__version__"}
 dependencies = {file = ["requirements.txt"]}
@@ -61,20 +55,4 @@ testpaths = ["jaeger_whisper_stt/tests"]
 markers = [
     "slow: tests that fork real processes or do real network I/O.",
     "model: tests that load the real Whisper model weights.",
-]
-
-[project.optional-dependencies]
-# For a machine with NO framework installed. JaegerOS is not on PyPI,
-# so `jaeger-os>=0.10` alone cannot resolve from nothing.
-#
-# Kept OPTIONAL on purpose: a URL dependency forces pip to reinstall
-# that exact source even when a newer, satisfying jaeger-os is already
-# present. As a normal dependency that silently downgrades the
-# framework under a running app. As an extra, you only get it when you
-# ASK for it, which is exactly when you have nothing to lose.
-#
-#   pip install -e .              framework already present
-#   pip install -e ".[bootstrap]" fresh machine
-bootstrap = [
-  "jaeger-os @ git+https://github.com/JenkinsRobotics/JaegerOS@master",
 ]
