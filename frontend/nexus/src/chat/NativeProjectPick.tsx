@@ -11,14 +11,17 @@ export function NativeProjectPick({
   gateway,
   sessionId,
   offline,
+  onChanged,
 }: {
   gateway: Gateway;
   sessionId: string | null;
   offline: boolean;
+  onChanged?: (cwd: string) => void;
 }) {
   const [available, setAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const noSession = !sessionId;
 
   useEffect(() => {
     setAvailable(isNativeProjectPickerAvailable());
@@ -27,7 +30,7 @@ export function NativeProjectPick({
   if (!available) return null;
 
   const choose = async () => {
-    if (busy || offline) return;
+    if (busy || offline || !sessionId) return;
     setBusy(true);
     setNotice('');
     try {
@@ -38,8 +41,10 @@ export function NativeProjectPick({
         setNotice('Workspace change is not connected.');
         return;
       }
-      await gateway.footer.change(sessionId, chosen);
-      setNotice(chosen);
+      const cwd = await gateway.footer.change(sessionId, chosen);
+      const next = cwd || chosen;
+      setNotice(next);
+      onChanged?.(next);
     } catch (e) {
       setNotice(e instanceof Error && e.message ? e.message : 'Could not change the working folder.');
     } finally {
@@ -51,8 +56,8 @@ export function NativeProjectPick({
     <button
       type="button"
       className="nx-wt-pill"
-      disabled={busy || offline}
-      title={notice || 'Choose working folder with the macOS project picker'}
+      disabled={busy || offline || noSession}
+      title={noSession ? 'Open a chat before choosing a working folder' : notice || 'Choose working folder with the macOS project picker'}
       aria-label="Choose working folder"
       onClick={() => void choose()}
     >

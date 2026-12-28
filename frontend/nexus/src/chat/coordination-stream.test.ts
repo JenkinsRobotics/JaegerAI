@@ -238,4 +238,30 @@ describe('coordination_stream inline dispatcher stream', () => {
     assert.equal(opens, 2);
     client.close();
   });
+
+  it('preserves non-empty content when a live upsert carries an empty content (D-4)', () => {
+    let st = reduce(emptyState(), { type: 'session.selected', sessionId: 'sess_dispatch' });
+    st = reduce(st, {
+      type: 'coordination.stream',
+      sessionId: 'sess_dispatch',
+      messageId: 'msg_keep',
+      content: 'Webhook · Morning brief',
+      createdAt: 1000,
+      metadata: { source: 'coordination_stream', kind: 'routine_wake', routine_id: 'morning-brief', status: 'queued' },
+    });
+    st = reduce(st, {
+      type: 'coordination.stream',
+      sessionId: 'sess_dispatch',
+      messageId: 'msg_keep',
+      content: '',
+      createdAt: 2000,
+      metadata: { source: 'coordination_stream', kind: 'routine_wake', routine_id: 'morning-brief', status: 'completed' },
+    });
+    assert.equal(st.rows.length, 1);
+    assert.equal(st.rows[0].kind, 'message');
+    if (st.rows[0].kind === 'message') {
+      assert.equal(st.rows[0].content, 'Webhook · Morning brief');
+      assert.equal(st.rows[0].metadata?.status, 'completed');
+    }
+  });
 });

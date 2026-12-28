@@ -240,7 +240,12 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       const idx = state.rows.findIndex((r) => r.kind === 'message' && r.id === action.messageId);
       if (idx >= 0) {
         const rows = [...state.rows];
-        rows[idx] = { ...rows[idx], ...nextRow };
+        const previous = rows[idx];
+        const merged = { ...previous, ...nextRow };
+        if (!nextRow.content && previous.kind === 'message' && previous.content) {
+          merged.content = previous.content;
+        }
+        rows[idx] = merged;
         return { ...state, rows };
       }
       return { ...state, rows: [...state.rows, nextRow] };
