@@ -149,21 +149,34 @@ def _validate_requirement_item(
 
 
 
+def _receipt_artifact_paths(receipt: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for key in ("paths", "touched_files"):
+        value = receipt.get(key)
+        if isinstance(value, list):
+            paths.extend(str(item) for item in value if str(item).strip())
+    refs = receipt.get("artifact_refs")
+    if isinstance(refs, list):
+        for entry in refs:
+            if isinstance(entry, dict) and str(entry.get("path") or "").strip():
+                paths.append(str(entry["path"]))
+    return paths
+
+
 def derive_module_status_snapshot(
     registry_path: Path,
     *,
     repo_root: Path | None = None,
 ) -> list[dict[str, Any]]:
-    """Derive deterministic per-requirement module status from committed receipts via jaeger-status."""
+    """Derive module status from committed receipts, using only path-identified packages."""
     from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService, sync_master_registry
-
-    root = _infer_repo_root(registry_path, repo_root)
     from jaeger_status import StatusEventIngestor
 
+    root = _infer_repo_root(registry_path, repo_root)
     graph = ModuleGraph.from_repo(root, compute_hashes=False)
     registry_data = json.loads(Path(registry_path).read_text(encoding="utf-8"))
-    modules_by_requirement = {
-        str(req.get("id") or ""): [str(m) for m in (req.get("modules") or []) if str(m).strip()]
+    evidence_by_requirement = {
+        str(req.get("id") or ""): [str(item) for item in (req.get("test_evidence") or []) if str(item).strip()]
         for req in registry_data.get("requirements") or []
         if isinstance(req, dict)
     }
@@ -180,10 +193,14 @@ def derive_module_status_snapshot(
                     continue
                 if not isinstance(receipt, dict):
                     continue
-                linked_modules: list[str] = []
+                # Normal jaeger-status mapping: explicit module fields and artifact paths.
+                inserted = ingestor.ingest_receipt_file(receipt_path)
+                if inserted:
+                    continue
+                paths = _receipt_artifact_paths(receipt)
                 for rid in receipt.get("requirement_ids") or []:
-                    linked_modules.extend(modules_by_requirement.get(str(rid), []))
-                linked_modules = list(dict.fromkeys(linked_modules))
+                    paths.extend(evidence_by_requirement.get(str(rid), []))
+                linked_modules = list(graph.modules_for_paths(paths))
                 if linked_modules:
                     ingestor.ingest_receipt_file(receipt_path, modules=linked_modules)
             return sync_master_registry(registry_path, service, repo_root=root)
@@ -435,6 +452,8 @@ def compute_scores(data: dict[str, Any], *, repo_root: Path | None = None) -> di
     if isinstance(derived, list):
         out["derived_module_status"] = {
             "status_source": "jaeger-status",
+            "evidence_scope": "committed_receipts_only",
+            "mapping": "receipt module fields and artifact paths, otherwise requirement test_evidence paths that identify a package",
             "requirement_count": len(derived),
             "by_id": {entry["id"]: entry for entry in derived if isinstance(entry, dict) and "id" in entry},
         }
