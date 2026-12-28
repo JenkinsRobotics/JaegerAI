@@ -25,6 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 CORE_PKGS = (
     "jaeger-contracts",
+    "jaeger-status",
     "jaeger-events",
     "jaeger-reliability",
     "jaeger-models",
