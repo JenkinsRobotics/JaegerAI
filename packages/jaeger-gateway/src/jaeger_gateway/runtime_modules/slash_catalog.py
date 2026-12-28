@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 import re
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 logger = logging.getLogger(__name__)
 
@@ -142,6 +142,8 @@ def list_slash_commands(
     *,
     rt: Any = None,
     skills_provider: Callable[[], list[dict[str, Any]]] | None = None,
+    disabled_ids: Sequence[str] = (),
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Return canonical slash commands + discovered skill slash targets for WebUI & clients."""
     commands = [dict(spec) for spec in SLASH_COMMAND_SPECS]
@@ -159,12 +161,16 @@ def list_slash_commands(
             raw_skills = list(discover_skills(rt) or [])
         except Exception:  # noqa: BLE001
             logger.debug("discover_skills failed in list_slash_commands", exc_info=True)
+    from jaeger_skills import is_skill_disabled
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id) if rt is not None else tuple(disabled_ids)
     seen_names = {spec["name"].lower() for spec in SLASH_COMMAND_SPECS}
     for entry in raw_skills:
         if not isinstance(entry, Mapping):
             continue
         raw_name = str(entry.get("name") or entry.get("id") or "").strip()
-        if not raw_name:
+        if not raw_name or is_skill_disabled(raw_name, disabled_ids=eff_disabled):
             continue
         slash_name = raw_name if raw_name.startswith("/") else f"/{raw_name}"
         key = slash_name.lower()
@@ -191,13 +197,20 @@ def list_slash_commands(
 def _discover_skill_index(
     rt: Any = None,
     available_skills: Mapping[str, Mapping[str, Any]] | None = None,
+    *,
+    disabled_ids: Sequence[str] = (),
+    session_id: str | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Build a lowercase skill-name -> metadata map for inline `/<skill-name>` invocation."""
+    from jaeger_skills import is_skill_disabled
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id) if rt is not None else tuple(disabled_ids)
     index: dict[str, dict[str, Any]] = {}
     if isinstance(available_skills, Mapping):
         for k, v in available_skills.items():
             name = str((v.get("name") if isinstance(v, Mapping) else None) or k or "").strip()
-            if name:
+            if name and not is_skill_disabled(name, disabled_ids=eff_disabled):
                 index[name.lower()] = dict(v) if isinstance(v, Mapping) else {"name": name}
         return index
     if rt is None:
@@ -209,7 +222,7 @@ def _discover_skill_index(
             if not isinstance(entry, Mapping):
                 continue
             name = str(entry.get("name") or "").strip()
-            if name and name.lower() not in index:
+            if name and name.lower() not in index and not is_skill_disabled(name, disabled_ids=eff_disabled):
                 index[name.lower()] = dict(entry)
     except Exception:  # noqa: BLE001
         logger.debug("Skill index discovery skipped during inline slash parsing", exc_info=True)
@@ -311,6 +324,8 @@ def extract_inline_slash_commands(
     *,
     rt: Any = None,
     available_skills: Mapping[str, Mapping[str, Any]] | None = None,
+    disabled_ids: Sequence[str] = (),
+    session_id: str | None = None,
 ) -> dict[str, Any] | None:
     """Extract workflow slash commands and `/<skill-name>` invocations from ANY position in ``prompt``."""
     raw = (prompt or "").strip()
@@ -321,7 +336,7 @@ def extract_inline_slash_commands(
     if not raw.startswith("/") and _META_SLASH_QUESTION.match(raw):
         return None
 
-    skill_index = _discover_skill_index(rt=rt, available_skills=available_skills)
+    skill_index = _discover_skill_index(rt=rt, available_skills=available_skills, disabled_ids=disabled_ids, session_id=session_id)
     code_spans = [(m.start(), m.end()) for m in _CODE_SEGMENT_RE.finditer(raw)]
 
     def _in_code(pos: int) -> bool:

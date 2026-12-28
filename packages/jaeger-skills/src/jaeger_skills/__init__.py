@@ -21,6 +21,8 @@ from .retrieval import (
     SkillRetrievalResult,
     discover_skill_references,
     format_relevant_skills_hint,
+    is_skill_disabled,
+    normalize_skill_exclusions,
     load_skill_reference,
     retrieve_relevant_skills,
 )
@@ -81,6 +83,8 @@ __all__ = [
     "ensure_starter_skills",
     "format_ast_report",
     "format_relevant_skills_hint",
+    "is_skill_disabled",
+    "normalize_skill_exclusions",
     "format_sandbox_report",
     "format_scan_report",
     "import_external_agent",

@@ -230,9 +230,28 @@ def _parse_skill_doc(name: str, description: str, skill_md_path: Path) -> _Parse
     return doc
 
 
-def _normalize_exclusions(exclude_names: Iterable[str], disabled_ids: Iterable[str]) -> tuple[bool, set[str]]:
+def _add_excluded_name(excluded: set[str], raw_name: str) -> None:
+    cleaned = str(raw_name or "").strip().lower()
+    if not cleaned:
+        return
+    excluded.add(cleaned)
+    try:
+        canonical = clean_skill_name(cleaned)
+    except ValueError:
+        canonical = ""
+    if canonical:
+        excluded.add(canonical)
+
+
+def normalize_skill_exclusions(
+    exclude_names: Iterable[str] = (),
+    disabled_ids: Iterable[str] = (),
+) -> tuple[bool, set[str]]:
+    """Normalize skill exclusion lists and disabled_ids (skills:index, skills:auto, skill:<name>, bare name)."""
     disabled_all = False
-    excluded = {str(n or "").strip().lower() for n in exclude_names if str(n or "").strip()}
+    excluded: set[str] = set()
+    for n in exclude_names:
+        _add_excluded_name(excluded, str(n or ""))
     for raw in disabled_ids:
         item = str(raw or "").strip().lower()
         if not item:
@@ -240,10 +259,35 @@ def _normalize_exclusions(exclude_names: Iterable[str], disabled_ids: Iterable[s
         if item in _GLOBAL_DISABLE_IDS:
             disabled_all = True
         elif item.startswith("skill:") and len(item) > 6:
-            excluded.add(item[6:].strip())
+            _add_excluded_name(excluded, item[6:].strip())
         elif ":" not in item:
-            excluded.add(item)
+            _add_excluded_name(excluded, item)
     return disabled_all, excluded
+
+
+def is_skill_disabled(
+    name: str,
+    *,
+    disabled_ids: Iterable[str] = (),
+    exclude_names: Iterable[str] = (),
+) -> bool:
+    """Return True when name is blocked by global or per-skill exclusion rules."""
+    disabled_all, excluded = normalize_skill_exclusions(exclude_names=exclude_names, disabled_ids=disabled_ids)
+    if disabled_all:
+        return True
+    raw = str(name or "").strip().lower()
+    if not raw:
+        return False
+    if raw in excluded:
+        return True
+    try:
+        canonical = clean_skill_name(raw)
+    except ValueError:
+        return False
+    return canonical in excluded
+
+
+_normalize_exclusions = normalize_skill_exclusions
 
 
 def _count_present_excluded(
@@ -435,5 +479,5 @@ def format_relevant_skills_hint(result: SkillRetrievalResult, *, max_chars: int 
 
 __all__ = [
     "DEFAULT_MAX_REF_BYTES", "MAX_COMPANION_FILES", "SkillMatch", "SkillRetrievalResult",
-    "discover_skill_references", "format_relevant_skills_hint", "load_skill_reference", "retrieve_relevant_skills",
+    "discover_skill_references", "format_relevant_skills_hint", "is_skill_disabled", "load_skill_reference", "normalize_skill_exclusions", "retrieve_relevant_skills",
 ]

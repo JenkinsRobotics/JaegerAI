@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ from jaeger_skills import (
     clean_skill_name,
     discover_skill_references,
     format_relevant_skills_hint,
+    is_skill_disabled,
     load_skill_reference,
     retrieve_relevant_skills,
 )
@@ -62,10 +64,40 @@ def resolve_skill_stores(
     return stores
 
 
-def _effective_disabled_ids(rt: Any, disabled_ids: Iterable[str]) -> tuple[str, ...]:
+def _global_disabled_skill_ids(state_dir: Path | None) -> tuple[str, ...]:
+    if state_dir is None:
+        return ()
+    path = Path(state_dir) / "phone_bridge_state.json"
+    if not path.is_file():
+        return ()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.debug("Could not read global disabled skills from %s", path, exc_info=True)
+        return ()
+    sec = raw.get("skills_disabled") if isinstance(raw, dict) else None
+    if not isinstance(sec, dict):
+        return ()
+    out: list[str] = []
+    for k, v in sorted(sec.items()):
+        name = str(k or "").strip()
+        if name and v:
+            out.append(name if name.startswith("skill:") else f"skill:{name}")
+    return tuple(out)
+
+
+def effective_disabled_skill_ids(
+    rt: Any,
+    disabled_ids: Iterable[str] = (),
+    *,
+    session_id: str | None = None,
+) -> tuple[str, ...]:
+    """Merge explicit, session-scoped, and global disabled skill identifiers."""
     merged: list[str] = [str(item).strip() for item in disabled_ids if isinstance(item, str) and item.strip()]
-    sid = current_tool_session()
     state_dir = getattr(rt, "state_dir", None)
+    if state_dir is not None:
+        merged.extend(_global_disabled_skill_ids(Path(state_dir)))
+    sid = str(session_id or "").strip() or current_tool_session()
     if sid and state_dir is not None:
         try:
             from ..routes_session_context import session_disabled_context_ids
@@ -74,6 +106,9 @@ def _effective_disabled_ids(rt: Any, disabled_ids: Iterable[str]) -> tuple[str, 
         except (ImportError, OSError, ValueError):
             logger.debug("Could not read session disabled context IDs for %s", sid, exc_info=True)
     return tuple(dict.fromkeys(merged))
+
+
+_effective_disabled_ids = effective_disabled_skill_ids
 
 
 def search_unified_skills_impl(
@@ -115,6 +150,7 @@ def search_unified_skills_impl(
                     "verified_runs": s.verified_runs,
                 }
                 for s in minecraft_skills.retrieve(query, top_k=max(1, cap))
+                if not is_skill_disabled(s.name, disabled_ids=eff_disabled)
             ]
         except Exception:  # noqa: BLE001
             logger.debug("Minecraft skill retrieval failed", exc_info=True)
@@ -143,10 +179,15 @@ def load_unified_skill_bundle(
     workspace: Path | None = None,
     reference_path: str | None = None,
     include_references: bool = False,
+    disabled_ids: Iterable[str] = (),
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Load verified SKILL.md procedure text plus optional companion references."""
-    stores = resolve_skill_stores(rt, workspace=workspace, share_owner_context=True, state_first=True)
     clean_name = clean_skill_name(name)
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
+    if is_skill_disabled(clean_name, disabled_ids=eff_disabled):
+        raise PermissionError(f"Skill {clean_name!r} is disabled and cannot be loaded into context.")
+    stores = resolve_skill_stores(rt, workspace=workspace, share_owner_context=True, state_first=True)
     loaded_text: str | None = None
     loaded_dir: Path | None = None
     loaded_source = ""
@@ -207,6 +248,7 @@ def load_unified_skill_bundle(
 
 
 __all__ = [
+    "effective_disabled_skill_ids",
     "load_unified_skill_bundle",
     "resolve_skill_stores",
     "search_unified_skills_impl",

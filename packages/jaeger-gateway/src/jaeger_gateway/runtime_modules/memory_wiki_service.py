@@ -368,15 +368,14 @@ def skills_index_prompt_block(
         if not os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("JAEGER_SHARED_SKILLS_DIR"):
             stores.append(("shared", _shared_skills_parent(), True))
 
-    excluded = tuple(
-        sorted(
-            item[6:]
-            for item in disabled_ids
-            if isinstance(item, str) and item.startswith("skill:") and len(item) > 6
-        )
-    )
-    if "skills:index" in set(disabled_ids):
+    from jaeger_skills import normalize_skill_exclusions
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids)
+    disabled_all, excluded_set = normalize_skill_exclusions(disabled_ids=eff_disabled)
+    if disabled_all:
         return ""
+    excluded = tuple(sorted(excluded_set))
 
     mtime_sig: list[tuple[str, float]] = []
     for _, root, _ in stores:
@@ -411,7 +410,20 @@ def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
     return WorkspaceSkillStore(rt.state_dir).evolve(name=name, markdown=markdown)
 
 
-def load_unified_skill(rt: Any, *, name: str, workspace: Path | None = None) -> str:
+def load_unified_skill(
+    rt: Any,
+    *,
+    name: str,
+    workspace: Path | None = None,
+    disabled_ids: Iterable[str] = (),
+    session_id: str | None = None,
+) -> str:
+    from jaeger_skills import is_skill_disabled
+    from .skill_activation_service import effective_disabled_skill_ids
+
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
+    if is_skill_disabled(name, disabled_ids=eff_disabled):
+        raise PermissionError(f"Skill {name!r} is disabled and cannot be loaded into context.")
     for root, allow_symlinks in (
         (rt.state_dir, False),
         (workspace or rt.workspace, False),
