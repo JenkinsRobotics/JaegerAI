@@ -408,6 +408,7 @@ DEFAULT_DOMAIN_TOOLSETS: tuple[DomainToolset, ...] = (
         prefixes=("session_", "goal_", "task_board"),
         patterns=_rx(
             r"\b(?:persistent\s+goal|project\s+goals?|top-priority\s+.*goal|work\s+plan|task\s*board|kanban|backlog\s+cards?|board\s+items?|open\s+tasks?|queued\s+tasks?|scheduled?\s+(?:a\s+)?(?:recurring\s+)?job|cron|routines?|automations?|recurring|follow[\s-]?ups?|live\s+pages?)\b",
+            r"\b(?:multi[\s-]?step\s+)?project\s+plans?\b",
             r"\b(?:focus\s+threads?|chat\s+sidebar|past\s+chat\s+sessions?|chat\s+sessions?|delete\s+old\s+.*threads?|restart\s+gateway)\b",
         ),
     ),
@@ -550,6 +551,12 @@ class DomainToolsetRouter:
         # Keep discovery and the two core prompt tools reachable in a crowded domain.
         for name in ("tool_search", "tool_describe", "tool_call", "self_health", "ask_user"):
             _add(name)
+
+        # Project-plan requests also match the coding domain ("create ... project"),
+        # whose exact tools can fill the 24-schema cap before work-plan tools.
+        if re.search(r"\b(?:multi[\s-]?step\s+)?project\s+plans?\b", prompt_text or "", re.IGNORECASE):
+            for name in ("propose_work_plan", "task_board_list", "task_board_update"):
+                _add(name)
 
         # Select the explicit controls from every matching domain before any broad prefix.
         matched = []

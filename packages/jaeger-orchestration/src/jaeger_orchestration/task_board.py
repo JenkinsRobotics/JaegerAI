@@ -2314,6 +2314,7 @@ class TaskBoardDispatcher:
         self._wake_event: asyncio.Event | None = None
         self._task: asyncio.Task[None] | None = None
         self._last_continuation_audit: dict[str, Any] = {}
+        self._last_unaccounted_goal_ids: frozenset[str] | None = None
         self._board.on_change(self.poke)
 
     def poke(self) -> None:
@@ -2447,8 +2448,11 @@ class TaskBoardDispatcher:
             for blocker in continuation.get("orphaned_blockers", ()):
                 self._board.record_orphan_blocker(blocker["goal_id"], blocker["reason"], now=t)
             self._board.resolve_cleared_orphan_blockers(orphaned_ids, now=t)
-            if not continuation["ok"]:
-                logger.warning("Goal continuation unaccounted goals: %s", continuation["unaccounted_goal_ids"])
+            unaccounted = frozenset(str(g) for g in continuation.get("unaccounted_goal_ids", ()))
+            if unaccounted != (self._last_unaccounted_goal_ids or frozenset()):
+                if unaccounted:
+                    logger.warning("Goal continuation unaccounted goals: %s", sorted(unaccounted))
+                self._last_unaccounted_goal_ids = unaccounted
             return {
                 "reconciled": reconciled,
                 "reclaimed": reclaim_out["reclaimed"],

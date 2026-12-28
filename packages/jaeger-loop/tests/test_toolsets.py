@@ -216,3 +216,22 @@ def test_mcp_and_newly_wired_domains_auto_promote_under_24_cap():
         plan = router.select(prompt, available_tools=catalog)
         assert "inspect_image" in plan.active_tools
         assert len(plan.active_tools) <= 24
+
+
+def test_project_plan_request_activates_work_plan_tools_under_24_cap() -> None:
+    from jaeger_loop.toolsets import DEFAULT_DOMAIN_TOOLSETS
+
+    names: list[str] = []
+    for domain in DEFAULT_DOMAIN_TOOLSETS:
+        names.extend(domain.exact_tools)
+    available = list(dict.fromkeys(names))
+    router = DomainToolsetRouter()
+    plan = router.select(
+        "Create a multi-step project plan for the website project",
+        available_tools=available,
+    )
+    assert len(plan.active_tools) <= 24
+    for name in ("propose_work_plan", "task_board_list", "task_board_update"):
+        assert name in plan.active_tools
+    hello = router.select("hello there", available_tools=available)
+    assert "propose_work_plan" not in hello.active_tools

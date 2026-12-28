@@ -752,3 +752,69 @@ def test_dispatcher_releases_working_item_with_zero_holder_since(tmp_path: Path)
     dispatcher = _dispatcher_for(board)
     out = dispatcher.tick_once(now=time.time() + 120.0)
     assert item_id in out["reclaimed"]
+
+
+def test_unaccounted_goal_warning_logs_only_when_the_set_changes(tmp_path: Path, caplog) -> None:
+    import logging
+
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id="proj_warn",
+        title="Warn once",
+        owner="swe",
+        steps=[{"key": "s1", "title": "Only", "brief": "Write only.txt", "owner": "swe", "deliverables": ["only.txt"]}],
+        auto_run=True,
+    )
+    item_id = plan["item_ids"][0]
+    board.move(item_id, "take", actor_kind="dispatcher", bot_id="swe")
+    board.move(item_id, "failed", actor_kind="dispatcher", text="could not finish")
+    dispatcher = _dispatcher_for(board)
+    with caplog.at_level(logging.WARNING, logger="jaeger_orchestration.task_board"):
+        dispatcher.tick_once(now=6000.0)
+        dispatcher.tick_once(now=6008.0)
+        dispatcher.tick_once(now=6016.0)
+    warnings = [rec for rec in caplog.records if "Goal continuation unaccounted goals" in rec.getMessage()]
+    assert len(warnings) == 1
+
+    board.move(item_id, "reopen", actor_kind="owner")
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="jaeger_orchestration.task_board"):
+        dispatcher.tick_once(now=6024.0)
+        if board.get(item_id).state == "ready":
+            board.move(item_id, "take", actor_kind="dispatcher", bot_id="swe")
+        board.move(item_id, "failed", actor_kind="dispatcher", text="failed again")
+        dispatcher.tick_once(now=6032.0)
+        dispatcher.tick_once(now=6040.0)
+    warnings = [rec for rec in caplog.records if "Goal continuation unaccounted goals" in rec.getMessage()]
+    assert len(warnings) == 1
+
+
+def test_suggested_project_plan_summary_includes_stored_steps(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    plan = create_project_plan(
+        board,
+        project_id="proj_suggested",
+        title="Suggested steps",
+        owner="swe",
+        steps=[
+            {"key": "s1", "title": "Design", "brief": "Write design.md", "owner": "swe", "deliverables": ["design.md"]},
+            {
+                "key": "s2",
+                "title": "Build",
+                "brief": "Write build.txt",
+                "owner": "swe",
+                "deliverables": ["build.txt"],
+                "depends_on": ["s1"],
+            },
+        ],
+        auto_run=False,
+    )
+    assert plan["state"] == "suggested"
+    assert plan["item_ids"] == []
+    summary = get_project_execution_summary(board, "proj_suggested")
+    steps = summary["plans"][0]["steps"]
+    assert [step["key"] for step in steps] == ["s1", "s2"]
+    assert steps[0]["title"] == "Design"
+    assert steps[1]["depends_on"] == ["s1"]
+    assert steps[0]["deliverables"]

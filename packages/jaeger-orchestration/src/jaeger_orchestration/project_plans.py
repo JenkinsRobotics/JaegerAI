@@ -381,7 +381,31 @@ def get_project_execution_summary(
     plan_views: list[dict[str, Any]] = []
     for plan in plans:
         steps: list[dict[str, Any]] = []
-        for iid in plan.get("item_ids") or ():
+        item_ids = list(plan.get("item_ids") or ())
+        if not item_ids:
+            for spec in plan.get("items") or ():
+                if not isinstance(spec, Mapping):
+                    continue
+                completion = spec.get("completion") if isinstance(spec.get("completion"), Mapping) else {}
+                artifacts = list((completion or {}).get("artifacts") or ())
+                step_owner = str(spec.get("for_bot") or (spec.get("labels") or {}).get("step_owner") or "")
+                if step_owner:
+                    owners.add(step_owner)
+                steps.append({
+                    "item_id": "",
+                    "key": str(spec.get("key") or ""),
+                    "title": str(spec.get("title") or ""),
+                    "owner": step_owner,
+                    "state": "suggested",
+                    "depends_on": list(spec.get("needs") or ()),
+                    "deliverables": artifacts,
+                    "verification": {},
+                    "live_deliverable_check": None,
+                    "attempts": 0,
+                    "later_at": None,
+                    "result": "",
+                })
+        for iid in item_ids:
             item = board.get(iid)
             if item is None:
                 continue
