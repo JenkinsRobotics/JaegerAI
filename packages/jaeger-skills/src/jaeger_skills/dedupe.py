@@ -1,0 +1,206 @@
+"""Canonical slugging and creation-time deduplication for auto-learned skills."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Iterable, Sequence
+
+from .store import clean_skill_name
+
+_TOKEN_SPLIT_RE = re.compile(r"[^a-z0-9]+")
+_FRONTMATTER_NAME_RE = re.compile(r"(?m)^name:\s*\S+\s*$")
+_H1_RE = re.compile(r"(?m)^#\s+\S+\s*$")
+
+_TOKEN_ALIASES: dict[str, str] = {
+    "py": "python",
+    "python3": "python",
+    "python2": "python",
+    "pip3": "pip",
+    "tsx": "ts",
+    "typescript": "ts",
+    "jsx": "js",
+    "javascript": "js",
+    "mjs": "js",
+    "cjs": "js",
+    "npm": "node",
+    "npx": "node",
+    "pnpm": "node",
+    "yarn": "node",
+    "nodejs": "node",
+    "jest": "vitest",
+    "markdown": "md",
+    "yml": "yaml",
+    "htm": "html",
+    "scss": "css",
+    "sass": "css",
+}
+
+_NOISE_TOKENS: frozenset[str] = frozenset({
+    "learned", "auto", "other", "tool", "shell", "load", "workspace",
+    "skill", "skills", "search", "web", "fetch", "read", "write", "edit",
+    "file", "files", "memory", "recall", "remember", "run", "check",
+    "verify", "verified", "procedure", "engineering", "project", "source",
+    "using", "with", "and", "for", "the", "when", "use", "modifying",
+    "validating", "changes",
+})
+
+_AUTO_SKILL_MARKERS = ("procedural-v2", "auto-captured", "autodream")
+
+
+def _normalize_token(raw: str) -> str:
+    tok = str(raw or "").strip().lower().lstrip(".")
+    if not tok:
+        return ""
+    tok = _TOKEN_ALIASES.get(tok, tok)
+    if tok in _NOISE_TOKENS or len(tok) < 2:
+        return ""
+    return tok
+
+
+def canonicalize_learned_tokens(
+    exts: Iterable[str] = (),
+    cmds: Iterable[str] = (),
+) -> tuple[str, ...]:
+    """Return sorted, alias-normalized concrete engineering tokens for a learned skill."""
+    tokens: set[str] = set()
+    for raw in (*exts, *cmds):
+        for part in _TOKEN_SPLIT_RE.split(str(raw or "").lower()):
+            norm = _normalize_token(part)
+            if norm:
+                tokens.add(norm)
+    return tuple(sorted(tokens))
+
+
+def canonicalize_learned_slug(
+    exts: Sequence[str] = (),
+    cmds: Sequence[str] = (),
+    *,
+    max_tokens: int = 3,
+) -> str:
+    """Build an order-independent canonical slug for a learned-* skill.
+
+    Returns empty string when no concrete engineering tokens exist, preventing
+    raw tool-call traces from being saved as skills.
+    """
+    tokens = canonicalize_learned_tokens(exts, cmds)
+    if not tokens:
+        return ""
+    chosen = tokens[: max(1, int(max_tokens))]
+    slug = "-".join(chosen)[:40].strip("-")
+    if not slug:
+        return ""
+    try:
+        return clean_skill_name(slug)
+    except ValueError:
+        return ""
+
+
+def _slug_tokens_from_name(name: str) -> set[str]:
+    stem = str(name or "").strip().lower()
+    if stem.startswith("learned-"):
+        stem = stem[len("learned-") :]
+    out: set[str] = set()
+    for part in _TOKEN_SPLIT_RE.split(stem):
+        norm = _normalize_token(part)
+        if norm:
+            out.add(norm)
+    return out
+
+
+def _body_tokens(markdown: str) -> set[str]:
+    out: set[str] = set()
+    for part in _TOKEN_SPLIT_RE.split(str(markdown or "").lower()):
+        norm = _normalize_token(part)
+        if norm and len(norm) >= 3:
+            out.add(norm)
+    return out
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def _is_auto_learned_markdown(markdown: str) -> bool:
+    header = str(markdown or "").partition("\n---\n")[0]
+    return any(marker in header for marker in _AUTO_SKILL_MARKERS)
+
+
+def retitle_skill_markdown(markdown: str, target_name: str) -> str:
+    """Rewrite frontmatter name and top-level heading to target_name."""
+    updated = _FRONTMATTER_NAME_RE.sub(f"name: {target_name}", markdown, count=1)
+    updated = _H1_RE.sub(f"# {target_name}", updated, count=1)
+    return updated
+
+
+def find_near_duplicate_learned_skill(
+    store_root: Path,
+    candidate_name: str,
+    candidate_md: str,
+    *,
+    slug_overlap_threshold: float = 0.66,
+    body_similarity_threshold: float = 0.72,
+) -> str | None:
+    """Return an existing auto-learned learned-* skill name if candidate is a near-duplicate.
+
+    Manual skills (those without auto-learned markers) are never matched.
+    """
+    skills_dir = store_root if store_root.name == "skills" else (store_root / "skills")
+    if not skills_dir.is_dir():
+        return None
+
+    cand_clean = clean_skill_name(candidate_name)
+    cand_slug_tokens = _slug_tokens_from_name(cand_clean)
+    cand_body = _body_tokens(candidate_md)
+
+    best_name: str | None = None
+    best_score = 0.0
+
+    for child in sorted(skills_dir.iterdir()):
+        if not child.is_dir() or child.is_symlink():
+            continue
+        existing_name = child.name.strip().lower()
+        if not existing_name.startswith("learned-"):
+            continue
+        md_path = child / "SKILL.md"
+        if not md_path.is_file() or md_path.is_symlink():
+            continue
+        try:
+            existing_md = md_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if not _is_auto_learned_markdown(existing_md):
+            continue
+
+        if existing_name == cand_clean:
+            return existing_name
+
+        ex_slug_tokens = _slug_tokens_from_name(existing_name)
+        if cand_slug_tokens and ex_slug_tokens:
+            if cand_slug_tokens == ex_slug_tokens:
+                return existing_name
+            slug_jacc = _jaccard(cand_slug_tokens, ex_slug_tokens)
+            smaller = min(len(cand_slug_tokens), len(ex_slug_tokens))
+            containment = len(cand_slug_tokens & ex_slug_tokens) / smaller if smaller else 0.0
+            if slug_jacc >= slug_overlap_threshold or (smaller >= 2 and containment >= 1.0 and slug_jacc >= 0.5):
+                if slug_jacc > best_score:
+                    best_score = slug_jacc
+                    best_name = existing_name
+                continue
+
+        body_jacc = _jaccard(cand_body, _body_tokens(existing_md))
+        if body_jacc >= body_similarity_threshold and body_jacc > best_score:
+            best_score = body_jacc
+            best_name = existing_name
+
+    return best_name
+
+
+__all__ = [
+    "canonicalize_learned_slug",
+    "canonicalize_learned_tokens",
+    "find_near_duplicate_learned_skill",
+    "retitle_skill_markdown",
+]

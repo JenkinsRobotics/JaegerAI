@@ -269,15 +269,25 @@ def read_auto_skill(rt: Any, name: str) -> str | None:
 
 
 def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
+    from jaeger_skills import find_near_duplicate_learned_skill, retitle_skill_markdown
+
     store = WorkspaceSkillStore(rt.state_dir)
+    target_name = name
+    target_md = markdown
+    if str(name or "").strip().lower().startswith("learned-"):
+        dup = find_near_duplicate_learned_skill(Path(rt.state_dir), name, markdown)
+        if dup:
+            target_name = dup
+            target_md = retitle_skill_markdown(markdown, dup)
+            return store.evolve(name=target_name, markdown=target_md)
     try:
-        return store.save(name=name, markdown=markdown)
+        return store.save(name=target_name, markdown=target_md)
     except Exception:
-        existing = read_auto_skill(rt, name)
+        existing = read_auto_skill(rt, target_name)
         if existing is not None and (
             "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
         ):
-            return store.evolve(name=name, markdown=markdown)
+            return store.evolve(name=target_name, markdown=target_md)
         raise
 
 
@@ -296,10 +306,9 @@ def synthesize_procedural_skill(evidence: Mapping[str, Any]) -> dict[str, str] |
     if not recovered and not (cmds and verified_after_edit and tool_count >= 4):
         return None
 
-    label_parts = [p.lstrip(".") for p in [*exts[:2], *cmds[:2]] if p]
-    if not label_parts:
-        label_parts = [t.replace("_", "-") for t in seq[:3]]
-    slug = "-".join(label_parts)[:40].strip("-")
+    from jaeger_skills import canonicalize_learned_slug
+
+    slug = canonicalize_learned_slug(exts, cmds, max_tokens=3)
     if not slug:
         return None
     skill_name = f"learned-{slug}"

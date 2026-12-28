@@ -17,6 +17,7 @@ improves without slowing down interactive responses:
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 import re
 import threading
 import time
@@ -384,7 +385,13 @@ class PostTaskReflector:
                 self._skill_evolver(skill_name, skill_md)
             else:
                 assert self._skill_saver is not None
-                self._skill_saver(skill_name, skill_md)
+                saved = self._skill_saver(skill_name, skill_md)
+                if isinstance(saved, Path):
+                    cand = saved.parent.name if saved.name == "SKILL.md" else saved.name
+                    if cand.strip():
+                        skill_name = cand.strip()
+                elif isinstance(saved, str) and saved.strip():
+                    skill_name = saved.strip()
             with self._lock:
                 self._captured_signatures.add(sig)
             return skill_name

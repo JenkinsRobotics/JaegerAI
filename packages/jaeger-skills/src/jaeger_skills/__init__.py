@@ -1,6 +1,12 @@
 """jaeger-skills — Standalone skill frontmatter, security scanner, AST audit, linter & 3-way merge."""
 
 from . import importer, skill_linter, skill_sandbox_probe, skills_ast_audit, skills_guard
+from .dedupe import (
+    canonicalize_learned_slug,
+    canonicalize_learned_tokens,
+    find_near_duplicate_learned_skill,
+    retitle_skill_markdown,
+)
 from .importer import (
     KNOWN_AGENT_SOURCES,
     AgentImportReport,
@@ -76,7 +82,11 @@ __all__ = [
     "WorkspaceSkillStore",
     "ast_scan_path",
     "build_skills_index_prompt",
+    "canonicalize_learned_slug",
+    "canonicalize_learned_tokens",
     "clean_skill_name",
+    "find_near_duplicate_learned_skill",
+    "retitle_skill_markdown",
     "discover_external_agents",
     "discover_safe_skill_entries",
     "discover_skill_references",
