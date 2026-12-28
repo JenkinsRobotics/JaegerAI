@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import subprocess
 from collections.abc import Callable
 from typing import Any
 
@@ -133,7 +134,7 @@ def register_chat_audio_routes(
                 audio_bytes, mime_type, provider, sample_rate = await asyncio.to_thread(
                     synthesize_audio, text, voice=voice, fmt=fmt,
                 )
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             logger.warning("chat audio speech synthesis failed", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
         b64 = base64.b64encode(audio_bytes).decode("ascii")

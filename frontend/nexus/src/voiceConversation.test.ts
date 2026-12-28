@@ -145,3 +145,123 @@ test('createSpeakStreamPlayer streams PCM chunks over WS and sends barge_in imme
   assert.equal(played.length, 1);
   player.close();
 });
+
+
+test('multi-sentence speakSentence waits for sentence 1 before sending sentence 2 and speaking returns to false', async () => {
+  const sentFrames: string[] = [];
+  const speakingEvents: boolean[] = [];
+  let fakeWs!: SpeakStreamSocketLike;
+
+  const player = createSpeakStreamPlayer({
+    openSocket: () => {
+      fakeWs = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data: string) { sentFrames.push(data); },
+        close() { fakeWs.readyState = 3; },
+      };
+      queueMicrotask(() => {
+        fakeWs.readyState = 1;
+        fakeWs.onopen?.({} as never);
+      });
+      return fakeWs;
+    },
+    playPcm: () => {},
+    stopPlayback: () => {},
+  });
+
+  const streamer = createSentenceStreamer({
+    synthesize: async (sentence) => {
+      await player.speakSentence(sentence, 'af_heart');
+      return {};
+    },
+    playPcm: () => {},
+    onSpeakingChange: (s) => speakingEvents.push(s),
+  });
+
+  streamer.pushDelta('First sentence is definitely long enough to emit right away. ');
+  streamer.pushDelta('Second sentence is also long enough to emit right away. ');
+  streamer.flush();
+  await new Promise((r) => setTimeout(r, 20));
+
+  const speaksBeforeDone = sentFrames.filter((f) => JSON.parse(f).type === 'speak');
+  assert.equal(speaksBeforeDone.length, 1);
+  assert.equal(JSON.parse(speaksBeforeDone[0]).text, 'First sentence is definitely long enough to emit right away.');
+
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'done' }) } as MessageEvent);
+  await new Promise((r) => setTimeout(r, 20));
+  const speaksAfterFirst = sentFrames.filter((f) => JSON.parse(f).type === 'speak');
+  assert.equal(speaksAfterFirst.length, 2);
+  assert.equal(JSON.parse(speaksAfterFirst[1]).text, 'Second sentence is also long enough to emit right away.');
+
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'done' }) } as MessageEvent);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(speakingEvents.at(-1), false);
+  player.close();
+});
+
+test('bargeIn clears queued speakSentence calls so later sentences are never sent', async () => {
+  const sentFrames: string[] = [];
+  let fakeWs!: SpeakStreamSocketLike;
+  const player = createSpeakStreamPlayer({
+    openSocket: () => {
+      fakeWs = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data: string) { sentFrames.push(data); },
+        close() { fakeWs.readyState = 3; },
+      };
+      queueMicrotask(() => {
+        fakeWs.readyState = 1;
+        fakeWs.onopen?.({} as never);
+      });
+      return fakeWs;
+    },
+    playPcm: () => {},
+    stopPlayback: () => {},
+  });
+
+  const first = player.speakSentence('First sentence is definitely long enough to emit right away.');
+  const second = player.speakSentence('Second sentence is also long enough to emit right away.');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sentFrames.filter((f) => JSON.parse(f).type === 'speak').length, 1);
+
+  player.bargeIn();
+  await Promise.all([first, second]);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(sentFrames.filter((f) => JSON.parse(f).type === 'speak').length, 1);
+  assert.deepEqual(JSON.parse(sentFrames.at(-1)!), { type: 'barge_in' });
+  player.close();
+});
+
+test('HTTP fallback speakSentence serializes sentences instead of aborting the first', async () => {
+  const started: string[] = [];
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const player = createSpeakStreamPlayer({
+    fallbackSpeak: async (text) => {
+      started.push(text);
+      if (started.length === 1) await firstGate;
+      return { pcm: 'AAAA', rate: 24000 };
+    },
+    playPcm: () => {},
+    stopPlayback: () => {},
+  });
+  const first = player.speakSentence('First sentence is definitely long enough to emit right away.');
+  const second = player.speakSentence('Second sentence is also long enough to emit right away.');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(started, ['First sentence is definitely long enough to emit right away.']);
+  releaseFirst();
+  await Promise.all([first, second]);
+  assert.deepEqual(started, [
+    'First sentence is definitely long enough to emit right away.',
+    'Second sentence is also long enough to emit right away.',
+  ]);
+  player.close();
+});

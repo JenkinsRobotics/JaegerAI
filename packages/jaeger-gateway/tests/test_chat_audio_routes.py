@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import threading
 import time
+from pathlib import Path
 
 from aiohttp import WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
@@ -261,3 +263,145 @@ def test_hallucination_filter_catches_amara_org_and_sentence_splitter():
     assert is_whisper_hallucination("Subtitles by Amara.org community") is True
     chunks = split_speech_sentences("First sentence is here. Second sentence follows right after! Third one?")
     assert len(chunks) >= 2
+
+
+def test_speak_stream_delivers_more_than_sixteen_chunks_and_done(monkeypatch):
+    """Regression for D-2: >16 PCM chunks must all arrive and the stream must send done."""
+    import jaeger_gateway.compat.hermes.phone_api_local_models as lm_mod
+    from jaeger_gateway.compat.hermes.phone_api_local_models import (
+        register_phone_local_models_and_audio_routes,
+    )
+
+    monkeypatch.setattr(lm_mod, "kokoro_mlx_available", lambda: True)
+
+    def _many_chunks(text: str, *, voice: str = "", cancel_event: threading.Event | None = None):
+        for i in range(25):
+            yield bytes([i, 0]) * 4, 24000, "kokoro_mlx"
+
+    monkeypatch.setattr(lm_mod, "synthesize_pcm_stream", _many_chunks)
+
+    async def _run():
+        app = web.Application()
+
+        async def _allow(_req: web.Request) -> str:
+            return "dev-test"
+
+        register_phone_local_models_and_audio_routes(app, require_auth=_allow)
+        async with TestClient(TestServer(app)) as client, client.ws_connect("/api/audio/speak-stream") as ws:
+            await ws.send_json({"type": "speak", "text": "Long streamed reply.", "format": "pcm"})
+            meta = await asyncio.wait_for(ws.receive_json(), timeout=3)
+            assert meta["type"] == "meta"
+            frames = []
+            done = None
+            while True:
+                msg = await asyncio.wait_for(ws.receive(), timeout=3)
+                if msg.type == WSMsgType.BINARY:
+                    frames.append(msg.data)
+                    continue
+                if msg.type == WSMsgType.TEXT:
+                    payload = json.loads(msg.data)
+                    if payload.get("type") == "done":
+                        done = payload
+                        break
+                    raise AssertionError(payload)
+                raise AssertionError(msg.type)
+            assert len(frames) == 25
+            assert [frame[0] for frame in frames] == list(range(25))
+            assert done is not None and done["type"] == "done"
+            assert done["bytes"] == sum(len(frame) for frame in frames)
+
+    asyncio.run(_run())
+
+
+def test_macos_say_omits_kokoro_voice_id(monkeypatch, tmp_path):
+    """Regression for D-3: Kokoro voice IDs must not be passed to macOS say -v."""
+    import jaeger_gateway.local_voice_mlx as mlx_mod
+
+    calls = []
+
+    def _fake_which(name: str):
+        return f"/usr/bin/{name}"
+
+    def _fake_run(cmd, **kwargs):
+        calls.append(list(cmd))
+        if "-o" in cmd:
+            Path(cmd[cmd.index("-o") + 1]).write_bytes(b"aiff")
+        else:
+            Path(cmd[-1]).write_bytes(b"mp3-bytes")
+        class _Proc:
+            stdout = b"mp3-bytes"
+        return _Proc()
+
+    monkeypatch.setattr(mlx_mod.shutil, "which", _fake_which)
+    monkeypatch.setattr(mlx_mod.subprocess, "run", _fake_run)
+    monkeypatch.delenv("JAEGER_VOICE_TTS_VOICE", raising=False)
+
+    out = mlx_mod.synthesize_macos_say_mp3("Hello fallback", voice="af_heart")
+    assert out == b"mp3-bytes"
+    say_cmd = calls[0]
+    assert "-v" not in say_cmd
+    assert "af_heart" not in say_cmd
+
+    calls.clear()
+    mlx_mod.synthesize_macos_say_mp3("Hello fallback", voice="Samantha")
+    assert "-v" in calls[0]
+    assert "Samantha" in calls[0]
+
+
+def test_speak_route_returns_json_error_on_subprocess_failure(monkeypatch):
+    """Regression for D-3: subprocess failures become a JSON 500 instead of escaping."""
+    import subprocess as sp
+
+    def _boom(text: str, *, voice: str = "") -> bytes:
+        raise sp.CalledProcessError(1, ["say"])
+
+    async def _run():
+        app = web.Application()
+        policy = GatewayAuthPolicy(allow_loopback_unauthenticated=True)
+        register_chat_audio_routes(app, policy=policy, synthesize_fn=_boom)
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.post("/api/audio/speak", json={"text": "Hello"})
+            assert resp.status == 500
+            body = await resp.json()
+            assert body["ok"] is False
+            assert body["error"]
+
+    asyncio.run(_run())
+
+
+def test_kokoro_lock_held_during_stream_and_released_on_cancel(monkeypatch):
+    """Regression for D-4: shared Kokoro pipeline runs under _kokoro_lock and releases it."""
+    import jaeger_gateway.local_voice_mlx as mlx_mod
+    import numpy as np
+
+    seen = []
+
+    class _Result:
+        def __init__(self):
+            self.audio = np.zeros(16, dtype=np.float32)
+
+    class _Engine:
+        voice = "af_heart"
+        sample_rate = 24000
+
+        def _pipeline(self, sentence, voice="", speed=1.0):
+            seen.append(mlx_mod._kokoro_lock.locked())
+            yield _Result()
+            seen.append(mlx_mod._kokoro_lock.locked())
+            yield _Result()
+
+    monkeypatch.setattr(mlx_mod, "_get_kokoro_engine", lambda: _Engine())
+
+    chunks = list(mlx_mod.synthesize_pcm_stream("Hello lock."))
+    assert len(chunks) == 2
+    assert seen and all(seen)
+    assert mlx_mod._kokoro_lock.locked() is False
+
+    cancel = threading.Event()
+    stream = mlx_mod.synthesize_pcm_stream("Hello lock.", cancel_event=cancel)
+    first = next(stream)
+    assert first[2] == "kokoro_mlx"
+    assert mlx_mod._kokoro_lock.locked() is True
+    cancel.set()
+    stream.close()
+    assert mlx_mod._kokoro_lock.locked() is False

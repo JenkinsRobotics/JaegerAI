@@ -148,18 +148,22 @@ def synthesize_pcm_stream(
     for sentence in sentences:
         if cancel_event is not None and cancel_event.is_set():
             return
-        for res in eng._pipeline(sentence, voice=chosen_voice, speed=1.0):
-            if cancel_event is not None and cancel_event.is_set():
-                return
-            audio = getattr(res, "audio", None)
-            if audio is None:
-                continue
-            arr = np.asarray(audio, dtype=np.float32).reshape(-1)
-            if arr.size == 0:
-                continue
-            pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-            if pcm16:
-                yield pcm16, sr, "kokoro_mlx"
+        _kokoro_lock.acquire()
+        try:
+            for res in eng._pipeline(sentence, voice=chosen_voice, speed=1.0):
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                audio = getattr(res, "audio", None)
+                if audio is None:
+                    continue
+                arr = np.asarray(audio, dtype=np.float32).reshape(-1)
+                if arr.size == 0:
+                    continue
+                pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+                if pcm16:
+                    yield pcm16, sr, "kokoro_mlx"
+        finally:
+            _kokoro_lock.release()
 
 
 def pcm16_to_wav(pcm: bytes, sample_rate: int = KOKORO_SAMPLE_RATE) -> bytes:
@@ -201,14 +205,25 @@ def synthesize_macos_say_mp3(text: str, *, voice: str = "") -> bytes:
     ffmpeg_bin = shutil.which("ffmpeg")
     if not say_bin or not ffmpeg_bin:
         raise RuntimeError("Local speech synthesis requires macOS say and ffmpeg.")
-    chosen_voice = (voice or os.environ.get("JAEGER_VOICE_TTS_VOICE") or "Tom").strip()
-    if not chosen_voice or chosen_voice.startswith("-") or any(c in chosen_voice for c in "\r\n\x00"):
+    requested = str(voice or "").strip()
+    kokoro_voice = bool(requested and _KOKORO_VOICE_ID_RE.match(requested))
+    if kokoro_voice:
+        requested = ""
+    env_voice = os.environ.get("JAEGER_VOICE_TTS_VOICE", "").strip()
+    if env_voice and _KOKORO_VOICE_ID_RE.match(env_voice):
+        env_voice = ""
+    if kokoro_voice:
+        # Kokoro IDs are not macOS say voices; omit -v unless a macOS voice is configured.
+        chosen_voice = env_voice
+    else:
+        chosen_voice = (requested or env_voice or "Tom").strip()
+    if chosen_voice and (chosen_voice.startswith("-") or any(c in chosen_voice for c in "\r\n\x00")):
         raise ValueError("Invalid speech synthesis voice.")
     with tempfile.TemporaryDirectory(prefix="jaeger-chat-tts-") as folder:
         aiff = Path(folder) / "out.aiff"
         mp3 = Path(folder) / "out.mp3"
         subprocess.run(
-            [say_bin, "-v", chosen_voice, "-o", str(aiff), "-f", "-"],
+            [say_bin, *(["-v", chosen_voice] if chosen_voice else []), "-o", str(aiff), "-f", "-"],
             input=clean.encode("utf-8"),
             capture_output=True, check=True, timeout=45,
         )

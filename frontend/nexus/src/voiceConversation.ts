@@ -265,11 +265,10 @@ export function createSpeakStreamPlayer(opts: {
     return wsReady;
   };
 
-  return {
-    async speakSentence(text: string, voice = ''): Promise<void> {
-      const clean = cleanSpeechText(text);
-      if (!clean) return;
-      const myGen = gen;
+  let speakChain: Promise<void> = Promise.resolve();
+
+  const speakOne = async (clean: string, voice: string, myGen: number): Promise<void> => {
+      if (myGen !== gen) return;
       const sock = await ensureSocket();
       if (myGen !== gen) return;
       if (sock && sock.readyState === 1) {
@@ -340,6 +339,16 @@ export function createSpeakStreamPlayer(opts: {
           }
         } catch { /* aborted or unavailable */ }
       }
+  };
+
+  return {
+    speakSentence(text: string, voice = ''): Promise<void> {
+      const clean = cleanSpeechText(text);
+      if (!clean) return Promise.resolve();
+      const myGen = gen;
+      const run = speakChain.then(() => speakOne(clean, voice, myGen));
+      speakChain = run.then(() => undefined, () => undefined);
+      return run;
     },
 
     bargeIn() {

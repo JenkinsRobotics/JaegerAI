@@ -8,6 +8,7 @@ import importlib.util
 import json
 import logging
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -355,7 +356,7 @@ def _make_speak_stream_handler(
             text: str, voice: str, cancel_ev: threading.Event,
         ) -> tuple[int, int, str]:
             loop = asyncio.get_running_loop()
-            queue: asyncio.Queue[tuple[bytes, int, str] | BaseException | None] = asyncio.Queue(maxsize=16)
+            queue: asyncio.Queue[tuple[bytes, int, str] | BaseException | None] = asyncio.Queue()
 
             def _produce() -> None:
                 try:
@@ -363,7 +364,7 @@ def _make_speak_stream_handler(
                         if cancel_ev.is_set():
                             break
                         loop.call_soon_threadsafe(queue.put_nowait, item)
-                except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                     loop.call_soon_threadsafe(queue.put_nowait, exc)
                 finally:
                     loop.call_soon_threadsafe(queue.put_nowait, None)
@@ -373,6 +374,7 @@ def _make_speak_stream_handler(
             sr = KOKORO_SAMPLE_RATE
             provider = "kokoro_mlx"
             meta_sent = False
+            finished = False
             try:
                 while True:
                     if cancel_ev.is_set() or ws.closed:
@@ -399,9 +401,13 @@ def _make_speak_stream_handler(
                         part = pcm_chunk[i : i + 32768]
                         await _send_bytes_safe(part)
                         total_bytes += len(part)
+                finished = True
                 return total_bytes, sr, provider
             finally:
-                cancel_ev.set()
+                # Only signal the producer to stop when the consumer left early.
+                # Setting cancel_ev after a normal EOF would suppress the done frame.
+                if not finished:
+                    cancel_ev.set()
                 with contextlib.suppress(asyncio.CancelledError):
                     await worker
 
@@ -419,7 +425,7 @@ def _make_speak_stream_handler(
                                 "provider": provider,
                             })
                         return
-                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                         if cancel_ev.is_set() or ws.closed:
                             return
                         logger.warning("Kokoro MLX PCM stream failed, falling back: %s", exc)
@@ -445,7 +451,7 @@ def _make_speak_stream_handler(
 
                     try:
                         audio, mime_type, provider, sr = await asyncio.to_thread(_synth_mlx_encoded)
-                    except (ImportError, OSError, RuntimeError, ValueError) as exc:
+                    except (ImportError, OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                         if cancel_ev.is_set() or ws.closed:
                             return
                         logger.warning("Kokoro MLX stream failed, falling back to macOS say: %s", exc)
@@ -480,7 +486,7 @@ def _make_speak_stream_handler(
             except asyncio.CancelledError:
                 cancel_ev.set()
                 raise
-            except (OSError, RuntimeError, ValueError) as exc:
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
                 logger.exception("Local TTS stream failed")
                 if not cancel_ev.is_set() and not ws.closed:
                     await _send_json_safe({"type": "error", "detail": f"Local TTS failed: {exc}"})
@@ -581,7 +587,7 @@ def _make_transcribe_stream_handler(
                 else active_stt_provider()
             )
             await ws.send_json({"type": "transcript", "text": text, "final": True, "provider": provider})
-        except (OSError, RuntimeError, ValueError) as exc:
+        except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             logger.exception("Local transcription stream failed")
             await ws.send_json({"type": "error", "detail": f"Local transcription failed: {exc}"})
         await ws.close()
