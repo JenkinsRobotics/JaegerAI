@@ -412,7 +412,7 @@ class ToolRegistry:
             effective_timeout = timeout_s
             if raw_timeout is not None:
                 try:
-                    effective_timeout = max(1.0, min(float(raw_timeout), 300.0))
+                    effective_timeout = max(1.0, min(float(raw_timeout), 600.0))
                 except (TypeError, ValueError):
                     effective_timeout = timeout_s
             receipt = process_receipt(original, argv, run_cwd, env, backend)
@@ -446,7 +446,7 @@ class ToolRegistry:
                 "properties": {
                     "command": {"type": "string"},
                     "cwd": {"type": "string"},
-                    "timeout_s": {"type": "number", "description": "Optional command timeout in seconds (1-300, default 30)"},
+                    "timeout_s": {"type": "number", "description": "Optional command timeout in seconds (1-600, default 30). Request up to 600 for long verification runs such as ./jaeger verify ci."},
                     "unsandboxed": {"type": "boolean"},
                     "reason": {"type": "string"},
                 },

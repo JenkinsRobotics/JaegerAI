@@ -571,7 +571,7 @@ def register_builtin_tools(
         code = str(args.get("code") or "")
         if not code.strip():
             return ToolResult("execute_code", False, error="code is required")
-        timeout_s = max(1.0, min(float(args.get("timeout_s") or 30.0), 60.0))
+        timeout_s = max(1.0, min(float(args.get("timeout_s") or 30.0), 600.0))
         sb = getattr(registry, "_sandbox", None)
         is_sandboxed = sb is not None and getattr(sb, "name", "") != "unconfined"
         restricted = getattr(sb, "workspace_only", False)
@@ -634,7 +634,7 @@ def register_builtin_tools(
                 "type": "object",
                 "properties": {
                     "code": {"type": "string"},
-                    "timeout_s": {"type": "number", "default": 30.0},
+                    "timeout_s": {"type": "number", "default": 30.0, "minimum": 1.0, "maximum": 600.0},
                 },
                 "required": ["code"],
             },
