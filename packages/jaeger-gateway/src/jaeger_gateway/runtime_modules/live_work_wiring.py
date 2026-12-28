@@ -70,6 +70,9 @@ def _active_runs(rt: Any) -> list[dict[str, Any]]:
         row = dict(item)
         sid = str(row.get("session_id") or "")
         row["agent"] = _agent_for_session(rt, sid)
+        waiting = getattr(rt, "_live_work_waiting", None)
+        if isinstance(waiting, set) and sid in waiting:
+            row["status"] = "waiting_approval"
         rows.append(row)
     return rows
 
@@ -125,6 +128,10 @@ def _receipts(rt: Any, limit: int) -> list[dict[str, Any]]:
                 continue
             verification = data.get("verification") if isinstance(data.get("verification"), Mapping) else {}
             rid = str(data.get("repair_id") or path.name.removesuffix(".meta.json"))
+            observed = getattr(rt, "_live_work_verify_failures", None)
+            failed_seen = isinstance(observed, set) and rid in observed
+            if not data.get("verified") and not verification and not failed_seen:
+                continue
             checks = verification.get("checks") if isinstance(verification.get("checks"), list) else []
             rows.append({
                 "receipt_id": f"{rid}:verify",
@@ -174,11 +181,18 @@ def _receipts(rt: Any, limit: int) -> list[dict[str, Any]]:
                 if not verification:
                     continue
                 status = str(verification.get("status") or "").lower()
+                ok = verification.get("ok")
+                if status == "verified" or ok is True:
+                    outcome = "pass"
+                elif status in ("failed", "fail") or ok is False:
+                    outcome = "fail"
+                else:
+                    continue
                 rows.append({
                     "receipt_id": f"{item.item_id}:step",
                     "kind": "step_verify",
                     "subject": item.item_id,
-                    "outcome": "pass" if status == "verified" else "fail",
+                    "outcome": outcome,
                     "verifier": str(verification.get("verifier") or ""),
                     "checks": [],
                     "recorded_at": float(verification.get("verified_at") or getattr(item, "updated_at", 0.0) or 0.0),
@@ -187,9 +201,16 @@ def _receipts(rt: Any, limit: int) -> list[dict[str, Any]]:
     return rows[: max(1, min(int(limit), 50))]
 
 
+def _open_tools_map(rt: Any) -> dict[str, dict[str, dict[str, Any]]]:
+    open_map = getattr(rt, "_live_work_open_tools", None)
+    if open_map is None:
+        open_map = {}
+        rt._live_work_open_tools = open_map
+    return open_map
+
+
 def build_sources(rt: Any) -> LiveWorkSources:
-    open_map: dict[str, dict[str, dict[str, Any]]] = getattr(rt, "_live_work_open_tools", None) or {}
-    rt._live_work_open_tools = open_map
+    open_map = _open_tools_map(rt)
 
     def open_tools(session_id: str) -> list[dict[str, Any]]:
         return list((open_map.get(session_id) or {}).values())
@@ -226,7 +247,7 @@ def _run_payload(rt: Any, session_id: str, payload: Mapping[str, Any], generatio
                 request_id = str(row.get("request_id") or "")
                 generation = int(row.get("generation") or generation)
                 break
-    open_map = getattr(rt, "_live_work_open_tools", {}) or {}
+    open_map = _open_tools_map(rt)
     opened = list((open_map.get(session_id) or {}).values())
     current = None
     if opened:
@@ -252,8 +273,7 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
     session_id = str(rec.get("session_id") or "")
     payload = rec.get("payload") if isinstance(rec.get("payload"), Mapping) else {}
     generation = int(rec.get("generation") or 0)
-    open_map: dict[str, dict[str, dict[str, Any]]] = getattr(rt, "_live_work_open_tools", None) or {}
-    rt._live_work_open_tools = open_map
+    open_map = _open_tools_map(rt)
     run_id = str(payload.get("request_id") or "")
     if event == "run.started":
         _publish(rt, "work.run.started", {"run": _run_payload(rt, session_id, payload, generation)})
@@ -262,13 +282,24 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
         status = str(payload.get("verdict") or payload.get("status") or event.removeprefix("run."))
         _publish(rt, "work.run.finished", {"run_id": run_id, "session_id": session_id, "status": status})
         open_map.pop(session_id, None)
+        waiting = getattr(rt, "_live_work_waiting", None)
+        if isinstance(waiting, set):
+            waiting.discard(session_id)
         return
     if event == "approval.requested":
+        waiting = getattr(rt, "_live_work_waiting", None)
+        if waiting is None:
+            waiting = set()
+            rt._live_work_waiting = waiting
+        waiting.add(session_id)
         run = _run_payload(rt, session_id, {**dict(payload), "waiting_approval": True}, generation)
         run["status"] = "waiting_approval"
         _publish(rt, "work.run.updated", {"run": run})
         return
     if event == "approval.resolved":
+        waiting = getattr(rt, "_live_work_waiting", None)
+        if isinstance(waiting, set):
+            waiting.discard(session_id)
         run = _run_payload(rt, session_id, payload, generation)
         run["status"] = "running"
         _publish(rt, "work.run.updated", {"run": run})
@@ -420,7 +451,10 @@ def _emit_health(rt: Any, module: str) -> None:
 def install_live_work(rt: Any) -> None:
     global _RUNTIME
     _RUNTIME = rt
-    rt._live_work_open_tools = getattr(rt, "_live_work_open_tools", {})
+    if getattr(rt, "_live_work_open_tools", None) is None:
+        rt._live_work_open_tools = {}
+    if getattr(rt, "_live_work_waiting", None) is None:
+        rt._live_work_waiting = set()
     rt.live_work_sources = build_sources(rt)
     rt.live_work_snapshot = lambda project_id=None, receipts_limit=20: snapshot_for_runtime(
         rt, project_id=project_id, receipts_limit=receipts_limit
@@ -445,16 +479,18 @@ def install_live_work(rt: Any) -> None:
         rt._live_work_bus_bound = True
     board = getattr(rt, "task_board", None)
     if board is not None and callable(getattr(board, "on_change", None)) and not getattr(rt, "_live_work_board_bound", False):
-        board.on_change(lambda: refresh_plan_deltas(rt))
+        board.on_change(lambda: _on_board_change(rt))
         rt._live_work_board_bound = True
     _bind_health_evidence(rt)
+    _bind_receipt_writers(rt)
     refresh_plan_deltas(rt)
+    _seed_receipts(rt)
     _seed_health(rt)
 
 
-def _health_fingerprint(rt: Any) -> tuple[tuple[str, str], ...]:
+def _health_fingerprint(rt: Any) -> tuple[tuple[str, tuple[str, int]], ...]:
     snap = build_live_work_snapshot(build_sources(rt))
-    return tuple((item.module, item.health) for item in snap.health.modules)
+    return tuple((item.module, (item.health, len(item.open_defects))) for item in snap.health.modules)
 
 
 def _seed_health(rt: Any) -> None:
@@ -478,9 +514,35 @@ def _refresh_health_deltas(rt: Any) -> None:
         _emit_health(rt, module)
 
 
+def _after_evidence_write(rt: Any) -> None:
+    if getattr(rt, "_live_work_health_busy", False):
+        return
+    rt._live_work_health_busy = True
+    try:
+        _refresh_health_deltas(rt)
+    except Exception:
+        logger.debug("live work health observe failed", exc_info=True)
+    finally:
+        rt._live_work_health_busy = False
+
+
 def _bind_health_evidence(rt: Any) -> None:
     adapter = getattr(rt, "module_status", None)
-    service = getattr(adapter, "service", None) if adapter is not None else None
+    if adapter is None:
+        return
+    ledger = getattr(adapter, "ledger", None)
+    if ledger is not None and callable(getattr(ledger, "append", None)) and not getattr(ledger, "_live_work_append_wrapped", False):
+        original_append = ledger.append
+
+        def _append(evidence: Any) -> Any:
+            result = original_append(evidence)
+            if result:
+                _after_evidence_write(rt)
+            return result
+
+        ledger.append = _append
+        ledger._live_work_append_wrapped = True
+    service = getattr(adapter, "service", None)
     if service is None or not callable(getattr(service, "record_evidence", None)):
         return
     if getattr(service, "_live_work_evidence_wrapped", False):
@@ -489,14 +551,97 @@ def _bind_health_evidence(rt: Any) -> None:
 
     def _wrapped(evidence: Any) -> Any:
         result = original(evidence)
-        try:
-            _refresh_health_deltas(rt)
-        except Exception:
-            logger.debug("live work health observe failed", exc_info=True)
+        _after_evidence_write(rt)
         return result
 
     service.record_evidence = _wrapped
     service._live_work_evidence_wrapped = True
+
+
+def _on_board_change(rt: Any) -> None:
+    refresh_plan_deltas(rt)
+    refresh_receipt_deltas(rt)
+
+
+def _receipt_index(rt: Any) -> dict[str, tuple[str, str]]:
+    rows = _receipts(rt, 50)
+    return {str(row.get("receipt_id")): (str(row.get("kind")), str(row.get("outcome"))) for row in rows}
+
+
+def _seed_receipts(rt: Any) -> None:
+    try:
+        rt._live_work_receipt_fp = _receipt_index(rt)
+    except Exception:
+        logger.debug("live work receipt seed failed", exc_info=True)
+        rt._live_work_receipt_fp = {}
+    rt._live_work_receipt_seeded = True
+
+
+def refresh_receipt_deltas(rt: Any) -> None:
+    try:
+        current_rows = _receipts(rt, 50)
+    except Exception:
+        logger.debug("live work receipt refresh failed", exc_info=True)
+        return
+    current = {str(row.get("receipt_id")): row for row in current_rows}
+    if not getattr(rt, "_live_work_receipt_seeded", False):
+        rt._live_work_receipt_fp = {rid: (str(row.get("kind")), str(row.get("outcome"))) for rid, row in current.items()}
+        rt._live_work_receipt_seeded = True
+        return
+    previous: dict[str, tuple[str, str]] = getattr(rt, "_live_work_receipt_fp", {}) or {}
+    for rid, row in current.items():
+        marker = (str(row.get("kind")), str(row.get("outcome")))
+        if previous.get(rid) == marker:
+            continue
+        if str(row.get("kind")) == "self_repair_apply":
+            continue
+        _publish(rt, "work.receipt.recorded", {"receipt": {
+            "receipt_id": rid,
+            "kind": row.get("kind"),
+            "subject": row.get("subject"),
+            "outcome": row.get("outcome"),
+            "verifier": row.get("verifier") or "",
+            "checks": list(row.get("checks") or []),
+            "recorded_at": row.get("recorded_at") or 0.0,
+        }})
+    rt._live_work_receipt_fp = {rid: (str(row.get("kind")), str(row.get("outcome"))) for rid, row in current.items()}
+
+
+def _bind_receipt_writers(rt: Any) -> None:
+    from . import self_repair_service
+
+    if getattr(self_repair_service, "_live_work_receipt_wrapped", False):
+        return
+    original_verify = self_repair_service.self_repair_verify
+    original_peer = self_repair_service.record_peer_verification
+
+    def _verify(*args: Any, **kwargs: Any) -> Any:
+        result = original_verify(*args, **kwargs)
+        target = current_live_work_runtime() or rt
+        try:
+            if isinstance(result, Mapping) and result.get("repair_id") and result.get("ok") is False and "checks" in result:
+                failures = getattr(target, "_live_work_verify_failures", None)
+                if failures is None:
+                    failures = set()
+                    target._live_work_verify_failures = failures
+                failures.add(str(result.get("repair_id")))
+            refresh_receipt_deltas(target)
+        except Exception:
+            logger.debug("live work verify receipt observe failed", exc_info=True)
+        return result
+
+    def _peer(*args: Any, **kwargs: Any) -> Any:
+        result = original_peer(*args, **kwargs)
+        target = current_live_work_runtime() or rt
+        try:
+            refresh_receipt_deltas(target)
+        except Exception:
+            logger.debug("live work peer receipt observe failed", exc_info=True)
+        return result
+
+    self_repair_service.self_repair_verify = _verify
+    self_repair_service.record_peer_verification = _peer
+    self_repair_service._live_work_receipt_wrapped = True
 
 
 __all__ = ["build_sources", "current_live_work_runtime", "install_live_work", "refresh_plan_deltas", "snapshot_for_runtime"]
