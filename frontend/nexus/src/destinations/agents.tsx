@@ -2130,7 +2130,7 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
 }
 
 export default function Page({gateway,go,back}:PageProps) {
-  const views=['Overview','My Team','Group Chats','Projects','Task Board','Automations','Shared Knowledge','Administration'] as const;
+  const views=['Overview','My Team','Group Chats','Administration'] as const;
   const [view,setView]=useState<typeof views[number]>('My Team');
   const nav=gateway.navigation;
   const api=gateway.destinations;
@@ -2264,7 +2264,7 @@ export default function Page({gateway,go,back}:PageProps) {
       {nav?.agentIdentity && <IdentityEditor key={current.id} id={current.id} request={nav.agentIdentity}/>}
       <Overview key={current.id} gateway={gateway} agent={current}/>
     </> : <>
-      <header><div><h1>Agents</h1><p>Team and workspaces · {machineName}</p></div>
+      <header><div><h1>Agents</h1><p>Team and workspaces · {machineName}</p></div><button type="button" onClick={()=>go('work')}>Work Board →</button>
         {view==='Administration' && <><button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
         <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent from file…</button>
         <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>Create machine profile</button></> }
@@ -2274,9 +2274,9 @@ export default function Page({gateway,go,back}:PageProps) {
       {(view==='My Team'||view==='Administration') && <input type="search" aria-label="Search agents" placeholder="Search" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>}
       <div className="agent-directory-sections">
       {(view==='My Team'||view==='Overview') && <BotTeamSection key={view} gateway={gateway} go={go} query={needle} overview={view==='Overview'}/>}
-      {view==='Task Board' && <TaskLedgerSection gateway={gateway} go={go}/>}
-      {view==='Automations' && <section><button onClick={()=>go('routines')}>Manage routines</button><ObjectivesSection gateway={gateway}/></section>}
-      {(view==='Group Chats'||view==='Projects'||view==='Shared Knowledge') && <TeamPanel key={view} view={view} gateway={gateway} go={go}/>}
+      
+      
+      {view==='Group Chats' && <TeamPanel key={view} view={view} gateway={gateway} go={go}/>}
       {view==='Administration' && <><section><h2>Machine profiles <small>{roster && visible.length}</small></h2>
         {roster===undefined?<p role="status">Loading agents…</p>:roster===null?<p role="alert">Agent list unavailable. <button onClick={()=>refresh(i=>i+1)}>Retry</button></p>:<>
           {!visible.length && <p>{needle?'No results':'No agents yet.'}</p>}

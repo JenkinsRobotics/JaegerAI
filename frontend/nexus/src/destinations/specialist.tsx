@@ -1,3 +1,4 @@
+import { AgentMemoryTab } from './AgentMemoryTab.tsx';
 import React, {useEffect, useState} from 'react';
 import type {PageProps} from './shared';
 import type {BotProfileRecord, SpecialistWorkspace} from '../gateway/types';
@@ -8,6 +9,7 @@ type Panel = typeof panels[number];
 type Row = {label:string; detail:string; open?:()=>void};
 
 export function TeamPanel({gateway:g,go,bot,view}:Props & {bot?:BotProfileRecord;view:Panel|'Group Chats'|'Projects'|'Shared Knowledge'}) {
+  if (view === 'Memory' && bot) return <AgentMemoryTab agentId={bot.bot_id} agentName={bot.name} />;
   const [rows,setRows]=useState<Row[]>();
   const [space,setSpace]=useState<SpecialistWorkspace>();
   const [error,setError]=useState('');

@@ -524,14 +524,21 @@
   @media (max-height: 499px) and (max-width: 960px) {
     .jg-shell,
     .jg-shell[data-sidebar-collapsed="true"] {
-      grid-template-columns: calc(56px + var(--safe-left)) minmax(0, 1fr);
-      grid-template-rows: minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: calc(40px + var(--safe-top)) minmax(0, 1fr);
     }
 
     .jg-sidebar,
-    .jg-mobile-header,
     .jg-status-bar-frame {
       display: none;
+    }
+
+    .jg-mobile-header {
+      display: flex;
+      grid-column: 1;
+      grid-row: 1;
+      height: calc(40px + var(--safe-top));
+      padding: var(--safe-top) 10px 0 calc(10px + var(--safe-left));
     }
 
     .jg-shell[data-drawer="true"] .jg-sidebar {
@@ -555,8 +562,8 @@
     }
 
     .jg-main {
-      grid-column: 2;
-      grid-row: 1;
+      grid-column: 1;
+      grid-row: 2;
       margin: 0;
       border-radius: 0;
       border: 0;

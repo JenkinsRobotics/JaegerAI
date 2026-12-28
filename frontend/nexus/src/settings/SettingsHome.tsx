@@ -31,8 +31,14 @@ import SubagentResume from './subagent-resume';
 import MailSteward from './mail-steward';
 import Memory from './memory';
 import { AgentPersonaEditor } from './agent-persona';
+import General from './general';
+import Integrations from './integrations';
+import Tools from './tools';
+import Skills from './skills';
+import { SqliteBackupsSection } from './sqlite-backups';
+import { openStatusSheet } from '../status/statusEvents.ts';
 
-const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory};
+const pages:Record<string,ComponentType<TabProps>>={billing:Billing,usage:Usage,sessions:Sessions,backup:Backup,models:Models,providers:Providers,appearance:Appearance,notifications:Notifications,keybinds:Keybinds,gateway:Gateway,system:System,about:About,plugins:Plugins,advanced:Advanced,approvals:Approvals,permissions:Permissions,pairing:Pairing,connectors:Connectors,'control-plane':ControlPlane,vault:Vault,browser:Browser,reliability:Reliability,worktrees:Worktrees,'subagent-resume':SubagentResume,'mail-steward':MailSteward,memory:Memory,general:General,workspace:General,integrations:Integrations,tools:Tools,skills:Skills,'sqlite-backups':SqliteBackupsSection};
 const docs='https://github.com/JenkinsRobotics/JaegerAI#readme';
 type Props=Pick<TabProps,'gateway'> & {request:{tab:string};close:()=>void; layouts:()=>void; legacy:{id:string;label:string;path?:string}[]; mac:ReactNode};
 export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
@@ -80,7 +86,7 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
     <button className="ns-back" aria-label="Back" onClick={back}><Glyph name="arrow-left"/></button>
     <header className="ns-head" data-slot="settings-home-heading"><div className="ns-title"><h1 tabIndex={-1} ref={heading}>{options.find(o=>o.id===current)?.label||(current==='plugins'?'Plugins':'Settings')}</h1>
       <button className="ns-search" aria-label="Search settings" onClick={show}><Glyph name="search"/><span>Search settings…</span><kbd>⌘K</kbd></button></div>
-      {!current&&<><p>These settings apply to all your agents. Each agent has its own settings for the model it uses and the providers it connects to.</p><button className="ns-link" onClick={()=>open('agents')}>Go to agent settings</button></>}
+      {!current&&<><p>These settings apply to all your agents. Each agent has its own settings for the model it uses and the providers it connects to.</p><button className="ns-link" onClick={()=>open('agents')}>Go to agent settings</button> · <button className="ns-link" onClick={()=>openStatusSheet({section:'overview'})}>Open Status &amp; 40-Module Health</button></>}
     </header>
     <div className="ns-scroll" ref={scroll}><div className="ns-content" key={current}>
     {!current?groups.map(group=><section key={group.title}><h2>{group.title}</h2><p>{group.description}</p>
@@ -99,9 +105,19 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
 function AgentSettings({gateway,open}:TabProps){
   const [agents,set]=useState<{id:string;name:string}[]>();
   useEffect(()=>{gateway.navigation?.agents().then(set).catch(()=>set([]))},[gateway]);
-  return <section><AgentPersonaEditor gateway={gateway}/><h2>Active agent</h2><div className="ns-card">
-    {groups[1].rows.map(r=><button key={r.id} className="ns-row" onClick={()=>open(r.id)}><Glyph name={r.icon}/>{r.label}<Glyph name="chevron-right"/></button>)}
-  </div><h2>Agents</h2><div className="ns-card">{agents?.map(a=><div className="ns-line" key={a.id}>{a.name}</div>)}</div></section>
+  const controls=[
+    {id:'models',label:'Models & Fallbacks',icon:'cpu'},
+    {id:'providers',label:'Providers & Keys',icon:'zap'},
+    {id:'skills',label:'Skills & Importers',icon:'book-open'},
+    {id:'tools',label:'Tools & Execution Mode',icon:'settings-cog'},
+    {id:'memory',label:'Memory & Transparency',icon:'book-open'},
+    {id:'approvals',label:'Approvals & Auto-Review',icon:'zap'},
+    {id:'permissions',label:'Permission Rules',icon:'settings-cog'},
+    {id:'gateway',label:'Machines & Hosts',icon:'server'},
+  ];
+  return <section><AgentPersonaEditor gateway={gateway}/><h2>Agent Capabilities &amp; Governance</h2><div className="ns-card">
+    {controls.map(r=><button key={r.id} type="button" className="ns-row" onClick={()=>open(r.id)}><Glyph name={r.icon}/><span><strong>{r.label}</strong></span><Glyph name="chevron-right"/></button>)}
+  </div><h2>Registered Agents</h2><div className="ns-card">{agents?.length?agents.map(a=><div className="ns-line" key={a.id}>{a.name}</div>):<div className="ns-line">No agents loaded.</div>}</div></section>
 }
 function LocalSection({id,gateway,open}:TabProps & {id:string}){
   const [summary,setSummary]=useState('Loading…');

@@ -695,85 +695,18 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
   const standingGrants = digest?.standing_grants || [];
 
   return <div className="work-view">
-    <header className="work-hero">
-      <div>
-        <h1>Work &amp; Autonomy</h1>
-        <p>Live subagent fleet, persistent goal dossiers, fair-share rotation, standing grants, and resource governance.</p>
-      </div>
-      <div className="work-actions">
-        {cfg && (
-          <button
-            type="button"
-            className="ghost"
-            disabled={autoBusy}
-            onClick={() => void updateAutonomy({ enabled: !cfg.enabled }, cfg.enabled ? 'Autonomy paused.' : 'Autonomy enabled.')}
-          >
-            {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause Engine</> : <><Play size={13} aria-hidden="true" /> Resume Engine</>}
-          </button>
-        )}
-        <button
-          type="button"
-          className="ghost"
-          disabled={autoBusy}
-          onClick={() => void updateAutonomy({ trigger_now: true })}
-        >
-          <Zap size={13} aria-hidden="true" /> Step Goal Now
+    <div className="work-actions" style={{ display: "flex", gap: 8, padding: "10px 16px 0", justifyContent: "flex-end" }}>
+      {cfg && (
+        <button type="button" className="ghost" disabled={autoBusy} onClick={() => void updateAutonomy({ enabled: !cfg.enabled }, cfg.enabled ? "Autonomy paused." : "Autonomy enabled.")}>
+          {cfg.enabled ? <><Pause size={13} aria-hidden="true" /> Pause Engine</> : <><Play size={13} aria-hidden="true" /> Resume Engine</>}
         </button>
-        <button
-          type="button"
-          className="ghost"
-          disabled={autoBusy}
-          onClick={() => void runAutoDreamNow()}
-        >
-          <Sparkles size={13} aria-hidden="true" /> AutoDream
-        </button>
-      </div>
-    </header>
+      )}
+      <button type="button" className="ghost" disabled={autoBusy} onClick={() => void updateAutonomy({ trigger_now: true })}>
+        <Zap size={13} aria-hidden="true" /> Step Goal Now
+      </button>
+    </div>
 
-    <section className="work-kpi-strip" aria-label="Live autonomy metrics">
-      <div className="work-kpi">
-        <div className="work-kpi-label"><Bot size={14} aria-hidden="true" /> Subagent Fleet</div>
-        <div className="work-kpi-val">
-          <span className={`work-dot${runningWorkers > 0 ? ' live' : ''}`} aria-hidden="true" />
-          {runningWorkers} active
-        </div>
-        <div className="work-kpi-sub">{liveAgents.length} recent · max 4 concurrent</div>
-      </div>
-
-      <div className="work-kpi">
-        <div className="work-kpi-label"><Activity size={14} aria-hidden="true" /> Runs This Hour</div>
-        <div className="work-kpi-val">
-          {autonomy?.actions_last_hour ?? 0} of {cfg?.max_actions_per_hour ?? 10} / hr
-        </div>
-        <div className="work-kpi-sub">
-          {cfg?.enabled
-            ? (autonomy?.next_eligible_in_s
-                ? `Next burst in ${Math.ceil(autonomy.next_eligible_in_s / 60)}m`
-                : `Every ${Math.max(1, Math.round((cfg.cooldown_s || 300) / 60))}m · ready now`)
-            : 'Paused'}
-          {digest?.completed_count_24h ? ` · ${digest.completed_count_24h} in 24h` : ''}
-        </div>
-      </div>
-
-      <div className="work-kpi">
-        <div className="work-kpi-label"><Target size={14} aria-hidden="true" /> Active Workload</div>
-        <div className="work-kpi-val">{activeGoalCount} goals · {activeCards.length} tasks</div>
-        <div className="work-kpi-sub">
-          {needsDecisionCount > 0 ? `${needsDecisionCount} awaiting your decision` : 'All queues unblocked'}
-        </div>
-      </div>
-
-      <div className="work-kpi">
-        <div className="work-kpi-label"><Cpu size={14} aria-hidden="true" /> JEV &amp; Resources</div>
-        <div className="work-kpi-val">
-          {efficiency?.jev_active ? 'JEV Hybrid' : (efficiency?.routing_mode || 'Manual')}
-          {efficiency?.ram_used_pct ? ` · ${Math.round(efficiency.ram_used_pct)}% RAM` : ''}
-        </div>
-        <div className="work-kpi-sub">
-          ${(efficiency?.cloud_spend_24h_usd ?? 0).toFixed(2)} 24h · {efficiency?.local_share_pct ?? 0}% local · {efficiency?.fleet_hosts_enabled ?? 0} SSH hosts
-        </div>
-      </div>
-    </section>
+    
 
     {autoNotice && <p className="work-banner" role="status">{autoNotice}</p>}
     {!loaded && <p role="status">Loading live workspace…</p>}
@@ -800,7 +733,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       <section className="work-card work-fleet" aria-labelledby="work-board-title">
         <div className="work-section-head">
           <h2 id="work-board-title"><ListChecks size={17} aria-hidden="true" /> Specialist Team &amp; Live Task Queue</h2>
-          <span className="work-pill">Event-driven · auto-continue · check-back</span>
+          
         </div>
 
         {(boardState?.workers?.length ?? 0) > 0 && (
@@ -976,7 +909,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       <section className="work-card work-fleet" aria-labelledby="work-fleet-title">
         <div className="work-section-head">
           <h2 id="work-fleet-title"><Bot size={17} aria-hidden="true" /> Live Subagent Workers ({runningWorkers} running · {liveAgents.length} recent)</h2>
-          <span className="work-pill">Continuous fleet · live steering</span>
+          
         </div>
 
         <form
@@ -1229,7 +1162,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
             <h2 id="autonomy-cadence-title">Autonomy &amp; Fair-Share Cadence</h2>
             <Status value={cfg.enabled ? 'active' : 'paused'} />
           </div>
-          <span className="work-pill">Weighted rotation · max 2 consecutive ticks/goal</span>
+          
         </div>
 
         <div className="work-cadence-grid">

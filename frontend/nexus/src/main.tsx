@@ -3,7 +3,9 @@ import {isValidPanelId} from './registry/panels.ts';
 // Strict CSS cascade order: vendor -> tokens -> base -> legacy -> shell -> workbench -> components.
 import './styles/layers.css';
 import './styles/tokens.css';
+import './jaeger-tokens-bridge.css';
 import './styles/shell.css';
+import './layout/mobile-unified.css';
 import './styles/workbench.css';
 import './styles/components-compat.css';
 import './styles/light-theme.css';
@@ -42,6 +44,10 @@ import { AgentOverviewPane, Routines } from './chat/AgentPanel.tsx';
 import { BesideChat } from './BrowserPane.tsx';
 import { useStatusBar } from './status/useStatusBar.ts';
 import { StatusBar } from './status/StatusBar.tsx';
+import { StatusSheet, type StatusSheetSection } from './status/StatusSheet.tsx';
+import { onOpenStatusSheet } from './status/statusEvents.ts';
+import { WorkView, type WorkTabId } from './work/WorkView.tsx';
+import { PageHeader } from './ui/PageHeader.tsx';
 import type { Target } from './status/FooterMenu.tsx';
 import { useMarketTabs } from './app-shell/useMarketTabs.ts';
 import { useSettingsAppearance } from './settings/preferences.ts';
@@ -72,8 +78,6 @@ const speaker = voice();
 
 import {NavIcon} from './registry/NavIcon.tsx';
 const Home = lazy(()=>import('./overview/Home.tsx'));
-const Workspace = lazy(()=>import('./workspaces/Workspace.tsx'));
-const Memory = lazy(()=>import('./settings/memory.tsx'));
 const MARKET_ITEMS = ADDON_DESTINATIONS.map(d=>({id:d.id,label:d.label,icon:<NavIcon id={d.icon}/>}));
 
 const SETTINGS_TABS = [
@@ -142,8 +146,9 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-  const [memoryOpen,setMemoryOpen]=useState(false);
-  const [workTab, setWorkTab] = useState<'queue' | 'routines' | 'inbox' | 'office'>('queue');
+    const [workTab, setWorkTab] = useState<WorkTabId>('board');
+  const [statusSheetOpen, setStatusSheetOpen] = useState(false);
+  const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');
   const [navStatus, setNavStatus] = useState<{ inbox: number; routineAlert: boolean }>({ inbox: 0, routineAlert: false });
   const pageRef = useRef(snap.activePage);
@@ -304,6 +309,14 @@ function App() {
     document.documentElement.dataset.glass = elevated ? 'thermal' : 'liquid';
   }, [bar.facts.monitor?.pressure]);
 
+  // Global custom event hook for opening the compact Jaeger Status sheet (also usable by Lane 1 Chat badge)
+  useEffect(() => {
+    return onOpenStatusSheet((detail) => {
+      setStatusSheetSection(detail?.section ?? 'overview');
+      setStatusSheetOpen(true);
+    });
+  }, []);
+
   // Global keyboard shortcuts driven by src/registry/commands.ts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -338,7 +351,26 @@ function App() {
 
   const navigate = useCallback((rawId: string, sid?: string) => {
     setFooterTarget(null);
-    setMemoryOpen(rawId==='memory-wiki');
+    if (rawId === 'connections') {
+      setSettingsRequest({ tab: 'integrations' });
+      runtime.navigate('settings');
+      return;
+    }
+    if (rawId === 'memory-wiki') {
+      setSettingsRequest({ tab: 'memory' });
+      runtime.navigate('settings');
+      return;
+    }
+    if (rawId === 'routines' || rawId === 'automations') {
+      setWorkTab('routines');
+      runtime.navigate('work');
+      return;
+    }
+    if (rawId === 'inbox') {
+      setWorkTab('inbox');
+      runtime.navigate('work');
+      return;
+    }
     if (rawId === 'settings' || rawId.startsWith('settings:')) {
       setSettingsRequest({ tab: rawId.split(':')[1] || '' });
       runtime.navigate('settings');
@@ -401,22 +433,33 @@ function App() {
       /> : null;
     }
 
-    if (page==='home' || page==='creative' || page==='developer' || page==='robotics') {
-      return <div className="jg-page-scroll"><Suspense fallback={<p role="status">Loading workspace…</p>}>
-        {page==='home' ? <Home gateway={gateway} navigate={navigate}/> : <Workspace key={page} id={page} navigate={navigate}/>}
-      </Suspense></div>;
+    if (page === 'home') {
+      return (
+        <div className="jg-page-scroll">
+          <Suspense fallback={<p role="status">Loading Home…</p>}>
+            <Home gateway={gateway} navigate={navigate} />
+          </Suspense>
+        </div>
+      );
     }
-    if (page==='library' || page==='agents') {
-      const View=CORE_VIEWS[page];
-      return <div className="nx-workspace-settings">
-        <nav className="nx-settings-tabs" aria-label={`${page} sections`}>
-          <button type="button" aria-pressed={page==='agents'||!memoryOpen} onClick={()=>navigate(page)}>{page==='library'?'Library':'Agents'}</button>
-          {page==='library' ? <button type="button" aria-pressed={memoryOpen} onClick={()=>navigate('memory-wiki')}>Memory</button> : <>
-            <button type="button" onClick={()=>navigate('office')}>Live Office</button>
-            <button type="button" onClick={()=>navigate('jaeger')}>Jaeger profile</button></>}
-        </nav>
-        {page==='library' && memoryOpen ? <div className="nx-settings-scroll"><Suspense fallback={<p role="status">Loading memory…</p>}><Memory gateway={gateway} open={tab=>navigate(`settings:${tab}`)}/></Suspense></div> : <div className="nd-view" key={page}><View {...navProps}/></div>}
-      </div>;
+    if (page === 'agents') {
+      return <div className="nd-view" key="agents"><NavAgents {...navProps} /></div>;
+    }
+    if (page === 'library') {
+      return (
+        <div className="jg-work-shell">
+          <PageHeader
+            title="Library"
+            subtitle="Knowledge, research, documents, files, and links"
+            actions={
+              <button type="button" className="jg-plans-btn" onClick={() => navigate('settings:memory')}>
+                Manage Memory in Settings →
+              </button>
+            }
+          />
+          <div className="nd-view" style={{ flex: 1, minHeight: 0 }} key="library"><NavLibrary {...navProps} /></div>
+        </div>
+      );
     }
     if (page === 'market') {
       return (
@@ -435,29 +478,14 @@ function App() {
 
     if (page === 'work') {
       return (
-        <div className="nx-workspace-settings">
-          <nav className="nx-settings-tabs" aria-label="Work sections">
-            <button type="button" aria-pressed={workTab === 'queue'} onClick={() => setWorkTab('queue')}><Workflow size={14} /><span>Work &amp; Queue</span></button>
-            <button type="button" aria-pressed={workTab === 'routines'} onClick={() => setWorkTab('routines')}><Clock size={14} /><span>Routines</span></button>
-            <button type="button" aria-pressed={workTab === 'inbox'} onClick={() => setWorkTab('inbox')}><InboxIcon size={14} /><span>Inbox</span></button>
-            <button type="button" aria-pressed={workTab === 'office'} onClick={() => setWorkTab('office')}><Building2 size={14} /><span>Live Office</span></button>
-          </nav>
-          {workTab === 'routines' ? (
-            <div className="nd-view"><NavRoutines {...navProps} /></div>
-          ) : workTab === 'inbox' ? (
-            <div className="nd-view"><NavInbox {...navProps} /></div>
-          ) : workTab === 'office' ? (
-            <Suspense fallback={<p className="nx-zone-empty">Loading Live Office…</p>}>
-              <LazyLiveOffice onOpenChat={() => navigate('chat')} onOpenWork={() => setWorkTab('queue')} onOpenLogs={() => navigate('logs')} />
-            </Suspense>
-          ) : (
-            <div className="nx-settings-scroll">
-              <Suspense fallback={<p className="nx-zone-empty">Loading Work &amp; Queue…</p>}>
-                <LazyWork session={snap.activeSessionId ?? undefined} canJump={() => false} onCoachDraft={() => navigate('chat')} onJump={() => navigate('chat')} />
-              </Suspense>
-            </div>
-          )}
-        </div>
+        <WorkView
+          tab={workTab}
+          onTabChange={setWorkTab}
+          gateway={gateway}
+          sessionId={snap.activeSessionId ?? undefined}
+          onOpenChat={() => navigate('chat')}
+          onNavigate={navigate}
+        />
       );
     }
 

@@ -1,0 +1,175 @@
+/* Modular Work views & Projects/Plans tab — canonical --jg-* tokens */
+.jg-work-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--jg-surface-canvas, var(--background));
+}
+
+.jg-work-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.jg-plans-wrap {
+  padding: var(--jg-pad-page, 20px);
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.jg-plans-rail,
+.jg-plans-main {
+  background: var(--jg-surface-elevated, var(--card));
+  border: 1px solid var(--jg-border-subtle, var(--border-subtle));
+  border-radius: var(--jg-radius-md, 8px);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.jg-plans-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.jg-plans-head h2,
+.jg-plans-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--jg-text-primary, var(--foreground));
+}
+
+.jg-plans-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jg-plans-proj-btn {
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--jg-text-primary, var(--foreground));
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jg-plans-proj-btn:hover {
+  background: var(--jg-surface-subtle, var(--muted));
+}
+
+.jg-plans-proj-btn[aria-current="true"] {
+  background: var(--jg-surface-subtle, var(--muted));
+  border-color: var(--jg-accent, var(--accent));
+}
+
+.jg-plans-muted {
+  font-size: 12px;
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  margin: 0;
+}
+
+.jg-plans-card {
+  border: 1px solid var(--jg-border-subtle, var(--border-subtle));
+  border-radius: var(--jg-radius-md, 8px);
+  padding: 12px;
+  background: var(--jg-surface-subtle, var(--muted));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jg-plans-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.jg-plans-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.jg-plans-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-canvas, var(--background));
+  color: var(--jg-text-primary, var(--foreground));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jg-plans-btn--primary {
+  background: var(--jg-accent, var(--accent));
+  color: var(--jg-text-on-accent, #ffffff);
+  border-color: transparent;
+}
+
+.jg-plans-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+}
+
+.jg-plans-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--jg-radius-md, 8px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-canvas, var(--background));
+}
+
+.jg-plans-form input,
+.jg-plans-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-elevated, var(--card));
+  color: var(--jg-text-primary, var(--foreground));
+  font-size: 12.5px;
+  font-family: inherit;
+}
+
+.jg-plans-notice {
+  padding: 8px 12px;
+  border-radius: var(--jg-radius-sm, 6px);
+  background: var(--jg-surface-subtle, var(--muted));
+  border: 1px solid var(--jg-border-default, var(--border));
+  font-size: 12.5px;
+}
+
+@media (max-width: 839px) {
+  .jg-plans-wrap {
+    grid-template-columns: 1fr;
+    padding: 12px;
+  }
+}

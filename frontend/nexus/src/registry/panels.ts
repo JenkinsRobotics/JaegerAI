@@ -104,7 +104,7 @@ export const PANEL_REGISTRY: readonly PanelDef[] = [
   },
   {
     id: 'routines',
-    label: findDestination('routines')!.label,
+    label: (findDestination('routines')?.label ?? 'Routines'),
     category: 'extended',
     inAddMenu: true,
     minWidthPx: 280,

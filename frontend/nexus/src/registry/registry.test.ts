@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ALL_DESTINATIONS,phoneTabs,sidebarKey,ADDON_DESTINATIONS,
+  ALL_DESTINATIONS, phoneTabs, sidebarKey, ADDON_DESTINATIONS,
   CORE_DESTINATIONS,
   SECONDARY_DESTINATIONS,
   findDestination,
@@ -10,17 +10,34 @@ import {
 import { ADD_MENU_PANELS, DOCKABLE_PANELS, PANEL_REGISTRY, isValidPanelId } from './panels.ts';
 import { COMMAND_REGISTRY } from './commands.ts';
 
-test('core navigation and permanent Work',()=>{
-  assert.deepEqual(CORE_DESTINATIONS.map(d=>d.id),'home chat work agents library routines inbox connections market'.split(' '));
-  assert.ok(!ADDON_DESTINATIONS.some(d=>d.id==='work'));
-  for(const d of ADDON_DESTINATIONS) assert.equal(resolveDestinationId(sidebarKey(d.id)),d.id);
-  for(const d of SECONDARY_DESTINATIONS) assert.equal(resolveDestinationId(d.id),d.routesTo);
+test('core navigation is clean and duplicate aliases / empty launcher stubs are removed', () => {
+  assert.deepEqual(CORE_DESTINATIONS.map((d) => d.id), ['home', 'chat', 'agents', 'work', 'library']);
+  assert.equal(SECONDARY_DESTINATIONS.length, 0, 'Duplicate aliases Jaeger and Memory Wiki must be removed');
+  assert.ok(!ADDON_DESTINATIONS.some((d) => d.id === 'work'));
+  for (const dead of ['robotics', 'creative', 'developer']) {
+    assert.ok(!ALL_DESTINATIONS.some((d) => d.id === dead), 'Empty launcher stub must be removed: ' + dead);
+  }
+  assert.ok(ADDON_DESTINATIONS.some((d) => d.id === 'market'), 'Market should live under More/Add-ons');
+  for (const d of ADDON_DESTINATIONS) assert.equal(resolveDestinationId(sidebarKey(d.id)), d.id);
+  // Deep-link backward compatibility
+  assert.equal(resolveDestinationId('jaeger'), 'chat');
+  assert.equal(resolveDestinationId('memory-wiki'), 'library');
+  assert.equal(resolveDestinationId('research'), 'library');
+  assert.equal(resolveDestinationId('routines'), 'work');
+  assert.equal(resolveDestinationId('inbox'), 'work');
+  assert.equal(resolveDestinationId('connections'), 'settings');
 });
-test('phone customization preserves access and rejects corrupt preferences',()=>{
-  const custom=['more','developer','home','work','agents'];
-  assert.deepEqual(phoneTabs(custom).map(d=>d.id),custom);
-  for(const bad of [null,[],[...custom,'chat'],['chat',...custom.slice(1)],['more','home',...custom.slice(2)],['more','bogus',...custom.slice(2)]])
-    assert.deepEqual(phoneTabs(bad).map(d=>d.id),['chat','work','home','inbox','more']);
+
+test('phone matrix defaults to Chat / Agents / Work / Research / More and rejects corrupt preferences', () => {
+  const defaults = phoneTabs(null);
+  assert.deepEqual(defaults.map((d) => d.id), ['chat', 'agents', 'work', 'library', 'more']);
+  assert.deepEqual(defaults.map((d) => d.phoneLabel ?? d.label), ['Chat', 'Agents', 'Work', 'Research', 'More']);
+
+  const custom = ['more', 'home', 'work', 'agents', 'chat'];
+  assert.deepEqual(phoneTabs(custom).map((d) => d.id), custom);
+  for (const bad of [null, [], [...custom, 'library'], ['chat', ...custom.slice(1)], ['more', 'more', ...custom.slice(2)], ['more', 'bogus', ...custom.slice(2)]]) {
+    assert.deepEqual(phoneTabs(bad).map((d) => d.id), ['chat', 'agents', 'work', 'library', 'more']);
+  }
 });
 
 test('All destinations and panels have unique IDs and valid definitions', () => {

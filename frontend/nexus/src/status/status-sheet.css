@@ -1,0 +1,290 @@
+.jg-status-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.56);
+  display: flex;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+
+.jg-status-sheet {
+  width: min(560px, 96vw);
+  height: 100%;
+  background: var(--jg-surface-elevated, var(--card));
+  color: var(--jg-text-primary, var(--foreground));
+  border-left: 1px solid var(--jg-border-default, var(--border));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.35);
+}
+
+.jg-status-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--jg-border-subtle, var(--border-subtle));
+}
+
+.jg-status-sheet-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.jg-status-sheet-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.jg-status-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.jg-status-kv {
+  padding: 10px 12px;
+  border-radius: var(--jg-radius-md, 8px);
+  background: var(--jg-surface-subtle, var(--muted));
+  border: 1px solid var(--jg-border-subtle, var(--border-subtle));
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jg-status-kv-label {
+  font-size: 11px;
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.jg-status-kv-val {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--jg-text-primary, var(--foreground));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-status-estop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--jg-radius-md, 8px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-subtle, var(--muted));
+}
+
+.jg-status-estop[data-active="true"] {
+  border-color: var(--jg-danger-fill, #ef4444);
+}
+
+.jg-status-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-canvas, var(--background));
+  color: var(--jg-text-primary, var(--foreground));
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jg-status-btn--danger {
+  border-color: var(--jg-danger-fill, #ef4444);
+  color: var(--jg-danger-fill, #ef4444);
+}
+
+.jg-status-sheet-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 18px;
+  border-top: 1px solid var(--jg-border-subtle, var(--border-subtle));
+}
+
+.jg-status-banner {
+  padding: 10px 12px;
+  border-radius: var(--jg-radius-md, 8px);
+  background: var(--jg-surface-subtle, var(--muted));
+  border: 1px solid var(--jg-border-subtle, var(--border-subtle));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.jg-status-banner--warn {
+  border-color: var(--jg-warning-fill, #f59e0b);
+}
+
+.jg-status-muted {
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.jg-status-empty {
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  font-size: 12.5px;
+  text-align: center;
+  padding: 16px;
+}
+
+.jg-mod-status {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.jg-mod-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.jg-mod-total {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--jg-text-secondary, var(--muted-foreground));
+}
+
+.jg-mod-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--jg-radius-pill, 999px);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: capitalize;
+  background: var(--jg-surface-subtle, var(--muted));
+  color: var(--jg-text-primary, var(--foreground));
+}
+
+.jg-mod-pill--ok {
+  color: var(--jg-success-fill, #22c55e);
+}
+
+.jg-mod-pill--warn {
+  color: var(--jg-warning-fill, #f59e0b);
+}
+
+.jg-mod-pill--err {
+  color: var(--jg-danger-fill, #ef4444);
+}
+
+.jg-mod-pill--muted {
+  color: var(--jg-text-secondary, var(--muted-foreground));
+}
+
+.jg-mod-filters {
+  display: flex;
+  gap: 8px;
+}
+
+.jg-mod-search {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-canvas, var(--background));
+}
+
+.jg-mod-search input {
+  border: 0;
+  background: transparent;
+  color: var(--jg-text-primary, var(--foreground));
+  font-size: 12.5px;
+  width: 100%;
+  outline: none;
+}
+
+.jg-mod-select {
+  padding: 5px 8px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-default, var(--border));
+  background: var(--jg-surface-canvas, var(--background));
+  color: var(--jg-text-primary, var(--foreground));
+  font-size: 12.5px;
+}
+
+.jg-mod-table-wrap {
+  border: 1px solid var(--jg-border-subtle, var(--border-subtle));
+  border-radius: var(--jg-radius-md, 8px);
+  overflow: auto;
+  max-height: 360px;
+}
+
+.jg-mod-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.jg-mod-table th,
+.jg-mod-table td {
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--jg-border-subtle, var(--border-subtle));
+  vertical-align: top;
+}
+
+.jg-mod-table th {
+  position: sticky;
+  top: 0;
+  background: var(--jg-surface-subtle, var(--muted));
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.jg-mod-name {
+  font-family: var(--jg-font-mono, monospace);
+  font-weight: 600;
+  font-size: 11.5px;
+}
+
+.jg-mod-cat {
+  font-size: 10.5px;
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  text-transform: capitalize;
+}
+
+.jg-mod-maturity {
+  font-family: var(--jg-font-mono, monospace);
+  font-size: 11px;
+  text-transform: capitalize;
+  white-space: nowrap;
+}
+
+.jg-mod-notes {
+  color: var(--jg-text-secondary, var(--muted-foreground));
+  font-size: 11.5px;
+}
+
+@media (max-width: 599px) {
+  .jg-status-grid {
+    grid-template-columns: 1fr;
+  }
+}

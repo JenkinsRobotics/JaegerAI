@@ -9,10 +9,10 @@ test('AppShell removes JS 680px mobile branch and defines locked 5-slot compact 
   const src = fs.readFileSync(path.join(ROOT, 'src/app-shell/AppShell.tsx'), 'utf8');
   assert.equal(src.includes('max-width: 680px'), false, 'AppShell must not branch layout on JS matchMedia 680px');
   assert.equal(src.includes('COMPACT_TABS'), true);
-  for (const file of ['app-shell','shell']) {
-    const shell=fs.readFileSync(path.join(ROOT,`src/${file}/AppShell.tsx`),'utf8');
-    assert.match(shell,/usePhoneTabs\(\)/);
-    assert.doesNotMatch(shell,/COMPACT_TABS\s*=\s*\[/);
+  for (const file of ['app-shell', 'shell']) {
+    const shell = fs.readFileSync(path.join(ROOT, 'src/' + file + '/AppShell.tsx'), 'utf8');
+    assert.match(shell, /usePhoneTabs\(\)/);
+    assert.doesNotMatch(shell, /COMPACT_TABS\s*=\s*\[/);
   }
 });
 
@@ -23,11 +23,24 @@ test('chat/index.tsx renders ConversationRail strictly once (zero duplicate sess
   assert.equal(src.includes('rail(true)'), false);
 });
 
-test('index.html has viewport-fit=cover and mobile-unified.css covers all locked breakpoints & foldable segments', () => {
+test('main.tsx actually imports jaeger-tokens-bridge.css and mobile-unified.css and covers locked breakpoints + macOS theme alignment', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.equal(html.includes('viewport-fit=cover'), true);
 
-  const css = fs.readFileSync(path.join(ROOT, 'src/layout/mobile-unified.css'), 'utf8');
+  const mainTsx = fs.readFileSync(path.join(ROOT, 'src/main.tsx'), 'utf8');
+  assert.match(mainTsx, /import\s+['"]\.\/jaeger-tokens-bridge\.css['"]/, 'main.tsx must import jaeger-tokens-bridge.css');
+  assert.match(mainTsx, /import\s+['"]\.\/layout\/mobile-unified\.css['"]/, 'main.tsx must import layout/mobile-unified.css');
+
+  const importedCssFiles = [
+    'src/styles/tokens.css',
+    'src/jaeger-tokens-bridge.css',
+    'src/styles/shell.css',
+    'src/layout/mobile-unified.css',
+  ];
+  const combinedCss = importedCssFiles
+    .map((rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8'))
+    .join('\n');
+
   for (const rule of [
     'max-width: 599px',
     'min-width: 600px',
@@ -38,8 +51,15 @@ test('index.html has viewport-fit=cover and mobile-unified.css covers all locked
     'vertical-viewport-segments: 2',
     'safe-area-inset-top',
     'safe-area-inset-bottom',
+    '--sidebar-collapsed-w: 56px',
   ]) {
-    assert.equal(css.includes(rule), true, 'Missing locked responsive rule: ' + rule);
+    assert.equal(combinedCss.includes(rule), true, 'Missing locked responsive rule in imported CSS: ' + rule);
   }
-});
 
+  const bridgeCss = fs.readFileSync(path.join(ROOT, 'src/jaeger-tokens-bridge.css'), 'utf8');
+  assert.equal(bridgeCss.includes('#0b1018'), true, 'Imported token bridge must set #0b1018 dark canvas');
+  assert.equal(bridgeCss.includes('#eef1f6'), true, 'Imported token bridge must set #eef1f6 light canvas');
+  assert.equal(bridgeCss.includes('[data-theme="light"]'), true, 'Must support data-theme="light"');
+  assert.equal(bridgeCss.includes('[data-light="true"]'), true, 'Must support legacy data-light="true"');
+  assert.equal(bridgeCss.includes('prefers-color-scheme: light'), true, 'Must support @media (prefers-color-scheme: light)');
+});

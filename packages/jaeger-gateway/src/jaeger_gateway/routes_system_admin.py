@@ -19,13 +19,13 @@ from .diagnostics_token import (
 from .machine_identity import _resolve_machine_name
 from .module_manager import ModuleManager
 from .modules import ModuleToggleRegistry
+from .routes_module_status import register_module_status_route
 from .routes_perception_controls import capture_enabled
 from .runtime_modules.module_status_adapter import is_module_status_enabled
 
 logger = logging.getLogger(__name__)
 
 MODULE_MANAGER_KEY: web.AppKey[ModuleManager] = web.AppKey("module_manager", ModuleManager)
-
 
 def _register_module_manager_routes(app: web.Application, manager: ModuleManager) -> None:
     app[MODULE_MANAGER_KEY] = manager
@@ -67,7 +67,6 @@ from .routes_helpers import (
     owner_local_only,
     strict_json_object,
 )
-
 
 def register_system_admin_routes(
     app: web.Application,
@@ -752,7 +751,6 @@ def register_system_admin_routes(
                 logger.debug("Could not inspect live autonomy mode for diagnostics summary", exc_info=True)
         payload = await asyncio.to_thread(_build_diagnostics_summary, approval_mode)
         return web.json_response(payload, headers={"Cache-Control": "no-store"})
-
     async def rotate_diag_token(request: web.Request) -> web.Response:
         if not is_owner_actor(request):
             return web.json_response({"ok": False, "error": "Rotating diagnostics token requires owner access."}, status=403)
@@ -768,7 +766,6 @@ def register_system_admin_routes(
             },
             headers={"Cache-Control": "no-store"},
         )
-
     async def get_system_provenance(request: web.Request) -> web.Response:
         if not (is_owner_actor(request) or has_diagnostics_read_scope(request)):
             return web.json_response({"ok": False, "error": "Build provenance requires owner access."}, status=403)
@@ -789,12 +786,11 @@ def register_system_admin_routes(
             },
             headers={"Cache-Control": "no-store"},
         )
-
     app.router.add_get("/v1/diagnostics/summary", diagnostics_summary)
     app.router.add_post("/v1/system/diagnostics-token/rotate", rotate_diag_token)
     app.router.add_get("/v1/system/provenance", get_system_provenance)
+    register_module_status_route(app, status_port=status_port)
     _register_module_manager_routes(app, ModuleManager(store.db_path.parent, toggles=modules, status_port=status_port if is_module_status_enabled() else None))
     return modules
-
 
 __all__ = ["MODULE_MANAGER_KEY", "register_system_admin_routes"]

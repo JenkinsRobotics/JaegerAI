@@ -270,13 +270,16 @@ export function AppShell({
             {CORE_DESTINATIONS.map(renderNavRow)}
           </nav>
 
-          <div className="jg-nav-divider" role="separator" />
+          {SECONDARY_DESTINATIONS.length > 0 && (
+            <>
+              <div className="jg-nav-divider" role="separator" />
+              <nav className="jg-nav-group" aria-label="Agent and knowledge">
+                {SECONDARY_DESTINATIONS.map(renderNavRow)}
+              </nav>
+            </>
+          )}
 
-          <nav className="jg-nav-group" aria-label="Agent and knowledge">
-            {SECONDARY_DESTINATIONS.map(renderNavRow)}
-          </nav>
-
-          {(!collapsed || drawerOpen) && <PhoneEditor tabs={tabs} change={changeTabs} />}
+          {drawerOpen && <PhoneEditor tabs={tabs} change={changeTabs} />}
           {pinnedAddons.length > 0 && (
             <>
               <div className="jg-nav-divider" role="separator" />
@@ -346,7 +349,7 @@ export function AppShell({
               onClick={() => (isMore ? setDrawerOpen((d) => !d) : select(t.id))}
             >
               <NavIcon id={t.icon} />
-              <span>{t.label}</span>
+              <span>{t.phoneLabel ?? t.label}</span>
             </button>
           );
         })}

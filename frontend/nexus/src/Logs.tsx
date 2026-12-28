@@ -112,8 +112,8 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
     <div className="work-view">
       <div className="work-hero">
         <div>
-          <h1>Agent Logs &amp; Feeds</h1>
-          <p>Independent internal Agent-to-Agent session (<code>sess_jaeger_agents</code>), worker transcripts, and autonomy journal — kept completely out of Main Chat.</p>
+          <h1>Activity · Dispatcher Stream</h1>
+          <p>Live dispatcher stream, worker runs, and autonomy journal — kept separate from Chat.</p>
         </div>
         <div className="work-actions">
           <button type="button" className="ghost" onClick={onOpenOfficeWork}>
@@ -152,7 +152,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
         <section className="work-card work-fleet" aria-labelledby="logs-bus-title">
           <div className="work-section-head">
             <h2 id="logs-bus-title"><ScrollText size={17} aria-hidden="true" /> Internal Agent-to-Agent Session</h2>
-            <span className="work-pill">sess_jaeger_agents</span>
+            <span className="work-pill">Dispatcher</span>
           </div>
           {agentMsgs.length === 0 ? (
             <p className="work-empty">No internal agent-to-agent messages yet since this session started. Dispatches, steers, and specialist updates will stream here.</p>

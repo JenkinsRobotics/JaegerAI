@@ -1,6 +1,5 @@
 // Declarative Destination Registry — Single source of truth for primary navigation,
-// secondary shortcuts, modular Jaeger Market add-ons, and mobile bottom bar slots.
-// Adding a new destination only requires adding one entry here.
+// modular Jaeger Market add-ons, and mobile bottom bar slots.
 
 export type DestinationTier = 'core' | 'secondary' | 'addon' | 'footer';
 
@@ -23,6 +22,8 @@ export type DestinationIconId =
 export type DestinationDef = {
   id: string;
   label: string;
+  /** Optional concise label used in the 5-slot phone bottom bar. */
+  phoneLabel?: string;
   tier: DestinationTier;
   icon: DestinationIconId;
   description?: string;
@@ -30,48 +31,42 @@ export type DestinationDef = {
   shortcut?: string;
   /** True when the destination is backed by a modular extension that can be toggled in Market. */
   modular?: boolean;
-  /** Optional target page when this nav entry acts as an alias/deep-link (e.g. Memory Wiki -> library). */
+  /** Optional target page when this nav entry acts as an alias/deep-link. */
   routesTo?: string;
 };
 
 /**
- * Canonical desktop order. IDs remain stable for existing links.
+ * Canonical desktop order — clean, non-redundant core destinations.
+ * Routines & Inbox live inside Work; Connections lives inside Settings > Integrations;
+ * Market lives under More / Add-ons.
  */
 export const CORE_DESTINATIONS: readonly DestinationDef[] = [
   { id: 'home', label: 'Home', tier: 'core', icon: 'home', description: 'Objectives, attention and system health' },
-  { id: 'chat', label: 'Chats', tier: 'core', icon: 'message', description: 'Primary conversations and workspace' },
-  { id: 'work', label: 'Work', tier: 'core', icon: 'briefcase', description: 'TaskBoard, autonomous queues, and work reviews' },
-  { id: 'agents', label: 'Agents', tier: 'core', icon: 'robot', description: 'Manage Jaeger agents, roles, and characters' },
-  { id: 'library', label: 'Library', tier: 'core', icon: 'file', description: 'Knowledge, skills, files, and memory records' },
-  { id: 'routines', label: 'Automations', tier: 'core', icon: 'clock', description: 'Scheduled automations and recurring checks' },
-  { id: 'inbox', label: 'Inbox', tier: 'core', icon: 'inbox', description: 'Approvals, tasks, and incoming messages' },
-  { id: 'connections', label: 'Connections', tier: 'core', icon: 'circle-square', description: 'Providers, MCP servers, and external channels' },
-  { id: 'market', label: 'Market', tier: 'core', icon: 'plug', description: 'Enable or pin modular capabilities and extensions' },
+  { id: 'chat', label: 'Chats', phoneLabel: 'Chat', tier: 'core', icon: 'message', description: 'Primary conversations and workspace' },
+  { id: 'agents', label: 'Agents', tier: 'core', icon: 'robot', description: 'Manage Jaeger agents, roles, and memory' },
+  { id: 'work', label: 'Work', tier: 'core', icon: 'briefcase', description: 'Board, projects & plans, routines, inbox, and activity' },
+  { id: 'library', label: 'Library', phoneLabel: 'Research', tier: 'core', icon: 'file', description: 'Knowledge, research, docs, and files' },
 ];
 
 /**
- * Secondary navigation below the hairline divider (matching Hermes left rail).
+ * Duplicate secondary aliases ("Jaeger", "Memory Wiki") retired; deep links remain
+ * supported via resolveDestinationId().
  */
-export const SECONDARY_DESTINATIONS: readonly DestinationDef[] = [
-  { id: 'jaeger', label: 'Jaeger', tier: 'secondary', icon: 'robot', description: 'Focus primary Jaeger agent and Overview', routesTo: 'chat' },
-  { id: 'memory-wiki', label: 'Memory Wiki', tier: 'secondary', icon: 'book-open', description: 'Browse structured memory and knowledge wiki', routesTo: 'library' },
-];
+export const SECONDARY_DESTINATIONS: readonly DestinationDef[] = [];
 
 /**
- * Modular Jaeger capabilities toggleable in Jaeger Market & dockable in the Workbench.
+ * Optional / More destinations (launcher stubs Studio, Developer, Robotics removed).
  * Hiding a tab never disables its underlying Gateway service.
  */
 export const ADDON_DESTINATIONS: readonly DestinationDef[] = [
-  { id: 'robotics', label: 'Robotics', tier: 'addon', icon: 'robotics', modular: true },
-  { id: 'creative', label: 'Studio', tier: 'addon', icon: 'creative', modular: true },
-  { id: 'developer', label: 'Developer', tier: 'addon', icon: 'developer', modular: true },
-  { id: 'office', label: 'Live Office', tier: 'addon', icon: 'building', modular: true, description: 'Visual multi-agent workspace and live activity' },
+  { id: 'market', label: 'Market', tier: 'addon', icon: 'plug', modular: false, description: 'Enable or pin modular capabilities and extensions' },
+  { id: 'office', label: 'Live Office', tier: 'addon', icon: 'building', modular: true, description: 'Lightweight live multi-agent status panel' },
   { id: 'machine', label: 'System', tier: 'addon', icon: 'laptop', modular: true, description: 'Apple Silicon system monitor, Droid camera, and stack controls' },
-  { id: 'logs', label: 'Logs', tier: 'addon', icon: 'scroll-text', modular: true, description: 'Live Gateway and runtime event stream logs' },
+  { id: 'logs', label: 'Activity', tier: 'addon', icon: 'scroll-text', modular: true, description: 'Live Gateway dispatcher stream and runtime events' },
 ];
 
 export const FOOTER_DESTINATIONS: readonly DestinationDef[] = [
-  { id: 'settings', label: 'Settings', tier: 'footer', icon: 'settings', shortcut: '⌘,', description: 'Models, permissions, appearance, and backups' },
+  { id: 'settings', label: 'Settings', tier: 'footer', icon: 'settings', shortcut: '⌘,', description: 'Agents, models, integrations, permissions, appearance, and backups' },
 ];
 
 export const ALL_DESTINATIONS: readonly DestinationDef[] = [
@@ -85,29 +80,38 @@ export function findDestination(id: string): DestinationDef | undefined {
   return ALL_DESTINATIONS.find((d) => d.id === id);
 }
 
-/** Resolve aliases (like legacy 'mac' -> 'machine' or secondary shortcuts) safely. */
+/** Resolve aliases and backward-compatible deep links safely. */
 export function resolveDestinationId(raw: string): string {
-  if (raw === 'mac') return 'machine';
-  if (raw === 'studio' || raw === 'creator') return 'creative';
-  if (raw === 'system') return 'machine';
-  if (raw === 'automations') return 'routines';
-  if (raw === 'research') return 'library';
+  if (raw === 'mac' || raw === 'system') return 'machine';
+  if (raw === 'jaeger') return 'chat';
+  if (raw === 'memory-wiki' || raw === 'research') return 'library';
+  if (raw === 'automations' || raw === 'routines' || raw === 'inbox') return 'work';
+  if (raw === 'connections') return 'settings';
+  if (raw === 'studio' || raw === 'creator' || raw === 'creative' || raw === 'developer' || raw === 'robotics') return 'home';
   const found = findDestination(raw);
   if (!found) return 'chat';
   return found.routesTo ?? found.id;
 }
 
-export const PHONE_DEFAULTS = ['chat','work','home','inbox','more'] as const;
+/** Locked 5-slot phone matrix: Chat / Agents / Work / Research (library) / More. */
+export const PHONE_DEFAULTS = ['chat', 'agents', 'work', 'library', 'more'] as const;
 export const PHONE_CHOICES: readonly DestinationDef[] = [
-  ...ALL_DESTINATIONS.filter(d => !d.routesTo),
-  {id:'more', label:'More', tier:'footer', icon:'more'},
+  ...ALL_DESTINATIONS.filter((d) => !d.routesTo),
+  { id: 'more', label: 'More', tier: 'footer', icon: 'more' },
 ];
-export function phoneTabs(value:unknown) {
-  const ids = Array.isArray(value) && value.length === PHONE_DEFAULTS.length &&
-    new Set(value).size === value.length && value.includes('more') &&
-    value.every(id => PHONE_CHOICES.some(d => d.id === id)) ? value : PHONE_DEFAULTS;
-  return ids.map((id:string) => PHONE_CHOICES.find(d => d.id === id)!);
+
+export function phoneTabs(value: unknown) {
+  const ids =
+    Array.isArray(value) &&
+    value.length === PHONE_DEFAULTS.length &&
+    new Set(value).size === value.length &&
+    value.includes('more') &&
+    value.every((id) => PHONE_CHOICES.some((d) => d.id === id))
+      ? value
+      : PHONE_DEFAULTS;
+  return ids.map((id: string) => PHONE_CHOICES.find((d) => d.id === id)!);
 }
-export function sidebarKey(id:string) {
-  return id === 'machine' ? 'mac' : id === 'creative' ? 'creator' : id;
+
+export function sidebarKey(id: string) {
+  return id === 'machine' ? 'mac' : id;
 }

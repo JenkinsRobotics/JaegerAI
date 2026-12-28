@@ -49,7 +49,7 @@
 
     /* Geometry & Concentric Radii (outer = inner + padding) */
     --sidebar-expanded-w: 200px;
-    --sidebar-collapsed-w: 64px;
+    --sidebar-collapsed-w: 56px;
     --panel-bar-h: 44px;
     --status-bar-h: 28px;
     --radius-sm: 6px;

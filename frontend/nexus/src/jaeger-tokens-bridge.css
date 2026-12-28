@@ -121,3 +121,81 @@
 .nx-chip {
   font-family: var(--jg-font-mono);
 }
+
+/* Unified --nx-* -> --jg-* bridge & macOS ShellChrome appearance alignment
+ * Dark canvas: #0b1018 | Light canvas: #eef1f6 (matches apps/macos ShellChrome.swift)
+ * Handles data-theme="light", legacy data-light="true", and prefers-color-scheme: light.
+ */
+:root,
+:root[data-theme="dark"] {
+  --jg-surface-canvas: #0b1018;
+  --jg-pad-page: 20px;
+  --background: var(--jg-surface-canvas);
+  --nx-bg: var(--jg-surface-canvas);
+  --nx-surface: var(--jg-surface-elevated);
+  --nx-surface-subtle: var(--jg-surface-subtle);
+  --nx-border: var(--jg-border-default);
+  --nx-border-subtle: var(--jg-border-subtle);
+  --nx-text: var(--jg-text-primary);
+  --nx-text-muted: var(--jg-text-secondary);
+  --nx-accent: var(--jg-accent);
+  --nx-radius-sm: var(--jg-radius-sm);
+  --nx-radius-md: var(--jg-radius-md);
+}
+
+:root[data-theme="light"],
+:root[data-light="true"] {
+  color-scheme: light;
+  --jg-surface-canvas: #eef1f6;
+  --jg-surface-subtle: #e4e8f0;
+  --jg-surface-elevated: #ffffff;
+  --jg-surface-sunken: #dde2ec;
+  --jg-surface-overlay: #f7f9fc;
+  --jg-text-primary: #111827;
+  --jg-text-secondary: #374151;
+  --jg-text-muted: #4b5563;
+  --jg-border-default: rgba(17, 24, 39, 0.16);
+  --jg-border-subtle: rgba(17, 24, 39, 0.10);
+  --jg-border-strong: rgba(17, 24, 39, 0.28);
+  --background: #eef1f6;
+  --foreground: #111827;
+  --card: #ffffff;
+  --muted: #e4e8f0;
+  --muted-foreground: #374151;
+  --border: rgba(17, 24, 39, 0.16);
+  --border-subtle: rgba(17, 24, 39, 0.10);
+  --nx-bg: #eef1f6;
+  --nx-surface: #ffffff;
+  --nx-surface-subtle: #e4e8f0;
+  --nx-text: #111827;
+  --nx-text-muted: #374151;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --jg-surface-canvas: #eef1f6;
+    --jg-surface-subtle: #e4e8f0;
+    --jg-surface-elevated: #ffffff;
+    --jg-surface-sunken: #dde2ec;
+    --jg-surface-overlay: #f7f9fc;
+    --jg-text-primary: #111827;
+    --jg-text-secondary: #374151;
+    --jg-text-muted: #4b5563;
+    --jg-border-default: rgba(17, 24, 39, 0.16);
+    --jg-border-subtle: rgba(17, 24, 39, 0.10);
+    --jg-border-strong: rgba(17, 24, 39, 0.28);
+    --background: #eef1f6;
+    --foreground: #111827;
+    --card: #ffffff;
+    --muted: #e4e8f0;
+    --muted-foreground: #374151;
+    --border: rgba(17, 24, 39, 0.16);
+    --border-subtle: rgba(17, 24, 39, 0.10);
+    --nx-bg: #eef1f6;
+    --nx-surface: #ffffff;
+    --nx-surface-subtle: #e4e8f0;
+    --nx-text: #111827;
+    --nx-text-muted: #374151;
+  }
+}

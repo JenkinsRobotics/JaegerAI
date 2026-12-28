@@ -5,6 +5,8 @@ import type {AutonomyBoardState,DecisionDigest,Goal,SubagentsState} from '../Wor
 import {workRequest,workSources} from '../gateway/work.ts';
 import {summarize} from './summary.ts';
 import './home.css';
+import { PageHeader } from '../ui/PageHeader.tsx';
+import { openStatusSheet } from '../status/statusEvents.ts';
 
 async function snapshot(signal:AbortSignal){
   const [goals,board,digest,agents]=await Promise.all([
@@ -37,8 +39,8 @@ export default function Home({gateway,navigate}:{gateway:Gateway;navigate:(id:st
     </section>;
   }
   return <article className="nx-brief">
-    <header><h1>Home</h1><button onClick={()=>reload(n=>n+1)}><RefreshCw size={16}/>Refresh</button></header>
-    <p role="status">{health??'Checking Gateway…'} · {data?`Last check ${data.time.toLocaleTimeString()}`:'Checking work…'}</p>
+    <PageHeader title="Home" subtitle="Objectives, attention and system health" actions={<button type="button" onClick={()=>reload(n=>n+1)}><RefreshCw size={14}/> Refresh</button>} />
+    <p role="status"><button type="button" className="jg-home-status-btn" onClick={()=>openStatusSheet({section:'overview'})}>{health??'Checking Gateway…'} · {data?('Last check ' + data.time.toLocaleTimeString()):'Checking work…'} · Open status →</button></p>
     {!!gaps?.length && <aside><strong>No ready or running assignment visible for:</strong> {gaps.map(g=>g.title).join(' · ')} <button onClick={()=>navigate('work')}>Review queue →</button></aside>}
     <div className="nx-brief-grid">
       {section('Active objectives','work',active?.map(g=>g.title))}
@@ -48,6 +50,6 @@ export default function Home({gateway,navigate}:{gateway:Gateway;navigate:(id:st
       {section('Waiting, failed or in review','work',blocked?.map(t=>`${t.title} — ${t.state.replaceAll('_',' ')}`))}
       {section('Recently completed','work',done?.map(t=>t.title))}
     </div>
-    <button onClick={()=>navigate('machine')}>System diagnostics <ArrowUpRight size={16}/></button>
+    
   </article>;
 }
