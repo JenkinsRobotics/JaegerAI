@@ -84,8 +84,25 @@ def classify_error(error: BaseException) -> str:
 
     if status in (401, 403) or "authenticat" in name or "permissiondenied" in name:
         return FailoverReason.AUTH.value
-    if status == 404 or "notfound" in name:
+    if (
+        status == 404
+        or "notfound" in name
+        or any(
+            k in msg
+            for k in (
+                "model_not_supported",
+                "model_not_found",
+                "not supported when using",
+                "model is not supported",
+                "unknown model",
+                "invalid_model",
+                "does not exist",
+            )
+        )
+    ):
         return FailoverReason.NOT_FOUND.value
+    if any(k in msg for k in ("local model slot unavailable", "eviction_failed")):
+        return FailoverReason.TRANSIENT.value
     if status == 402 or any(k in msg for k in _QUOTA_MARKERS):
         return FailoverReason.QUOTA.value
     if status == 429 or "ratelimit" in name or any(

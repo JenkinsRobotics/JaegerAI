@@ -834,12 +834,37 @@ class AssignmentRuntime:
                 cancelled.extend(str(cid) for cid in (res.get("cancelled_ids") or []))
         return cancelled
 
-    def reconcile_on_boot(self) -> dict[str, Any]:
-        """OpenMausBot §5 restart policy: rerun clean cut turns once; never rerun outward-acted turns."""
+    @staticmethod
+    def _summarize_outward_actions(actions: Sequence[str]) -> tuple[list[str], list[str]]:
+        """Pair attempt:<tool> with done:<tool>:<ok|err> to separate finished vs in-flight actions."""
+        in_flight: list[str] = []
+        finished: list[str] = []
+        for label in actions:
+            text = str(label or "").strip()
+            if text.startswith("attempt:"):
+                in_flight.append(text.split(":", 1)[1])
+            elif text.startswith("done:"):
+                parts = text.split(":", 2)
+                tool = parts[1] if len(parts) > 1 else ""
+                status = parts[2] if len(parts) > 2 else "ok"
+                if tool in in_flight:
+                    in_flight.remove(tool)
+                finished.append(f"{tool}:{status}")
+            elif text:
+                in_flight.append(text)
+        return finished, in_flight
+
+    def reconcile_on_boot(
+        self,
+        *,
+        outward_reconciler: Callable[[AssignmentRecord], Mapping[str, Any] | None] | None = None,
+    ) -> dict[str, Any]:
+        """OpenMausBot §5 restart policy: rerun clean cut turns once; inspect outward-acted turns without replaying."""
         now = time.time()
         rerun: list[str] = []
         interrupted: list[str] = []
         waiting: list[str] = []
+        reconciled: list[str] = []
         wakes_to_fire: list[tuple[AssignmentRecord, list[dict[str, Any]]]] = []
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT * FROM assignments WHERE status IN ('running', 'pausing')").fetchall()
@@ -865,20 +890,51 @@ class AssignmentRuntime:
                     self._emit_event(conn, rec.assignment_id, "restart_reconciled", "waiting on children")
                     waiting.append(rec.assignment_id)
                 elif rec.outward_actions:
-                    detail = (
-                        f"Interrupted after potentially outward action(s): {', '.join(rec.outward_actions[:5])}; "
-                        "the result is unknown and the action was not replayed."
-                    )
-                    conn.execute(
-                        """UPDATE assignments
-                           SET status = 'failed', outcome = 'interrupted', outcome_detail = ?,
-                               finished_at = ?, updated_at = ?
-                           WHERE assignment_id = ?""",
-                        (detail, now, now, rec.assignment_id),
-                    )
-                    self._emit_event(conn, rec.assignment_id, "restart_reconciled", "failed: outward action done")
-                    interrupted.append(rec.assignment_id)
-                    self._collect_parent_wake(conn, rec.assignment_id, wakes_to_fire)
+                    finished_actions, in_flight_actions = self._summarize_outward_actions(rec.outward_actions)
+                    probe = None
+                    if callable(outward_reconciler):
+                        try:
+                            probe = outward_reconciler(rec)
+                        except Exception:
+                            probe = None
+                    if isinstance(probe, Mapping) and str(probe.get("status") or "") == "completed":
+                        res_text = str(probe.get("result") or "Verified on disk after restart without replay.")
+                        ev_json = json.dumps(probe.get("evidence") or rec.evidence, ensure_ascii=False)
+                        conn.execute(
+                            """UPDATE assignments
+                               SET status = 'completed', outcome = 'reconciled_verified',
+                                   outcome_detail = ?, result = ?, evidence_json = ?,
+                                   finished_at = ?, updated_at = ?
+                               WHERE assignment_id = ?""",
+                            ("Verified after restart without replaying outward actions.", res_text, ev_json, now, now, rec.assignment_id),
+                        )
+                        self._emit_event(conn, rec.assignment_id, "restart_reconciled", "completed: verified without replay")
+                        reconciled.append(rec.assignment_id)
+                        self._collect_parent_wake(conn, rec.assignment_id, wakes_to_fire)
+                    else:
+                        parts = []
+                        if finished_actions:
+                            parts.append(f"completed before cut: {', '.join(finished_actions[:5])}")
+                        if in_flight_actions:
+                            parts.append(f"in-flight at cut: {', '.join(in_flight_actions[:5])}")
+                        probe_note = str(probe.get("detail") or "").strip() if isinstance(probe, Mapping) else ""
+                        if probe_note:
+                            parts.append(probe_note)
+                        summary = "; ".join(parts) if parts else ", ".join(rec.outward_actions[:5])
+                        detail = (
+                            f"Interrupted after outward action(s) ({summary}); "
+                            "side effects were not replayed."
+                        )
+                        conn.execute(
+                            """UPDATE assignments
+                               SET status = 'failed', outcome = 'interrupted', outcome_detail = ?,
+                                   finished_at = ?, updated_at = ?
+                               WHERE assignment_id = ?""",
+                            (detail, now, now, rec.assignment_id),
+                        )
+                        self._emit_event(conn, rec.assignment_id, "restart_reconciled", f"failed: {summary[:120]}")
+                        interrupted.append(rec.assignment_id)
+                        self._collect_parent_wake(conn, rec.assignment_id, wakes_to_fire)
                 elif rec.restarts < 1:
                     conn.execute(
                         """UPDATE assignments
@@ -903,7 +959,7 @@ class AssignmentRuntime:
                     interrupted.append(rec.assignment_id)
                     self._collect_parent_wake(conn, rec.assignment_id, wakes_to_fire)
         self._dispatch_wakes(wakes_to_fire)
-        return {"rerun": rerun, "interrupted": interrupted, "waiting": waiting}
+        return {"rerun": rerun, "interrupted": interrupted, "waiting": waiting, "reconciled": reconciled}
 
     def _collect_parent_wake(
         self,

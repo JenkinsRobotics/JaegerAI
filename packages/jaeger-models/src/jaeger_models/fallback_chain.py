@@ -56,7 +56,7 @@ _CREDITS_RE = re.compile(
 _RATE_RE = re.compile(r"(?:rate[_\s]*limit|too\s+many\s+requests|\b429\b)", re.IGNORECASE)
 _OVERLOAD_RE = re.compile(r"(?:overloaded|server[_\s]*error|service\s+unavailable|\b50[234]\b|\b529\b)", re.IGNORECASE)
 _AUTH_RE = re.compile(r"(?:authentication[_\s]*failed|unauthorized|signed\s*out|invalid\s+api\s+key|\b401\b|-32000)", re.IGNORECASE)
-_MISSING_MODEL_RE = re.compile(r"(?:model[_\s]*not[_\s]*found|unknown\s+model|does\s+not\s+exist)", re.IGNORECASE)
+_MISSING_MODEL_RE = re.compile(r"(?:model[_\s]*not[_\s]*found|model[_\s]*not[_\s]*supported|model.{0,60}not\s+supported|unknown\s+model|invalid[_\s]*model|does\s+not\s+exist)", re.IGNORECASE)
 _NOT_STARTING_RE = re.compile(r"(?:not\s+installed|command\s+not\s+found|exited\s+before|failed\s+to\s+start|timed?\s*out)", re.IGNORECASE)
 _CONTEXT_FULL_RE = re.compile(r"(?:context\s+length\s+exceeded|maximum\s+context|prompt\s+is\s+too\s+long)", re.IGNORECASE)
 

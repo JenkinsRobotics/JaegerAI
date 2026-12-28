@@ -467,9 +467,10 @@ class SubagentResumeController:
         self,
         *,
         dispatch: Callable[[AssignmentRecord, ResumeSpec, str], Any] | None = None,
+        outward_reconciler: Callable[[AssignmentRecord], Mapping[str, Any] | None] | None = None,
     ) -> dict[str, Any]:
         """Reconcile interrupted runs on boot and auto-resume eligible safe assignments once."""
-        reconciled = self.runtime.reconcile_on_boot()
+        reconciled = self.runtime.reconcile_on_boot(outward_reconciler=outward_reconciler)
         resumed: list[str] = []
         deferred_manual: list[str] = []
         dispatch_errors: list[dict[str, str]] = []

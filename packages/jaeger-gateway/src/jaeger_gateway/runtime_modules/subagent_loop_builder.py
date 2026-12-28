@@ -260,16 +260,22 @@ class _GovernorGuardedModel:
                 backend=local_backend,
             )
             if not acquired:
+                fallback_candidates = []
                 if callable(self._fallback_factory):
                     fb = self._fallback_factory()
                     if fb is not None:
-                        fb_mid = str(getattr(getattr(fb, "active_model", getattr(fb, "primary", fb)), "model_id", ""))
-                        if infer_local_model_backend(fb_mid) is None:
-                            logger.warning(
-                                "Local model slot unavailable (%s: %s); falling back to %s for %s",
-                                mid, reason, fb_mid or type(fb).__name__, self._owner_tag,
-                            )
-                            return complete_model(fb, messages, **kwargs)
+                        fallback_candidates.append(fb)
+                for leg in getattr(self._inner, "fallbacks", ()) or ():
+                    if leg is not None and leg not in fallback_candidates:
+                        fallback_candidates.append(leg)
+                for fb in fallback_candidates:
+                    fb_mid = str(getattr(getattr(fb, "active_model", getattr(fb, "primary", fb)), "model_id", ""))
+                    if infer_local_model_backend(fb_mid) is None:
+                        logger.warning(
+                            "Local model slot unavailable (%s: %s); falling back to %s for %s",
+                            mid, reason, fb_mid or type(fb).__name__, self._owner_tag,
+                        )
+                        return complete_model(fb, messages, **kwargs)
                 raise RuntimeError(f"Local model slot unavailable ({mid}): {reason}")
         try:
             return complete_model(self._inner, messages, **kwargs)
@@ -633,7 +639,13 @@ def build_subagent_loop(
                     _assignment_id, f"attempt:{_name}", agent_id=child_id,
                 ):
                     return ToolResult(_name, False, error="Assignment has no active execution lease.")
-                return _handler(args)
+                result = _handler(args)
+                if is_outward:
+                    outcome_tag = "ok" if getattr(result, "ok", False) else "err"
+                    rt.assignments.record_outward_action(
+                        _assignment_id, f"done:{_name}:{outcome_tag}", agent_id=child_id,
+                    )
+                return result
             spec = replace(spec, handler=_journal_effect)
         child_tools.register(spec)
 
