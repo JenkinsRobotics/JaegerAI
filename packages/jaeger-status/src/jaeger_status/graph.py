@@ -9,7 +9,12 @@ from typing import Sequence
 
 from jaeger_contracts import ModuleNode
 
-from .catalog import build_module_nodes, compute_package_content_hash, find_repo_root
+from .catalog import (
+    build_module_nodes,
+    compute_package_content_hash,
+    compute_package_content_hash_at_commit,
+    find_repo_root,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +124,13 @@ class ModuleGraph:
             if pkg_dir.is_dir():
                 return compute_package_content_hash(pkg_dir)
         return node.content_hash
+
+    def compute_package_hash_at_commit(self, module: str, commit_sha: str) -> str:
+        """Compute package content hash as of commit_sha, or empty string if unavailable."""
+        node = self._nodes.get(module)
+        if node is None or self._repo_root is None or not str(commit_sha or "").strip():
+            return ""
+        return compute_package_content_hash_at_commit(self._repo_root, node.folder, commit_sha)
 
     def _normalize_rel_path(self, raw_path: str) -> str:
         text = str(raw_path).strip().replace("\\", "/")

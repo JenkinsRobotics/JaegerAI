@@ -8,7 +8,7 @@ supporting evidence IDs are always computed from the owning packages' live
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +62,8 @@ def _is_external_path(raw_path: str) -> bool:
 def derive_requirement_status(
     requirement: Mapping[str, Any],
     service: ModuleStatusService,
+    *,
+    partial_receipts: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, Any]:
     """Derive computed maturity, health, and evidence_ids for a requirement from ``jaeger-status``.
 
@@ -94,7 +96,20 @@ def derive_requirement_status(
         dict.fromkeys(eid for st in statuses for eid in st.evidence_ids)
     )
 
-    return {
+    requirement_reasons: list[str] = []
+    if partial_receipts:
+        if _HEALTH_SEVERITY_ORDER[HealthState.DEGRADED] < _HEALTH_SEVERITY_ORDER.get(worst_health, 99):
+            worst_health = HealthState.DEGRADED
+        for rcpt in partial_receipts:
+            rcpt_id = str(rcpt.get("receipt_id") or rcpt.get("id") or "partial_receipt").strip()
+            lims = rcpt.get("remaining_limitations")
+            if isinstance(lims, list) and lims:
+                detail = "; ".join(str(x).strip() for x in lims if str(x).strip())
+                requirement_reasons.append(f"partial receipt {rcpt_id}: {detail}")
+            else:
+                requirement_reasons.append(f"partial receipt {rcpt_id} reported partial outcome")
+
+    result: dict[str, Any] = {
         "id": req_id,
         "modules": modules,
         "maturity": worst_maturity.value,
@@ -111,6 +126,45 @@ def derive_requirement_status(
         },
         "status_source": "jaeger-status",
     }
+    if requirement_reasons:
+        result["reasons"] = requirement_reasons
+    return result
+
+
+
+
+def apply_requirement_partial_receipts(
+    entries: Sequence[dict[str, Any]],
+    requirement_partial_receipts: Mapping[str, Sequence[Mapping[str, Any]]] | None,
+) -> list[dict[str, Any]]:
+    """Attach partial receipts only to the requirement IDs they name (VH-3)."""
+    partials = requirement_partial_receipts or {}
+    out: list[dict[str, Any]] = []
+    for entry in entries:
+        req_id = str(entry.get("id") or "").strip()
+        req_partials = partials.get(req_id, ())
+        if not req_partials:
+            out.append(entry)
+            continue
+        updated = dict(entry)
+        try:
+            cur_health = HealthState(str(updated.get("health") or "unknown"))
+        except ValueError:
+            cur_health = HealthState.UNKNOWN
+        if _HEALTH_SEVERITY_ORDER[HealthState.DEGRADED] < _HEALTH_SEVERITY_ORDER.get(cur_health, 99):
+            updated["health"] = HealthState.DEGRADED.value
+        reasons = list(updated.get("reasons") or [])
+        for rcpt in req_partials:
+            rcpt_id = str(rcpt.get("receipt_id") or rcpt.get("id") or "partial_receipt").strip()
+            lims = rcpt.get("remaining_limitations")
+            if isinstance(lims, list) and lims:
+                detail = "; ".join(str(x).strip() for x in lims if str(x).strip())
+                reasons.append(f"partial receipt {rcpt_id}: {detail}")
+            else:
+                reasons.append(f"partial receipt {rcpt_id} reported partial outcome")
+        updated["reasons"] = reasons
+        out.append(updated)
+    return out
 
 
 def sync_master_registry(
@@ -118,6 +172,7 @@ def sync_master_registry(
     service: ModuleStatusService,
     *,
     repo_root: Path | None = None,
+    requirement_partial_receipts: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Validate ``master_registry.json`` and derive status for every requirement from ``jaeger-status``.
 
@@ -219,10 +274,19 @@ def sync_master_registry(
             "Master registry sync validation failed:\n  - " + "\n  - ".join(errors)
         )
 
-    return [derive_requirement_status(req, service) for req in requirements]
+    partials = requirement_partial_receipts or {}
+    return [
+        derive_requirement_status(
+            req,
+            service,
+            partial_receipts=partials.get(str(req.get("id") or "").strip(), ()),
+        )
+        for req in requirements
+    ]
 
 
 __all__ = [
     "derive_requirement_status",
+    "apply_requirement_partial_receipts",
     "sync_master_registry",
 ]

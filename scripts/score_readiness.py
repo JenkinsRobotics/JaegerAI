@@ -185,6 +185,7 @@ def derive_module_status_snapshot(
         service = ModuleStatusService(graph=graph, ledger=ledger)
         ingestor = StatusEventIngestor(graph=graph, ledger=ledger, default_producer="score_readiness")
         receipts_dir = root / "docs" / "evidence" / "receipts"
+        partial_receipts_by_req: dict[str, list[dict[str, Any]]] = {}
         try:
             for receipt_path in sorted(receipts_dir.glob("*.json")):
                 try:
@@ -193,17 +194,31 @@ def derive_module_status_snapshot(
                     continue
                 if not isinstance(receipt, dict):
                     continue
+                outcome = str(receipt.get("outcome") or "").strip().lower()
+                named_reqs = [
+                    str(rid).strip()
+                    for rid in (receipt.get("requirement_ids") or [])
+                    if str(rid).strip()
+                ]
+                # VH-3: scope partial receipts to the requirements they name instead of
+                # degrading shared modules (e.g. jaeger-gateway) across unrelated requirements.
+                if outcome in ("partial", "degraded") and named_reqs:
+                    for rid in named_reqs:
+                        partial_receipts_by_req.setdefault(rid, []).append(receipt)
+                    continue
                 # Normal jaeger-status mapping: explicit module fields and artifact paths.
                 inserted = ingestor.ingest_receipt_file(receipt_path)
                 if inserted:
                     continue
                 paths = _receipt_artifact_paths(receipt)
-                for rid in receipt.get("requirement_ids") or []:
-                    paths.extend(evidence_by_requirement.get(str(rid), []))
+                for rid in named_reqs:
+                    paths.extend(evidence_by_requirement.get(rid, []))
                 linked_modules = list(graph.modules_for_paths(paths))
                 if linked_modules:
                     ingestor.ingest_receipt_file(receipt_path, modules=linked_modules)
-            return sync_master_registry(registry_path, service, repo_root=root)
+            derived = sync_master_registry(registry_path, service, repo_root=root)
+            from jaeger_status.registry_sync import apply_requirement_partial_receipts
+            return apply_requirement_partial_receipts(derived, partial_receipts_by_req)
         finally:
             ledger.close()
 

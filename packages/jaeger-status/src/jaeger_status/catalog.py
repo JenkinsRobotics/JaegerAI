@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import hashlib
+import logging
+import subprocess
 import threading
 import time
 import re
 import tomllib
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 from jaeger_contracts import ModuleNode
 
@@ -273,19 +277,145 @@ def compute_package_content_hash(package_dir: Path) -> str:
         if cached is not None and cached[0] == sig and _cached_digest_is_trustworthy(sig, cached[2]):
             return cached[1]
 
+    digest = _hash_package_entries(
+        (rel_posix, file_path.read_bytes()) for rel_posix, file_path, _, _ in files
+    )
+    with _PACKAGE_HASH_CACHE_LOCK:
+        _PACKAGE_HASH_CACHE[cache_key] = (sig, digest, time.time_ns())
+    return digest
+
+
+
+
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_COMMIT_HASH_CACHE_LOCK = threading.Lock()
+_COMMIT_HASH_CACHE: dict[tuple[str, str, str], str] = {}
+
+
+def _hash_package_entries(entries) -> str:
+    """Hash sorted (rel_posix, content_bytes) pairs identically to compute_package_content_hash."""
     hasher = hashlib.sha256()
-    for rel_posix, file_path, _, _ in files:
-        content = file_path.read_bytes()
+    for rel_posix, content in entries:
         hasher.update(rel_posix.encode("utf-8"))
         hasher.update(b"\x00")
         hasher.update(str(len(content)).encode("ascii"))
         hasher.update(b"\x00")
         hasher.update(content)
         hasher.update(b"\x00")
+    return hasher.hexdigest()
 
-    digest = hasher.hexdigest()
-    with _PACKAGE_HASH_CACHE_LOCK:
-        _PACKAGE_HASH_CACHE[cache_key] = (sig, digest, time.time_ns())
+
+def compute_package_content_hash_at_commit(
+    repo_root: Path,
+    package_rel_path: str,
+    commit_sha: str,
+) -> str:
+    """Compute the package content hash as of a historical git commit.
+
+    Uses the exact same path exclusion filter and SHA-256 framing as
+    compute_package_content_hash. Returns "" safely and deterministically
+    when the commit is missing, git history is unavailable (e.g. shallow CI
+    checkouts), or the package did not exist at that commit.
+    """
+    sha = str(commit_sha or "").strip()
+    if not _COMMIT_SHA_RE.match(sha):
+        return ""
+    rel_prefix = str(package_rel_path or "").strip().strip("/").replace("\\", "/")
+    if not rel_prefix:
+        return ""
+    root = Path(repo_root).resolve()
+    cache_key = (str(root), rel_prefix, sha)
+    with _COMMIT_HASH_CACHE_LOCK:
+        cached = _COMMIT_HASH_CACHE.get(cache_key)
+        if cached is not None:
+            return cached
+
+    try:
+        ls_proc = subprocess.run(
+            ["git", "-C", str(root), "ls-tree", "-r", "-z", sha, "--", rel_prefix],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        logger.debug("git ls-tree failed for %s at %s", rel_prefix, sha, exc_info=True)
+        return ""
+
+    if ls_proc.returncode != 0 or not ls_proc.stdout:
+        with _COMMIT_HASH_CACHE_LOCK:
+            _COMMIT_HASH_CACHE[cache_key] = ""
+        return ""
+
+    prefix_slash = f"{rel_prefix}/"
+    blob_entries: list[tuple[str, str]] = []
+    for raw_entry in ls_proc.stdout.split(b"\x00"):
+        if not raw_entry:
+            continue
+        tab_idx = raw_entry.find(b"\t")
+        if tab_idx == -1:
+            continue
+        meta = raw_entry[:tab_idx].decode("ascii", errors="replace").split()
+        if len(meta) != 3:
+            continue
+        mode, obj_type, oid = meta
+        if obj_type != "blob" or mode not in ("100644", "100755"):
+            continue
+        full_path = raw_entry[tab_idx + 1:].decode("utf-8", errors="surrogateescape")
+        if not full_path.startswith(prefix_slash):
+            continue
+        rel_posix = full_path[len(prefix_slash):]
+        if _is_excluded_rel_path(Path(rel_posix)):
+            continue
+        blob_entries.append((rel_posix, oid))
+
+    if not blob_entries:
+        with _COMMIT_HASH_CACHE_LOCK:
+            _COMMIT_HASH_CACHE[cache_key] = ""
+        return ""
+
+    blob_entries.sort(key=lambda item: item[0])
+    batch_input = "".join(f"{oid}\n" for _, oid in blob_entries).encode("ascii")
+    try:
+        cat_proc = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "--batch"],
+            input=batch_input,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        logger.debug("git cat-file failed for %s at %s", rel_prefix, sha, exc_info=True)
+        return ""
+
+    if cat_proc.returncode != 0:
+        return ""
+
+    buf = cat_proc.stdout
+    pos = 0
+    total = len(buf)
+    hashed_items: list[tuple[str, bytes]] = []
+    for rel_posix, _oid in blob_entries:
+        nl = buf.find(b"\n", pos)
+        if nl == -1:
+            return ""
+        header = buf[pos:nl].decode("ascii", errors="replace").split()
+        if len(header) < 3 or header[1] != "blob":
+            return ""
+        try:
+            size = int(header[2])
+        except ValueError:
+            logger.debug("Invalid git cat-file blob size header for %s at %s", rel_posix, sha, exc_info=True)
+            return ""
+        content_start = nl + 1
+        content_end = content_start + size
+        if content_end > total:
+            return ""
+        hashed_items.append((rel_posix, buf[content_start:content_end]))
+        pos = content_end + 1  # trailing LF after blob
+
+    digest = _hash_package_entries(hashed_items)
+    with _COMMIT_HASH_CACHE_LOCK:
+        _COMMIT_HASH_CACHE[cache_key] = digest
     return digest
 
 
@@ -388,6 +518,7 @@ def build_module_nodes(
 __all__ = [
     "build_module_nodes",
     "compute_package_content_hash",
+    "compute_package_content_hash_at_commit",
     "discover_repo_packages",
     "find_repo_root",
     "parse_architecture_section8",

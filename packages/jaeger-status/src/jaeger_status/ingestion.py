@@ -707,13 +707,14 @@ class StatusEventIngestor:
         ev_commit = str(evidence_commit or "").strip()
         boot_commit = self._commit_sha.strip()
         if ev_commit:
-            if boot_commit and (
-                ev_commit == boot_commit
-                or ev_commit.startswith(boot_commit)
-                or boot_commit.startswith(ev_commit)
-            ):
-                if self._graph.get_node(module) is not None:
+            if self._graph.get_node(module) is not None:
+                if boot_commit and (
+                    ev_commit == boot_commit
+                    or ev_commit.startswith(boot_commit)
+                    or boot_commit.startswith(ev_commit)
+                ):
                     return self._graph.compute_package_hash(module)
+                return self._graph.compute_package_hash_at_commit(module, ev_commit)
             return ""
         if not is_live_event:
             return ""
