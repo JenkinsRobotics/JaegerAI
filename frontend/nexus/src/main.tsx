@@ -21,6 +21,9 @@ import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
 import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
+import { installMacMenuBridge } from './shell/macMenuBridge.ts';
+import { applyMacSceneBudget, installSceneBudgetScheduler } from './shell/sceneBudget.ts';
+import './shell/scene-budget.css';
 import { composerDraftStore } from './chat/composer-store.ts';
 import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
@@ -231,9 +234,31 @@ function App() {
         }
       },
     });
+    const disposeMacBridge = installMacMenuBridge({
+      onNewChat: () => {
+        setChatRequest({});
+        runtime.navigate('chat');
+      },
+      onOpenSession: (sid) => {
+        setChatRequest({ sid });
+        runtime.navigate('chat');
+      },
+      onOpenActivity: () => {
+        runtime.navigate('work');
+      },
+      onOpenSettings: () => {
+        runtime.navigate('settings');
+      },
+      onSceneBudgetChange: (budget) => {
+        applyMacSceneBudget(budget);
+      },
+    });
+    const disposeSceneBudget = installSceneBudgetScheduler();
     return () => {
       disposeSizeClass();
       disposeIOSBridge();
+      disposeMacBridge();
+      disposeSceneBudget();
       mq?.removeEventListener?.('change', onThemeChange);
       window.removeEventListener('message', onMessage);
       runtime.dispose();
@@ -578,6 +603,7 @@ function App() {
                   onTogglePane={() => setWorkbench(openPanelInSideGroup(workbench, 'browser'))}
                   onOpenLayouts={() => setLayoutsOpen(true)}
                   onOpenSettings={(tab) => navigate(tab ? `settings:${tab}` : 'settings')}
+                  onOpenMachine={() => navigate('settings:gateway')}
                 />
               }
               overview={

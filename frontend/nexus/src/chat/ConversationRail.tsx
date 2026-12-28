@@ -12,7 +12,9 @@ import {
   agentTag,
   chatCountLabel,
   filterSessions,
+  groupPastSessionsAntigravity,
   groupSessionsByAgent,
+  isCanonicalBotSessionId,
   isFiltering,
   NO_FILTER,
   partitionIdleByAge,
@@ -21,6 +23,7 @@ import {
   type AgeBucket,
   type SessionBucketFilter,
 } from './rail-helpers.ts';
+import { AgentSessionGroups } from './AgentSessionGroups.tsx';
 import type { ChatSearchHit, NavigationAgent, SessionSummary } from '../gateway/index.ts';
 import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
 import type { ConnectionState } from './state.ts';
@@ -686,7 +689,7 @@ export function ConversationRail({
     const isExpanded = Boolean(peerOpenMap[agent.id]);
     const agentAllSessions = allDirectByAgent.get(normalizedId) ?? [];
     const agentVisibleSessions = visibleByAgent.get(normalizedId) ?? [];
-    const { persistent: peerPersistent, children: peerChildAll } = partitionPersistentHome(
+    const { persistent: peerPersistent, legacyHome: peerLegacyHome, children: peerChildAll } = partitionPersistentHome(
       agentAllSessions,
       normalizedId,
       false,
@@ -704,18 +707,24 @@ export function ConversationRail({
     const subParts = [roleLabel, peerStatus];
     if (peerChildAll.length > 0) subParts.push(chatCountLabel(peerChildAll.length));
 
-    const { needsInput: pNeeds, running: pRunning, idle: pIdle } = partitionSessionsByRunState(peerChildVisible, {
-      needsInputIds: needsInputSessionIds,
+    const peerGroups = groupPastSessionsAntigravity(peerChildVisible, {
       runningIds: runningSessionIds,
+      needsApprovalIds: needsInputSessionIds,
+      idleHideHours,
+      selectedId,
+      filtering: isFiltering(filter),
     });
-    const { recent: pRecentIdle, older: pOlderIdle } = isFiltering(filter)
-      ? { recent: pIdle, older: [] as RailSession[] }
-      : partitionIdleByAge(pIdle, idleHideHours, selectedId);
     const isPeerOlderOpen = Boolean(peerOlderOpen[agent.id]);
+    const linkedLegacy =
+      peerLegacyHome ??
+      (peerPersistent?.legacySessionId && peerPersistent.legacySessionId !== peerPersistent.sessionId
+        ? { sessionId: peerPersistent.legacySessionId }
+        : null);
 
     const isPeerPersistentSelected = Boolean(
       selectedId && (
         (peerPersistent && selectedId === peerPersistent.sessionId) ||
+        isCanonicalBotSessionId(selectedId, normalizedId) ||
         selectedId === `sess_phone_home_${normalizedId}`
       ),
     );
@@ -785,7 +794,7 @@ export function ConversationRail({
         </div>
         {isExpanded ? (
           <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${displayName}`}>
-            {peerChildAll.length === 0 ? (
+            {peerChildAll.length === 0 && !linkedLegacy ? (
               <button
                 type="button"
                 className="nx-rail-show-more"
@@ -793,28 +802,19 @@ export function ConversationRail({
               >
                 Start first chat with {displayName}
               </button>
-            ) : peerChildVisible.length === 0 ? (
+            ) : peerChildVisible.length === 0 && !linkedLegacy ? (
               <div className="nx-chat-rail-empty">No chats match this filter.</div>
             ) : (
-              <>
-                {pNeeds.map((s) => renderSessionRow(s, 'needs_input'))}
-                {pRunning.map((s) => renderSessionRow(s, 'running'))}
-                {pRecentIdle.map((s) => renderSessionRow(s, 'idle'))}
-                {pOlderIdle.length > 0 ? (
-                  <>
-                    <button
-                      type="button"
-                      className="nx-rail-older-toggle"
-                      aria-expanded={isPeerOlderOpen}
-                      onClick={() => setPeerOlderOpen((m) => ({ ...m, [agent.id]: !m[agent.id] }))}
-                    >
-                      <ChevronRight size={12} className="nx-rail-chevron" data-folded={!isPeerOlderOpen ? '' : undefined} />
-                      <span>Older ({pOlderIdle.length})</span>
-                    </button>
-                    {isPeerOlderOpen ? pOlderIdle.map((s) => renderSessionRow(s, 'idle')) : null}
-                  </>
-                ) : null}
-              </>
+              <AgentSessionGroups
+                agentLabel={displayName}
+                groups={peerGroups}
+                idleExpanded={isPeerOlderOpen}
+                onToggleIdle={() => setPeerOlderOpen((m) => ({ ...m, [agent.id]: !m[agent.id] }))}
+                renderRow={(s, st) => renderSessionRow(s, st)}
+                legacyHome={linkedLegacy}
+                selectedId={selectedId}
+                onSelectLegacy={onSelect}
+              />
             )}
           </div>
         ) : null}

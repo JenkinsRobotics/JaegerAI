@@ -1,0 +1,51 @@
+/* Scoped styles for ChatMachineStatus Lego badge — driven by shared design tokens. */
+.nx-chat-machine-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: var(--surface-elevated, rgba(255, 255, 255, 0.04));
+  color: var(--ink-secondary, #9aa4b2);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+
+.nx-chat-machine-status:hover {
+  color: var(--ink-primary, #eef2f7);
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.24));
+}
+
+.nx-chat-machine-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--ink-muted, #6b7280);
+}
+
+.nx-chat-machine-status[data-tone="online"] .nx-chat-machine-dot {
+  background: var(--status-ok, #22c55e);
+}
+
+.nx-chat-machine-status[data-tone="degraded"] .nx-chat-machine-dot {
+  background: var(--status-warn, #f59e0b);
+}
+
+.nx-chat-machine-status[data-tone="offline"] .nx-chat-machine-dot {
+  background: var(--status-err, #ef4444);
+}
+
+.nx-chat-machine-host {
+  color: var(--ink-primary, #eef2f7);
+  font-weight: 500;
+}
+
+.nx-chat-machine-meta {
+  opacity: 0.85;
+}

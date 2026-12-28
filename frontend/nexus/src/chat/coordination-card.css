@@ -1,0 +1,101 @@
+/* Inline dispatcher coordination stream card — driven by shared Nexus/Jaeger design tokens */
+
+.nx-coord-row {
+  padding: 2px 0;
+}
+
+.nx-coord-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--jg-border-subtle, var(--nx-line, rgba(255, 255, 255, 0.1)));
+  background: var(--jg-surface-2, rgba(255, 255, 255, 0.035));
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.nx-coord-status-failed {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.nx-coord-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.nx-coord-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--jg-text-muted, var(--nx-muted, #9aa0a6));
+}
+
+.nx-coord-label {
+  font-weight: 600;
+  color: var(--jg-text-primary, var(--nx-ink, inherit));
+}
+
+.nx-coord-bot-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-border-subtle, var(--nx-line, rgba(255, 255, 255, 0.14)));
+  background: var(--jg-surface-3, rgba(255, 255, 255, 0.06));
+  color: var(--jg-accent, #60a5fa);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nx-coord-bot-chip:hover {
+  background: var(--jg-surface-hover, rgba(96, 165, 250, 0.16));
+}
+
+.nx-coord-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--jg-text-muted, var(--nx-muted, #9aa0a6));
+}
+
+.nx-coord-badge-completed {
+  color: var(--jg-ok, #34d399);
+}
+
+.nx-coord-badge-queued {
+  color: var(--jg-warn, #f59e0b);
+}
+
+.nx-coord-badge-failed {
+  color: var(--jg-danger, #ef4444);
+}
+
+.nx-coord-hop,
+.nx-coord-time {
+  font-size: 11px;
+  color: var(--jg-text-muted, var(--nx-muted, #9aa0a6));
+}
+
+.nx-coord-time {
+  margin-left: auto;
+}
+
+.nx-coord-preview {
+  color: var(--jg-text-secondary, var(--nx-ink-muted, inherit));
+  opacity: 0.9;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nx-coord-chain {
+  font-size: 11px;
+  color: var(--jg-text-muted, var(--nx-muted, #9aa0a6));
+}

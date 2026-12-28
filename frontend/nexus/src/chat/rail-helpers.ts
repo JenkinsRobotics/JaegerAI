@@ -196,22 +196,57 @@ export function groupSessionsByAgent<T extends { sessionId: string; agentId?: st
  * `sess_phone_home_<agent>`) from its child conversations so Nexus WebUI matches Hermes iOS
  * (where the agent card opens the persistent home chat and the expanded list shows child chats).
  */
+/** Returns true when sessionId is the canonical F-018 bot thread for agentId (including recreated epoch suffix). */
+export function isCanonicalBotSessionId(sessionId: string, agentId: string): boolean {
+  const normalized = agentId.trim().toLowerCase();
+  if (!normalized || !sessionId) return false;
+  const exact = `sess_bot_${normalized}`;
+  if (sessionId === exact) return true;
+  if (!sessionId.startsWith(`${exact}_`)) return false;
+  const suffix = sessionId.slice(exact.length + 1);
+  return /^\d+$/.test(suffix);
+}
+
+/** Returns true when sessionId is the legacy phone home thread for agentId. */
+export function isLegacyPhoneHomeSessionId(sessionId: string, agentId: string): boolean {
+  const normalized = agentId.trim().toLowerCase();
+  if (!normalized || !sessionId) return false;
+  return sessionId === `sess_phone_home_${normalized}`;
+}
+
+/**
+ * Separates an agent's canonical persistent home session from its child conversations.
+ * For specialists (F-018): prefers canonical `sess_bot_<agent>` (including recreated epoch suffix)
+ * while keeping legacy `sess_phone_home_<agent>` readable/linked via `legacyHome`.
+ */
 export function partitionPersistentHome<
-  T extends { sessionId: string; isDispatcher?: boolean; isDispatch?: boolean; isHome?: boolean },
+  T extends {
+    sessionId: string;
+    isDispatcher?: boolean;
+    isDispatch?: boolean;
+    isHome?: boolean;
+    canonicalSessionId?: string;
+    legacySessionId?: string;
+  },
 >(
   sessions: T[],
   agentId: string,
   isPrimary: boolean,
-): { persistent: T | undefined; children: T[] } {
+): { persistent: T | undefined; legacyHome: T | undefined; children: T[] } {
   const normalized = agentId.trim().toLowerCase();
-  const homePrefix = `sess_phone_home_${normalized}`;
   const isPrimaryDispatch = (s: T): boolean =>
     Boolean(s.isDispatcher || s.isDispatch || s.sessionId === 'sess_jaeger_chat');
+  const isCanonicalPeer = (s: T): boolean =>
+    isCanonicalBotSessionId(s.sessionId, normalized);
+  const isLegacyPeer = (s: T): boolean =>
+    isLegacyPhoneHomeSessionId(s.sessionId, normalized);
   const isAnyHome = (s: T): boolean =>
     isPrimary
       ? Boolean(isPrimaryDispatch(s) || s.isHome || s.sessionId.startsWith('sess_phone_home_'))
-      : Boolean(s.isHome || s.sessionId === homePrefix);
+      : Boolean(isCanonicalPeer(s) || isLegacyPeer(s) || s.isHome);
+
   let persistent: T | undefined;
+  let legacyHome: T | undefined;
   const children: T[] = [];
   for (const s of sessions) {
     if (isAnyHome(s)) {
@@ -219,14 +254,76 @@ export function partitionPersistentHome<
         if (!persistent || (isPrimaryDispatch(s) && !isPrimaryDispatch(persistent))) {
           persistent = s;
         }
-      } else if (!persistent) {
-        persistent = s;
+      } else {
+        if (isLegacyPeer(s)) {
+          if (!legacyHome) legacyHome = s;
+          if (!persistent) persistent = s;
+        } else if (isCanonicalPeer(s)) {
+          if (persistent && isLegacyPeer(persistent)) legacyHome = persistent;
+          persistent = s;
+        } else if (!persistent || isLegacyPeer(persistent)) {
+          if (persistent && isLegacyPeer(persistent)) legacyHome = persistent;
+          persistent = s;
+        }
       }
     } else {
       children.push(s);
     }
   }
-  return { persistent, children };
+  if (legacyHome && persistent && legacyHome.sessionId === persistent.sessionId) {
+    legacyHome = undefined;
+  }
+  return { persistent, legacyHome, children };
+}
+
+export type AntigravitySessionGroups<T> = {
+  running: T[];
+  needsApproval: T[];
+  recent: T[];
+  idle: T[];
+};
+
+/**
+ * Groups an agent's past/child sessions into Antigravity-style buckets:
+ * Running, Needs approval, Recent, and Idle.
+ */
+export function groupPastSessionsAntigravity<
+  T extends { sessionId: string; updatedAt: number; status?: string; pinned?: boolean; isDispatcher?: boolean },
+>(
+  sessions: readonly T[],
+  opts: {
+    runningIds?: ReadonlySet<string>;
+    needsApprovalIds?: ReadonlySet<string>;
+    idleHideHours: number;
+    selectedId: string | null;
+    now?: number;
+    filtering?: boolean;
+  },
+): AntigravitySessionGroups<T> {
+  const { needsInput, running, idle: nonActive } = partitionSessionsByRunState([...sessions], {
+    needsInputIds: opts.needsApprovalIds,
+    runningIds: opts.runningIds,
+  });
+  if (opts.filtering) {
+    return {
+      running,
+      needsApproval: needsInput,
+      recent: nonActive,
+      idle: [],
+    };
+  }
+  const { recent, older } = partitionIdleByAge(
+    nonActive,
+    opts.idleHideHours,
+    opts.selectedId,
+    opts.now ?? Date.now(),
+  );
+  return {
+    running,
+    needsApproval: needsInput,
+    recent,
+    idle: older,
+  };
 }
 
 const WORKTREE_CHIP_MAX = 22;

@@ -21,6 +21,7 @@ import {
   summarizeWorktreePool,
 } from './worktree-bar-model.ts';
 import './worktree-bar.css';
+import { NativeProjectPick } from './NativeProjectPick.tsx';
 
 export type WorkspaceWorktreeBarProps = {
   gateway: Gateway;
@@ -47,6 +48,7 @@ export function WorkspaceWorktreeBar({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string>('');
   const [diffPreview, setDiffPreview] = useState<{ leaseId: string; diff: string } | null>(null);
+  const [chosenFolder, setChosenFolder] = useState<string | null>(null);
   const [selectedLeaseId, setSelectedLeaseId] = useState<string | null>(() =>
     loadSelectedWorktreeId(sessionId, typeof window !== 'undefined' ? window.localStorage : null),
   );
@@ -56,6 +58,7 @@ export function WorkspaceWorktreeBar({
     setSelectedLeaseId(loadSelectedWorktreeId(sessionId, typeof window !== 'undefined' ? window.localStorage : null));
     setDiffPreview(null);
     setNotice('');
+    setChosenFolder(null);
   }, [sessionId]);
 
   const refresh = useCallback(async () => {
@@ -97,7 +100,7 @@ export function WorkspaceWorktreeBar({
     [leases, selectedLeaseId],
   );
   const summary = useMemo(() => summarizeWorktreePool(leases), [leases]);
-  const workspacePath = primaryWorktree?.path || primaryWorktree?.repo || sessionDiff?.workspace || '';
+  const workspacePath = chosenFolder || primaryWorktree?.path || primaryWorktree?.repo || sessionDiff?.workspace || '';
   const folderName = folderLeafName(workspacePath) || 'Workspace';
   const changedCount = sessionDiff?.changedFiles.length ?? 0;
 
@@ -158,6 +161,8 @@ export function WorkspaceWorktreeBar({
           <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
           <span className="nx-wt-pill-text">{folderName}</span>
         </button>
+
+        <NativeProjectPick gateway={gateway} sessionId={sessionId} offline={offline} onChanged={(cwd) => { setChosenFolder(cwd); void refresh(); }} />
 
         <button
           type="button"

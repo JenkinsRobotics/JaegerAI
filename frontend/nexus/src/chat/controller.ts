@@ -342,7 +342,13 @@ export class ChatController {
     await this.selectSession(session.sessionId);
   }
 
-  async openPersistentAgentSession(agentId: string): Promise<void> {
+  async openPersistentAgentSession(agentId: string, targetSessionId?: string): Promise<void> {
+    const explicitTarget = targetSessionId?.trim();
+    if (explicitTarget) {
+      await this.selectSession(explicitTarget);
+      await this.refreshSessions();
+      return;
+    }
     const normalized = agentId.trim().toLowerCase() || 'jaeger';
     const isPrimary = normalized === 'jaeger' || normalized === 'default';
     const nav = this.gateway.navigation;
@@ -359,11 +365,22 @@ export class ChatController {
         return;
       }
     }
+    const canonicalPrefix = `sess_bot_${normalized}`;
     const existing = isPrimary
       ? this.state.sessions.find((s) => !s.archived && (s.isDispatcher || s.isDispatch || s.isHome || s.sessionId === 'sess_jaeger_chat'))
-      : this.state.sessions.find((s) => !s.archived && (s.sessionId === `sess_phone_home_${normalized}` || (s.isHome && (s.agentId || '').trim().toLowerCase() === normalized)));
+      : this.state.sessions.find(
+          (s) =>
+            !s.archived &&
+            (s.sessionId === canonicalPrefix ||
+              (s.sessionId.startsWith(`${canonicalPrefix}_`) && /^\d+$/.test(s.sessionId.slice(canonicalPrefix.length + 1)))),
+        ) ??
+        this.state.sessions.find(
+          (s) =>
+            !s.archived &&
+            (s.sessionId === `sess_phone_home_${normalized}` || (s.isHome && (s.agentId || '').trim().toLowerCase() === normalized)),
+        );
     if (existing) {
-      await this.selectSession(existing.sessionId);
+      await this.selectSession(existing.canonicalSessionId || existing.sessionId);
       return;
     }
     if (isPrimary) {

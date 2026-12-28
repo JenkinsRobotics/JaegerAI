@@ -82,6 +82,7 @@ export function emptyState(): ChatState {
 }
 
 const SCOPED = new Set<ChatAction['type']>([
+  'coordination.stream',
   'connection', 'history', 'message.delta', 'tool.start', 'tool.complete', 'request.open', 'message.complete', 'turn.state',
   'todo.updated', 'session.mode_changed', 'session.mode.loaded', 'error',
   'sent', 'send.failed', 'resend.failed', 'stopped',
@@ -224,6 +225,30 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         rows.push(toMessageRow(m, kind));
       }
       return { ...state, rows, systemEvents, pending: null, openRequest: null, turnState: null };
+    }
+
+    case 'coordination.stream': {
+      const nextRow: MessageRow = {
+        kind: 'message',
+        id: action.messageId,
+        role: 'assistant',
+        content: action.content ?? (typeof action.metadata.preview === 'string' ? action.metadata.preview : ''),
+        createdAt: action.createdAt ?? Date.now(),
+        metadata: action.metadata,
+        classification: 'chat',
+      };
+      const idx = state.rows.findIndex((r) => r.kind === 'message' && r.id === action.messageId);
+      if (idx >= 0) {
+        const rows = [...state.rows];
+        const previous = rows[idx];
+        const merged = { ...previous, ...nextRow };
+        if (!nextRow.content && previous.kind === 'message' && previous.content) {
+          merged.content = previous.content;
+        }
+        rows[idx] = merged;
+        return { ...state, rows };
+      }
+      return { ...state, rows: [...state.rows, nextRow] };
     }
 
     case 'scheduled.result': {

@@ -8,6 +8,7 @@ import {createPortal} from 'react-dom';
 import {useContext} from 'react';
 import { PanelActions, View } from '../layout-editor/PanelActions.tsx';
 import { ChatTabs } from './ChatTabs.tsx';
+import { ChatMachineStatus } from './ChatMachineStatus.tsx';
 import {FooterIcon} from '../status/FooterIcon.tsx';
 import {EdgeSheet} from './EdgeSheet.tsx';
 import {WorkspaceTool} from '../layout-editor/Tools.tsx';
@@ -76,9 +77,10 @@ export type ChatModuleProps = {
   onOpenLayouts?: () => void;
   /** Opens Nexus Settings, optionally focused on a specific tab (e.g. 'models' or 'connectors'). */
   onOpenSettings?: (tab?: string) => void;
+  onOpenMachine?: () => void;
 };
 
-export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings }: ChatModuleProps) {
+export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings, onOpenMachine }: ChatModuleProps) {
   const initialRequest=useRef(chatRequest);
   const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
   const controller = created;
@@ -647,6 +649,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
+            <ChatMachineStatus gateway={gateway} connection={state.connection} onOpenMachine={onOpenMachine} />
             {leftControl}{rightControl}
             <PanelActions label="View" sidebar={toggleRight} sideOpen={rightOpen} setup={openSetup}
               context={state.sessionId ? () => setContextOpen(true) : undefined}
@@ -667,6 +670,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
         {showWelcome ? <Welcome name={name} /> : (
           <Transcript
+            onOpenBotSession={(botId, targetSessionId) => { void controller.openPersistentAgentSession(botId, targetSessionId); }}
             agentName={name}
             state={state}
             activeSubagents={activeSubagents}

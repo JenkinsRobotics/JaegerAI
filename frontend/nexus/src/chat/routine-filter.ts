@@ -95,6 +95,7 @@ export function isRoutineAlert(metadata?: Record<string, unknown>): boolean {
 export function classifyMessage(msg: ClassifiableMessage): MessageClassification {
   const meta = msg.metadata;
   const source = str(meta?.source).toLowerCase();
+  if (source === 'coordination_stream') return 'chat';
   const hasBgSession = Boolean(str(meta?.background_session_id));
   const msgSessionId = str(meta?.session_id) || msg.sessionId || '';
   const jobSession = isJobSessionId(msgSessionId);

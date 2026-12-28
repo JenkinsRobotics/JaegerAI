@@ -4,6 +4,8 @@ import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { Check, ChevronDown, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
+import { CoordinationCard } from './CoordinationCard.tsx';
+import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
 import type { RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import { summarizeAlertPill } from './routine-filter.ts';
@@ -39,6 +41,7 @@ export function Transcript({
   onOpenReview,
   onOpenRewind,
   onPopOutCode,
+  onOpenBotSession,
 }: {
   agentName?: string;
   state: ChatState;
@@ -52,6 +55,7 @@ export function Transcript({
   onOpenReview?: () => void;
   onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
+  onOpenBotSession?: (botId: string, targetSessionId?: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true); // true while the view follows the newest content
@@ -268,6 +272,7 @@ export function Transcript({
                 onOpenReview={onOpenReview}
                 onOpenRewind={onOpenRewind}
                 onPopOutCode={onPopOutCode}
+                onOpenBotSession={onOpenBotSession}
               />
             );
           })}
@@ -394,6 +399,7 @@ const RowView = memo(function RowView({
   onOpenReview,
   onOpenRewind,
   onPopOutCode,
+  onOpenBotSession,
 }: {
   agentName: string;
   row: ChatRow;
@@ -403,6 +409,7 @@ const RowView = memo(function RowView({
   onOpenReview?: () => void;
   onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
+  onOpenBotSession?: (botId: string, targetSessionId?: string) => void;
 }) {
   if (row.kind === 'failed') {
     return (
@@ -424,6 +431,10 @@ const RowView = memo(function RowView({
           </div>
         </div>
       );
+    }
+    const coord = parseCoordinationMetadata(row.metadata, row.content);
+    if (coord) {
+      return <CoordinationCard messageId={row.id} model={coord} createdAt={row.createdAt} onOpenBotSession={onOpenBotSession} />;
     }
     const meta = row.metadata;
     const rowSpeaker =
@@ -482,6 +493,7 @@ function ReplyView({
   onOpenReview,
   onOpenRewind,
   onPopOutCode,
+  onOpenBotSession,
 }: {
   agentName: string;
   reply: ReplyRow;
@@ -491,6 +503,7 @@ function ReplyView({
   onOpenReview?: () => void;
   onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
+  onOpenBotSession?: (botId: string, targetSessionId?: string) => void;
 }) {
   return (
     <div
