@@ -303,6 +303,36 @@ def _resolve_entry_file(entry: dict[str, Any], scan: dict[str, Any]) -> str | No
     return None
 
 
+
+def _handler_defined(path: str, handler: str) -> bool:
+    file_path = REPO_ROOT / path
+    if not file_path.is_file() or not handler:
+        return False
+    text = file_path.read_text(encoding="utf-8", errors="replace")
+    return f"def {handler}" in text or f"async def {handler}" in text
+
+
+def _established_owner_drift(entry: dict[str, Any], scan: dict[str, Any]) -> str | None:
+    """Return a drift message when an established owner points at the wrong existing file."""
+    own = entry.get("ownership")
+    if not isinstance(own, dict) or own.get("kind") != "established":
+        return None
+    recorded = own.get("file")
+    if not recorded or not (REPO_ROOT / str(recorded)).is_file():
+        return None
+    matched = _resolve_entry_file(entry, scan)
+    if not matched or matched == recorded or not (REPO_ROOT / matched).is_file():
+        return None
+    handler = str(own.get("handler") or "")
+    if handler and handler not in {"native", "ticket"}:
+        if _handler_defined(matched, handler) and not _handler_defined(str(recorded), handler):
+            return (
+                f"{entry['surface']} {entry['name']}: established owner {recorded} "
+                f"does not define handler {handler}, source registers it in {matched}"
+            )
+    return None
+
+
 def _reconcile_ownership(entry: dict[str, Any], scan: dict[str, Any]) -> None:
     own = entry.get("ownership")
     if not isinstance(own, dict):
@@ -682,6 +712,17 @@ def validate(
             sample = ", ".join(ownership_drifts[:10])
             errors.append(
                 f"{len(ownership_drifts)} entry ownership drift(s) vs source (e.g. {sample})"
+            )
+        established_drifts: list[str] = []
+        scan = _scan_gateway_sources()
+        for cur in entries:
+            drift = _established_owner_drift(cur, scan)
+            if drift:
+                established_drifts.append(drift)
+        if established_drifts:
+            sample = ", ".join(established_drifts[:10])
+            errors.append(
+                f"{len(established_drifts)} established ownership drift(s) vs source (e.g. {sample})"
             )
         if reg.get("repo_summary") != expected_reg.get("repo_summary"):
             errors.append("repo_summary drifted from source scan")

@@ -153,3 +153,20 @@ def test_api_registry_check_catches_unmapped_disk_package(tmp_path: Path, monkey
     errors = mod.validate(reg, stubs, check_drift=True)
     assert any("packages mismatch with disk" in e for e in errors)
     assert any("PACKAGE_DOMAIN_MAP" in e for e in errors)
+
+
+def test_api_registry_check_catches_established_owner_pointing_at_other_existing_file() -> None:
+    mod = _load_refresh_module()
+    reg = json.loads(mod.REGISTRY_JSON.read_text(encoding="utf-8"))
+    stubs = json.loads(mod.STUBS_JSON.read_text(encoding="utf-8"))
+    mutated = copy.deepcopy(reg)
+    found = False
+    for entry in mutated["entries"]:
+        if entry.get("name") == "GET /api/plugins/kanban/boards":
+            entry["ownership"]["file"] = "packages/jaeger-orchestration/src/jaeger_orchestration/board.py"
+            entry["ownership"]["module"] = "jaeger_orchestration.board"
+            found = True
+            break
+    assert found
+    errors = mod.validate(mutated, stubs, check_drift=True)
+    assert any("established ownership drift" in error for error in errors)
