@@ -87,6 +87,10 @@ _SUBAGENT_PINNED_TOOLS: tuple[str, ...] = (
     "tool_search",
     "tool_describe",
     "tool_call",
+    # F-020: specialists must always be able to record/recall their own durable notes.
+    # Record is only registered for non-read-only workers, so it is skipped when absent.
+    "specialist_memory_recall",
+    "specialist_memory_record",
 )
 
 _ROLE_DEFAULT_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -207,7 +211,7 @@ class _SubagentToolsetRouter:
                     _add(nm)
 
         # 3. Backfill high-value general worker utilities if room remains
-        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "specialist_memory_recall", "specialist_memory_record", "module_status", "check_back"):
+        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "module_status", "check_back"):
             _add(fallback)
 
         deferred = tuple(nm for nm in avail if nm not in seen)
@@ -849,6 +853,17 @@ def build_subagent_loop(
             specialist_memory_block = render_specialist_memory_block(specialist_mem_store, role)
         except Exception:  # noqa: BLE001 - memory must never break worker setup
             logger.debug("Specialist memory prompt block unavailable", exc_info=True)
+    specialist_memory_instruction = ""
+    if specialist_mem_store is not None:
+        can_record = not read_only_child and child_tools.get_spec("specialist_memory_record") is not None
+        specialist_memory_instruction = "Your durable specialist memory: recall older notes with `specialist_memory_recall`."
+        if can_record:
+            specialist_memory_instruction += (
+                " When you learn a durable lesson, preference, decision, or verified fact worth keeping"
+                " for future tasks, save it with `specialist_memory_record` (use a stable `key` to update it)."
+            )
+        specialist_memory_instruction += "\n"
+
     loop = AgentLoop(
         model=model,
         tools=child_tools,
@@ -867,6 +882,7 @@ def build_subagent_loop(
             + (f"{project_context}\n" if project_context else "")
             + (f"{child_skills_index}\n" if child_skills_index else "")
             + (f"{specialist_memory_block}\n" if specialist_memory_block else "")
+            + specialist_memory_instruction
             + f"Primary workspace root (read project files & write required deliverables here): `{child_workspace}`\n"
             + f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
             "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root, and NEVER write inside `~/.jaeger`.\n"
