@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging as _logging
 import os
+import threading
 import platform
 import re
 import sys
