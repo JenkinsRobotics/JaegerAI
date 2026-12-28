@@ -186,3 +186,68 @@ def test_run_assignment_worker_includes_status_advisory_when_enabled(monkeypatch
     assert "[Module Status Advisory (evidence-backed)]" in captured["task"]
     assert "ev_deg_02" in captured["task"]
     assert rt._subagent_meta["sub-status-1"]["status_advisory"]["affected_modules"] == ["jaeger-memory"]
+
+
+def _bot(bot_id):
+    return SimpleNamespace(bot_id=bot_id, name=bot_id, enabled=True, created_at=1.0, model_override="")
+
+
+def _rt_with(monkeypatch, bots):
+    monkeypatch.setenv(MODULE_STATUS_FLAG, "1")
+    port = _StubStatusPort(failing_module="jaeger-memory")
+    return SimpleNamespace(
+        module_status=SimpleNamespace(service=port),
+        bot_roster=SimpleNamespace(list_bots=lambda enabled_only=True: list(bots)),
+    )
+
+
+def test_canonical_repair_specialists_are_recognized_and_preferred(monkeypatch: pytest.MonkeyPatch):
+    from jaeger_gateway.runtime_modules.status_aware_assignment import is_repair_specialist
+
+    for rid in ("systems_principal", "coder", "rivet", "reliability_auditor", "ops", "vale"):
+        assert is_repair_specialist(_bot(rid)), rid
+    assert not is_repair_specialist(_bot("research_strategist"))
+
+    research = _bot("research_strategist")
+    systems = _bot("systems_principal")
+    rt = _rt_with(monkeypatch, [research, systems])
+    picked, adv = pick_status_aware_specialist(
+        rt, "Fix the failing tests in packages/jaeger-memory/src/jaeger_memory/store.py", default_bot=research,
+    )
+    assert picked is systems
+    assert adv is not None
+
+    # Legacy roster + callsign repair bots are also found as repair targets.
+    for repair_id in ("coder", "rivet", "vale"):
+        repair = _bot(repair_id)
+        rt = _rt_with(monkeypatch, [research, repair])
+        picked, _ = pick_status_aware_specialist(
+            rt, "Debug the crash in packages/jaeger-memory", default_bot=research,
+        )
+        assert picked is repair, repair_id
+
+    # A canonical repair specialist already selected is kept.
+    auditor = _bot("reliability_auditor")
+    rt = _rt_with(monkeypatch, [auditor, systems])
+    picked, _ = pick_status_aware_specialist(rt, "Fix packages/jaeger-memory", default_bot=auditor)
+    assert picked is auditor
+
+
+def test_research_task_mentioning_degraded_module_keeps_research_specialist(monkeypatch: pytest.MonkeyPatch):
+    research = _bot("research_strategist")
+    systems = _bot("systems_principal")
+    rt = _rt_with(monkeypatch, [research, systems])
+    picked, adv = pick_status_aware_specialist(
+        rt,
+        "Research and compare alternative designs for packages/jaeger-memory/src/jaeger_memory/store.py",
+        default_bot=research,
+    )
+    assert picked is research
+    assert adv is not None and adv["unhealthy_modules"]  # advisory still attached
+
+
+def test_evaluate_assignment_status_has_no_unused_role_parameter():
+    import inspect
+    from jaeger_gateway.runtime_modules.status_aware_assignment import evaluate_assignment_status as fn
+
+    assert "role" not in inspect.signature(fn).parameters

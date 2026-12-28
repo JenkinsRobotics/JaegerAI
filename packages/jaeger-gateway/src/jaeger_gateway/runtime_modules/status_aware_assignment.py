@@ -9,6 +9,7 @@ from typing import Any
 
 from jaeger_contracts.status import HealthState, ModuleStatusPort
 
+from ..agent_registry import resolve_role_or_agent_id
 from .module_status_adapter import is_module_status_enabled
 
 logger = logging.getLogger(__name__)
@@ -21,7 +22,27 @@ _UNHEALTHY_STATES = frozenset({
     HealthState.NOT_INSTALLED,
     HealthState.STALE,
 })
-_REPAIR_ROLES = ("coder", "ops", "swe", "engineer")
+# Canonical repair specialists, in preference order. Legacy ids (coder/ops) and
+# callsigns (rivet/vale) resolve onto these through resolve_role_or_agent_id.
+_REPAIR_CANONICAL_ROLES = ("systems_principal", "reliability_auditor")
+_REPAIR_INTENT_RE = re.compile(
+    r"\b(?:fix|repair|debug|patch|restore|resolve|broken|failing|fails|failure|crash(?:es|ing)?|"
+    r"regression|hotfix|remediat\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def canonical_role(bot_or_role: Any) -> str:
+    raw = bot_or_role if isinstance(bot_or_role, str) else getattr(bot_or_role, "bot_id", "")
+    return resolve_role_or_agent_id(str(raw or "").strip().lower().lstrip("@"))
+
+
+def is_repair_specialist(bot_or_role: Any) -> bool:
+    return canonical_role(bot_or_role) in _REPAIR_CANONICAL_ROLES
+
+
+def has_repair_intent(text: str) -> bool:
+    return bool(_REPAIR_INTENT_RE.search(str(text or "")))
 
 
 def resolve_module_status_port(rt: Any) -> ModuleStatusPort | None:
@@ -54,7 +75,6 @@ def evaluate_assignment_status(
     *,
     title: str = "",
     brief: str = "",
-    role: str = "",
 ) -> dict[str, Any] | None:
     """Query ModuleStatusPort for affected/mentioned modules; returns None when disabled or absent."""
     port = resolve_module_status_port(rt)
@@ -151,7 +171,17 @@ def pick_status_aware_specialist(
     *,
     default_bot: Any = None,
 ) -> tuple[Any, dict[str, Any] | None]:
-    """Optionally refine auto-selected specialist using ModuleStatusPort; noop when disabled/absent."""
+    """Conservatively refine an auto-selected specialist using ModuleStatusPort.
+
+    No-op when the status flag is off or the port is absent. Even when enabled, the
+    auto-selected specialist is only replaced when ALL of these hold:
+    - an impacted/mentioned module is failing or degraded,
+    - the task itself asks for repair work (fix/repair/debug/...), so a research or
+      creative task that merely mentions a degraded module keeps its specialist,
+    - the auto-selected specialist is not already a repair specialist
+      (systems_principal / reliability_auditor, including legacy ids and callsigns).
+    The status advisory is still returned for prompt context in every enabled case.
+    """
     advisory = evaluate_assignment_status(rt, brief=message)
     if advisory is None:
         return default_bot, None
@@ -160,19 +190,17 @@ def pick_status_aware_specialist(
         item.get("health") in (HealthState.FAILING.value, HealthState.DEGRADED.value)
         for item in advisory.get("unhealthy_modules") or ()
     )
-    if not has_failing_or_degraded:
+    if not has_failing_or_degraded or not has_repair_intent(message):
         return default_bot, advisory
 
-    if default_bot is not None:
-        bid = str(getattr(default_bot, "bot_id", "") or "").strip().lower()
-        if bid in _REPAIR_ROLES:
-            return default_bot, advisory
+    if default_bot is not None and is_repair_specialist(default_bot):
+        return default_bot, advisory
 
     roster = getattr(rt, "bot_roster", None)
     if roster is not None and callable(getattr(roster, "list_bots", None)):
         enabled = [b for b in roster.list_bots(enabled_only=True) if getattr(b, "enabled", True)]
-        for preferred in _REPAIR_ROLES:
-            match = next((b for b in enabled if str(getattr(b, "bot_id", "")).lower() == preferred), None)
+        for preferred in _REPAIR_CANONICAL_ROLES:
+            match = next((b for b in enabled if canonical_role(b) == preferred), None)
             if match is not None:
                 return match, advisory
     return default_bot, advisory

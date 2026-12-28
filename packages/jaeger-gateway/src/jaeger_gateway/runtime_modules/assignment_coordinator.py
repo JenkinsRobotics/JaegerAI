@@ -504,7 +504,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             f"{child.question or child.outcome_detail or child.result}"[:500] for child in child_results
         )
 
-    status_advisory = evaluate_assignment_status(rt, title=rec.title, brief=rec.brief, role=rec.assignee)
+    status_advisory = evaluate_assignment_status(rt, title=rec.title, brief=rec.brief)
     if status_advisory and status_advisory.get("prompt_block"):
         extra += f"\n{status_advisory['prompt_block']}\n"
 
