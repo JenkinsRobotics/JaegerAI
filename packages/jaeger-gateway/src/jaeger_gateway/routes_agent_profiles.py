@@ -11,6 +11,12 @@ from jaeger_memory import SpecialistMemoryStore
 
 from . import native_identity
 from .routes_helpers import SCOPES_KEY, is_owner_actor
+from .runtime_modules.specialist_memory_identity import (
+    canonical_specialist_id,
+    delete_specialist_note,
+    owner_memory_overview,
+    recall_specialist_notes,
+)
 from .routes_navigation import owner_body
 from .store import GatewayStore
 
@@ -110,6 +116,10 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
     async def specialist_memory(request: web.Request) -> web.Response:
         body = await owner_body(request)
         agent_id = request.match_info['agent_id']
+        try:
+            memory_id = canonical_specialist_id(agent_id)
+        except ValueError:
+            raise web.HTTPBadRequest() from None
         if request.method == 'GET':
             q = str(request.query.get('q') or '').strip()
             category = str(request.query.get('category') or '').strip()
@@ -119,12 +129,12 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
                 raise web.HTTPBadRequest() from None
             try:
                 notes = await asyncio.to_thread(
-                    memory_store.recall, agent_id, query=q, category=category, limit=limit,
+                    recall_specialist_notes, memory_store, memory_id, query=q, category=category, limit=limit,
                 )
             except ValueError:
                 raise web.HTTPBadRequest() from None
             return web.json_response(
-                {'ok': True, 'agent_id': agent_id, 'notes': [n.to_dict() for n in notes]},
+                {'ok': True, 'agent_id': agent_id, 'specialist_id': memory_id, 'notes': [n.to_dict() for n in notes]},
                 headers={'Cache-Control': 'private, no-store'},
             )
         content = body.get('content')
@@ -137,7 +147,7 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
         try:
             note = await asyncio.to_thread(
                 memory_store.record,
-                agent_id,
+                memory_id,
                 content,
                 key=key,
                 category=category,
@@ -147,7 +157,7 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
         except ValueError as exc:
             return web.json_response({'ok': False, 'error': str(exc)}, status=400)
         return web.json_response(
-            {'ok': True, 'agent_id': agent_id, 'note': note.to_dict()},
+            {'ok': True, 'agent_id': agent_id, 'specialist_id': memory_id, 'note': note.to_dict()},
             status=201,
             headers={'Cache-Control': 'private, no-store'},
         )
@@ -158,7 +168,8 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
         agent_id = request.match_info['agent_id']
         note_id = request.match_info['note_id']
         try:
-            deleted = await asyncio.to_thread(memory_store.delete, agent_id, note_id)
+            memory_id = canonical_specialist_id(agent_id)
+            deleted = await asyncio.to_thread(delete_specialist_note, memory_store, memory_id, note_id)
         except ValueError:
             raise web.HTTPBadRequest() from None
         if not deleted:
@@ -168,6 +179,18 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
             headers={'Cache-Control': 'private, no-store'},
         )
 
+
+    async def specialist_memory_overview(request: web.Request) -> web.Response:
+        await owner_body(request)
+        if request.query:
+            raise web.HTTPBadRequest()
+        specialists = await asyncio.to_thread(owner_memory_overview, memory_store)
+        return web.json_response(
+            {'ok': True, 'specialists': specialists},
+            headers={'Cache-Control': 'private, no-store'},
+        )
+
+    app.router.add_get('/v1/agent-profiles/memory', specialist_memory_overview, allow_head=False)
     mem_path = '/v1/agent-profiles/{agent_id}/memory'
     app.router.add_get(mem_path, specialist_memory, allow_head=False)
     app.router.add_post(mem_path, specialist_memory)

@@ -41,6 +41,11 @@ from .approval_policy import (
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
 from .subagent_delegator import worker_specialist
+from .specialist_memory_identity import (
+    canonical_specialist_id,
+    recall_specialist_notes,
+    render_specialist_memory_block,
+)
 from .tool_dispatcher import tools_for_workspace
 from .worker_decisions import WorkerDecision
 
@@ -558,7 +563,11 @@ def _specialist_memory_store(rt: Any) -> SpecialistMemoryStore | None:
         state_dir = getattr(mem_obj, "_state_dir", None)
     if state_dir is None:
         return None
-    sm = SpecialistMemoryStore(Path(state_dir))
+    try:
+        sm = SpecialistMemoryStore(Path(state_dir))
+    except Exception:  # noqa: BLE001 - memory must never break worker setup
+        logger.debug("Specialist memory unavailable", exc_info=True)
+        return None
     try:
         setattr(rt, "_specialist_memory", sm)
     except Exception:  # noqa: BLE001
@@ -573,25 +582,30 @@ def _register_specialist_memory_tools(
     *,
     read_only_child: bool,
 ) -> SpecialistMemoryStore | None:
-    sm = _specialist_memory_store(rt)
-    if sm is None or not role:
+    try:
+        sm = _specialist_memory_store(rt)
+        if sm is None or not role:
+            return None
+        memory_id = canonical_specialist_id(role)
+    except Exception:  # noqa: BLE001 - memory must never break worker setup
+        logger.debug("Specialist memory unavailable", exc_info=True)
         return None
 
     def _recall(args: Mapping[str, Any]) -> ToolResult:
         query = str(args.get("query") or "").strip()
         category = str(args.get("category") or "").strip()
         limit = int(args.get("limit") or 12)
-        notes = sm.recall(role, query=query, category=category, limit=limit)
+        notes = recall_specialist_notes(sm, memory_id, query=query, category=category, limit=limit)
         return ToolResult(
             "specialist_memory_recall",
             True,
-            output={"specialist_id": role, "count": len(notes), "notes": [n.to_dict() for n in notes]},
+            output={"specialist_id": memory_id, "count": len(notes), "notes": [n.to_dict() for n in notes]},
         )
 
     child_tools.register(
         ToolSpec(
             name="specialist_memory_recall",
-            description=f"Recall durable memory notes belonging strictly to your own specialist namespace (@{role}).",
+            description=f"Recall durable memory notes belonging strictly to your own specialist namespace (@{memory_id}).",
             schema={
                 "type": "object",
                 "properties": {
@@ -616,13 +630,13 @@ def _register_specialist_memory_tools(
             category = str(args.get("category") or "note").strip() or "note"
             raw_tags = args.get("tags") or ()
             tags = tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
-            note = sm.record(role, content, key=key, category=category, tags=tags, source="specialist")
+            note = sm.record(memory_id, content, key=key, category=category, tags=tags, source="specialist")
             return ToolResult("specialist_memory_record", True, output=note.to_dict())
 
         child_tools.register(
             ToolSpec(
                 name="specialist_memory_record",
-                description=f"Record a durable memory note in your own isolated specialist namespace (@{role}).",
+                description=f"Record a durable memory note in your own isolated specialist namespace (@{memory_id}).",
                 schema={
                     "type": "object",
                     "properties": {
@@ -794,7 +808,11 @@ def build_subagent_loop(
 
     register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
     _register_report_to_parent_tool(rt, child_tools, child_id, role)
-    specialist_mem_store = _register_specialist_memory_tools(rt, child_tools, role, read_only_child=read_only_child)
+    try:
+        specialist_mem_store = _register_specialist_memory_tools(rt, child_tools, role, read_only_child=read_only_child)
+    except Exception:  # noqa: BLE001 - memory must never break worker setup
+        logger.debug("Specialist memory tools unavailable", exc_info=True)
+        specialist_mem_store = None
     role_intro = (
         bot.instructions
         if bot is not None and bot.instructions
@@ -825,7 +843,12 @@ def build_subagent_loop(
     )
     project_context = compile_project_context_block(child_workspace)
     child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools)
-    specialist_memory_block = specialist_mem_store.render_prompt_block(role) if specialist_mem_store is not None else ""
+    specialist_memory_block = ""
+    if specialist_mem_store is not None:
+        try:
+            specialist_memory_block = render_specialist_memory_block(specialist_mem_store, role)
+        except Exception:  # noqa: BLE001 - memory must never break worker setup
+            logger.debug("Specialist memory prompt block unavailable", exc_info=True)
     loop = AgentLoop(
         model=model,
         tools=child_tools,
