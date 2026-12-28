@@ -588,3 +588,216 @@ print("mail-auth-bridge ok")
             bp_sock.close()
             gw_sock.close()
             thread.join(timeout=2.0)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac launchd lifecycle")
+def test_local_services_accepts_python_module_form_and_rejects_lookalikes(tmp_path):
+    """Both managed command forms resolve; lookalikes and bad state dirs fail closed.
+
+    Pure: compiles LocalServices.swift and calls the static resolver only. It
+    never constructs launchctl calls, reads the real LaunchAgents, or touches
+    the live state directory.
+    """
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    symlink_home = tmp_path / "symlink_home"
+    symlink_home.mkdir()
+    (symlink_home / ".jaeger").symlink_to(outside)
+
+    harness = tmp_path / "main.swift"
+    harness.write_text(
+        r"""
+import Foundation
+let home = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+let symlinkHome = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+let canonicalHome = home.resolvingSymlinksInPath().standardizedFileURL
+let stdRoot = canonicalHome.appendingPathComponent(".jaeger", isDirectory: true).standardizedFileURL
+let coreRoot = stdRoot.appendingPathComponent("core", isDirectory: true).standardizedFileURL
+let venvPython = "/Users/example/.jaeger/venv/bin/python"
+
+func resolved(_ command: [String], env: [String: String] = [:], home h: URL = home) -> String? {
+    LocalServices.resolveStateDirectory(env: env, command: command, home: h)?.path
+}
+
+// Existing jaeger-binary forms still resolve exactly as before.
+precondition(resolved(["/installed/jaeger", "start"]) == stdRoot.path)
+precondition(resolved(["/installed/jaeger", "core"]) == coreRoot.path)
+precondition(LocalServices.portableCoreCommand(["/installed/jaeger", "core"]) == true)
+precondition(LocalServices.portableCoreCommand(["/installed/jaeger", "start"]) == false)
+
+// Installed plist form: python -B -m jaeger_ai start, and the same without -B.
+let installed = [venvPython, "-B", "-m", "jaeger_ai", "start"]
+precondition(resolved(installed) == stdRoot.path)
+precondition(resolved(installed, env: ["JAEGER_STATE_DIR": stdRoot.path]) == stdRoot.path)
+precondition(resolved(installed, env: ["JAEGER_STATE_DIR": "~/.jaeger"]) == stdRoot.path)
+precondition(resolved([venvPython, "-m", "jaeger_ai", "start"]) == stdRoot.path)
+precondition(resolved(["python", "-B", "-m", "jaeger_ai", "start"]) == stdRoot.path)
+precondition(resolved(["/usr/bin/python3", "-B", "-m", "jaeger_ai", "start"]) == stdRoot.path)
+precondition(resolved(["/opt/py/bin/python3.12", "-m", "jaeger_ai", "start"]) == stdRoot.path)
+precondition(LocalServices.portableCoreCommand(installed) == false)
+
+// Lookalikes are rejected.
+let rejected: [[String]] = [
+    [venvPython, "-B", "-m", "jaeger_ai", "stop"],          // wrong subcommand
+    [venvPython, "-B", "-m", "jaeger_ai", "core"],          // core is only the jaeger-binary form
+    [venvPython, "-B", "-m", "jaeger_ai"],                  // missing subcommand
+    [venvPython, "-B", "-m", "jaeger_ai", "start", "--x"],  // extra args
+    [venvPython, "-B", "-B", "-m", "jaeger_ai", "start"],   // repeated flag
+    [venvPython, "-u", "-m", "jaeger_ai", "start"],         // other interpreter flag
+    [venvPython, "-m", "-B", "jaeger_ai", "start"],         // -B after -m
+    [venvPython, "-B", "-m", "jaeger_gateway", "start"],    // wrong module
+    [venvPython, "-B", "-m", "jaeger", "start"],            // wrong module
+    [venvPython, "-B", "jaeger_ai", "start"],               // missing -m
+    [venvPython, "-B", "-c", "jaeger_ai", "start"],         // not -m
+    ["/bin/sh", "-B", "-m", "jaeger_ai", "start"],          // not python
+    ["/usr/bin/pythonw", "-m", "jaeger_ai", "start"],       // not python
+    ["python3.", "-m", "jaeger_ai", "start"],               // malformed version
+    ["jaeger", "start"],                                   // bare binary, no path
+    ["/installed/jaeger", "stop"],                          // wrong subcommand
+    ["/installed/jaeger", "start", "--x"],                  // extra args
+    ["/installed/jaeger"],
+    [],
+]
+for command in rejected {
+    precondition(LocalServices.portableCoreCommand(command) == nil, "accepted \(command)")
+    precondition(resolved(command) == nil, "resolved \(command)")
+}
+
+// State-directory restrictions still hold for the module form.
+precondition(resolved(installed, env: ["JAEGER_STATE_DIR": "/tmp/evil"]) == nil)
+precondition(resolved(installed, env: ["JAEGER_STATE_DIR": stdRoot.path + "/../outside"]) == nil)
+precondition(resolved(installed, env: ["JAEGER_STATE_DIR": home.deletingLastPathComponent().appendingPathComponent("outside").path]) == nil)
+precondition(
+    resolved(installed, env: ["JAEGER_STATE_DIR": symlinkHome.appendingPathComponent(".jaeger").path],
+             home: symlinkHome) == nil
+)
+precondition(resolved(["/installed/jaeger", "start"], env: ["JAEGER_STATE_DIR": "/tmp/evil"]) == nil)
+print("module-form-match ok")
+"""
+    )
+    executable = tmp_path / "module_form_match"
+    subprocess.run(
+        [
+            "xcrun",
+            "swiftc",
+            "-module-cache-path",
+            str(tmp_path / "swift-cache"),
+            str(MACOS / "LocalServices.swift"),
+            str(harness),
+            "-o",
+            str(executable),
+        ],
+        check=True,
+        timeout=90,
+    )
+    result = subprocess.run(
+        [str(executable), str(tmp_path / "normal_home"), str(symlink_home)],
+        check=True,
+        timeout=10,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "module-form-match ok"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Mac launchd lifecycle")
+def test_module_form_plist_initializes_and_starts_and_stops_with_fake_launchctl(tmp_path):
+    """A plist using python -B -m jaeger_ai start yields LocalServices, and the
+    launch/quit paths bootstrap+kickstart and bootout through an injected fake
+    launchctl. No real launchctl call is made."""
+    agents = tmp_path / "Library/LaunchAgents"
+    agents.mkdir(parents=True)
+    (tmp_path / ".jaeger").mkdir()
+    label = "com.jenkinsrobotics.jaeger-gateway"
+    (agents / f"{label}.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": label,
+                "ProgramArguments": [
+                    "/Users/example/.jaeger/venv/bin/python",
+                    "-B",
+                    "-m",
+                    "jaeger_ai",
+                    "start",
+                ],
+                "EnvironmentVariables": {
+                    "JAEGER_GATEWAY_PORT": "43121",
+                    "JAEGER_STATE_DIR": str(tmp_path / ".jaeger"),
+                },
+            }
+        )
+    )
+    lookalike = tmp_path / "lookalike"
+    look_agents = lookalike / "Library/LaunchAgents"
+    look_agents.mkdir(parents=True)
+    (look_agents / f"{label}.plist").write_bytes(
+        plistlib.dumps(
+            {
+                "Label": label,
+                "ProgramArguments": [
+                    "/Users/example/.jaeger/venv/bin/python",
+                    "-B",
+                    "-m",
+                    "jaeger_ai",
+                    "stop",
+                ],
+                "EnvironmentVariables": {"JAEGER_GATEWAY_PORT": "43121"},
+            }
+        )
+    )
+    harness = tmp_path / "main.swift"
+    harness.write_text(
+        r"""
+import Foundation
+let home = URL(fileURLWithPath: CommandLine.arguments[1])
+let lookalike = URL(fileURLWithPath: CommandLine.arguments[2])
+let owner = LocalServices(gateway: URL(string: "http://127.0.0.1:43121")!, home: home)!
+precondition(LocalServices(gateway: URL(string: "http://127.0.0.1:43121")!, home: lookalike) == nil)
+precondition(LocalServices(gateway: URL(string: "http://example.org:43121")!, home: home) == nil)
+let defaults = UserDefaults(suiteName: UUID().uuidString)!
+var calls: [[String]] = []
+var loaded = false
+func mock(_ args: [String]) -> Bool {
+    calls.append(args)
+    switch args[0] {
+    case "print": return loaded
+    case "bootstrap": loaded = true; return true
+    case "kickstart": return loaded
+    case "bootout": loaded = false; return true
+    default: fatalError()
+    }
+}
+owner.start(defaults: defaults, run: mock)
+precondition(calls.map { $0[0] } == ["print", "bootstrap", "kickstart"], "\(calls)")
+precondition(loaded)
+calls.removeAll()
+precondition(owner.stop(defaults: defaults, run: mock).isEmpty)
+precondition(calls.map { $0[0] } == ["print", "bootout"], "\(calls)")
+precondition(!loaded)
+print("module-form-lifecycle ok")
+"""
+    )
+    executable = tmp_path / "module_form_lifecycle"
+    subprocess.run(
+        [
+            "xcrun",
+            "swiftc",
+            "-module-cache-path",
+            str(tmp_path / "swift-cache"),
+            str(MACOS / "LocalServices.swift"),
+            str(harness),
+            "-o",
+            str(executable),
+        ],
+        check=True,
+        timeout=90,
+    )
+    result = subprocess.run(
+        [str(executable), str(tmp_path), str(lookalike)],
+        check=True,
+        timeout=10,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "module-form-lifecycle ok"
+
