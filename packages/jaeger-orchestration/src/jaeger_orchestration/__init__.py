@@ -265,6 +265,15 @@ __all__ = [
     "plan_project_from_roadmap",
     "resume_project_after_restart",
     "verify_step_deliverables",
+    # Re-exported public names (BUG-023).
+    "DryRunReport",
+    "DryRunSimulator",
+    "SimulatedStep",
+    "PregelCheckpoint",
+    "SqlitePregelCheckpointer",
+    "UnsafeExpressionError",
+    "evaluate_condition",
+    "validate_condition",
 ]
 from .goal_continuation import (
     GoalRouteStatus,
