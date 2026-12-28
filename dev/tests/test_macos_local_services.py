@@ -982,3 +982,21 @@ print("theme bridge ok")
     )
     result = subprocess.run([str(executable)], check=True, timeout=20, capture_output=True, text=True)
     assert result.stdout.strip() == "theme bridge ok"
+
+
+def test_installed_menu_driver_wakes_loopback_gateway_after_setup_confirmed():
+    driver = (Path(__file__).resolve().parents[1] / "scripts" / "check_installed_menu.py").read_text()
+    probe = PROBE.read_text()
+    confirmed = driver.index('(scratch / "setup-confirmed").touch(exist_ok=False)')
+    wake = driver.index('"/v1/awake"', confirmed)
+    closed = driver.index('scratch / "window-closed"', confirmed)
+    assert confirmed < wake < closed
+    wake_block = driver[confirmed:closed]
+    assert '"action": "wake"' in wake_block
+    assert '"operation_id": str(uuid.uuid4())' in wake_block
+    assert '"revision": confirmed["revision"]' in wake_block
+    assert "smoke.HOST" in driver
+    setup_wait = probe.index('FileManager.default.fileExists(atPath: "setup-confirmed")')
+    sleep_wait = probe.index('menu.item(withTitle: "Sleep")?.action != nil', setup_wait)
+    assert setup_wait < sleep_wait
+    assert 'waitFor("Sleep", seconds: 30)' in probe

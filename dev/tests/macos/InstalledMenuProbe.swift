@@ -57,11 +57,11 @@ extension JaegerApp {
         try await waitFor("Gateway confirmation before first Wake") {
             FileManager.default.fileExists(atPath: "setup-confirmed")
         }
-        // Nexus no longer exposes a web control that records first_wake. The native
-        // Finish Setup item only reopens this window while first_wake is unset, so
-        // the menu stays on Finish Setup until the Gateway lifetime has started.
+        // Nexus has no web control that records first_wake. After setup-confirmed,
+        // the driver POSTs /v1/awake {"action":"wake"} on the loopback Gateway.
+        // The companion refresh can take up to about 8 seconds while the menu is closed.
         guard menu.item(withTitle: "Finish Setup…") != nil else { throw failure("Setup menu changed early") }
-        try await waitForAction("Sleep")
+        try await waitFor("Sleep", seconds: 30) { menu.item(withTitle: "Sleep")?.action != nil }
         try await waitFor("fresh first chat") {
             await js("""
                 \(chatComposer) && !(\(settingsPage)) && !(\(workPage)) &&

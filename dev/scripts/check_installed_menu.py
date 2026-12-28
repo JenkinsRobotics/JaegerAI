@@ -133,6 +133,23 @@ def check(root, scratch, env, port, provider):
                     if json.loads(smoke.get(port, "/v1/awake"))["first_wake"] is not None:
                         raise RuntimeError("Finish Setup started the lifetime without approval")
                     (scratch / "setup-confirmed").touch(exist_ok=False)
+                    # Nexus has no web control that records first_wake. After the
+                    # probe marks setup visible and the driver confirms setup,
+                    # wake the isolated loopback Gateway so the menu can leave
+                    # "Finish Setup…" and show "Sleep".
+                    confirmed = json.loads(smoke.get(port, "/v1/awake"))
+                    if confirmed["first_wake"] is not None or confirmed["state"] != "asleep":
+                        raise RuntimeError("Setup confirmation found the companion already started")
+                    woken = post(
+                        "/v1/awake",
+                        {
+                            "action": "wake",
+                            "operation_id": str(uuid.uuid4()),
+                            "revision": confirmed["revision"],
+                        },
+                    )
+                    if not woken.get("first_wake") or woken.get("state") != "awake":
+                        raise RuntimeError("Driver wake did not record first_wake")
                     wait_for(app, scratch / "window-closed", 90)
                     first = json.loads(smoke.get(port, "/v1/awake"))
                     if (
