@@ -90,6 +90,38 @@ struct LocalServices {
         }
     }
 
+    /// True when `executable` names a Python interpreter (`python`, `python3`,
+    /// or `python3.<minor>`), either bare or as the last component of a path.
+    private static func isPythonInterpreter(_ executable: String) -> Bool {
+        let name = executable.split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        if name == "python" || name == "python3" { return true }
+        guard name.hasPrefix("python3."), name.count > "python3.".count else { return false }
+        return name.dropFirst("python3.".count).allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    /// Recognize the Gateway launch commands this app manages.
+    ///
+    /// - `[<path>/jaeger, "start"]` and the installed module form
+    ///   `[<python>, "-B", "-m", "jaeger_ai", "start"]` (also without `-B`)
+    ///   run the standard Gateway and return `false`.
+    /// - `[<path>/jaeger, "core"]` runs the portable core and returns `true`.
+    ///
+    /// Anything else (wrong subcommand, extra arguments, another module, or a
+    /// non-Python executable) returns `nil` so the app leaves that job alone.
+    static func portableCoreCommand(_ command: [String]) -> Bool? {
+        if command.count == 2, command[0].hasSuffix("/jaeger") {
+            if command[1] == "start" { return false }
+            if command[1] == "core" { return true }
+            return nil
+        }
+        var rest = command[...]
+        guard let executable = rest.first, isPythonInterpreter(executable) else { return nil }
+        rest = rest.dropFirst()
+        if rest.first == "-B" { rest = rest.dropFirst() }
+        guard Array(rest) == ["-m", "jaeger_ai", "start"] else { return nil }
+        return false
+    }
+
     /// Resolve the canonical Gateway state directory matching Python's
     /// `resolve_effective_state_dir(..., portable_core=(command[1] == "core"))`,
     /// constrained strictly to `<home>/.jaeger` or `<home>/.jaeger/core`.
@@ -98,10 +130,7 @@ struct LocalServices {
         command: [String],
         home: URL
     ) -> URL? {
-        guard command.count == 2,
-              command[0].hasSuffix("/jaeger"),
-              command[1] == "start" || command[1] == "core" else { return nil }
-        let isPortableCore = (command[1] == "core")
+        guard let isPortableCore = Self.portableCoreCommand(command) else { return nil }
         let canonicalHomePath = canonicalPath(home)
         let standardRootPath = canonicalHomePath == "/" ? "/.jaeger" : canonicalHomePath + "/.jaeger"
         let coreRootPath = standardRootPath + "/core"
