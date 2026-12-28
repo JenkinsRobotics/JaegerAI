@@ -448,3 +448,66 @@ def test_tool_eligibility_all_health_states_and_mapping() -> None:
         assert stale.module == "jaeger-browser"
         assert stale.health == HealthState.STALE
         assert stale.evidence_ids == (ev_browser_stale.evidence_id,)
+
+        # Degraded -> eligible
+        degraded = svc.tool_eligibility("run_turn", module="jaeger-loop")
+        assert degraded.eligible is True
+        assert degraded.module == "jaeger-loop"
+        assert degraded.health == HealthState.DEGRADED
+        assert ev_auth_fail.evidence_id in degraded.evidence_ids
+
+        # Unknown (no evidence) -> eligible
+        unknown = svc.tool_eligibility("contracts_check", module="jaeger-contracts")
+        assert unknown.eligible is True
+        assert unknown.module == "jaeger-contracts"
+        assert unknown.health == HealthState.UNKNOWN
+
+        # Failing -> ineligible with reason & evidence_ids
+        failing = svc.tool_eligibility("finance_get_balance")
+        assert failing.eligible is False
+        assert failing.module == "jaeger-finance"
+        assert failing.health == HealthState.FAILING
+        assert "jaeger-finance" in failing.reason
+        assert "failing" in failing.reason
+        assert failing.evidence_ids == (ev_fin_fail.evidence_id,)
+
+        # Disabled -> ineligible
+        disabled = svc.tool_eligibility("travel_search_flights")
+        assert disabled.eligible is False
+        assert disabled.module == "jaeger-travel"
+        assert disabled.health == HealthState.DISABLED
+        assert "disabled" in disabled.reason
+
+        # Not installed -> ineligible
+        not_installed = svc.tool_eligibility("worldview_query")
+        assert not_installed.eligible is False
+        assert not_installed.module == "jaeger-worldview"
+        assert not_installed.health == HealthState.NOT_INSTALLED
+        assert "not_installed" in not_installed.reason
+
+
+def test_constants_and_strict_package_layering() -> None:
+    assert OWNER_APPROVAL_MODULES == frozenset(
+        {"jaeger-loop", "jaeger-authority", "jaeger-status"}
+    )
+    prefix_map = dict(DEFAULT_TOOL_MODULE_PREFIXES)
+    assert prefix_map["finance_"] == "jaeger-finance"
+    assert prefix_map["mail_steward_"] == "jaeger-macos"
+    assert prefix_map["apple_"] == "jaeger-macos"
+    assert prefix_map["module_status"] == "jaeger-status"
+    assert prefix_map["minecraft_"] == "jaeger-embodiment-minecraft"
+
+    # Verify service.py strictly imports only stdlib + jaeger_contracts + local package
+    service_path = (
+        Path(__file__).resolve().parent.parent / "src" / "jaeger_status" / "service.py"
+    )
+    tree = ast.parse(service_path.read_text(encoding="utf-8"))
+    forbidden = {"jaeger_cognition", "jaeger_gateway", "jaeger_events", "jaeger_ai", "jaeger_agent", "jaeger_os"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                top = alias.name.split(".")[0]
+                assert top not in forbidden, f"Forbidden import {alias.name}"
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            top = node.module.split(".")[0]
+            assert top not in forbidden, f"Forbidden import from {node.module}"

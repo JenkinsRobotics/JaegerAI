@@ -15,6 +15,7 @@ from jaeger_contracts import (
     MaturityLevel,
     ModuleNode,
 )
+from jaeger_contracts import EvidenceConflictError
 from jaeger_status import (
     DEFAULT_LEDGER_PATH,
     EvidenceLedger,
@@ -125,6 +126,47 @@ def test_ledger_idempotent_inserts_ordering_and_validation(tmp_path: Path) -> No
         assert ledger.append(ev1_replay) is False
         assert ledger.count() == 1
 
+        # Original cases used caller-supplied ids/keys that differ from the stored row.
+        # D2 rejects a non-content evidence_id or idempotency_key with ValueError
+        # instead of silently returning False, and D1 raises EvidenceConflictError
+        # when the same content id is reused with a conflicting payload.
+        with pytest.raises(ValueError, match="idempotency_key"):
+            ledger.append(_make_evidence("ev-1-other-id", timestamp=101.0, idempotency_key="idem-1"))
+        with pytest.raises(ValueError, match="evidence_id"):
+            ledger.append(
+                Evidence(
+                    evidence_id="ev-1",
+                    module="jaeger-core",
+                    kind=EvidenceKind.PACKAGE_TEST_RESULT,
+                    source="pytest",
+                    outcome=EvidenceOutcome.PASS,
+                    commit_sha="abc1234",
+                    package_hash="hash-v1",
+                    timestamp=102.0,
+                    producer="test",
+                    idempotency_key="idem-different",
+                )
+            )
+        assert ledger.count() == 1
+
+        # Same content-derived evidence_id with a conflicting payload is rejected (D1).
+        conflicting = Evidence(
+            evidence_id=ev1.evidence_id,
+            module=ev1.module,
+            kind=ev1.kind,
+            source=ev1.source,
+            outcome=EvidenceOutcome.FAIL,
+            commit_sha=ev1.commit_sha,
+            package_hash=ev1.package_hash,
+            timestamp=ev1.timestamp,
+            producer=ev1.producer,
+            receipt_ref=ev1.receipt_ref,
+            details=dict(ev1.details),
+        )
+        with pytest.raises(EvidenceConflictError):
+            ledger.append(conflicting)
+        assert ledger.count() == 1
+
         # Deterministic content-derived evidence_id / idempotency_key: identical payload deduplicates.
         ev2 = _make_evidence(timestamp=200.0)
         ev2_same_payload = _make_evidence(timestamp=200.0)
@@ -146,7 +188,7 @@ def test_ledger_idempotent_inserts_ordering_and_validation(tmp_path: Path) -> No
         fetched = ledger.get(ev3.evidence_id)
         assert fetched is not None
         assert fetched.evidence_id == ev3.evidence_id
-        assert fetched.details["run"] == 2
+        assert dict(fetched.details) == {"run": 2, "test_label": "ev-3"}
         assert fetched.idempotency_key == ev3.evidence_id
         assert ledger.get("non-existent") is None
 
