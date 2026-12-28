@@ -37,6 +37,7 @@ jaeger-reliability = { workspace = true }
 jaeger-satellite = { workspace = true }
 jaeger-shopping = { workspace = true }
 jaeger-skills = { workspace = true }
+jaeger-status = { workspace = true }
 jaeger-tools = { workspace = true }
 jaeger-travel = { workspace = true }
 jaeger-vision = { workspace = true }

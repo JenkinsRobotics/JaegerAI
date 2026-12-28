@@ -301,6 +301,7 @@ flowchart TD
 | Permission & safety decisions | Authority Kernel (`jaeger-authority`) | Policy decision before action; fail-closed |
 | Execution evidence | Receipts and artifact store | Evidence after action; required before success |
 | System activity & audit trail | Event fabric & audit journal (`jaeger-events`) | Wired |
+| Module status & evidence ledger | Module status ledger (`jaeger-status`, `~/.jaeger/module_status.sqlite3`) | Append-only evidence; computed status (never hand-set) |
 | Project continuation | Existing dispatcher / proposed project supervisor | Contract; must not bypass review or cancellation |
 | Architecture specification | `docs/architecture/ARCHITECTURE.md` (this file) | Single source of truth |
 
@@ -366,7 +367,7 @@ Everything in `~/GitHub/JaegerAI` has one designated home. Runtime state, virtua
 
 | Folder | Role | Status |
 |---|---|---|
-| `packages/jaeger-*` | 39 standalone, independently testable Python/UI packages. **All backend core and plumbing lives here.** | Active (enforced by `dev/tests/test_package_layering.py`) |
+| `packages/jaeger-*` | 40 standalone, independently testable Python/UI packages. **All backend core and plumbing lives here.** | Active (enforced by `dev/tests/test_package_layering.py`) |
 | `jaeger_ai/` | Thin top-level CLI/launcher and host wrappers (imports `packages/jaeger-*`; packages NEVER import `jaeger_ai`). | Active (thin shell only) |
 | `frontend/nexus/` | Canonical WebUI (React/TypeScript). Do not add backend logic here. | Active |
 | `apps/` | Native thin shells (`apps/macos`, `apps/ios`) projecting canonical Gateway state. | Active (thin shells) |
@@ -403,7 +404,7 @@ JaegerAI is structured around **one core agent** surrounded by **modular plumbin
 
 ---
 
-## 8. Backend Module Catalog (39 Standalone Packages)
+## 8. Backend Module Catalog (40 Standalone Packages)
 
 Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `jaeger_agent`, or `jaeger_os` (enforced by `dev/tests/test_package_layering.py`). All entries below reflect **actual current code**; planned boundaries are explicitly marked **(Planned)**.
 
@@ -429,6 +430,7 @@ Standalone packages under `packages/jaeger-*` MUST NEVER import `jaeger_ai`, `ja
 | `packages/jaeger-skills` | Skill parsing, indexing, retrieval, linting, AST/credential guard, sandbox probe | `SkillStore`, `SkillIndex`, `retrieve_skills`, `SkillSandboxProbe`, `skills_guard` | `contracts` | `skills/` |
 | `packages/jaeger-orchestration` | `AssignmentRuntime`, `SubagentOrchestrator`, `SubagentResumeController`, `TaskBoard`, `TaskBoardDispatcher`, `CheckBackStore`, `RoutineStore`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `AssignmentRuntime`, `SubagentOrchestrator`, `TaskBoard`, `TaskBoardDispatcher`, `ResourceGovernor`, `DeepResearchEngine`, `SelfImprovementPipeline` | `contracts`, `events`, `loop` | `runtime.sqlite3`, `task_board.sqlite3`, `board.sqlite3`, `check_backs.sqlite3`, `bot_routines.sqlite3`, `mailboxes.sqlite3`, `workflows.sqlite3`, `self_improvement_pipeline.sqlite3`, `roadmaps.sqlite3` |
 | `packages/jaeger-cognition` | 24/7 cognitive life loop, `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine`, routine learning | `WorldModel`, `CognitiveGraphEngine`, `InitiativeEngine`, `AutoDreamEngine` | `contracts` | `world_model.sqlite3`, `cognition_graph.sqlite3`, `cognition_initiative.sqlite3`, `cognition_autodream.sqlite3`, `owner_timeline.sqlite3`, `HEARTBEAT.md` |
+| `packages/jaeger-status` | Authoritative module catalog, dependency graph, append-only evidence ledger, and computed maturity/health/impact/repair status | `ModuleCatalog`, `ModuleGraph`, `EvidenceLedger`, `ModuleStatusService`, `StatusEventIngestor` | `contracts` | `module_status.sqlite3` |
 
 ### 8.3 Integration & Verification Plumbing
 
