@@ -1,6 +1,6 @@
 # Jaeger Modular Architecture (JMA) — 16 Domains & 40 Packages
 
-Generated against `0.0.9-dev` commit `289dc1095`. Single source of truth: [`registry.json`](registry.json).
+Generated against `0.0.9-dev` commit `87c4d2882`. Single source of truth: [`registry.json`](registry.json).
 Total packages: **40** (**38** Python manifests + **2** non-Python packages: `jaeger-browser`, `jaeger-design-tokens`).
 Total tracked API doors: **803** (**663** runtime-verified).
 
@@ -94,14 +94,22 @@ Total tracked API doors: **803** (**663** runtime-verified).
 
 ## Package Dependency Edges (Declared `pyproject.toml`)
 
+- `jaeger_acp` -> `jaeger_models` (Interfaces -> Intelligence)
 - `jaeger_authority` -> `jaeger_contracts` (Security -> Storage)
+- `jaeger_authority` -> `jaeger_events` (Security -> Observability)
+- `jaeger_channels` -> `jaeger_authority` (Communication -> Security)
 - `jaeger_checkpoints` -> `jaeger_contracts` (Memory -> Storage)
 - `jaeger_cognition` -> `jaeger_contracts` (Intelligence -> Storage)
+- `jaeger_cognition` -> `jaeger_memory` (Intelligence -> Memory)
+- `jaeger_cognition` -> `jaeger_orchestration` (Intelligence -> Decision-making)
 - `jaeger_droid` -> `jaeger_contracts` (Motor control -> Storage)
+- `jaeger_droid` -> `jaeger_wake` (Motor control -> Perception)
+- `jaeger_evals` -> `jaeger_tools` (Learning -> Skills & Tools)
 - `jaeger_events` -> `jaeger_contracts` (Observability -> Storage)
 - `jaeger_hardware` -> `jaeger_contracts` (Hardware -> Storage)
 - `jaeger_loop` -> `jaeger_contracts` (Intelligence -> Storage)
 - `jaeger_loop` -> `jaeger_events` (Intelligence -> Observability)
+- `jaeger_loop` -> `jaeger_lsp` (Intelligence -> Interfaces)
 - `jaeger_loop` -> `jaeger_memory` (Intelligence -> Memory)
 - `jaeger_loop` -> `jaeger_models` (Intelligence -> Intelligence)
 - `jaeger_loop` -> `jaeger_reliability` (Intelligence -> Automation)
@@ -109,16 +117,21 @@ Total tracked API doors: **803** (**663** runtime-verified).
 - `jaeger_lsp` -> `jaeger_contracts` (Interfaces -> Storage)
 - `jaeger_macos` -> `jaeger_contracts` (Hardware -> Storage)
 - `jaeger_mcp` -> `jaeger_contracts` (Skills & Tools -> Storage)
+- `jaeger_mcp` -> `jaeger_tools` (Skills & Tools -> Skills & Tools)
 - `jaeger_memory` -> `jaeger_authority` (Memory -> Security)
 - `jaeger_memory` -> `jaeger_contracts` (Memory -> Storage)
 - `jaeger_memory` -> `jaeger_macos` (Memory -> Hardware)
 - `jaeger_models` -> `jaeger_contracts` (Intelligence -> Storage)
+- `jaeger_models` -> `jaeger_reliability` (Intelligence -> Automation)
 - `jaeger_orchestration` -> `jaeger_contracts` (Decision-making -> Storage)
 - `jaeger_orchestration` -> `jaeger_events` (Decision-making -> Observability)
 - `jaeger_orchestration` -> `jaeger_loop` (Decision-making -> Intelligence)
+- `jaeger_orchestration` -> `jaeger_models` (Decision-making -> Intelligence)
 - `jaeger_protocols` -> `jaeger_contracts` (Communication -> Storage)
 - `jaeger_reliability` -> `jaeger_contracts` (Automation -> Storage)
 - `jaeger_skills` -> `jaeger_contracts` (Skills & Tools -> Storage)
 - `jaeger_status` -> `jaeger_contracts` (Observability -> Storage)
 - `jaeger_tools` -> `jaeger_authority` (Skills & Tools -> Security)
 - `jaeger_tools` -> `jaeger_contracts` (Skills & Tools -> Storage)
+- `jaeger_tools` -> `jaeger_lsp` (Skills & Tools -> Interfaces)
+- `jaeger_tools` -> `jaeger_macos` (Skills & Tools -> Hardware)

@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "jaeger-contracts",
     "jaeger-events",
+    "jaeger-lsp",
     "jaeger-models",
     "jaeger-tools",
     "jaeger-memory",

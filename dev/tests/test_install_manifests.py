@@ -80,3 +80,74 @@ def test_release_version_surfaces_stay_aligned():
     )
     assert toml_version == pkg_version
     assert f'gateway_version: str = "{pkg_version}"' in ws_text
+
+
+def all_declared_jaeger_dependencies(package: Path) -> set[str]:
+    project = tomllib.loads((package / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    reqs = list(project.get("dependencies", []) or [])
+    for extra_reqs in (project.get("optional-dependencies", {}) or {}).values():
+        reqs.extend(extra_reqs or [])
+    return {
+        re.split(r"[ =<>;\[]", req.strip())[0]
+        for req in reqs
+        if req.strip().startswith("jaeger-")
+    }
+
+
+def test_all_sibling_imports_declared_in_dependencies_or_optional():
+    known_pkgs = {
+        p.name for p in PACKAGES.iterdir() if p.is_dir() and p.name.startswith("jaeger-")
+    }
+    missing: set[tuple[str, str]] = set()
+    for project in sorted(PACKAGES.glob("jaeger-*/pyproject.toml")):
+        root = project.parent
+        declared = all_declared_jaeger_dependencies(root) | {root.name}
+        src_dir = root / "src"
+        flat_dir = root / root.name.replace("-", "_")
+        scan_root = src_dir if src_dir.is_dir() else (flat_dir if flat_dir.is_dir() else None)
+        if scan_root is None:
+            continue
+        for path in sorted(scan_root.rglob("*.py")):
+            if "tests" in path.relative_to(scan_root).parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    modules = [node.module]
+                elif isinstance(node, ast.Import):
+                    modules = [a.name for a in node.names]
+                else:
+                    continue
+                for module in modules:
+                    name = module.split(".")[0].replace("_", "-")
+                    if name in known_pkgs and name not in declared:
+                        missing.add((root.name, name))
+    assert not missing, f"Undeclared sibling jaeger-* imports: {sorted(missing)}"
+
+
+def test_required_sibling_dependency_graph_is_acyclic():
+    graph: dict[str, set[str]] = {}
+    for project in sorted(PACKAGES.glob("jaeger-*/pyproject.toml")):
+        root = project.parent
+        graph[root.name] = dependencies(root)
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+    cycles: list[list[str]] = []
+
+    def dfs(node: str, trail: list[str]) -> None:
+        visiting.add(node)
+        for dep in sorted(graph.get(node, ())):
+            if dep not in graph:
+                continue
+            if dep in visiting:
+                cycles.append(trail[trail.index(dep) :] + [dep])
+            elif dep not in visited:
+                dfs(dep, trail + [dep])
+        visiting.remove(node)
+        visited.add(node)
+
+    for pkg in sorted(graph):
+        if pkg not in visited:
+            dfs(pkg, [pkg])
+    assert not cycles, f"Circular jaeger-* package dependencies: {cycles}"

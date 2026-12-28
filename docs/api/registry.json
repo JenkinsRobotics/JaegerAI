@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "289dc1095",
+  "revision": "87c4d2882",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -309,10 +309,28 @@
   ],
   "dependency_edges": [
     {
+      "from": "jaeger_acp",
+      "to": "jaeger_models",
+      "from_domain": "Interfaces",
+      "to_domain": "Intelligence"
+    },
+    {
       "from": "jaeger_authority",
       "to": "jaeger_contracts",
       "from_domain": "Security",
       "to_domain": "Storage"
+    },
+    {
+      "from": "jaeger_authority",
+      "to": "jaeger_events",
+      "from_domain": "Security",
+      "to_domain": "Observability"
+    },
+    {
+      "from": "jaeger_channels",
+      "to": "jaeger_authority",
+      "from_domain": "Communication",
+      "to_domain": "Security"
     },
     {
       "from": "jaeger_checkpoints",
@@ -327,10 +345,34 @@
       "to_domain": "Storage"
     },
     {
+      "from": "jaeger_cognition",
+      "to": "jaeger_memory",
+      "from_domain": "Intelligence",
+      "to_domain": "Memory"
+    },
+    {
+      "from": "jaeger_cognition",
+      "to": "jaeger_orchestration",
+      "from_domain": "Intelligence",
+      "to_domain": "Decision-making"
+    },
+    {
       "from": "jaeger_droid",
       "to": "jaeger_contracts",
       "from_domain": "Motor control",
       "to_domain": "Storage"
+    },
+    {
+      "from": "jaeger_droid",
+      "to": "jaeger_wake",
+      "from_domain": "Motor control",
+      "to_domain": "Perception"
+    },
+    {
+      "from": "jaeger_evals",
+      "to": "jaeger_tools",
+      "from_domain": "Learning",
+      "to_domain": "Skills & Tools"
     },
     {
       "from": "jaeger_events",
@@ -355,6 +397,12 @@
       "to": "jaeger_events",
       "from_domain": "Intelligence",
       "to_domain": "Observability"
+    },
+    {
+      "from": "jaeger_loop",
+      "to": "jaeger_lsp",
+      "from_domain": "Intelligence",
+      "to_domain": "Interfaces"
     },
     {
       "from": "jaeger_loop",
@@ -399,6 +447,12 @@
       "to_domain": "Storage"
     },
     {
+      "from": "jaeger_mcp",
+      "to": "jaeger_tools",
+      "from_domain": "Skills & Tools",
+      "to_domain": "Skills & Tools"
+    },
+    {
       "from": "jaeger_memory",
       "to": "jaeger_authority",
       "from_domain": "Memory",
@@ -423,6 +477,12 @@
       "to_domain": "Storage"
     },
     {
+      "from": "jaeger_models",
+      "to": "jaeger_reliability",
+      "from_domain": "Intelligence",
+      "to_domain": "Automation"
+    },
+    {
       "from": "jaeger_orchestration",
       "to": "jaeger_contracts",
       "from_domain": "Decision-making",
@@ -437,6 +497,12 @@
     {
       "from": "jaeger_orchestration",
       "to": "jaeger_loop",
+      "from_domain": "Decision-making",
+      "to_domain": "Intelligence"
+    },
+    {
+      "from": "jaeger_orchestration",
+      "to": "jaeger_models",
       "from_domain": "Decision-making",
       "to_domain": "Intelligence"
     },
@@ -475,6 +541,18 @@
       "to": "jaeger_contracts",
       "from_domain": "Skills & Tools",
       "to_domain": "Storage"
+    },
+    {
+      "from": "jaeger_tools",
+      "to": "jaeger_lsp",
+      "from_domain": "Skills & Tools",
+      "to_domain": "Interfaces"
+    },
+    {
+      "from": "jaeger_tools",
+      "to": "jaeger_macos",
+      "from_domain": "Skills & Tools",
+      "to_domain": "Hardware"
     }
   ],
   "aliases": {

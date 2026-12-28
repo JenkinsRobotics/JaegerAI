@@ -19,6 +19,7 @@ dependencies = [
     "jaeger-contracts",
     "jaeger-events",
     "jaeger-loop",
+    "jaeger-lsp",
     "jaeger-macos",
     "jaeger-mcp",
     "jaeger-memory",
@@ -35,6 +36,12 @@ dependencies = [
 [project.optional-dependencies]
 business = ["jaeger-business"]
 minecraft = ["jaeger-embodiment-minecraft"]
+personal-life = [
+    "jaeger-finance",
+    "jaeger-shopping",
+    "jaeger-travel",
+]
+voice = ["jaeger-whisper-stt"]
 addons = [
     "jaeger-avatar",
     "jaeger-choreography",
@@ -52,8 +59,11 @@ full = [
     "jaeger-choreography",
     "jaeger-droid",
     "jaeger-embodiment-minecraft",
+    "jaeger-finance",
     "jaeger-hardware",
     "jaeger-satellite",
+    "jaeger-shopping",
+    "jaeger-travel",
     "jaeger-vision",
     "jaeger-wake",
     "jaeger-worldview",

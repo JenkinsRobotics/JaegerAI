@@ -7,7 +7,7 @@ name = "jaeger-acp"
 version = "0.1.0"
 description = "Agent Client Protocol (ACP) JSON-RPC stdio adapter, login-shell PATH hydration, git worktree isolation & cross-agent fallback bridge"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["jaeger-models"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
