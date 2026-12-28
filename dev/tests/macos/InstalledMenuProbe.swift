@@ -43,8 +43,8 @@ extension JaegerApp {
             guard window.isVisible else { return false }
             return await js("document.body.innerText.includes('Ready to wake Jaeger') && !!(\(wakeButton))")
         }
-        try perform(menu, "Awake Settings and Journal…")
-        try perform(views, "Activity Dashboard…")
+        try perform(menu, "Settings…")
+        try perform(views, "Work…")
         guard await js("!document.querySelector('dialog.ja-awake[open]') && !!(\(wakeButton))")
         else { throw failure("Menu bypassed first wake setup") }
         try mark("setup-visible")
@@ -63,12 +63,12 @@ extension JaegerApp {
                 """)
         }
         print("PASS Finish Setup opened WebKit and Wake Up Jaeger entered a fresh chat")
-        try perform(menu, "Awake Settings and Journal…")
+        try perform(menu, "Settings…")
         let panel = "document.querySelector('dialog.ja-awake')"
         try await waitFor("awake settings") {
             await js("\(panel)?.open && \(panel).querySelector('[aria-pressed=true]')?.textContent === 'Settings'")
         }
-        try perform(views, "Activity Dashboard…")
+        try perform(views, "Work…")
         try await waitFor("activity dashboard") {
             await js("\(panel)?.open && \(panel).querySelector('[aria-pressed=true]')?.textContent === 'Activity'")
         }

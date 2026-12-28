@@ -133,7 +133,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         for (title, action, key) in [
             ("Open JaegerAI", #selector(showWindow), ""),
             ("Connect to Self-Hosted Gateway…", #selector(connectGateway), ""),
-            ("Awake Settings and Journal…", #selector(awakeSettings), ""),
+            ("Settings…", #selector(awakeSettings), ""),
             ("Open in Browser", #selector(openBrowser), ""),
             ("Reload", #selector(reloadWindow), "r"),
         ] {
@@ -198,7 +198,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         guard !companion.needsSetup, let view = webView else { return }
         let arguments = ["eventName": event, "action": action, "sessionId": sessionID]
         Task { @MainActor in
-            // On a cold open the workbench may still be mounting. Only retry
+            // On a cold open the Nexus page may still be mounting. Only retry
             // unhandled navigation. Never interpolate an identifier into script.
             for _ in 0..<24 {
                 if let url = view.url, isGateway(url), !view.isLoading {
@@ -212,7 +212,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
                 try? await Task.sleep(nanoseconds: 250_000_000)
             }
             NSSound.beep()
-            log.error("The local workbench did not acknowledge menu navigation")
+            log.error("The Nexus page did not acknowledge menu navigation")
         }
     }
 

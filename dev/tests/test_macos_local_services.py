@@ -168,11 +168,18 @@ def test_dark_light_canvas_uses_dynamic_token_colors():
     chrome = CHROME.read_text()
     assert "NSColor(name: NSColor.Name(\"JaegerCanvas\"))" in chrome
     assert "bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? darkCanvas : lightCanvas" in chrome
-    # Locked tokens v1.0.0: color.light.bg #fcfcfc, color.dark.bg #121212.
-    assert "lightCanvas = NSColor(srgbRed: 0xFC / 255, green: 0xFC / 255, blue: 0xFC / 255, alpha: 1)" in chrome
-    assert "darkCanvas = NSColor(srgbRed: 0x12 / 255, green: 0x12 / 255, blue: 0x12 / 255, alpha: 1)" in chrome
+    # Nexus canvas (frontend/nexus/src/app.css): #eef1f6 light, #0b1018 dark.
+    assert "lightCanvas = NSColor(srgbRed: 0xEE / 255, green: 0xF1 / 255, blue: 0xF6 / 255, alpha: 1)" in chrome
+    assert "darkCanvas = NSColor(srgbRed: 0x0B / 255, green: 0x10 / 255, blue: 0x18 / 255, alpha: 1)" in chrome
     assert "window.backgroundColor = canvas" in chrome
-    assert "webView.underPageBackgroundColor = canvas" in chrome
+    # WKWebView resolves dynamic colours once, so the under-page colour is the resolved canvas,
+    # refreshed whenever the window appearance changes.
+    assert "webView.underPageBackgroundColor = ShellChrome.resolvedCanvas(for: window.effectiveAppearance)" in chrome
+    assert "effectiveAppearance, options: [.new]" in chrome
+    # The window must not be pinned to dark; it follows the system appearance.
+    assert "darkAqua)" not in chrome.replace("bestMatch(from: [.aqua, .darkAqua])", "")
+    assert "window.appearance = nil" in chrome
+    assert "#0b0b18" not in chrome and "#121212" not in chrome and "#fcfcfc" not in chrome
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="AppKit dynamic colours")
@@ -181,6 +188,7 @@ def test_dynamic_canvas_resolves_token_colors_in_light_and_dark(tmp_path):
     harness.write_text(
         """
 import AppKit
+import WebKit
 func hex(_ color: NSColor, in name: NSAppearance.Name) -> String {
     var out = ""
     NSAppearance(named: name)!.performAsCurrentDrawingAppearance {
@@ -190,16 +198,32 @@ func hex(_ color: NSColor, in name: NSAppearance.Name) -> String {
     }
     return out
 }
-precondition(hex(ShellChrome.canvas, in: .aqua) == "#fcfcfc")
-precondition(hex(ShellChrome.canvas, in: .darkAqua) == "#121212")
+precondition(hex(ShellChrome.canvas, in: .aqua) == "#eef1f6")
+precondition(hex(ShellChrome.canvas, in: .darkAqua) == "#0b1018")
 precondition(ShellChrome.minimumContentSize == NSSize(width: 480, height: 600))
+let app = NSApplication.shared
+app.setActivationPolicy(.prohibited)
+let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 700),
+                      styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                      backing: .buffered, defer: false)
+window.isReleasedWhenClosed = false
+let webView = WKWebView(frame: .zero)
+ShellChrome.apply(to: window, webView: webView)
+precondition(window.appearance == nil, "window appearance must not be forced")
+for name in [NSAppearance.Name.aqua, .darkAqua] {
+    window.appearance = NSAppearance(named: name)
+    let expected = name == .darkAqua ? "#0b1018" : "#eef1f6"
+    precondition(hex(window.backgroundColor!, in: name) == expected)
+    precondition(hex(webView.underPageBackgroundColor!, in: name) == expected)
+}
+window.appearance = nil
 print("chrome ok")
 """
     )
     executable = tmp_path / "chrome"
     subprocess.run(
         ["xcrun", "swiftc", "-module-cache-path", str(tmp_path / "swift-cache"),
-         str(CHROME), str(harness), "-o", str(executable)],
+         str(CHROME), str(harness), "-framework", "WebKit", "-o", str(executable)],
         check=True, timeout=120,
     )
     result = subprocess.run([str(executable)], check=True, timeout=10, capture_output=True, text=True)
@@ -801,3 +825,39 @@ print("module-form-lifecycle ok")
     )
     assert result.stdout.strip() == "module-form-lifecycle ok"
 
+
+def test_status_menu_labels_match_nexus_and_keep_native_controls():
+    main = (MACOS / "main.swift").read_text()
+    views = (MACOS / "SceneViews.swift").read_text()
+    work = (MACOS / "WorkMenu.swift").read_text()
+    # Old workbench panel names are gone; the items keep their actions.
+    assert "Awake Settings and Journal" not in main
+    assert "Activity Dashboard" not in views
+    assert '("Settings…", #selector(awakeSettings), "")' in main
+    assert 'dashboard.title = "Work…"' in views
+    # Native controls that Nexus does not provide stay in place.
+    for label in ('"New Chat"', '"Assignments"', '"Review Requests"', '"Stop Run"'):
+        assert label in work
+    for label in ('"Miniature Scene"', '"Floating Companion"'):
+        assert label in views
+    for label in ('"Open JaegerAI"', '"Connect to Self-Hosted Gateway…"', '"Open in Browser"', '"Quit JaegerAI"'):
+        assert label in main
+
+
+def test_native_to_webui_bridge_contract_is_unchanged():
+    main = (MACOS / "main.swift").read_text()
+    picker = (MACOS / "ProjectPicker.swift").read_text()
+    assert 'companion.views.onDashboard = { [weak self] in self?.showPanel("jaeger:activity") }' in main
+    assert 'showPanel("jaeger:awake")' in main
+    assert 'showPanel("jaeger:menu", action: sessionID == nil ? "new" : "open", sessionID: sessionID ?? "")' in main
+    assert (
+        "return !window.dispatchEvent(new CustomEvent(eventName, { cancelable: true, detail: { action, sessionId } }))"
+        in main
+    )
+    assert "for _ in 0..<24 {" in main
+    assert "try? await Task.sleep(nanoseconds: 250_000_000)" in main
+    assert "window.dispatchEvent(new Event(\'jaeger:scene-budget\'))" in main
+    assert "root.dataset.jaegerSceneBudget = mode" in main
+    assert 'addScriptMessageHandler(self, contentWorld: .page, name: "jaegerProject")' in picker
+    assert "ProjectPicker(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)" in main
+    assert "MailAuthBridge(gateway: gateway, stateDirectory: services?.stateDirectory).install(in: view)" in main
