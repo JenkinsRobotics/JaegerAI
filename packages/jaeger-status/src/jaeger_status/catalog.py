@@ -14,9 +14,27 @@ _BACKTICK_RE = re.compile(r"`([^`]+)`")
 _PEP508_NAME_RE = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 _PEP503_NORM_RE = re.compile(r"[-_.]+")
 
-_EXCLUDED_DIR_NAMES = frozenset({"__pycache__"})
-_EXCLUDED_FILE_NAMES = frozenset({".DS_Store"})
-_EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo"})
+_EXCLUDED_DIR_NAMES = frozenset(
+    {
+        "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        ".turbo",
+        ".next",
+        ".cache",
+        "build",
+        "htmlcov",
+        ".tox",
+        ".eggs",
+    }
+)
+_EXCLUDED_FILE_NAMES = frozenset({".DS_Store", "Thumbs.db"})
+_EXCLUDED_SUFFIXES = frozenset({".pyc", ".pyo", ".pyd"})
 
 
 def find_repo_root(start: Path | None = None) -> Path:
@@ -215,34 +233,18 @@ def _is_excluded_rel_path(rel_path: Path) -> bool:
 
 
 def compute_package_content_hash(package_dir: Path) -> str:
-    """Compute a deterministic SHA-256 hex digest over package metadata and source files."""
+    """Compute a deterministic SHA-256 hex digest over all real source, manifests, and tests."""
     root = Path(package_dir)
     files: list[tuple[str, Path]] = []
 
-    for manifest_name in ("pyproject.toml", "package.json"):
-        manifest_path = root / manifest_name
-        if manifest_path.is_file():
-            files.append((manifest_name, manifest_path))
-
-    src_dir = root / "src"
-    if src_dir.is_dir():
-        for file_path in src_dir.rglob("*"):
+    if root.is_dir():
+        for file_path in root.rglob("*"):
             if not file_path.is_file():
                 continue
             rel = file_path.relative_to(root)
             if _is_excluded_rel_path(rel):
                 continue
             files.append((rel.as_posix(), file_path))
-    else:
-        flat_pkg = root / root.name.replace("-", "_")
-        if flat_pkg.is_dir() and (flat_pkg / "__init__.py").is_file():
-            for file_path in flat_pkg.rglob("*"):
-                if not file_path.is_file():
-                    continue
-                rel = file_path.relative_to(root)
-                if _is_excluded_rel_path(rel):
-                    continue
-                files.append((rel.as_posix(), file_path))
 
     files.sort(key=lambda item: item[0])
 

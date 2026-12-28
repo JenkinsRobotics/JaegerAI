@@ -83,6 +83,22 @@ _REPAIR_BASE_SEVERITY: dict[HealthState, float] = {
     HealthState.STALE: 30.0,
 }
 
+_CORE_CATEGORIES: frozenset[str] = frozenset({"core_agent", "core_plumbing"})
+
+_CATEGORY_REPAIR_WEIGHT: dict[str, float] = {
+    "core_agent": 1.5,
+    "core_plumbing": 1.5,
+    "integration": 1.2,
+    "optional_addon": 1.0,
+}
+
+_CATEGORY_GAP_ORDER: dict[str, int] = {
+    "core_agent": 0,
+    "core_plumbing": 1,
+    "integration": 2,
+    "optional_addon": 3,
+}
+
 _INELIGIBLE_HEALTH_STATES: frozenset[HealthState] = frozenset(
     {
         HealthState.FAILING,
@@ -333,10 +349,13 @@ class ModuleStatusService:
                 summary = f"Module {module_name} is degraded: {detail}"
             elif status.health == HealthState.UNKNOWN:
                 category = node.category if node is not None else ""
-                if not status.evidence_ids and category in _UNKNOWN_GAP_CATEGORIES:
+                if not status.evidence_ids:
                     severity = "low"
                     kind = "missing_evidence"
-                    summary = f"Module {module_name} has no recorded verification evidence"
+                    cat_label = category or "uncategorized"
+                    summary = (
+                        f"Module {module_name} ({cat_label}) has no recorded verification evidence"
+                    )
                 else:
                     continue
             else:
@@ -354,7 +373,16 @@ class ModuleStatusService:
                 )
             )
 
-        gaps.sort(key=lambda g: (_GAP_SEVERITY_ORDER.get(g.severity, 99), g.module))
+        gaps.sort(
+            key=lambda g: (
+                _GAP_SEVERITY_ORDER.get(g.severity, 99),
+                _CATEGORY_GAP_ORDER.get(
+                    (self._graph.get_node(g.module).category if self._graph.get_node(g.module) else ""),
+                    99,
+                ),
+                g.module,
+            )
+        )
         return tuple(gaps)
 
     def repair_priorities(self) -> tuple[RepairPriority, ...]:
@@ -362,12 +390,18 @@ class ModuleStatusService:
         priorities: list[RepairPriority] = []
 
         for module_name, status in statuses.items():
+            node = self._graph.get_node(module_name)
+            category = node.category if node is not None else ""
             base_severity = _REPAIR_BASE_SEVERITY.get(status.health)
             if base_severity is None:
-                continue
+                if status.health == HealthState.UNKNOWN and category in _CORE_CATEGORIES:
+                    base_severity = 10.0
+                else:
+                    continue
 
+            category_weight = _CATEGORY_REPAIR_WEIGHT.get(category, 1.0)
             dependent_count = len(self._graph.transitive_dependents(module_name))
-            score = round(base_severity * (1.0 + 0.5 * dependent_count), 3)
+            score = round(base_severity * category_weight * (1.0 + 0.5 * dependent_count), 3)
             reason = (
                 "; ".join(status.reasons)
                 if status.reasons
@@ -388,6 +422,10 @@ class ModuleStatusService:
                     recommended_action = (
                         "Inspect partial verification receipts and prepare a scoped remediation patch"
                     )
+            elif status.health == HealthState.UNKNOWN:
+                recommended_action = (
+                    "Run package verification to establish baseline evidence for core module"
+                )
             else:
                 recommended_action = (
                     "Re-run package verification to refresh stale evidence"

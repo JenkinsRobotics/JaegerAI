@@ -11,7 +11,7 @@ from .catalog import (
 from .evaluator import compute_all_statuses, compute_module_status
 from .graph import ModuleGraph
 from .ingestion import StatusEventIngestor
-from .ledger import DEFAULT_LEDGER_PATH, EvidenceLedger
+from .ledger import DEFAULT_LEDGER_PATH, EvidenceConflictError, EvidenceLedger, compute_evidence_id
 from .registry_sync import derive_requirement_status, sync_master_registry
 from .service import (
     DEFAULT_TOOL_MODULE_PREFIXES,
@@ -23,6 +23,7 @@ from .service import (
 __all__ = [
     "DEFAULT_LEDGER_PATH",
     "DEFAULT_TOOL_MODULE_PREFIXES",
+    "EvidenceConflictError",
     "EvidenceLedger",
     "ModuleGraph",
     "ModuleStatusService",
@@ -30,6 +31,7 @@ __all__ = [
     "StatusEventIngestor",
     "build_module_nodes",
     "compute_all_statuses",
+    "compute_evidence_id",
     "compute_module_status",
     "compute_package_content_hash",
     "derive_requirement_status",

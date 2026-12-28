@@ -397,16 +397,8 @@ class StatusEventIngestor:
         inserted: list[Evidence] = []
         for module in modules:
             pkg_hash = self._resolve_package_hash(module, payload)
-            if envelope.seq > 0:
-                idem_key = f"bus:{bus_id}:{envelope.session_id}:{int(envelope.seq)}:{module}"
-            else:
-                idem_key = (
-                    f"event:{envelope.event_type}:{module}:{receipt_ref}:"
-                    f"{outcome.value}:{commit_sha}:{pkg_hash}:{timestamp}"
-                )
-            evidence_id = f"ev-{hashlib.sha256(idem_key.encode('utf-8')).hexdigest()[:16]}"
             record = Evidence(
-                evidence_id=evidence_id,
+                evidence_id="",
                 module=module,
                 kind=kind,
                 source=envelope.event_type,
@@ -417,7 +409,7 @@ class StatusEventIngestor:
                 producer=producer,
                 receipt_ref=receipt_ref,
                 details=details,
-                idempotency_key=idem_key,
+                idempotency_key="",
             )
             if self._ledger.append(record):
                 inserted.append(record)
@@ -507,10 +499,8 @@ class StatusEventIngestor:
         inserted: list[Evidence] = []
         for module in target_modules:
             pkg_hash = self._resolve_package_hash(module, raw)
-            idem_key = f"receipt:{receipt_ref}:{module}:{resolved_commit}:{pkg_hash}"
-            evidence_id = f"ev-{hashlib.sha256(idem_key.encode('utf-8')).hexdigest()[:16]}"
             record = Evidence(
-                evidence_id=evidence_id,
+                evidence_id="",
                 module=module,
                 kind=EvidenceKind.REGISTRY_RECEIPT,
                 source=str(path),
@@ -521,7 +511,7 @@ class StatusEventIngestor:
                 producer=producer,
                 receipt_ref=receipt_ref,
                 details=details,
-                idempotency_key=idem_key,
+                idempotency_key="",
             )
             if self._ledger.append(record):
                 inserted.append(record)

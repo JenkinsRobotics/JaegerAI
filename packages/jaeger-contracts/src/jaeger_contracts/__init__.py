@@ -44,6 +44,7 @@ from .status import (
     MATURITY_ORDER,
     MATURITY_SCORES,
     Evidence,
+    EvidenceConflictError,
     EvidenceKind,
     EvidenceOutcome,
     HealthState,
@@ -55,6 +56,8 @@ from .status import (
     ModuleStatusPort,
     RepairPriority,
     ToolEligibility,
+    canonical_evidence_details_json,
+    compute_evidence_id,
 )
 from .types import (
     ActionProposal,
@@ -120,6 +123,7 @@ __all__ = [
     "EventBusPort",
     "EventEnvelope",
     "Evidence",
+    "EvidenceConflictError",
     "EvidenceKind",
     "EvidenceOutcome",
     "ExecutionLoopPort",
@@ -162,6 +166,8 @@ __all__ = [
     "StateMemoryPort",
     "ToolCall",
     "ToolEligibility",
+    "canonical_evidence_details_json",
+    "compute_evidence_id",
     "ToolPort",
     "ToolResult",
     "TransformStamped",

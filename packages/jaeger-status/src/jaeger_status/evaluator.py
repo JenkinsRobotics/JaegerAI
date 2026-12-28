@@ -48,8 +48,8 @@ def _resolve_current_hash(
 
 
 def _is_fresh(evidence: Evidence, current_hash: str) -> bool:
-    if not current_hash:
-        return True
+    if not current_hash or not evidence.package_hash:
+        return False
     return evidence.package_hash == current_hash
 
 
@@ -160,17 +160,33 @@ def _compute_base_status(
             computed_at=computed_at,
         )
 
+    if not current_hash:
+        return ModuleStatus(
+            module=module,
+            maturity=maturity,
+            health=HealthState.UNKNOWN,
+            package_hash="",
+            evidence_ids=evidence_ids,
+            reasons=("current package hash unavailable",),
+            degraded_by=(),
+            last_evidence_at=last_evidence_at,
+            computed_at=computed_at,
+        )
+
     latest = records[0]
-    if current_hash and latest.package_hash != current_hash:
+    if not latest.package_hash or latest.package_hash != current_hash:
+        drift_reason = (
+            f"latest evidence has no package hash; cannot verify against current {current_hash}"
+            if not latest.package_hash
+            else f"package hash drift: latest evidence {latest.package_hash} != current {current_hash}"
+        )
         return ModuleStatus(
             module=module,
             maturity=maturity,
             health=HealthState.STALE,
             package_hash=current_hash,
             evidence_ids=evidence_ids,
-            reasons=(
-                f"package hash drift: latest evidence {latest.package_hash} != current {current_hash}",
-            ),
+            reasons=(drift_reason,),
             degraded_by=(),
             last_evidence_at=last_evidence_at,
             computed_at=computed_at,
@@ -250,10 +266,15 @@ def _apply_dependency_propagation(
     merged_reasons = base_status.reasons + tuple(
         f"degraded by failing dependency: {dep}" for dep in failing_deps
     )
+    next_health = (
+        HealthState.STALE
+        if base_status.health == HealthState.STALE
+        else HealthState.DEGRADED
+    )
     return ModuleStatus(
         module=base_status.module,
         maturity=base_status.maturity,
-        health=HealthState.DEGRADED,
+        health=next_health,
         package_hash=base_status.package_hash,
         evidence_ids=merged_evidence_ids,
         reasons=merged_reasons,
