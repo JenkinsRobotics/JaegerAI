@@ -5,6 +5,13 @@ from typing import Any
 from jaeger_models import model_capabilities
 from jaeger_models.antigravity_cli import strip_agy_effort_suffix
 
+from .phone_subscription_catalog import (
+    _annotate_subscription_row,
+    _subscription_effort,
+    _subscription_groups,
+    listed_models as listed_models,
+)
+
 _log = logging.getLogger(__name__)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
@@ -176,7 +183,7 @@ _UNCONFIGURED_SKELETON_ORDER: tuple[str, ...] = (
 )
 
 _PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
-    "openai-codex": ("codex", "chatgpt", "openai"),
+    "openai-codex": ("codex", "chatgpt"),
     "openai": ("codex", "openai", "chatgpt"),
     "chatgpt": ("codex", "chatgpt"),
     "chatgpt-codex": ("codex", "chatgpt"),
@@ -434,6 +441,8 @@ def selectable_choice(data, provider, model):
     raise ValueError("unmatched")
 
 
+
+
 def _model_caps_for_phone(data, slug: str, name: str) -> dict:
     """Return Hermes iOS model capabilities (`fast`, `reasoning`, `can_disable_reasoning`, `reasoning_efforts`)."""
     norm_name = _display_bare_model(slug, name)
@@ -453,6 +462,20 @@ def _model_caps_for_phone(data, slug: str, name: str) -> dict:
             break
     if raw_caps is None:
         raw_caps = model_capabilities(f"{slug}:{norm_name}" if slug and ":" not in norm_name else norm_name, provider=slug)
+    wired = _subscription_effort(slug, norm_name)
+    if wired is not None:
+        reasoning, can_disable, efforts, persistent = wired
+        entry = {
+            "fast": bool(raw_caps.get("fast", False)),
+            "reasoning": reasoning,
+        }
+        if reasoning:
+            entry["can_disable_reasoning"] = can_disable
+            if persistent:
+                entry["persistent_reasoning"] = True
+            if efforts:
+                entry["reasoning_efforts"] = list(efforts)
+        return entry
     reasoning = bool(raw_caps.get("reasoning", True))
     entry = {
         "fast": bool(raw_caps.get("fast", False)),
@@ -565,6 +588,7 @@ def picker(data, selected, *, include_unconfigured: bool = False):
         item["capabilities"] = {
             name: _model_caps_for_phone(data, slug, name) for name in models
         }
+        _annotate_subscription_row(item)
         rows.append(item)
     if include_unconfigured:
         for slug in _UNCONFIGURED_SKELETON_ORDER:
@@ -599,8 +623,10 @@ def picker(data, selected, *, include_unconfigured: bool = False):
                 skeleton["key_env"] = key_env
             if meta.get("aliases"):
                 skeleton["aliases"] = list(meta["aliases"])
+            _annotate_subscription_row(skeleton)
             rows.append(skeleton)
     result["providers"] = rows
+    result["groups"] = _subscription_groups(rows)
     return result
 
 def _preferred_provider_slug(model: str, candidates: list[str]) -> str:

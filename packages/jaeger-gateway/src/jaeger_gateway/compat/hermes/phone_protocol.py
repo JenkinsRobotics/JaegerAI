@@ -13,6 +13,7 @@ import secrets
 from ...canonical_ws_events import SocketSubscriptions
 from ...contracts import ContractValidationError
 from .phone_media import _normalize_phone_media
+from .phone_protocol_helpers import _epoch_ts, _qualify_phone_model
 from .phone_session_usage import with_session_usage
 
 _LOG = logging.getLogger(__name__)
@@ -325,6 +326,9 @@ def phone_params(method, params, *, device_id=""):
             }
         return out_hello
     if method == "session.create":
+        qualified_model = _qualify_phone_model(params.get("model"), params.get("provider"))
+        if qualified_model:
+            params = {**params, "model": qualified_model}
         if any(params.get(k) for k in ("cwd_explicit", "messages", "parent_session_id", "hidden", "room_plumbing")):
             raise ContractValidationError(4003, "Create a new text chat on this phone.")
         params = {**params, "source": "mobile"}
@@ -378,6 +382,16 @@ def phone_params(method, params, *, device_id=""):
         trunc_spec = extract_phone_truncation(params)
         if trunc_spec is not None:
             out_params["_phone_truncation"] = trunc_spec
+        chosen = params.get("model")
+        provider = params.get("provider")
+        if chosen is None:
+            chosen = params.get("model_override")
+        if isinstance(chosen, dict):
+            provider = chosen.get("provider") or provider
+            chosen = chosen.get("model")
+        qualified_model = _qualify_phone_model(chosen, provider)
+        if qualified_model:
+            out_params["model"] = qualified_model
         params = out_params
     if method == "prompt.steer" and "text" not in params and "prompt" in params:
         params = {**params, "text": params.get("prompt")}
@@ -394,19 +408,6 @@ def phone_params(method, params, *, device_id=""):
         "prompt.steer": {"profile", "prompt"},
     }
     return {k: v for k, v in params.items() if k not in ignore.get(method, ())}
-
-
-def _epoch_ts(val) -> float:
-    if isinstance(val, (int, float)):
-        return float(val)
-    if isinstance(val, str) and val.strip():
-        from datetime import datetime
-        try:
-            return datetime.fromisoformat(val.replace("Z", "+00:00")).timestamp()
-        except ValueError as exc:
-            _LOG.debug("Ignoring non-ISO session timestamp %r: %s", val, exc)
-            return 0.0
-    return 0.0
 
 
 def strict_hermes_result(method, result):

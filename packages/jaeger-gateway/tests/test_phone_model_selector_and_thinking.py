@@ -96,7 +96,9 @@ def test_picker_preserves_provider_priority_newest_first_and_reasoning_caps() ->
     assert codex_row["name"] == "OpenAI (ChatGPT OAuth)"
     assert codex_row["models"] == ["gpt-6.3-astra", "gpt-6.1-terra", "gpt-5.6-luna"]
     assert codex_row["capabilities"]["gpt-6.3-astra"]["reasoning"] is True
-    assert codex_row["capabilities"]["gpt-6.3-astra"]["can_disable_reasoning"] is True
+    assert codex_row["capabilities"]["gpt-6.3-astra"]["can_disable_reasoning"] is False
+    assert codex_row["capabilities"]["gpt-6.3-astra"]["persistent_reasoning"] is True
+    assert codex_row["capabilities"]["gpt-6.3-astra"]["reasoning_efforts"] == ["low", "medium", "high", "xhigh", "max"]
 
     # Slashes in provider display names are preserved cleanly (`SuperGrok / Premium+`).
     xai_row = pick["providers"][1]

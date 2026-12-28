@@ -13,7 +13,6 @@ import concurrent.futures
 import json
 import logging
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -31,6 +30,7 @@ from .antigravity_cli import (
     parse_agy_stream_line,
     resolve_agy_effort_slug,
 )
+from .cli_subscription_binary import _find_binary as _find_binary
 from .codex_oauth import (
     CodexOAuthFallbackError,
     complete_codex_oauth,
@@ -68,15 +68,6 @@ CLI_SUBSCRIPTION_PREFIXES: tuple[str, ...] = (
     "gemini-cli:",
 )
 
-_EXTRA_BIN_DIRS: tuple[str, ...] = (
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-    "~/.local/bin",
-    "~/.grok/bin",
-    "~/.npm-global/bin",
-    "~/.bun/bin",
-)
-
 # Curated offline fallback for ChatGPT/Codex OAuth (newest-first). Live discovery
 # (`fetch_codex_oauth_models`) replaces this whenever `~/.codex/auth.json` reaches the API.
 _DEFAULT_CODEX_MODELS: tuple[tuple[str, str], ...] = (
@@ -92,17 +83,6 @@ _DEFAULT_CODEX_MODELS: tuple[tuple[str, str], ...] = (
     ("gpt-5.6-terra", "GPT-5.6 Terra"),
     ("gpt-5.6-luna", "GPT-5.6 Luna"),
 )
-
-
-def _find_binary(name: str) -> str | None:
-    found = shutil.which(name)
-    if found:
-        return found
-    for raw_dir in _EXTRA_BIN_DIRS:
-        candidate = Path(raw_dir).expanduser() / name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    return None
 
 
 def _has_file(rel: str) -> bool:
@@ -550,6 +530,8 @@ class CliSubscriptionModel:
                 if txt:
                     _emit_delta("thinking", txt)
                 return False, ""
+            if etype == "tool_call":
+                return False, "grok_native_tool_conflict"
             if etype == "assistant":
                 # Grok `--include-partial-messages` emits deltas alongside whole messages; deduplicate overlap.
                 if chunks and "timestamp_ms" not in ev:
@@ -680,31 +662,28 @@ class CliSubscriptionModel:
         else:
             prompt = _render_transcript_prompt(messages, tools=tools)
             cmd = self._build_command(prompt, effort=effort)
+            if self._provider == "grok" and tools:
+                # Only static protocol guidance belongs in rules, never user text or tool descriptions.
+                cmd.extend([
+                    "--rules",
+                    "Jaeger is the host application. Its JAEGER TOOL PROTOCOL describes external tools, "
+                    "not CLI tools. For a needed declared tool, emit a literal <jaeger_tool_calls> JSON "
+                    "block instead of narrating a plan. Wait for the host result before answering.",
+                ])
         env = dict(os.environ)
         env.setdefault("NO_COLOR", "1")
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            env=env,
-        )
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         can_stream = (
             self._provider in ("codex", "agy", "agy-gemini", "agy-claude", "grok")
             and proc.stdout is not None
-            and hasattr(proc.stdout, "readline")
             and callable(getattr(proc.stdout, "readline", None))
-            and not isinstance(proc.stdout, type(None))
             and type(proc.stdout).__name__ != "MagicMock"
         )
         if can_stream:
-            chunks: list[str] = []
+            chunks, stderr_chunks, raw_lines = [], [], []
             usage: dict[str, int] = {}
-            stderr_chunks: list[str] = []
-            raw_lines: list[str] = []
             err_msg = ""
-            done_evt = threading.Event()
-            timed_out = threading.Event()
+            done_evt, timed_out = threading.Event(), threading.Event()
 
             def _drain_stderr() -> None:
                 if proc.stderr is None:
@@ -749,9 +728,15 @@ class CliSubscriptionModel:
                 raise RuntimeError(f"{self.model_id} timed out after {self.timeout_s:.0f}s")
             check_cancelled(cancel_event)
             content = "".join(chunks).strip() if self._provider in ("agy", "agy-gemini", "agy-claude", "grok") else "\n\n".join(chunks).strip()
-            stderr = "".join(stderr_chunks)
-            stdout = "".join(raw_lines)
-            if not content and err_msg:
+            stderr, stdout = "".join(stderr_chunks), "".join(raw_lines)
+            if err_msg == "grok_native_tool_conflict" or (
+                self._provider == "grok" and proc.returncode != 0 and "max turns reached" in (stderr + stdout).lower()
+            ):
+                raise RuntimeError(
+                    f"{self.model_id} cannot run Jaeger tools via Grok CLI (intercepted by built-in CLI tools / max turns reached). "
+                    "Switch to a native tool-calling model such as codex:gpt-6.3-astra, codex:gpt-6-sol, or xai-oauth:."
+                )
+            if err_msg:
                 raise RuntimeError(f"{self._provider} subscription error: {err_msg}")
             if not content and stdout.strip():
                 content, usage = self._parse_buffered_output(stdout, has_tools=bool(tools))

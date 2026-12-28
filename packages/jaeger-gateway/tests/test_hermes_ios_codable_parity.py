@@ -325,7 +325,7 @@ def test_ios_model_switch_handles_overlapping_providers_flags_and_reset(tmp_path
     assert codex_caps["reasoning"] is True
     assert codex_caps["can_disable_reasoning"] is True
     assert "none" not in codex_caps.get("reasoning_efforts", [])
-    assert codex_caps["reasoning_efforts"] == ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    assert codex_caps["reasoning_efforts"] == ["low", "medium", "high", "xhigh", "max"]
 
 
 @pytest.mark.asyncio

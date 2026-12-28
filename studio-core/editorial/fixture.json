@@ -1,0 +1,7 @@
+{
+  "version":"1.0", "show_id":"test_reaction", "episode_id":"fixture", "revision":1, "fps":30,
+  "sources":[{"id":"ref1","url":"https://example.invalid/test","locator":"p. 1","status":"unchecked"}],
+  "scenes":[{"id":"s1","frames":90,"camera":"wide","set":"test","instructions":"Calibration only",
+    "cues":[{"frame":0,"speaker":"host","kind":"fact","script":"Test line.","performance":"neutral","refs":["ref1"]}]}],
+  "approval":{"state":"draft"}
+}

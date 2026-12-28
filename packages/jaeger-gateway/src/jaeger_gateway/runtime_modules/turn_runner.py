@@ -69,6 +69,7 @@ from .target_clarification import ClarifyTarget, missing_target
 from .task_continuity import ScopedToolsetRouter as _ScopedToolsetRouter
 from .task_continuity import resolve_turn_toolset_and_context
 from .tool_dispatcher import tools_for_workspace, workspace_for_session
+from .turn_chat_model_selection import resolve_chat_turn_model as resolve_chat_turn_model
 from .turn_context_builder import (
     authorized_mode_prompt_note,
     collect_hysteresis_history,
@@ -89,8 +90,8 @@ from .turn_model_router import (
     UnconfiguredModel,
     guard_with_preflight,
     infer_model_provider,
-    resolve_model_or_tier,
-    resolve_turn_model,
+    resolve_model_or_tier as resolve_model_or_tier,
+    resolve_turn_model as resolve_turn_model,
 )
 from .vision_inference_service import describe_images
 
@@ -319,32 +320,16 @@ def _execute_turn_inner(
         or str(getattr(routing_cfg_pre, "primary", "") or "").strip()
     )
     try:
-        if sensitive_local_required:
-            turn_model, task_route = resolve_turn_model(
-                rt, prompt, sensitive=True, allow_fallback=False,
-            )
-            task_route = "privacy_local_only"
-        elif client_controls.capability_tier:
-            turn_model, task_route = resolve_turn_model(
-                rt, prompt, capability_tier=client_controls.capability_tier,
-            )
-        elif client_controls.model:
-            from jaeger_models import is_capability_tier as _is_cap_tier
-            if _is_cap_tier(client_controls.model):
-                turn_model, task_route = resolve_turn_model(
-                    rt, prompt, capability_tier=client_controls.model,
-                )
-            else:
-                turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
-                task_route = "client"
-        elif session_model_override:
-            turn_model, _sess_route = resolve_model_or_tier(rt, session_model_override, allow_fallback=True)
-            task_route = "session_override"
-        elif bot_override:
-            turn_model, _bot_route = resolve_model_or_tier(rt, bot_override, allow_fallback=True)
-            task_route = f"bot:{direct_bot.bot_id}" if _bot_route == "override" else f"bot:{direct_bot.bot_id}:{_bot_route}"
-        else:
-            turn_model, task_route = resolve_turn_model(rt, prompt)
+        turn_model, task_route, exact_selection = resolve_chat_turn_model(
+            rt,
+            prompt,
+            client_controls=client_controls,
+            session_model_override=session_model_override,
+            bot_override=bot_override,
+            direct_bot=direct_bot,
+            sensitive_local_required=sensitive_local_required,
+            routing_cfg=routing_cfg_pre,
+        )
     except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
         return provider_failure(exc)
     if isinstance(turn_model, UnconfiguredModel):
@@ -355,7 +340,13 @@ def _execute_turn_inner(
         return failure("local_model_required")
     if offline and images:
         return failure("offline_vision")
-    turn_model = guard_with_preflight(rt, turn_model, is_autonomous=False, allow_local_fallback=True)
+    turn_model = guard_with_preflight(
+        rt,
+        turn_model,
+        is_autonomous=False,
+        allow_local_fallback=not exact_selection,
+        allow_provider_failover=not exact_selection,
+    )
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", base_mod.name))
     routing_snapshot = rt.routing.load()

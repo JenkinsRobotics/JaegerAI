@@ -122,3 +122,18 @@ def test_agy_acp_respects_cancel_event() -> None:
 
     with pytest.raises(ModelCallCancelled):
         model.complete([{"role": "user", "content": "Stop immediately"}], cancel_event=cancel)
+
+
+def test_grok_stream_json_raises_on_native_tool_conflict_and_max_turns() -> None:
+    """Never silently return cut-off narration when Grok CLI fires an incompatible built-in tool and aborts."""
+    lines = [
+        json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "I'll read README.md now."}]}}),
+        json.dumps({"type": "tool_call", "subtype": "started", "tool_call": {"readToolCall": {"args": {"path": "README.md"}}}}),
+        "Error: max turns reached",
+    ]
+    proc = _StreamingFakeProc(lines)
+    proc.returncode = 1
+    with patch("jaeger_models.cli_subscription._find_binary", return_value="/bin/grok"), \
+         patch("jaeger_models.cli_subscription.subprocess.Popen", return_value=proc):
+        with pytest.raises(RuntimeError, match="cannot run Jaeger tools via Grok CLI"):
+            CliSubscriptionModel("grok:grok-4.7").complete([{"role": "user", "content": "Read README.md"}])

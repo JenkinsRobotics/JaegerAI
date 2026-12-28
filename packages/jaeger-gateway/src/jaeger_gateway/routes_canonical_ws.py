@@ -1123,7 +1123,8 @@ async def _phone_model_options(listener, directory, caller, profile, params, pho
     include_unconfigured = bool(params.get("include_unconfigured"))
     picked = picker(inv, selected, include_unconfigured=include_unconfigured)
     if method == "models.list":
-        return {**picked, "active": inv.get("active") or selected, "models": list(inv.get("models") or [])}
+        from .compat.hermes.phone_catalog import listed_models
+        return {**picked, "active": inv.get("active") or selected, "models": listed_models(inv)}
     return picked
 
 

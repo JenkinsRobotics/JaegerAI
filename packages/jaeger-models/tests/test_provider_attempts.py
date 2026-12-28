@@ -85,10 +85,13 @@ def test_only_omlx_load_failure_reports_insufficient_memory(monkeypatch, provide
 
 
 @pytest.mark.parametrize("prefix", ["", "ollama:", "ollama_cloud:"])
-def test_readiness_checks_dated_cloud_tags_without_the_gateway_prefix(prefix):
+@pytest.mark.parametrize("hosted", [False, True])
+def test_readiness_checks_dated_cloud_tags_without_the_gateway_prefix(prefix, hosted, monkeypatch):
+    # Local proxy retains the cloud marker; the hosted API requires the bare tag.
+    monkeypatch.setattr(providers, "resolve_ollama_cloud_key", lambda: "fixture-key" if hosted else "")
     wire_id = "example:0731-cloud"
     model_id = prefix + wire_id
-    assert build_default_model(model=model_id).model_id == wire_id
+    assert build_default_model(model=model_id).model_id == ("example:0731" if hosted else wire_id)
     result = check_model_route(model_id, live_probe=lambda _: {"served_model": wire_id, "content": "OK"})
     assert result["provider"] == "ollama_cloud"
     assert result["verified"] is True

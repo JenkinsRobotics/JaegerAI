@@ -13,6 +13,7 @@ import re
 import time
 from typing import Any, Mapping
 
+from .turn_chat_model_selection import selection_is_exact as selection_is_exact
 from .turn_telemetry_warmup import (
     efficiency_report,
     install_jev_engine,
@@ -37,7 +38,6 @@ from jaeger_models import (
     evaluate_route_governance,
     get_cached_llamacpp_scorer,
     infer_capability_tier,
-    is_capability_tier,
     is_cloud_model_id,
     normalize_capability_tier,
     normalize_reasoning_effort,
@@ -437,7 +437,13 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
         return UnconfiguredModel()
     primary = build_runtime_model(rt, model=primary_id)
     _apply_model_reasoning_effort(rt, primary, primary_id, cfg)
-    if primary_id.startswith((*CLI_SUBSCRIPTION_PREFIXES, "xai-oauth:")) and allow_fallback:
+    # Pinned and explicit selections are the model the user asked for. Cross-provider
+    # subscription failover and the local fallback belong only to an unpinned adaptive route.
+    if (
+        not pinned
+        and allow_fallback
+        and primary_id.startswith((*CLI_SUBSCRIPTION_PREFIXES, "xai-oauth:"))
+    ):
         allow_sub_failover = True
         plan_access = getattr(rt, "plan_access", None)
         manager = getattr(plan_access, "manager", None)
@@ -493,6 +499,7 @@ def guard_with_preflight(
     *,
     is_autonomous: bool = False,
     allow_local_fallback: bool = True,
+    allow_provider_failover: bool = True,
 ) -> Any:
     """Wrap a ModelPort with the runtime central PreflightGate if configured."""
     gate = getattr(rt, "preflight_gate", None)
@@ -503,6 +510,7 @@ def guard_with_preflight(
         gate=gate,
         is_autonomous=is_autonomous,
         allow_local_fallback=allow_local_fallback,
+        allow_provider_failover=allow_provider_failover,
     )
 
 
