@@ -22,6 +22,7 @@ from .bot_dm_service import append_agent_session, append_bot_dm_message
 from .reactive_wake_coordinator import detect_unexecuted_prose_diff
 from .tool_dispatcher import workspace_for_session
 from .turn_model_router import BackgroundRoute, record_turn_telemetry
+from .worker_context import build_prior_execution_trace, build_session_worker_context
 from .worker_decisions import owner_origin, workers_in_chat
 import logging
 
@@ -117,22 +118,15 @@ def _update_completed_subagent_meta(
 ) -> None:
     if aid not in rt._subagent_meta:
         return
-    prior_msgs: list[str] = []
-    for m in list(res.get("messages") or [])[-8:]:
-        if isinstance(m, Mapping) and m.get("role") in ("user", "assistant", "tool"):
-            m_role = str(m["role"])
-            m_txt = str(m.get("content") or "").strip()[:450]
-            if m_txt:
-                prior_msgs.append(f"[{m_role}] {m_txt}")
+    prior_msgs = build_prior_execution_trace(res.get("messages") or [])
     rt._subagent_meta[aid].update({
         "final_summary": summary[:3500],
         "verdict": verdict,
         "steps": steps,
         "status": status,
-        "prior_transcript": prior_msgs[-6:],
+        "prior_transcript": prior_msgs,
         "workspace_path": str(target_workspace),
     })
-
 
 def _append_worktree_diff_summary(
     wt_manager: WorktreeManager | None,
@@ -342,7 +336,23 @@ def delegate_task(
         read_only_default=bool(read_only),
     )
     dossier_block = rt.dossiers.render_prompt_block(goal_id) if goal_id else ""
-    full_task = f"{dossier_block}\n\n{clean_task}".strip() if dossier_block else clean_task
+    origin_history = ""
+    if origin_session and not clean_task.startswith("Resuming prior subagent "):
+        origin_history = build_session_worker_context(
+            getattr(rt, "store", None),
+            origin_session,
+            current_task=clean_task,
+            drop_last=False,
+            fetch_limit=60,
+            max_total_chars=4_500,
+            recent_count=12,
+        )
+    task_parts = [p for p in (
+        dossier_block,
+        f"[Origin Thread Context]:\n{origin_history}" if origin_history else "",
+        clean_task,
+    ) if p]
+    full_task = "\n\n".join(task_parts)
     t0 = time.monotonic()
 
     def _on_done(result: Mapping[str, Any]) -> None:
@@ -640,11 +650,11 @@ def resume_subagent(
         + ")."
     ]
     if prior_task:
-        sections.append(f"Original assignment:\n{prior_task[:2000]}")
+        sections.append(f"Original assignment:\n{prior_task[:2400]}")
     if prior_transcript:
-        sections.append("Prior worker execution trace:\n" + "\n".join(prior_transcript)[:2200])
+        sections.append("Prior worker execution trace:\n" + "\n".join(prior_transcript)[:5500])
     if prior_summary:
-        sections.append(f"Prior worker output / handoff summary:\n{prior_summary[:2500]}")
+        sections.append(f"Prior worker output / handoff summary:\n{prior_summary[:3000]}")
     if resume_wt is not None:
         sections.append(f"Preserved working directory: {resume_wt}")
     sections.append(f"Follow-up instruction:\n{clean_prompt}")

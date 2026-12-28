@@ -110,6 +110,7 @@ class AssignmentRecord:
     restarts: int = 0
     outward_actions: list[str] = field(default_factory=list)
     board_item_id: str = ""
+    initiated_by: str = ""  # '' = owner/person, 'background' = system wake or scheduled routine
     goal_id: str = ""
     agent_id: str = ""
     queue_after: str = ""
@@ -151,6 +152,7 @@ def _row_to_record(row: sqlite3.Row) -> AssignmentRecord:
         restarts=int(row["restarts"]),
         outward_actions=json.loads(row["outward_actions_json"] or "[]"),
         board_item_id=str(row["board_item_id"]),
+        initiated_by=str(row["initiated_by"] or "") if "initiated_by" in row.keys() else "",
         goal_id=str(row["goal_id"]),
         agent_id=str(row["agent_id"]),
         queue_after=str(row["queue_after"]),
@@ -392,6 +394,8 @@ class AssignmentRuntime:
                 conn.execute("ALTER TABLE assignments ADD COLUMN required_for_parent INTEGER")
             if "queue_after" not in {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}:
                 conn.execute("ALTER TABLE assignments ADD COLUMN queue_after TEXT NOT NULL DEFAULT ''")
+            if "initiated_by" not in {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}:
+                conn.execute("ALTER TABLE assignments ADD COLUMN initiated_by TEXT NOT NULL DEFAULT ''")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_assignments_dispatch_queue ON assignments(requester, assignee, created_at)")
 
     def _emit_event(self, conn: sqlite3.Connection, assignment_id: str, event: str, detail: str = "") -> None:
@@ -425,6 +429,7 @@ class AssignmentRuntime:
         check_back_id: str = "",
         dispatch_request_id: str = "",
         queue_after: str = "",
+        initiated_by: str = "",
     ) -> dict[str, Any]:
         """Enqueue a new assignment. Returns a typed result dict (invariant I10: never throws into a turn)."""
         clean_assignee = str(assignee or "").strip()
@@ -519,8 +524,8 @@ class AssignmentRuntime:
             conn.execute(
                 """INSERT INTO assignments(
                        assignment_id, root_id, parent_id, depth, origin, requester, assignee,
-                       title, brief, mode, reply, required_for_parent, status, board_item_id, goal_id, created_at, updated_at, queue_after
-                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)""",
+                       title, brief, mode, reply, required_for_parent, status, board_item_id, goal_id, created_at, updated_at, queue_after, initiated_by
+                   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)""",
                 (
                     aid,
                     root_id,
@@ -539,6 +544,7 @@ class AssignmentRuntime:
                     now,
                     now,
                     queue_after,
+                    'background' if str(initiated_by or '').strip().lower() == 'background' else '',
                 ),
             )
             self._emit_event(conn, aid, "enqueued", f"assignee={clean_assignee} mode={clean_mode}")
@@ -1327,7 +1333,7 @@ class AssignmentRuntime:
         params.append(max(1, min(int(limit), 200)))
         with self._lock, self._connect() as conn:
             rows = conn.execute(
-                f"SELECT * FROM assignments {where} ORDER BY {'created_at ASC' if ready_only else 'updated_at DESC'} LIMIT ?",
+                f"SELECT * FROM assignments {where} ORDER BY {'CASE WHEN origin = \'person\' AND initiated_by != \'background\' THEN 0 ELSE 1 END ASC, created_at ASC' if ready_only else 'updated_at DESC'} LIMIT ?",
                 params,
             ).fetchall()
         return [_row_to_record(r) for r in rows]

@@ -30,6 +30,8 @@ from .bot_dm_service import (
 )
 from .subagent_delegator import capture_worker_route, message_subagent, specialist_binding
 from .turn_model_router import record_turn_telemetry
+from .worker_context import build_session_worker_context
+from .status_aware_assignment import evaluate_assignment_status, pick_status_aware_specialist
 
 logger = logging.getLogger(__name__)
 
@@ -460,25 +462,40 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
     extra = f"\n[Answer / Follow-up]: {rec.answer}\n" if rec.answer else ""
     if is_direct_dm:
         try:
-            recent_dm = [
-                m for m in rt.store.list_messages(rec.requester, limit=12, latest=True)
-                if (m.get("metadata") or {}).get("status") != "running"
-            ][-8:]
-            if len(recent_dm) > 1:
-                transcript = "\n".join(
-                    f"{m.get('role', 'user')}: {str(m.get('content') or '').strip()[:360]}"
-                    for m in recent_dm[:-1]
-                )
-                if transcript:
-                    extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
+            transcript = build_session_worker_context(
+                rt.store,
+                rec.requester,
+                current_task=rec.brief,
+                drop_last=True,
+                fetch_limit=80,
+                max_total_chars=8_000,
+                recent_count=16,
+            )
+            if transcript:
+                extra = f"\n[Recent 1-on-1 DM Context]:\n{transcript}\n" + extra
+        except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
+    elif rec.requester and rec.requester != "chief":
+        try:
+            transcript = build_session_worker_context(
+                rt.store,
+                rec.requester,
+                current_task=rec.brief,
+                drop_last=False,
+                fetch_limit=60,
+                max_total_chars=5_000,
+                recent_count=12,
+            )
+            if transcript:
+                extra = f"\n[Requester Thread Context]:\n{transcript}\n" + extra
         except Exception:  # noqa: BLE001
             logger.debug("Suppressed exception", exc_info=True)
     if rec.outcome == "continue" and rec.result:
-        extra += f"\n[Continuing in place — previous progress]: {rec.result[:600]}\n"
+        extra += f"\n[Continuing in place — previous progress]: {rec.result[:2000]}\n"
     if rec.outcome == "restart_rerun":
         extra += "\n[Rerunning once after restart — verify any partial work before redoing.]\n"
     if rec.outcome == "owner_resume":
-        extra += f"\n[Resume note]: {rec.outcome_detail}\n[Previous progress]: {rec.result[:600]}\n"
+        extra += f"\n[Resume note]: {rec.outcome_detail}\n[Previous progress]: {rec.result[:2000]}\n"
 
     if rec.status == "resume":
         child_results = rt.assignments.list_assignments(parent_id=assignment_id, limit=12)
@@ -486,6 +503,10 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             f"[Child {child.assignment_id} {child.status}] "
             f"{child.question or child.outcome_detail or child.result}"[:500] for child in child_results
         )
+
+    status_advisory = evaluate_assignment_status(rt, title=rec.title, brief=rec.brief)
+    if status_advisory and status_advisory.get("prompt_block"):
+        extra += f"\n{status_advisory['prompt_block']}\n"
 
     prompt = (
         f"[From {rec.requester} · assignment {rec.assignment_id} · {mode_line}]\n"
@@ -568,6 +589,7 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             "read_only": read_only,
             "task": f"[@{rec.assignee}] {rec.title[:180]}",
             "started_at": time.time(),
+            **({"status_advisory": status_advisory} if status_advisory else {}),
         }
         if started.requester == "chief" or started.requester.startswith("sess_bot_"):
             sid = ensure_bot_dm_session(rt, rec.assignee)
@@ -615,6 +637,19 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
     running_cnt = len(running_agents)
     running_auto = sum(1 for a in running_agents if a.get("is_autonomous"))
     auto_enabled = bool(rt.initiative.get_config().get("enabled", True))
+
+    # F-022: Dispatch ready owner-origin assignments ahead of claiming/running background wakes
+    # without dropping any queued background work.
+    for asg in rt.assignments.list_assignments(status=("queued", "resume"), limit=16, ready_only=True):
+        if asg.board_item_id or asg.origin != "person" or getattr(asg, "initiated_by", "") == "background":
+            continue
+        if running_cnt >= 3:
+            break
+        if not is_specialist_free(rt, asg.assignee):
+            continue
+        if run_assignment_worker(rt, asg.assignment_id).get("ok"):
+            running_cnt += 1
+            fired_any = True
 
     cb_slots = min(2, max(0, 2 - running_auto), max(0, 3 - running_cnt)) if auto_enabled else 0
     # Leave due reminders pending until an enabled specialist can accept them.
@@ -688,6 +723,31 @@ def check_back_and_assignments_tick(rt: Any, _ctx: dict[str, Any]) -> dict[str, 
     return {"acted": fired_any, "summary": "Dispatched due check-back/assignment" if fired_any else ""}
 
 
+
+def coordinate_bots_initiated_by(requester: str) -> str:
+    """F-022: classify who initiated a coordinate_bots dispatch.
+
+    Owner direct DMs (requester sess_bot_*) are always owner-initiated. Otherwise the
+    dispatch comes from the Chief turn that called the coordinate_bots tool: a reactive
+    system wake (ctx reactive_wake) or a scheduled routine turn (sess_job_*) is
+    background work and must not jump ahead of owner messages. With no active turn
+    context the dispatch is treated as owner-initiated (previous behavior).
+    """
+    if str(requester or "").startswith("sess_bot_"):
+        return ""
+    try:
+        from ..coordinator import ACTIVE_RUN_CONTEXT
+
+        ctx = ACTIVE_RUN_CONTEXT.get() or {}
+    except Exception:  # noqa: BLE001
+        return ""
+    if ctx.get("reactive_wake") is True:
+        return "background"
+    if str(ctx.get("session_id") or "").startswith(("sess_job_", "sess_auto_")):
+        return "background"
+    return ""
+
+
 def coordinate_bots(
     rt: Any,
     *,
@@ -719,6 +779,7 @@ def coordinate_bots(
     targets = [bot_ids] if isinstance(bot_ids, str) else list(bot_ids or [])
     if not targets:
         best = rt.bot_roster.pick_best_bot(clean_msg)
+        best, _ = pick_status_aware_specialist(rt, clean_msg, default_bot=best)
         if best is None:
             dispatchable = list_dispatchable_specialists(rt)
             best = dispatchable[0] if dispatchable else None
@@ -753,6 +814,7 @@ def coordinate_bots(
             brief=clean_msg,
             requester=str(requester or "chief"),
             origin="person",
+            initiated_by=coordinate_bots_initiated_by(str(requester or "chief")),
             mode="consult" if consult else ("notify" if reply == "none" else "work"),
             reply=reply,
             rework=rework,

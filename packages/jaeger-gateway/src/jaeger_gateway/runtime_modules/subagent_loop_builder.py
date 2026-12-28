@@ -16,6 +16,7 @@ from jaeger_authority import MacOsSeatbeltSandbox
 from jaeger_cognition import compile_project_context_block
 from jaeger_contracts import AutonomyMode, SandboxProfile, ToolResult
 from jaeger_loop import AgentLoop
+from jaeger_memory import SpecialistMemoryStore
 from jaeger_loop.toolsets import DomainToolsetRouter, ToolsetPlan
 from jaeger_models import (
     JevRoutedModel,
@@ -40,6 +41,11 @@ from .approval_policy import (
 from .board_worker_coordinator import task_board_update
 from .bot_dm_service import append_agent_session
 from .subagent_delegator import worker_specialist
+from .specialist_memory_identity import (
+    canonical_specialist_id,
+    recall_specialist_notes,
+    render_specialist_memory_block,
+)
 from .tool_dispatcher import tools_for_workspace
 from .worker_decisions import WorkerDecision
 
@@ -81,6 +87,9 @@ _SUBAGENT_PINNED_TOOLS: tuple[str, ...] = (
     "tool_search",
     "tool_describe",
     "tool_call",
+    # F-020: one combined specialist memory tool (mode recall|record) keeps a single
+    # pinned slot, so search_files/glob and role tools are not crowded out.
+    "specialist_memory",
 )
 
 _ROLE_DEFAULT_DOMAINS: dict[str, tuple[str, ...]] = {
@@ -188,6 +197,15 @@ class _SubagentToolsetRouter:
             for web_tool in ("web_search", "web_fetch"):
                 _add(web_tool)
 
+        # 1c. Keep workspace search tools active: one memory slot plus role tools
+        # would otherwise push them past the 16-schema cap.
+        _add("search_files")
+        if not (
+            "research" in self._role
+            or self._role in ("analyst", "creative_producer", "creator")
+        ):
+            _add("glob")
+
         # 2. Fill remaining slots from matched role + prompt domain toolsets
         by_name = {ts.name: ts for ts in self._base.toolsets}
         for dom_name in domains:
@@ -201,7 +219,7 @@ class _SubagentToolsetRouter:
                     _add(nm)
 
         # 3. Backfill high-value general worker utilities if room remains
-        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "check_back"):
+        for fallback in ("shell", "read_file", "edit_file", "write_file", "search_files", "web_search", "memory_recall", "module_status", "check_back"):
             _add(fallback)
 
         deferred = tuple(nm for nm in avail if nm not in seen)
@@ -541,6 +559,128 @@ def _register_report_to_parent_tool(rt: Any, child_tools: Any, child_id: str, ro
     )
 
 
+
+def _specialist_memory_store(rt: Any) -> SpecialistMemoryStore | None:
+    existing = getattr(rt, "_specialist_memory", None)
+    if isinstance(existing, SpecialistMemoryStore):
+        return existing
+    state_dir = getattr(rt, "state_dir", None)
+    if state_dir is None:
+        store_obj = getattr(rt, "store", None)
+        db_path = getattr(store_obj, "db_path", None)
+        if db_path is not None:
+            state_dir = Path(db_path).parent
+    if state_dir is None:
+        mem_obj = getattr(rt, "memory", None)
+        state_dir = getattr(mem_obj, "_state_dir", None)
+    if state_dir is None:
+        return None
+    try:
+        sm = SpecialistMemoryStore(Path(state_dir))
+    except Exception:  # noqa: BLE001 - memory must never break worker setup
+        logger.debug("Specialist memory unavailable", exc_info=True)
+        return None
+    try:
+        setattr(rt, "_specialist_memory", sm)
+    except Exception:  # noqa: BLE001
+        pass
+    return sm
+
+
+def _register_specialist_memory_tools(
+    rt: Any,
+    child_tools: Any,
+    role: str,
+    *,
+    read_only_child: bool,
+) -> SpecialistMemoryStore | None:
+    try:
+        sm = _specialist_memory_store(rt)
+        if sm is None or not role:
+            return None
+        memory_id = canonical_specialist_id(role)
+    except Exception:  # noqa: BLE001 - memory must never break worker setup
+        logger.debug("Specialist memory unavailable", exc_info=True)
+        return None
+
+    def _recall(args: Mapping[str, Any]) -> ToolResult:
+        query = str(args.get("query") or "").strip()
+        category = str(args.get("category") or "").strip()
+        limit = int(args.get("limit") or 12)
+        notes = recall_specialist_notes(sm, memory_id, query=query, category=category, limit=limit)
+        return ToolResult(
+            "specialist_memory",
+            True,
+            output={
+                "mode": "recall",
+                "specialist_id": memory_id,
+                "count": len(notes),
+                "notes": [n.to_dict() for n in notes],
+            },
+        )
+
+    def _record(args: Mapping[str, Any]) -> ToolResult:
+        content = str(args.get("content") or "").strip()
+        if not content:
+            return ToolResult("specialist_memory", False, error="content is required for mode 'record'")
+        key = str(args.get("key") or "").strip()
+        category = str(args.get("category") or "note").strip() or "note"
+        raw_tags = args.get("tags") or ()
+        tags = tuple(str(t) for t in raw_tags) if isinstance(raw_tags, (list, tuple)) else ()
+        note = sm.record(memory_id, content, key=key, category=category, tags=tags, source="specialist")
+        return ToolResult("specialist_memory", True, output={"mode": "record", **note.to_dict()})
+
+    def _memory(args: Mapping[str, Any]) -> ToolResult:
+        mode = str(args.get("mode") or "").strip().lower()
+        if not mode:
+            mode = "record" if (not read_only_child and str(args.get("content") or "").strip()) else "recall"
+        if mode == "recall":
+            return _recall(args)
+        if mode == "record":
+            if read_only_child:
+                return ToolResult("specialist_memory", False, error="this worker is read-only; only mode 'recall' is allowed")
+            return _record(args)
+        return ToolResult("specialist_memory", False, error="mode must be 'recall' or 'record'")
+
+    if read_only_child:
+        description = (
+            f"Recall durable memory notes belonging strictly to your own specialist namespace (@{memory_id}). "
+            "This worker is read-only, so only mode 'recall' is available."
+        )
+        properties: dict[str, Any] = {
+            "mode": {"type": "string", "enum": ["recall"], "default": "recall"},
+        }
+    else:
+        description = (
+            f"Read or save durable memory notes in your own isolated specialist namespace (@{memory_id}). "
+            "mode 'recall' returns your notes (optionally filtered by query/category); "
+            "mode 'record' saves a note (requires content; a stable key updates an existing note)."
+        )
+        properties = {
+            "mode": {"type": "string", "enum": ["recall", "record"], "description": "recall (default) or record."},
+            "content": {"type": "string", "description": "For mode 'record': fact, preference, or lesson to remember."},
+            "key": {"type": "string", "description": "For mode 'record': optional stable key to update an existing note."},
+            "tags": {"type": "array", "items": {"type": "string"}},
+        }
+    properties.update({
+        "query": {"type": "string", "description": "For mode 'recall': optional search keywords."},
+        "category": {"type": "string", "description": "Optional category filter (recall) or category (record)."},
+        "limit": {"type": "integer", "default": 12, "minimum": 1, "maximum": 50},
+    })
+    child_tools.register(
+        ToolSpec(
+            name="specialist_memory",
+            description=description,
+            schema={"type": "object", "properties": properties},
+            handler=_memory,
+            read_only=read_only_child,
+            tier="read_only" if read_only_child else "workspace_write",
+            source="jaeger-memory",
+        )
+    )
+    return sm
+
+
 def build_subagent_loop(
     rt: Any,
     child_id: str,
@@ -693,6 +833,11 @@ def build_subagent_loop(
 
     register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
     _register_report_to_parent_tool(rt, child_tools, child_id, role)
+    try:
+        specialist_mem_store = _register_specialist_memory_tools(rt, child_tools, role, read_only_child=read_only_child)
+    except Exception:  # noqa: BLE001 - memory must never break worker setup
+        logger.debug("Specialist memory tools unavailable", exc_info=True)
+        specialist_mem_store = None
     role_intro = (
         bot.instructions
         if bot is not None and bot.instructions
@@ -723,6 +868,25 @@ def build_subagent_loop(
     )
     project_context = compile_project_context_block(child_workspace)
     child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools)
+    specialist_memory_block = ""
+    if specialist_mem_store is not None:
+        try:
+            specialist_memory_block = render_specialist_memory_block(specialist_mem_store, role)
+        except Exception:  # noqa: BLE001 - memory must never break worker setup
+            logger.debug("Specialist memory prompt block unavailable", exc_info=True)
+    specialist_memory_instruction = ""
+    if specialist_mem_store is not None:
+        can_record = not read_only_child and child_tools.get_spec("specialist_memory") is not None
+        specialist_memory_instruction = (
+            "Your durable specialist memory: recall older notes with `specialist_memory` (mode `recall`)."
+        )
+        if can_record:
+            specialist_memory_instruction += (
+                " When you learn a durable lesson, preference, decision, or verified fact worth keeping"
+                " for future tasks, save it with `specialist_memory` (mode `record`; use a stable `key` to update it)."
+            )
+        specialist_memory_instruction += "\n"
+
     loop = AgentLoop(
         model=model,
         tools=child_tools,
@@ -740,6 +904,8 @@ def build_subagent_loop(
             f"{role_intro} (Worker ID: {child_id})\n"
             + (f"{project_context}\n" if project_context else "")
             + (f"{child_skills_index}\n" if child_skills_index else "")
+            + (f"{specialist_memory_block}\n" if specialist_memory_block else "")
+            + specialist_memory_instruction
             + f"Primary workspace root (read project files & write required deliverables here): `{child_workspace}`\n"
             + f"Scratch workspace: put ALL temporary, probe, diagnostic, or one-off scripts in `{scratch_dir}` — "
             "NEVER create `tmp_*.py`, `.wtest*`, or scratch files in the repository root, and NEVER write inside `~/.jaeger`.\n"
