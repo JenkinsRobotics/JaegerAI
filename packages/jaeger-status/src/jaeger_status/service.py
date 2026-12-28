@@ -183,6 +183,7 @@ class ModuleStatusService:
         disabled_modules_provider: Callable[[], Collection[str]] | None = None,
         not_installed_modules_provider: Callable[[], Collection[str]] | None = None,
         tool_module_map: Mapping[str, str] | None = None,
+        tool_module_map_provider: Callable[[], Mapping[str, str]] | None = None,
     ) -> None:
         self._graph: ModuleGraph = (
             graph if graph is not None else ModuleGraph.from_repo(repo_root)
@@ -193,10 +194,15 @@ class ModuleStatusService:
         )
         self._disabled_modules_provider = disabled_modules_provider
         self._not_installed_modules_provider = not_installed_modules_provider
+        self._tool_module_map_provider = tool_module_map_provider
         self._tool_module_map: dict[str, str] = {
-            str(k).strip().lower(): str(v).strip()
-            for k, v in (tool_module_map or {}).items()
-            if str(k).strip() and str(v).strip()
+            "browser_gotchas": "jaeger-tools",
+            "browser_verify_local": "jaeger-tools",
+            **{
+                str(k).strip().lower(): str(v).strip()
+                for k, v in (tool_module_map or {}).items()
+                if str(k).strip() and str(v).strip()
+            },
         }
 
     @property
@@ -454,6 +460,12 @@ class ModuleStatusService:
         normalized = tool_name.strip().lower()
         if not normalized:
             return ""
+
+        if self._tool_module_map_provider is not None:
+            dynamic_map = self._tool_module_map_provider() or {}
+            dyn_mapped = dynamic_map.get(normalized) or dynamic_map.get(tool_name.strip())
+            if dyn_mapped:
+                return str(dyn_mapped).strip()
 
         if normalized in self._tool_module_map:
             return self._tool_module_map[normalized]

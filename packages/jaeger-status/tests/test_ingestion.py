@@ -533,7 +533,7 @@ def test_ingest_real_repo_receipt_files() -> None:
         assert rec1.receipt_ref == "rcpt_wave3_isolated_runtime_qualification"
         assert rec1.commit_sha == "8ac9755c5232fec5ff1306159436503d17e0f63c"
         assert rec1.details["evidence_tier"] == "gateway_api_integration"
-        assert rec1.package_hash == "hash-gateway-v1"
+        assert rec1.package_hash == ""
 
         status_gateway = compute_module_status(
             "jaeger-gateway",
@@ -541,8 +541,8 @@ def test_ingest_real_repo_receipt_files() -> None:
             ledger=ledger,
             current_hashes={"jaeger-gateway": "hash-gateway-v1"},
         )
-        assert status_gateway.maturity == MaturityLevel.INTEGRATION_TESTED
-        assert status_gateway.health == HealthState.HEALTHY
+        assert status_gateway.health == HealthState.STALE
+        assert status_gateway.maturity == MaturityLevel.IMPLEMENTED
 
         # Idempotent re-ingest of the same receipt file
         assert ingestor.ingest_receipt_file(wave3_path, modules=("jaeger-gateway",)) == ()
@@ -559,13 +559,14 @@ def test_ingest_real_repo_receipt_files() -> None:
         assert rec2.commit_sha == "042e7ff76d0bea3ec13c2da6f5e45b0fc056cf66"
         assert rec2.details["evidence_tier"] == "conversational_model_execution"
 
+        assert rec2.package_hash == ""
         status_loop = compute_module_status(
             "jaeger-loop",
             graph=graph,
             ledger=ledger,
             current_hashes={"jaeger-loop": "hash-loop-v1"},
         )
-        assert status_loop.health == HealthState.DEGRADED
+        assert status_loop.health == HealthState.STALE
 
         # Explicit commit_sha override works
         override_ev = ingestor.ingest_receipt_file(

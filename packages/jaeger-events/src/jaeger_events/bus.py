@@ -254,6 +254,11 @@ class EventBus:
 
         return unsubscribe
 
+    def session_ids(self) -> tuple[str, ...]:
+        """Return all session IDs currently known to the in-memory history buffer."""
+        with self._lock:
+            return tuple(sorted(self._history.keys()))
+
     def history(self, session_id: str = "default", *, since_seq: int = 0) -> list[EventEnvelope]:
         with self._lock:
             return [ev for ev in self._history.get(session_id, ()) if ev.seq > since_seq]
