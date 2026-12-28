@@ -156,6 +156,23 @@ export type SlashCommandSpec = {
   takesArgs?: boolean;
 };
 
+export type CoordinationStreamMetadata = {
+  source: 'coordination_stream';
+  kind?: 'peer_message' | 'peer_reply' | 'routine_wake' | string;
+  from_bot?: string;
+  to_bot?: string;
+  target_session_id?: string;
+  status?: 'queued' | 'completed' | 'failed' | string;
+  hop?: number;
+  hop_chain?: string[];
+  preview?: string;
+  routine_id?: string;
+  routine_name?: string;
+  trigger_type?: string;
+  chain_id?: string;
+  [key: string]: unknown;
+};
+
 export type GatewayEvent =
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
   | { type: 'history'; messages: HistoryMessage[] }
@@ -179,6 +196,7 @@ export type GatewayEvent =
   | { type: 'todo.updated'; steps: TodoStep[]; requestId?: string }
   | { type: 'session.mode_changed'; mode: SessionInteractiveMode; override?: boolean }
   | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
+  | { type: 'coordination.stream'; sessionId: string; messageId: string; content?: string; createdAt?: number; metadata: CoordinationStreamMetadata }
   | { type: 'worldview.eventSelected'; payload: Record<string, unknown> }
   | { type: 'worldview.command'; payload: Record<string, unknown> }
   | { type: 'settings.updated'; revisionId: string; changedKeys: string[]; actor?: string }

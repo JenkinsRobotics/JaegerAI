@@ -19,6 +19,7 @@ import { createNativeMailStewardProxy } from './mail-steward-auth.ts';
 import { createWorldviewClient } from './worldview.ts';
 import { RestClient } from './rest.ts';
 import { RpcSocket, RpcTimeoutError, toWebSocketUrl } from './ws.ts';
+import { GlobalEventsClient, parseCoordinationStreamPayload } from './global-events.ts';
 import {
   asPromptAdmission,
   asPromptControl,
@@ -194,6 +195,10 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       const mode: SessionInteractiveMode = rawMode === 'plan' || rawMode === 'chat' ? rawMode : 'agent';
       return [{ type: 'session.mode_changed', mode, ...(typeof p.override === 'boolean' ? { override: p.override } : {}) }];
     }
+    case 'coordination.stream': {
+      const parsed = parseCoordinationStreamPayload({ ...p, session_id: text(p.session_id) || event.session_id });
+      return parsed ? [parsed] : [];
+    }
     case 'scheduled.result':
       return [{ type: 'scheduled.result', summary: text(p.summary) || text(p.title) || text(p.content) || undefined, payload: p }];
     case 'worldview.eventSelected':
@@ -326,11 +331,16 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     return resuming;
   };
 
+  const globalEvents = new GlobalEventsClient(origin);
+  globalEvents.subscribe((ev) => {
+    if (!activeSessionId || ev.sessionId === activeSessionId) emit(ev);
+  });
+
   const ensureGeneration = (sessionId: string): number => generations.get(sessionId) ?? 0;
 
   return {
-    connect: () => socket.connect(),
-    close: () => socket.close(),
+    connect: () => { globalEvents.start(); return socket.connect(); },
+    close: () => { globalEvents.close(); socket.close(); },
 
     async openSession(sessionId: string): Promise<HistoryMessage[]> {
       return open(sessionId, false);

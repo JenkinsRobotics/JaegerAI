@@ -670,6 +670,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
         {showWelcome ? <Welcome name={name} /> : (
           <Transcript
+            onOpenBotSession={(botId, targetSessionId) => { void controller.openPersistentAgentSession(botId, targetSessionId); }}
             agentName={name}
             state={state}
             activeSubagents={activeSubagents}
