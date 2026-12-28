@@ -395,7 +395,7 @@
       ],
       "owner_acceptance": "pending",
       "remaining_blockers": [
-        "Confirm selected skills enter live model context during CreativeBench Wave 3 run"
+        "Confirm selected skills enter live model context during live CreativeBench run (skill-activation receipt is partial)"
       ],
       "modules": [
         "jaeger-gateway",
@@ -567,8 +567,7 @@
         "Isolated live verification"
       ],
       "modules": [
-        "jaeger-gateway",
-        "jaeger-design-tokens"
+        "jaeger-gateway"
       ]
     },
     {
@@ -666,7 +665,6 @@
         "Implement tables/Mermaid/attachments/Preview pane"
       ],
       "modules": [
-        "jaeger-design-tokens",
         "jaeger-gateway"
       ]
     },
@@ -1595,8 +1593,8 @@
       "maturity_impl": "integration_tested",
       "maturity_ops": "integration_tested",
       "test_evidence": [
-        "/Users/matthewjenkins/GitHub/JaegerAI-Website/tests/evidence_bundle.test.mjs",
-        "/Users/matthewjenkins/GitHub/JaegerAI-Website/scripts/verify_site.py"
+        "~/GitHub/JaegerAI-Website/tests/evidence_bundle.test.mjs",
+        "~/GitHub/JaegerAI-Website/scripts/verify_site.py"
       ],
       "runtime_verification": "All 4 previews (integrated/intelligence/mechanical/presence) Playwright-verified with 0 defects and 20 screenshots under /tmp/jaeger-ignition-previews/ (JaegerAI-Website@4a05888, unpublished)",
       "verification_receipts": [],
@@ -1607,7 +1605,11 @@
       "modules": [
         "jaeger-design-tokens",
         "jaeger-evals"
-      ]
+      ],
+      "external_evidence": {
+        "repo": "JaegerAI-Website",
+        "commit": "4a05888"
+      }
     },
     {
       "id": "M-02",
@@ -1629,7 +1631,7 @@
       "test_evidence": [
         "docs/brand/social-preview.png",
         "README.md",
-        "/Users/matthewjenkins/GitHub/JaegerAI-Website/tests/evidence_bundle.test.mjs"
+        "~/GitHub/JaegerAI-Website/tests/evidence_bundle.test.mjs"
       ],
       "runtime_verification": "14 sanitized receipts verified with 4-tier provenance, semver skill_version, SHA-256, and license_audit_passed=true",
       "verification_receipts": [],
@@ -1641,7 +1643,11 @@
         "jaeger-evals",
         "jaeger-contracts",
         "jaeger-status"
-      ]
+      ],
+      "external_evidence": {
+        "repo": "JaegerAI-Website",
+        "commit": "4a05888"
+      }
     },
     {
       "id": "M-03",
@@ -1890,7 +1896,11 @@
         "jaeger-gateway",
         "jaeger-protocols",
         "jaeger-vision"
-      ]
+      ],
+      "conflicts_with": [
+        "GATE-01"
+      ],
+      "notes": "Offline verification of J003-J008 (b3fe7be6e) does not close GATE-01's P0 live photo/reconnect failure; keep GATE-01 fail until end-to-end live photo + offline reconnect + queued text after failed image passes."
     },
     {
       "issue_id": "R2-06",
@@ -2056,7 +2066,11 @@
         "jaeger-protocols",
         "jaeger-channels",
         "jaeger-vision"
-      ]
+      ],
+      "conflicts_with": [
+        "R2-05"
+      ],
+      "notes": "Contradicts R2-05 verified_offline (J003-J008): offline regression coverage passed, but live photo delivery + offline reconnect + queued text after failed image has no end-to-end passing receipt."
     },
     {
       "issue_id": "GATE-02",

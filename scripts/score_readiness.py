@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import tempfile
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -142,6 +143,26 @@ def _validate_requirement_item(
     return errors
 
 
+
+def derive_module_status_snapshot(
+    registry_path: Path,
+    *,
+    repo_root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Derive deterministic per-requirement module status via jaeger-status without touching ~/.jaeger."""
+    from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService, sync_master_registry
+
+    root = _infer_repo_root(registry_path, repo_root)
+    graph = ModuleGraph.from_repo(root, compute_hashes=False)
+    with tempfile.TemporaryDirectory(prefix="jaeger-score-status-") as tmpdir:
+        ledger = EvidenceLedger(db_path=Path(tmpdir) / "status.sqlite3")
+        service = ModuleStatusService(graph=graph, ledger=ledger)
+        try:
+            return sync_master_registry(registry_path, service, repo_root=root)
+        finally:
+            ledger.close()
+
+
 def load_and_validate_registry(path: Path, *, repo_root: Path | None = None) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != "jaeger-master-requirements/v1":
@@ -175,6 +196,8 @@ def load_and_validate_registry(path: Path, *, repo_root: Path | None = None) -> 
     if errors:
         raise ValueError("Master requirements registry validation failed:\n  - " + "\n  - ".join(errors))
 
+    if data.get("status_source") == "jaeger-status":
+        data["_derived_module_status"] = derive_module_status_snapshot(path, repo_root=root)
     data["_loaded_receipts"] = {
         rel: parsed for rel, (parsed, rcpt_errs) in receipt_cache.items() if parsed is not None and not rcpt_errs
     }
@@ -380,6 +403,13 @@ def compute_scores(data: dict[str, Any], *, repo_root: Path | None = None) -> di
     }
     if presence_summary is not None:
         out["project_presence"] = presence_summary
+    derived = data.get("_derived_module_status")
+    if isinstance(derived, list):
+        out["derived_module_status"] = {
+            "status_source": "jaeger-status",
+            "requirement_count": len(derived),
+            "by_id": {entry["id"]: entry for entry in derived if isinstance(entry, dict) and "id" in entry},
+        }
     return out
 
 
