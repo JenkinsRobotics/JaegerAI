@@ -472,7 +472,13 @@ def _prepare_child_tool_registry(
     return child_tools, excluded, rebound_meta_tools, read_only_child, confined_override
 
 
-def _build_child_skills_index(rt: Any, child_workspace: Path, child_tools: Any) -> str:
+def _build_child_skills_index(
+    rt: Any,
+    child_workspace: Path,
+    child_tools: Any,
+    *,
+    session_id: str | None = None,
+) -> str:
     """Build a compact progressive-disclosure skill index when the subagent has skill tools."""
     from .memory_wiki_service import skills_index_prompt_block
 
@@ -480,7 +486,12 @@ def _build_child_skills_index(rt: Any, child_workspace: Path, child_tools: Any) 
     if "load_workspace_skill" not in names:
         return ""
     return skills_index_prompt_block(
-        rt, workspace=child_workspace, share_owner_context=True, max_chars=1400, max_skills=14,
+        rt,
+        workspace=child_workspace,
+        share_owner_context=True,
+        session_id=session_id,
+        max_chars=1400,
+        max_skills=14,
     )
 
 
@@ -698,9 +709,16 @@ def build_subagent_loop(
         if bot is not None and bot.instructions
         else f"You are a focused {role} worker subagent ({child_id}) working for Jaeger."
     )
+    parent_sid: str | None = None
+    try:
+        rec = rt.subagents.get_agent(child_id) or {}
+        if isinstance(rec, Mapping):
+            parent_sid = str(rec.get("parent_id") or "").strip() or None
+    except Exception:  # noqa: BLE001
+        parent_sid = None
     if bot is not None and origin and meta.get('specialist_binding'):
         from ..specialist_workspace import specialist_context
-        role_intro += specialist_context(rt, bot)
+        role_intro += specialist_context(rt, bot, session_id=parent_sid or child_id)
     model = _worker_model(
         rt, child_id, bot, inherited_route, admitted="specialist_binding" in meta, is_autonomous=is_autonomous,
     )
@@ -722,7 +740,7 @@ def build_subagent_loop(
         extra_domain_keywords={"remote_nodes": remote_keywords} if remote_keywords else None,
     )
     project_context = compile_project_context_block(child_workspace)
-    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools)
+    child_skills_index = _build_child_skills_index(rt, child_workspace, child_tools, session_id=parent_sid or child_id)
     loop = AgentLoop(
         model=model,
         tools=child_tools,

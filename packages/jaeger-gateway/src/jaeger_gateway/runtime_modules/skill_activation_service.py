@@ -6,7 +6,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
 from jaeger_skills import (
     WorkspaceSkillStore,
@@ -86,23 +86,56 @@ def _global_disabled_skill_ids(state_dir: Path | None) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _active_run_session_id() -> str:
+    try:
+        from ..coordinator import ACTIVE_RUN_CONTEXT
+
+        ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        return str(ctx.get("session_id") or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _session_lineage(rt: Any, session_id: str) -> list[str]:
+    """Return [session_id, parent_id, ...] walking up subagent parent links."""
+    lineage: list[str] = []
+    seen: set[str] = set()
+    cur = session_id.strip()
+    subagents = getattr(rt, "subagents", None)
+    get_agent = getattr(subagents, "get_agent", None) if subagents is not None else None
+    while cur and cur not in seen and len(lineage) < 8:
+        seen.add(cur)
+        lineage.append(cur)
+        parent = ""
+        if callable(get_agent):
+            try:
+                rec = get_agent(cur) or {}
+                if isinstance(rec, Mapping):
+                    parent = str(rec.get("parent_id") or "").strip()
+            except Exception:  # noqa: BLE001
+                parent = ""
+        cur = parent
+    return lineage
+
+
 def effective_disabled_skill_ids(
     rt: Any,
     disabled_ids: Iterable[str] = (),
     *,
     session_id: str | None = None,
 ) -> tuple[str, ...]:
-    """Merge explicit, session-scoped, and global disabled skill identifiers."""
+    """Merge explicit, session-scoped (including subagent parent lineage & ACTIVE_RUN_CONTEXT), and global disabled skill IDs."""
     merged: list[str] = [str(item).strip() for item in disabled_ids if isinstance(item, str) and item.strip()]
     state_dir = getattr(rt, "state_dir", None)
     if state_dir is not None:
         merged.extend(_global_disabled_skill_ids(Path(state_dir)))
-    sid = str(session_id or "").strip() or current_tool_session()
+    sid = str(session_id or "").strip() or current_tool_session() or _active_run_session_id()
     if sid and state_dir is not None:
         try:
             from ..routes_session_context import session_disabled_context_ids
 
-            merged.extend(sorted(session_disabled_context_ids(Path(state_dir), sid)))
+            for anc_sid in _session_lineage(rt, sid):
+                merged.extend(sorted(session_disabled_context_ids(Path(state_dir), anc_sid)))
         except (ImportError, OSError, ValueError):
             logger.debug("Could not read session disabled context IDs for %s", sid, exc_info=True)
     return tuple(dict.fromkeys(merged))

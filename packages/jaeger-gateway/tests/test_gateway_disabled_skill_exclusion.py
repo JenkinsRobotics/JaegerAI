@@ -135,3 +135,104 @@ def test_specialist_context_omits_disabled_assigned_skills(tmp_path: Path) -> No
     ctx = specialist_context(rt, bot)
     assert "accessibility-engineering" not in ctx
     assert "pytest-hygiene" in ctx
+
+
+
+def test_slash_expansion_sees_session_disable_via_active_run_context_without_tool_session(
+    tmp_path: Path,
+) -> None:
+    """Real turn_runner.py:283 path: ACTIVE_RUN_CONTEXT is set before any tool session is bound."""
+    from jaeger_gateway.coordinator import ACTIVE_RUN_CONTEXT
+    from jaeger_gateway.routes_session_context import _save_all_overrides
+    from jaeger_gateway.runtime_modules.slash_catalog import expand_workflow_slash_command
+
+    rt = _make_rt(tmp_path)
+    _save_all_overrides(rt.state_dir, {"sess-turn-1": {"disabled_ids": ["skill:accessibility-engineering"]}})
+
+    token = ACTIVE_RUN_CONTEXT.set({"session_id": "sess-turn-1"})
+    try:
+        expanded = expand_workflow_slash_command("Please run /accessibility-engineering on index.html", rt=rt)
+        assert expanded is None
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(token)
+
+    token2 = ACTIVE_RUN_CONTEXT.set({"session_id": "sess-turn-other"})
+    try:
+        expanded_other = expand_workflow_slash_command("Please run /accessibility-engineering on index.html", rt=rt)
+        assert expanded_other is not None
+    finally:
+        ACTIVE_RUN_CONTEXT.reset(token2)
+
+
+def test_v1_commands_route_filters_global_and_session_disabled_skills(tmp_path: Path) -> None:
+    """Real HTTP GET /v1/commands route enforces both global phone_bridge_state and session disables."""
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from jaeger_gateway.routes_session_context import _save_all_overrides
+    from jaeger_gateway.routes_tools_skills import register_tools_skills_routes
+
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    (state_dir / "phone_bridge_state.json").write_text(
+        json.dumps({"skills_disabled": {"global-blocked": True}}),
+        encoding="utf-8",
+    )
+    _save_all_overrides(state_dir, {"sess-http-1": {"disabled_ids": ["skill:session-blocked"]}})
+
+    fake_store = SimpleNamespace(db_path=state_dir / "gateway.sqlite3")
+    skills_list = [
+        {"name": "global-blocked", "description": "Globally disabled"},
+        {"name": "session-blocked", "description": "Session disabled"},
+        {"name": "allowed-skill", "description": "Allowed"},
+    ]
+
+    async def _run() -> None:
+        app = web.Application()
+        register_tools_skills_routes(app, skills_provider=lambda: skills_list, store=fake_store)
+        async with TestClient(TestServer(app)) as client:
+            r1 = await client.get("/v1/commands")
+            assert r1.status == 200
+            d1 = await r1.json()
+            names1 = {s["skill_name"] for s in d1["skills"]}
+            assert "global-blocked" not in names1
+            assert "session-blocked" in names1
+            assert "allowed-skill" in names1
+
+            r2 = await client.get("/v1/commands?session_id=sess-http-1")
+            assert r2.status == 200
+            d2 = await r2.json()
+            names2 = {s["skill_name"] for s in d2["skills"]}
+            assert "global-blocked" not in names2
+            assert "session-blocked" not in names2
+            assert "allowed-skill" in names2
+
+    asyncio.run(_run())
+
+
+def test_subagent_inherits_parent_session_disabled_skills(tmp_path: Path) -> None:
+    """Child subagent index, specialist context, and load_unified_skill_bundle inherit parent disables."""
+    from jaeger_gateway.routes_session_context import _save_all_overrides
+    from jaeger_gateway.runtime_modules.subagent_loop_builder import _build_child_skills_index
+
+    rt = _make_rt(tmp_path)
+    _save_all_overrides(rt.state_dir, {"parent-sess-1": {"disabled_ids": ["skill:accessibility-engineering"]}})
+
+    bot = SimpleNamespace(bot_id="bot1", name="SpecBot", kind="agent", instructions="Help.")
+    init_specialist_ws(rt.state_dir, bot, patch={"skills": ["accessibility-engineering", "pytest-hygiene"]}, listing=False)
+
+    rt.subagents = SimpleNamespace(
+        get_agent=lambda aid: {"parent_id": "parent-sess-1"} if aid == "child-worker-1" else None
+    )
+    fake_tools = SimpleNamespace(list_tools=lambda: [{"name": "load_workspace_skill"}])
+
+    idx = _build_child_skills_index(rt, rt.workspace, fake_tools, session_id="child-worker-1")
+    assert "accessibility-engineering" not in idx
+    assert "pytest-hygiene" in idx
+
+    spec_ctx = specialist_context(rt, bot, session_id="child-worker-1")
+    assert "accessibility-engineering" not in spec_ctx
+    assert "pytest-hygiene" in spec_ctx
+
+    with pytest.raises(PermissionError, match="disabled"):
+        load_unified_skill_bundle(rt, name="accessibility-engineering", session_id="child-worker-1")

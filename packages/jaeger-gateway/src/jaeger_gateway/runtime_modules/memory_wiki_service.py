@@ -362,6 +362,7 @@ def skills_index_prompt_block(
     workspace: Path | None = None,
     share_owner_context: bool = True,
     disabled_ids: Iterable[str] = (),
+    session_id: str | None = None,
     max_chars: int = 1000,
     max_skills: int = 24,
 ) -> str:
@@ -380,7 +381,7 @@ def skills_index_prompt_block(
     from jaeger_skills import normalize_skill_exclusions
     from .skill_activation_service import effective_disabled_skill_ids
 
-    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids)
+    eff_disabled = effective_disabled_skill_ids(rt, disabled_ids, session_id=session_id)
     disabled_all, excluded_set = normalize_skill_exclusions(disabled_ids=eff_disabled)
     if disabled_all:
         return ""
