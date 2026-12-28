@@ -9,6 +9,7 @@ from jaeger_cognition.reflection import PostTaskReflector
 from jaeger_gateway.runtime_modules.memory_wiki_service import (
     read_auto_skill,
     save_auto_skill,
+    save_reflected_skill,
     synthesize_procedural_skill,
 )
 from jaeger_skills import (
@@ -62,7 +63,7 @@ def test_save_auto_skill_dedupes_near_duplicate_learned_skills_without_touching_
         "tool_count": 4,
     })
     assert draft1 is not None
-    rec1 = save_auto_skill(rt, draft1["name"], draft1["markdown"])
+    rec1 = save_reflected_skill(rt, draft1["name"], draft1["markdown"])
 
     draft2 = synthesize_procedural_skill({
         "command_families": ["python", "git", "pytest"],
@@ -74,7 +75,7 @@ def test_save_auto_skill_dedupes_near_duplicate_learned_skills_without_touching_
         "tool_count": 4,
     })
     assert draft2 is not None
-    rec2 = save_auto_skill(rt, draft2["name"], draft2["markdown"])
+    rec2 = save_reflected_skill(rt, draft2["name"], draft2["markdown"])
 
     assert rec2.parent.name == rec1.parent.name
     learned_dirs = [p.name for p in (rt.state_dir / "skills").iterdir() if p.is_dir() and p.name.startswith("learned-")]
@@ -106,7 +107,7 @@ def test_reflector_returns_deduplicated_skill_name(tmp_path: Path) -> None:
     rt.workspace.mkdir()
 
     ref = PostTaskReflector(
-        skill_saver=lambda name, md: save_auto_skill(rt, name, md),
+        skill_saver=lambda name, md: save_reflected_skill(rt, name, md),
         skill_evolver=lambda name, md: WorkspaceSkillStore(rt.state_dir).evolve(name=name, markdown=md),
         skill_reader=lambda name: read_auto_skill(rt, name),
         skill_synthesizer=synthesize_procedural_skill,
@@ -154,7 +155,7 @@ def test_save_auto_skill_preserves_existing_owner_edited_and_disabled_skills(tmp
         "## Owner Notes\n"
         "- NEVER delete this custom owner guidance.\n"
     )
-    save_auto_skill(rt, "learned-git-python", original_md)
+    save_reflected_skill(rt, "learned-git-python", original_md)
 
     near_dup_md = (
         "---\n"
@@ -168,7 +169,7 @@ def test_save_auto_skill_preserves_existing_owner_edited_and_disabled_skills(tmp
         "## Procedure\n"
         "- Overwrite attempt\n"
     )
-    rec = save_auto_skill(rt, "learned-git-python-pytest", near_dup_md)
+    rec = save_reflected_skill(rt, "learned-git-python-pytest", near_dup_md)
     assert rec.parent.name == "learned-git-python"
     persisted = (rt.state_dir / "skills" / "learned-git-python" / "SKILL.md").read_text(encoding="utf-8")
     assert "NEVER delete this custom owner guidance." in persisted
@@ -189,5 +190,39 @@ def test_save_auto_skill_preserves_existing_owner_edited_and_disabled_skills(tmp
         "---\n\n"
         "# learned-docker-yaml\n"
     )
-    save_auto_skill(rt, "learned-docker-yaml", disabled_md)
+    save_reflected_skill(rt, "learned-docker-yaml", disabled_md)
     assert not (rt.state_dir / "skills" / "learned-docker-yaml").exists()
+
+
+def test_owner_approved_save_auto_skill_writes_and_evolves_without_silent_drop(tmp_path: Path) -> None:
+    """AutoDream owner-approved path (save_auto_skill) must actually persist approved updates."""
+    rt = SimpleNamespace(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
+    rt.state_dir.mkdir()
+    rt.workspace.mkdir()
+
+    v1 = (
+        "---\n"
+        "name: autodream-retry\n"
+        "description: Initial autodream playbook\n"
+        "tags:\n"
+        "  - autodream\n"
+        "---\n\n"
+        "# autodream-retry\n\n"
+        "## Rules\n- Step v1\n"
+    )
+    v2 = (
+        "---\n"
+        "name: autodream-retry\n"
+        "description: Owner-approved updated autodream playbook\n"
+        "tags:\n"
+        "  - autodream\n"
+        "---\n\n"
+        "# autodream-retry\n\n"
+        "## Rules\n- Step v2 owner-approved\n"
+    )
+    p1 = save_auto_skill(rt, "autodream-retry", v1)
+    assert p1.is_file()
+    p2 = save_auto_skill(rt, "autodream-retry", v2)
+    assert p2.is_file()
+    persisted = p2.read_text(encoding="utf-8")
+    assert "Step v2 owner-approved" in persisted

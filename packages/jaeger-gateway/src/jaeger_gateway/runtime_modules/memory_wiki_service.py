@@ -269,6 +269,21 @@ def read_auto_skill(rt: Any, name: str) -> str | None:
 
 
 def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
+    """Persist an owner-approved skill (e.g. AutoDream approve_proposal); never silently drops."""
+    store = WorkspaceSkillStore(rt.state_dir)
+    try:
+        return store.save(name=name, markdown=markdown)
+    except Exception:
+        existing = read_auto_skill(rt, name)
+        if existing is not None and (
+            "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
+        ):
+            return store.evolve(name=name, markdown=markdown)
+        raise
+
+
+def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
+    """Persist an automatic PostTaskReflector skill with non-destructive dedupe and disabled/owner-edit guards."""
     from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
     from .skill_activation_service import effective_disabled_skill_ids
 
