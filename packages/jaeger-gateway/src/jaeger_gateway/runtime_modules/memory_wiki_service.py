@@ -282,23 +282,48 @@ def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
         raise
 
 
+def _merge_into_existing_learned_skill(
+    store: WorkspaceSkillStore,
+    state_dir: Path,
+    target_name: str,
+    incoming_md: str,
+    *,
+    eff_disabled: Iterable[str],
+    max_chars: int = 8000,
+) -> Path:
+    from jaeger_skills import is_skill_disabled, merge_learned_skill_markdown
+
+    target_path = state_dir / "skills" / target_name / "SKILL.md"
+    if is_skill_disabled(target_name, disabled_ids=eff_disabled):
+        return target_path
+    try:
+        existing_md = store.load(name=target_name)
+    except Exception:  # noqa: BLE001
+        return target_path
+    merged_md, changed = merge_learned_skill_markdown(existing_md, incoming_md, max_chars=max_chars)
+    if not changed:
+        return target_path
+    return store.evolve(name=target_name, markdown=merged_md, base_markdown=existing_md)
+
+
 def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
-    """Persist an automatic PostTaskReflector skill with non-destructive dedupe and disabled/owner-edit guards."""
+    """Persist an automatic PostTaskReflector skill with non-destructive merge/dedupe and disabled guards."""
     from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
     from .skill_activation_service import effective_disabled_skill_ids
 
-    store = WorkspaceSkillStore(rt.state_dir)
+    state_dir = Path(rt.state_dir)
+    store = WorkspaceSkillStore(state_dir)
     eff_disabled = effective_disabled_skill_ids(rt)
     if is_skill_disabled(name, disabled_ids=eff_disabled):
-        existing_path = Path(rt.state_dir) / "skills" / name / "SKILL.md"
+        existing_path = state_dir / "skills" / name / "SKILL.md"
         return existing_path if existing_path.is_file() else name
 
     if str(name or "").strip().lower().startswith("learned-"):
-        dup = find_near_duplicate_learned_skill(Path(rt.state_dir), name, markdown)
+        dup = find_near_duplicate_learned_skill(state_dir, name, markdown)
         if dup:
-            # Skip creating a duplicate AND preserve existing skill content untouched
-            # (never overwrite existing, owner-edited, or disabled skills).
-            return Path(rt.state_dir) / "skills" / dup / "SKILL.md"
+            return _merge_into_existing_learned_skill(
+                store, state_dir, dup, markdown, eff_disabled=eff_disabled
+            )
 
     try:
         return store.save(name=name, markdown=markdown)
@@ -307,8 +332,9 @@ def save_reflected_skill(rt: Any, name: str, markdown: str) -> Any:
         if existing is not None and (
             "auto-captured" in existing or "autodream" in existing or "procedural-v2" in existing
         ):
-            # Preserve existing auto-generated skill content rather than overwriting it.
-            return Path(rt.state_dir) / "skills" / name / "SKILL.md"
+            return _merge_into_existing_learned_skill(
+                store, state_dir, name, markdown, eff_disabled=eff_disabled
+            )
         raise
 
 
@@ -438,20 +464,32 @@ def skills_index_prompt_block(
 
 
 def evolve_auto_skill(rt: Any, name: str, markdown: str) -> Any:
-    """Evolve an automatic reflector skill without rewriting disabled or existing learned-* skills.
+    """Evolve an automatic reflector skill by non-destructively merging into learned-* skills.
 
-    WorkspaceSkillStore.evolve replaces the stored text when no base is given, so an
-    owner edit to a learned-* skill would be lost. Existing learned-* skills are left as-is.
+    Preserves existing text and owner edits, skips disabled skills, avoids duplicate lines,
+    and caps total length so learned-* skills improve without overwriting or unbounded growth.
     """
-    from jaeger_skills import is_skill_disabled
+    from jaeger_skills import find_near_duplicate_learned_skill, is_skill_disabled
     from .skill_activation_service import effective_disabled_skill_ids
 
-    existing_path = Path(rt.state_dir) / "skills" / str(name or "").strip() / "SKILL.md"
-    if is_skill_disabled(name, disabled_ids=effective_disabled_skill_ids(rt)):
-        return existing_path if existing_path.is_file() else name
-    if str(name or "").strip().lower().startswith("learned-") and existing_path.is_file():
-        return existing_path
-    return WorkspaceSkillStore(rt.state_dir).evolve(name=name, markdown=markdown)
+    state_dir = Path(rt.state_dir)
+    clean = str(name or "").strip()
+    eff_disabled = effective_disabled_skill_ids(rt)
+    existing_path = state_dir / "skills" / clean / "SKILL.md"
+    if is_skill_disabled(clean, disabled_ids=eff_disabled):
+        return existing_path if existing_path.is_file() else clean
+    store = WorkspaceSkillStore(state_dir)
+    if clean.lower().startswith("learned-"):
+        if existing_path.is_file():
+            return _merge_into_existing_learned_skill(
+                store, state_dir, clean, markdown, eff_disabled=eff_disabled
+            )
+        dup = find_near_duplicate_learned_skill(state_dir, clean, markdown)
+        if dup:
+            return _merge_into_existing_learned_skill(
+                store, state_dir, dup, markdown, eff_disabled=eff_disabled
+            )
+    return store.evolve(name=clean, markdown=markdown)
 
 
 def load_unified_skill(

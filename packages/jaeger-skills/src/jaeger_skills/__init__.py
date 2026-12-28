@@ -5,6 +5,7 @@ from .dedupe import (
     canonicalize_learned_slug,
     canonicalize_learned_tokens,
     find_near_duplicate_learned_skill,
+    merge_learned_skill_markdown,
     retitle_skill_markdown,
 )
 from .importer import (
@@ -86,6 +87,7 @@ __all__ = [
     "canonicalize_learned_tokens",
     "clean_skill_name",
     "find_near_duplicate_learned_skill",
+    "merge_learned_skill_markdown",
     "retitle_skill_markdown",
     "discover_external_agents",
     "discover_safe_skill_entries",

@@ -198,9 +198,96 @@ def find_near_duplicate_learned_skill(
     return best_name
 
 
+_REFINEMENTS_HEADING = "## Learned Refinements"
+_STEP_PREFIX_RE = re.compile(r"^\s*(?:[-*+]\s+|\d+[.)]\s+)")
+
+
+def _normalize_line_for_dedupe(line: str) -> str:
+    stripped = _STEP_PREFIX_RE.sub("", line.strip())
+    return re.sub(r"\s+", " ", stripped).strip().lower()
+
+
+def _extract_candidate_lines(markdown: str) -> list[str]:
+    """Extract actionable body lines (bullets/steps) from incoming SKILL.md, ignoring frontmatter and headings."""
+    body = str(markdown or "")
+    if body.startswith("---\n"):
+        _, _, rest = body[4:].partition("\n---\n")
+        if rest:
+            body = rest
+    lines: list[str] = []
+    for raw in body.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or s == "---":
+            continue
+        if s.startswith(("-", "*", "+")) or re.match(r"^\d+[.)]\s+", s):
+            lines.append(s)
+    return lines
+
+
+def merge_learned_skill_markdown(
+    existing_md: str,
+    incoming_md: str,
+    *,
+    max_chars: int = 8000,
+) -> tuple[str, bool]:
+    """Non-destructively merge genuinely new steps from incoming_md into existing_md.
+
+    Preserves 100% of existing_md (frontmatter, body, and owner edits), skips lines whose
+    normalized content is already present, and caps total size at max_chars.
+    Returns (merged_markdown, changed).
+    """
+    base = str(existing_md or "")
+    if not base.strip():
+        return str(incoming_md or ""), True
+    if len(base) >= max_chars:
+        return base, False
+
+    existing_norm: set[str] = set()
+    for ln in base.splitlines():
+        norm = _normalize_line_for_dedupe(ln)
+        if norm:
+            existing_norm.add(norm)
+
+    additions: list[str] = []
+    seen_new: set[str] = set()
+    for ln in _extract_candidate_lines(incoming_md):
+        norm = _normalize_line_for_dedupe(ln)
+        if not norm or len(norm) < 12 or norm in existing_norm or norm in seen_new:
+            continue
+        seen_new.add(norm)
+        bullet = f"- {_STEP_PREFIX_RE.sub('', ln).strip()}"
+        additions.append(bullet)
+
+    if not additions:
+        return base, False
+
+    has_section = _REFINEMENTS_HEADING.lower() in base.lower()
+    prefix = "\n" if has_section else f"\n\n{_REFINEMENTS_HEADING}\n"
+    out = base.rstrip()
+    budget = max_chars - len(out) - len(prefix) - 1
+    if budget <= 0:
+        return base, False
+
+    kept: list[str] = []
+    used = 0
+    for item in additions:
+        extra = len(item) + (1 if kept else 0)
+        if used + extra > budget:
+            break
+        kept.append(item)
+        used += extra
+
+    if not kept:
+        return base, False
+
+    merged = out + prefix + "\n".join(kept) + "\n"
+    return merged, True
+
+
 __all__ = [
     "canonicalize_learned_slug",
     "canonicalize_learned_tokens",
     "find_near_duplicate_learned_skill",
+    "merge_learned_skill_markdown",
     "retitle_skill_markdown",
 ]
