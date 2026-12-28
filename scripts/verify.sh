@@ -118,6 +118,7 @@ run_backend() {
   echo "=== [BACKEND] All Discovered Standalone Python Packages + E2E + Layering + Hygiene ==="
   local extra_dirs=(dev/tests dev/benchmark)
   [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
+  [[ -d "$REPO_ROOT/extensions" ]] && extra_dirs+=(extensions)
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
   run_voice_contracts
 }
@@ -127,8 +128,9 @@ run_voice_contracts() {
   cd "$REPO_ROOT"
   local voice_src="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt"
   PYTHONPATH="${voice_src}:${PYTHONPATH}" "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
-    packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
-    packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
+    -W error::pytest.PytestUnhandledThreadExceptionWarning -m "not model and not slow" \
+    packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests \
+    packages/jaeger-whisper-stt/jaeger_whisper_stt/tests
 }
 
 run_ci() {

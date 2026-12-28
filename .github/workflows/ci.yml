@@ -112,11 +112,12 @@ jobs:
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_health.py
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/gen_gateway_contracts.py --check
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/prompt_surface.py check
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/refresh_api_registry.py --check
       - name: Run standalone package, layering, E2E, and hygiene tests
         run: |
           STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
           mapfile -t PKG_TEST_PATHS < <(python -B scripts/discover_packages.py --test-paths --no-extra)
-          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" dev/tests dev/benchmark tests
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib -W error::pytest.PytestUnhandledThreadExceptionWarning "${PKG_TEST_PATHS[@]}" dev/tests dev/benchmark tests extensions
       - name: Test optional voice module contracts without hardware
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
       - name: Run isolated live production verification gate
@@ -127,6 +128,11 @@ jobs:
         if: matrix.python == '3.12'
         with:
           node-version: "22"
+      - name: Test jaeger-browser worker and jaeger-design-tokens
+        if: matrix.python == '3.12'
+        run: |
+          node --test packages/jaeger-browser/tests/*.test.mjs
+          (cd packages/jaeger-design-tokens && npm test)
       - name: Verify the Nexus WebUI build gate and canonical Gateway events
         if: matrix.python == '3.12'
         run: |
