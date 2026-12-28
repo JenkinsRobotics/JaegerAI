@@ -393,7 +393,7 @@ def build_runtime_subsystem_supervisor(
             def _connect_mcp_bg() -> None:
                 try:
                     rt.mcp.register_into_registry(rt.tools)
-                except (TimeoutError, OSError, RuntimeError) as exc:
+                except Exception as exc:  # noqa: BLE001
                     logger.warning("Background MCP connect skipped/timed out: %s", exc)
 
             threading.Thread(

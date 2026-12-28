@@ -402,14 +402,33 @@ class LiveMCPManager:
                 )
                 return []
 
-        async def _connect_all_parallel() -> list[dict[str, Any]]:
-            results = await asyncio.gather(*(_connect_bounded(cfg) for cfg in configs), return_exceptions=False)
-            merged: list[dict[str, Any]] = []
-            for batch in results:
-                merged.extend(batch)
-            return merged
+        collected: list[dict[str, Any]] = []
 
-        all_tools = self._run(_connect_all_parallel(), timeout=20.0)
+        async def _connect_and_collect(cfg: MCPServerConfig) -> None:
+            batch = await _connect_bounded(cfg)
+            if batch:
+                collected.extend(batch)
+
+        async def _connect_all_parallel() -> list[dict[str, Any]]:
+            await asyncio.gather(*(_connect_and_collect(cfg) for cfg in configs), return_exceptions=False)
+            return list(collected)
+
+        try:
+            all_tools = self._run(_connect_all_parallel(), timeout=20.0)
+        except (TimeoutError, OSError, RuntimeError) as exc:
+            logger.warning("MCP connect_all failed/timed out cleanly: %s", exc)
+            now = time.time()
+            for cfg in configs:
+                existing = self._health.get(cfg.name)
+                if existing is None or (not existing.connected and not existing.error):
+                    self._health[cfg.name] = MCPServerHealth(
+                        name=cfg.name,
+                        transport=cfg.transport,
+                        connected=False,
+                        error=f"Connection timed out: {exc}"[:300],
+                        last_checked_at=now,
+                    )
+            all_tools = list(collected)
         self._discovered_tools = all_tools
         return list(all_tools)
 
