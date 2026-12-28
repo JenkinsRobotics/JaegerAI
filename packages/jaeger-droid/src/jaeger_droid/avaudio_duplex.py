@@ -550,6 +550,7 @@ class NativeFullDuplexAudio:
         self._playback_ended_at = 0.0
         self._play_deadline_mono = 0.0
         self.no_aec_cooldown_s = 0.75
+        self._tap_token = object()
         self._play_epoch = 0
         self._last_input_cb_at = 0.0
         self._input_callbacks = 0
@@ -670,17 +671,27 @@ class NativeFullDuplexAudio:
             self._play_fmt = None
             self._vp_active = False
             self._split_audio_routing = False
+            self._tap_token = object()
+            if hasattr(self, "_play_q"):  # Allow teardown of partially initialized audio.
+                self._invalidate_playback_locked(time.monotonic())
+            self._pending_player_stop = None
             self._pending_cbs.clear()
-        try:
-            if player is not None:
-                player.stop()
-            if play_engine is not None:
-                play_engine.stop()
-            if engine is not None:
+        # Playback failures must never prevent microphone shutdown.
+        for device in (player, play_engine):
+            if device is not None:
+                try:
+                    device.stop()
+                except Exception:
+                    logger.warning("Playback stop failed", exc_info=True)
+        if engine is not None:
+            try:
                 engine.inputNode().removeTapOnBus_(0)
+            except Exception:
+                logger.warning("Input tap removal failed", exc_info=True)
+            try:
                 engine.stop()
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
+            except Exception:
+                logger.warning("Input engine stop failed", exc_info=True)
 
     def start(self) -> dict[str, Any]:
         """Start full-duplex audio, routing Jaeger's voice to Mac internal speakers without ducking other audio."""
@@ -714,7 +725,11 @@ class NativeFullDuplexAudio:
         #      macOS VoiceProcessingIO volume ducking on Safari / external monitor audio.
         use_split = bool(target_out_id is not None and sys_default_out is not None and target_out_id != sys_default_out)
 
+        tap_token = self._tap_token
+
         def _tap_block(buffer: Any, _when: Any) -> None:
+            if tap_token is not self._tap_token:
+                return
             try:
                 self._on_input_buffer(buffer)
             except Exception as exc:  # noqa: BLE001
@@ -948,23 +963,7 @@ class NativeFullDuplexAudio:
             self._play_worker.join(timeout=1.5)
         if self._watchdog_thread is not None and self._watchdog_thread.is_alive() and self._watchdog_thread is not threading.current_thread():
             self._watchdog_thread.join(timeout=1.5)
-        try:
-            if self._player is not None:
-                self._player.stop()
-            if self._play_engine is not None:
-                self._play_engine.stop()
-            if self._engine is not None:
-                self._engine.inputNode().removeTapOnBus_(0)
-                self._engine.stop()
-        except Exception as exc:  # noqa: BLE001
-            print(f"[avaudio-duplex] stop warning: {exc}", file=sys.stderr)
-        finally:
-            self._engine = None
-            self._play_engine = None
-            self._player = None
-            self._play_fmt = None
-            self._vp_active = False
-            self._split_audio_routing = False
+        self._teardown_engines_only()
 
     def play_pcm16(self, pcm_bytes: bytes, *, sample_rate: int = 24000) -> None:
         """Queue signed 16-bit mono PCM for immediate non-blocking AVAudioPlayerNode playback."""
@@ -1029,20 +1028,23 @@ class NativeFullDuplexAudio:
         pcm = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
         self.play_pcm16(pcm, sample_rate=sr)
 
+    def _invalidate_playback_locked(self, t0: float) -> None:
+        self._play_epoch += 1
+        while not self._play_q.empty():
+            try:
+                self._play_q.get_nowait()
+            except queue.Empty:
+                break
+        self._queued_buffers = 0
+        self._playing = False
+        self._playback_ended_at = t0
+        self._play_deadline_mono = 0.0
+
     def interrupt_playback(self) -> float:
         """Invalidate playback and wake its worker. Never stop the node on a Core Audio tap thread."""
         t0 = time.monotonic()
         with self._lock:
-            self._play_epoch += 1
-            while not self._play_q.empty():
-                try:
-                    self._play_q.get_nowait()
-                except queue.Empty:
-                    break
-            self._queued_buffers = 0
-            self._playing = False
-            self._playback_ended_at = t0
-            self._play_deadline_mono = 0.0
+            self._invalidate_playback_locked(t0)
             if self._player is not None and self._running:
                 self._pending_player_stop = t0
                 self._play_q.put_nowait(None)
@@ -1100,18 +1102,7 @@ class NativeFullDuplexAudio:
                     self._queued_buffers += 1
                     self._playing = True
 
-                def _done(_cb_type: Any, expected_epoch: int = epoch, _buf: Any = pcm_buf) -> None:
-                    with self._lock:
-                        try:
-                            self._pending_cbs.remove(_done)
-                        except ValueError:
-                            pass
-                        if expected_epoch == self._play_epoch:
-                            self._queued_buffers = max(0, self._queued_buffers - 1)
-                            if self._queued_buffers == 0 and self._play_q.empty():
-                                self._playing = False
-                                self._playback_ended_at = time.monotonic()
-
+                _done = self._playback_completion(epoch, pcm_buf)
                 with self._lock:
                     self._pending_cbs.append(_done)
                 try:
@@ -1121,12 +1112,24 @@ class NativeFullDuplexAudio:
                         _done,
                     )
                 except Exception:  # noqa: BLE001
-                    with self._lock:
-                        try:
-                            self._pending_cbs.remove(_done)
-                        except ValueError:
-                            pass
-                        self._queued_buffers = max(0, self._queued_buffers - 1)
+                    # A restart can invalidate this buffer while the native call runs.
+                    _done(None)
+
+    def _playback_completion(self, expected_epoch: int, pcm_buf: Any) -> Any:
+        # Each pending buffer needs its own callback binding and strong buffer reference.
+        def _done(_cb_type: Any, _buf: Any = pcm_buf) -> None:
+            with self._lock:
+                try:
+                    self._pending_cbs.remove(_done)
+                except ValueError:
+                    return
+                if expected_epoch == self._play_epoch:
+                    self._queued_buffers = max(0, self._queued_buffers - 1)
+                    if self._queued_buffers == 0 and self._play_q.empty():
+                        self._playing = False
+                        self._playback_ended_at = time.monotonic()
+
+        return _done
 
     def _on_input_buffer(self, buffer: Any) -> None:
         self._last_input_cb_at = time.monotonic()
