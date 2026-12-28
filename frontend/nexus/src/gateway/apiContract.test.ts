@@ -10,10 +10,10 @@ const GATEWAY_INDEX_PATH = fileURLToPath(new URL('./index.ts', import.meta.url))
 const GATEWAY_WS_PATH = fileURLToPath(new URL('./ws.ts', import.meta.url));
 
 /** Events handled in gateway/index.ts that arrive via SSE rather than GATEWAY_EVENTS. */
-const KNOWN_DUAL_TRANSPORT_EVENTS = new Set(['coordination.stream']);
+const KNOWN_DUAL_TRANSPORT_EVENTS = new Set(['coordination.stream', 'session.cleared']);
 
 /** Events in GatewayEventMap not yet wired into gateway/index.ts translateEvent(). */
-const KNOWN_UNHANDLED_EVENTS = new Set(['session.updated']);
+const KNOWN_UNHANDLED_EVENTS = new Set(['session.updated', 'tool.progress']);
 
 function extractInterfaceKeys(source: string, interfaceName: string): Set<string> {
   const startRe = new RegExp(`export interface ${interfaceName}\\s*\\{`);

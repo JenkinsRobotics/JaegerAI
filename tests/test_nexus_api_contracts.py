@@ -53,8 +53,12 @@ NEXUS_GLOBAL_EVENTS = NEXUS_SRC / "gateway" / "global-events.ts"
 # yet handled in frontend/nexus/src/gateway/index.ts (dropped by default branch).
 KNOWN_UNHANDLED_GATEWAY_EVENTS: dict[str, str] = {
     "session.updated": (
-        "Registered in contracts/events.py and emitted by canonical_ws_helpers.py:109, "
+        "Registered in contracts/events.py and emitted by canonical_ws_helpers.py, "
         "but frontend/nexus/src/gateway/index.ts translateEvent() falls through to default: return []."
+    ),
+    "tool.progress": (
+        "Registered in contracts/events.py and emitted by canonical_ws_helpers.py (Wave 3B BUG-046), "
+        "but frontend/nexus/src/gateway/index.ts translateEvent() does not yet handle tool.progress."
     ),
 }
 
@@ -63,8 +67,12 @@ KNOWN_UNHANDLED_GATEWAY_EVENTS: dict[str, str] = {
 # /v1/events/global SSE instead of canonical /v1/rpc/ws).
 KNOWN_NON_CANONICAL_WS_EVENTS: dict[str, str] = {
     "coordination.stream": (
-        "Handled in frontend/nexus/src/gateway/index.ts:224 (and global-events.ts:122 SSE), "
+        "Handled in frontend/nexus/src/gateway/index.ts (and global-events.ts SSE), "
         "but published via global_events.py SSE rather than registered in GATEWAY_EVENTS."
+    ),
+    "session.cleared": (
+        "Handled defensively in frontend/nexus/src/gateway/index.ts (Wave 2D BUG-112) alongside "
+        "message.complete (cleared: true), not registered in backend GATEWAY_EVENTS."
     ),
 }
 
@@ -419,7 +427,7 @@ def _extract_translate_hub_event_names() -> set[str]:
     tree = ast.parse(CANONICAL_WS_HELPERS.read_text(encoding="utf-8"))
     returned: set[str] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == "translate_hub_event":
+        if isinstance(node, ast.FunctionDef) and (node.name == "translate_hub_event" or node.name.startswith("_translate_")):
             for sub in ast.walk(node):
                 if isinstance(sub, ast.Return) and isinstance(sub.value, ast.Tuple) and sub.value.elts:
                     first = sub.value.elts[0]

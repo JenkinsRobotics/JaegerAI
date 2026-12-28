@@ -85,6 +85,84 @@ def _event_generation(rec: Mapping[str, Any], payload: Mapping[str, Any]) -> int
     return 0
 
 
+def _translate_tool_hub_event(
+    raw_event: str,
+    rec: Mapping[str, Any],
+    payload: Mapping[str, Any],
+    sid: str,
+    req_id: str,
+    gen: int,
+) -> tuple[str, dict[str, Any], int] | None:
+    if raw_event == "tool.delta":
+        delta = str(payload.get("delta") or "")
+        if not sid or not delta:
+            return None
+        return (
+            "tool.delta",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or ""),
+                "tool_name": str(payload.get("tool") or payload.get("tool_name") or ""),
+                "step": int(payload.get("step") or 0),
+                "delta": delta,
+            },
+            gen,
+        )
+    if raw_event == "tool.started":
+        return (
+            "tool.start",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
+                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
+                "step": int(payload.get("step") or 0),
+                "summary": str(payload.get("summary") or ""),
+                "arguments": dict(payload.get("arguments") or {}) if isinstance(payload.get("arguments"), Mapping) else {},
+            },
+            gen,
+        )
+    if raw_event == "tool.progress":
+        raw_frac = payload.get("fraction")
+        fraction = float(raw_frac) if isinstance(raw_frac, (int, float)) else None
+        sub = payload.get("subagent_id")
+        return (
+            "tool.progress",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
+                "message": str(payload.get("message") or "")[:300],
+                "fraction": fraction,
+                "subagent_id": str(sub) if sub else None,
+            },
+            gen,
+        )
+    if raw_event in ("tool.completed", "tool.failed"):
+        ok = raw_event == "tool.completed"
+        return (
+            "tool.complete",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
+                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
+                "step": int(payload.get("step") or 0),
+                "ok": ok,
+                "output_preview": str(payload.get("output") or "")[:1000],
+                "error": str(payload.get("error")) if payload.get("error") else None,
+                "duration_ms": int(payload.get("duration_ms") or 0),
+            },
+            gen,
+        )
+    return None
+
+
 def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], int] | None:
     """Map an internal SessionEventHub record onto a canonical `jaeger-gateway-v1` event."""
     raw_event = str(rec.get("event") or "")
@@ -162,73 +240,8 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             gen,
         )
-    if raw_event == "tool.delta":
-        delta = str(payload.get("delta") or "")
-        if not sid or not delta:
-            return None
-        return (
-            "tool.delta",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "call_id": str(payload.get("call_id") or ""),
-                "tool_name": str(payload.get("tool") or payload.get("tool_name") or ""),
-                "step": int(payload.get("step") or 0),
-                "delta": delta,
-            },
-            gen,
-        )
-    if raw_event == "tool.started":
-        return (
-            "tool.start",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
-                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
-                "step": int(payload.get("step") or 0),
-                "summary": str(payload.get("summary") or ""),
-                "arguments": dict(payload.get("arguments") or {}) if isinstance(payload.get("arguments"), Mapping) else {},
-            },
-            gen,
-        )
-    if raw_event == "tool.progress":
-        raw_frac = payload.get("fraction")
-        fraction = float(raw_frac) if isinstance(raw_frac, (int, float)) else None
-        sub = payload.get("subagent_id")
-        return (
-            "tool.progress",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
-                "message": str(payload.get("message") or "")[:300],
-                "fraction": fraction,
-                "subagent_id": str(sub) if sub else None,
-            },
-            gen,
-        )
-    if raw_event in ("tool.completed", "tool.failed"):
-        ok = raw_event == "tool.completed"
-        return (
-            "tool.complete",
-            {
-                "session_id": sid,
-                "request_id": req_id,
-                "execution_generation": gen,
-                "call_id": str(payload.get("call_id") or rec.get("seq") or ""),
-                "tool_name": str(payload.get("tool") or payload.get("tool_name") or "tool"),
-                "step": int(payload.get("step") or 0),
-                "ok": ok,
-                "output_preview": str(payload.get("output") or "")[:1000],
-                "error": str(payload.get("error")) if payload.get("error") else None,
-                "duration_ms": int(payload.get("duration_ms") or 0),
-            },
-            gen,
-        )
+    if raw_event in ("tool.delta", "tool.started", "tool.progress", "tool.completed", "tool.failed"):
+        return _translate_tool_hub_event(raw_event, rec, payload, sid, req_id, gen)
     if raw_event == "turn.recovery_wait":
         return (
             "turn.recovery_wait",
