@@ -123,7 +123,7 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["prepare", "verify", "apply", "status"],
+                        "enum": ["prepare", "verify", "peer_verify", "apply", "status"],
                         "description": "Self-repair lifecycle step",
                     },
                     "repair_id": {"type": "string", "description": "Repair ID returned by prepare"},
@@ -142,6 +142,27 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
                     "allow_protected_branch": {"type": "boolean", "default": False},
                     "apply_in_place": {"type": "boolean", "default": False},
                     "dry_run": {"type": "boolean", "default": False},
+                    "full_ci": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "For verify: also run the full ./jaeger verify ci gate",
+                    },
+                    "verifier": {
+                        "type": "string",
+                        "description": "For peer_verify: name of the independent peer reviewer (e.g. reliability_auditor)",
+                    },
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["approved", "rejected"],
+                        "default": "approved",
+                        "description": "For peer_verify: the peer reviewer's verdict",
+                    },
+                    "notes": {"type": "string", "description": "For peer_verify: optional review notes"},
+                    "require_peer_verification": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "For apply: require an approved peer_verify receipt (default true)",
+                    },
                 },
                 "required": ["action"],
             },
