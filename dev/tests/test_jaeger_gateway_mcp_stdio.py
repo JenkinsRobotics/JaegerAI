@@ -203,6 +203,9 @@ def test_review_bridge(monkeypatch, token, tool, status, requests):
 
     class Gateway(http.server.BaseHTTPRequestHandler):
         def do_POST(self):
+            length = int(self.headers.get("Content-Length") or "0")
+            if length:
+                self.rfile.read(length)
             seen.append((self.path, self.headers.get("Authorization")))
             self.send_response(status)
             if status == 302:

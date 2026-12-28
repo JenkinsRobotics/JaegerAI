@@ -305,7 +305,7 @@ def test_default_gateway_app_resolves_runtime_responder_and_override_wins() -> N
         coordinator = _Coordinator()
 
     async def _run() -> None:
-        app = _build_app()
+        app = _build_app(custom_synth=lambda _t, **_kw: b"")
         app[PHONE_RUNTIME_KEY] = _Runtime()
         responder = resolve_voice_bridge_responder(app, "prod")
         assert callable(responder)

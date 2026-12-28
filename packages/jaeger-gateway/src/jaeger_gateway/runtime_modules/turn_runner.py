@@ -80,6 +80,7 @@ from .turn_context_builder import (
     volatile_turn_tail,
 )
 from .turn_execution_settlement import (
+    chat_goal as chat_goal,
     configured_remote_aliases as _configured_remote_aliases,
     guard_fallback_legs as _guard_fallback_legs,
     proactive_initiative_enabled as _proactive_initiative_enabled,
