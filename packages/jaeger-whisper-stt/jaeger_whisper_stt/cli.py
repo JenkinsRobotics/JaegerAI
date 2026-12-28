@@ -11,7 +11,7 @@ app scaffolding: pick a method, talk, see text.
     jaeger-whisper-stt transcribe clip.wav
     jaeger-whisper-stt doctor --seconds 10
 
-``run`` stands up a real ``InProcBus`` + ``jaeger_os.nodes.audio_io``
+``run`` stands up a real ``InProcBus`` + in-package ``AudioIONode``
 node and then builds the engine exactly as an app would.  It does NOT
 open the microphone itself.  That is deliberate and it is the whole
 point: if this CLI had its own sounddevice path, "works in the CLI"
@@ -152,8 +152,8 @@ def _cmd_run(args) -> int:
         from ._bus_compat import AudioIONode, AudioSession, InProcBus, kv, log, topics
         from .node import AudioSessionNode
     except ImportError as exc:
-        print(f"`run` needs jaeger-os for the mic driver ({exc}).\n"
-              f"  pip install -e '.[bootstrap]'\n"
+        print(f"`run` could not load the in-package mic driver ({exc}).\n"
+              f"  pip install -e .\n"
               f"`bench` and `transcribe` work without it.", file=sys.stderr)
         return 3
 

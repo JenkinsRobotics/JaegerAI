@@ -14,12 +14,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import tempfile
 import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
+_REPO_ROOT_FOR_IMPORTS = _SCRIPTS_DIR.parent
+for _pkg_src in sorted((_REPO_ROOT_FOR_IMPORTS / "packages").glob("jaeger-*/src")):
+    _pkg_src_str = str(_pkg_src)
+    if _pkg_src_str not in sys.path:
+        sys.path.insert(0, _pkg_src_str)
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
 
@@ -142,6 +148,66 @@ def _validate_requirement_item(
     return errors
 
 
+
+def _receipt_artifact_paths(receipt: dict[str, Any]) -> list[str]:
+    paths: list[str] = []
+    for key in ("paths", "touched_files"):
+        value = receipt.get(key)
+        if isinstance(value, list):
+            paths.extend(str(item) for item in value if str(item).strip())
+    refs = receipt.get("artifact_refs")
+    if isinstance(refs, list):
+        for entry in refs:
+            if isinstance(entry, dict) and str(entry.get("path") or "").strip():
+                paths.append(str(entry["path"]))
+    return paths
+
+
+def derive_module_status_snapshot(
+    registry_path: Path,
+    *,
+    repo_root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Derive module status from committed receipts, using only path-identified packages."""
+    from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService, sync_master_registry
+    from jaeger_status import StatusEventIngestor
+
+    root = _infer_repo_root(registry_path, repo_root)
+    graph = ModuleGraph.from_repo(root, compute_hashes=False)
+    registry_data = json.loads(Path(registry_path).read_text(encoding="utf-8"))
+    evidence_by_requirement = {
+        str(req.get("id") or ""): [str(item) for item in (req.get("test_evidence") or []) if str(item).strip()]
+        for req in registry_data.get("requirements") or []
+        if isinstance(req, dict)
+    }
+    with tempfile.TemporaryDirectory(prefix="jaeger-score-status-") as tmpdir:
+        ledger = EvidenceLedger(db_path=Path(tmpdir) / "status.sqlite3")
+        service = ModuleStatusService(graph=graph, ledger=ledger)
+        ingestor = StatusEventIngestor(graph=graph, ledger=ledger, default_producer="score_readiness")
+        receipts_dir = root / "docs" / "evidence" / "receipts"
+        try:
+            for receipt_path in sorted(receipts_dir.glob("*.json")):
+                try:
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError):
+                    continue
+                if not isinstance(receipt, dict):
+                    continue
+                # Normal jaeger-status mapping: explicit module fields and artifact paths.
+                inserted = ingestor.ingest_receipt_file(receipt_path)
+                if inserted:
+                    continue
+                paths = _receipt_artifact_paths(receipt)
+                for rid in receipt.get("requirement_ids") or []:
+                    paths.extend(evidence_by_requirement.get(str(rid), []))
+                linked_modules = list(graph.modules_for_paths(paths))
+                if linked_modules:
+                    ingestor.ingest_receipt_file(receipt_path, modules=linked_modules)
+            return sync_master_registry(registry_path, service, repo_root=root)
+        finally:
+            ledger.close()
+
+
 def load_and_validate_registry(path: Path, *, repo_root: Path | None = None) -> dict[str, Any]:
     data = json.loads(path.read_text(encoding="utf-8"))
     if data.get("schema") != "jaeger-master-requirements/v1":
@@ -175,6 +241,8 @@ def load_and_validate_registry(path: Path, *, repo_root: Path | None = None) -> 
     if errors:
         raise ValueError("Master requirements registry validation failed:\n  - " + "\n  - ".join(errors))
 
+    if data.get("status_source") == "jaeger-status":
+        data["_derived_module_status"] = derive_module_status_snapshot(path, repo_root=root)
     data["_loaded_receipts"] = {
         rel: parsed for rel, (parsed, rcpt_errs) in receipt_cache.items() if parsed is not None and not rcpt_errs
     }
@@ -380,6 +448,15 @@ def compute_scores(data: dict[str, Any], *, repo_root: Path | None = None) -> di
     }
     if presence_summary is not None:
         out["project_presence"] = presence_summary
+    derived = data.get("_derived_module_status")
+    if isinstance(derived, list):
+        out["derived_module_status"] = {
+            "status_source": "jaeger-status",
+            "evidence_scope": "committed_receipts_only",
+            "mapping": "receipt module fields and artifact paths, otherwise requirement test_evidence paths that identify a package",
+            "requirement_count": len(derived),
+            "by_id": {entry["id"]: entry for entry in derived if isinstance(entry, dict) and "id" in entry},
+        }
     return out
 
 

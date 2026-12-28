@@ -11,7 +11,7 @@ version: 2.0.0
 # in Vosk or a cloud STT means swapping this module.
 #
 # This module NO LONGER OPENS THE MICROPHONE, which is what makes the
-# `engine` kind honest: jaeger_os.nodes.audio_io owns the device and
+# `engine` kind honest: the JaegerAI audio path owns the device and
 # publishes echo-cancelled frames, and this subscribes like anything
 # else. That is what lets a wake-word detector or a level meter have
 # the same mic at the same time — previously this module held the
@@ -32,14 +32,14 @@ tools: [listen]
 factory: jaeger_whisper_stt:make_audio_session_node
 config: whisper_stt        # its group/key in the settings catalog
 # Carried over from the old plugin.yaml's `requires.libraries` block
-# (pre-0.8 M2b, jaeger_os/plugins/whisper_stt/plugin.yaml) — the
+# (pre-0.8 M2b plugin manifest) — the
 # libraries the engine actually imports at runtime. The availability
-# gate (jaeger_os/agent/availability.py) probes these with
+# check used by JaegerAI probes these with
 # importlib.util.find_spec before reporting `listen` available.
 # Model weights are prepared with `jaeger-whisper-stt models --prepare`.
 # Weights and `hardware: [microphone]` aren't libraries importlib can probe, so
 # they're skipped here — same call M1 made for kokoro_tts.
-# Microphone hardware is owned by JaegerOS AudioIONode. This engine consumes
+# Microphone hardware is owned by the JaegerAI audio path. This engine consumes
 # bus frames and therefore must not be gated on a hardware backend library.
 # Device enumeration may use PortAudio in an isolated CLI child process, but
 # the STT node itself does not import a hardware backend.

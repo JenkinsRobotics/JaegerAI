@@ -266,7 +266,7 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "self_health",
-        "Inspect and maintain JaegerAI's own live health: checks git commit staleness, launchd management, tool visibility parity, SQLite integrity/WAL, stuck jobs, Ollama connectivity, and chat context size. Use action='diagnose' to inspect, action='repair' to checkpoint DBs/reconcile stuck jobs/refresh tools (and optionally restart_if_stale=true or reset_chat=true), or action='restart' to safely reload Gateway.",
+        "Inspect and maintain JaegerAI's own live health: checks git commit staleness, launchd management, tool visibility parity, SQLite integrity/WAL, stuck jobs, oMLX/MLX local model connectivity, and chat context size. Use action='diagnose' to inspect, action='repair' to checkpoint DBs/reconcile stuck jobs/refresh tools (and optionally restart_if_stale=true or reset_chat=true), or action='restart' to safely reload Gateway.",
         {
             "type": "object",
             "properties": {
@@ -287,7 +287,7 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "self_health_diagnose",
-        "Strictly read-only JaegerAI live health snapshot (git commit freshness, launchd status, tool parity, SQLite integrity/WAL, stuck jobs, Ollama connectivity, and RAM/governor state). Safe for read-only routines and reviewers.",
+        "Strictly read-only JaegerAI live health snapshot (git commit freshness, launchd status, tool parity, SQLite integrity/WAL, stuck jobs, oMLX/MLX local model connectivity, and RAM/governor state). Safe for read-only routines and reviewers.",
         {"type": "object", "properties": {}},
         lambda _args: runtime._self_health(
             action="diagnose",

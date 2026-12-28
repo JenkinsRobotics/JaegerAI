@@ -412,7 +412,7 @@ Web routes,GET /api/plugins/kanban/tasks/{task_id}/log,Decision-making,kanban,fa
 Web routes,POST /api/plugins/kanban/dispatch,Decision-making,kanban,false,registered,missing,proposed,jaeger_gateway.compat.hermes.phone_api_kanban,JR-STUB-H048,JR-024,behavior_verified,http_200,true
 Web routes,GET /api/plugins/kanban/model-options,Decision-making,kanban,false,registered,missing,proposed,jaeger_gateway.compat.hermes.phone_api_kanban,JR-STUB-H023,JR-029,behavior_verified,http_200,true
 Web routes,GET /api/plugins/kanban/projects,Decision-making,kanban,false,registered,missing,proposed,jaeger_gateway.compat.hermes.phone_api_kanban,JR-STUB-H026,JR-032,behavior_verified,http_200,true
-Web routes,GET /api/plugins/kanban/boards,Decision-making,kanban,true,registered,candidate,established,jaeger_orchestration.board,,,behavior_verified,http_200,true
+Web routes,GET /api/plugins/kanban/boards,Decision-making,kanban,true,registered,candidate,established,jaeger_gateway.compat.hermes.phone_api_kanban,,,behavior_verified,http_200,true
 Web routes,POST /api/plugins/kanban/boards,Decision-making,kanban,false,registered,missing,proposed,jaeger_gateway.compat.hermes.phone_api_kanban,JR-STUB-H044,JR-020,behavior_verified,http_201,true
 Web routes,PATCH /api/plugins/kanban/boards/{slug},Decision-making,kanban,false,registered,missing,proposed,jaeger_gateway.compat.hermes.phone_api_kanban,JR-STUB-H038,JR-020,behavior_verified,http_200,true
 Web routes,DELETE /api/plugins/kanban/boards/{slug},Decision-making,kanban,false,registered,missing,proposed,jaeger_gateway.compat.hermes.phone_api_kanban,JR-STUB-H007,JR-020,behavior_verified,http_200,true
@@ -703,7 +703,7 @@ EVENTS,agent.print,Interfaces,agent,false,referenced_in_source,not-in-baseline,p
 EVENTS,agent.terminal.output,Interfaces,agent,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_protocol,,,behavior_verified,event_passthrough,true
 EVENTS,approval.cancelled,Decision-making,approval,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_protocol,,,behavior_verified,event_passthrough,true
 EVENTS,background.complete,Interfaces,background,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_protocol,,,behavior_verified,event_emitted,true
-EVENTS,billing.step_up.verification,Security,billing,false,absent,not-in-baseline,proposed,jaeger_gateway.billing_disabled,,,absent,event_absent,false
+EVENTS,billing.step_up.verification,Security,billing,false,absent,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_ws_rpc_media_sys,,,absent,event_absent,false
 EVENTS,bot_relay.outbox.pending,Interfaces,bot_relay,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_protocol,,,behavior_verified,event_emitted,true
 EVENTS,browser.progress,Interfaces,browser,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_protocol,,,behavior_verified,event_passthrough,true
 EVENTS,btw.complete,Interfaces,btw,false,referenced_in_source,not-in-baseline,proposed,jaeger_gateway.compat.hermes.phone_protocol,,,behavior_verified,event_emitted,true

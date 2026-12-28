@@ -4,11 +4,11 @@
 # engine module. The module IS the engine (see
 # jaeger_kokoro_tts/__init__.py). Two real consumers
 # (JaegerAI product + JP01 non-AI console) triggered the graduation to
-# its own repo (THREE_TIER_STRUCTURE.md's split triggers). Pins
-# jaeger-os ONLY — never jaeger-ai — a robot must be able to speak
-# without the AI product installed.
+# its own repo (THREE_TIER_STRUCTURE.md's split triggers). Standalone
+# JaegerAI package: bus and logging come from in-package _bus_compat.py,
+# so it does not depend on a jaeger-os wheel.
 #
-# Installs editable (PEP 660), same model as jaeger-os/jaeger-ai.
+# Installs editable (PEP 660).
 # Version single-sourced from jaeger_kokoro_tts/__init__.py; runtime
 # deps single-sourced from requirements.txt.
 
@@ -28,12 +28,6 @@ dynamic = ["version", "dependencies"]
 # `bench`. Lets the module be exercised without an app around it;
 # see jaeger_kokoro_tts/cli.py.
 jaeger-kokoro-tts = "jaeger_kokoro_tts.cli:main"
-
-[project.entry-points."jaeger_os.module_roots"]
-# The out-of-tree discover_modules() seam (0.9 step 4 split) — see
-# jaeger_kokoro_tts/module_roots.py. JaegerOS finds this WITHOUT ever
-# naming jaeger_kokoro_tts; it only knows the group.
-jaeger_kokoro_tts = "jaeger_kokoro_tts.module_roots:roots"
 
 [tool.setuptools.dynamic]
 version = {attr = "jaeger_kokoro_tts.__version__"}
@@ -76,20 +70,4 @@ testpaths = ["jaeger_kokoro_tts/tests"]
 markers = [
     "slow: tests that fork real processes or do real network I/O.",
     "model: tests that load the real Kokoro model weights.",
-]
-
-[project.optional-dependencies]
-# For a machine with NO framework installed. JaegerOS is not on PyPI,
-# so `jaeger-os>=0.10` alone cannot resolve from nothing.
-#
-# Kept OPTIONAL on purpose: a URL dependency forces pip to reinstall
-# that exact source even when a newer, satisfying jaeger-os is already
-# present. As a normal dependency that silently downgrades the
-# framework under a running app. As an extra, you only get it when you
-# ASK for it, which is exactly when you have nothing to lose.
-#
-#   pip install -e .              framework already present
-#   pip install -e ".[bootstrap]" fresh machine
-bootstrap = [
-  "jaeger-os @ git+https://github.com/JenkinsRobotics/JaegerOS@master",
 ]

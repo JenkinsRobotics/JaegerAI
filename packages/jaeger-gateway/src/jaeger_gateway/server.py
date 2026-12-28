@@ -143,6 +143,7 @@ def create_gateway_app(
     roundtable_runner: Callable[..., dict[str, Any]] | None = None,
     model_telemetry_provider: Callable[..., dict[str, Any]] | None = None,
     model_ledger: Any = None,
+    module_status_port: Any = None,
     model_risk_provider: Callable[..., dict[str, Any]] | None = None,
     model_eval_runner: Callable[..., dict[str, Any]] | None = None,
     model_providers_getter: Callable[[], dict[str, Any]] | None = None,
@@ -637,6 +638,7 @@ def create_gateway_app(
         subsystem_supervisor=active_supervisor,
         model_ledger=model_ledger,
         models_provider=models_provider,
+        status_port=module_status_port,
     )
     register_identity_routes(
         app, identity_store=identity_store, owner_forecast_provider=owner_forecast_provider,

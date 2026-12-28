@@ -464,3 +464,47 @@ def test_external_snapshot_artifact_requires_64hex_and_explicit_kind(tmp_path: P
         label="rcpt_ext_bad",
     )
     assert any("must set kind='external_snapshot'" in e for e in errs)
+
+
+def test_committed_dashboard_matches_scorer_output() -> None:
+    """docs/vision-recovery/DASHBOARD.md must stay in sync with scripts/score_readiness.py."""
+    scorer = _load_scorer()
+    data = scorer.load_and_validate_registry(REGISTRY_PATH)
+    scores = scorer.compute_scores(data)
+    expected_md = scorer.render_dashboard_markdown(data, scores)
+    dashboard_path = ROOT / "docs" / "vision-recovery" / "DASHBOARD.md"
+    assert dashboard_path.is_file()
+    assert dashboard_path.read_text(encoding="utf-8") == expected_md
+
+
+def test_scorer_invokes_sync_master_registry_without_overwriting_receipt_maturity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Scoring master_registry.json invokes jaeger_status.sync_master_registry without altering receipt-gated maturity."""
+    import jaeger_status
+    scorer = _load_scorer()
+
+    calls: list[Path] = []
+    orig_sync = jaeger_status.sync_master_registry
+
+    def _spy_sync(registry_path, service, *, repo_root=None):
+        calls.append(Path(registry_path))
+        return orig_sync(registry_path, service, repo_root=repo_root)
+
+    monkeypatch.setattr(jaeger_status, "sync_master_registry", _spy_sync)
+
+    raw_before = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+    expected_maturities = {
+        r["id"]: (r["maturity_impl"], r["maturity_ops"]) for r in raw_before["requirements"]
+    }
+
+    data = scorer.load_and_validate_registry(REGISTRY_PATH)
+    scores = scorer.compute_scores(data)
+
+    assert len(calls) == 1
+    assert calls[0].resolve() == REGISTRY_PATH.resolve()
+    dms = scores["derived_module_status"]
+    assert dms["status_source"] == "jaeger-status"
+    assert dms["requirement_count"] == len(raw_before["requirements"])
+    for r in data["requirements"]:
+        assert (r["maturity_impl"], r["maturity_ops"]) == expected_maturities[r["id"]]

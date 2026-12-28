@@ -72,7 +72,13 @@ PROFILE_PACKAGES: dict[str, tuple[str, ...]] = {
     "business": PORTABLE_PACKAGES + ("jaeger-business",),
     "companion": COMPANION_PKGS,
     "droid": COMPANION_PKGS,
-    "full": PORTABLE_PACKAGES + ("jaeger-business", "jaeger-embodiment-minecraft"),
+    "full": PORTABLE_PACKAGES + (
+        "jaeger-business",
+        "jaeger-embodiment-minecraft",
+        "jaeger-finance",
+        "jaeger-shopping",
+        "jaeger-travel",
+    ),
 }
 
 

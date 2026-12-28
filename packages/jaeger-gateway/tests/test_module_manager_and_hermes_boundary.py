@@ -221,3 +221,53 @@ def test_capability_registry_never_treats_installed_as_healthy_without_evidence(
     assert ev_prov["installed"] is True
     assert ev_prov["healthy"] is False
     assert ev_prov["health_state"] == "degraded"
+
+
+def test_register_system_admin_routes_wires_status_port_behind_feature_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """routes_system_admin passes status_port to ModuleManager only when JAEGER_MODULE_STATUS_ENABLED is ON."""
+    from aiohttp import web
+    from jaeger_contracts import HealthState, MaturityLevel, ModuleStatus
+    from jaeger_gateway.routes_system_admin import (
+        MODULE_MANAGER_KEY,
+        register_system_admin_routes,
+    )
+
+    class _DummyStore:
+        def __init__(self, db_path: Path) -> None:
+            self.db_path = db_path
+
+    class _StubStatusPort:
+        def status_answer(self, module: str | None = None) -> tuple[ModuleStatus, ...]:
+            state = HealthState.HEALTHY if module == "jaeger-status" else HealthState.UNKNOWN
+            return (
+                ModuleStatus(
+                    module=module or "unknown",
+                    maturity=MaturityLevel.UNIT_TESTED,
+                    health=state,
+                ),
+            )
+
+    store = _DummyStore(tmp_path / "gateway.sqlite3")
+    port = _StubStatusPort()
+
+    # Flag OFF: behavior unchanged (status_port ignored -> health_state remains "unknown")
+    monkeypatch.delenv("JAEGER_MODULE_STATUS_ENABLED", raising=False)
+    app_off = web.Application()
+    register_system_admin_routes(app_off, store=store, started_at=0.0, status_port=port)
+    snap_off = app_off[MODULE_MANAGER_KEY].capabilities.snapshot()["capabilities"]
+    prov_off = snap_off["observability.status"]["providers"][0]
+    assert prov_off["installed"] is True
+    assert prov_off["healthy"] is False
+    assert prov_off["health_state"] == "unknown"
+
+    # Flag ON: status_port is wired into ModuleManager -> evidence-backed health state returned
+    monkeypatch.setenv("JAEGER_MODULE_STATUS_ENABLED", "1")
+    app_on = web.Application()
+    register_system_admin_routes(app_on, store=store, started_at=0.0, status_port=port)
+    snap_on = app_on[MODULE_MANAGER_KEY].capabilities.snapshot()["capabilities"]
+    prov_on = snap_on["observability.status"]["providers"][0]
+    assert prov_on["installed"] is True
+    assert prov_on["healthy"] is True
+    assert prov_on["health_state"] == "healthy"

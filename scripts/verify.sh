@@ -118,6 +118,7 @@ run_backend() {
   echo "=== [BACKEND] All Discovered Standalone Python Packages + E2E + Layering + Hygiene ==="
   local extra_dirs=(dev/tests dev/benchmark)
   [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
+  [[ -d "$REPO_ROOT/extensions" ]] && extra_dirs+=(extensions)
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
   run_voice_contracts
 }
@@ -127,8 +128,9 @@ run_voice_contracts() {
   cd "$REPO_ROOT"
   local voice_src="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt"
   PYTHONPATH="${voice_src}:${PYTHONPATH}" "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
-    packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
-    packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
+    -W error::pytest.PytestUnhandledThreadExceptionWarning -m "not model and not slow" \
+    packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests \
+    packages/jaeger-whisper-stt/jaeger_whisper_stt/tests
 }
 
 run_ci() {
@@ -154,10 +156,12 @@ run_ci() {
 
   echo "=== [CI PREFLIGHT 1/5] Stage-0 Gates ==="
   RUFF_CACHE_DIR="${ci_tmp}/ruff" run_stage0
+  PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}" "${VENV_PY}" -B "${REPO_ROOT}/scripts/refresh_api_registry.py" --check
 
   echo "=== [CI PREFLIGHT 2/5] Monolithic Full-Package Pytest (Isolated HOME & JAEGER_STATE_DIR) ==="
   local extra_dirs=(dev/tests dev/benchmark)
   [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
+  [[ -d "$REPO_ROOT/extensions" ]] && extra_dirs+=(extensions)
   local pw_env=()
   [[ -n "$pw_cache" ]] && pw_env=("PLAYWRIGHT_BROWSERS_PATH=${pw_cache}")
   local xdist_args=()
@@ -176,7 +180,7 @@ run_ci() {
     RUFF_CACHE_DIR="${ci_tmp}/ruff" \
     PYTHONPATH="${STANDALONE_SRC_PATHS}:${REPO_ROOT}" \
     ${pw_env[@]+"${pw_env[@]}"} \
-    "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib ${xdist_args[@]+"${xdist_args[@]}"} "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
+    "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib -W error::pytest.PytestUnhandledThreadExceptionWarning ${xdist_args[@]+"${xdist_args[@]}"} "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
 
   env \
     HOME="${ci_tmp}/home" \
@@ -188,8 +192,17 @@ run_ci() {
     PYTHONPYCACHEPREFIX="${ci_tmp}/pycache" \
     PYTHONPATH="${REPO_ROOT}/packages/jaeger-kokoro-tts:${REPO_ROOT}/packages/jaeger-whisper-stt:${STANDALONE_SRC_PATHS}:${REPO_ROOT}" \
     "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
-      packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests/test_module_contract.py \
-      packages/jaeger-whisper-stt/jaeger_whisper_stt/tests/test_module_contract.py
+      -W error::pytest.PytestUnhandledThreadExceptionWarning -m "not model and not slow" \
+      packages/jaeger-kokoro-tts/jaeger_kokoro_tts/tests \
+      packages/jaeger-whisper-stt/jaeger_whisper_stt/tests
+
+  echo "=== [CI] jaeger-browser worker and jaeger-design-tokens ==="
+  if ! command -v node >/dev/null 2>&1; then
+    echo "[verify ci] node is required for browser and design-tokens tests" >&2
+    return 1
+  fi
+  env HOME="${ci_tmp}/home" node --test packages/jaeger-browser/tests/*.test.mjs
+  env HOME="${ci_tmp}/home" npm test --prefix packages/jaeger-design-tokens
 
   echo "=== [CI PREFLIGHT 3/5] Portable Core Clean-Venv Wheel Smoke Test ==="
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/build-core.py" --output "${ci_tmp}/core-dist"
