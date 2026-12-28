@@ -480,7 +480,7 @@ def self_health(
                     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 actions_taken.append(f"wal_checkpoint:{label}")
             except Exception as exc:  # noqa: BLE001
-                log.debug("WAL checkpoint failed for %s", label, exc_info=True)
+                logger.debug("WAL checkpoint failed for %s", label, exc_info=True)
                 actions_taken.append(f"wal_checkpoint_failed:{label}:{exc}")
 
     reconciled_jobs = rt.store.reconcile_claimed_jobs(

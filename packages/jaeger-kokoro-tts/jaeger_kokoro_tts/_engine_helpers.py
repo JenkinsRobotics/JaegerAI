@@ -104,7 +104,7 @@ def ensure_hf_offline_if_cached(
         import huggingface_hub.constants as _hf_constants
         _hf_constants.HF_HUB_OFFLINE = True
     except Exception:  # noqa: BLE001 — env var alone still helps
-        logger.debug("Suppressed exception", exc_info=True)
+        _LOGGER.debug("Suppressed exception", exc_info=True)
     # `info`, not `debug`: "is the network on my boot critical path?" is
     # a once-per-boot fact an operator needs on a robot that may have no
     # network at all. Its counterpart below (NOT fully cached) warns, so
