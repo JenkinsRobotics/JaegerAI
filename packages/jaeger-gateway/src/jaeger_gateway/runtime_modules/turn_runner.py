@@ -91,6 +91,7 @@ from .turn_model_router import (
     infer_model_provider,
     resolve_model_or_tier,
     resolve_turn_model,
+    selection_is_exact,
 )
 from .vision_inference_service import describe_images
 
@@ -146,6 +147,59 @@ def execute_turn(
         except Exception:  # noqa: BLE001
             logger.debug("Suppressed exception", exc_info=True)
         return result
+
+
+def resolve_chat_turn_model(
+    rt: Any,
+    prompt: str,
+    *,
+    client_controls: Any,
+    session_model_override: str,
+    bot_override: str,
+    direct_bot: Any,
+    sensitive_local_required: bool,
+    routing_cfg: Any,
+) -> tuple[Any, str, bool]:
+    """Pick the turn model. Exact Codex/Grok selections do not silently change provider."""
+    tier = str(getattr(client_controls, "capability_tier", "") or "")
+    exact = False
+    if sensitive_local_required:
+        turn_model, task_route = resolve_turn_model(
+            rt, prompt, sensitive=True, allow_fallback=False,
+        )
+        task_route = "privacy_local_only"
+    elif tier:
+        turn_model, task_route = resolve_turn_model(
+            rt, prompt, capability_tier=tier,
+        )
+    elif client_controls.model:
+        if selection_is_exact(client_controls.model):
+            exact = True
+            turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
+            task_route = "client"
+        else:
+            turn_model, task_route = resolve_turn_model(
+                rt, prompt, capability_tier=client_controls.model,
+            )
+    elif session_model_override:
+        exact = selection_is_exact(session_model_override, capability_tier=tier)
+        turn_model, _sess_route = resolve_model_or_tier(
+            rt, session_model_override, allow_fallback=not exact,
+        )
+        task_route = "session_override"
+    elif bot_override:
+        exact = selection_is_exact(bot_override)
+        turn_model, _bot_route = resolve_model_or_tier(rt, bot_override, allow_fallback=not exact)
+        task_route = f"bot:{direct_bot.bot_id}" if _bot_route == "override" else f"bot:{direct_bot.bot_id}:{_bot_route}"
+    else:
+        pinned_primary = (
+            str(getattr(routing_cfg, "primary", "") or "")
+            if bool(getattr(routing_cfg, "primary_pinned", False))
+            else ""
+        )
+        exact = selection_is_exact(pinned_primary, capability_tier=tier)
+        turn_model, task_route = resolve_turn_model(rt, prompt)
+    return turn_model, task_route, exact
 
 
 def _execute_turn_inner(
@@ -319,32 +373,16 @@ def _execute_turn_inner(
         or str(getattr(routing_cfg_pre, "primary", "") or "").strip()
     )
     try:
-        if sensitive_local_required:
-            turn_model, task_route = resolve_turn_model(
-                rt, prompt, sensitive=True, allow_fallback=False,
-            )
-            task_route = "privacy_local_only"
-        elif client_controls.capability_tier:
-            turn_model, task_route = resolve_turn_model(
-                rt, prompt, capability_tier=client_controls.capability_tier,
-            )
-        elif client_controls.model:
-            from jaeger_models import is_capability_tier as _is_cap_tier
-            if _is_cap_tier(client_controls.model):
-                turn_model, task_route = resolve_turn_model(
-                    rt, prompt, capability_tier=client_controls.model,
-                )
-            else:
-                turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
-                task_route = "client"
-        elif session_model_override:
-            turn_model, _sess_route = resolve_model_or_tier(rt, session_model_override, allow_fallback=True)
-            task_route = "session_override"
-        elif bot_override:
-            turn_model, _bot_route = resolve_model_or_tier(rt, bot_override, allow_fallback=True)
-            task_route = f"bot:{direct_bot.bot_id}" if _bot_route == "override" else f"bot:{direct_bot.bot_id}:{_bot_route}"
-        else:
-            turn_model, task_route = resolve_turn_model(rt, prompt)
+        turn_model, task_route, exact_selection = resolve_chat_turn_model(
+            rt,
+            prompt,
+            client_controls=client_controls,
+            session_model_override=session_model_override,
+            bot_override=bot_override,
+            direct_bot=direct_bot,
+            sensitive_local_required=sensitive_local_required,
+            routing_cfg=routing_cfg_pre,
+        )
     except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
         return provider_failure(exc)
     if isinstance(turn_model, UnconfiguredModel):
@@ -355,7 +393,13 @@ def _execute_turn_inner(
         return failure("local_model_required")
     if offline and images:
         return failure("offline_vision")
-    turn_model = guard_with_preflight(rt, turn_model, is_autonomous=False, allow_local_fallback=True)
+    turn_model = guard_with_preflight(
+        rt,
+        turn_model,
+        is_autonomous=False,
+        allow_local_fallback=not exact_selection,
+        allow_provider_failover=not exact_selection,
+    )
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", base_mod.name))
     routing_snapshot = rt.routing.load()

@@ -344,6 +344,14 @@ def resolve_served_omlx_model(model_id: str) -> str:
     return chosen
 
 
+def selection_is_exact(model_id: str | None, *, capability_tier: str = "") -> bool:
+    """A saved model id is exact. Capability tiers stay adaptive."""
+    if str(capability_tier or "").strip():
+        return False
+    raw = str(model_id or "").strip()
+    return bool(raw) and not is_capability_tier(raw)
+
+
 def build_runtime_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
     if model.startswith("chatgpt:"):
         return rt.plan_access.model(model)
@@ -398,7 +406,13 @@ def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_f
         return UnconfiguredModel()
     primary = build_runtime_model(rt, model=primary_id)
     _apply_model_reasoning_effort(rt, primary, primary_id, cfg)
-    if primary_id.startswith((*CLI_SUBSCRIPTION_PREFIXES, "xai-oauth:")) and allow_fallback:
+    # Pinned and explicit selections are the model the user asked for. Cross-provider
+    # subscription failover and the local fallback belong only to an unpinned adaptive route.
+    if (
+        not pinned
+        and allow_fallback
+        and primary_id.startswith((*CLI_SUBSCRIPTION_PREFIXES, "xai-oauth:"))
+    ):
         allow_sub_failover = True
         plan_access = getattr(rt, "plan_access", None)
         manager = getattr(plan_access, "manager", None)
@@ -454,6 +468,7 @@ def guard_with_preflight(
     *,
     is_autonomous: bool = False,
     allow_local_fallback: bool = True,
+    allow_provider_failover: bool = True,
 ) -> Any:
     """Wrap a ModelPort with the runtime central PreflightGate if configured."""
     gate = getattr(rt, "preflight_gate", None)
@@ -464,6 +479,7 @@ def guard_with_preflight(
         gate=gate,
         is_autonomous=is_autonomous,
         allow_local_fallback=allow_local_fallback,
+        allow_provider_failover=allow_provider_failover,
     )
 
 

@@ -34,6 +34,7 @@ from .turn_model_router import (
     guard_with_preflight,
     resolve_model_or_tier,
     resolve_turn_model,
+    selection_is_exact,
 )
 from .vision_inference_service import describe_images
 
@@ -379,20 +380,40 @@ def _resolve_member_model(
     session_model_override: str,
     offline: str,
 ) -> tuple[Any, str]:
+    tier = str(getattr(client_controls, "capability_tier", "") or "")
+    exact = False
     if client_controls.model:
+        exact = selection_is_exact(client_controls.model, capability_tier=tier)
         turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
     elif session_model_override:
-        turn_model, _ = resolve_model_or_tier(rt, session_model_override, allow_fallback=True)
+        exact = selection_is_exact(session_model_override, capability_tier=tier)
+        turn_model, _ = resolve_model_or_tier(rt, session_model_override, allow_fallback=not exact)
     elif member.model_override:
-        turn_model, _ = resolve_model_or_tier(rt, member.model_override, allow_fallback=True)
+        exact = selection_is_exact(member.model_override)
+        turn_model, _ = resolve_model_or_tier(rt, member.model_override, allow_fallback=not exact)
     else:
+        pinned_primary = ""
+        try:
+            cfg = rt.routing.load()
+            if bool(getattr(cfg, "primary_pinned", False)):
+                pinned_primary = str(getattr(cfg, "primary", "") or "")
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read pinned primary while resolving a group member model", exc_info=True)
+            pinned_primary = ""
+        exact = selection_is_exact(pinned_primary, capability_tier=tier)
         turn_model, _ = resolve_turn_model(rt, prompt)
 
     if isinstance(turn_model, UnconfiguredModel):
         return turn_model, ""
     if offline and not offline_model(turn_model):
         return None, "local_model_required"
-    turn_model = guard_with_preflight(rt, turn_model, is_autonomous=False, allow_local_fallback=True)
+    turn_model = guard_with_preflight(
+        rt,
+        turn_model,
+        is_autonomous=False,
+        allow_local_fallback=not exact,
+        allow_provider_failover=not exact,
+    )
     base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
     model_id = str(getattr(base_mod, "model_id", getattr(base_mod, "name", "")))
     return turn_model, model_id

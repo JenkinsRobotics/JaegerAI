@@ -309,6 +309,7 @@ class PreflightGate:
         *,
         is_autonomous: bool = False,
         allow_local_fallback: bool = True,
+        allow_provider_failover: bool = True,
         local_fallback_model: str | None = None,
         config: HybridRoutingConfig | None = None,
         now: float | None = None,
@@ -407,7 +408,8 @@ class PreflightGate:
             return decision
 
         if (
-            blocked_by in ("circuit_breaker", "rest_registry")
+            allow_provider_failover
+            and blocked_by in ("circuit_breaker", "rest_registry")
             and not is_autonomous
             and provider in {"codex", "agy", "agy-acp", "agy-gemini", "agy-claude", "grok", "claude", "gemini-cli"}
         ):
@@ -489,6 +491,7 @@ class PreflightGate:
         *,
         is_autonomous: bool = False,
         allow_local_fallback: bool = True,
+        allow_provider_failover: bool = True,
         local_fallback_model: str | None = None,
         config: HybridRoutingConfig | None = None,
         now: float | None = None,
@@ -498,6 +501,7 @@ class PreflightGate:
             model_id,
             is_autonomous=is_autonomous,
             allow_local_fallback=allow_local_fallback,
+            allow_provider_failover=allow_provider_failover,
             local_fallback_model=local_fallback_model,
             config=config,
             now=now,
@@ -567,6 +571,7 @@ def evaluate_preflight(
     config: HybridRoutingConfig | None = None,
     is_autonomous: bool = False,
     allow_local_fallback: bool = True,
+    allow_provider_failover: bool = True,
     local_fallback_model: str | None = None,
     now: float | None = None,
 ) -> PreflightDecision:
@@ -581,6 +586,7 @@ def evaluate_preflight(
         model_id,
         is_autonomous=is_autonomous,
         allow_local_fallback=allow_local_fallback,
+        allow_provider_failover=allow_provider_failover,
         local_fallback_model=local_fallback_model,
         config=config,
         now=now,
@@ -597,6 +603,7 @@ class PreflightGuardedModel:
         gate: PreflightGate,
         is_autonomous: bool = False,
         allow_local_fallback: bool = True,
+        allow_provider_failover: bool = True,
         local_fallback_model: str | None = None,
         model_builder: Callable[[str], Any] | None = None,
     ) -> None:
@@ -604,6 +611,7 @@ class PreflightGuardedModel:
         self._gate = gate
         self._is_autonomous = is_autonomous
         self._allow_local_fallback = allow_local_fallback
+        self._allow_provider_failover = allow_provider_failover
         self._local_fallback_model = local_fallback_model
         self._model_builder = model_builder
         self._fallback_cache: dict[str, Any] = {}
@@ -662,6 +670,7 @@ class PreflightGuardedModel:
             target_id,
             is_autonomous=self._is_autonomous,
             allow_local_fallback=self._allow_local_fallback,
+            allow_provider_failover=self._allow_provider_failover,
             local_fallback_model=self._local_fallback_model,
         )
         self.last_decision = decision
