@@ -28,7 +28,8 @@ _ROLE_CORE = {
 _DISPLACED = {
     "coder": "repo_map",
     "researcher": "apply_patch",
-    "systems_principal": "apply_patch",
+    # BUG-022: systems_principal pins apply_patch again and gives up load_workspace_skill.
+    "systems_principal": "load_workspace_skill",
     "research_strategist": "apply_patch",
 }
 
@@ -65,6 +66,8 @@ def test_memory_tool_and_core_tools_active_for_normal_workers(tmp_path: Path, ro
     assert "specialist_memory_recall" not in registered
     assert "specialist_memory_record" not in registered
     for name in _COMMON_CORE:
+        if name == _DISPLACED[role]:
+            continue
         if name == "search_files" or name in sent or name in registered:
             assert name in sent, (name, sorted(sent))
     for name in _ROLE_CORE[role]:
@@ -108,3 +111,15 @@ def test_combined_tool_records_and_recalls(tmp_path: Path) -> None:
     # content without a mode records; no arguments recalls.
     assert spec.handler({"content": "Second note", "key": "second"}).ok is True
     assert spec.handler({}).output["count"] == 2
+
+
+def test_systems_principal_keeps_apply_patch_with_memory_and_search_tools(tmp_path: Path) -> None:
+    """BUG-022: systems_principal keeps apply_patch active alongside specialist_memory, search_files and glob."""
+    registered, sent, _prompt, _specs, _loop = _run(tmp_path, "systems_principal")
+    assert "apply_patch" in registered
+    assert len(sent) <= 16, f"cap exceeded: {len(sent)}"
+    for name in ("apply_patch", "specialist_memory", "search_files", "glob", "edit_file", "self_health"):
+        assert name in sent, (name, sorted(sent))
+    # The slot given up is the skill loader; the deferred tool stays registered.
+    assert "load_workspace_skill" in registered
+    assert "load_workspace_skill" not in sent, sorted(sent)

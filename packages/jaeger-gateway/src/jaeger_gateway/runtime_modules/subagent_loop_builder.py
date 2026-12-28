@@ -178,7 +178,10 @@ class _SubagentToolsetRouter:
             _add(pinned)
 
         # 1b. Pin essential file/execution + research/audit tools before domain bulk-fill crowds them out
-        for core_worker_tool in ("read_file", "write_file", "shell", "load_workspace_skill"):
+        # BUG-022: systems_principal is a repair role, so it pins apply_patch in place of
+        # load_workspace_skill (the child skills index is already in its system prompt).
+        skill_or_patch = "apply_patch" if self._role == "systems_principal" else "load_workspace_skill"
+        for core_worker_tool in ("read_file", "write_file", "shell", skill_or_patch):
             _add(core_worker_tool)
         if self._role in ("reliability_auditor", "systems_principal", "ops", "devops"):
             _add("self_health")
