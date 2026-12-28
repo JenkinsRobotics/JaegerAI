@@ -152,6 +152,10 @@ export class ChatController {
         this.dispatch({ type: 'history', messages: [], sessionId: eventSid });
         return;
       }
+      // translateEvent maps message.complete (cleared: true) and session.cleared to history.
+      if (event.type === 'history') {
+        this.pendingClearSessions.delete(eventSid);
+      }
     }
     if (event.type === 'history') this.historySeq++;
     const wasDisconnected = event.type === 'connection' && event.state === 'open' && this.state.connection !== 'open';
@@ -620,6 +624,8 @@ export class ChatController {
       }
       return true;
     }
+    // A later normal turn must not inherit a pending /clear if its clear event was missed or arrived out of order.
+    this.pendingClearSessions.delete(sessionId);
     this.dispatch({ type: 'sent', sessionId, id, text: prompt, images: images?.length ? images : undefined, inputId });
     try {
       await this.gateway.send(sessionId, prompt, images?.length ? images : undefined, inputId);
