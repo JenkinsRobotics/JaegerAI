@@ -343,9 +343,6 @@ def self_health(
         ctx_stats = rt.store.count_messages_since_reset(resolve_dispatch_session_id(rt))
         gov = rt.governor.snapshot()
         local_models = _probe_local_model_health()
-        omlx_ok = bool(local_models["omlx_ok"])
-        mlx_ok = bool(local_models["mlx_available"])
-        local_model_ok = bool(local_models["local_model_ok"])
 
         launchd_info: dict[str, Any] = {"configured": False, "managed": None, "webui_host": os.environ.get("JAEGER_WEBUI_HOST") or ""}
         plist_path = launchd_gateway_plist(rt)
@@ -410,13 +407,8 @@ def self_health(
                 "summary": f"{store_health['claimed_jobs']} scheduled job(s) are in 'claimed' state.",
                 "recommended_action": "Run self_health(action='repair') to reconcile stuck jobs.",
             })
-        if not local_model_ok:
-            issues.append({
-                "code": "omlx_unreachable",
-                "severity": "error",
-                "summary": "Local oMLX server is unreachable at " + (local_models.get("omlx_base_url") or "the configured oMLX URL") + " and in-process MLX is unavailable.",
-                "recommended_action": "Start oMLX or install mlx-lm, then check model routing.",
-            })
+        if not local_models["local_model_ok"]:
+            issues.append({"code": "omlx_unreachable", "severity": "error", "summary": "Local oMLX server is unreachable at " + (local_models.get("omlx_base_url") or "the configured oMLX URL") + " and in-process MLX is unavailable.", "recommended_action": "Start oMLX or install mlx-lm, then check model routing."})
         if ctx_stats["active_context_messages"] >= 80:
             issues.append({
                 "code": "long_chat_context",
@@ -464,13 +456,10 @@ def self_health(
             "recent_turn_failures": recent_turn_failures,
             "context": ctx_stats,
             "launchd": launchd_info,
-            "omlx_ok": omlx_ok,
-            "mlx_available": mlx_ok,
-            "local_model_ok": local_model_ok,
-            # Compatibility alias: no in-repo reader uses ollama_ok. It now mirrors
-            # local oMLX/MLX health so an external reader of the old key does not
-            # observe an Ollama probe.
-            "ollama_ok": local_model_ok,
+            "omlx_ok": bool(local_models["omlx_ok"]),
+            "mlx_available": bool(local_models["mlx_available"]),
+            "local_model_ok": bool(local_models["local_model_ok"]),
+            "ollama_ok": bool(local_models["local_model_ok"]),  # compatibility alias of local oMLX/MLX health
             "issues": issues,
         }
 
@@ -491,6 +480,7 @@ def self_health(
                     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
                 actions_taken.append(f"wal_checkpoint:{label}")
             except Exception as exc:  # noqa: BLE001
+                log.debug("WAL checkpoint failed for %s", label, exc_info=True)
                 actions_taken.append(f"wal_checkpoint_failed:{label}:{exc}")
 
     reconciled_jobs = rt.store.reconcile_claimed_jobs(

@@ -793,11 +793,7 @@ def register_system_admin_routes(
     app.router.add_get("/v1/diagnostics/summary", diagnostics_summary)
     app.router.add_post("/v1/system/diagnostics-token/rotate", rotate_diag_token)
     app.router.add_get("/v1/system/provenance", get_system_provenance)
-    effective_status_port = status_port if is_module_status_enabled() else None
-    _register_module_manager_routes(
-        app,
-        ModuleManager(store.db_path.parent, toggles=modules, status_port=effective_status_port),
-    )
+    _register_module_manager_routes(app, ModuleManager(store.db_path.parent, toggles=modules, status_port=status_port if is_module_status_enabled() else None))
     return modules
 
 

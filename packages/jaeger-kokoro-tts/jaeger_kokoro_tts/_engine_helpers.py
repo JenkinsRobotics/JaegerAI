@@ -152,6 +152,7 @@ def ensure_short_espeak_paths() -> None:
     try:
         import espeakng_loader
     except ImportError:
+        _LOGGER.debug("espeakng_loader is not installed", exc_info=True)
         return  # not installed — kokoro's own import will fail loudly
 
     lib_path = espeakng_loader.get_library_path()
