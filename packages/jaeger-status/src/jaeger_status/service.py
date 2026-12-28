@@ -548,7 +548,7 @@ class ModuleStatusService:
                         resolved = pkg
                         break
             if not resolved:
-                results[name] = (True, "")
+                results[name] = (True, "unmapped tool; default allow")
                 continue
             status = statuses.get(resolved)
             if status is not None and status.health in _INELIGIBLE_HEALTH_STATES:

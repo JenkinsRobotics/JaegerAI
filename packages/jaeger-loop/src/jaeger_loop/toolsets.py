@@ -524,6 +524,7 @@ class DomainToolsetRouter:
                         [nm for nm in raw_avail if nm not in _PINNED_CORE_TOOLS]
                     )
                 except Exception:
+                    logging.getLogger(__name__).debug("batch filter_tools failed; falling back to per-tool check", exc_info=True)
                     batch_results = None
             for nm in raw_avail:
                 if nm in _PINNED_CORE_TOOLS:

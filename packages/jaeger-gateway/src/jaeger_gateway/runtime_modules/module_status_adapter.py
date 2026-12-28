@@ -406,21 +406,39 @@ class GatewayModuleStatusAdapter:
 
         return envelope
 
-    def ingest_on_disk_receipts(self) -> tuple[Any, ...]:
-        """Ingest committed readiness receipts under docs/evidence/receipts/*.json (D2)."""
-        if self._repo_root is None:
-            return ()
-        receipts_dir = self._repo_root / "docs" / "evidence" / "receipts"
-        if not receipts_dir.is_dir():
-            return ()
-        inserted: list[Any] = []
-        for path in sorted(receipts_dir.glob("*.json")):
-            try:
-                inserted.extend(self.ingestor.ingest_receipt_file(path))
-            except Exception:  # noqa: BLE001
-                logger.warning("Failed ingesting readiness receipt %s", path, exc_info=True)
-        return tuple(inserted)
+    def ingest_on_disk_receipts(self, receipts_dir: Path | None = None) -> int:
+        """Ingest on-disk readiness and per-package test receipts at startup (wiring D2 / ci D2)."""
+        if receipts_dir is not None:
+            candidate_dirs = [Path(receipts_dir)]
+        else:
+            candidate_dirs = [self._repo_root / "docs" / "evidence" / "receipts"]
+            state_dir = getattr(self._rt, "state_dir", None)
+            if state_dir is not None:
+                candidate_dirs.append(Path(state_dir) / "evidence" / "receipts")
+            env_dir = str(os.environ.get("JAEGER_MODULE_STATUS_RECEIPTS_DIR") or "").strip()
+            if env_dir:
+                candidate_dirs.append(Path(env_dir).expanduser())
 
+        total = 0
+        seen_files: set[Path] = set()
+        for target_dir in candidate_dirs:
+            if not target_dir.is_dir():
+                continue
+            for receipt_file in sorted(target_dir.glob("*.json")):
+                resolved_file = receipt_file.resolve()
+                if resolved_file in seen_files:
+                    continue
+                seen_files.add(resolved_file)
+                try:
+                    inserted = self.ingestor.ingest_receipt_file(receipt_file)
+                    total += len(inserted)
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "On-disk receipt ingestion skipped for %s",
+                        receipt_file,
+                        exc_info=True,
+                    )
+        return total
     def _global_record_to_envelope(self, rec: Any) -> EventEnvelope | None:
         if isinstance(rec, EventEnvelope):
             return rec

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 import re
 import tomllib
 from pathlib import Path
@@ -232,10 +233,19 @@ def _is_excluded_rel_path(rel_path: Path) -> bool:
     return False
 
 
+_PACKAGE_HASH_CACHE_LOCK = threading.Lock()
+_PACKAGE_HASH_CACHE: dict[str, tuple[tuple[tuple[str, int, int], ...], str]] = {}
+
+
 def compute_package_content_hash(package_dir: Path) -> str:
-    """Compute a deterministic SHA-256 hex digest over all real source, manifests, and tests."""
+    """Compute a deterministic SHA-256 hex digest over all real source, manifests, and tests.
+
+    Uses a stat-signature cache (rel_posix, st_size, st_mtime_ns) so repeated
+    evaluations avoid re-reading unchanged files while invalidating immediately
+    on any file edit, addition, or deletion.
+    """
     root = Path(package_dir)
-    files: list[tuple[str, Path]] = []
+    files: list[tuple[str, Path, int, int]] = []
 
     if root.is_dir():
         for file_path in root.rglob("*"):
@@ -244,12 +254,20 @@ def compute_package_content_hash(package_dir: Path) -> str:
             rel = file_path.relative_to(root)
             if _is_excluded_rel_path(rel):
                 continue
-            files.append((rel.as_posix(), file_path))
+            st = file_path.stat()
+            files.append((rel.as_posix(), file_path, st.st_size, st.st_mtime_ns))
 
     files.sort(key=lambda item: item[0])
+    cache_key = str(root.resolve()) if root.exists() else str(root)
+    sig = tuple((rel_posix, size, mtime_ns) for rel_posix, _, size, mtime_ns in files)
+
+    with _PACKAGE_HASH_CACHE_LOCK:
+        cached = _PACKAGE_HASH_CACHE.get(cache_key)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
 
     hasher = hashlib.sha256()
-    for rel_posix, file_path in files:
+    for rel_posix, file_path, _, _ in files:
         content = file_path.read_bytes()
         hasher.update(rel_posix.encode("utf-8"))
         hasher.update(b"\x00")
@@ -258,7 +276,10 @@ def compute_package_content_hash(package_dir: Path) -> str:
         hasher.update(content)
         hasher.update(b"\x00")
 
-    return hasher.hexdigest()
+    digest = hasher.hexdigest()
+    with _PACKAGE_HASH_CACHE_LOCK:
+        _PACKAGE_HASH_CACHE[cache_key] = (sig, digest)
+    return digest
 
 
 def discover_repo_packages(repo_root: Path) -> tuple[str, ...]:

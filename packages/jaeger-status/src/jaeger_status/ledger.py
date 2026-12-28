@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -20,6 +21,14 @@ from jaeger_contracts import (
 )
 
 DEFAULT_LEDGER_PATH: Path = Path.home() / ".jaeger" / "module_status.sqlite3"
+
+
+def default_ledger_path() -> Path:
+    """Resolve the default ledger path: JAEGER_STATE_DIR first, then ~/.jaeger."""
+    raw_state = str(os.environ.get("JAEGER_STATE_DIR") or "").strip()
+    if raw_state:
+        return Path(raw_state).expanduser() / "module_status.sqlite3"
+    return Path.home() / ".jaeger" / "module_status.sqlite3"
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS evidence (
@@ -149,7 +158,7 @@ class EvidenceLedger:
         self._closed = False
 
         if db_path is None:
-            resolved_path: Path | str = DEFAULT_LEDGER_PATH
+            resolved_path: Path | str = default_ledger_path()
         elif isinstance(db_path, str) and db_path == ":memory:":
             resolved_path = ":memory:"
         else:
