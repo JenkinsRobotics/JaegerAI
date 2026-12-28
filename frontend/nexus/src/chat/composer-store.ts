@@ -1,8 +1,9 @@
 // Lifted per-thread composer store (Spec §D.3).
 // Preserves draft text, caret selection, attachments, images, queued prompts, model and effort
-// across fold/unfold, rotation, Split View, Slide Over, resize. Only text, caret and overrides survive WebView reload.
+// across fold/unfold, rotation, Split View, Slide Over, resize. Text, caret and overrides survive WebView reload in sessionStorage; queued prompts survive in localStorage (BUG-015).
 import type { Attachment } from './bar.ts';
 import type { Effort } from './composer-model.ts';
+import { defaultQueueStorage, loadQueuedMessages, saveQueuedMessages } from './queuedMessagesStorage.ts';
 
 export type QueuedMessage = { sid: string; prompt: string; images: string[]; inputId?: string };
 
@@ -58,8 +59,19 @@ export class ComposerDraftStore {
   private readonly listeners = new Set<() => void>();
   private readonly storage: StorageLike | null;
 
-  constructor(storage?: StorageLike | null) {
+  private readonly queueStorage: StorageLike | null;
+  /** Sessions whose persisted queue has been read once; later reads trust memory. */
+  private readonly queueHydrated = new Set<string>();
+
+  /**
+   * `storage` backs draft text (sessionStorage by default). `queueStorage` backs unsubmitted
+   * queued messages (localStorage by default, BUG-015). When a caller injects draft storage
+   * (tests), the queue uses that same storage unless `queueStorage` is given explicitly, so
+   * injected stores stay isolated from the real browser storage.
+   */
+  constructor(storage?: StorageLike | null, queueStorage?: StorageLike | null) {
     this.storage = storage === undefined ? defaultStorage() : storage;
+    this.queueStorage = queueStorage !== undefined ? queueStorage : storage === undefined ? defaultQueueStorage() : storage;
   }
 
   private key(sessionId?: string | null): string {
@@ -72,8 +84,25 @@ export class ComposerDraftStore {
     if (existing) return existing;
     const restored = this.loadFromStorage(k);
     const draft = restored ?? emptyThreadDraft();
-    this.drafts.set(k, draft);
-    return draft;
+    this.drafts.set(k, this.hydrateQueue(k, draft));
+    return this.drafts.get(k)!;
+  }
+
+  /**
+   * Restore a session's persisted queue if it has not been read yet (mount or session switch).
+   * Once a session is hydrated, its in-memory queue is authoritative, so this never overwrites
+   * live state and never writes another session's queue into storage.
+   */
+  restoreQueuedMessages(sessionId: string | null | undefined): ThreadDraft {
+    return this.get(sessionId);
+  }
+
+  private hydrateQueue(k: string, draft: ThreadDraft): ThreadDraft {
+    if (this.queueHydrated.has(k)) return draft;
+    this.queueHydrated.add(k);
+    if (draft.queue.length) return draft;
+    const stored = loadQueuedMessages(k, this.queueStorage);
+    return stored.length ? { ...draft, queue: stored } : draft;
   }
 
   update(sessionId: string | null | undefined, updater: (prev: ThreadDraft) => ThreadDraft): ThreadDraft {
@@ -82,7 +111,9 @@ export class ComposerDraftStore {
     const next = updater(prev);
     if (next === prev) return prev;
     this.drafts.set(k, next);
+    this.queueHydrated.add(k);
     this.saveToStorage(k, next);
+    if (next.queue !== prev.queue) saveQueuedMessages(k, next.queue, this.queueStorage);
     this.emit();
     return next;
   }
@@ -127,8 +158,12 @@ export class ComposerDraftStore {
     const cleared = emptyThreadDraft();
     this.drafts.set(this.key(null), cleared);
     this.drafts.set(this.key(id), next);
+    this.queueHydrated.add(this.key(null));
+    this.queueHydrated.add(this.key(id));
     this.saveToStorage(this.key(null), cleared);
     this.saveToStorage(this.key(id), next);
+    saveQueuedMessages(this.key(null), cleared.queue, this.queueStorage);
+    saveQueuedMessages(this.key(id), next.queue, this.queueStorage);
     this.emit();
     return next;
   }

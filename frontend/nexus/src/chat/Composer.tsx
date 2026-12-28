@@ -92,6 +92,11 @@ const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
 
 export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
   const sid = state.sessionId;
+  // BUG-015: restore this session's persisted queued messages on mount and on session switch.
+  // Declared before the store subscription reads the draft so the first render already sees them.
+  // Restoration only fills a session that has not been read yet, so switching sessions never
+  // writes the previous session's in-memory queue over the new session's stored queue.
+  composerDraftStore.restoreQueuedMessages(sid);
   const draft = useSyncExternalStore(
     composerDraftStore.subscribe,
     () => composerDraftStore.get(sid),
