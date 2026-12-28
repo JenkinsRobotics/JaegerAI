@@ -303,13 +303,25 @@ def _resolve_entry_file(entry: dict[str, Any], scan: dict[str, Any]) -> str | No
     return None
 
 
-
 def _handler_defined(path: str, handler: str) -> bool:
     file_path = REPO_ROOT / path
     if not file_path.is_file() or not handler:
         return False
     text = file_path.read_text(encoding="utf-8", errors="replace")
-    return f"def {handler}" in text or f"async def {handler}" in text
+    if re.search(r"\bdef\s+" + re.escape(handler) + r"\b", text):
+        return True
+    for name in re.findall(r"\bdef\s+([A-Za-z_][A-Za-z0-9_]*)", text):
+        if name.endswith("_" + handler) or handler in name.split("_"):
+            return True
+    return False
+
+def _route_registered(path: str, entry_name: str) -> bool:
+    route = entry_name.split(" ", 1)[1] if " " in entry_name else ""
+    file_path = REPO_ROOT / path
+    if not route or route == "/" or not file_path.is_file():
+        return False
+    text = re.sub(r"\{[^}]+\}", "{}", file_path.read_text(encoding="utf-8", errors="replace"))
+    return _norm_path(route) in text
 
 
 def _established_owner_drift(entry: dict[str, Any], scan: dict[str, Any]) -> str | None:
@@ -325,7 +337,13 @@ def _established_owner_drift(entry: dict[str, Any], scan: dict[str, Any]) -> str
         return None
     handler = str(own.get("handler") or "")
     if handler and handler not in {"native", "ticket"}:
-        if _handler_defined(matched, handler) and not _handler_defined(str(recorded), handler):
+        matched_has = _handler_defined(matched, handler) or (
+            entry.get("surface") == "Web routes" and _route_registered(matched, str(entry.get("name") or ""))
+        )
+        recorded_has = _handler_defined(str(recorded), handler) or (
+            entry.get("surface") == "Web routes" and _route_registered(str(recorded), str(entry.get("name") or ""))
+        )
+        if matched_has and not recorded_has:
             return (
                 f"{entry['surface']} {entry['name']}: established owner {recorded} "
                 f"does not define handler {handler}, source registers it in {matched}"
