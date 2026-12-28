@@ -6,7 +6,7 @@ import { classifyMessage, type MessageClassification } from './routine-filter.ts
 
 export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
 export type ToolStatus = 'running' | 'complete' | 'error';
-export type ToolCall = { callId: string; tool: string; status: ToolStatus; args?: unknown; output?: string; error?: string };
+export type ToolCall = { callId: string; tool: string; status: ToolStatus; args?: unknown; argsDelta?: string; output?: string; error?: string; durationMs?: number };
 
 /** The reply being streamed. Answer and reasoning are appended separately; tool calls pair up by callId. */
 export type ReplyDraft = { requestId: string; kind: string; prompt?: string; answer: string; reasoning: string; tools: ToolCall[] };
@@ -83,7 +83,7 @@ export function emptyState(): ChatState {
 
 const SCOPED = new Set<ChatAction['type']>([
   'coordination.stream',
-  'connection', 'history', 'message.delta', 'tool.start', 'tool.complete', 'request.open', 'message.complete', 'turn.state',
+  'connection', 'history', 'message.delta', 'tool.delta', 'tool.start', 'tool.complete', 'run.steered', 'request.open', 'message.complete', 'turn.state',
   'todo.updated', 'session.mode_changed', 'session.mode.loaded', 'error',
   'sent', 'send.failed', 'resend.failed', 'stopped',
 ]);
@@ -270,20 +270,82 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return setDraft(state, action.requestId, { [key]: (d ? d[key] : '') + action.delta });
     }
 
+    case 'tool.delta': {
+      if (!action.delta) return state;
+      const key = action.callId || ('__streaming_step_' + (action.step ?? 0));
+      const d = state.pending;
+      const existing = d?.tools.find((t) => t.callId === key);
+      const nextCall: ToolCall = existing
+        ? { ...existing, ...(action.tool ? { tool: action.tool } : {}), argsDelta: (existing.argsDelta ?? '') + action.delta }
+        : { callId: key, tool: action.tool || 'tool', status: 'running', argsDelta: action.delta };
+      const tools = existing
+        ? d!.tools.map((t) => (t.callId === key ? nextCall : t))
+        : [...(d?.tools ?? []), nextCall];
+      return setDraft(state, action.requestId || undefined, { tools });
+    }
+
     case 'tool.start': {
       const call: ToolCall = { callId: action.callId, tool: action.tool, status: 'running', args: action.args };
       const d = state.pending;
-      const tools = d && d.tools.some((t) => t.callId === action.callId) ? d.tools.map((t) => (t.callId === action.callId ? call : t)) : [...(d?.tools ?? []), call];
+      const baseTools = (d?.tools ?? []).filter((t) => !t.callId.startsWith('__streaming_step_'));
+      const tools = baseTools.some((t) => t.callId === action.callId)
+        ? baseTools.map((t) => (t.callId === action.callId ? call : t))
+        : [...baseTools, call];
       return setDraft(state, undefined, { tools });
     }
 
     case 'tool.complete': {
-      const call: ToolCall = { callId: action.callId, tool: action.tool, status: action.error ? 'error' : 'complete', output: action.output, error: action.error };
+      const call: ToolCall = {
+        callId: action.callId,
+        tool: action.tool,
+        status: action.error ? 'error' : 'complete',
+        output: action.output,
+        error: action.error,
+        ...(action.durationMs !== undefined ? { durationMs: action.durationMs } : {}),
+      };
       const d = state.pending;
       const found = d?.tools.some((t) => t.callId === action.callId) ?? false;
       // A complete pairs up with its start: the card keeps its position and arguments and gains the result.
-      const tools = found ? d!.tools.map((t) => (t.callId === action.callId ? { ...t, status: call.status, output: call.output, error: call.error } : t)) : [...(d?.tools ?? []), call];
+      const tools = found
+        ? d!.tools.map((t) => (t.callId === action.callId ? { ...t, status: call.status, output: call.output, error: call.error, ...(call.durationMs !== undefined ? { durationMs: call.durationMs } : {}) } : t))
+        : [...(d?.tools ?? []), call];
       return setDraft(state, undefined, { tools });
+    }
+
+    case 'run.steered': {
+      const content = action.prompt.trim();
+      if (!content) return state;
+      const canonicalId = action.messageId || (action.receiptId ? 'steer:' + action.receiptId : 'steer:' + (action.requestId || 'live') + ':' + (action.createdAt ?? Date.now()));
+      const dupIndex = state.rows.findIndex((r) => {
+        if (r.kind !== 'message' || r.role !== 'user') return false;
+        if (action.messageId && r.id === action.messageId) return true;
+        if (r.id === canonicalId) return true;
+        const meta = r.metadata;
+        if (action.receiptId && typeof meta?.receipt_id === 'string' && meta.receipt_id === action.receiptId) return true;
+        if (meta?.steered === true && r.content.trim() === content && (!action.requestId || meta?.parent_request_id === action.requestId)) return true;
+        return false;
+      });
+      if (dupIndex >= 0) {
+        const existing = state.rows[dupIndex];
+        if (existing.kind === 'message' && action.messageId && existing.id !== action.messageId) {
+          const rows = state.rows.map((r, i) => (i === dupIndex ? { ...existing, id: action.messageId! } : r));
+          return { ...state, rows };
+        }
+        return state;
+      }
+      const steeredRow: MessageRow = {
+        kind: 'message',
+        id: canonicalId,
+        role: 'user',
+        content,
+        createdAt: action.createdAt ?? Date.now() / 1000,
+        metadata: {
+          steered: true,
+          ...(action.requestId ? { parent_request_id: action.requestId } : {}),
+          ...(action.receiptId ? { receipt_id: action.receiptId } : {}),
+        },
+      };
+      return { ...state, rows: [...state.rows, steeredRow] };
     }
 
     case 'request.open': {

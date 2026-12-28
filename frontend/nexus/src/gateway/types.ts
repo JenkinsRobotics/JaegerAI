@@ -188,7 +188,9 @@ export type GatewayEvent =
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
   | { type: 'history'; messages: HistoryMessage[] }
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
-  | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string }
+  | { type: 'tool.delta'; callId?: string; tool?: string; step?: number; delta: string; requestId?: string }
+  | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string; durationMs?: number }
+  | { type: 'run.steered'; prompt: string; requestId?: string; messageId?: string; receiptId?: string; createdAt?: number }
   | {
       type: 'request.open';
       requestId: string;

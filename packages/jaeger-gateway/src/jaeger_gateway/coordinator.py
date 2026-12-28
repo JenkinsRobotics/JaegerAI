@@ -189,10 +189,14 @@ class RunCoordinator:
                 if existing_only:
                     receipt = uuid.uuid4().hex
                     def applied():
-                        self._safe_append_message(session_id, "user", cleaned,
+                        msg_id = self._safe_append_message(session_id, "user", cleaned,
                             metadata={"steered": True, "parent_request_id": active_rid, "receipt_id": receipt})
                         self._hub.publish(session_id, "steer.applied", {
-                            "request_id": active_rid, "receipt_id": receipt, "prompt": cleaned,
+                            "request_id": active_rid,
+                            "receipt_id": receipt,
+                            "prompt": cleaned,
+                            "message_id": msg_id,
+                            "created_at": time.time(),
                         }, generation=active_gen)
                     mailbox.post(cleaned, priority=MailPriority.STEER, sender="owner", on_applied=applied)
                     return {"ok": True, "steered": True, "receipt_id": receipt, "session_id": session_id,

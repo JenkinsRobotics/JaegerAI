@@ -267,25 +267,110 @@
 
 .nx-chat-tools { display: flex; flex-direction: column; gap: 4px; }
 .nx-chat-tool {
-  display: grid;
-  grid-template-columns: auto auto auto 1fr;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
+  display: flex;
+  flex-direction: column;
   font-size: 12px;
   border-radius: var(--nx-chat-radius);
   background: var(--nx-chat-inset);
   border: 1px solid var(--nx-chat-border-subtle);
   color: var(--nx-chat-soft);
+  overflow: hidden;
 }
-.nx-chat-tool-icon { display: inline-flex; color: var(--nx-chat-faint); }
-.nx-chat-tool-name { font-weight: 600; font-family: var(--nx-chat-mono); font-size: 12px; }
-.nx-chat-tool-status { display: inline-flex; align-items: center; gap: 6px; color: var(--nx-chat-faint); }
+.nx-chat-tool-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  min-width: 0;
+}
+.nx-chat-tool-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: calc(var(--nx-chat-radius) - 2px);
+}
+.nx-chat-tool-toggle:hover { color: var(--nx-chat-text); }
+.nx-chat-tool-toggle:focus-visible { outline: 2px solid var(--nx-chat-accent); outline-offset: 1px; }
+.nx-chat-tool-chevron { display: inline-flex; color: var(--nx-chat-faint); flex-shrink: 0; }
+.nx-chat-tool-icon { display: inline-flex; color: var(--nx-chat-faint); flex-shrink: 0; }
+.nx-chat-tool-name { font-weight: 600; font-family: var(--nx-chat-mono); font-size: 12px; flex-shrink: 0; }
+.nx-chat-tool-status { display: inline-flex; align-items: center; gap: 6px; color: var(--nx-chat-faint); flex-shrink: 0; }
+.nx-chat-tool-duration { color: var(--nx-chat-faint); font-family: var(--nx-chat-mono); font-size: 11px; flex-shrink: 0; }
 .nx-chat-tool-complete .nx-chat-tool-status { color: var(--nx-chat-ok); }
 .nx-chat-tool-error { border-color: var(--nx-chat-error); }
 .nx-chat-tool-error .nx-chat-tool-status { color: var(--nx-chat-error); }
-.nx-chat-tool-detail { color: var(--nx-chat-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--nx-chat-mono); font-size: 11.5px; }
-.nx-chat-tool-error-text { color: var(--nx-chat-error); grid-column: 1 / -1; }
+.nx-chat-tool-detail { color: var(--nx-chat-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--nx-chat-mono); font-size: 11.5px; min-width: 0; }
+.nx-chat-tool-error-inline { color: var(--nx-chat-error); }
+.nx-chat-tool-error-text { color: var(--nx-chat-error); }
+.nx-chat-tool-drawer {
+  border-top: 1px solid var(--nx-chat-border-subtle);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--nx-chat-surface, transparent);
+}
+.nx-chat-tool-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--nx-chat-faint);
+}
+.nx-chat-tool-callid { font-family: var(--nx-chat-mono); opacity: 0.85; }
+.nx-chat-tool-section { display: flex; flex-direction: column; gap: 4px; }
+.nx-chat-tool-section-label { font-size: 11px; font-weight: 600; color: var(--nx-chat-dim); text-transform: uppercase; letter-spacing: 0.03em; }
+.nx-chat-tool-section-label-error { color: var(--nx-chat-error); }
+.nx-chat-tool-files { display: flex; flex-wrap: wrap; gap: 4px; }
+.nx-chat-tool-file-chip {
+  font-family: var(--nx-chat-mono);
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--nx-chat-inset);
+  border: 1px solid var(--nx-chat-border-subtle);
+  color: var(--nx-chat-soft);
+}
+.nx-chat-tool-pre {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--nx-chat-inset);
+  border: 1px solid var(--nx-chat-border-subtle);
+  font-family: var(--nx-chat-mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--nx-chat-soft);
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 260px;
+  overflow: auto;
+}
+.nx-chat-tool-pre-error { border-color: var(--nx-chat-error); color: var(--nx-chat-error); }
+.nx-chat-tool-empty { font-size: 11.5px; color: var(--nx-chat-faint); }
+.nx-chat-steer-badge {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--nx-chat-inset);
+  border: 1px solid var(--nx-chat-border-subtle);
+  color: var(--nx-chat-accent);
+}
 .nx-chat-spinner {
   width: 10px;
   height: 10px;

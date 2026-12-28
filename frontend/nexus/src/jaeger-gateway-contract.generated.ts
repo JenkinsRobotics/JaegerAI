@@ -208,6 +208,16 @@ export interface RequestRespondResult {
   status: string;
 }
 
+export interface RunSteeredPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  prompt: string;
+  message_id?: number | null;
+  receipt_id?: string | null;
+  created_at: number;
+}
+
 export interface RuntimeDescribeParams {
 }
 
@@ -414,6 +424,16 @@ export interface ToolCompletePayload {
   duration_ms?: number;
 }
 
+export interface ToolDeltaPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  call_id?: string;
+  tool_name?: string;
+  step?: number;
+  delta?: string;
+}
+
 export interface ToolStartPayload {
   session_id: string;
   request_id: string;
@@ -493,12 +513,14 @@ export interface GatewayEventMap {
   "message.delta": MessageDeltaPayload;
   "request.cancel": RequestCancelPayload;
   "request.open": RequestOpenPayload;
+  "run.steered": RunSteeredPayload;
   "scheduled.result": ScheduledResultPayload;
   "session.mode_changed": SessionModeChangedPayload;
   "session.updated": SessionUpdatedPayload;
   "settings.updated": SettingsUpdatedPayload;
   "todo.updated": TodoUpdatedPayload;
   "tool.complete": ToolCompletePayload;
+  "tool.delta": ToolDeltaPayload;
   "tool.start": ToolStartPayload;
   "turn.recovery_wait": TurnRecoveryWaitPayload;
   "turn.state": TurnStatePayload;

@@ -159,7 +159,8 @@ def append_bot_dm_message(
         except Exception:  # noqa: BLE001
             logger.debug("Suppressed exception", exc_info=True)
         return msg_id
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("append_bot_dm_message failed for bot=%s: %s", bot_id, exc, exc_info=True)
         return None
 
 

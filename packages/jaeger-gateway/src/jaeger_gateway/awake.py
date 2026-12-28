@@ -166,7 +166,7 @@ class AwakeRepository:
         fingerprint = hashlib.sha256(
             json.dumps(command, sort_keys=True).encode()
         ).hexdigest()
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             prior = conn.execute(
                 "SELECT * FROM awake_operations WHERE agent=? AND operation_id=?",
@@ -221,7 +221,7 @@ class AwakeRepository:
 
     def reserve_check(self, revision: int, trigger: str, started: float) -> str | None:
         """Recheck mutable state under the writer lock. A crash still costs a slot."""
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             state = _read(conn)
             if state["revision"] != revision or state["state"] != "awake":
@@ -238,7 +238,7 @@ class AwakeRepository:
         return None
 
     def finish_check(self, started: float, decision: str) -> None:
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             updated = conn.execute(
                 """UPDATE awake_checks SET decision=? WHERE agent=? AND started=? AND decision='admitted'""",
                 (decision, AGENT, started),
@@ -303,5 +303,5 @@ class AwakeRepository:
             return awake_journal.page(conn, AGENT, **filters)
 
     def change_journal(self, command: dict[str, Any]) -> bool:
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             return awake_journal.change(conn, AGENT, command)

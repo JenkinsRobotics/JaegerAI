@@ -64,6 +64,16 @@ class ToolStartPayload(Payload):
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
 
 
+class ToolDeltaPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    call_id: str = ""
+    tool_name: str = ""
+    step: int = 0
+    delta: str = ""
+
+
 class ToolCompletePayload(Payload):
     session_id: str
     request_id: str
@@ -75,6 +85,16 @@ class ToolCompletePayload(Payload):
     output_preview: str = ""
     error: str | None = None
     duration_ms: int = 0
+
+
+class RunSteeredPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    prompt: str
+    message_id: int | None = None
+    receipt_id: str | None = None
+    created_at: float
 
 
 class TurnStatePayload(Payload):
@@ -171,8 +191,10 @@ gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handsha
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
 gateway_event("scheduled.result", payload=ScheduledResultPayload, doc="A routine result was committed to the originating chat.")
+gateway_event("tool.delta", payload=ToolDeltaPayload, doc="Incremental streamed tool-call argument delta prior to execution.")
 gateway_event("tool.start", payload=ToolStartPayload, doc="Notification that an agent tool invocation has started.")
 gateway_event("tool.complete", payload=ToolCompletePayload, doc="Notification that an agent tool invocation has finished.")
+gateway_event("run.steered", payload=RunSteeredPayload, doc="A live steering instruction was applied to an active turn.")
 gateway_event("turn.state", payload=TurnStatePayload, doc="Authoritative session execution state transition.")
 gateway_event("turn.recovery_wait", payload=TurnRecoveryWaitPayload, doc="Visible transient provider backoff countdown.")
 gateway_event("request.open", payload=RequestOpenPayload, doc="A new interactive approval or clarification prompt is open.")
@@ -191,6 +213,7 @@ __all__ = [
     "MessageDeltaPayload",
     "RequestCancelPayload",
     "RequestOpenPayload",
+    "RunSteeredPayload",
     "ScheduledResultPayload",
     "SessionModeChangedPayload",
     "SessionUpdatedPayload",
@@ -198,6 +221,7 @@ __all__ = [
     "TodoStepItem",
     "TodoUpdatedPayload",
     "ToolCompletePayload",
+    "ToolDeltaPayload",
     "ToolStartPayload",
     "TurnRecoveryWaitPayload",
     "TurnStatePayload",

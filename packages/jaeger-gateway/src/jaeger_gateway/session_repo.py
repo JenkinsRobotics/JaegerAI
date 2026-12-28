@@ -255,7 +255,34 @@ class SessionRepository:
                 (status, status, time.time(), session_id),
             )
 
+    @staticmethod
+    def _is_transient_sqlite_error(exc: sqlite3.OperationalError) -> bool:
+        msg = str(exc).lower()
+        return any(tok in msg for tok in ("vtable constructor failed", "database is locked", "database table is locked", "busy"))
+
     def append_message(
+        self,
+        session_id: str,
+        role: str,
+        content: str,
+        *,
+        metadata: Mapping[str, Any] | None = None,
+        handoff_target: tuple[float, str] | None = None,
+    ) -> int:
+        last_exc: sqlite3.OperationalError | None = None
+        for attempt in range(3):
+            try:
+                return self._append_message_once(
+                    session_id, role, content, metadata=metadata, handoff_target=handoff_target,
+                )
+            except sqlite3.OperationalError as exc:
+                if not self._is_transient_sqlite_error(exc) or attempt >= 2:
+                    raise
+                last_exc = exc
+                time.sleep(0.025 * (attempt + 1))
+        raise last_exc  # pragma: no cover
+
+    def _append_message_once(
         self,
         session_id: str,
         role: str,

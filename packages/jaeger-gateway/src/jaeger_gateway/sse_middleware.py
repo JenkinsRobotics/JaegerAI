@@ -92,6 +92,13 @@ class _SseLoopMiddleware:
             if callable(liveness_touch):
                 liveness_touch("stream_delta")
             if kind == "tool_call":
+                if delta:
+                    self._hub.publish(
+                        self._session_id,
+                        "tool.delta",
+                        {"delta": delta, "step": ctx.step},
+                        generation=self._generation,
+                    )
                 return
             if kind != "thinking" and delta:
                 ctx.metadata["_streamed_answer_on_call"] = True

@@ -270,10 +270,10 @@ class StoreDatabase:
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
+        conn = sqlite3.connect(str(self.db_path), timeout=15.0)
         try:
             conn.row_factory = sqlite3.Row
-            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA busy_timeout=15000;")
             conn.execute("PRAGMA foreign_keys=ON;")
             conn.create_function(
                 "result_json_is_complete", 1, _result_json_is_complete, deterministic=True
@@ -285,6 +285,8 @@ class StoreDatabase:
 
     def init_db(self) -> None:
         with self._lock, self.connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
             conn.executescript(WORK_REVIEW_SCHEMA)
             conn.executescript(_CORE_SCHEMA)
             conn.executescript(AWAKE_SCHEMA)

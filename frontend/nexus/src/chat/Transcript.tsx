@@ -1,12 +1,13 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { Check, ChevronDown, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
 import { CoordinationCard } from './CoordinationCard.tsx';
 import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
+import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } from './tool-card-model.ts';
 import type { RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import { summarizeAlertPill } from './routine-filter.ts';
 import { groupTranscriptRows } from './handoffs.ts';
@@ -423,9 +424,11 @@ const RowView = memo(function RowView({
     if (row.classification === 'alert') return <AlertPillRow row={row} onOpenActivity={onOpenActivity} />;
     // handoff rows grouped in Transcript
     if (row.role === 'user') {
+      const isSteered = row.metadata?.steered === true;
       return (
-        <div className="nx-chat-row nx-chat-row-user" data-message-id={row.id}>
+        <div className={'nx-chat-row nx-chat-row-user' + (isSteered ? ' nx-chat-row-steered' : '')} data-message-id={row.id}>
           <div className="nx-chat-bubble">
+            {isSteered ? <span className="nx-chat-steer-badge">Steered</span> : null}
             {row.images?.length ? <div className="nx-chat-attachments">{row.images.map((src, i) => <img key={i} src={src} alt={`attachment ${i + 1}`} />)}</div> : null}
             <div className="nx-chat-user-text">{row.content}</div>
           </div>
@@ -540,32 +543,85 @@ function ReplyView({
 }
 
 
-function hasDisplayArgs(args: unknown): boolean {
-  if (args === undefined || args === null || args === '') return false;
-  if (typeof args === 'object' && !Array.isArray(args)) {
-    return Object.keys(args as Record<string, unknown>).length > 0;
-  }
-  return true;
-}
-
-function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
+export function ToolCard({ tool, onOpenReview }: { tool: ToolCall; onOpenReview?: () => void }) {
+  const [expanded, setExpanded] = useState(false);
   const label = tool.status === 'running' ? 'Running' : tool.status === 'error' ? 'Failed' : 'Done';
   const showPopOut = Boolean(onOpenReview && isWorkspaceFileTool(tool.tool));
-  const argsSummary = hasDisplayArgs(tool.args) ? summarize(tool.args) : '';
+  const argsSummary = hasDisplayArgs(tool.args)
+    ? summarize(tool.args)
+    : tool.argsDelta
+      ? summarize(tool.argsDelta)
+      : '';
+  const durationLabel = formatToolDuration(tool.durationMs);
+  const formattedArgs = formatToolArgs(tool.args, tool.argsDelta);
+  const files = extractToolFiles(tool.args);
+  const hasDrawerContent = Boolean(formattedArgs || tool.output || tool.error || files.length > 0 || durationLabel);
+  const drawerId = 'nx-tool-drawer-' + tool.callId.replace(/[^a-zA-Z0-9_-]/g, '_');
+
   return (
-    <div className={`nx-chat-tool nx-chat-tool-${tool.status}`}>
-      <span className="nx-chat-tool-icon"><Wrench size={13} /></span>
-      <span className="nx-chat-tool-name">{tool.tool}</span>
-      <span className="nx-chat-tool-status">{tool.status === 'running' ? <span className="nx-chat-spinner" /> : null}{label}</span>
-      {argsSummary && tool.status === 'running' ? <span className="nx-chat-tool-detail">{argsSummary}</span> : null}
-      {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
-      {showPopOut ? (
-        <button type="button" className="jg-popout-btn" onClick={onOpenReview} aria-label={`Inspect ${tool.tool} in right panel`}>
-          <PanelRight size={11} aria-hidden="true" />
-          <span>Open in right panel</span>
+    <div className={'nx-chat-tool nx-chat-tool-' + tool.status + (expanded ? ' nx-chat-tool-expanded' : '')}>
+      <div className="nx-chat-tool-header">
+        <button
+          type="button"
+          className="nx-chat-tool-toggle"
+          aria-expanded={expanded}
+          aria-controls={drawerId}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span className="nx-chat-tool-chevron" aria-hidden="true">
+            {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          </span>
+          <span className="nx-chat-tool-icon" aria-hidden="true"><Wrench size={13} /></span>
+          <span className="nx-chat-tool-name">{tool.tool}</span>
+          <span className="nx-chat-tool-status">{tool.status === 'running' ? <span className="nx-chat-spinner" /> : null}{label}</span>
+          {durationLabel ? <span className="nx-chat-tool-duration">{durationLabel}</span> : null}
+          {argsSummary && tool.status === 'running' ? <span className="nx-chat-tool-detail">{argsSummary}</span> : null}
+          {tool.status !== 'running' && tool.output ? <span className="nx-chat-tool-detail">{summarize(tool.output)}</span> : null}
+          {tool.status !== 'running' && !tool.output && tool.error ? <span className="nx-chat-tool-detail nx-chat-tool-error-inline">{summarize(tool.error)}</span> : null}
         </button>
+        {showPopOut ? (
+          <button type="button" className="jg-popout-btn" onClick={onOpenReview} aria-label={'Inspect ' + tool.tool + ' in right panel'}>
+            <PanelRight size={11} aria-hidden="true" />
+            <span>Open in right panel</span>
+          </button>
+        ) : null}
+      </div>
+      {expanded ? (
+        <div id={drawerId} className="nx-chat-tool-drawer" role="region" aria-label={tool.tool + ' details'}>
+          <div className="nx-chat-tool-meta">
+            <span>Status: {label}</span>
+            {durationLabel ? <span>Duration: {durationLabel}</span> : null}
+            {tool.callId && !tool.callId.startsWith('__streaming_step_') ? <span className="nx-chat-tool-callid">{tool.callId}</span> : null}
+          </div>
+          {files.length > 0 ? (
+            <div className="nx-chat-tool-section">
+              <div className="nx-chat-tool-section-label">Files</div>
+              <div className="nx-chat-tool-files">
+                {files.map((f) => <code key={f} className="nx-chat-tool-file-chip">{f}</code>)}
+              </div>
+            </div>
+          ) : null}
+          {formattedArgs ? (
+            <div className="nx-chat-tool-section">
+              <div className="nx-chat-tool-section-label">Arguments</div>
+              <pre className="nx-chat-tool-pre">{formattedArgs}</pre>
+            </div>
+          ) : null}
+          {tool.output ? (
+            <div className="nx-chat-tool-section">
+              <div className="nx-chat-tool-section-label">Output</div>
+              <pre className="nx-chat-tool-pre">{tool.output}</pre>
+            </div>
+          ) : null}
+          {tool.error ? (
+            <div className="nx-chat-tool-section">
+              <div className="nx-chat-tool-section-label nx-chat-tool-section-label-error">Error</div>
+              <pre className="nx-chat-tool-pre nx-chat-tool-pre-error">{tool.error}</pre>
+            </div>
+          ) : null}
+          {!hasDrawerContent ? <div className="nx-chat-tool-empty">No additional details recorded.</div> : null}
+        </div>
       ) : null}
-      {tool.error ? <span className="nx-chat-tool-error">{tool.error}</span> : null}
     </div>
   );
 }

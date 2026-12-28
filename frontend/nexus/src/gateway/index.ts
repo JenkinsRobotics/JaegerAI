@@ -187,11 +187,29 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       if (text(p.error)) out.push({ type: 'error', message: text(p.error), requestId });
       return out;
     }
+    case 'tool.delta': {
+      const delta = text(p.delta);
+      if (!delta) return [];
+      const callId = text(p.call_id) || undefined;
+      const tool = text(p.tool_name) || undefined;
+      const step = typeof p.step === 'number' && Number.isFinite(p.step) ? p.step : undefined;
+      return [{ type: 'tool.delta', delta, ...(callId ? { callId } : {}), ...(tool ? { tool } : {}), ...(step !== undefined ? { step } : {}), ...(requestId ? { requestId } : {}) }];
+    }
     case 'tool.start':
       return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined }];
     case 'tool.complete': {
       const error = text(p.error) || (p.ok === false ? 'tool failed' : undefined);
-      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error }];
+      const durationMs = typeof p.duration_ms === 'number' && Number.isFinite(p.duration_ms) ? p.duration_ms : undefined;
+      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}) }];
+    }
+    case 'run.steered': {
+      const prompt = text(p.prompt).trim();
+      if (!prompt) return [];
+      const rawMid = p.message_id;
+      const messageId = rawMid !== undefined && rawMid !== null && String(rawMid).trim() ? String(rawMid).trim() : undefined;
+      const receiptId = text(p.receipt_id) || undefined;
+      const createdAt = typeof p.created_at === 'number' && Number.isFinite(p.created_at) ? p.created_at : undefined;
+      return [{ type: 'run.steered', prompt, ...(requestId ? { requestId } : {}), ...(messageId ? { messageId } : {}), ...(receiptId ? { receiptId } : {}), ...(createdAt !== undefined ? { createdAt } : {}) }];
     }
     case 'turn.state':
       return [{ type: 'turn.state', state: text(p.state) }];

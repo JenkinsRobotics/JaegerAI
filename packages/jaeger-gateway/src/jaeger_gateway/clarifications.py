@@ -28,7 +28,7 @@ class Clarifications:
         self._db = db
         self._changed = threading.Condition()
         self._worker_requests: dict[str, Any] = {}
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS clarifications (
                     prompt_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
@@ -104,7 +104,7 @@ class Clarifications:
             raise ValueError("Clarification requires a question and distinct, nonempty choices or free text.")
         now = time.time()
         data = prompt.model_dump(mode="json")
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute(
                 "INSERT INTO clarifications(prompt_id,session_id,generation,question_json,created_at,expires_at) VALUES(?,?,?,?,?,?)",
                 (prompt.prompt_id, session_id, generation, json.dumps(data), now, now + timeout_s),
@@ -155,7 +155,7 @@ class Clarifications:
         return {"selected_ids": sorted(ids), "freeform_text": text}
 
     def respond(self, prompt_id: str, payload: Mapping[str, Any]) -> str:
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM clarifications WHERE prompt_id = ?", (prompt_id,)).fetchone()
             if row is None:
@@ -176,11 +176,11 @@ class Clarifications:
     def cancel(self, prompt_id: str, reason: str) -> None:
         with self._changed:
             self._worker_requests.pop(prompt_id, None)
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute("UPDATE clarifications SET status = ? WHERE prompt_id = ? AND status = 'pending'", (reason, prompt_id))
 
     def recover(self) -> None:
-        with self._db.connect() as conn:
+        with self._db._lock, self._db.connect() as conn:
             conn.execute("UPDATE clarifications SET status = 'interrupted' WHERE status = 'pending'")
 
     def wait(self, prompt_id: str, mailbox: Any) -> dict[str, Any]:

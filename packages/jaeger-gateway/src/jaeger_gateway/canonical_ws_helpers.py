@@ -140,6 +140,45 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             gen,
         )
+    if raw_event in ("steer.applied", "run.steered"):
+        prompt = str(payload.get("prompt") or "").strip()
+        if not sid or not prompt:
+            return None
+        raw_mid = payload.get("message_id")
+        msg_id = raw_mid if isinstance(raw_mid, int) and not isinstance(raw_mid, bool) else None
+        raw_receipt = str(payload.get("receipt_id") or "").strip()
+        raw_created = payload.get("created_at")
+        created_at = float(raw_created) if isinstance(raw_created, (int, float)) else float(rec.get("ts") or time.time())
+        return (
+            "run.steered",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "prompt": prompt,
+                "message_id": msg_id,
+                "receipt_id": raw_receipt or None,
+                "created_at": created_at,
+            },
+            gen,
+        )
+    if raw_event == "tool.delta":
+        delta = str(payload.get("delta") or "")
+        if not sid or not delta:
+            return None
+        return (
+            "tool.delta",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "call_id": str(payload.get("call_id") or ""),
+                "tool_name": str(payload.get("tool") or payload.get("tool_name") or ""),
+                "step": int(payload.get("step") or 0),
+                "delta": delta,
+            },
+            gen,
+        )
     if raw_event == "tool.started":
         return (
             "tool.start",

@@ -282,8 +282,9 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
     if (!item || paused || streaming || lock || item.sid !== sid || draining || last?.kind !== 'reply' || last.status !== 'complete') return;
     const matched = awaiting.current === last.requestId || (awaiting.current === '__pending__' && last.id !== queuedAfterRowId.current);
     if (!matched) return;
-    awaiting.current = null;
-    queuedAfterRowId.current = null;
+    const hasMore = queue.length > 1;
+    awaiting.current = hasMore ? '__pending__' : null;
+    queuedAfterRowId.current = hasMore ? last.id : null;
     setDraining(true);
     void composerDraftStore.deliverHead(item, () => onSend(item.prompt, item.images, item.inputId))
       .catch(() => false)

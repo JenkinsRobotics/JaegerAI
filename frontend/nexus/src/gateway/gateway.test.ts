@@ -207,7 +207,7 @@ test('tool and turn events are translated to the contract names', async () => {
     await waitFor(() => seen.of('turn.state').length === 2, 'turn states');
     assert.deepEqual(seen.events, [
       { type: 'tool.start', callId: 'call_1', tool: 'shell', args: { cmd: 'ls' } },
-      { type: 'tool.complete', callId: 'call_1', tool: 'shell', error: 'permission denied' },
+      { type: 'tool.complete', callId: 'call_1', tool: 'shell', error: 'permission denied', durationMs: 12 },
       { type: 'turn.state', state: 'running' },
       { type: 'turn.state', state: 'recovering' },
     ]);
@@ -522,4 +522,21 @@ test('toHistoryMessage preserves tool cards from persisted metadata.presentation
     { callId: 'tc_a', tool: 'shell', status: 'complete', output: 'ok', durationMs: 25 },
     { callId: 'tc_b', tool: 'read_file', status: 'error', error: 'ENOENT' },
   ]);
+});
+
+test('BUG-014 & BUG-016: canonical WS translates tool.delta and run.steered frames', async () => {
+  await withGateway(undefined, undefined, async ({ gateway, server }) => {
+    const seen = collector();
+    gateway.onEvent(seen.handler);
+    await gateway.openSession(SESSION);
+    seen.events.length = 0;
+    const client = server.clients()[0];
+    client.pushEvent('tool.delta', SESSION, { request_id: 'req_9', call_id: '', tool_name: '', step: 1, delta: '{"q":"jaeger"}' }, 1, 2);
+    client.pushEvent('run.steered', SESSION, { request_id: 'req_9', prompt: 'Skip docs', message_id: 77, receipt_id: 'rcpt_9', created_at: 1700000010 }, 2, 2);
+    await waitFor(() => seen.of('run.steered').length === 1, 'run.steered event');
+    assert.deepEqual(seen.events, [
+      { type: 'tool.delta', delta: '{"q":"jaeger"}', step: 1, requestId: 'req_9' },
+      { type: 'run.steered', prompt: 'Skip docs', requestId: 'req_9', messageId: '77', receiptId: 'rcpt_9', createdAt: 1700000010 },
+    ]);
+  });
 });
