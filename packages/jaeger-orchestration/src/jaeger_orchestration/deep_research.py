@@ -62,9 +62,29 @@ def _canonicalize_url(url: str) -> str:
     ))
 
 
+_CODE_BLOCK_RE = re.compile(r"`{3}.*?`{3}|~~~.*?~~~", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+
+def _citation_matches(markdown: str) -> list[int]:
+    """Return [n] citations, ignoring code, index expressions, and markdown links."""
+    text = _CODE_BLOCK_RE.sub(" ", str(markdown or ""))
+    text = _INLINE_CODE_RE.sub(" ", text)
+    out: list[int] = []
+    for m in _CITATION_RE.finditer(text):
+        prev = text[m.start() - 1] if m.start() > 0 else ""
+        if prev and (prev.isalnum() or prev in "_])"):
+            continue
+        nxt = text[m.end()] if m.end() < len(text) else ""
+        if nxt == "(":
+            continue
+        out.append(int(m.group(1)))
+    return out
+
+
 def extract_citations(markdown: str, source_count: int) -> dict[str, Any]:
     """Extract and validate inline [N] citations against available source indices."""
-    matches = [int(m.group(1)) for m in _CITATION_RE.finditer(markdown or "")]
+    matches = _citation_matches(markdown)
     valid: list[int] = sorted({n for n in matches if 1 <= n <= source_count})
     invalid: list[int] = sorted({n for n in matches if n < 1 or n > source_count})
     coverage = round(len(valid) / source_count, 3) if source_count > 0 else 0.0

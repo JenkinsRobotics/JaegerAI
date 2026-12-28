@@ -48,7 +48,6 @@ _NOISE_TOKENS: frozenset[str] = frozenset({
     "validating", "changes",
 })
 
-_AUTO_SKILL_MARKERS = ("procedural-v2", "auto-captured", "autodream")
 
 
 def _normalize_token(raw: str) -> str:
@@ -126,11 +125,6 @@ def _jaccard(a: set[str], b: set[str]) -> float:
     return len(a & b) / len(a | b)
 
 
-def _is_auto_learned_markdown(markdown: str) -> bool:
-    header = str(markdown or "").partition("\n---\n")[0]
-    return any(marker in header for marker in _AUTO_SKILL_MARKERS)
-
-
 def retitle_skill_markdown(markdown: str, target_name: str) -> str:
     """Rewrite frontmatter name and top-level heading to target_name."""
     updated = _FRONTMATTER_NAME_RE.sub(f"name: {target_name}", markdown, count=1)
@@ -148,7 +142,8 @@ def find_near_duplicate_learned_skill(
 ) -> str | None:
     """Return an existing auto-learned learned-* skill name if candidate is a near-duplicate.
 
-    Manual skills (those without auto-learned markers) are never matched.
+    Only learned-* directories are considered, including ones whose owner rewrite
+    removed auto-learned markers. Skills outside the learned-* prefix are never matched.
     """
     skills_dir = store_root if store_root.name == "skills" else (store_root / "skills")
     if not skills_dir.is_dir():
@@ -175,8 +170,7 @@ def find_near_duplicate_learned_skill(
         except OSError:
             logger.debug("Could not read existing skill %s", md_path, exc_info=True)
             continue
-        if not _is_auto_learned_markdown(existing_md):
-            continue
+        # learned-* directories stay merge targets even if the owner removed auto markers.
 
         if existing_name == cand_clean:
             return existing_name

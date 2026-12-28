@@ -126,6 +126,8 @@ def _session_lineage(rt: Any, session_id: str) -> list[str]:
                 owner_origin = meta.get("owner_origin")
                 if isinstance(owner_origin, Mapping):
                     _enqueue(owner_origin.get("session_id"))
+                elif owner_origin is not None:
+                    _enqueue(getattr(owner_origin, "session_id", None))
         if callable(get_agent):
             try:
                 rec = get_agent(cur) or {}

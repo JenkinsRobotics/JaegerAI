@@ -270,8 +270,25 @@ def read_auto_skill(rt: Any, name: str) -> str | None:
 
 
 def save_auto_skill(rt: Any, name: str, markdown: str) -> Any:
-    """Persist an owner-approved skill (e.g. AutoDream approve_proposal); never silently drops."""
+    """Persist an owner-approved skill (e.g. AutoDream approve_proposal); never silently drops.
+
+    Existing learned-* skills are merged append-only so an approved draft cannot replace
+    owner edits. Non-learned approved skills keep the previous evolve behavior.
+    """
     store = WorkspaceSkillStore(rt.state_dir)
+    clean = str(name or "").strip()
+    if clean.lower().startswith("learned-"):
+        existing_path = Path(rt.state_dir) / "skills" / clean / "SKILL.md"
+        if existing_path.is_file():
+            from .skill_activation_service import effective_disabled_skill_ids
+
+            return _merge_into_existing_learned_skill(
+                store,
+                Path(rt.state_dir),
+                clean,
+                markdown,
+                eff_disabled=effective_disabled_skill_ids(rt),
+            )
     try:
         return store.save(name=name, markdown=markdown)
     except Exception:

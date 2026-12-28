@@ -209,7 +209,7 @@ def _handle_memory(arg: str, *, rt: Any = None) -> tuple[str, dict[str, Any]]:
     return "\n".join(lines), {"facts": facts[:15], "count": len(facts)}
 
 
-def _handle_skills(arg: str, *, rt: Any = None) -> tuple[str, dict[str, Any]]:
+def _handle_skills(arg: str, *, rt: Any = None, session_id: str | None = None) -> tuple[str, dict[str, Any]]:
     query = arg.strip().lower()
     skills: list[dict[str, Any]] = []
     if rt is not None:
@@ -217,6 +217,15 @@ def _handle_skills(arg: str, *, rt: Any = None) -> tuple[str, dict[str, Any]]:
             from .memory_wiki_service import discover_skills
 
             skills = [dict(s) for s in (discover_skills(rt) or []) if isinstance(s, Mapping)]
+            from jaeger_skills import is_skill_disabled
+
+            from .skill_activation_service import effective_disabled_skill_ids
+
+            disabled = effective_disabled_skill_ids(rt, session_id=session_id)
+            skills = [
+                s for s in skills
+                if not is_skill_disabled(str(s.get("name") or s.get("id") or ""), disabled_ids=disabled)
+            ]
         except Exception:  # noqa: BLE001
             logger.debug("discover_skills failed during /skills", exc_info=True)
             skills = []
@@ -434,7 +443,7 @@ def _dispatch_common_slash(
     if verb == "/memory":
         return _handle_memory(arg, rt=rt)
     if verb == "/skills":
-        return _handle_skills(arg, rt=rt)
+        return _handle_skills(arg, rt=rt, session_id=session_id)
     if verb == "/tools":
         return _handle_tools(arg, rt=rt, tools_provider=tools_provider)
     if verb == "/clear":
