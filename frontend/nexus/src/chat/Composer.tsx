@@ -10,7 +10,8 @@ import './bar.css';
 import { isStreaming, type ChatState } from './state.ts';
 import type { ModelInfo, RoutingInfo, SessionInteractiveMode, SlashCommandSpec } from '../gateway/index.ts';
 import { EFFORTS, effortFromValue, effortLabel, effortNeedsSave, effortTitle, visibleEffort, type Effort, type EffortSave } from './composer-model.ts';
-import { composerDraftStore } from './composer-store.ts';
+import { composerDraftStore, type QueuedMessage } from './composer-store.ts';
+import { decideQueueDrain } from './queue-drain.ts';
 import './composer.css';
 
 export type ComposerProps = {
@@ -270,26 +271,57 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const [draining, setDraining] = useState(false);
   const awaiting = useRef<string | null>(null);
   const queuedAfterRowId = useRef<string | null>(null);
-  const [paused, pause] = useState(false);
+  const inFlight = useRef<QueuedMessage | null>(null);
+  // N2: the paused flag lives in the draft store and is persisted with the queue, so a queue
+  // paused by a failed delivery, a stopped/failed reply or Stop stays paused across a reload.
+  const paused = draft.queuePaused === true;
+  const pause = (value: boolean) => { composerDraftStore.setQueuePaused(sid, value); };
+  const anchorSid = useRef(sid);
 
   useEffect(() => {
-    if (!queue.length) { pause(false); awaiting.current = null; queuedAfterRowId.current = null; return; }
+    if (anchorSid.current !== sid) {
+      // Session switch: drop the previous session's drain anchor. A queue restored for the new
+      // session is then treated like a queue restored after a reload (D1).
+      anchorSid.current = sid;
+      awaiting.current = null;
+      queuedAfterRowId.current = null;
+    }
+    if (!queue.length) { if (paused) pause(false); awaiting.current = null; queuedAfterRowId.current = null; return; }
     if (state.pending?.requestId && !paused) awaiting.current = state.pending.requestId;
     else if (streaming && !paused && !awaiting.current) {
       awaiting.current = '__pending__';
       queuedAfterRowId.current = last?.id ?? null;
     }
-    if (!streaming && last?.kind === 'reply' && last.status !== 'complete') pause(true);
-  }, [queue, state.pending, last, paused, streaming]);
+    if (!streaming && last?.kind === 'reply' && last.status !== 'complete' && !paused) pause(true);
+  }, [queue, state.pending, last, paused, streaming, sid]);
 
   useEffect(() => {
     const item = queue[0];
-    if (!item || paused || streaming || lock || item.sid !== sid || draining || last?.kind !== 'reply' || last.status !== 'complete') return;
-    const matched = awaiting.current === last.requestId || (awaiting.current === '__pending__' && last.id !== queuedAfterRowId.current);
-    if (!matched) return;
+    const decision = decideQueueDrain({
+      head: item ? { sid: item.sid ?? '' } : undefined,
+      sid: sid ?? '',
+      queueLength: queue.length,
+      paused,
+      streaming,
+      lock,
+      holdSend,
+      draining,
+      inFlight: inFlight.current !== null,
+      last,
+      awaiting: awaiting.current,
+      queuedAfterRowId: queuedAfterRowId.current,
+    });
+    if (!decision.drain) {
+      if (decision.pause) pause(true);
+      return;
+    }
+    if (!item) return;
+    // Same anchor update as before (BUG-013): with more items queued, wait for the next reply.
     const hasMore = queue.length > 1;
     awaiting.current = hasMore ? '__pending__' : null;
+    if (!last) return;
     queuedAfterRowId.current = hasMore ? last.id : null;
+    inFlight.current = item;
     setDraining(true);
     void composerDraftStore.deliverHead(item, () => onSend(item.prompt, item.images, item.inputId))
       .catch(() => false)
@@ -298,8 +330,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           pause(true);
           setNotice('Delivery not confirmed. Check the conversation before resending.');
         }
-      }).finally(() => setDraining(false));
-  }, [last, queue, sid, streaming, lock, onSend, paused, draining]);
+      }).finally(() => { inFlight.current = null; setDraining(false); });
+  }, [last, queue, sid, streaming, lock, holdSend, onSend, paused, draining]);
 
   async function submit(steer = false) {
     if (holdSend) { setNotice('Chat is still opening. Your draft is kept.'); return; }
@@ -550,8 +582,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       {queue.map((item, i) => (
         <div className="nb-strip" key={i}>
           <span>{paused ? 'Paused — edit to resend' : 'Queued'} · {item.prompt.slice(0, 60)}</span>
-          <button disabled={!!prompt || draining} onClick={() => { setText(item.prompt); setImages(item.images); enqueue((q) => q.filter((_, j) => j !== i)); }}>Edit</button>
-          <button disabled={draining} aria-label="Remove queued message" onClick={() => enqueue((q) => q.filter((_, j) => j !== i))}>×</button>
+          <button disabled={!!prompt || draining} onClick={() => { setText(item.prompt); setImages(item.images); enqueue((q) => q.filter((_, j) => j !== i)); if (paused) pause(false); }}>Edit</button>
+          <button disabled={draining} aria-label="Remove queued message" onClick={() => { enqueue((q) => q.filter((_, j) => j !== i)); if (paused) pause(false); }}>×</button>
         </div>
       ))}
       {voice.mode && (

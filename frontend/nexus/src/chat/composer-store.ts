@@ -3,7 +3,7 @@
 // across fold/unfold, rotation, Split View, Slide Over, resize. Text, caret and overrides survive WebView reload in sessionStorage; queued prompts survive in localStorage (BUG-015).
 import type { Attachment } from './bar.ts';
 import type { Effort } from './composer-model.ts';
-import { defaultQueueStorage, loadQueuedMessages, saveQueuedMessages } from './queuedMessagesStorage.ts';
+import { defaultQueueStorage, loadStoredQueue, saveStoredQueue } from './queuedMessagesStorage.ts';
 
 export type QueuedMessage = { sid: string; prompt: string; images: string[]; inputId?: string };
 
@@ -14,6 +14,8 @@ export type ThreadDraft = {
   images: string[];
   docs: Attachment[];
   queue: QueuedMessage[];
+  /** Queue paused (failed delivery, stopped/failed reply, Stop). Persisted with the queue (N2). */
+  queuePaused?: boolean;
   modelOverride?: string;
   effortOverride?: Effort;
 };
@@ -101,8 +103,8 @@ export class ComposerDraftStore {
     if (this.queueHydrated.has(k)) return draft;
     this.queueHydrated.add(k);
     if (draft.queue.length) return draft;
-    const stored = loadQueuedMessages(k, this.queueStorage);
-    return stored.length ? { ...draft, queue: stored } : draft;
+    const stored = loadStoredQueue(k, this.queueStorage);
+    return stored.queue.length ? { ...draft, queue: stored.queue, queuePaused: stored.paused } : draft;
   }
 
   update(sessionId: string | null | undefined, updater: (prev: ThreadDraft) => ThreadDraft): ThreadDraft {
@@ -113,9 +115,16 @@ export class ComposerDraftStore {
     this.drafts.set(k, next);
     this.queueHydrated.add(k);
     this.saveToStorage(k, next);
-    if (next.queue !== prev.queue) saveQueuedMessages(k, next.queue, this.queueStorage);
+    if (next.queue !== prev.queue || Boolean(next.queuePaused) !== Boolean(prev.queuePaused)) {
+      saveStoredQueue(k, next.queue, Boolean(next.queuePaused) && next.queue.length > 0, this.queueStorage);
+    }
     this.emit();
     return next;
+  }
+
+  /** Pause or resume a session's queue; the flag is persisted alongside the queue. */
+  setQueuePaused(sessionId: string | null | undefined, paused: boolean): ThreadDraft {
+    return this.update(sessionId, (prev) => (Boolean(prev.queuePaused) === paused ? prev : { ...prev, queuePaused: paused }));
   }
 
   patch(sessionId: string | null | undefined, partial: Partial<ThreadDraft>): ThreadDraft {
@@ -143,7 +152,27 @@ export class ComposerDraftStore {
     const target = this.get(id);
     const earlyHas = Boolean(early.text || early.images.length || early.docs.length || early.queue.length);
     const targetHas = Boolean(target.text || target.images.length || target.docs.length || target.queue.length);
-    if (!earlyHas || targetHas) return target;
+    if (!earlyHas) return target;
+    if (targetHas) {
+      // N1: the target keeps its own draft, but a pre-session queue must not stay orphaned under
+      // the default key (it would resurface in a later blank chat). Append it after the target's
+      // own queued items, pinned to the target session, and clear it from the default draft.
+      if (!early.queue.length) return target;
+      const merged: ThreadDraft = {
+        ...target,
+        queue: [...target.queue, ...early.queue.map((item) => ({ ...item, sid: id }))],
+        ...(early.queuePaused && !target.queue.length ? { queuePaused: true } : {}),
+      };
+      const earlyCleared: ThreadDraft = { ...early, queue: [], queuePaused: false };
+      this.drafts.set(this.key(null), earlyCleared);
+      this.drafts.set(this.key(id), merged);
+      this.queueHydrated.add(this.key(null));
+      this.queueHydrated.add(this.key(id));
+      saveStoredQueue(this.key(null), [], false, this.queueStorage);
+      saveStoredQueue(this.key(id), merged.queue, Boolean(merged.queuePaused), this.queueStorage);
+      this.emit();
+      return merged;
+    }
     const next: ThreadDraft = {
       ...target,
       text: early.text,
@@ -152,6 +181,7 @@ export class ComposerDraftStore {
       images: early.images.slice(),
       docs: early.docs.slice(),
       queue: early.queue.map((item) => ({ ...item, sid: id })),
+      ...(early.queuePaused ? { queuePaused: true } : {}),
       ...(early.modelOverride ? { modelOverride: early.modelOverride } : {}),
       ...(early.effortOverride ? { effortOverride: early.effortOverride } : {}),
     };
@@ -162,16 +192,32 @@ export class ComposerDraftStore {
     this.queueHydrated.add(this.key(id));
     this.saveToStorage(this.key(null), cleared);
     this.saveToStorage(this.key(id), next);
-    saveQueuedMessages(this.key(null), cleared.queue, this.queueStorage);
-    saveQueuedMessages(this.key(id), next.queue, this.queueStorage);
+    saveStoredQueue(this.key(null), cleared.queue, false, this.queueStorage);
+    saveStoredQueue(this.key(id), next.queue, Boolean(next.queuePaused), this.queueStorage);
     this.emit();
     return next;
   }
 
   async deliverHead(item: QueuedMessage, send: () => Promise<boolean> | void): Promise<boolean> {
-    if (this.get(item.sid).queue[0] !== item || await send() !== true) return false;
+    if (this.get(item.sid).queue[0] !== item) return false;
+    let accepted = false;
+    try {
+      accepted = (await send()) === true;
+    } catch (e) {
+      this.pauseAfterFailedDelivery(item);
+      throw e;
+    }
+    if (!accepted) {
+      this.pauseAfterFailedDelivery(item);
+      return false;
+    }
     this.update(item.sid, prev => prev.queue[0] === item ? { ...prev, queue: prev.queue.slice(1) } : prev);
     return true;
+  }
+
+  /** N2: a failed delivery pauses the queue and persists that, so a reload does not auto-send it. */
+  private pauseAfterFailedDelivery(item: QueuedMessage) {
+    if (this.get(item.sid).queue[0] === item) this.setQueuePaused(item.sid, true);
   }
 
   subscribe = (listener: () => void): (() => void) => {
