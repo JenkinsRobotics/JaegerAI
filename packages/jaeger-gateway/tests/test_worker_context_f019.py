@@ -163,4 +163,5 @@ def test_assignment_worker_followup_receives_earlier_dm_context(monkeypatch):
     assert "YAML" in prompt
     assert "[Earlier Thread Summary" in prompt
     assert "Follow-up chatter 17" in prompt
-    assert "jaeger-overnight-2026-12-28/agents" in str(wc_mod.__file__)
+    repo_root = Path(__file__).resolve().parents[3]
+    assert Path(wc_mod.__file__).resolve().is_relative_to(repo_root / "packages" / "jaeger-gateway")

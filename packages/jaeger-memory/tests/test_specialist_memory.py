@@ -37,11 +37,9 @@ def test_specialist_memory_isolation_and_persistence(tmp_path: Path):
 
     summary = {item["specialist_id"]: item["note_count"] for item in reopened.list_specialists()}
     assert summary == {"coder": 1, "researcher": 1}
-    all_notes = reopened.list_all_for_owner()
-    assert len(all_notes) == 2
-
-    block = reopened.render_prompt_block("coder")
-    assert "[Specialist Memory (@coder)]" in block
-    assert "PYTHONPATH" in block
-    assert "primary sources" not in block
-    assert "jaeger-overnight-2026-12-28/agents" in str(sm_mod.__file__)
+    # Owner overview is served by the gateway identity helper (owner_memory_overview),
+    # covered in test_specialist_memory_identity_f020.py; the unused store helpers were removed.
+    assert not hasattr(reopened, "list_all_for_owner")
+    assert not hasattr(reopened, "render_prompt_block")
+    repo_root = Path(__file__).resolve().parents[3]
+    assert Path(sm_mod.__file__).resolve().is_relative_to(repo_root / "packages" / "jaeger-memory")
