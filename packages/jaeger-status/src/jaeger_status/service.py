@@ -514,6 +514,53 @@ class ModuleStatusService:
             evidence_ids=status.evidence_ids,
         )
 
+    def filter_tools(
+        self,
+        tool_names: Sequence[str],
+    ) -> dict[str, tuple[bool, str]]:
+        """Batch-evaluate tool eligibility with a single catalog/ledger snapshot.
+
+        Avoids re-hashing all workspace packages once per tool during turn
+        toolset routing (O(1) snapshot instead of O(N_tools * N_packages)).
+        """
+        statuses = self._compute_all()
+        dynamic_map = (
+            dict(self._tool_module_map_provider() or {})
+            if self._tool_module_map_provider is not None
+            else {}
+        )
+        results: dict[str, tuple[bool, str]] = {}
+        for raw_name in tool_names:
+            name = str(raw_name).strip()
+            if not name or name in results:
+                continue
+            normalized = name.lower()
+            resolved = ""
+            if dynamic_map:
+                dyn = dynamic_map.get(normalized) or dynamic_map.get(name)
+                if dyn:
+                    resolved = str(dyn).strip()
+            if not resolved and normalized in self._tool_module_map:
+                resolved = self._tool_module_map[normalized]
+            if not resolved:
+                for prefix, pkg in DEFAULT_TOOL_MODULE_PREFIXES:
+                    if normalized.startswith(prefix):
+                        resolved = pkg
+                        break
+            if not resolved:
+                results[name] = (True, "")
+                continue
+            status = statuses.get(resolved)
+            if status is not None and status.health in _INELIGIBLE_HEALTH_STATES:
+                detail = f" ({status.reasons[0]})" if status.reasons else ""
+                results[name] = (
+                    False,
+                    f"module {resolved} is {status.health.value}{detail}",
+                )
+            else:
+                results[name] = (True, "")
+        return results
+
 
 __all__ = [
     "DEFAULT_TOOL_MODULE_PREFIXES",

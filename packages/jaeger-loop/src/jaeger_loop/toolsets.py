@@ -516,13 +516,25 @@ class DomainToolsetRouter:
         if effective_filter is not None:
             avail: list[str] = []
             excluded_seen: set[str] = set()
+            batch_fn = getattr(effective_filter, "filter_tools", None)
+            batch_results: dict[str, tuple[bool, str]] | None = None
+            if callable(batch_fn):
+                try:
+                    batch_results = batch_fn(
+                        [nm for nm in raw_avail if nm not in _PINNED_CORE_TOOLS]
+                    )
+                except Exception:
+                    batch_results = None
             for nm in raw_avail:
                 if nm in _PINNED_CORE_TOOLS:
                     avail.append(nm)
                     continue
                 if nm in excluded_seen:
                     continue
-                eligible, reason = _evaluate_status_filter(effective_filter, nm)
+                if batch_results is not None and nm in batch_results:
+                    eligible, reason = batch_results[nm]
+                else:
+                    eligible, reason = _evaluate_status_filter(effective_filter, nm)
                 if not eligible:
                     excluded.append((nm, reason))
                     excluded_seen.add(nm)
