@@ -45,18 +45,28 @@ test('New agent only creates profiles and never retries against Office',async()=
  assert.deepEqual(requests,Array(12).fill('POST http://localhost/v1/agent-profiles {"name":"Test"}'));
 });
 
-test('navigation.openPersistent resolves agent persistent session with isHome',async()=>{
+test('navigation.openPersistent requests F-018 canonical sess_bot_<id> and preserves legacy_session_id',async()=>{
  const requests:string[]=[];
  const rest=new RestClient({baseUrl:'http://localhost',fetchImpl:async(url,init)=>{
    requests.push(`${init?.method} ${String(url).replace('http://localhost','')} ${init?.body||''}`.trim());
    return Response.json({
      ok:true,
-     session:{session_id:'sess_phone_home_systems_principal',title:'Bot Chat',updated_at:10,agent_id:'systems_principal',is_home:true},
+     session:{
+       session_id:'sess_bot_systems_principal',
+       canonical_session_id:'sess_bot_systems_principal',
+       legacy_session_id:'sess_phone_home_systems_principal',
+       title:'Systems Principal',
+       updated_at:10,
+       agent_id:'systems_principal',
+       is_home:true,
+     },
    });
  }});
  const session=await rest.navigation.openPersistent!('systems_principal');
- assert.equal(session.sessionId,'sess_phone_home_systems_principal');
+ assert.equal(session.sessionId,'sess_bot_systems_principal');
+ assert.equal(session.canonicalSessionId,'sess_bot_systems_principal');
+ assert.equal(session.legacySessionId,'sess_phone_home_systems_principal');
  assert.equal(session.isHome,true);
  assert.equal(session.agentId,'systems_principal');
- assert.deepEqual(requests,['POST /v1/sessions/with-agent {"agent_id":"systems_principal","persistent":true}']);
+ assert.deepEqual(requests,['POST /v1/sessions/with-agent {"agent_id":"systems_principal","persistent":true,"canonical":true}']);
 });

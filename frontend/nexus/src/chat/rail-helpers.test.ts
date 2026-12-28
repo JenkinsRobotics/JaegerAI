@@ -12,6 +12,9 @@ import {
   classifySessionRunBucket,
   partitionSessionsByRunState,
   partitionIdleByAge,
+  groupPastSessionsAntigravity,
+  isCanonicalBotSessionId,
+  isLegacyPhoneHomeSessionId,
   partitionPersistentHome,
   groupSessionsByAgent,
   formatWorktreeChip,
@@ -226,4 +229,43 @@ test('partitionPersistentHome separates agent home chats from child chats to mat
   );
   assert.equal(emptyPeer.persistent?.sessionId, 'sess_phone_home_robotics_architect');
   assert.deepEqual(emptyPeer.children, []);
+});
+
+test('F-018 partitionPersistentHome prefers canonical sess_bot_<id> (and recreated suffix) while linking legacy sess_phone_home_<id>', () => {
+  assert.equal(isCanonicalBotSessionId('sess_bot_systems_principal', 'systems_principal'), true);
+  assert.equal(isCanonicalBotSessionId('sess_bot_systems_principal_1735000000000000', 'systems_principal'), true);
+  assert.equal(isCanonicalBotSessionId('sess_bot_systems_principal_other', 'systems_principal'), false);
+  assert.equal(isLegacyPhoneHomeSessionId('sess_phone_home_systems_principal', 'systems_principal'), true);
+
+  const list = [
+    { sessionId: 'sess_phone_home_systems_principal', title: 'Legacy Phone', isHome: true },
+    { sessionId: 'sess_bot_systems_principal', title: 'Systems Principal', isHome: true },
+    { sessionId: 'sess_child_1', title: 'Audit run' },
+  ];
+  const res = partitionPersistentHome(list, 'systems_principal', false);
+  assert.equal(res.persistent?.sessionId, 'sess_bot_systems_principal');
+  assert.equal(res.legacyHome?.sessionId, 'sess_phone_home_systems_principal');
+  assert.deepEqual(res.children.map((s) => s.sessionId), ['sess_child_1']);
+});
+
+test('groupPastSessionsAntigravity splits sessions into Running, Needs approval, Recent, and Idle buckets', () => {
+  const now = 1_700_000_000_000;
+  const hour = 3600_000;
+  const sessions = [
+    { sessionId: 's_run', title: 'Building', updatedAt: now - 1000 },
+    { sessionId: 's_app', title: 'Approve deploy', updatedAt: now - 2000 },
+    { sessionId: 's_rec', title: 'Recent chat', updatedAt: now - 2 * hour },
+    { sessionId: 's_old', title: 'Old chat', updatedAt: now - 48 * hour },
+  ];
+  const grouped = groupPastSessionsAntigravity(sessions, {
+    runningIds: new Set(['s_run']),
+    needsApprovalIds: new Set(['s_app']),
+    idleHideHours: 24,
+    selectedId: null,
+    now,
+  });
+  assert.deepEqual(grouped.running.map((s) => s.sessionId), ['s_run']);
+  assert.deepEqual(grouped.needsApproval.map((s) => s.sessionId), ['s_app']);
+  assert.deepEqual(grouped.recent.map((s) => s.sessionId), ['s_rec']);
+  assert.deepEqual(grouped.idle.map((s) => s.sessionId), ['s_old']);
 });

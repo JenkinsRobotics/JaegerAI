@@ -151,6 +151,10 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
   if (agentId !== undefined) summary.agentId = agentId;
   if (row.is_dispatcher === true) summary.isDispatcher = true;
   if (row.is_home === true) summary.isHome = true;
+  const canonicalSessionId = text(row.canonical_session_id).trim();
+  if (canonicalSessionId) summary.canonicalSessionId = canonicalSessionId;
+  const legacySessionId = text(row.legacy_session_id).trim();
+  if (legacySessionId) summary.legacySessionId = legacySessionId;
   return summary;
 }
 
@@ -1119,7 +1123,7 @@ export class RestClient {
       if(!session||!isRecord(r.session)||r.session.agent_id!==agentId)throw Error('Agent not confirmed');return session;
     },
     openPersistent:async(agentId:string)=>{
-      const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId,persistent:true});
+      const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId,persistent:true,canonical:true});
       const session=toSessionSummary(r.session);
       if(!session)throw Error('Persistent session not confirmed');
       return session;

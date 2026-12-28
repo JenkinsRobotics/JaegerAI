@@ -46,6 +46,8 @@ export type SessionSummary = {
   worktree?: string | null;
   agentId?: string | null;
   isDispatcher?: boolean;
+  canonicalSessionId?: string;
+  legacySessionId?: string;
 };
 export type SessionListOptions = { archived?: 'exclude' | 'only' | 'include'; limit?: number };
 export type SessionExportFormat = 'md' | 'jsonl';
