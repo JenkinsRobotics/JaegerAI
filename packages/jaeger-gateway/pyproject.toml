@@ -41,7 +41,7 @@ personal-life = [
     "jaeger-shopping",
     "jaeger-travel",
 ]
-voice = ["jaeger-whisper-stt"]
+voice = ["jaeger-kokoro-tts", "jaeger-whisper-stt"]
 addons = [
     "jaeger-avatar",
     "jaeger-choreography",
