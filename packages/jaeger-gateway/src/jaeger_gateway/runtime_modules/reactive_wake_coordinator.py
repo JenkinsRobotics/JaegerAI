@@ -172,6 +172,77 @@ class ReactiveWakeCoordinator:
             raise
         return True
 
+    def reserve_peer_reply(
+        self,
+        *,
+        session_id: str | None,
+        dedup_key: str,
+        replying_to: str = "",
+    ) -> tuple[bool, str, tuple[str, tuple[str, ...]] | None]:
+        """Atomically check eligibility and reserve wake depth/dedup keys before card persistence."""
+        sid = session_id or resolve_dispatch_session_id(self._rt)
+        keys = [f"peer_reply:{dedup_key}"]
+        reply_ref = str(replying_to or "").strip()
+        if reply_ref:
+            keys.append(f"peer_reply_to:{reply_ref}")
+        with self._lock:
+            if self._closed:
+                return False, "closed", None
+            if any(key in self._delivered_keys for key in keys):
+                return False, "duplicate", None
+            if self._depths.get(sid, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                return False, "depth", None
+        if not self._can_wake(sid):
+            return False, "blocked", None
+        with self._lock:
+            if self._closed:
+                return False, "closed", None
+            if any(key in self._delivered_keys for key in keys):
+                return False, "duplicate", None
+            depth = self._depths.get(sid, 0)
+            if depth >= MAX_REACTIVE_WAKE_DEPTH:
+                return False, "depth", None
+            self._depths[sid] = depth + 1
+            self._delivered_keys.update(keys)
+            if len(self._delivered_keys) > 2048:
+                self._delivered_keys.clear()
+                self._delivered_keys.update(keys)
+        return True, "", (sid, tuple(keys))
+
+    def release_peer_reply(self, reservation: tuple[str, tuple[str, ...]] | None) -> None:
+        """Release a previously reserved peer-reply wake slot on failure or abort."""
+        if reservation is None:
+            return
+        sid, keys = reservation
+        with self._lock:
+            self._depths[sid] = max(0, self._depths.get(sid, 0) - 1)
+            self._delivered_keys.difference_update(keys)
+
+    def commit_peer_reply(
+        self,
+        reservation: tuple[str, tuple[str, ...]],
+        *,
+        message: str,
+    ) -> tuple[bool, str]:
+        """Submit a previously reserved peer-reply wake to the coordinator."""
+        sid, keys = reservation
+        wake_digest = hashlib.sha256(f"{sid}\0{keys[0]}".encode("utf-8")).hexdigest()[:16]
+        request_id = f"rwake_{wake_digest}"
+        try:
+            self._rt.coordinator.submit(
+                sid,
+                message,
+                request_id=request_id,
+                multitask_strategy="enqueue",
+                owner_schedule_proposal_allowed=False,
+                owner_authenticated=False,
+                system_wake=True,
+            )
+        except Exception:
+            self.release_peer_reply(reservation)
+            raise
+        return True, ""
+
     def admit_peer_reply(
         self,
         *,
@@ -187,54 +258,30 @@ class ReactiveWakeCoordinator:
         A non-empty replying_to is also deduplicated, so two exchanges that
         answer the same ask wake the coordinator once.
         """
-        sid = session_id or resolve_dispatch_session_id(self._rt)
-        keys = [f"peer_reply:{dedup_key}"]
-        reply_ref = str(replying_to or "").strip()
-        if reply_ref:
-            keys.append(f"peer_reply_to:{reply_ref}")
-        with self._lock:
-            if self._closed:
-                return False, "closed"
-            if any(key in self._delivered_keys for key in keys):
-                return False, "duplicate"
-            depth = self._depths.get(sid, 0)
-            if depth >= MAX_REACTIVE_WAKE_DEPTH:
-                return False, "depth"
-        if not self._can_wake(sid):
-            return False, "blocked"
-        with self._lock:
-            if self._closed:
-                return False, "closed"
-            if any(key in self._delivered_keys for key in keys):
-                return False, "duplicate"
-            depth = self._depths.get(sid, 0)
-            if depth >= MAX_REACTIVE_WAKE_DEPTH:
-                return False, "depth"
-            if check_only:
-                return True, ""
-            self._depths[sid] = depth + 1
-            self._delivered_keys.update(keys)
-            if len(self._delivered_keys) > 2048:
-                self._delivered_keys.clear()
-                self._delivered_keys.update(keys)
-        wake_digest = hashlib.sha256(f"{sid}\0{keys[0]}".encode("utf-8")).hexdigest()[:16]
-        request_id = f"rwake_{wake_digest}"
-        try:
-            self._rt.coordinator.submit(
-                sid,
-                message,
-                request_id=request_id,
-                multitask_strategy="enqueue",
-                owner_schedule_proposal_allowed=False,
-                owner_authenticated=False,
-                system_wake=True,
-            )
-        except Exception:
+        if check_only:
+            sid = session_id or resolve_dispatch_session_id(self._rt)
+            keys = [f"peer_reply:{dedup_key}"]
+            reply_ref = str(replying_to or "").strip()
+            if reply_ref:
+                keys.append(f"peer_reply_to:{reply_ref}")
             with self._lock:
-                self._depths[sid] = max(0, self._depths.get(sid, 0) - 1)
-                self._delivered_keys.difference_update(keys)
-            raise
-        return True, ""
+                if self._closed:
+                    return False, "closed"
+                if any(key in self._delivered_keys for key in keys):
+                    return False, "duplicate"
+                if self._depths.get(sid, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                    return False, "depth"
+            if not self._can_wake(sid):
+                return False, "blocked"
+            return True, ""
+        ok, reason, reservation = self.reserve_peer_reply(
+            session_id=session_id,
+            dedup_key=dedup_key,
+            replying_to=replying_to,
+        )
+        if not ok or reservation is None:
+            return False, reason
+        return self.commit_peer_reply(reservation, message=message)
 
     def on_assignment_wake(self, *, session_id: str | None, summary_lines: list[str], dedup_key: str) -> bool:
         """Wake the dispatch chat when root `coordinate_bots` assignments settle."""

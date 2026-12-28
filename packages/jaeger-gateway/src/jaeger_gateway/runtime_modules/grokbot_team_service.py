@@ -74,6 +74,41 @@ def _routine_profile(rt: Any, folder: str) -> SandboxProfile:
     return SandboxProfile(workspace=target, allow_network=False, read_only_default=True)
 
 
+def _record_coordinator_routine_outcome(
+    rt: Any,
+    routine_id: str,
+    wake: Mapping[str, Any],
+) -> None:
+    """Settle routine last_status when a chief coordinator wake turn finishes."""
+    wake_future = wake.get("wake_future")
+    if wake_future is not None and hasattr(wake_future, "add_done_callback"):
+        def _on_done(fut: Any) -> None:
+            status = "failed"
+            try:
+                if not fut.cancelled() and fut.exception() is None:
+                    res = fut.result()
+                    if isinstance(res, Mapping):
+                        ok = bool(res.get("ok", True)) and not res.get("error")
+                    else:
+                        ok = True
+                    status = "completed" if ok else "failed"
+            except Exception:  # noqa: BLE001
+                status = "failed"
+            try:
+                rt.routines.record_outcome(routine_id, status)
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed to record coordinator routine outcome for %s", routine_id, exc_info=True)
+
+        wake_future.add_done_callback(_on_done)
+        return
+    submit_result = wake.get("submit_result")
+    if isinstance(submit_result, Mapping):
+        ok = bool(submit_result.get("ok", True)) and not submit_result.get("error")
+        rt.routines.record_outcome(routine_id, "completed" if ok else "failed")
+    else:
+        rt.routines.record_outcome(routine_id, "completed")
+
+
 def dispatch_routine_run(
     rt: Any,
     routine: BotRoutine,
@@ -117,6 +152,7 @@ def dispatch_routine_run(
         )
         if wake.get("dispatcher_woken"):
             # The dispatcher turn runs this routine; do not also spawn a subagent.
+            _record_coordinator_routine_outcome(rt, routine.routine_id, wake)
             return {
                 "ok": True,
                 "routine_id": routine.routine_id,

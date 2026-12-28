@@ -714,3 +714,152 @@ def test_d4_duplicate_replying_to_wakes_coordinator_once(tmp_path: Path) -> None
     assert len(replies) == 3
     # The original ask woke once; the two later exchanges share replying_to and add only one more wake.
     assert len(rt.coordinator.submissions) == 2
+def test_d5_concurrent_replies_at_depth_two_mark_refused_card_and_rollback_on_submit_error(
+    tmp_path: Path,
+) -> None:
+    import threading
+
+    rt = _make_runtime(tmp_path)
+    # Use 2 sequential wakes so depth reaches 2 (cap is 3).
+    for idx in range(2):
+        ask = send_async_bot_message(
+            rt, source_bot_id="chief", target_bot_id="coder", text=f"seed {idx}",
+        )
+        _settle_bot_exchange(
+            rt,
+            eid=ask["exchange"]["exchange_id"],
+            src="chief",
+            dst="coder",
+            result={"ok": True, "content": f"ok {idx}"},
+        )
+    assert len(rt.coordinator.submissions) == 2
+
+    # Two concurrent settlements racing for the 3rd (final) wake slot.
+    ex_a = send_async_bot_message(rt, source_bot_id="chief", target_bot_id="reviewer", text="race a")
+    ex_b = send_async_bot_message(rt, source_bot_id="chief", target_bot_id="qa", text="race b")
+    barrier = threading.Barrier(2)
+    results: list[dict[str, Any]] = []
+    lock = threading.Lock()
+
+    def _run_settle(eid: str, dst: str) -> None:
+        barrier.wait(timeout=5.0)
+        out = _settle_bot_exchange(
+            rt, eid=eid, src="chief", dst=dst, result={"ok": True, "content": f"reply {dst}"},
+        )
+        with lock:
+            results.append(out)
+
+    t1 = threading.Thread(target=_run_settle, args=(ex_a["exchange"]["exchange_id"], "reviewer"))
+    t2 = threading.Thread(target=_run_settle, args=(ex_b["exchange"]["exchange_id"], "qa"))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert len(rt.coordinator.submissions) == 3
+    cards = [
+        m for m in rt.store.list_messages(MAIN_CHAT_SESSION_ID)
+        if (m.get("metadata") or {}).get("kind") == "peer_reply"
+    ]
+    race_eids = {ex_a["exchange"]["exchange_id"], ex_b["exchange"]["exchange_id"]}
+    race_cards = [c for c in cards if (c.get("metadata") or {}).get("ask_id") in race_eids]
+    assert len(race_cards) == 2
+    skipped_cards = [c for c in race_cards if (c.get("metadata") or {}).get("wake_skipped") == "depth"]
+    assert len(skipped_cards) == 1
+
+    # Verify rollback on coordinator.submit error releases reserved depth + dedup keys.
+    rt2 = _make_runtime(tmp_path / "rollback")
+    class _FlakyCoordinator:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.submissions: list[dict[str, Any]] = []
+
+        def submit(self, session_id: str, prompt: str, **kwargs: Any) -> dict[str, Any]:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("transient submit error")
+            self.submissions.append({"session_id": session_id, "prompt": prompt, **kwargs})
+            return {"ok": True}
+
+    rt2.coordinator = _FlakyCoordinator()
+    rt2.reactive_wake = ReactiveWakeCoordinator(rt2, debounce_s=0.01)
+    ex_fail = send_async_bot_message(rt2, source_bot_id="chief", target_bot_id="coder", text="flaky")
+    _settle_bot_exchange(
+        rt2,
+        eid=ex_fail["exchange"]["exchange_id"],
+        src="chief",
+        dst="coder",
+        result={"ok": True, "content": "first"},
+    )
+    assert rt2.reactive_wake._depths.get(MAIN_CHAT_SESSION_ID, 0) == 0
+    ex_ok = send_async_bot_message(rt2, source_bot_id="chief", target_bot_id="coder", text="retry")
+    _settle_bot_exchange(
+        rt2,
+        eid=ex_ok["exchange"]["exchange_id"],
+        src="chief",
+        dst="coder",
+        result={"ok": True, "content": "second"},
+    )
+    assert len(rt2.coordinator.submissions) == 1
+    assert rt2.reactive_wake._depths.get(MAIN_CHAT_SESSION_ID, 0) == 1
+
+
+def test_d6_chief_coordinator_routine_settles_last_status_on_success_and_failure(
+    tmp_path: Path,
+) -> None:
+    import threading
+    import time
+    from jaeger_gateway.coordinator import RunCoordinator
+    from jaeger_gateway.stream import SessionEventHub
+
+    rt = _make_runtime(tmp_path)
+    hub = SessionEventHub()
+    done_ok = threading.Event()
+    done_fail = threading.Event()
+    mode = {"fail": False}
+
+    def runner(session_id: str, prompt: str, _gen: int, _hub: Any, _images: Any = None) -> dict[str, Any]:
+        if mode["fail"]:
+            done_fail.set()
+            raise RuntimeError("boom in chief turn")
+        done_ok.set()
+        return {"ok": True, "content": "handled by chief"}
+
+    coord = RunCoordinator(store=rt.store, hub=hub, executor=runner)
+    rt.coordinator = coord
+    rt.reactive_wake = ReactiveWakeCoordinator(rt, debounce_s=0.01)
+    try:
+        chief = rt.routines.save_routine(
+            bot_id="chief",
+            name="Chief webhook status",
+            instruction="Handle event.",
+            trigger_type="webhook",
+            deliver_to="main_chat",
+        )
+        out_ok = trigger_routine_webhook(rt, chief.routine_id, chief.webhook_token, {"run": 1})
+        assert out_ok["ok"] is True
+        assert out_ok.get("dispatched_via") == "coordinator"
+        assert done_ok.wait(5.0), "chief coordinator turn did not run"
+        # Wait for the future callback to settle RoutineStore.
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            cur = rt.routines.get(chief.routine_id)
+            if cur is not None and cur.last_status != "running":
+                break
+            time.sleep(0.02)
+        assert rt.routines.get(chief.routine_id).last_status == "completed"
+
+        mode["fail"] = True
+        out_fail = trigger_routine_webhook(rt, chief.routine_id, chief.webhook_token, {"run": 2})
+        assert out_fail["ok"] is True
+        assert out_fail.get("dispatched_via") == "coordinator"
+        assert done_fail.wait(5.0), "failing chief coordinator turn did not run"
+        deadline = time.time() + 5.0
+        while time.time() < deadline:
+            cur = rt.routines.get(chief.routine_id)
+            if cur is not None and cur.last_status != "running":
+                break
+            time.sleep(0.02)
+        assert rt.routines.get(chief.routine_id).last_status == "failed"
+    finally:
+        coord.close()

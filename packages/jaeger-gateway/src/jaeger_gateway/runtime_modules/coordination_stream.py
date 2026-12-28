@@ -5,6 +5,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 import hashlib
 import logging
+import threading
 from typing import Any, Mapping
 
 from jaeger_orchestration import RoutineError
@@ -23,6 +24,7 @@ OWNER_DIRECT_TARGETS = frozenset(
 _SENSITIVE_KEYS = frozenset({"token", "webhook_token", "secret", "signature", "authorization", "api_key"})
 
 ACTIVE_CHAIN_ID: ContextVar[str] = ContextVar("jaeger_active_chain_id", default="")
+_PEER_WAKE_LOCK = threading.Lock()
 
 
 def _bounded_set(rt: Any, attr: str) -> set[str]:
@@ -224,53 +226,116 @@ def _peer_wake_keys(ask_id: str, replying_to: str) -> list[str]:
     return keys
 
 
-def _submit_peer_wake(
+def _reserve_peer_wake(
     rt: Any,
     *,
     origin_sid: str,
     ask_id: str,
-    wake_msg: str,
     replying_to: str = "",
-    check_only: bool = False,
-) -> tuple[bool, str]:
+) -> tuple[bool, str, tuple[str, Any] | None]:
     reactive = getattr(rt, "reactive_wake", None)
-    if reactive is not None and hasattr(reactive, "admit_peer_reply"):
+    if reactive is not None and hasattr(reactive, "reserve_peer_reply"):
         try:
-            return reactive.admit_peer_reply(
+            ok, reason, reservation = reactive.reserve_peer_reply(
                 session_id=origin_sid,
                 dedup_key=ask_id,
-                message=wake_msg,
                 replying_to=replying_to,
-                check_only=check_only,
             )
+            return ok, reason, ("reactive", reservation) if ok and reservation is not None else None
         except Exception:  # noqa: BLE001
-            logger.debug("reactive_wake.admit_peer_reply failed for %s", ask_id, exc_info=True)
-            return False, "error"
+            logger.debug("reactive_wake.reserve_peer_reply failed for %s", ask_id, exc_info=True)
+            return False, "error", None
+    if reactive is not None and hasattr(reactive, "admit_peer_reply"):
+        try:
+            ok, reason = reactive.admit_peer_reply(
+                session_id=origin_sid,
+                dedup_key=ask_id,
+                message="",
+                replying_to=replying_to,
+                check_only=True,
+            )
+            return ok, reason, ("reactive_legacy", (origin_sid, ask_id, replying_to)) if ok else None
+        except Exception:  # noqa: BLE001
+            logger.debug("reactive_wake.admit_peer_reply check failed for %s", ask_id, exc_info=True)
+            return False, "error", None
     coord = getattr(rt, "coordinator", None)
     if coord is not None and hasattr(coord, "submit"):
-        seen = _bounded_set(rt, "_emitted_peer_wakes")
-        keys = _peer_wake_keys(ask_id, replying_to)
-        if any(key in seen for key in keys):
-            return False, "duplicate"
-        if check_only:
-            return True, ""
-        seen.update(keys)
-        digest = hashlib.sha256(f"{origin_sid}\0peer_reply:{ask_id}".encode("utf-8")).hexdigest()[:16]
-        try:
-            coord.submit(
-                origin_sid,
-                wake_msg,
-                request_id=f"rwake_{digest}",
-                multitask_strategy="enqueue",
-                owner_schedule_proposal_allowed=False,
-                owner_authenticated=False,
-                system_wake=True,
-            )
-            return True, ""
-        except Exception:  # noqa: BLE001
-            seen.difference_update(keys)
-            logger.debug("coordinator.submit peer wake failed for %s", ask_id, exc_info=True)
-            return False, "error"
+        keys = tuple(_peer_wake_keys(ask_id, replying_to))
+        with _PEER_WAKE_LOCK:
+            seen = _bounded_set(rt, "_emitted_peer_wakes")
+            if any(key in seen for key in keys):
+                return False, "duplicate", None
+            seen.update(keys)
+        return True, "", ("coord", keys)
+    return False, "unavailable", None
+
+
+def _release_peer_wake(rt: Any, reservation: tuple[str, Any] | None) -> None:
+    if reservation is None:
+        return
+    kind, payload = reservation
+    if kind == "reactive":
+        reactive = getattr(rt, "reactive_wake", None)
+        if reactive is not None and hasattr(reactive, "release_peer_reply"):
+            reactive.release_peer_reply(payload)
+    elif kind == "coord":
+        with _PEER_WAKE_LOCK:
+            _bounded_set(rt, "_emitted_peer_wakes").difference_update(payload)
+
+
+def _commit_peer_wake(
+    rt: Any,
+    *,
+    reservation: tuple[str, Any],
+    origin_sid: str,
+    ask_id: str,
+    wake_msg: str,
+) -> tuple[bool, str]:
+    kind, payload = reservation
+    if kind == "reactive":
+        reactive = getattr(rt, "reactive_wake", None)
+        if reactive is not None and hasattr(reactive, "commit_peer_reply"):
+            try:
+                return reactive.commit_peer_reply(payload, message=wake_msg)
+            except Exception:  # noqa: BLE001
+                logger.debug("reactive_wake.commit_peer_reply failed for %s", ask_id, exc_info=True)
+                return False, "error"
+        return False, "unavailable"
+    if kind == "reactive_legacy":
+        reactive = getattr(rt, "reactive_wake", None)
+        if reactive is not None and hasattr(reactive, "admit_peer_reply"):
+            orig_sid, a_id, rep_to = payload
+            try:
+                return reactive.admit_peer_reply(
+                    session_id=orig_sid,
+                    dedup_key=a_id,
+                    message=wake_msg,
+                    replying_to=rep_to,
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("reactive_wake.admit_peer_reply failed for %s", ask_id, exc_info=True)
+                return False, "error"
+        return False, "unavailable"
+    if kind == "coord":
+        coord = getattr(rt, "coordinator", None)
+        if coord is not None and hasattr(coord, "submit"):
+            digest = hashlib.sha256(f"{origin_sid}\0peer_reply:{ask_id}".encode("utf-8")).hexdigest()[:16]
+            try:
+                coord.submit(
+                    origin_sid,
+                    wake_msg,
+                    request_id=f"rwake_{digest}",
+                    multitask_strategy="enqueue",
+                    owner_schedule_proposal_allowed=False,
+                    owner_authenticated=False,
+                    system_wake=True,
+                )
+                return True, ""
+            except Exception:  # noqa: BLE001
+                _release_peer_wake(rt, reservation)
+                logger.debug("coordinator.submit peer wake failed for %s", ask_id, exc_info=True)
+                return False, "error"
+        _release_peer_wake(rt, reservation)
     return False, "unavailable"
 
 
@@ -294,6 +359,7 @@ def handle_peer_exchange_settled(rt: Any, *, settled: Mapping[str, Any]) -> dict
     woken = False
     wake_skipped = ""
     wake_eligible = False
+    reservation: tuple[str, Any] | None = None
     wake_msg = ""
     if wake_on_reply:
         wake_msg = (
@@ -302,15 +368,15 @@ def handle_peer_exchange_settled(rt: Any, *, settled: Mapping[str, Any]) -> dict
             + f")]\n{reply_preview}\n\n"
             "Act on this specialist reply and continue the coordination chain or update the owner concisely."
         )
-        # Decide eligibility (dedup + depth) without starting the turn, so the
-        # reply card is persisted before an idle coordinator can begin.
-        wake_eligible, wake_skipped = _submit_peer_wake(
+        # Reserve eligibility (dedup + depth) atomically before persisting the
+        # reply card so concurrent replies at the depth cap still tag the
+        # refused card with wake_skipped="depth" and an idle coordinator sees
+        # the card before its turn starts.
+        wake_eligible, wake_skipped, reservation = _reserve_peer_wake(
             rt,
             origin_sid=origin_sid,
             ask_id=ask_id,
-            wake_msg=wake_msg,
             replying_to=replying_to,
-            check_only=True,
         )
 
     target_sid = ensure_bot_dm_session(rt, dst)
@@ -335,23 +401,28 @@ def handle_peer_exchange_settled(rt: Any, *, settled: Mapping[str, Any]) -> dict
     if wake_skipped == "depth":
         metadata["wake_skipped"] = "depth"
 
-    msg_id = emit_coordination_card(
-        rt,
-        session_id=origin_sid,
-        kind="peer_reply",
-        text=f"Reply from @{dst}",
-        metadata=metadata,
-        dedupe_key=f"peer_reply:{ask_id}" if ask_id else "",
-    )
-    if wake_on_reply and wake_eligible:
+    try:
+        msg_id = emit_coordination_card(
+            rt,
+            session_id=origin_sid,
+            kind="peer_reply",
+            text=f"Reply from @{dst}",
+            metadata=metadata,
+            dedupe_key=f"peer_reply:{ask_id}" if ask_id else "",
+        )
+    except Exception:
+        _release_peer_wake(rt, reservation)
+        raise
+
+    if wake_on_reply and wake_eligible and reservation is not None:
         if chain_id:
             set_session_chain_id(rt, origin_sid, chain_id)
-        woken, submit_skipped = _submit_peer_wake(
+        woken, submit_skipped = _commit_peer_wake(
             rt,
+            reservation=reservation,
             origin_sid=origin_sid,
             ask_id=ask_id,
             wake_msg=wake_msg,
-            replying_to=replying_to,
         )
         if not woken and submit_skipped:
             wake_skipped = submit_skipped
@@ -410,15 +481,24 @@ def emit_routine_wake(
     )
 
     dispatcher_woken = False
+    wake_future: Any = None
+    submit_result: Any = None
     # Only a routine owned by the dispatcher itself wakes chief. A specialist
     # routine that delivers to main_chat is still run by that specialist.
     is_dispatcher_wake = str(routine.bot_id).strip().lower() == "chief"
     coord = getattr(rt, "coordinator", None)
     if is_dispatcher_wake and coord is not None and hasattr(coord, "submit"):
         seen_submits = _bounded_set(rt, "_emitted_wake_submits")
+        wake_futures = getattr(rt, "_emitted_wake_futures", None)
+        if not isinstance(wake_futures, dict):
+            wake_futures = {}
+            setattr(rt, "_emitted_wake_futures", wake_futures)
+        elif len(wake_futures) > 512:
+            wake_futures.clear()
         if chain_id in seen_submits:
             # Duplicate delivery of a chain already handed to the coordinator.
             dispatcher_woken = True
+            wake_future = wake_futures.get(chain_id)
         else:
             seen_submits.add(chain_id)
             digest = hashlib.sha256(f"{dispatch_sid}\0routine_wake:{chain_id}".encode("utf-8")).hexdigest()[:16]
@@ -428,7 +508,7 @@ def emit_routine_wake(
                 + (f"\n\n[Trigger payload]\n{preview}" if preview else "")
             )
             try:
-                coord.submit(
+                submit_result = coord.submit(
                     dispatch_sid,
                     wake_prompt,
                     request_id=f"rwake_{digest}",
@@ -437,6 +517,16 @@ def emit_routine_wake(
                     owner_authenticated=False,
                     system_wake=True,
                 )
+                if (
+                    isinstance(submit_result, tuple)
+                    and len(submit_result) >= 2
+                    and hasattr(submit_result[1], "add_done_callback")
+                ):
+                    wake_future = submit_result[1]
+                elif hasattr(submit_result, "add_done_callback"):
+                    wake_future = submit_result
+                if wake_future is not None:
+                    wake_futures[chain_id] = wake_future
                 dispatcher_woken = True
             except Exception:  # noqa: BLE001
                 seen_submits.discard(chain_id)
@@ -446,6 +536,8 @@ def emit_routine_wake(
         "chain_id": chain_id,
         "message_id": msg_id,
         "dispatcher_woken": dispatcher_woken,
+        "wake_future": wake_future,
+        "submit_result": submit_result,
     }
 
 
