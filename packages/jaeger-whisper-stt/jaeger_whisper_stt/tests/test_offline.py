@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from jaeger_whisper_stt.offline import (
-    TranscriptSegment, TranscriptionResult, write_transcripts,
+    TranscriptionResult,
+    TranscriptSegment,
+    write_transcripts,
 )
 
 
@@ -68,6 +70,7 @@ def test_kokoro_rate_wav_is_resampled_before_whisper(tmp_path: Path) -> None:
     """Kokoro writes 24 kHz WAV; pywhispercpp rejects any WAV not at 16 kHz."""
     import shutil
     import wave
+
     from jaeger_whisper_stt.offline import _whisper_ready_audio, wav_is_whisper_ready
 
     ready = _write_wav(tmp_path / "ready.wav", 16_000)
@@ -89,3 +92,50 @@ def test_kokoro_rate_wav_is_resampled_before_whisper(tmp_path: Path) -> None:
 def test_dotted_stem_is_kept_in_export_name(tmp_path: Path) -> None:
     paths = write_transcripts(sample_result(tmp_path), tmp_path / "ep1.narration", ("txt",))
     assert paths[0].name == "ep1.narration.txt"
+
+
+def test_whisper_ready_audio_passes_explicit_timeout_to_ffmpeg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+    import subprocess
+
+    from jaeger_whisper_stt.offline import FFMPEG_TIMEOUT_S, _whisper_ready_audio
+
+    kokoro = _write_wav(tmp_path / "kokoro_timeout.wav", 24_000)
+    captured: dict[str, object] = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["timeout"] = kwargs.get("timeout")
+        Path(cmd[-1]).write_bytes(b"RIFF")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with _whisper_ready_audio(kokoro) as converted:
+        assert converted.exists()
+
+    assert captured["timeout"] == FFMPEG_TIMEOUT_S
+    assert isinstance(captured["timeout"], (int, float)) and captured["timeout"] > 0
+
+
+def test_whisper_ready_audio_handles_ffmpeg_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import shutil
+    import subprocess
+
+    from jaeger_whisper_stt.offline import _whisper_ready_audio
+
+    kokoro = _write_wav(tmp_path / "kokoro_hang.wav", 24_000)
+
+    def fake_run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 1.0))
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with pytest.raises(RuntimeError, match="ffmpeg timed out"), _whisper_ready_audio(kokoro, timeout_s=2.5):
+        pass

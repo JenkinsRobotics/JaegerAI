@@ -127,6 +127,7 @@ test('createSpeakStreamPlayer streams PCM chunks over WS and sends barge_in imme
     text: 'Hello Matthew, streaming now.',
     voice: 'af_heart',
     format: 'pcm',
+    request_id: 'req-1',
   });
 
   fakeWs.onmessage?.({ data: JSON.stringify({ type: 'meta', sample_rate: 24000 }) } as MessageEvent);
@@ -263,5 +264,66 @@ test('HTTP fallback speakSentence serializes sentences instead of aborting the f
     'First sentence is definitely long enough to emit right away.',
     'Second sentence is also long enough to emit right away.',
   ]);
+  player.close();
+});
+
+
+test('late cancelled frame after bargeIn does not prematurely resolve the next sentence (R-1)', async () => {
+  const sentFrames: string[] = [];
+  let fakeWs!: SpeakStreamSocketLike;
+
+  const player = createSpeakStreamPlayer({
+    openSocket: () => {
+      fakeWs = {
+        readyState: 0,
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send(data: string) { sentFrames.push(data); },
+        close() { fakeWs.readyState = 3; },
+      };
+      queueMicrotask(() => {
+        fakeWs.readyState = 1;
+        fakeWs.onopen?.({} as never);
+      });
+      return fakeWs;
+    },
+    playPcm: () => {},
+    stopPlayback: () => {},
+  });
+
+  // Sentence 1 starts and is interrupted by bargeIn().
+  const s1 = player.speakSentence('Sentence one before barge-in.', 'af_heart');
+  await new Promise((r) => setTimeout(r, 15));
+  player.bargeIn();
+  await s1;
+
+  // Sentence 2 starts immediately on the same persistent socket.
+  let s2Resolved = false;
+  const s2 = player.speakSentence('Sentence two after barge-in.', 'af_heart').then(() => {
+    s2Resolved = true;
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  const speakFrames = sentFrames.map((f) => JSON.parse(f)).filter((f) => f.type === 'speak');
+  assert.equal(speakFrames.length, 2);
+  assert.equal(speakFrames[0].request_id, 'req-1');
+  assert.equal(speakFrames[1].request_id, 'req-2');
+
+  // Case A: untagged late cancelled arrives BEFORE sentence 2's meta frame -> must be ignored.
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'cancelled' }) } as MessageEvent);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(s2Resolved, false);
+
+  // Sentence 2's meta arrives, followed by a stale tagged cancelled from req-1 -> must still be ignored.
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'meta', sample_rate: 24000, request_id: 'req-2' }) } as MessageEvent);
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'cancelled', request_id: 'req-1' }) } as MessageEvent);
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(s2Resolved, false);
+
+  // Sentence 2's own done frame resolves it cleanly.
+  fakeWs.onmessage?.({ data: JSON.stringify({ type: 'done', request_id: 'req-2' }) } as MessageEvent);
+  await s2;
+  assert.equal(s2Resolved, true);
   player.close();
 });

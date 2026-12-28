@@ -12,10 +12,10 @@ from __future__ import annotations
 import csv
 import math
 import time
+from collections.abc import Iterable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterable
 
 
 @dataclass(frozen=True)
@@ -100,6 +100,7 @@ class OfflineTranscriber:
 
 
 WHISPER_SAMPLE_RATE = 16_000
+FFMPEG_TIMEOUT_S = 120.0
 
 
 def wav_is_whisper_ready(path: Path) -> bool:
@@ -123,7 +124,7 @@ def wav_is_whisper_ready(path: Path) -> bool:
 
 
 @contextmanager
-def _whisper_ready_audio(path: Path):
+def _whisper_ready_audio(path: Path, *, timeout_s: float = FFMPEG_TIMEOUT_S):
     """Yield a path pywhispercpp accepts, resampling a WAV with ffmpeg if needed."""
     if wav_is_whisper_ready(path):
         yield path
@@ -136,12 +137,18 @@ def _whisper_ready_audio(path: Path):
         raise RuntimeError(f"{path} is not 16 kHz 16-bit WAV and ffmpeg is not installed")
     with tempfile.TemporaryDirectory(prefix="jaeger-stt-") as tmp:
         target = Path(tmp) / "audio16k.wav"
-        subprocess.run(
-            ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path),
-             "-ac", "1", "-ar", str(WHISPER_SAMPLE_RATE), "-c:a", "pcm_s16le",
-             str(target)],
-            check=True,
-        )
+        try:
+            subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(path),
+                 "-ac", "1", "-ar", str(WHISPER_SAMPLE_RATE), "-c:a", "pcm_s16le",
+                 str(target)],
+                check=True,
+                timeout=timeout_s,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(
+                f"ffmpeg timed out after {timeout_s}s while resampling {path}"
+            ) from exc
         yield target
 
 

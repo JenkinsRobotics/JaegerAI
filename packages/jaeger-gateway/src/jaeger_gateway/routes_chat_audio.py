@@ -23,6 +23,7 @@ from .local_voice_mlx import (
 )
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 from .routes_perception_controls import capture_enabled
+from .voice_bridge import ensure_voice_bridge_registry
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ def register_chat_audio_routes(
     synthesize_fn: Callable[..., bytes] | None = None,
 ) -> None:
     """Register /api/audio/{voice-config,transcribe,speak,stt-lease,tts-lease} on the Gateway app."""
+    bridge_registry = ensure_voice_bridge_registry(app)
 
     async def _auth(request: web.Request) -> web.Response | None:
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")
@@ -82,6 +84,7 @@ def register_chat_audio_routes(
             "transcribe_stream_ws": "/api/audio/transcribe-stream",
             "stt": {"enabled": transcribe_clip_fn is not None, "provider": stt_provider},
             "tts": {"enabled": True, "provider": tts_provider, "sample_rate": KOKORO_SAMPLE_RATE},
+            "voice_bridge": bridge_registry.snapshot(),
         })
 
     async def transcribe(request: web.Request) -> web.Response:
@@ -115,7 +118,12 @@ def register_chat_audio_routes(
             return web.json_response({"ok": False, "error": str(exc)}, status=422)
         text = str((res or {}).get("transcript") or "").strip()
         provider = str((res or {}).get("provider") or active_stt_provider())
-        return web.json_response({"ok": True, "provider": provider, "transcript": text, "text": text})
+        session_id = str(request.query.get("session_id") or "default").strip() or "default"
+        barge_in = await bridge_registry.get_or_create(session_id).maybe_barge_in_from_transcript(text)
+        payload: dict[str, Any] = {"ok": True, "provider": provider, "transcript": text, "text": text}
+        if barge_in:
+            payload["barge_in"] = True
+        return web.json_response(payload)
 
     async def speak(request: web.Request) -> web.Response:
         if (err := await _auth(request)) is not None:
@@ -137,6 +145,8 @@ def register_chat_audio_routes(
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
             logger.warning("chat audio speech synthesis failed", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
+        session_id = str(body.get("session_id") or request.query.get("session_id") or "default").strip() or "default"
+        bridge_registry.get_or_create(session_id).record_assistant_speech(text)
         b64 = base64.b64encode(audio_bytes).decode("ascii")
         resp: dict[str, Any] = {
             "ok": True,

@@ -266,12 +266,15 @@ export function createSpeakStreamPlayer(opts: {
   };
 
   let speakChain: Promise<void> = Promise.resolve();
+  let nextReqId = 0;
 
   const speakOne = async (clean: string, voice: string, myGen: number): Promise<void> => {
       if (myGen !== gen) return;
       const sock = await ensureSocket();
       if (myGen !== gen) return;
       if (sock && sock.readyState === 1) {
+        const reqId = `req-${++nextReqId}`;
+        let metaReceived = false;
         activeRate = 24000;
         activeTailByte = null;
         await new Promise<void>((resolve) => {
@@ -284,10 +287,24 @@ export function createSpeakStreamPlayer(opts: {
             const data = ev.data;
             if (typeof data === 'string') {
               try {
-                const msg = JSON.parse(data) as { type?: string; sample_rate?: number };
-                if (msg.type === 'meta' && typeof msg.sample_rate === 'number') {
-                  activeRate = msg.sample_rate;
-                } else if (msg.type === 'done' || msg.type === 'cancelled' || msg.type === 'error') {
+                const msg = JSON.parse(data) as {
+                  type?: string;
+                  sample_rate?: number;
+                  request_id?: string;
+                };
+                if (typeof msg.request_id === 'string' && msg.request_id && msg.request_id !== reqId) {
+                  return;
+                }
+                if (msg.type === 'meta') {
+                  metaReceived = true;
+                  if (typeof msg.sample_rate === 'number') {
+                    activeRate = msg.sample_rate;
+                  }
+                } else if (msg.type === 'cancelled') {
+                  if (msg.request_id === reqId || metaReceived) {
+                    finishActive();
+                  }
+                } else if (msg.type === 'done' || msg.type === 'error') {
                   finishActive();
                 }
               } catch { /* ignore malformed frame */ }
@@ -320,7 +337,7 @@ export function createSpeakStreamPlayer(opts: {
             }
           };
           try {
-            sock.send(JSON.stringify({ type: 'speak', text: clean, voice, format: 'pcm' }));
+            sock.send(JSON.stringify({ type: 'speak', text: clean, voice, format: 'pcm', request_id: reqId }));
           } catch {
             dropSocket();
           }

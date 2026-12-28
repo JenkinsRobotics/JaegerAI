@@ -216,3 +216,112 @@ def test_hallucination_drops_whisper_outro_phrases_and_bridge_skips_empty_reply(
     assert spoken == []
     assert "followup" not in chimes
     assert bridge.history == []
+
+
+def test_async_barge_in_cancels_inflight_llm_stream_and_runs_next_turn() -> None:
+    import asyncio
+
+    async def _run() -> None:
+        llm_started = asyncio.Event()
+        llm_cancelled = asyncio.Event()
+        tts_spoken: list[str] = []
+        cancel_reasons: list[str] = []
+
+        async def slow_stream(prompt: str):
+            if "slow" in prompt.lower():
+                llm_started.set()
+                try:
+                    yield "Starting a long "
+                    await asyncio.sleep(10)
+                    yield "never reached."
+                except asyncio.CancelledError:
+                    llm_cancelled.set()
+                    raise
+            else:
+                yield f"<reply>Quick answer to: {prompt}</reply>"
+
+        async def fake_tts(text: str, cancel_ev) -> None:
+            tts_spoken.append(text)
+
+        bridge = FullDuplexVoiceBridge(
+            responder=lambda _t: "",
+            async_responder=slow_stream,
+            async_tts=fake_tts,
+            on_tts_cancel=cancel_reasons.append,
+        )
+
+        first_task = asyncio.create_task(
+            bridge.handle_utterance_async("Hey Jaeger, give me a slow explanation", now=100.0)
+        )
+        await asyncio.wait_for(llm_started.wait(), timeout=2.0)
+        assert bridge.has_active_turn
+
+        second_res = await bridge.handle_utterance_async(
+            "Stop, what time is it?", in_active_dialog=True, now=101.0,
+        )
+        first_res = await asyncio.wait_for(first_task, timeout=2.0)
+
+        assert llm_cancelled.is_set()
+        assert first_res["action"] == "cancelled"
+        assert first_res["stage"] == "llm"
+        assert second_res["action"] == "reply"
+        assert second_res["reply"] == "Quick answer to: Stop, what time is it?"
+        assert tts_spoken == ["Quick answer to: Stop, what time is it?"]
+        assert not bridge.has_active_turn
+        assert cancel_reasons
+
+    asyncio.run(_run())
+
+
+def test_async_barge_in_cancels_inflight_tts_and_sets_cancel_event() -> None:
+    import asyncio
+
+    async def _run() -> None:
+        tts_started = asyncio.Event()
+        tts_cancelled_ev_seen = False
+        tts_task_cancelled = False
+        spoken_final: list[str] = []
+
+        async def fake_responder(prompt: str) -> str:
+            return f"<reply>Reply for {prompt}</reply>"
+
+        async def fake_tts(text: str, cancel_ev) -> None:
+            nonlocal tts_cancelled_ev_seen, tts_task_cancelled
+            if "first" in text.lower():
+                tts_started.set()
+                try:
+                    await asyncio.sleep(10)
+                except asyncio.CancelledError:
+                    tts_task_cancelled = True
+                    tts_cancelled_ev_seen = cancel_ev.is_set()
+                    raise
+            else:
+                spoken_final.append(text)
+
+        bridge = FullDuplexVoiceBridge(
+            responder=lambda _t: "",
+            async_responder=fake_responder,
+            async_tts=fake_tts,
+        )
+
+        first_task = asyncio.create_task(
+            bridge.handle_utterance_async("Hey Jaeger, first turn", now=200.0)
+        )
+        await asyncio.wait_for(tts_started.wait(), timeout=2.0)
+        assert bridge.is_speaking
+
+        second_res = await bridge.handle_utterance_async(
+            "Actually second turn instead", in_active_dialog=True, now=201.0,
+        )
+        first_res = await asyncio.wait_for(first_task, timeout=2.0)
+
+        assert tts_task_cancelled
+        assert tts_cancelled_ev_seen
+        assert first_res["action"] == "cancelled"
+        assert first_res["stage"] == "tts"
+        assert second_res["action"] == "reply"
+        assert spoken_final == ["Reply for Actually second turn instead"]
+        assert not bridge.is_speaking
+        assert not bridge.has_active_turn
+
+    asyncio.run(_run())
