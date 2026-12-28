@@ -173,7 +173,8 @@ def test_save_auto_skill_preserves_existing_owner_edited_and_disabled_skills(tmp
     assert rec.parent.name == "learned-git-python"
     persisted = (rt.state_dir / "skills" / "learned-git-python" / "SKILL.md").read_text(encoding="utf-8")
     assert "NEVER delete this custom owner guidance." in persisted
-    assert "Overwrite attempt" not in persisted
+    assert "Owner-refined git+python playbook" in persisted
+    assert "- Overwrite attempt" in persisted
     assert not (rt.state_dir / "skills" / "learned-git-python-pytest").exists()
 
     # 2. Disabled skill must NEVER be touched or recreated
@@ -253,16 +254,25 @@ def test_evolve_auto_skill_preserves_owner_edited_and_disabled_learned_skills(tm
     owner_md = skill_file.read_text(encoding="utf-8") + "\n## Owner Notes\n- NEVER drop this owner guidance.\n"
     skill_file.write_text(owner_md, encoding="utf-8")
 
-    evolve_auto_skill(rt, "learned-git-python", base_md.replace("1. Inspect files.", "1. Inspect files carefully."))
-    assert skill_file.read_text(encoding="utf-8") == owner_md
+    evolve_auto_skill(rt, "learned-git-python", base_md.replace("1. Inspect files.", "1. Inspect files carefully before editing."))
+    merged_text = skill_file.read_text(encoding="utf-8")
+    assert "NEVER drop this owner guidance." in merged_text
+    assert "1. Inspect files." in merged_text
+    assert "- Inspect files carefully before editing." in merged_text
+    # Re-evolving with the same content is idempotent (no duplicate lines)
+    evolve_auto_skill(rt, "learned-git-python", base_md.replace("1. Inspect files.", "1. Inspect files carefully before editing."))
+    assert skill_file.read_text(encoding="utf-8") == merged_text
 
     # Disabled learned skill is never rewritten, and a disabled missing skill is never created.
     (rt.state_dir / "phone_bridge_state.json").write_text(
         json.dumps({"skills_disabled": {"learned-git-python": True, "learned-docker-yaml": True}}),
         encoding="utf-8",
     )
-    evolve_auto_skill(rt, "learned-git-python", base_md)
-    assert skill_file.read_text(encoding="utf-8") == owner_md
+    evolve_auto_skill(rt, "learned-git-python", base_md.replace("1. Inspect files.", "1. Must never be written while disabled."))
+    assert skill_file.read_text(encoding="utf-8") == merged_text
+    save_reflected_skill(rt, "learned-git-python-pytest", base_md.replace("1. Inspect files.", "1. Must not bypass disabled near-dup."))
+    assert skill_file.read_text(encoding="utf-8") == merged_text
+    assert not (rt.state_dir / "skills" / "learned-git-python-pytest").exists()
     evolve_auto_skill(rt, "learned-docker-yaml", base_md.replace("learned-git-python", "learned-docker-yaml"))
     assert not (rt.state_dir / "skills" / "learned-docker-yaml").exists()
 
@@ -272,3 +282,35 @@ def test_evolve_auto_skill_preserves_owner_edited_and_disabled_learned_skills(tm
     evolve_auto_skill(rt, "auto-shell", auto_v1)
     evolve_auto_skill(rt, "auto-shell", auto_v2)
     assert "then run checks" in (rt.state_dir / "skills" / "auto-shell" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_merge_learned_skill_markdown_dedupes_lines_and_caps_size() -> None:
+    from jaeger_skills import merge_learned_skill_markdown
+
+    existing = (
+        "---\n"
+        "name: learned-python-pytest\n"
+        "description: Owner playbook\n"
+        "tags:\n"
+        "  - procedural-v2\n"
+        "---\n\n"
+        "# learned-python-pytest\n\n"
+        "## Procedure\n"
+        "1. Run pytest -q before committing changes.\n"
+    )
+    incoming_dup = (
+        "---\nname: learned-pytest-python\ndescription: Dup\n---\n\n"
+        "## Procedure\n"
+        "- Run pytest -q before committing changes.\n"
+    )
+    merged_same, changed_same = merge_learned_skill_markdown(existing, incoming_dup)
+    assert changed_same is False
+    assert merged_same == existing
+
+    huge_incoming = "## Procedure\n" + "\n".join(
+        f"- Distinct learned verification step number {i} with concrete details." for i in range(200)
+    )
+    merged_capped, changed_capped = merge_learned_skill_markdown(existing, huge_incoming, max_chars=500)
+    assert changed_capped is True
+    assert len(merged_capped) <= 500
+    assert "1. Run pytest -q before committing changes." in merged_capped
