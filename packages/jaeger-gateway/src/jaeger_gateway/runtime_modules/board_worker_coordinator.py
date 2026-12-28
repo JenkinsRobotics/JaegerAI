@@ -10,7 +10,8 @@ from typing import Any, Mapping
 
 from jaeger_contracts.completion import normalize_completion
 from jaeger_contracts import AutonomyMode, SandboxProfile
-from jaeger_orchestration import BoardError, TaskBoardItem
+from jaeger_orchestration.orchestrator import _is_bare_intent_promise
+from jaeger_orchestration import BoardError, TaskBoardItem, verify_step_deliverables
 
 from ..store import AGENT_SESSION_ID, _is_complete_result
 from .assignment_coordinator import enabled_specialist, extract_turn_evidence, publish_assignment_start, sync_goal_from_task_board
@@ -118,17 +119,33 @@ def _is_parent_goal_inactive(rt: Any, goal_id: str) -> bool:
     return False
 
 
-def _revalidate_recovered_completion(rt: Any, item: TaskBoardItem, stored_check: Mapping[str, Any]) -> tuple[bool, dict[str, Any]]:
-    """Re-verify required deliverables on disk after restart instead of trusting stale receipts."""
+def _revalidate_recovered_completion(
+    rt: Any,
+    item: TaskBoardItem,
+    stored_check: Mapping[str, Any],
+    *,
+    started_at: float | None = None,
+) -> tuple[bool, dict[str, Any]]:
+    """Re-verify required deliverables on disk after restart (existence, freshness, checks, drift)."""
     if not item.completion:
         return True, dict(stored_check)
+    workspace = getattr(rt, "workspace", None)
+    prior_artifacts = stored_check.get("artifacts") if isinstance(stored_check.get("artifacts"), list) else None
+    if workspace is not None and started_at is not None:
+        fresh_check = verify_step_deliverables(
+            workspace,
+            item.completion,
+            started_at=started_at,
+            prior_artifacts=prior_artifacts,
+        )
+        if not fresh_check.ok:
+            return False, fresh_check.to_dict()
     verifier = getattr(rt, "_verify_workspace_completion", None)
     if callable(verifier):
         fresh = verifier(item.completion)
         if not isinstance(fresh, Mapping) or str(fresh.get("status") or "") != "verified":
             err = str((fresh or {}).get("error") or "Recovered deliverable is missing or failed re-verification.")
             return False, {"status": "failed", "error": err, **(dict(fresh) if isinstance(fresh, Mapping) else {})}
-        prior_artifacts = stored_check.get("artifacts")
         if prior_artifacts is not None and fresh.get("artifacts") != prior_artifacts:
             return False, {
                 **dict(fresh),
@@ -136,15 +153,14 @@ def _revalidate_recovered_completion(rt: Any, item: TaskBoardItem, stored_check:
                 "error": "Recovered deliverable changed since prior verification receipt.",
             }
         return True, dict(fresh)
-    workspace = getattr(rt, "workspace", None)
     if workspace is not None:
-        from pathlib import Path
-
-        root = Path(workspace)
-        for rel in item.completion.get("artifacts") or ():
-            target = root / str(rel)
-            if not target.is_file():
-                return False, {"status": "failed", "error": f"Recovered deliverable missing: {rel}"}
+        fresh_check = verify_step_deliverables(
+            workspace,
+            item.completion,
+            started_at=started_at,
+            prior_artifacts=prior_artifacts,
+        )
+        return fresh_check.ok, fresh_check.to_dict()
     return True, dict(stored_check)
 
 
@@ -161,7 +177,8 @@ def reconcile_board_results(rt: Any) -> None:
         check_status = str(check.get("status") or "not_requested")
         try:
             if record.status == "completed" and (check_status == "verified" or (not item.completion and record.evidence.get("ok_tool_calls"))):
-                reverified_ok, fresh_check = _revalidate_recovered_completion(rt, item, check)
+                rec_started = getattr(record, 'started_at', None) or getattr(record, 'created_at', None) or (item.holder_since or None)
+                reverified_ok, fresh_check = _revalidate_recovered_completion(rt, item, check, started_at=rec_started)
                 if reverified_ok:
                     rt.task_board.move(item.item_id, "done", text=record.result, verification=fresh_check)
                 else:
@@ -336,6 +353,14 @@ def launch_board_assignment(
             )
             if fake_diff_err and not needs_q:
                 error = error or fake_diff_err
+                verdict = "failed"
+            if (
+                verdict == "complete"
+                and not needs_q
+                and ev.mutating_tool_calls == 0
+                and _is_bare_intent_promise(full_content)
+            ):
+                error = error or "Bare intent promise rejected: worker described future work without executing tools or producing verified deliverables."
                 verdict = "failed"
             if verdict == "complete" and not _is_complete_result(res):
                 error = error or "Worker returned an incomplete or uncertain outcome."
