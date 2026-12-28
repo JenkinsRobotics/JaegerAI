@@ -91,10 +91,14 @@ def test_extra_forbid_rejects_unknown_params_with_field_path() -> None:
 
 
 def test_generation_fences_are_required_on_stop_steer_and_respond() -> None:
+    # BUG-048: prompt.steer allows omitting execution_generation (targets active run),
+    # while explicit non-positive generations are still rejected across stop/steer/respond.
+    steered = validate_method_params("prompt.steer", {"session_id": "s1", "text": "hold on"})
+    assert steered.execution_generation is None
     for method, payload in (
         ("prompt.stop", {"session_id": "s1"}),
         ("prompt.stop", {"session_id": "s1", "execution_generation": 0}),
-        ("prompt.steer", {"session_id": "s1", "text": "hold on"}),
+        ("prompt.steer", {"session_id": "s1", "execution_generation": 0, "text": "hold on"}),
         ("prompt.steer", {"session_id": "s1", "execution_generation": -1, "text": "hold on"}),
         ("request.respond", {"prompt_id": "p1", "session_id": "s1", "execution_generation": 0}),
     ):
