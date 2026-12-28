@@ -159,8 +159,10 @@ def test_d2_and_d3_startup_ingests_on_disk_receipts_as_stale_not_current(tmp_pat
         assert adapter.ledger.count() > 0
         gw_records = adapter.ledger.list_for_module("jaeger-gateway")
         assert len(gw_records) >= 1
-        # D3: historical receipts from old commits must NOT be stamped with current hash
-        assert all(ev.package_hash == "" for ev in gw_records)
+        # D3 + VH-2: historical receipts record their commit's package hash (or "" if unavailable),
+        # and must NEVER be stamped with the current head's hash when the package has changed.
+        current_gw_hash = adapter.graph.compute_package_hash("jaeger-gateway")
+        assert all(ev.package_hash != current_gw_hash for ev in gw_records)
         gw_status = adapter.service.status_answer("jaeger-gateway")[0]
         assert gw_status.health == HealthState.STALE
     finally:
