@@ -122,31 +122,18 @@ def _git_head_short() -> str:
 
 
 def _git_revision_is_valid_ancestor(revision: str) -> tuple[bool, str]:
-    if not revision or revision == "unknown":
+    """Check the recorded revision format only.
+
+    The revision is provenance metadata. Requiring it to exist locally or to be
+    an ancestor of HEAD breaks shallow CI checkouts (actions/checkout defaults to
+    depth 1) and squash or rebase merges that rewrite history. Content drift is
+    caught by the source, ownership, and CSV comparisons in ``validate``.
+    """
+    if not revision or revision == 'unknown':
         return False, "revision is missing or 'unknown'"
-    if not re.fullmatch(r"[0-9a-f]{7,40}", revision):
+    if not re.fullmatch(r'[0-9a-f]{7,40}', revision):
         return False, f"revision '{revision}' is not a valid hex commit hash"
-    if not (REPO_ROOT / ".git").exists():
-        return True, ""
-    cat_proc = subprocess.run(
-        ["git", "--no-optional-locks", "-C", str(REPO_ROOT), "cat-file", "-t", revision],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    if cat_proc.returncode != 0 or cat_proc.stdout.strip() != "commit":
-        return False, f"revision '{revision}' is not a valid git commit in this repo"
-    anc_proc = subprocess.run(
-        ["git", "--no-optional-locks", "-C", str(REPO_ROOT), "merge-base", "--is-ancestor", revision, "HEAD"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    if anc_proc.returncode != 0:
-        return False, f"revision '{revision}' is not an ancestor of HEAD"
-    return True, ""
+    return True, ''
 
 
 _PROPOSED_FILE_FALLBACKS: dict[str, str] = {

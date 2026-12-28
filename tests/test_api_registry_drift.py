@@ -106,7 +106,13 @@ def test_api_registry_check_catches_bogus_revision() -> None:
     reg = json.loads(mod.REGISTRY_JSON.read_text(encoding="utf-8"))
     stubs = json.loads(mod.STUBS_JSON.read_text(encoding="utf-8"))
     mutated = copy.deepcopy(reg)
+    # A well-formed hash that is absent locally (shallow clone) or rewritten
+    # (squash/rebase) must not fail; only a malformed revision fails.
     mutated["revision"] = "deadbeef0"
+    errors = mod.validate(mutated, stubs, check_drift=True)
+    assert not any("invalid revision" in e for e in errors)
+
+    mutated["revision"] = "not-a-commit"
     errors = mod.validate(mutated, stubs, check_drift=True)
     assert any("invalid revision" in e for e in errors)
 
