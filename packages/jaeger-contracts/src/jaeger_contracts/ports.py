@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Protocol, Sequence, runtime_checkable
 
+from .status import ModuleStatusPort
 from .types import (
     ActionProposal,
     EventEnvelope,
@@ -141,4 +142,5 @@ PORT_PROTOCOLS: dict[str, type] = {
     "07-reliability": ReliabilityPort,
     "08-events": EventBusPort,
     "09-embodiment": EmbodimentPort,
+    "10-status": ModuleStatusPort,
 }
