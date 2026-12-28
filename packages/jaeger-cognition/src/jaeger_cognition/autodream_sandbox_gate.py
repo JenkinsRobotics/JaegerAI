@@ -6,6 +6,7 @@ exclusively through `SkillProbeProtocol` (e.g. `jaeger_skills.sandbox_probe_skil
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import tempfile
@@ -119,7 +120,25 @@ def run_sandbox_probe_gate(
     return True, verdict, report, ""
 
 
+
+LEARNING_LOOP_PROPOSAL_KINDS = frozenset({"capability_gap_skill", "status_learning_gap"})
+
+
+def has_passing_independent_verification(prop: Mapping[str, Any]) -> bool:
+    """Fail-closed check: learning-loop proposals must carry independent_verification.passed == True."""
+    if str(prop.get("kind") or "") not in LEARNING_LOOP_PROPOSAL_KINDS:
+        return True
+    try:
+        rep = json.loads(str(prop.get("sandbox_report_json") or "{}"))
+    except (ValueError, TypeError):
+        return False
+    iv = rep.get("independent_verification") if isinstance(rep, Mapping) else None
+    return isinstance(iv, Mapping) and iv.get("passed") is True
+
+
 __all__ = [
+    "LEARNING_LOOP_PROPOSAL_KINDS",
+    "has_passing_independent_verification",
     "SkillProbeProtocol",
     "materialize_skill_candidate",
     "normalize_probe_result",

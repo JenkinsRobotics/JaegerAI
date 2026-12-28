@@ -24,7 +24,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
-from .autodream_sandbox_gate import SkillProbeProtocol, run_sandbox_probe_gate
+from .autodream_sandbox_gate import SkillProbeProtocol, has_passing_independent_verification, run_sandbox_probe_gate
 import logging
 
 logger = logging.getLogger(__name__)
@@ -691,6 +691,8 @@ class AutoDreamEngine:
                 "error": err,
             }
 
+        if not has_passing_independent_verification(prop):
+            return {"ok": False, "proposal_id": proposal_id, "slug": prop["slug"], "promotion_status": "blocked_sandbox", "sandbox_verdict": "MISSING_VERIFY", "error": "Learning-loop proposal lacks a passing independent verification receipt."}
         self._record_probe_outcome(
             proposal_id, status="pending", promotion_status="ready_for_promotion", verdict=verdict, report=report
         )
@@ -744,6 +746,8 @@ class AutoDreamEngine:
                 "error": "Proposal is blocked by sandbox verification and cannot be approved.",
             }
 
+        if not has_passing_independent_verification(prop):
+            return {"ok": False, "proposal_id": proposal_id, "promotion_status": "blocked_sandbox", "error": "Learning-loop proposal lacks a passing independent verification receipt."}
         ok, reason = validate_skill_proposal(prop["content_md"])
         if not ok:
             return {"ok": False, "error": f"Dry-run validation failed: {reason}"}

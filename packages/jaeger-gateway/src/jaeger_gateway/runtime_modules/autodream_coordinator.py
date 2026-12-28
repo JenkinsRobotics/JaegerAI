@@ -465,73 +465,89 @@ def run_autodream_cycle(rt: Any) -> dict[str, Any]:
     return cycle
 
 
-def _autodream_research_enabled(rt: Any) -> bool:
-    env_flag = os.environ.get("JAEGER_AUTODREAM_RESEARCH_ENABLED", "").strip().lower()
-    if env_flag in ("1", "true", "yes", "on"):
-        return True
-    settings = getattr(rt, "settings", None)
-    if settings is not None and callable(getattr(settings, "get", None)):
-        try:
-            cfg = settings.get() or {}
-            if isinstance(cfg, Mapping) and cfg.get("autodream_research_enabled") is True:
-                return True
-        except Exception:  # noqa: BLE001
-            pass
-    return False
-
-
-def _collect_runtime_capability_gaps(rt: Any) -> list[dict[str, Any]]:
-    """Collect ordinary capability-gap proposals from recurring runtime failure lessons in rt.learning."""
-    learning = getattr(rt, "learning", None)
-    if learning is None or not callable(getattr(learning, "generalized_entries", None)):
-        return []
-    try:
-        entries = list(learning.generalized_entries(scope="decision_log", limit=60) or ())
-    except Exception:  # noqa: BLE001
-        return []
-    if len(entries) < 2:
-        return []
-    from jaeger_cognition.capability_gap import CapabilityGapDetector, FailureRecord
-
-    records: list[FailureRecord] = []
-    for entry in entries:
-        tags = tuple(str(t).strip().lower() for t in (getattr(entry, "tags", ()) or ()) if str(t).strip())
-        if not any(t in ("failure", "failure_reflection", "reflexion", "correction", "missing_tool") for t in tags):
-            continue
-        content = str(getattr(entry, "content", "") or "").strip()
-        if not content:
-            continue
-        specific = [t for t in tags if t not in ("failure", "failure_reflection", "reflexion", "correction", "decision_log", "owner_turn")]
-        domain = specific[0] if specific else "runtime"
-        records.append(
-            FailureRecord(
-                kind="unknown_tool_outcome",
-                tool_name=domain,
-                intent=content[:180],
-                error=content[:180],
-                timestamp=float(getattr(entry, "updated_at", 0.0) or getattr(entry, "created_at", 0.0) or time.time()),
-                domain=domain,
-                session_id=str(getattr(entry, "entry_id", "") or ""),
-            )
-        )
-    if not records:
-        return []
-    detector = CapabilityGapDetector(min_occurrences=2, min_distinct_sessions=1)
-    return [p.to_dict() for p in detector.detect(records)]
+def _autodream_research_enabled() -> bool:
+    return os.environ.get("JAEGER_AUTODREAM_RESEARCH_ENABLED", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _build_gated_research_fn(rt: Any) -> Any:
-    """Return a bounded, free-backend DeepResearchEngine callable when AutoDream research is opted in."""
-    if not _autodream_research_enabled(rt):
+    """Return a bounded, free-backend DeepResearchEngine callable when JAEGER_AUTODREAM_RESEARCH_ENABLED=1."""
+    if not _autodream_research_enabled():
         return None
     from jaeger_orchestration.deep_research import DeepResearchEngine
     from jaeger_tools.web_search import web_search
+    from .turn_model_router import base_model
 
+    model = None
+    try:
+        model = base_model(rt)
+    except Exception:  # noqa: BLE001
+        model = None
     engine = DeepResearchEngine(
         search_fn=lambda q, lim: web_search(q, limit=lim, provider="auto", timeout_s=8.0, include_telemetry=True),
+        model=model,
         reports_dir=(Path(rt.state_dir) / "reports") if getattr(rt, "state_dir", None) else None,
     )
     return lambda topic: engine.run(topic, max_queries=1, results_per_query=3, max_sources=3, fetch_pages=True, save=False)
+
+
+def _record_durable_status_gap_proposal(rt: Any, prop: Mapping[str, Any], slug: str) -> bool:
+    """Persist a deduplicated, owner-visible proposal card on rt.board for a D10 status learning gap.
+
+    Returns True if a new durable card was created, False if already present or board unavailable.
+    Never creates fake skills and never auto-executes.
+    """
+    board = getattr(rt, "board", None)
+    if board is None or not callable(getattr(board, "create_card", None)):
+        return False
+    dedupe_tag = f"gap:{slug[:34]}"
+    try:
+        if callable(getattr(board, "list_cards", None)):
+            for existing in board.list_cards(limit=200):
+                tags = getattr(existing, "tags", ()) or ()
+                if dedupe_tag in tags:
+                    return False
+    except Exception:  # noqa: BLE001
+        logger.debug("Could not scan rt.board for existing status gap card %s", dedupe_tag, exc_info=True)
+        return False
+
+    title = str(prop.get("title") or f"Status learning gap: {slug}").strip()
+    summary = str(prop.get("summary") or "Module status learning gap detected.").strip()
+    artifact = prop.get("suggested_artifact") if isinstance(prop.get("suggested_artifact"), Mapping) else {}
+    ev_ids = [str(e) for e in (artifact.get("evidence_ids") or ()) if str(e).strip()]
+    gap_ids = [str(g) for g in (artifact.get("gap_ids") or ()) if str(g).strip()]
+    notes_lines = [
+        f"Proposal type: {prop.get('type', 'skill_draft')} (proposal-only; requires owner decision).",
+        f"Summary: {summary}",
+    ]
+    if gap_ids:
+        notes_lines.append(f"Gap IDs: {', '.join(gap_ids[:8])}")
+    if ev_ids:
+        notes_lines.append(f"Evidence IDs: {', '.join(ev_ids[:8])}")
+    try:
+        board.create_card(
+            title=f"[Learning Gap Proposal] {title[:140]}",
+            column="todo",
+            priority=2,
+            tags=["learning-gap", "jaeger-status", "proposal-only", dedupe_tag],
+            notes="\n".join(notes_lines),
+        )
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed to create durable board card for status gap %s", slug, exc_info=True)
+        return False
+
+    initiative = getattr(rt, "initiative", None)
+    if initiative is not None and callable(getattr(initiative, "record_action", None)):
+        try:
+            initiative.record_action(
+                kind="learning_gap_proposal",
+                status="proposed",
+                reason=f"jaeger_status:{slug[:80]}",
+                summary=f"Queued status learning-gap proposal: {title[:120]}",
+                detail={"slug": slug, "gap_ids": gap_ids[:8], "evidence_ids": ev_ids[:8], "proposal_only": True},
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not record initiative entry for status gap %s", slug, exc_info=True)
+    return True
 
 
 def ingest_status_learning_gaps(
@@ -540,41 +556,47 @@ def ingest_status_learning_gaps(
     max_proposals: int = 3,
     research_fn: Any = None,
 ) -> dict[str, Any]:
-    """Bridge rt.module_status.learning_gap_proposals() (D10) and runtime capability gaps into AutoDream as proposals only.
+    """Bridge rt.module_status.learning_gap_proposals() (D10) into AutoDream / board as proposals only.
 
-    Never auto-approves proposals or mutates live skills; if research is disabled, leaves gaps
-    as proposals without fabricating boilerplate skills.
+    When opt-in research is OFF (default), status learning gaps are persisted as deduplicated
+    proposal-only Kanban board cards (without fabricating skills or auto-executing).
     """
     module_status = getattr(rt, "module_status", None)
     status_enabled = module_status is not None and callable(getattr(module_status, "learning_gap_proposals", None))
     autodream = getattr(rt, "autodream", None)
-    if autodream is None or not callable(getattr(autodream, "submit_skill_proposal", None)):
-        return {"enabled": status_enabled, "ingested": 0, "proposals_only": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+    if not status_enabled or autodream is None or not callable(getattr(autodream, "submit_skill_proposal", None)):
+        return {"enabled": status_enabled, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
 
-    raw_proposals: list[dict[str, Any]] = []
-    if status_enabled:
-        try:
-            raw_proposals.extend(list(module_status.learning_gap_proposals() or ()))
-        except Exception:  # noqa: BLE001
-            logger.debug("Failed to collect module_status.learning_gap_proposals()", exc_info=True)
-    raw_proposals.extend(_collect_runtime_capability_gaps(rt))
+    try:
+        raw_proposals = list(module_status.learning_gap_proposals() or ())
+    except Exception:  # noqa: BLE001
+        logger.debug("Failed to collect module_status.learning_gap_proposals()", exc_info=True)
+        return {"enabled": True, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
 
     if not raw_proposals:
-        return {"enabled": status_enabled, "ingested": 0, "proposals_only": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
+        return {"enabled": True, "ingested": 0, "proposals_only": 0, "durable_cards_created": 0, "skipped": 0, "blocked": 0, "proposal_ids": [], "outcomes": []}
 
     from jaeger_cognition.learning_loop import ClosedLearningLoop
 
     eff_research = research_fn if research_fn is not None else _build_gated_research_fn(rt)
     loop = ClosedLearningLoop(autodream, research_fn=eff_research)
-    outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals)
+    outcomes = loop.run_batch(raw_proposals, max_proposals=max_proposals, max_research_attempts=max_proposals)
+
+    durable_cards = 0
+    for prop, outcome in zip(raw_proposals, outcomes):
+        if outcome.stage in ("proposal_only", "proposal_only_no_research"):
+            if _record_durable_status_gap_proposal(rt, prop, outcome.gap_slug):
+                durable_cards += 1
+
     ingested_ids = [o.proposal_id for o in outcomes if o.verified and o.proposal_id]
     proposals_only_n = sum(1 for o in outcomes if o.stage in ("proposal_only", "proposal_only_no_research"))
     blocked_n = sum(1 for o in outcomes if o.status == "blocked")
     skipped_n = sum(1 for o in outcomes if o.status == "skipped")
     return {
-        "enabled": status_enabled,
+        "enabled": True,
         "ingested": len(ingested_ids),
         "proposals_only": proposals_only_n,
+        "durable_cards_created": durable_cards,
         "skipped": skipped_n,
         "blocked": blocked_n,
         "proposal_ids": ingested_ids,

@@ -16,7 +16,10 @@ verification succeed.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import json
 import logging
+import time
+import uuid
 import re
 from typing import Any, Callable, Mapping, Sequence
 
@@ -149,7 +152,7 @@ def _extract_research_sources(research_payload: Any) -> list[dict[str, str]]:
             url = str(getattr(src, "url", "") or "").strip()[:400]
             snippet = str(getattr(src, "excerpt", "") or getattr(src, "snippet", "") or "").strip()[:320]
         if (url or title) and snippet:
-            out.append({"index": str(idx), "title": title, "url": url, "snippet": snippet})
+            out.append({"index": str(len(out) + 1), "title": title, "url": url, "snippet": snippet})
     return out
 
 
@@ -195,8 +198,18 @@ def draft_skill_from_gap(
         "## Problem Statement",
         summary,
         "",
-        "## Grounded Procedure",
     ]
+    ev_obj = prop.get("evidence") if isinstance(prop.get("evidence"), Mapping) else {}
+    failure_patterns = [str(x).strip() for x in (ev_obj.get("failure_patterns") or ()) if str(x).strip()][:5]
+    trigger_intents = [str(x).strip() for x in (ev_obj.get("trigger_intents") or ()) if str(x).strip()][:5]
+    if failure_patterns or trigger_intents:
+        lines.append("## Observed Failure Evidence")
+        for fp in failure_patterns:
+            lines.append(f"- Failure pattern: {fp[:180]}")
+        for ti in trigger_intents:
+            lines.append(f"- Trigger intent: {ti[:180]}")
+        lines.append("")
+    lines.append("## Grounded Procedure")
     for step_num, src in enumerate(sources[:5], start=1):
         idx = src["index"]
         excerpt = " ".join(src["snippet"].split())[:260]
@@ -431,61 +444,42 @@ class ClosedLearningLoop:
             ),
         )
 
-        # Stage 3: Insert as UNVERIFIED first (never approvable before BOTH sandbox + independent verify pass!)
+        # Stage 3: Validate, sandbox-probe, and independently verify BEFORE inserting into AutoDream DB
+        # (eliminates any window where an unverified learning-loop proposal exists as pending/approvable).
         kind = "status_learning_gap" if source == "jaeger-status" else "capability_gap_skill"
-        sub = self._autodream.submit_skill_proposal(
-            slug=draft_slug,
-            title=title,
-            content_md=content_md,
-            rationale=rationale,
-            kind=kind,
-            evidence_count=evidence_count,
-            verify=False,
-        )
-        pid = str(sub.get("proposal_id") or "")
+        pid = f"prop_{uuid.uuid4().hex[:10]}"
         known.add(draft_slug.lower())
-        if not sub.get("ok") or not pid:
+
+        ok_dry, dry_status = validate_skill_proposal(content_md)
+        if not ok_dry:
+            receipt = {"dry_run_ok": False, "reason": dry_status, "independent_verification": {"passed": False, "reasons": [f"dry_run_failed:{dry_status}"]}}
+            self._insert_proposal_row(
+                pid=pid, slug=draft_slug, kind=kind, title=title, rationale=rationale, content_md=content_md,
+                status="blocked", evidence_count=evidence_count, dry_run_status=dry_status,
+                promotion_status="blocked_sandbox", sandbox_verdict="BLOCK", report=receipt,
+            )
             return LearningLoopOutcome(
-                gap_slug=draft_slug,
-                proposal_id=pid,
-                source=source,
-                proposal_type=prop_type,
-                stage="dry_run",
-                status="blocked",
-                promotion_status="blocked_sandbox",
-                sandbox_verdict="BLOCK",
-                verified=False,
-                verification_reasons=(str(sub.get("error") or "dry_run_failed"),),
+                gap_slug=draft_slug, proposal_id=pid, source=source, proposal_type=prop_type,
+                stage="dry_run", status="blocked", promotion_status="blocked_sandbox",
+                sandbox_verdict="BLOCK", verified=False, verification_reasons=(f"dry_run_failed:{dry_status}",),
                 research_sources=len(sources),
             )
 
-        # Stage 4: Run sandbox probe gate + independent verification BEFORE marking ready_for_promotion
         safe, sb_verdict, sb_report, sb_err = run_sandbox_probe_gate(
-            proposal_id=pid,
-            slug=draft_slug,
-            content_md=content_md,
+            proposal_id=pid, slug=draft_slug, content_md=content_md,
             skill_probe_fn=self._autodream._skill_probe_fn,
         )
         if not safe:
             receipt = {**dict(sb_report), "independent_verification": {"passed": False, "reasons": ["skipped_due_to_sandbox_block"]}}
-            self._autodream._record_probe_outcome(
-                pid,
-                status="blocked",
-                promotion_status="blocked_sandbox",
-                verdict=sb_verdict,
-                report=receipt,
+            self._insert_proposal_row(
+                pid=pid, slug=draft_slug, kind=kind, title=title, rationale=rationale, content_md=content_md,
+                status="blocked", evidence_count=evidence_count, dry_run_status=dry_status,
+                promotion_status="blocked_sandbox", sandbox_verdict=sb_verdict, report=receipt,
             )
             return LearningLoopOutcome(
-                gap_slug=draft_slug,
-                proposal_id=pid,
-                source=source,
-                proposal_type=prop_type,
-                stage="sandbox_probe",
-                status="blocked",
-                promotion_status="blocked_sandbox",
-                sandbox_verdict=sb_verdict,
-                verified=False,
-                verification_reasons=(sb_err or "sandbox_probe_blocked",),
+                gap_slug=draft_slug, proposal_id=pid, source=source, proposal_type=prop_type,
+                stage="sandbox_probe", status="blocked", promotion_status="blocked_sandbox",
+                sandbox_verdict=sb_verdict, verified=False, verification_reasons=(sb_err or "sandbox_probe_blocked",),
                 research_sources=len(sources),
             )
 
@@ -515,63 +509,83 @@ class ClosedLearningLoop:
         }
         if not v_res.passed:
             receipt["safe"] = False
-            self._autodream._record_probe_outcome(
-                pid,
-                status="blocked",
-                promotion_status="blocked_sandbox",
-                verdict="FAIL_VERIFY",
-                report=receipt,
+            self._insert_proposal_row(
+                pid=pid, slug=draft_slug, kind=kind, title=title, rationale=rationale, content_md=content_md,
+                status="blocked", evidence_count=evidence_count, dry_run_status=dry_status,
+                promotion_status="blocked_sandbox", sandbox_verdict="FAIL_VERIFY", report=receipt,
             )
             return LearningLoopOutcome(
-                gap_slug=draft_slug,
-                proposal_id=pid,
-                source=source,
-                proposal_type=prop_type,
-                stage="independent_verification",
-                status="blocked",
-                promotion_status="blocked_sandbox",
-                sandbox_verdict="FAIL_VERIFY",
-                verified=False,
-                verification_reasons=v_res.reasons,
+                gap_slug=draft_slug, proposal_id=pid, source=source, proposal_type=prop_type,
+                stage="independent_verification", status="blocked", promotion_status="blocked_sandbox",
+                sandbox_verdict="FAIL_VERIFY", verified=False, verification_reasons=v_res.reasons,
                 research_sources=len(sources),
             )
 
-        # Stage 5: Both sandbox probe AND independent verification passed -> ready_for_promotion (owner approval required)
-        self._autodream._record_probe_outcome(
-            pid,
-            status="pending",
-            promotion_status="ready_for_promotion",
-            verdict=sb_verdict,
-            report=receipt,
+        # Stage 4: Both sandbox probe AND independent verification passed -> insert as ready_for_promotion (owner approval required)
+        self._insert_proposal_row(
+            pid=pid, slug=draft_slug, kind=kind, title=title, rationale=rationale, content_md=content_md,
+            status="pending", evidence_count=evidence_count, dry_run_status=dry_status,
+            promotion_status="ready_for_promotion", sandbox_verdict=sb_verdict, report=receipt,
         )
         return LearningLoopOutcome(
-            gap_slug=draft_slug,
-            proposal_id=pid,
-            source=source,
-            proposal_type=prop_type,
-            stage="ready_for_promotion",
-            status="pending",
-            promotion_status="ready_for_promotion",
-            sandbox_verdict=sb_verdict,
-            verified=True,
-            research_sources=len(sources),
+            gap_slug=draft_slug, proposal_id=pid, source=source, proposal_type=prop_type,
+            stage="ready_for_promotion", status="pending", promotion_status="ready_for_promotion",
+            sandbox_verdict=sb_verdict, verified=True, research_sources=len(sources),
         )
+
+    def _insert_proposal_row(
+        self,
+        *,
+        pid: str,
+        slug: str,
+        kind: str,
+        title: str,
+        rationale: str,
+        content_md: str,
+        status: str,
+        evidence_count: int,
+        dry_run_status: str,
+        promotion_status: str,
+        sandbox_verdict: str,
+        report: Mapping[str, Any],
+    ) -> None:
+        now = time.time()
+        with self._autodream._lock, self._autodream._connect() as conn:  # noqa: SLF001
+            conn.execute(
+                """INSERT INTO autodream_proposals
+                   (proposal_id, slug, kind, title, rationale, content_md, status,
+                    evidence_count, dry_run_status, promotion_status, sandbox_verdict,
+                    sandbox_report_json, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    pid, slug, kind, title, rationale, content_md, status,
+                    max(1, int(evidence_count)), dry_run_status, promotion_status,
+                    sandbox_verdict, json.dumps(dict(report), default=str), now,
+                ),
+            )
 
     def run_batch(
         self,
         proposals: Sequence[Mapping[str, Any] | Any],
         *,
         max_proposals: int = 3,
+        max_research_attempts: int | None = None,
     ) -> list[LearningLoopOutcome]:
         cap = max(1, min(int(max_proposals or 3), 20))
+        research_cap = max(1, min(int(max_research_attempts if max_research_attempts is not None else cap), 5))
         existing = self._existing_slugs()
         outcomes: list[LearningLoopOutcome] = []
         created = 0
+        research_attempts = 0
         for prop in proposals:
             if created >= cap:
                 break
+            if self._research_fn is not None and research_attempts >= research_cap:
+                break
             outcome = self.run_for_proposal(prop, existing_slugs=existing)
             outcomes.append(outcome)
+            if outcome.stage in ("research", "dry_run", "sandbox_probe", "independent_verification", "ready_for_promotion"):
+                research_attempts += 1
             if outcome.proposal_id and outcome.stage in ("ready_for_promotion", "sandbox_probe", "independent_verification"):
                 created += 1
         return outcomes

@@ -299,3 +299,135 @@ def test_d10_autodream_cycle_wires_status_and_runtime_gaps_safely(tmp_path: Path
         )
         res_err = run_autodream_cycle(rt)
         assert res_err["ok"] is True
+
+
+def test_learning_loop_approval_bypass_is_blocked_without_independent_verification_receipt(tmp_path: Path) -> None:
+    """Even if a learning-loop proposal row exists as pending/unverified, verify & approve MUST fail closed."""
+    saved: list[tuple[str, str]] = []
+    ad = AutoDreamEngine(
+        tmp_path / "state",
+        skill_saver=lambda n, m: saved.append((n, m)) or n,
+        skill_probe_fn=sandbox_probe_skill,
+    )
+    sub = ad.submit_skill_proposal(
+        slug="gap-bypass-test",
+        title="Bypass attempt",
+        content_md="---\nname: gap-bypass-test\ndescription: test\n---\n# gap-bypass-test\nBody\n",
+        kind="status_learning_gap",
+        verify=False,
+    )
+    pid = sub["proposal_id"]
+    assert ad.verify_proposal_for_promotion(pid)["ok"] is False
+    assert ad.approve_proposal(pid)["ok"] is False
+    assert saved == []
+
+
+def test_citation_renumbering_gap_evidence_and_capped_research_attempts(tmp_path: Path) -> None:
+    from jaeger_cognition.learning_loop import draft_skill_from_gap
+
+    # 1. Empty first source dropped -> second source renumbered to [1]
+    _, _, md, _ = draft_skill_from_gap(
+        {
+            "proposal_id": "cap_ev_1",
+            "cluster_key": "sqlite_wal",
+            "title": "SQLite WAL concurrency",
+            "summary": "Database locked under concurrent writes.",
+            "evidence": {
+                "occurrence_count": 3,
+                "failure_patterns": ["OperationalError: database is locked"],
+                "trigger_intents": ["Persist concurrent turn receipts"],
+            },
+        },
+        research_payload={
+            "sources": [
+                {"title": "Empty Source", "url": "https://example.com/empty", "snippet": ""},
+                {"title": "SQLite WAL", "url": "https://sqlite.org/wal.html", "excerpt": "Enable PRAGMA journal_mode=WAL."},
+            ]
+        },
+    )
+    assert "[1]" in md
+    assert "[2]" not in md
+    assert "OperationalError: database is locked" in md
+    assert "Persist concurrent turn receipts" in md
+
+    # 2. run_batch caps failed research attempts
+    ad = AutoDreamEngine(tmp_path / "state", skill_probe_fn=sandbox_probe_skill)
+    calls = {"n": 0}
+
+    def failing_research(_topic: str) -> dict[str, Any]:
+        calls["n"] += 1
+        raise RuntimeError("offline")
+
+    loop = ClosedLearningLoop(ad, research_fn=failing_research)
+    proposals = [
+        {"proposal_id": f"p{i}", "type": "skill_draft", "cluster_key": f"gap_{i}", "title": f"Gap {i}"}
+        for i in range(5)
+    ]
+    outcomes = loop.run_batch(proposals, max_proposals=3, max_research_attempts=2)
+    assert calls["n"] == 2
+    assert len(outcomes) == 2
+
+
+def test_d10_durable_board_card_created_and_deduplicated_when_research_off(tmp_path: Path) -> None:
+    from jaeger_contracts import Evidence, EvidenceKind, EvidenceOutcome, ModuleNode
+    from jaeger_gateway.runtime_modules.autodream_coordinator import run_autodream_cycle
+    from jaeger_orchestration.board import KanbanBoard
+    from jaeger_status import EvidenceLedger, ModuleGraph, ModuleStatusService
+
+    ad = AutoDreamEngine(tmp_path / "state", skill_probe_fn=sandbox_probe_skill)
+    board = KanbanBoard(tmp_path / "state" / "task_board.sqlite3")
+    graph = ModuleGraph(
+        (
+            ModuleNode(
+                name="jaeger-finance",
+                folder="packages/jaeger-finance",
+                category="integration",
+                python_package="jaeger_finance",
+                content_hash="hash_fin",
+            ),
+        )
+    )
+    with EvidenceLedger(":memory:") as ledger:
+        svc = ModuleStatusService(graph=graph, ledger=ledger)
+        svc.record_evidence(
+            Evidence(
+                evidence_id="ev_fin_fail_board",
+                module="jaeger-finance",
+                kind=EvidenceKind.PACKAGE_TEST_RESULT,
+                source="pytest",
+                outcome=EvidenceOutcome.FAIL,
+                commit_sha="deadbeef",
+                package_hash="hash_fin",
+                timestamp=1_700_000_000.0,
+                producer="test_d10_board",
+            )
+        )
+
+        class _Adapter:
+            def learning_gap_proposals(self) -> list[dict[str, Any]]:
+                return [p.to_dict() for p in CapabilityGapDetector().detect_from_status_gaps(svc.learning_gaps())]
+
+        rt = SimpleNamespace(
+            state_dir=tmp_path / "state",
+            autodream=ad,
+            board=board,
+            module_status=_Adapter(),
+            store=SimpleNamespace(get_session_checkpoints=lambda _sid: {"checkpoints": []}),
+            memory=SimpleNamespace(list_facts=lambda: []),
+            world=SimpleNamespace(snapshot=lambda: {}),
+            learning=SimpleNamespace(list_goals=lambda **_kw: []),
+        )
+
+        r1 = run_autodream_cycle(rt)
+        assert r1["status_gap_proposals"]["durable_cards_created"] == 1
+        cards = board.list_cards(limit=50)
+        assert len(cards) == 1
+        assert "jaeger-status" in cards[0].tags
+        assert "proposal-only" in cards[0].tags
+        assert "ev_fin_fail_board" in cards[0].notes
+        assert ad.list_proposals() == []  # No fake skill fabricated when research is OFF
+
+        # Second cycle deduplicates board card
+        r2 = run_autodream_cycle(rt)
+        assert r2["status_gap_proposals"]["durable_cards_created"] == 0
+        assert len(board.list_cards(limit=50)) == 1
