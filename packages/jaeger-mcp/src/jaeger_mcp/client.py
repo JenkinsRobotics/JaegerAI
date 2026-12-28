@@ -9,6 +9,7 @@ thread so sync ``ToolRegistry`` handlers can call live MCP tools safely.
 from __future__ import annotations
 
 import asyncio
+import logging
 import base64
 import hashlib
 import os
@@ -416,7 +417,7 @@ class LiveMCPManager:
         try:
             all_tools = self._run(_connect_all_parallel(), timeout=20.0)
         except (TimeoutError, OSError, RuntimeError) as exc:
-            logger.warning("MCP connect_all failed/timed out cleanly: %s", exc)
+            logging.getLogger(__name__).warning("MCP connect_all failed/timed out cleanly: %s", exc)
             now = time.time()
             for cfg in configs:
                 existing = self._health.get(cfg.name)

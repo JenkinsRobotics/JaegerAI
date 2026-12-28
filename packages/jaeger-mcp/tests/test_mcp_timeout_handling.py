@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from jaeger_mcp.client import JaegerMCPManager
+from jaeger_mcp.client import LiveMCPManager
 from jaeger_mcp.registry import MCPServerConfig
 
 
@@ -21,7 +21,7 @@ class _DummyToolRegistry:
 
 
 def test_connect_all_handles_outer_timeout_fail_closed(tmp_path: Path, monkeypatch) -> None:
-    mgr = JaegerMCPManager(tmp_path)
+    mgr = LiveMCPManager()
     cfg = MCPServerConfig(
         name="slow_srv",
         transport="stdio",
@@ -46,7 +46,7 @@ def test_connect_all_handles_outer_timeout_fail_closed(tmp_path: Path, monkeypat
 
 
 def test_register_into_registry_survives_outer_timeout(tmp_path: Path, monkeypatch) -> None:
-    mgr = JaegerMCPManager(tmp_path)
+    mgr = LiveMCPManager()
     cfg = MCPServerConfig(
         name="stalled_srv",
         transport="stdio",
@@ -70,7 +70,7 @@ def test_register_into_registry_survives_outer_timeout(tmp_path: Path, monkeypat
 
 
 def test_connect_all_isolates_per_server_timeout(tmp_path: Path, monkeypatch) -> None:
-    mgr = JaegerMCPManager(tmp_path)
+    mgr = LiveMCPManager()
     slow = MCPServerConfig(name="slow", transport="stdio", command="echo", timeout_s=3.0)
     fast = MCPServerConfig(name="fast", transport="stdio", command="echo", timeout_s=3.0)
     mgr._configs["slow"] = slow
