@@ -129,6 +129,11 @@ def _check_single_artifact(
     started_at: float | None,
     clock_skew_s: float,
 ) -> tuple[dict[str, Any] | None, str]:
+    probe = root
+    for part in Path(rel_path).parts:
+        probe = probe / part
+        if probe.is_symlink():
+            return None, f"Deliverable path uses a symlink: {rel_path}"
     target = (root / rel_path).resolve()
     try:
         target.relative_to(root)
@@ -289,7 +294,7 @@ def create_project_plan(
     owner: str = "",
     reason: str = "",
     plan_key: str = "",
-    auto_run: bool = True,
+    auto_run: bool = False,
 ) -> dict[str, Any]:
     """Create a validated multi-step project plan on TaskBoard work_plans."""
     pid = str(project_id or "").strip()
@@ -312,21 +317,23 @@ def create_project_plan(
         reason=str(reason or f"Multi-step project plan for {pid}").strip(),
         items=board_specs,
     )
+    if plan.get("items") != board_specs:
+        raise BoardError(
+            "board_conflict",
+            "A project plan with this key already exists with different steps.",
+            status=409,
+        )
     if auto_run and plan.get("state") == "suggested":
         plan = board.move_plan(plan["id"], "run", is_owner=True)
     return plan
 
 
-def list_project_plans(board: TaskBoard, project_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
-    """Return all work_plans associated with a project_id."""
-    pid = str(project_id or "").strip()
-    if not pid:
-        return []
-    return [
-        plan
-        for plan in board.list_plans(limit=limit)
-        if isinstance(plan.get("source"), Mapping) and str(plan["source"].get("project_id") or "") == pid
-    ]
+def list_project_plans(board: TaskBoard, project_id: str, *, limit: int | None = None) -> list[dict[str, Any]]:
+    """Return all work_plans associated with a project_id without the 60-row global cap."""
+    plans = board.list_plans_for_project(project_id)
+    if limit is not None and limit >= 0:
+        return plans[: int(limit)]
+    return plans
 
 
 def _step_view(item: TaskBoardItem, workspace: Path | None) -> dict[str, Any]:
@@ -415,15 +422,28 @@ def complete_project_step(
     *,
     workspace: Path | str,
     summary: str = "",
-    started_at: float | None = None,
+    assignment_runtime: Any = None,
     mutating_tool_calls: int | None = None,
     allow_writes: bool = True,
+    allow_non_working_override: bool = False,
     actor_kind: str = "owner",
 ) -> dict[str, Any]:
-    """Verify deliverables and reject bare-intent prose before marking a project step done."""
+    """Verify deliverables for a working step in an active plan before marking it done."""
     item = board.get(item_id)
     if item is None:
         raise BoardError("board_not_found", f"Unknown step {item_id!r}.", status=404)
+    if item.goal_id and board.is_plan_paused(item.goal_id):
+        raise BoardError(
+            "board_plan_paused",
+            "Cannot verify completion for a step in a paused or cancelled plan.",
+            status=409,
+        )
+    if item.state != "working" and not allow_non_working_override:
+        raise BoardError(
+            "board_bad_move",
+            f"Only a working step can be verified complete (current state: {item.state}).",
+            status=409,
+        )
     cleaned_summary = str(summary or "").strip()
     if cleaned_summary and _is_bare_intent_promise(cleaned_summary) and (mutating_tool_calls or 0) == 0:
         raise BoardError(
@@ -437,7 +457,8 @@ def complete_project_step(
             "Cannot mark step done with zero mutating tool calls and no verified deliverables.",
             status=400,
         )
-    check = verify_step_deliverables(workspace, item.completion, started_at=started_at)
+    effective_started_at = _resolve_job_started_at(item, assignment_runtime)
+    check = verify_step_deliverables(workspace, item.completion, started_at=effective_started_at)
     if not check.ok:
         raise BoardError("board_deliverable_failed", check.error or "Deliverable verification failed.", status=409)
     before_ready = {i.item_id for i in board.list_items(state="ready", limit=200)}
@@ -472,8 +493,6 @@ def _resolve_job_started_at(item: TaskBoardItem, assignment_runtime: Any) -> flo
             logger.debug("Assignment lookup failed for %s", item.item_id, exc_info=True)
     if item.holder_since and item.holder_since > 0:
         return float(item.holder_since)
-    if item.updated_at and item.updated_at > 0:
-        return float(item.updated_at)
     return None
 
 

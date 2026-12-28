@@ -68,6 +68,8 @@ def test_multi_step_project_plan_owners_deliverables_dependencies_and_verified_c
     assert items[1].for_bot == "systems_principal"  # inherited project default owner
     assert items[1].needs == [items[0].item_id]
 
+    # Claim step 1 first (D3: only working steps can be verified)
+    board.move(items[0].item_id, "take", bot_id="robotics_architect")
     # Step 1 cannot complete before deliverable exists
     with pytest.raises(BoardError) as exc_missing:
         complete_project_step(board, items[0].item_id, workspace=ws, summary="Done")
@@ -86,8 +88,7 @@ def test_multi_step_project_plan_owners_deliverables_dependencies_and_verified_c
         )
     assert exc_bare.value.code == "board_bare_intent"
 
-    # Claim and complete step 1 with verified deliverable -> unlocks step 2
-    board.move(items[0].item_id, "take", bot_id="robotics_architect")
+    os.utime(ws / "docs/spec.md", (time.time() + 2.0, time.time() + 2.0))
     done1 = complete_project_step(
         board,
         items[0].item_id,
@@ -108,6 +109,8 @@ def test_multi_step_project_plan_owners_deliverables_dependencies_and_verified_c
         complete_project_step(board, items[1].item_id, workspace=ws, summary="Built manifest")
 
     (ws / "out/manifest.json").write_text(json.dumps({"status": "ok"}), encoding="utf-8")
+    os.utime(ws / "out/manifest.json", (time.time() + 2.0, time.time() + 2.0))
+    os.utime(ws / "out/manifest.json", (time.time() + 2.0, time.time() + 2.0))
     done2 = complete_project_step(board, items[1].item_id, workspace=ws, summary="Manifest verified ok")
     assert done2["ok"] is True
 
@@ -338,3 +341,183 @@ def test_f021_goal_continuation_section5_regression_matrix(tmp_path: Path) -> No
     assert cancelled["state"] == "cancelled"
     assert board.get(root_id).state == "cancelled"
     assert board.get(child_id).state == "cancelled"
+
+
+def test_d3_d10_d12_verify_guards_symlinks_and_plan_conflict(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+
+    # D2 default: create_project_plan defaults to auto_run=False (suggested)
+    p = create_project_plan(
+        board,
+        project_id="proj_guard",
+        title="Guarded Plan",
+        owner="systems_principal",
+        steps=[{"key": "s1", "title": "Step 1", "brief": "Write out.md", "deliverables": ["out.md"]}],
+    )
+    assert p["state"] == "suggested"
+
+    # D12: same project_id + title with different steps raises 409 board_conflict
+    with pytest.raises(BoardError) as exc_conflict:
+        create_project_plan(
+            board,
+            project_id="proj_guard",
+            title="Guarded Plan",
+            owner="systems_principal",
+            steps=[{"key": "s1", "title": "Different", "brief": "Write other.md", "deliverables": ["other.md"]}],
+        )
+    assert exc_conflict.value.code == "board_conflict"
+    assert exc_conflict.value.status == 409
+
+    # Run plan
+    active = board.move_plan(p["id"], "run", is_owner=True)
+    s1_id = active["item_ids"][0]
+
+    # D3: cannot verify a step that is still 'ready' (not working) even if file exists
+    out_file = ws / "out.md"
+    out_file.write_text("pre-existing\n", encoding="utf-8")
+    with pytest.raises(BoardError) as exc_ready:
+        complete_project_step(board, s1_id, workspace=ws, summary="Done")
+    assert exc_ready.value.code == "board_bad_move"
+
+    # Claim step (working), then pause plan -> D3 rejects verification on paused plan
+    board.move(s1_id, "take", bot_id="systems_principal")
+    board.move_plan(p["id"], "pause", is_owner=True)
+    with pytest.raises(BoardError) as exc_paused:
+        complete_project_step(board, s1_id, workspace=ws, summary="Done while paused")
+    assert exc_paused.value.code == "board_plan_paused"
+    board.move_plan(p["id"], "resume", is_owner=True)
+
+    # D3: stale file predating holder_since is rejected using server-derived started_at
+    old_ts = time.time() - 3600
+    os.utime(out_file, (old_ts, old_ts))
+    with pytest.raises(BoardError) as exc_stale:
+        complete_project_step(board, s1_id, workspace=ws, summary="Done with stale file")
+    assert exc_stale.value.code == "board_deliverable_failed"
+    assert "predates job start" in str(exc_stale.value)
+
+    # D10: symlink inside workspace is rejected
+    real_file = ws / "real.md"
+    real_file.write_text("real\n", encoding="utf-8")
+    link_file = ws / "link.md"
+    link_file.symlink_to(real_file)
+    chk = verify_step_deliverables(ws, {"artifacts": ["link.md"]})
+    assert not chk.ok
+    assert "symlink" in chk.error
+
+
+def test_d4_d8_d11_project_plan_cap_and_scoping(tmp_path: Path) -> None:
+    board = TaskBoard(tmp_path / "state")
+    # D4: create 1 plan for proj_old, then 65 plans for proj_other (exceeding 60-row global list_plans cap)
+    old_plan = create_project_plan(
+        board,
+        project_id="proj_old",
+        title="Old Plan",
+        owner="systems_principal",
+        plan_key="old_1",
+        steps=[{"key": "a", "title": "A", "brief": "Write a.md", "deliverables": ["a.md"]}],
+        auto_run=True,
+    )
+    for i in range(65):
+        board.suggest_plan(
+            source={"kind": "project", "project_id": "proj_other", "plan_key": f"other_{i}"},
+            title=f"Other {i}",
+            reason="fill",
+            items=[{"key": "x", "title": "X", "brief": "Write x", "for_bot": "systems_principal", "completion": {"artifacts": [f"o_{i}.md"]}}],
+        )
+        # Keep suggested count below 30 by dismissing
+        if i % 20 == 19:
+            for pl in board.list_plans(limit=60):
+                if pl["state"] == "suggested" and pl["source"].get("project_id") == "proj_other":
+                    board.move_plan(pl["id"], "dismiss", is_owner=True)
+
+    found = list_project_plans(board, "proj_old")
+    assert [p["id"] for p in found] == [old_plan["id"]]
+
+    # D8 & D11: scoped audit and scoped reclaim do not leak across projects
+    other_active = create_project_plan(
+        board,
+        project_id="proj_b",
+        title="Project B",
+        owner="systems_principal",
+        plan_key="b_1",
+        steps=[{"key": "b", "title": "B", "brief": "Write b.md", "deliverables": ["b.md"]}],
+        auto_run=True,
+    )
+    a_id = old_plan["item_ids"][0]
+    b_id = other_active["item_ids"][0]
+    now = time.time()
+    board.move(a_id, "take", bot_id="systems_principal", now=now - 200)
+    board.move(b_id, "take", bot_id="systems_principal", now=now - 200)
+
+    scoped_audit = audit_goal_continuation(board, active_item_ids=[], goal_ids=[old_plan["id"]], stale_after_s=60.0, now=now)
+    assert scoped_audit["open_goal_count"] == 1
+    assert [g["goal_id"] for g in scoped_audit["goals"]] == [old_plan["id"]]
+
+    scoped_reclaim = reclaim_stale_board_claims(board, active_item_ids=[], goal_ids=[old_plan["id"]], stale_after_s=60.0, now=now)
+    assert scoped_reclaim["reclaimed"] == [a_id]
+    assert board.get(a_id).state == "ready"
+    assert board.get(b_id).state == "working"  # Project B untouched!
+
+
+def test_f021_simultaneous_manual_vs_background_and_cold_restart_zero_replay(tmp_path: Path) -> None:
+    """F-021 Section 5: simultaneous manual vs background dispatch (zero duplicate side effects) & cold restart (zero replay)."""
+    state = tmp_path / "state"
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    board = TaskBoard(state)
+    plan = create_project_plan(
+        board,
+        project_id="proj_f021_live",
+        title="F021 Live",
+        owner="systems_principal",
+        steps=[
+            {"key": "s1", "title": "Step 1", "brief": "Write s1.md", "deliverables": ["s1.md"]},
+            {"key": "s2", "title": "Step 2", "brief": "Write s2.md", "depends_on": ["s1"], "deliverables": ["s2.md"]},
+        ],
+        auto_run=True,
+    )
+    s1_id, s2_id = plan["item_ids"]
+    launched: list[str] = []
+
+    def _start(item, bot, note=""):
+        launched.append(item.item_id)
+        return True
+
+    # Simultaneous manual claim + background dispatcher tick: s1 must execute at most once (zero duplicate side effects)
+    board.move(s1_id, "take", bot_id="systems_principal")
+    dispatcher = TaskBoardDispatcher(
+        board=board,
+        list_bots=lambda: ["systems_principal"],
+        is_bot_free=lambda bot: True,
+        is_item_active=lambda iid: iid == s1_id,
+        start_item=_start,
+        can_dispatch=lambda: True,
+    )
+    tick1 = dispatcher.tick_once()
+    assert tick1["started"] == 0
+    assert launched == []
+    assert tick1["continuation"]["ok"] is True
+
+    # Complete s1 with fresh deliverable -> unlocks s2
+    f1 = ws / "s1.md"
+    f1.write_text("s1 done\n", encoding="utf-8")
+    os.utime(f1, (time.time() + 2.0, time.time() + 2.0))
+    complete_project_step(board, s1_id, workspace=ws, summary="Completed s1", mutating_tool_calls=1)
+
+    # Cold restart: new TaskBoard + new Dispatcher on same state dir -> s1 is NEVER replayed, only s2 dispatches
+    board2 = TaskBoard(state)
+    restarted_launched: list[str] = []
+    dispatcher2 = TaskBoardDispatcher(
+        board=board2,
+        list_bots=lambda: ["systems_principal"],
+        is_bot_free=lambda bot: True,
+        is_item_active=lambda iid: False,
+        start_item=lambda item, bot, note="": (restarted_launched.append(item.item_id) or True),
+        can_dispatch=lambda: True,
+    )
+    tick2 = dispatcher2.tick_once()
+    assert tick2["started"] == 1
+    assert restarted_launched == [s2_id]  # s1 never replayed!
+    assert s1_id not in restarted_launched

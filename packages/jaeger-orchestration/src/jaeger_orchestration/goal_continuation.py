@@ -139,6 +139,7 @@ def audit_goal_continuation(
     *,
     active_item_ids: Iterable[str] = (),
     paused_goal_ids: Iterable[str] = (),
+    goal_ids: Iterable[str] | None = None,
     stale_after_s: float = 900.0,
     now: float | None = None,
 ) -> dict[str, Any]:
@@ -146,12 +147,13 @@ def audit_goal_continuation(
     ts = float(time.time() if now is None else now)
     active = frozenset(str(x) for x in active_item_ids)
     paused_set = set(board.paused_plan_ids()) | {str(x) for x in paused_goal_ids}
+    scope = frozenset(str(x) for x in goal_ids) if goal_ids is not None else None
     all_items = board.list_items(limit=200)
     by_goal: dict[str, list[TaskBoardItem]] = {}
     for item in all_items:
         if item.goal_id:
             by_goal.setdefault(item.goal_id, []).append(item)
-    open_goals = sorted(board.list_open_goal_ids())
+    open_goals = sorted(g for g in board.list_open_goal_ids() if scope is None or g in scope)
     statuses: list[GoalRouteStatus] = []
     for gid in open_goals:
         statuses.append(
@@ -178,6 +180,7 @@ def reclaim_stale_board_claims(
     board: TaskBoard,
     *,
     active_item_ids: Iterable[str] = (),
+    goal_ids: Iterable[str] | None = None,
     stale_after_s: float = 900.0,
     max_attempts: int = 3,
     now: float | None = None,
@@ -185,11 +188,14 @@ def reclaim_stale_board_claims(
     """Release stale working items with no live worker back to ready or failed."""
     ts = float(time.time() if now is None else now)
     active = frozenset(str(x) for x in active_item_ids)
+    scope = frozenset(str(x) for x in goal_ids) if goal_ids is not None else None
     paused = board.paused_plan_ids()
     reclaimed: list[str] = []
     exhausted: list[str] = []
     for item in board.list_items(state="working", limit=200):
         if item.later_at is not None or item.item_id in active:
+            continue
+        if scope is not None and item.goal_id not in scope:
             continue
         if item.goal_id and item.goal_id in paused:
             continue

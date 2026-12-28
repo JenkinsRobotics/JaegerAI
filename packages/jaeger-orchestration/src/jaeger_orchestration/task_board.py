@@ -564,6 +564,17 @@ class TaskBoard:
             ).fetchall()
             return [self._plan_view(conn, row) for row in rows]
 
+    def list_plans_for_project(self, project_id: str) -> list[dict[str, Any]]:
+        pid = str(project_id or "").strip()
+        if not pid:
+            return []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM work_plans WHERE json_extract(source_json, '$.project_id') = ? ORDER BY updated_at DESC",
+                (pid,),
+            ).fetchall()
+            return [self._plan_view(conn, row) for row in rows]
+
     def settled_goal_id(self, link: str) -> str | None:
         """Check direct and sibling plan items together, without UI pagination."""
         with self._lock, self._connect() as conn:
@@ -2288,7 +2299,24 @@ class TaskBoardDispatcher:
                     except BoardError:
                         pass
 
-            return {"reconciled": reconciled, "woken": woken, "started": started, "active_slots": active_slots}
+            from .goal_continuation import audit_goal_continuation
+
+            active_ids = [it.item_id for it in self._board.list_items(state="working", limit=200) if self._is_item_active(it.item_id)]
+            continuation = audit_goal_continuation(
+                self._board,
+                active_item_ids=active_ids,
+                stale_after_s=self._lease_grace_s,
+                now=t,
+            )
+            if not continuation["ok"]:
+                logger.warning("Goal continuation unaccounted goals: %s", continuation["unaccounted_goal_ids"])
+            return {
+                "reconciled": reconciled,
+                "woken": woken,
+                "started": started,
+                "active_slots": active_slots,
+                "continuation": continuation,
+            }
 
     async def _run_loop(self) -> None:
         self._loop = asyncio.get_running_loop()
