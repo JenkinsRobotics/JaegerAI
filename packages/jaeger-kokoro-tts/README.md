@@ -103,7 +103,6 @@ JaegerKokoroTTS/            ← the repo: packaging, docs, license
     ├── bus_player.py        ← publishes to the audio driver
     ├── persistent_player.py ← owns a device directly (no-bus path)
     ├── cli.py               ← `jaeger-kokoro-tts` standalone driver
-    ├── module_roots.py      ← the discovery entry point
     └── tests/
 ```
 

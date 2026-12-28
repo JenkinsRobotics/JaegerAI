@@ -64,11 +64,9 @@ cd JaegerWhisperSTT
 pip install -e .
 ```
 
-Pins `jaeger-os` (framework substrate: transport, `nodes.base`,
-`core.audio`, `core.voice`, `core.instance.setting_meta`) plus
-Whisper's own third-party libraries (`pywhispercpp`, `webrtcvad-wheels`,
-`sounddevice`, `numpy`) — see `requirements.txt`. JaegerOS is not yet on
-PyPI, so install its local clone first or use the `bootstrap` extra.
+Standalone JaegerAI package. Runtime libraries are Whisper's own
+third-party libraries (`pywhispercpp`, `webrtcvad-wheels`,
+`sounddevice`, `numpy`) — see `requirements.txt`.
 
 ## Layout
 
@@ -88,7 +86,6 @@ JaegerWhisperSTT/           ← the repo: packaging, docs, license
     ├── node.py             ← AudioSessionNode (setup → tick → teardown)
     ├── offline.py          ← reusable file transcription + export API
     ├── cli.py              ← `jaeger-whisper-stt` standalone driver
-    ├── module_roots.py     ← the discovery entry point
     ├── engine/             ← the six STT methods + the registry
     └── tests/
 ```
