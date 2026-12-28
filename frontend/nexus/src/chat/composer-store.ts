@@ -161,7 +161,8 @@ export class ComposerDraftStore {
       const merged: ThreadDraft = {
         ...target,
         queue: [...target.queue, ...early.queue.map((item) => ({ ...item, sid: id }))],
-        ...(early.queuePaused && !target.queue.length ? { queuePaused: true } : {}),
+        // N4: keep the queue paused if either side was paused.
+        ...(target.queuePaused || early.queuePaused ? { queuePaused: true } : {}),
       };
       const earlyCleared: ThreadDraft = { ...early, queue: [], queuePaused: false };
       this.drafts.set(this.key(null), earlyCleared);

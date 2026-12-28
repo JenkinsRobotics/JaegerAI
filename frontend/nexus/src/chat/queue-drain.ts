@@ -23,6 +23,8 @@ export type DrainInput = {
   queueLength: number;
   paused: boolean;
   streaming: boolean;
+  /** D2: turn is waiting for an approval/clarification (turnState 'waiting_approval' or openRequest). */
+  awaitingApproval?: boolean;
   /** reading, sending, or gateway offline */
   lock: boolean;
   holdSend: boolean;
@@ -51,7 +53,7 @@ export function lastTurnStoppedOrFailed(last: DrainRowLike | undefined): boolean
 
 export function decideQueueDrain(input: DrainInput): DrainDecision {
   const { head, last } = input;
-  if (!head || input.paused || input.streaming || input.lock || input.holdSend || input.draining || input.inFlight) return NO;
+  if (!head || input.paused || input.streaming || input.awaitingApproval || input.lock || input.holdSend || input.draining || input.inFlight) return NO;
   if (head.sid !== input.sid) return NO;
 
   const hasMore = input.queueLength > 1;

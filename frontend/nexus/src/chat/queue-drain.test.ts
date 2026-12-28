@@ -154,3 +154,65 @@ test('N1 adopt() with an empty target moves the queue; default-key items never c
   assert.equal(early[0]?.sid, '');
   assert.equal(decideQueueDrain(input({ head: { sid: early[0]!.sid }, sid: '' })).drain, true);
 });
+
+test('D2 reload while waiting_approval: restored queue waits, then drains once the approval resolves and the turn finishes', () => {
+  // Reload while the turn waits for approval: not streaming, awaiting null, last row is the user message.
+  assert.equal(decideQueueDrain(input({ awaitingApproval: true, last: historyUser })).drain, false);
+  assert.equal(decideQueueDrain(input({ awaitingApproval: true })).drain, false);
+  // Approval resolves and the turn keeps running: still busy.
+  assert.equal(decideQueueDrain(input({ streaming: true, awaiting: '__pending__', queuedAfterRowId: 'h1', last: historyUser })).drain, false);
+  // Turn completes live: anchored on the running turn, completed reply drains the head.
+  assert.equal(decideQueueDrain(input({ awaitingApproval: false, awaiting: '__pending__', queuedAfterRowId: 'h1', last: { kind: 'reply', id: 'reply:r3', requestId: 'r3', status: 'complete' } })).drain, true);
+  // Approval resolves with the session idle again and no anchor: unanchored idle drain.
+  assert.equal(decideQueueDrain(input({ awaitingApproval: false, last: historyAssistant })).drain, true);
+  // A paused queue still does not drain after the approval clears.
+  assert.equal(decideQueueDrain(input({ awaitingApproval: false, paused: true })).drain, false);
+});
+
+test('D2 reload with an open approval/clarification request: restored queue waits until the request clears', () => {
+  // Composer passes awaitingApproval = turnState === 'waiting_approval' || openRequest !== null.
+  const openRequest = { requestId: 'req-approve' };
+  const busy = (turnState: string | null, req: unknown) => turnState === 'waiting_approval' || req !== null;
+  assert.equal(decideQueueDrain(input({ awaitingApproval: busy(null, openRequest), last: historyUser })).drain, false);
+  assert.equal(decideQueueDrain(input({ awaitingApproval: busy('waiting_approval', null), last: historyUser })).drain, false);
+  assert.equal(decideQueueDrain(input({ awaitingApproval: busy(null, null), last: historyUser })).drain, true);
+  // Anchored queue also waits while an approval is open.
+  assert.equal(decideQueueDrain(input({ awaitingApproval: true, awaiting: 'r2', last: { kind: 'reply', id: 'reply:r2', requestId: 'r2', status: 'complete' } })).drain, false);
+});
+
+test('D2 Composer wires waiting_approval and openRequest into the drain decision and anchor', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('./Composer.tsx', import.meta.url), 'utf8');
+  assert.ok(src.includes("const awaitingApproval = state.turnState === 'waiting_approval' || state.openRequest !== null;"));
+  assert.ok(src.includes('awaitingApproval,'));
+  assert.ok(src.includes("else if (awaitingApproval && !paused && !awaiting.current) {"));
+});
+
+test('N4 adopt() merge keeps the queue paused when the pre-session queue was paused', () => {
+  const queue = memoryStorage();
+  const store = new ComposerDraftStore(memoryStorage(), queue);
+  store.patch(null, { queue: [q('', 'early')] });
+  store.setQueuePaused(null, true);
+  store.patch('sess-p', { queue: [q('sess-p', 'target-own')] });
+  store.adopt('sess-p');
+  assert.deepEqual(store.get('sess-p').queue.map((m) => [m.sid, m.prompt]), [['sess-p', 'target-own'], ['sess-p', 'early']]);
+  assert.equal(store.get('sess-p').queuePaused, true);
+  assert.equal(loadStoredQueue('sess-p', queue).paused, true);
+
+  // Target paused, early not paused: stays paused.
+  const queue2 = memoryStorage();
+  const s2 = new ComposerDraftStore(memoryStorage(), queue2);
+  s2.patch(null, { queue: [q('', 'early2')] });
+  s2.patch('sess-q', { queue: [q('sess-q', 'own')] });
+  s2.setQueuePaused('sess-q', true);
+  s2.adopt('sess-q');
+  assert.equal(s2.get('sess-q').queuePaused, true);
+
+  // Neither paused: merged queue stays unpaused.
+  const queue3 = memoryStorage();
+  const s3 = new ComposerDraftStore(memoryStorage(), queue3);
+  s3.patch(null, { queue: [q('', 'early3')] });
+  s3.patch('sess-r', { queue: [q('sess-r', 'own')] });
+  s3.adopt('sess-r');
+  assert.equal(Boolean(s3.get('sess-r').queuePaused), false);
+});

@@ -146,6 +146,8 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   const textarea = focusRef ?? owned;
 
   const streaming = isStreaming(state);
+  // D2: a turn waiting on an approval or clarification is still busy, although isStreaming is false.
+  const awaitingApproval = state.turnState === 'waiting_approval' || state.openRequest !== null;
   const offline = !!disabled;
   const current = currentModel(state.models, state.routing);
   const savedEffort = effortFromValue(state.routing?.reasoning_effort);
@@ -292,8 +294,13 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       awaiting.current = '__pending__';
       queuedAfterRowId.current = last?.id ?? null;
     }
-    if (!streaming && last?.kind === 'reply' && last.status !== 'complete' && !paused) pause(true);
-  }, [queue, state.pending, last, paused, streaming, sid]);
+    else if (awaitingApproval && !paused && !awaiting.current) {
+      // D2: anchor the queue to a turn that is waiting for approval/clarification too.
+      awaiting.current = '__pending__';
+      queuedAfterRowId.current = last?.id ?? null;
+    }
+    if (!streaming && !awaitingApproval && last?.kind === 'reply' && last.status !== 'complete' && !paused) pause(true);
+  }, [queue, state.pending, last, paused, streaming, awaitingApproval, sid]);
 
   useEffect(() => {
     const item = queue[0];
@@ -303,6 +310,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       queueLength: queue.length,
       paused,
       streaming,
+      awaitingApproval,
       lock,
       holdSend,
       draining,
@@ -331,7 +339,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           setNotice('Delivery not confirmed. Check the conversation before resending.');
         }
       }).finally(() => { inFlight.current = null; setDraining(false); });
-  }, [last, queue, sid, streaming, lock, holdSend, onSend, paused, draining]);
+  }, [last, queue, sid, streaming, awaitingApproval, lock, holdSend, onSend, paused, draining]);
 
   async function submit(steer = false) {
     if (holdSend) { setNotice('Chat is still opening. Your draft is kept.'); return; }
