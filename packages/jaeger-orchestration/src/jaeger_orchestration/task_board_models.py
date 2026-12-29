@@ -342,6 +342,19 @@ def init_task_board_schema(board: Any) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_step_run_links_step ON step_run_links(step_id, status);
             CREATE INDEX IF NOT EXISTS idx_step_run_links_plan ON step_run_links(plan_id, status);
+            CREATE TABLE IF NOT EXISTS plan_artifacts (
+                plan_id TEXT NOT NULL,
+                artifact_type TEXT NOT NULL CHECK(artifact_type IN ('implementation_plan','task_list','walkthrough')),
+                title TEXT NOT NULL DEFAULT '',
+                summary TEXT NOT NULL DEFAULT '',
+                content_json TEXT NOT NULL DEFAULT '{}',
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                revision INTEGER NOT NULL DEFAULT 1,
+                updated_by TEXT NOT NULL DEFAULT 'agent',
+                updated_at REAL NOT NULL,
+                PRIMARY KEY (plan_id, artifact_type)
+            );
+            CREATE INDEX IF NOT EXISTS idx_plan_artifacts_plan ON plan_artifacts(plan_id, updated_at DESC);
             """
         )
         conn.execute("BEGIN IMMEDIATE")

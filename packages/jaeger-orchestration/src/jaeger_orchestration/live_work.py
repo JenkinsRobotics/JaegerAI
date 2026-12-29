@@ -6,6 +6,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
+from .plan_artifacts import PlanArtifactView, artifact_views_for_live_work
 from .step_run_links import resolve_run_link
 
 from jaeger_contracts.live_work import (
@@ -32,6 +33,19 @@ class LiveWorkSources:
     receipts: Callable[[int], Sequence[Mapping[str, Any]]]
     latest_seq: Callable[[], int]
     run_links: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None
+    plan_artifacts: Callable[[str], Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]]] | None = None
+
+
+@dataclass(frozen=True)
+class EnrichedWorkPlan(WorkPlan):
+    """WorkPlan extended with reviewable Antigravity-style artifacts."""
+
+    artifacts: tuple[PlanArtifactView, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        base = super().to_dict()
+        base["artifacts"] = [a.to_dict() for a in self.artifacts]
+        return base
 
 
 def _text(value: Any) -> str:
@@ -248,8 +262,11 @@ def _plans(sources: LiveWorkSources, project_id: str | None) -> tuple[WorkPlan, 
         )
         done = sum(1 for step in steps if step.state == "done")
         verified = sum(1 for step in steps if step.verification == "verified")
+        raw_arts = sources.plan_artifacts(plan_id) if sources.plan_artifacts is not None else row.get("artifacts")
+        step_dicts = tuple(s.to_dict() for s in steps)
+        artifacts = artifact_views_for_live_work(raw_arts, plan_id=plan_id, steps=step_dicts)
         plans.append(
-            WorkPlan(
+            EnrichedWorkPlan(
                 plan_id=plan_id,
                 project_id=pid,
                 title=_text(row.get("title")),
@@ -258,6 +275,7 @@ def _plans(sources: LiveWorkSources, project_id: str | None) -> tuple[WorkPlan, 
                 done=int(row.get("done") if row.get("done") is not None else done),
                 verified=int(row.get("verified") if row.get("verified") is not None else verified),
                 total=int(row.get("total") if row.get("total") is not None else len(steps)),
+                artifacts=artifacts,
             )
         )
     return tuple(plans)
@@ -311,4 +329,4 @@ def build_live_work_snapshot(
     )
 
 
-__all__ = ["LiveWorkSources", "build_live_work_snapshot", "tool_file", "tool_from_mapping"]
+__all__ = ["EnrichedWorkPlan", "LiveWorkSources", "PlanArtifactView", "build_live_work_snapshot", "tool_file", "tool_from_mapping"]
