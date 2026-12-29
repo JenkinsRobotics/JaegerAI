@@ -142,6 +142,7 @@ class TaskBoardItem:
     labels: dict[str, str] = field(default_factory=dict)
     goal_id: str = ""
     task_key: str = ""
+    active_run_id: str = ""
     message_links: list[dict[str, str]] = field(default_factory=list)
     created_by: str = "owner"
     created_at: float = 0.0
@@ -202,6 +203,7 @@ def _row_to_item(row: sqlite3.Row) -> TaskBoardItem:
         labels=json.loads(row["labels_json"] or "{}"),
         goal_id=str(row["goal_id"]),
         task_key=str(row["task_key"]) if "task_key" in row.keys() and row["task_key"] is not None else "",
+        active_run_id=str(row["active_run_id"]) if "active_run_id" in row.keys() and row["active_run_id"] is not None else "",
         message_links=json.loads(row["message_links_json"] or "[]") if "message_links_json" in row.keys() else [],
         created_by=str(row["created_by"]),
         created_at=float(row["created_at"]),
@@ -327,6 +329,19 @@ def init_task_board_schema(board: Any) -> None:
             );
             CREATE INDEX IF NOT EXISTS idx_board_reviews_item ON board_reviews(item_id, created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_board_reviews_status ON board_reviews(status, created_at DESC);
+            CREATE TABLE IF NOT EXISTS step_run_links (
+                run_id TEXT PRIMARY KEY,
+                plan_id TEXT NOT NULL,
+                step_id TEXT NOT NULL,
+                agent TEXT NOT NULL DEFAULT '',
+                session_id TEXT NOT NULL DEFAULT '',
+                kind TEXT NOT NULL DEFAULT 'subagent',
+                status TEXT NOT NULL DEFAULT 'running',
+                linked_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_step_run_links_step ON step_run_links(step_id, status);
+            CREATE INDEX IF NOT EXISTS idx_step_run_links_plan ON step_run_links(plan_id, status);
             """
         )
         conn.execute("BEGIN IMMEDIATE")
@@ -337,6 +352,7 @@ def init_task_board_schema(board: Any) -> None:
             ("verification_json", "'{}'"),
             ("task_key", "''"),
             ("message_links_json", "'[]'"),
+            ("active_run_id", "''"),
         ):
             if column not in columns:
                 conn.execute(f"ALTER TABLE board_items ADD COLUMN {column} TEXT NOT NULL DEFAULT {default_sql}")

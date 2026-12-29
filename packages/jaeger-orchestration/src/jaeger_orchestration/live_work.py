@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
+from .step_run_links import resolve_run_link
+
 from jaeger_contracts.live_work import (
     LIVE_WORK_SCHEMA,
     LiveWorkSnapshot,
@@ -29,6 +31,7 @@ class LiveWorkSources:
     plans: Callable[[str | None], Sequence[Mapping[str, Any]]]
     receipts: Callable[[int], Sequence[Mapping[str, Any]]]
     latest_seq: Callable[[], int]
+    run_links: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None
 
 
 def _text(value: Any) -> str:
@@ -135,24 +138,27 @@ def _current_tool(sources: LiveWorkSources, session_id: str) -> WorkToolCall | N
 
 
 def _runs(sources: LiveWorkSources) -> tuple[WorkRun, ...]:
+    links = sources.run_links() if sources.run_links is not None else None
     runs: list[WorkRun] = []
     for item in sources.active_runs() or ():
         row = _mapping(item)
+        run_id = _text(row.get("request_id") or row.get("run_id"))
         session_id = _text(row.get("session_id"))
         status = _text(row.get("status")) or "running"
         if status not in ("running", "waiting_approval", "queued"):
             status = "running"
+        linked_plan, linked_step = resolve_run_link(run_id, links)
         runs.append(
             WorkRun(
-                run_id=_text(row.get("request_id") or row.get("run_id")),
+                run_id=run_id,
                 kind="turn",
                 agent=_text(row.get("agent")) or "jaeger",
                 session_id=session_id,
                 generation=int(row.get("generation") or 0),
                 status=status,  # type: ignore[arg-type]
                 task=_text(row.get("task") or row.get("prompt")),
-                plan_id=_text(row.get("plan_id")),
-                step_id=_text(row.get("step_id")),
+                plan_id=_text(row.get("plan_id")) or linked_plan,
+                step_id=_text(row.get("step_id")) or linked_step,
                 current_tool=_current_tool(sources, session_id),
                 started_at=_float(row.get("started_at")),
             )
@@ -162,18 +168,20 @@ def _runs(sources: LiveWorkSources) -> tuple[WorkRun, ...]:
         status_raw = _text(row.get("status")) or "running"
         if status_raw not in ("running", "waiting_approval", "queued"):
             continue
+        run_id = _text(row.get("agent_id") or row.get("run_id"))
         session_id = _text(row.get("session_id"))
+        linked_plan, linked_step = resolve_run_link(run_id, links)
         runs.append(
             WorkRun(
-                run_id=_text(row.get("agent_id") or row.get("run_id")),
+                run_id=run_id,
                 kind="subagent",
                 agent=_text(row.get("role") or row.get("title") or row.get("agent_id")),
                 session_id=session_id,
                 generation=int(row.get("generation") or 0),
                 status=status_raw,  # type: ignore[arg-type]
                 task=_text(row.get("task") or row.get("title")),
-                plan_id=_text(row.get("plan_id") or row.get("goal_id")),
-                step_id=_text(row.get("step_id")),
+                plan_id=_text(row.get("plan_id") or row.get("goal_id")) or linked_plan,
+                step_id=_text(row.get("step_id")) or linked_step,
                 current_tool=_current_tool(sources, session_id),
                 started_at=_float(row.get("started_at")),
             )
