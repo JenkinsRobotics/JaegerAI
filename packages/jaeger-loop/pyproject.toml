@@ -7,6 +7,7 @@ name = "jaeger-loop"
 version = "0.1.0"
 description = "Clean onion-middleware AgentLoop with phase verdicts, RW-lock parallel tool execution, and full port wiring."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 dependencies = [
     "jaeger-contracts",
     "jaeger-events",

@@ -7,6 +7,7 @@ name = "jaeger-tools"
 version = "0.1.0"
 description = "Standalone ToolRegistry with progressive discovery, swappable EditEngines (SearchReplace + ApplyPatch), RepoMap, and sandboxed shell."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 dependencies = ["jaeger-contracts", "jaeger-authority", "jaeger-lsp", "jaeger-macos"]
 
 [tool.setuptools.packages.find]

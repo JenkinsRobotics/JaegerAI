@@ -7,6 +7,7 @@ name = "jaeger-gateway"
 version = "0.1.0"
 description = "Standalone single-fiber Gateway server, zombie-fenced SSE streams, WAL session/approval store & fail-closed WS/HTTP auth."
 requires-python = ">=3.11"
+license = "Apache-2.0"
 dependencies = [
     "aiohttp>=3.10",
     "PyJWT[crypto]>=2.10,<3",

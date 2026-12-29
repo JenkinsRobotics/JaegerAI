@@ -21,6 +21,7 @@ name = "jaeger-kokoro-tts"
 description = "JaegerKokoroTTS — the tts-slot engine module for the Jaeger ecosystem (Kokoro TTS engine + generic TTSNode/Synthesizer contract)."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
+license = "Apache-2.0"
 dynamic = ["version", "dependencies"]
 
 [project.scripts]

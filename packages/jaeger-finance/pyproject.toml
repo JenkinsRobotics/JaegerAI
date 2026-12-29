@@ -7,6 +7,7 @@ name = "jaeger-finance"
 version = "0.1.0"
 description = "Personal finance SQLite WAL ledger, budgets, recurring subscription detection, bill alerts, and spend anomaly analysis (advisory & fail-closed)"
 requires-python = ">=3.11"
+license = "Apache-2.0"
 
 [tool.setuptools.packages.find]
 where = ["src"]

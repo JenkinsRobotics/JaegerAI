@@ -7,7 +7,7 @@ name = "jaeger-worldview"
 version = "0.1.0"
 description = "JaegerAI modular Worldview geospatial extension (Gateway-owned typed events, offline fixtures, per-session state)"
 readme = "EXTENSION.md"
-license = { text = "MIT" }
+license = "Apache-2.0"
 requires-python = ">=3.11"
 dependencies = []
 

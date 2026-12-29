@@ -7,6 +7,7 @@ name = "jaeger-youtube"
 version = "0.1.0"
 description = "Flagship YouTube Channel Studio & 32GB Single-Heavy-Model Phased Research Pack"
 requires-python = ">=3.11"
+license = "Apache-2.0"
 
 [tool.setuptools.packages.find]
 where = ["src"]

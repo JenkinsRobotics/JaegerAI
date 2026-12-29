@@ -1,6 +1,7 @@
 {
   "name": "jaeger-browser-build",
   "private": true,
+  "license": "Apache-2.0",
   "devDependencies": {
     "playwright-core": "1.66.0"
   },

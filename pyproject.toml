@@ -55,6 +55,7 @@ name = "jaeger-ai"
 description = "JaegerAI: Persistent, local-first modular AI backend"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
+license = "Apache-2.0"
 dynamic = ["version"]
 dependencies = [
     "aiohttp>=3.10",

@@ -21,6 +21,7 @@ name = "jaeger-whisper-stt"
 description = "JaegerWhisperSTT — the stt-slot engine module for the Jaeger ecosystem (pywhispercpp-backed Whisper engine + AudioSessionNode contract)."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
+license = "Apache-2.0"
 dynamic = ["version", "dependencies"]
 
 [project.scripts]
