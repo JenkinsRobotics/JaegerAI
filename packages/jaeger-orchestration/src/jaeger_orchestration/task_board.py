@@ -118,8 +118,8 @@ class TaskBoard(TaskBoardPlansMixin, TaskBoardActivityMixin, TaskBoardReviewsMix
         for fn in list(self._listeners):
             try:
                 fn()
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("TaskBoard change listener failed: %s", exc)
 
     def _all_items_unlocked(self, conn: sqlite3.Connection) -> dict[str, TaskBoardItem]:
         rows = conn.execute("SELECT * FROM board_items").fetchall()

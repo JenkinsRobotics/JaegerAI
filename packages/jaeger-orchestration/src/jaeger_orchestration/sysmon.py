@@ -58,7 +58,8 @@ def _to_gb(val: float, unit: str) -> float:
 def _run_cmd(cmd: list[str], timeout: float = 1.5) -> str:
     try:
         return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL, timeout=timeout)
-    except Exception:  # noqa: BLE001
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        logger.debug("sysmon command failed (%s): %s", cmd[0] if cmd else "", exc)
         return ""
 
 
@@ -142,8 +143,8 @@ def _probe_macos_thermal() -> str:
 
         code = int(Foundation.NSProcessInfo.processInfo().thermalState())
         return _THERMAL_NAMES.get(code, "nominal")
-    except Exception:  # noqa: BLE001
-        logger.debug("Suppressed exception", exc_info=True)
+    except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        logger.debug("Foundation thermal probe unavailable: %s", exc)
     raw = _run_cmd(["pmset", "-g", "therm"], timeout=1.0).lower()
     if "cpu_speed_limit" in raw:
         m = re.search(r"cpu_speed_limit\s*=\s*(\d+)", raw)
@@ -178,7 +179,8 @@ def _probe_cpu_and_processes() -> tuple[float, tuple[float, float, float], list[
             pid = int(parts[0])
             pcpu = float(parts[1])
             rss_kb = int(parts[2])
-        except ValueError:
+        except ValueError as exc:
+            logger.debug("Skipping unparseable ps line: %s", exc)
             continue
         comm = parts[3].strip()
         name = os.path.basename(comm)
@@ -305,8 +307,8 @@ def _probe_linux_memory() -> dict[str, float]:
                     toks = v.strip().split()
                     if toks and toks[0].isdigit():
                         info[k] = int(toks[0])
-    except Exception:  # noqa: BLE001
-        logger.debug("Suppressed exception", exc_info=True)
+    except (OSError, ValueError) as exc:
+        logger.debug("Failed reading /proc/meminfo: %s", exc)
     total_gb = round(info.get("MemTotal", 0) / (1024**2), 2)
     avail_gb = round(info.get("MemAvailable", info.get("MemFree", 0)) / (1024**2), 2)
     used_gb = round(max(0.0, total_gb - avail_gb), 2)
@@ -333,7 +335,8 @@ def _probe_linux_thermal() -> str:
                 val = int(raw)
                 deg_c = val / 1000.0 if val > 200 else float(val)
                 max_c = max(max_c, deg_c)
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError) as exc:
+        logger.debug("Thermal zone read failed; assuming nominal: %s", exc)
         return "nominal"
     if max_c >= 90.0:
         return "critical"
@@ -474,8 +477,8 @@ class SystemMonitor:
         if self._on_sample is not None:
             try:
                 self._on_sample(snap)
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("sysmon on_sample callback failed: %s", exc)
         if snap.pressure_level in ("high", "critical") and self._on_pressure is not None:
             now = time.time()
             # Avoid thrashing relief hooks: at most once every 30s
@@ -493,8 +496,8 @@ class SystemMonitor:
                                     detail=detail,
                                 )
                             )
-                except Exception:  # noqa: BLE001
-                    logger.debug("Suppressed exception", exc_info=True)
+                except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                    logger.warning("sysmon on_pressure callback failed: %s", exc)
         return snap
 
     def record_action(self, *, level: str, action: str, detail: str) -> None:
@@ -520,6 +523,6 @@ class SystemMonitor:
         while not self._stop.is_set():
             try:
                 self.sample_now()
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("sysmon sample loop error: %s", exc)
             self._stop.wait(self._interval_s)

@@ -176,8 +176,8 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         if self._on_change is not None:
             try:
                 self._on_change(rec)
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("Assignment change listener failed for %s: %s", rec.assignment_id, exc)
 
     def enqueue(
         self,
@@ -619,8 +619,8 @@ class AssignmentRuntime(AssignmentReconcileMixin):
             parent_rec, inbox_items = wake_parent
             try:
                 self._on_wake(parent_rec, inbox_items)
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("Assignment parent wake failed for %s: %s", parent_rec.assignment_id, exc)
         return {"ok": True, "assignment": rec.to_dict(), "woke_parent": wake_parent is not None}
 
     def answer_question(self, assignment_id: str, answer: str, *, answered_by: str = "owner") -> dict[str, Any]:
@@ -712,8 +712,8 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         if wake_parent is not None and self._on_wake is not None:
             try:
                 self._on_wake(*wake_parent)
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                logger.warning("Assignment cancel parent wake failed for %s: %s", rec.assignment_id, exc)
         return {"ok": True, "cancelled_ids": cancelled_ids, "assignment": rec.to_dict()}
 
     def cancel_for_goal(self, goal_id: str, *, reason: str = "Goal paused or completed") -> list[str]:

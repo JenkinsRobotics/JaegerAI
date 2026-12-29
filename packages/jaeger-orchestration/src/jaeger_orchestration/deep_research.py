@@ -309,8 +309,8 @@ class DeepResearchEngine:
                         uniq.append(q[:180])
                 if uniq:
                     return uniq[:cap]
-            except Exception:
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
+                logger.warning("Research query planner failed; using fallback: %s", exc)
         base = topic.strip()
         defaults = [base, f"{base} architecture comparison", f"{base} benchmarks limitations"]
         return defaults[:cap]
@@ -337,8 +337,8 @@ class DeepResearchEngine:
                 body = str(res.get("content") or "").strip()
                 if body:
                     return body
-            except Exception:
-                logger.debug("Suppressed exception", exc_info=True)
+            except (RuntimeError, ValueError, TypeError, KeyError, OSError) as exc:
+                logger.warning("Research synthesis failed; using offline fallback: %s", exc)
 
         # Deterministic offline/fallback structured report
         lines = [
@@ -441,8 +441,8 @@ class DeepResearchEngine:
                 try:
                     excerpt = self._fetch_fn(hit["url"])
                     fetched = bool(excerpt)
-                except Exception:
-                    logger.debug("Research page fetch failed", exc_info=True)
+                except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                    logger.debug("Research page fetch failed for %s: %s", hit.get("url"), exc)
                     excerpt = ""
                     fetched = False
             sources.append(
@@ -530,7 +530,8 @@ def list_research_reports(reports_dir: Path, *, limit: int = 25) -> list[dict[st
             data = json.loads(meta_file.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 rows.append(data)
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("Skipping unreadable research metadata %s: %s", meta_file, exc)
             continue
     rows.sort(key=lambda r: float(r.get("created_at") or 0.0), reverse=True)
     return rows[: max(1, min(int(limit or 25), 100))]

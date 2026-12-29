@@ -8,6 +8,9 @@ specialists added by the owner or Jaeger) with persistent identities and clear r
 from __future__ import annotations
 
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 import re
 import threading
 import time
@@ -249,8 +252,8 @@ class BotRoster:
             if isinstance(raw_list, list):
                 # An empty list is a saved choice, including after the last removal.
                 return [SpecialistBot.from_dict(x) for x in raw_list if isinstance(x, Mapping) and x.get("bot_id")]
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("Roster file unreadable; returning empty list: %s", exc)
         return []
 
     def _save_unlocked(self, bots: list[SpecialistBot]) -> None:

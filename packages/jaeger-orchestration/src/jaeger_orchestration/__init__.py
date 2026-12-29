@@ -138,7 +138,60 @@ from .workflow import (
     WorkflowStep,
 )
 
+from .delegation import (
+    DelegationContext,
+    DelegationRequest,
+    DelegationResult,
+    ToolBudget,
+)
+from .plan_artifacts import (
+    ARTIFACT_TYPES,
+    PlanArtifactView,
+    get_plan_artifacts,
+    record_walkthrough_evidence,
+    sanitize_artifact_text,
+    upsert_plan_artifact,
+)
+from .plan_supervision import (
+    AgentProgressView,
+    PlanSupervisionView,
+    approve_plan,
+    build_agent_progress,
+    get_plan_supervision,
+    steer_plan,
+)
+from .step_run_links import (
+    get_step_for_run,
+    link_run_to_step,
+    list_active_run_links,
+    list_runs_for_step,
+    resolve_run_link,
+    unlink_run_from_step,
+)
+
 __all__ = [
+    "ARTIFACT_TYPES",
+    "AgentProgressView",
+    "DelegationContext",
+    "DelegationRequest",
+    "DelegationResult",
+    "PlanArtifactView",
+    "PlanSupervisionView",
+    "ToolBudget",
+    "approve_plan",
+    "build_agent_progress",
+    "get_plan_artifacts",
+    "get_plan_supervision",
+    "get_step_for_run",
+    "link_run_to_step",
+    "list_active_run_links",
+    "list_runs_for_step",
+    "record_walkthrough_evidence",
+    "resolve_run_link",
+    "sanitize_artifact_text",
+    "steer_plan",
+    "unlink_run_from_step",
+    "upsert_plan_artifact",
     "ASSIGNMENT_TERMINAL_STATES",
     "AssignmentRecord",
     "AssignmentRuntime",

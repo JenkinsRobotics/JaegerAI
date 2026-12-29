@@ -234,8 +234,8 @@ class TaskBoardDispatcher:
                     break
                 try:
                     await asyncio.to_thread(self.tick_once)
-                except Exception:  # noqa: BLE001
-                    logger.debug("Suppressed exception", exc_info=True)
+                except (RuntimeError, ValueError, TypeError, OSError, sqlite3.Error) as exc:
+                    logger.warning("TaskBoardDispatcher tick failed: %s", exc)
         finally:
             stopped_ev.set()
 

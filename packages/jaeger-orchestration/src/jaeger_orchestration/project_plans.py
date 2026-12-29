@@ -510,8 +510,8 @@ def _resolve_job_started_at(item: TaskBoardItem, assignment_runtime: Any) -> flo
                     val = getattr(rec, attr, None)
                     if isinstance(val, (int, float)) and val > 0:
                         return float(val)
-        except Exception:  # noqa: BLE001
-            logger.debug("Assignment lookup failed for %s", item.item_id, exc_info=True)
+        except (AttributeError, KeyError, RuntimeError, TypeError, ValueError, OSError) as exc:
+            logger.debug("Assignment lookup failed for %s: %s", item.item_id, exc)
     if item.holder_since and item.holder_since > 0:
         return float(item.holder_since)
     return None

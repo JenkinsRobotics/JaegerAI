@@ -291,8 +291,8 @@ class TaskBoardActivityMixin:
         for r in rows:
             try:
                 payload = json.loads(r["payload_json"] or "{}")
-            except Exception:
-                logger.debug("task board payload_json unreadable; using empty payload", exc_info=True)
+            except (json.JSONDecodeError, TypeError, ValueError) as exc:
+                logger.debug("task board payload_json unreadable; using empty payload: %s", exc)
                 payload = {}
             out.append(
                 {
