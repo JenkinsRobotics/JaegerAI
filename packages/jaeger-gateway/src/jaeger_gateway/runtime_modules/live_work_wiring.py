@@ -59,6 +59,10 @@ def _without_private_text(event: str, body: dict[str, Any]) -> dict[str, Any]:
             body["run"] = {**dict(run), "task": ""}
     if event == "work.tool.finished" and body.get("output_preview"):
         body["output_preview"] = ""
+    if event == "work.tool.progress":
+        body["progress"] = _sources.safe_tool_progress(body.get("progress"))
+        body["fraction"] = _sources.safe_tool_fraction(body.get("fraction"))
+        body.pop("message", None)
     return body
 
 
@@ -85,7 +89,7 @@ def _run_payload(rt: Any, session_id: str, payload: Mapping[str, Any], generatio
                 break
     open_map = _open_tools_map(rt)
     opened = list((open_map.get(session_id) or {}).values())
-    current = tool_from_mapping(opened[-1]).to_dict() if opened else None
+    current = tool_from_mapping(_sources.safe_tool_mapping(opened[-1])).to_dict() if opened else None
     agent = _agent_for_session(rt, session_id)
     safe_label, resolved_plan, resolved_step = _sources.resolve_safe_turn_context(
         rt,
@@ -167,16 +171,17 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
     if event == "tool.progress":
         call_id = str(payload.get("call_id") or "")
         slot = open_map.setdefault(session_id, {}).get(call_id)
+        progress = _sources.safe_tool_progress(payload.get("message") or payload.get("progress"))
+        fraction = _sources.safe_tool_fraction(payload.get("fraction"))
         if slot is not None:
-            slot["progress"] = str(payload.get("message") or payload.get("progress") or "")
+            slot["progress"] = progress
             if payload.get("fraction") is not None:
-                slot["fraction"] = payload.get("fraction")
-        fraction = payload.get("fraction")
+                slot["fraction"] = fraction
         _publish(rt, "work.tool.progress", {
             "run_id": run_id,
             "call_id": call_id,
-            "progress": str(payload.get("message") or payload.get("progress") or ""),
-            "fraction": None if fraction is None else float(fraction),
+            "progress": progress,
+            "fraction": fraction,
         })
         return
     if event in ("tool.completed", "tool.failed"):

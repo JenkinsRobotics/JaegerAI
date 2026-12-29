@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -15,6 +16,43 @@ from jaeger_orchestration.live_work import (
 )
 
 logger = logging.getLogger(__name__)
+
+SAFE_TOOL_PROGRESS = frozenset({
+    "running", "starting", "working", "finishing", "done", "failed", "queued", "waiting",
+})
+
+
+def safe_tool_progress(value: Any) -> str:
+    """Return progress only when it is a fixed, allowlisted status token."""
+    if isinstance(value, str) and value in SAFE_TOOL_PROGRESS:
+        return value
+    return ""
+
+
+def safe_tool_fraction(value: Any) -> float | None:
+    """Return a finite numeric fraction; never publish text placed in this field."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        logger.debug("Ignored non-numeric live work tool fraction")
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        logger.debug("Ignored out-of-range live work tool fraction")
+        return None
+    if not math.isfinite(number):
+        logger.debug("Ignored non-finite live work tool fraction")
+        return None
+    return number
+
+
+def safe_tool_mapping(tool: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy a tool state with only safe progress metadata."""
+    safe = {k: v for k, v in tool.items() if k != "message"}
+    safe["progress"] = safe_tool_progress(tool.get("progress"))
+    safe["fraction"] = safe_tool_fraction(tool.get("fraction"))
+    return safe
 
 
 def open_tools_map(rt: Any) -> dict[str, dict[str, dict[str, Any]]]:
@@ -156,7 +194,7 @@ def active_runs(rt: Any) -> list[dict[str, Any]]:
         if isinstance(waiting, set) and sid in waiting:
             row["status"] = "waiting_approval"
         opened = list((open_map.get(sid) or {}).values())
-        current = tool_from_mapping(opened[-1]).to_dict() if opened else None
+        current = tool_from_mapping(safe_tool_mapping(opened[-1])).to_dict() if opened else None
         safe_label, pid, step_id = resolve_safe_turn_context(
             rt,
             agent,
@@ -278,7 +316,7 @@ def build_sources(rt: Any, *, receipts_fn: Any = None) -> LiveWorkSources:
     get_receipts = receipts_fn or receipts
 
     def open_tools(session_id: str) -> list[dict[str, Any]]:
-        return list((open_map.get(session_id) or {}).values())
+        return [safe_tool_mapping(tool) for tool in (open_map.get(session_id) or {}).values()]
 
     def latest_seq() -> int:
         bus = getattr(rt, "global_bus", None)
