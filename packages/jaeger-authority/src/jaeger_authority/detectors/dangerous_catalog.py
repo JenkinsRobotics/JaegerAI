@@ -2,107 +2,47 @@
 
 from __future__ import annotations
 
-import bisect
-import fnmatch
-import functools
-import os
 import re
-import shlex
-import tempfile
-import unicodedata
-from .jaeger_store import SHELL_RC_FILES
-from . import parser_budget as _parser_budget
-from .parser_budget import _scan_backtick_end, _scan_dollar_paren_end, _scan_shell
-from .ansi_c import _is_shell_comment_start, expand_ansi_c_quotes
-from .git_options import _GIT, _GIT_PUSH, _GIT_PUSH_ARGS, _join_escaped_word_chars
+from .git_options import _GIT, _GIT_PUSH, _GIT_PUSH_ARGS
 from .config_set import _HERMES_CONFIG_SET_APPROVAL_POLICY
-from .env_split import _env_split_payload
 from .fetch_exec import (
-    _PIPE_PATH_PREFIX_RE,
     _PIPE_WRAPPERS_RE,
     DownloadThenRunMatcher,
-    heredoc_scan_sources,
 )
-from .grep_spans import _grep_safe_detection_variant, _quoted_grep_pattern_spans  # re-exported
 from .jaeger_store import _HERMES_HOME_BARE, _HERMES_STORE_FILE, _HERMES_STORE_PATH, _HERMES_STORE_ROOT
-from .home_fold import _rewrite_resolved_hermes_home, _rewrite_resolved_user_home
-from .shell_tokens import _shell_tokens_with_spans
-from .windows_hardline import whatif_preview_is_real, windows_hardline_patterns, windows_whatif_strict_patterns
-from .applescript import OSASCRIPT_OPAQUE_DESCRIPTION, OSASCRIPT_RISKY_DESCRIPTION, classify_osascript
-from .quoted_args import unquoted_word_variant
-from .quoted_newlines import _mask_quoted_newlines
-from .variation_selectors import _EMOJI_RANGE, _HIDDEN_VARIATION_SELECTOR_RE
+from .applescript import OSASCRIPT_OPAQUE_DESCRIPTION, OSASCRIPT_RISKY_DESCRIPTION
+from .variation_selectors import _EMOJI_RANGE
 from .wmic import WmicShadowDeleteMatcher
 from .remote_power import SshRemotePowerMatcher
 
 from .hardline_catalog import (
-    HARDLINE_PATTERNS,
-    HARDLINE_PATTERNS_COMPILED,
-    _ANSI_ESCAPE_RE,
     _CMDPOS,
-    _CMD_PATH,
-    _COMMAND_PREFIX,
-    _COMMAND_START,
     _COMMAND_TAIL,
-    _CREDENTIAL_FILES,
     _CREDENTIAL_UPLOAD_DESCRIPTION,
-    _DEV_SOCKET_RE,
-    _DEV_SOCKET_REDIRECT_OP_RE,
     _DOWNLOAD_THEN_RUN_DESCRIPTION,
     _DevSocketRedirectMatcher,
     _GLOBAL_FLAGS,
-    _HARDLINE_PATTERNS_NO_WHATIF,
-    _HARDLINE_SYSTEM_DIRS,
     _HERMES_CONFIG_PATH,
     _HERMES_ENV_PATH,
-    _HERMES_HOME_DIR,
-    _HOME_PREFIX,
     _HOME_SENSITIVE_CREATE_TARGET,
-    _HOME_SENSITIVE_WRITE_TARGET,
     _INVISIBLE_UNICODE_DESCRIPTION,
-    _MACOS_PRIVATE_SYSTEM_PATH,
-    _MULTI_CALL_PREFIX,
-    _PIPE_BARE_SINK_RE,
-    _PIPE_FETCH_RE,
-    _PIPE_INTERPRETER_TOKEN_RE,
-    _PIPE_LOOKUP_ONLY_RE,
-    _PIPE_ONLY_OPERATOR_RE,
-    _PIPE_OPERATOR_RE,
-    _PIPE_OUTPUT_REDIRECT_RE,
-    _PIPE_SHELL_NAMES_RE,
     _PIPE_SHELL_TOKEN_RE,
-    _PIPE_SINK_RE,
     _PKG_OPTS,
-    _POWER_CMDPOS,
-    _PROJECT_CONFIG_PATH,
-    _PROJECT_ENV_PATH,
     _PROJECT_SENSITIVE_WRITE_TARGET,
-    _PS_INCLUDE_NARROWS,
     _PipeRemoteToShellMatcher,
-    _QUOTED_ROOT_SYSTEM_DIR,
-    _QUOTE_MASKED_HARDLINE_DESCRIPTIONS,
     _RE_FLAGS,
-    _RM_COLLAPSE_SEG,
-    _RM_FLAG_PREFIX,
-    _RM_ROOT_COLLAPSE_TAIL,
     _SECRET_FILE,
     _SECRET_VAR,
     _SENSITIVE_WRITE_TARGET,
     _SHELL_CARRIER_NAMES,
-    _SHELL_NAMES,
     _SHELL_NAMES_RE,
-    _SHELL_RC_FILES,
     _SSH_REMOTE_POWER_DESCRIPTION,
     _SSH_SENSITIVE_PATH,
-    _SUDO_LIST,
     _SYSTEM_CONFIG_PATH,
     _UPLOAD_FLAG,
     _USER_SENSITIVE_WRITE_TARGET,
-    _WHATIF_STRICT,
     _WMIC_SHADOW_DELETE_DESCRIPTION,
     _WRITE_TARGET_BOUNDARY,
-    _hardline_rm_path,
-    _strip_ansi_escapes,
 )
 
 

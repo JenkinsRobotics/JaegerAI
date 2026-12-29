@@ -6,39 +6,16 @@ Pure command classification for :mod:`approval.gate` — no approval state, conf
 prompting live here.
 """
 
-import bisect
-import fnmatch
-import functools
 import os
 import re
-import shlex
-import tempfile
-import unicodedata
 
 from .jaeger_store import SHELL_RC_FILES
-from . import parser_budget as _parser_budget
-from .parser_budget import _scan_backtick_end, _scan_dollar_paren_end, _scan_shell
-from .ansi_c import _is_shell_comment_start, expand_ansi_c_quotes
-from .git_options import _GIT, _GIT_PUSH, _GIT_PUSH_ARGS, _join_escaped_word_chars
-from .config_set import _HERMES_CONFIG_SET_APPROVAL_POLICY
-from .env_split import _env_split_payload
+from .parser_budget import _scan_shell
 from .fetch_exec import (
     _PIPE_PATH_PREFIX_RE,
     _PIPE_WRAPPERS_RE,
-    DownloadThenRunMatcher,
-    heredoc_scan_sources,
 )
-from .grep_spans import _grep_safe_detection_variant, _quoted_grep_pattern_spans  # re-exported
-from .jaeger_store import _HERMES_HOME_BARE, _HERMES_STORE_FILE, _HERMES_STORE_PATH, _HERMES_STORE_ROOT
-from .home_fold import _rewrite_resolved_hermes_home, _rewrite_resolved_user_home
-from .shell_tokens import _shell_tokens_with_spans
-from .windows_hardline import whatif_preview_is_real, windows_hardline_patterns, windows_whatif_strict_patterns
-from .applescript import OSASCRIPT_OPAQUE_DESCRIPTION, OSASCRIPT_RISKY_DESCRIPTION, classify_osascript
-from .quoted_args import unquoted_word_variant
-from .quoted_newlines import _mask_quoted_newlines
-from .variation_selectors import _EMOJI_RANGE, _HIDDEN_VARIATION_SELECTOR_RE
-from .wmic import WmicShadowDeleteMatcher
-from .remote_power import SshRemotePowerMatcher
+from .windows_hardline import windows_hardline_patterns, windows_whatif_strict_patterns
 
 
 

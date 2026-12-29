@@ -15,14 +15,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 import logging
@@ -46,9 +42,9 @@ from .stack_probe import (
     _gateway_lockfile,
     _gateway_pidfile,
     _gateway_port,
-    _launch_agents_dir,
+    _launch_agents_dir as _launch_agents_dir,
     _launchctl,
-    _launchd_dir,
+    _launchd_dir as _launchd_dir,
     _parse_launchctl_print,
     _pid_alive,
     _pid_matches_jaeger,
@@ -58,9 +54,9 @@ from .stack_probe import (
     _service_port,
     _signal_pid,
     _spawn_detached_gateway,
-    _state_dir,
+    _state_dir as _state_dir,
     _user_domain,
-    _webui_port,
+    _webui_port as _webui_port,
 )
 
 def resolve_service_targets(

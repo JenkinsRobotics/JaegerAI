@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 import subprocess
 import sys
-import urllib.request
-from urllib.parse import quote
 from pathlib import Path
 from typing import Any
 import http.client

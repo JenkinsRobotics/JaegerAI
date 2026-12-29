@@ -11,16 +11,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import sqlite3
-import threading
-import time
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping, Sequence
+from typing import Any, Iterable, Mapping
 
-from .redact import content_hash, normalize_text, redact_payload, redact_text, sanitize_item, scrub_item_text, scrub_people
 
 SCHEMA_VERSION = 1
 INTAKE_SCHEMA_VERSION = 1

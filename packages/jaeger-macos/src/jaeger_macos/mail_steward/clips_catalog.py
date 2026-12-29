@@ -9,13 +9,9 @@ from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 from .adapter import MailStoreAdapter
 from .ledger import LedgerStore
 from .models import (
-    DecisionReason,
-    ExecutionMode,
     ExecutionRecord,
     OutcomeStatus,
 )
-from .policy import FORBIDDEN_DELETE_NAMES
-from .source_adapter import ALLOWED_TRASH_NAMES
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
