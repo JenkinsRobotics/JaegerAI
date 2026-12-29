@@ -1,18 +1,32 @@
 # Security policy
 
-Report suspected vulnerabilities privately through GitHub's security-advisory
-workflow for this repository. Do not include credentials, user data, or an
-active exploit in a public issue.
+Report suspected vulnerabilities privately through GitHub's private
+security-advisory workflow for **JenkinsRobotics/JaegerAI** (Security tab ->
+Report a vulnerability). Do not include credentials, user data, or an active
+exploit in a public issue or pull request.
 
 Trust domains, capability promotion, attachments, and agent-to-agent
 boundaries are documented in
 [docs/architecture/THREAT_MODEL.md](docs/architecture/THREAT_MODEL.md).
-Automated negatives: `dev/scripts/run_tests.sh --security`.
+Automated security & authority suites run in `./jaeger verify ci` and
+`dev/scripts/run_tests.sh --security`.
 
-## Supported code
+## Supported versions
 
-Security fixes target the current default branch and the latest published
-release. Older revisions should be upgraded before a report is reproduced.
+| Version / Branch | Supported | Notes |
+| --- | --- | --- |
+| `0.0.9-dev` | Yes | Active development branch; receives all security fixes |
+| `0.0.8` | Security fixes via upgrade | Upgrade to `0.0.9-dev` / latest release before reproducing |
+| `< 0.0.8` | No | Unsupported historical revisions |
+
+## Reporting & response expectations
+
+- Submit a private GitHub Security Advisory with reproduction steps, affected
+  package/component, and impact assessment.
+- Jenkins Robotics maintainers aim to acknowledge private reports promptly,
+  validate reproduction in an isolated environment, and coordinate disclosure
+  after a verified fix is ready.
+- Do not test against systems or data you do not own.
 
 ## Audited dependency exception
 

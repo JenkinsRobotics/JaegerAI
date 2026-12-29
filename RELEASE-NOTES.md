@@ -49,3 +49,11 @@ git pull origin master
 ## Open Items & Planned for 0.1.0
 
 See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md) for full details—key items remaining for `0.1.0` include Apple Developer ID signing & notarization for public Mac downloads, physical App Store iPhone daily-driver validation over Wi-Fi/cellular, unattended headless FileVault cold-boot proof, and full multi-day customer subscription trials.
+
+---
+
+## Commit Summary Since v0.0.8 (Local Git Log)
+
+- **Base tag:** v0.0.8 -> current 0.0.9-dev (f7162e27c, 780 commits)
+- **Generated locally via:** scripts/prepare_release.py (no tags pushed, no GitHub release published)
+- **Community & compliance scaffolding:** LICENSE (Apache-2.0 across all 39 Python packages and workspace npm packages), NOTICE, THIRD_PARTY_NOTICES.md, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md (Contributor Covenant 2.1), and offline CI license/hygiene/coverage/flake gates.
