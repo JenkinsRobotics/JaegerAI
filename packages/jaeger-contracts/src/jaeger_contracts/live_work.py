@@ -114,6 +114,9 @@ class WorkRun:
     step_id: str = ""
     current_tool: WorkToolCall | None = None
     started_at: float = 0.0
+    step_title: str = ""
+    tool_name: str = ""
+    file_path: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -128,6 +131,9 @@ class WorkRun:
             "step_id": self.step_id,
             "current_tool": None if self.current_tool is None else self.current_tool.to_dict(),
             "started_at": self.started_at,
+            "step_title": self.step_title,
+            "tool_name": self.tool_name,
+            "file_path": self.file_path,
         }
 
 

@@ -24,6 +24,9 @@ from typing import Any, ClassVar
 import pytest
 from jaeger_acp import GatewayAcpBackend, JaegerAcpServer
 from jaeger_acp.server_types import PermissionDecision
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parent))
 from test_acp_server_conformance import _AcpTestHarness
 
 REPO_PACKAGES = Path(__file__).resolve().parents[2]

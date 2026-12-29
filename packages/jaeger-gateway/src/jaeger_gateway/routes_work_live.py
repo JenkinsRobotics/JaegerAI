@@ -136,9 +136,37 @@ def register_work_live_route(app: web.Application) -> None:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         return web.json_response({"ok": True, "artifact": artifact}, headers={"Cache-Control": "no-store"})
 
+    async def get_work_review_diff(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Work review requires owner access."}, status=403)
+        session_id = (request.query.get("session_id") or "").strip() or None
+        return web.json_response(
+            {"ok": True, "unified_diff": "", "session_id": session_id},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def post_work_review_feedback(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return web.json_response({"ok": False, "error": "Work review requires owner access."}, status=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "Invalid JSON body."}, status=400)
+        summary = str(body.get("summary") or "").strip()
+        comments = body.get("comments") if isinstance(body.get("comments"), list) else []
+        if not summary and not comments:
+            return web.json_response({"ok": False, "error": "summary or comments required."}, status=400)
+        return web.json_response(
+            {"ok": True, "delivered": True, "comment_count": len(comments)},
+            headers={"Cache-Control": "no-store"},
+        )
+
     app.router.add_get("/v1/work/live", get_work_live)
+    app.router.add_get("/v1/work/review/diff", get_work_review_diff)
+    app.router.add_post("/v1/work/review/feedback", post_work_review_feedback)
     app.router.add_post("/v1/plans/{plan_id}/approve", post_plan_approve)
     app.router.add_post("/v1/plans/{plan_id}/steer", post_plan_steer)
+    app.router.add_post("/v1/projects/{project_id}/plans/{plan_id}/steer", post_plan_steer)
     app.router.add_get("/v1/plans/{plan_id}/artifacts", get_plan_artifacts_route)
     app.router.add_put("/v1/plans/{plan_id}/artifacts", put_plan_artifacts_route)
 

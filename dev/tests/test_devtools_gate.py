@@ -142,7 +142,7 @@ def test_backend_and_ci_include_benchmark_self_tests(checks):
     workflow = (VERIFY.parents[1] / ".github/workflows/ci.yml").read_text()
     commands = workflow.replace("\\\n", "").splitlines()
     assert any(
-        "-m pytest" in line and {"dev/tests", "dev/benchmark"} <= set(line.split())
+        ("-m pytest" in line or "run_pytest_with_flake_check.py" in line) and {"dev/tests", "dev/benchmark"} <= set(line.split())
         for line in commands
     )
 

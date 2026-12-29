@@ -57,6 +57,7 @@ export async function steerWorkTarget(
 
   const attempts: {
     via: 'session_steer' | 'subagent_message' | 'plan_steer';
+    method: 'POST';
     url: string;
     body: Record<string, unknown>;
     success: string;
@@ -67,6 +68,7 @@ export async function steerWorkTarget(
     attempts.push({
       via: 'session_steer',
       url: '/v1/sessions/' + encodeURIComponent(target.sessionId) + '/steer',
+      method: 'POST' as const,
       body: { prompt: cleanPrompt, existing_only: false },
       success: 'Steering guidance sent to active session.',
       failure: 'Session steer failed',
@@ -76,6 +78,7 @@ export async function steerWorkTarget(
     attempts.push({
       via: 'subagent_message',
       url: '/v1/autonomy/subagents/' + encodeURIComponent(target.agentId) + '/message',
+      method: 'POST' as const,
       body: { message: cleanPrompt, kind: 'steer' },
       success: 'Steering guidance sent to subagent ' + target.agentId + '.',
       failure: 'Subagent steer failed',
@@ -86,6 +89,7 @@ export async function steerWorkTarget(
       via: 'plan_steer',
       url: '/v1/projects/' + encodeURIComponent(target.projectId) +
         '/plans/' + encodeURIComponent(target.planId) + '/steer',
+      method: 'POST' as const,
       body: { prompt: cleanPrompt },
       success: 'Steering guidance recorded on plan.',
       failure: 'Plan steer failed',

@@ -84,17 +84,17 @@ def test_explicit_waiver_works_and_ratchet_blocks_new_regressions() -> None:
     waived = "try:\n    work()\nexcept ValueError:  # health: allow JH001 -- intentional probe\n    pass\n"
     assert _rules(waived) == []
 
-    baseline = {"existing.py": {"JH001": 1}}
+    baseline = {"existing.py": {"JH003": 1}}
     findings = [
-        check_health.Finding("existing.py", 10, "JH001", "old"),
-        check_health.Finding("existing.py", 20, "JH001", "new regression"),
+        check_health.Finding("existing.py", 10, "JH003", "old"),
+        check_health.Finding("existing.py", 20, "JH003", "new regression"),
         check_health.Finding("brand_new.py", 5, "JH004", "untimed subprocess"),
     ]
-    counts = {"existing.py": {"JH001": 2}, "brand_new.py": {"JH004": 1}}
+    counts = {"existing.py": {"JH003": 2}, "brand_new.py": {"JH004": 1}}
     regressions = check_health.compare_against_baseline(findings, counts, baseline)
     assert [(r.path, r.line, r.rule) for r in regressions] == [
         ("brand_new.py", 5, "JH004"),
-        ("existing.py", 20, "JH001"),
+        ("existing.py", 20, "JH003"),
     ]
 
 
