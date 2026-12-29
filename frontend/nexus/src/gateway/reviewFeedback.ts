@@ -71,6 +71,11 @@ export async function fetchReviewDiff(
   }
 }
 
+async function responseBody(res: Response): Promise<Record<string, unknown>> {
+  const body: unknown = await res.json().catch(() => null);
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+}
+
 export async function submitReviewFeedback(
   payload: StructuredReviewFeedback,
   fetchImpl: typeof fetch = fetch,
@@ -87,15 +92,15 @@ export async function submitReviewFeedback(
         comments: payload.comments,
       }),
     });
-    if (res.ok) {
+    const body = await responseBody(res);
+    if (res.ok && body.ok !== false) {
       return {
         delivered: true,
         via: 'work_review_feedback',
         message: 'Sent ' + payload.comments.length + ' review comment(s) to the agent.',
       };
     }
-    if (res.status !== 404 && res.status !== 405 && res.status !== 501) {
-      const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok && res.status !== 404 && res.status !== 405 && res.status !== 501) {
       throw new Error(typeof body.error === 'string' ? body.error : 'Review feedback rejected (' + res.status + ').');
     }
   } catch (err) {
@@ -106,30 +111,35 @@ export async function submitReviewFeedback(
 
   // 2. Fallback to existing POST /v1/sessions/{session_id}/steer when a sessionId is provided
   if (payload.sessionId) {
-    const steerRes = await fetchImpl(
-      '/v1/sessions/' + encodeURIComponent(payload.sessionId) + '/steer',
-      {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: payload.formattedPrompt, existing_only: false }),
-      },
-    );
-    if (steerRes.ok) {
-      return {
-        delivered: true,
-        via: 'session_steer',
-        message: 'Delivered ' + payload.comments.length + ' comment(s) to session ' + payload.sessionId + '.',
-      };
+    try {
+      const steerRes = await fetchImpl(
+        '/v1/sessions/' + encodeURIComponent(payload.sessionId) + '/steer',
+        {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: payload.formattedPrompt, existing_only: false }),
+        },
+      );
+      const body = await responseBody(steerRes);
+      if (steerRes.ok && body.ok !== false) {
+        return {
+          delivered: true,
+          via: 'session_steer',
+          message: 'Delivered ' + payload.comments.length + ' comment(s) to session ' + payload.sessionId + '.',
+        };
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
     }
   }
 
-  // 3. Graceful degrade: hand structured prompt back to caller (e.g. onCoachDraft)
+  // 3. Graceful degrade: keep the structured prompt for the chat draft and copyable panel
   return {
     delivered: false,
     via: 'draft_fallback',
     endpointUnavailable: true,
-    message: 'Structured feedback prepared in chat draft (gateway /v1/work/review/feedback not yet enabled).',
+    message: 'Feedback was not delivered. It is available as a chat draft and can be copied below.',
     fallbackDraft: payload.formattedPrompt,
   };
 }

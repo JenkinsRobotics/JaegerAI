@@ -1,3 +1,5 @@
+import { ComposerDraftStore } from '../chat/composer-store.ts';
+import { appendReviewDraft } from './reviewDraft.ts';
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -138,5 +140,91 @@ describe('reviewFeedback gateway adapter', () => {
     const diffRes = await fetchReviewDiff(undefined, mockFetch);
     assert.equal(diffRes.ok, false);
     assert.equal(diffRes.unavailable, true);
+  });
+});
+
+
+describe('Review feedback peer-review regressions', () => {
+  it('E-5: counts empty lines inside a hunk as blank context lines', () => {
+    const diff = [
+      'diff --git a/a.ts b/a.ts',
+      '--- a/a.ts',
+      '+++ b/a.ts',
+      '@@ -1,4 +1,4 @@',
+      ' a',
+      '',
+      '-b',
+      '+c',
+      ' d',
+      '',
+      'diff --git a/b.ts b/b.ts',
+      '--- a/b.ts',
+      '+++ b/b.ts',
+      '@@ -7,2 +9,3 @@',
+      ' x',
+      '',
+      '+y',
+      '',
+    ].join('\n');
+    const files = parseUnifiedReviewDiff(diff);
+    assert.equal(files.length, 2);
+    assert.deepEqual(
+      files[0].hunks[0].lines.map((l) => [l.kind, l.oldLine, l.newLine, l.anchorLine]),
+      [
+        ['context', 1, 1, 1],
+        ['context', 2, 2, 2],
+        ['del', 3, null, 3],
+        ['add', null, 3, 3],
+        ['context', 4, 4, 4],
+      ],
+    );
+    assert.deepEqual(files[1].hunks[0].lines.map((l) => l.anchorLine), [9, 10, 11]);
+
+    const trailingBlank = parseUnifiedReviewDiff('@@ -1,2 +1,2 @@\n a\n\n');
+    assert.deepEqual(trailingBlank[0].hunks[0].lines.map((l) => l.anchorLine), [1, 2]);
+  });
+
+  it('E-2: does not report HTTP 200 with ok:false as delivered', async () => {
+    const payload = buildReviewFeedbackPayload(
+      [{ id: '1', file: 'a.ts', line: 5, side: 'add', body: 'Fix typo', createdAt: 1 }],
+      'Summary',
+    );
+    const calls: string[] = [];
+    const rejected: typeof fetch = async (input) => {
+      calls.push(String(input));
+      return new Response(JSON.stringify({ ok: false, error: 'rejected' }), { status: 200 });
+    };
+    const draft = await submitReviewFeedback(payload, rejected);
+    assert.equal(draft.delivered, false);
+    assert.equal(draft.via, 'draft_fallback');
+    assert.equal(draft.fallbackDraft, payload.formattedPrompt);
+
+    calls.length = 0;
+    const bothRejected = await submitReviewFeedback({ ...payload, sessionId: 's1' }, rejected);
+    assert.equal(bothRejected.delivered, false);
+    assert.equal(bothRejected.via, 'draft_fallback');
+    assert.deepEqual(calls, ['/v1/work/review/feedback', '/v1/sessions/s1/steer']);
+
+    const fallbackSteer: typeof fetch = async (input) => new Response(
+      JSON.stringify(String(input) === '/v1/work/review/feedback' ? { ok: false } : { ok: true, steered: true }),
+      { status: 200 },
+    );
+    const steered = await submitReviewFeedback({ ...payload, sessionId: 's1' }, fallbackSteer);
+    assert.equal(steered.delivered, true);
+    assert.equal(steered.via, 'session_steer');
+  });
+
+  it('E-2: appends fallback feedback to the active chat draft without losing existing text', () => {
+    const store = new ComposerDraftStore(null);
+    store.patch('s1', { text: 'Existing draft' });
+    store.patch('s2', { text: 'Other session' });
+    appendReviewDraft(store, 's1', 'Code review feedback:\n- a.ts:5: Fix typo');
+    assert.equal(store.get('s1').text, 'Existing draft\n\nCode review feedback:\n- a.ts:5: Fix typo');
+    appendReviewDraft(store, 's1', 'Code review feedback:\n- a.ts:5: Fix typo');
+    assert.equal(store.get('s1').text, 'Existing draft\n\nCode review feedback:\n- a.ts:5: Fix typo');
+    assert.equal(store.get('s2').text, 'Other session');
+    assert.equal(store.get('s1').selectionStart, store.get('s1').text.length);
+    appendReviewDraft(store, undefined, 'Default draft feedback');
+    assert.equal(store.get(null).text, 'Default draft feedback');
   });
 });

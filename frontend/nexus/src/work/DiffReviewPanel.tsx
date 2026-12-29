@@ -2,7 +2,7 @@
 // Click or press Enter/Space on any diff line to anchor an inline comment, edit/delete comments,
 // and send all comments back to the agent as structured feedback.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileDiff, MessageSquarePlus, Pencil, RefreshCw, Send, Trash2, X } from 'lucide-react';
 import { fetchReviewDiff, submitReviewFeedback } from '../gateway/reviewFeedback.ts';
 import { ViewEmptyState, ViewErrorState, ViewLoadingState } from '../ui/ViewState.tsx';
@@ -29,12 +29,14 @@ export interface DiffReviewPanelProps {
   initialDiff?: string;
   initialSessionId?: string;
   onFeedbackDraft?: (prompt: string) => void;
+  onOpenChat?: () => void;
 }
 
 export function DiffReviewPanel({
   initialDiff = '',
   initialSessionId = '',
   onFeedbackDraft,
+  onOpenChat,
 }: DiffReviewPanelProps) {
   const [sessionId, setSessionId] = useState(initialSessionId);
   const [rawDiff, setRawDiff] = useState(initialDiff);
@@ -49,6 +51,9 @@ export function DiffReviewPanel({
   const [summary, setSummary] = useState('');
   const [sending, setSending] = useState(false);
   const [statusNotice, setStatusNotice] = useState('');
+  const [hasFallback, setHasFallback] = useState(false);
+  const [copyNotice, setCopyNotice] = useState('');
+  const fallbackRef = useRef<HTMLTextAreaElement>(null);
 
   const loadDiff = async (sid?: string) => {
     setLoading(true);
@@ -71,6 +76,21 @@ export function DiffReviewPanel({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const previousSession = useRef(initialSessionId);
+  useEffect(() => {
+    if (previousSession.current === initialSessionId) return;
+    const previous = previousSession.current;
+    previousSession.current = initialSessionId;
+    // Keep existing comments attached to their original session and diff.
+    if (comments.length === 0 && sessionId === previous) {
+      setSessionId(initialSessionId);
+      setHasFallback(false);
+      setRawDiff('');
+      if (!initialDiff) void loadDiff(initialSessionId || undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSessionId]);
 
   const files = useMemo(() => parseUnifiedReviewDiff(rawDiff), [rawDiff]);
   const countsByFile = useMemo(() => countCommentsByFile(comments), [comments]);
@@ -133,17 +153,35 @@ export function DiffReviewPanel({
       });
       const result = await submitReviewFeedback(payload);
       setStatusNotice(result.message);
-      if (result.fallbackDraft && onFeedbackDraft) {
-        onFeedbackDraft(result.fallbackDraft);
+      if (result.fallbackDraft) {
+        setHasFallback(true);
+        setCopyNotice('');
+        onFeedbackDraft?.(result.fallbackDraft);
       }
       if (result.delivered) {
         setComments([]);
         setSummary('');
+        setHasFallback(false);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send review feedback.');
     } finally {
       setSending(false);
+    }
+  };
+
+  const fallbackText = hasFallback && (comments.length > 0 || summary.trim())
+    ? buildReviewFeedbackPayload(comments, summary).formattedPrompt
+    : '';
+
+  const copyFallback = async () => {
+    try {
+      await navigator.clipboard.writeText(fallbackText);
+      setCopyNotice('Feedback copied.');
+    } catch {
+      fallbackRef.current?.focus();
+      fallbackRef.current?.select();
+      setCopyNotice('Select and copy the feedback text manually.');
     }
   };
 
@@ -389,6 +427,29 @@ export function DiffReviewPanel({
           </div>
         </div>
       )}
+
+      {fallbackText ? (
+        <div className="jg-diff-paste" role="region" aria-label="Undelivered review feedback">
+          <label htmlFor="jg-diff-fallback">Review feedback saved as a draft. Your comments are still here.</label>
+          <textarea id="jg-diff-fallback" ref={fallbackRef} rows={6} readOnly value={fallbackText} />
+          <div className="jg-diff-review-controls">
+            <button type="button" className="jg-diff-btn" onClick={() => void copyFallback()}>Copy feedback</button>
+            {onOpenChat ? (
+              <button
+                type="button"
+                className="jg-diff-btn"
+                onClick={() => {
+                  onFeedbackDraft?.(fallbackText);
+                  onOpenChat();
+                }}
+              >
+                Open Chat
+              </button>
+            ) : null}
+            {copyNotice ? <span role="status">{copyNotice}</span> : null}
+          </div>
+        </div>
+      ) : null}
 
       <div className="jg-diff-submit-bar">
         <input

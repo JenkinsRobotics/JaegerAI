@@ -7,6 +7,7 @@ import { Activity, AlertTriangle, CheckCircle2, FileCode2, MessageSquare, Shield
 import { ViewEmptyState, ViewLoadingState } from '../ui/ViewState.tsx';
 import type { LiveWorkViewProps } from './liveWorkPlugin.ts';
 import { buildOfficeModel } from './officeLiveWorkModel.ts';
+import './live-work.css';
 
 export function OfficeLiveWorkView({
   snapshot,
@@ -20,6 +21,15 @@ export function OfficeLiveWorkView({
       <ViewLoadingState
         title="Loading Live Office…"
         detail="Connecting to active agents, plan steps, and system health."
+      />
+    );
+  }
+
+  if (!snapshot) {
+    return (
+      <ViewEmptyState
+        title="No live work snapshot available"
+        description="Refresh the live feed to load active agents and system health."
       />
     );
   }
@@ -42,6 +52,7 @@ export function OfficeLiveWorkView({
               {model.health.openDefectCount} open defect{model.health.openDefectCount === 1 ? '' : 's'}
             </span>
           </div>
+          {!model.health.enabled ? <span className="jg-live-pill jg-live-pill--muted">Module status disabled</span> : null}
           {model.health.defectiveModules.length > 0 ? (
             <div className="jg-live-muted">
               Defects: {model.health.defectiveModules.map((m) => m.module).join(', ')}
@@ -51,7 +62,7 @@ export function OfficeLiveWorkView({
       ) : null}
 
       <section aria-label="Active agents in office">
-        <div className="jg-live-section-head">
+        <div className="jg-live-panel-head">
           <h3>Active agents ({model.agents.length})</h3>
         </div>
         {model.agents.length === 0 ? (
@@ -60,12 +71,12 @@ export function OfficeLiveWorkView({
             description="When agents or subagents start work, each desk appears here with live step, tool, file, and status."
           />
         ) : (
-          <div className="jg-live-office-grid">
+          <div className="jg-live-agent-grid">
             {model.agents.map((row) => {
               const { safeLabels } = row;
               return (
-                <article key={row.run.run_id} className="jg-live-office-card">
-                  <div className="jg-live-office-card-head">
+                <article key={row.run.run_id} className="jg-live-agent-card">
+                  <div className="jg-live-agent-head">
                     <div>
                       <strong>{safeLabels.agent}</strong>
                       <span className="jg-live-muted"> · {row.run.kind}</span>
@@ -75,14 +86,14 @@ export function OfficeLiveWorkView({
                     </span>
                   </div>
 
-                  <p className="jg-live-office-step">
+                  <p className="jg-live-agent-step">
                     <strong>Step:</strong> {safeLabels.stepTitle}
                     {row.assignedPlanTitle ? (
                       <span className="jg-live-muted"> ({row.assignedPlanTitle})</span>
                     ) : null}
                   </p>
 
-                  <div className="jg-live-tool-strip" aria-label="Active tool and file">
+                  <div className="jg-live-agent-tools" aria-label="Active tool and file">
                     <span className="jg-live-pill jg-live-pill--neutral">
                       <Wrench size={11} aria-hidden="true" /> {safeLabels.toolName}
                     </span>
@@ -115,7 +126,7 @@ export function OfficeLiveWorkView({
 
       {model.recentOutcomes.length > 0 ? (
         <section aria-label="Recent verification outcomes">
-          <div className="jg-live-section-head">
+          <div className="jg-live-panel-head">
             <h3>Recent verification receipts ({model.recentOutcomes.length})</h3>
           </div>
           <div className="jg-live-receipt-list">

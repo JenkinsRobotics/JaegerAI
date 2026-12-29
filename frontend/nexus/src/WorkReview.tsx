@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useContext, useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AlertTriangle, BookOpen, ChevronRight, Plus } from 'lucide-react';
 import { combineWork, localDate, matchesView, needs, sourceKey, summarizeFocus,
   type Coaching, type ReviewData, type WorkItem, type WorkSource } from './workReviewModel.ts';
 import { DiffReviewPanel } from './work/DiffReviewPanel.tsx';
+import { WorkReviewBridgeContext } from './work/WorkReviewBridge.tsx';
+import { appendReviewDraft } from './work/reviewDraft.ts';
+import { composerDraftStore } from './chat/composer-store.ts';
 import { ViewErrorState } from './ui/ViewState.tsx';
 import './work-review.css';
 
@@ -27,7 +30,9 @@ async function request<T>(path: string, body?: object, signal?: AbortSignal): Pr
   return data;
 }
 
-export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCoachDraft: (text: string) => void}) {
+export function WorkReview({sources, onCoachDraft, sessionId}: {sources: WorkSource[]; onCoachDraft: (text: string) => void; sessionId?: string}) {
+  const reviewBridge = useContext(WorkReviewBridgeContext);
+  const activeSessionId = sessionId ?? reviewBridge?.sessionId;
   const [data, setData] = useState<ReviewData>();
   const [error, setError] = useState('');
   const [view, setView] = useState('today');
@@ -131,7 +136,11 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
           </select>
         </div>
         {view === 'diff' ? (
-          <DiffReviewPanel onFeedbackDraft={onCoachDraft} />
+          <DiffReviewPanel
+            initialSessionId={activeSessionId ?? ''}
+            onFeedbackDraft={(text) => appendReviewDraft(composerDraftStore, activeSessionId, text)}
+            onOpenChat={reviewBridge?.openChat}
+          />
         ) : (<>
         <form className="review-capture" onSubmit={event => {
           event.preventDefault();

@@ -5,6 +5,9 @@ import { PageHeader } from '../ui/PageHeader.tsx';
 import { TabBar, type TabItem } from '../ui/TabBar.tsx';
 import { ProjectsPlansTab } from './ProjectsPlansTab.tsx';
 import { LiveWorkHost } from './LiveWorkHost.tsx';
+import { WorkReviewBridge } from './WorkReviewBridge.tsx';
+import { appendReviewDraft } from './reviewDraft.ts';
+import { composerDraftStore } from '../chat/composer-store.ts';
 import NavRoutines from '../destinations/routines.tsx';
 import NavInbox from '../destinations/inbox.tsx';
 import './work-tabs.css';
@@ -52,12 +55,14 @@ export function WorkView({
           {tab === 'live' ? (
             <LiveWorkHost onOpenChat={(sid) => onOpenChat(sid)} />
           ) : tab === 'board' ? (
-            <LazyBoard
-              session={sessionId}
-              canJump={() => false}
-              onCoachDraft={() => onOpenChat()}
-              onJump={() => onOpenChat()}
-            />
+            <WorkReviewBridge sessionId={sessionId} openChat={() => onOpenChat()}>
+              <LazyBoard
+                session={sessionId}
+                canJump={() => false}
+                onCoachDraft={(text) => { appendReviewDraft(composerDraftStore, sessionId, text); onOpenChat(); }}
+                onJump={() => onOpenChat()}
+              />
+            </WorkReviewBridge>
           ) : tab === 'plans' ? (
             <ProjectsPlansTab />
           ) : tab === 'routines' ? (

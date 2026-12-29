@@ -29,6 +29,8 @@ import { nativeThemeToNotify } from './shell/nativeThemeGate.ts';
 import { applyMacSceneBudget, installSceneBudgetScheduler } from './shell/sceneBudget.ts';
 import './shell/scene-budget.css';
 import { composerDraftStore } from './chat/composer-store.ts';
+import { appendReviewDraft } from './work/reviewDraft.ts';
+import { WorkReviewBridge } from './work/WorkReviewBridge.tsx';
 import { Workbench } from './workbench/Workbench.tsx';
 import { LayoutsDrawer } from './workbench/LayoutsDrawer.tsx';
 import { AvatarPanel } from './workbench/AvatarPanel.tsx';
@@ -693,7 +695,7 @@ function App() {
               work={
                 <div className="nx-settings-scroll">
                   <Suspense fallback={<p className="nx-zone-empty">Loading Work &amp; Queue…</p>}>
-                    <LazyWork session={snap.activeSessionId ?? undefined} canJump={() => false} onCoachDraft={() => navigate('chat')} onJump={() => navigate('chat')} />
+                    <WorkReviewBridge sessionId={snap.activeSessionId ?? undefined} openChat={() => navigate('chat')}><LazyWork session={snap.activeSessionId ?? undefined} canJump={() => false} onCoachDraft={(text) => { appendReviewDraft(composerDraftStore, runtime.getSnapshot().activeSessionId, text); navigate('chat'); }} onJump={() => navigate('chat')} /></WorkReviewBridge>
                   </Suspense>
                 </div>
               }

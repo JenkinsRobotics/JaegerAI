@@ -55,85 +55,86 @@ export async function steerWorkTarget(
     throw new Error('Enter steering guidance before sending.');
   }
 
-  // 1. Existing session steer route
+  const attempts: {
+    via: 'session_steer' | 'subagent_message' | 'plan_steer';
+    url: string;
+    body: Record<string, unknown>;
+    success: string;
+    failure: string;
+  }[] = [];
+
   if (target.sessionId) {
-    const res = await fetchImpl(
-      '/v1/sessions/' + encodeURIComponent(target.sessionId) + '/steer',
-      {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: cleanPrompt, existing_only: false }),
-      },
-    );
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.ok && body.ok !== false) {
-      return {
-        ok: true,
-        via: 'session_steer',
-        message: 'Steering guidance sent to active session.',
-      };
-    }
-    throw new Error(typeof body.error === 'string' ? body.error : 'Session steer failed (' + res.status + ').');
+    attempts.push({
+      via: 'session_steer',
+      url: '/v1/sessions/' + encodeURIComponent(target.sessionId) + '/steer',
+      body: { prompt: cleanPrompt, existing_only: false },
+      success: 'Steering guidance sent to active session.',
+      failure: 'Session steer failed',
+    });
   }
-
-  // 2. Existing subagent steer route
   if (target.agentId) {
-    const res = await fetchImpl(
-      '/v1/autonomy/subagents/' + encodeURIComponent(target.agentId) + '/message',
-      {
-        method: 'POST',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: cleanPrompt, kind: 'steer' }),
-      },
-    );
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.ok && body.ok !== false) {
-      return {
-        ok: true,
-        via: 'subagent_message',
-        message: 'Steering guidance sent to subagent ' + target.agentId + '.',
-      };
-    }
-    throw new Error(typeof body.error === 'string' ? body.error : 'Subagent steer failed (' + res.status + ').');
+    attempts.push({
+      via: 'subagent_message',
+      url: '/v1/autonomy/subagents/' + encodeURIComponent(target.agentId) + '/message',
+      body: { message: cleanPrompt, kind: 'steer' },
+      success: 'Steering guidance sent to subagent ' + target.agentId + '.',
+      failure: 'Subagent steer failed',
+    });
+  }
+  if (target.projectId && target.planId) {
+    attempts.push({
+      via: 'plan_steer',
+      url: '/v1/projects/' + encodeURIComponent(target.projectId) +
+        '/plans/' + encodeURIComponent(target.planId) + '/steer',
+      body: { prompt: cleanPrompt },
+      success: 'Steering guidance recorded on plan.',
+      failure: 'Plan steer failed',
+    });
+  }
+  if (attempts.length === 0) {
+    throw new Error('No active session, subagent, or plan selected to steer.');
   }
 
-  // 3. Proposed plan-level steer hook
-  if (target.projectId && target.planId) {
-    const res = await fetchImpl(
-      '/v1/projects/' +
-        encodeURIComponent(target.projectId) +
-        '/plans/' +
-        encodeURIComponent(target.planId) +
-        '/steer',
-      {
+  const failures: string[] = [];
+  let lastPlanUnavailable = false;
+  for (const attempt of attempts) {
+    let res: Response;
+    try {
+      res = await fetchImpl(attempt.url, {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: cleanPrompt }),
-      },
-    );
-    if (res.status === 404 || res.status === 405 || res.status === 501) {
-      return {
-        ok: false,
-        via: 'plan_steer_hook',
-        endpointUnavailable: true,
-        message: 'Plan-level steer requires an active session or the /v1/projects/{project_id}/plans/{plan_id}/steer gateway hook.',
-      };
+        body: JSON.stringify(attempt.body),
+      });
+    } catch (err) {
+      failures.push(attempt.failure + ': ' + (err instanceof Error ? err.message : 'network error'));
+      continue;
     }
-    const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (!res.ok || body.ok === false) {
-      throw new Error(typeof body.error === 'string' ? body.error : 'Plan steer failed (' + res.status + ').');
+    const raw: unknown = await res.json().catch(() => null);
+    const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    const idle = body.steered === false && body.mode === 'idle';
+    if (res.ok && body.ok !== false && body.delivered !== false && !idle) {
+      return { ok: true, via: attempt.via, message: attempt.success };
     }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error(typeof body.error === 'string' ? body.error : attempt.failure + ' (' + res.status + ').');
+    }
+    failures.push(typeof body.error === 'string' ? body.error : attempt.failure + ' (' + res.status + ').');
+    lastPlanUnavailable = attempt.via === 'plan_steer' &&
+      (res.status === 404 || res.status === 405 || res.status === 501);
+  }
+
+  if (lastPlanUnavailable) {
     return {
-      ok: true,
-      via: 'plan_steer',
-      message: 'Steering guidance recorded on plan.',
+      ok: false,
+      via: 'plan_steer_hook',
+      endpointUnavailable: true,
+      message: [...failures.slice(0, -1),
+        'Plan-level steer requires an active session or the /v1/projects/{project_id}/plans/{plan_id}/steer gateway hook.',
+      ].join(' '),
     };
   }
-
-  throw new Error('No active session, subagent, or plan selected to steer.');
+  throw new Error(failures.join(' '));
 }
 
 export async function fetchLiveWorkArtifacts(

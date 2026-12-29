@@ -52,6 +52,8 @@ export interface StructuredReviewFeedback {
 
 const HUNK_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@(.*)$/;
 
+const HUNK_COUNTS_RE = /^@@\s+-\d+(?:,(\d+))?\s+\+\d+(?:,(\d+))?\s+@@/;
+
 function stripDiffPrefix(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith('a/') || trimmed.startsWith('b/')) return trimmed.slice(2);
@@ -69,6 +71,8 @@ export function parseUnifiedReviewDiff(unifiedDiff: string): ParsedDiffFile[] {
   let oldLine = 0;
   let newLine = 0;
   let hunkSeq = 0;
+  let oldRemaining = 0;
+  let newRemaining = 0;
 
   const ensureFile = (path: string): ParsedDiffFile => {
     const clean = stripDiffPrefix(path) || 'untitled';
@@ -109,6 +113,9 @@ export function parseUnifiedReviewDiff(unifiedDiff: string): ParsedDiffFile[] {
       const file = currentFile ?? ensureFile('patch');
       oldLine = Number(hunkMatch[1]);
       newLine = Number(hunkMatch[2]);
+      const counts = HUNK_COUNTS_RE.exec(raw);
+      oldRemaining = counts?.[1] !== undefined ? Number(counts[1]) : 1;
+      newRemaining = counts?.[2] !== undefined ? Number(counts[2]) : 1;
       hunkSeq += 1;
       currentHunk = { id: 'hunk-' + hunkSeq, header: raw, lines: [] };
       file.hunks.push(currentHunk);
@@ -118,6 +125,7 @@ export function parseUnifiedReviewDiff(unifiedDiff: string): ParsedDiffFile[] {
     if (!currentHunk || !currentFile) continue;
 
     if (raw.startsWith('+')) {
+      newRemaining -= 1;
       currentFile.additions += 1;
       currentHunk.lines.push({
         kind: 'add',
@@ -128,6 +136,7 @@ export function parseUnifiedReviewDiff(unifiedDiff: string): ParsedDiffFile[] {
       });
       newLine += 1;
     } else if (raw.startsWith('-')) {
+      oldRemaining -= 1;
       currentFile.deletions += 1;
       currentHunk.lines.push({
         kind: 'del',
@@ -137,7 +146,11 @@ export function parseUnifiedReviewDiff(unifiedDiff: string): ParsedDiffFile[] {
         text: raw.slice(1),
       });
       oldLine += 1;
-    } else if (raw.startsWith(' ')) {
+    } else if (raw.startsWith(' ') || (raw === '' && (oldRemaining > 0 || newRemaining > 0))) {
+      // Empty physical lines inside a hunk are blank context lines. Once the hunk's
+      // declared line counts are exhausted, newlines only terminate or separate hunks.
+      oldRemaining -= 1;
+      newRemaining -= 1;
       currentHunk.lines.push({
         kind: 'context',
         oldLine,

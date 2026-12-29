@@ -40,7 +40,7 @@ export interface LiveArtifactBundle {
 
 export function canApprovePlanState(state: string): boolean {
   const norm = (state || '').trim().toLowerCase();
-  return norm === 'draft' || norm === 'proposed' || norm === 'ready' || norm === 'paused' || norm === 'pending_approval';
+  return norm === 'suggested' || norm === 'draft' || norm === 'proposed' || norm === 'ready' || norm === 'paused' || norm === 'pending_approval';
 }
 
 export function buildLiveArtifactBundle(
@@ -117,7 +117,7 @@ export function buildLiveArtifactBundle(
       failed: failedCount,
     },
     linkedSessionId: matchingRun?.session_id || '',
-    linkedAgentId: matchingRun?.kind === 'subagent' ? matchingRun.agent : '',
+    linkedAgentId: matchingRun?.kind === 'subagent' ? matchingRun.run_id : '',
     files: [...files],
   };
 }

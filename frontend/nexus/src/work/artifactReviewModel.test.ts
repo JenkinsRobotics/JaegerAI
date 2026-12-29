@@ -136,3 +136,94 @@ describe('liveWorkActions gateway adapters', () => {
     assert.equal(calls.length, 2);
   });
 });
+
+
+describe('Live artifact peer-review regressions', () => {
+  it('E-1: enables and submits approval for a suggested plan and resumes paused plans', async () => {
+    const snapshot = makeSnapshot();
+    snapshot.plans[0].state = 'suggested';
+    const bundle = buildLiveArtifactBundle(snapshot, 'p1');
+    assert.equal(bundle.canApprove, true);
+    assert.equal(bundle.approveLabel, 'Approve plan');
+
+    const bodies: unknown[] = [];
+    const mockFetch: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(String(init?.body ?? '{}')));
+      return new Response(JSON.stringify({ ok: true, plan: { id: 'p1', status: 'active' } }), { status: 200 });
+    };
+    await approveWorkPlan('proj-1', 'p1', bundle.plan!.state, mockFetch);
+
+    snapshot.plans[0].state = 'paused';
+    const paused = buildLiveArtifactBundle(snapshot, 'p1');
+    assert.equal(paused.canApprove, true);
+    assert.equal(paused.approveLabel, 'Resume plan');
+    await approveWorkPlan('proj-1', 'p1', 'paused', mockFetch);
+    assert.deepEqual(bodies.map((b) => (b as { action: string }).action), ['run', 'resume']);
+
+    for (const state of ['active', 'running', 'done', 'completed', 'dismissed']) {
+      assert.equal(canApprovePlanState(state), false, state);
+    }
+  });
+
+  it('E-4: uses the subagent run_id rather than its role name', () => {
+    const snapshot = makeSnapshot();
+    snapshot.runs[0] = { ...snapshot.runs[0], kind: 'subagent', run_id: 'agent-77', agent: 'coder', session_id: '' };
+    const bundle = buildLiveArtifactBundle(snapshot, 'p1');
+    assert.equal(bundle.linkedAgentId, 'agent-77');
+    assert.equal(bundle.linkedSessionId, '');
+    assert.equal(buildLiveArtifactBundle(makeSnapshot(), 'p1').linkedAgentId, '');
+  });
+
+  for (const status of [404, 501, 409]) {
+    it('E-4: falls through from session steer on HTTP ' + status, async () => {
+      const calls: string[] = [];
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.includes('/autonomy/subagents/')) {
+          assert.deepEqual(JSON.parse(String(init?.body)), { message: 'Redirect', kind: 'steer' });
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: false, error: 'unavailable' }), { status });
+      };
+      const result = await steerWorkTarget(
+        { sessionId: 'sess-9', agentId: 'agent-77', projectId: 'proj-1', planId: 'p1' },
+        'Redirect',
+        mockFetch,
+      );
+      assert.equal(result.ok, true);
+      assert.equal(result.via, 'subagent_message');
+      assert.deepEqual(calls, ['/v1/sessions/sess-9/steer', '/v1/autonomy/subagents/agent-77/message']);
+    });
+  }
+
+  it('E-4: falls through to plan steer when session and subagent routes fail', async () => {
+    const calls: string[] = [];
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      calls.push(url);
+      return url.includes('/plans/')
+        ? new Response(JSON.stringify({ ok: true }), { status: 200 })
+        : new Response(JSON.stringify({ ok: false }), { status: 200 });
+    };
+    const result = await steerWorkTarget(
+      { sessionId: 'sess-9', agentId: 'agent-77', projectId: 'proj-1', planId: 'p1' },
+      'Redirect',
+      mockFetch,
+    );
+    assert.equal(result.via, 'plan_steer');
+    assert.deepEqual(calls, [
+      '/v1/sessions/sess-9/steer',
+      '/v1/autonomy/subagents/agent-77/message',
+      '/v1/projects/proj-1/plans/p1/steer',
+    ]);
+  });
+
+  it('E-4: reports an error when every available steering route fails', async () => {
+    const mockFetch: typeof fetch = async () => new Response(JSON.stringify({ error: 'missing' }), { status: 404 });
+    await assert.rejects(
+      steerWorkTarget({ sessionId: 's', agentId: 'a' }, 'Redirect', mockFetch),
+      /missing/,
+    );
+  });
+});
