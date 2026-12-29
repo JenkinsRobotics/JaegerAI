@@ -100,7 +100,7 @@ def test_cloud_model_is_refused_statically() -> None:
     triage = (INTAKE_SRC / "triage.py").read_text(encoding="utf-8")
     assert ':cloud' in triage and "CloudModelRefused" in triage
     assert "fallback" in triage.lower() or "never" in triage.lower()
-    store_src = (INTAKE_SRC / "store.py").read_text(encoding="utf-8")
+    store_src = (INTAKE_SRC / "store.py").read_text(encoding="utf-8") + (INTAKE_SRC / "store_schema.py").read_text(encoding="utf-8")
     assert "enabled INTEGER NOT NULL DEFAULT 0" in store_src, "sources must default to off"
 
 
