@@ -25,6 +25,9 @@ from typing import Any, Mapping, Sequence
 
 from .identity import IdentityProfile, companion_instructions
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "AVATAR_EMOTIONS",
     "AVATAR_GESTURES",
@@ -171,8 +174,8 @@ def parse_character_card_png(png_bytes: bytes) -> CharacterCard:
             if key in ("ccv3", "chara") and len(rest) > 1 and rest[0] == 0:
                 try:
                     found[key] = zlib.decompress(rest[1:]).decode("utf-8", errors="replace").strip()
-                except zlib.error:
-                    pass
+                except zlib.error as exc:
+                    logger.debug("parse_character_card_png: suppressed %s: %s", type(exc).__name__, exc)
         elif ctype == b"iTXt" and b"\x00" in data:
             key_b, rest = data.split(b"\x00", 1)
             key = key_b.decode("latin1", errors="ignore").strip().lower()
@@ -185,7 +188,8 @@ def parse_character_card_png(png_bytes: bytes) -> CharacterCard:
                     if comp_flag == 1:
                         try:
                             text_b = zlib.decompress(text_b)
-                        except zlib.error:
+                        except zlib.error as exc:
+                            logger.debug("parse_character_card_png: suppressed %s: %s", type(exc).__name__, exc)
                             continue
                     found[key] = text_b.decode("utf-8", errors="replace").strip()
         elif ctype == b"IEND":
@@ -300,7 +304,8 @@ class CharacterStore:
         found: dict[str, CharacterCard] = {}
         try:
             import yaml  # type: ignore[import-untyped]
-        except Exception:
+        except Exception as exc:
+            logger.debug("_discover_vrm_packs: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return found
         procedural_kin_ids = {"jp01_matrix", "jp01_neon", "jp01_ring", "jp01_tface", "momo"}
         for root in self._pack_dirs:
@@ -365,7 +370,8 @@ class CharacterStore:
                         "share_owner_memory": True,
                         "source": "avatar_pack",
                     })
-                except Exception:
+                except Exception as exc:
+                    logger.debug("_discover_vrm_packs: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                     continue
         return found
 
@@ -403,7 +409,8 @@ class CharacterStore:
                                         card.portrait = f"/avatars/{card.character_id}/{pcand.name}"
                                         break
                         merged[card.character_id] = card
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    logger.debug("list_cards: suppressed %s: %s", type(exc).__name__, exc)
                     continue
             return sorted(merged.values(), key=lambda c: (0 if c.avatar_kind == "vrm" else 1, c.name.lower()))
 

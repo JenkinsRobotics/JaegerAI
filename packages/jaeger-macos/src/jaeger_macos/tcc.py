@@ -55,6 +55,7 @@ def request_automation_permission(bundle_id: str) -> dict[str, object]:
             message += "; enable Jaeger AI for this app in System Settings > Privacy & Security > Automation"
         return {"ok": False, "status": status, "bundle_id": target, "error": message}
     except Exception as exc:  # noqa: BLE001
+        logger.debug("request_automation_permission: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
@@ -95,6 +96,7 @@ def request_device_permission(kind: str) -> dict[str, object]:
             return {"ok": bool(result["allowed"]), "permission": permission, "allowed": bool(result["allowed"])}
         return {"ok": False, "error": f"Unsupported device permission: {permission}"}
     except Exception as exc:  # noqa: BLE001
+        logger.debug("request_device_permission: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         return {"ok": False, "permission": permission, "error": f"{type(exc).__name__}: {exc}"}
 
 
@@ -106,17 +108,20 @@ def probe_tcc_status(*, fda_probe: Callable[[], bool | None] | None = None) -> d
     try:
         import ApplicationServices as _AX
         out["accessibility"] = bool(_AX.AXIsProcessTrusted())
-    except Exception:  # noqa: BLE001 — PyObjC missing
+    except Exception as exc:  # noqa: BLE001 — PyObjC missing
+        logger.debug("probe_tcc_status: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         out["accessibility"] = None
     try:
         import Quartz
         out["screen_recording"] = bool(Quartz.CGPreflightScreenCaptureAccess())
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("probe_tcc_status: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         out["screen_recording"] = None
     if fda_probe is not None:
         try:
             out["full_disk_access"] = fda_probe()
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("probe_tcc_status: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             out["full_disk_access"] = None
     return out
 

@@ -311,6 +311,7 @@ class PostTaskReflector:
                 )
             return True
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_feed_graph: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             with self._lock:
                 self._last_error = f"graph:{type(exc).__name__}"
             return False

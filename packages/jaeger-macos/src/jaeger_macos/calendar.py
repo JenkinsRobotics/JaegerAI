@@ -12,6 +12,9 @@ from typing import Any, Callable
 
 from .appleevents import escape_applescript, run_applescript
 
+import logging
+logger = logging.getLogger(__name__)
+
 _FIELD_SEP = "\x1f"
 _ROW_SEP = "\x1e"
 
@@ -90,8 +93,8 @@ def list_calendars(
             if store is not None:
                 names = [str(c.title()) for c in store.calendarsForEntityType_(0)]
                 return {"ok": True, "calendars": names, "count": len(names), "error": None}
-        except ImportError:
-            pass
+        except ImportError as exc:
+            logger.debug("list_calendars: suppressed %s: %s", type(exc).__name__, exc)
         except PermissionError as exc:
             return {"ok": False, "calendars": [], "error": str(exc)}
     res = run_applescript(
@@ -138,8 +141,8 @@ def list_upcoming_events(
                           for e in matches[:clamped_limit]]
                 return {"ok": True, "days": clamped_days, "events": events, "count": len(events),
                         "total": len(matches), "error": None}
-        except ImportError:
-            pass
+        except ImportError as exc:
+            logger.debug("list_upcoming_events: suppressed %s: %s", type(exc).__name__, exc)
         except PermissionError as exc:
             return {"ok": False, "events": [], "error": str(exc)}
 

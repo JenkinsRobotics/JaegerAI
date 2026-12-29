@@ -14,6 +14,9 @@ from pathlib import Path
 import re
 from typing import Any, Iterable
 
+import logging
+logger = logging.getLogger(__name__)
+
 _SAFE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
@@ -151,7 +154,8 @@ def discover_avatar_packs(
                 continue
             try:
                 info = inspect_avatar_pack(cand)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("discover_avatar_packs: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 continue
             found.setdefault(info.avatar_id, info)
     return sorted(found.values(), key=lambda item: item.avatar_id)

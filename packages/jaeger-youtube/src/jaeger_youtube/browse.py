@@ -29,6 +29,9 @@ from typing import Any, Callable, Protocol
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "ApprovalError",
     "BrowserStopped",
@@ -98,7 +101,8 @@ class BrowserWorkerClient:
             with exc:
                 try:
                     detail = exc.read().decode("utf-8", "replace")[:500]
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("action: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     detail = ""
             raise BrowserWorkerError(f"worker HTTP {exc.code}: {detail or exc.reason}") from exc
         except URLError as exc:

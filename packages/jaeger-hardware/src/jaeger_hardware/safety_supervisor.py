@@ -29,6 +29,9 @@ from jaeger_contracts import (
 
 from .safety import EStopLatch
 
+import logging
+logger = logging.getLogger(__name__)
+
 FORBIDDEN_PARAM_KEYS: frozenset[str] = frozenset(
     {
         "pwm",
@@ -185,6 +188,7 @@ class SafetySupervisorDaemon:
             try:
                 self._on_watchdog_trip(reason)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("check_watchdog: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 print(f"[safety-supervisor] watchdog callback raised: {exc}", file=sys.stderr, flush=True)
         return True
 
@@ -242,6 +246,7 @@ class SafetySupervisorDaemon:
                 try:
                     rec = drv.safe_stop(reason=reason)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("halt_all: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     rec = ActuatorReceipt(
                         command_id=f"halt_{dev_id}",
                         device_id=dev_id,
@@ -257,6 +262,7 @@ class SafetySupervisorDaemon:
                 try:
                     rec = drv.emergency_halt(reason=reason)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("halt_all: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     rec = ActuatorReceipt(
                         command_id=f"halt_{dev_id}",
                         device_id=dev_id,
@@ -379,6 +385,7 @@ class SafetySupervisorDaemon:
                     angular_z = float(command.params.get("angular_z_rps", 0.0))
                     rec = mob_drv.set_velocity(linear_x, angular_z, command=command)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("dispatch: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 rec = ActuatorReceipt(
                     command_id=command.command_id,
                     device_id=command.device_id,
@@ -501,7 +508,8 @@ class SafetySupervisorSocketServer:
         while not self._stop.is_set():
             try:
                 conn, _ = self._sock.accept()
-            except socket.timeout:
+            except socket.timeout as exc:
+                logger.debug("_serve_loop: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             except OSError:
                 break
@@ -518,6 +526,7 @@ class SafetySupervisorSocketServer:
                         req = json.loads(data.decode("utf-8").strip())
                         resp = self._daemon.handle_rpc(req if isinstance(req, Mapping) else {})
                     except Exception as exc:  # noqa: BLE001
+                        logger.debug("_serve_loop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                         resp = {"ok": False, "error": str(exc)}
                     conn.sendall((json.dumps(resp, separators=(",", ":")) + "\n").encode("utf-8"))
                 except OSError as exc:
@@ -530,8 +539,8 @@ class SafetySupervisorSocketServer:
         if self._sock is not None:
             try:
                 self._sock.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("stop: suppressed %s: %s", type(exc).__name__, exc)
             self._sock = None
         if self._thread is not None:
             self._thread.join(timeout=1.0)
@@ -539,8 +548,8 @@ class SafetySupervisorSocketServer:
         if self._socket_path.exists():
             try:
                 self._socket_path.unlink()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("stop: suppressed %s: %s", type(exc).__name__, exc)
 
 
 def send_supervisor_rpc(socket_path: Path | str, payload: Mapping[str, Any], *, timeout_s: float = 1.0) -> dict[str, Any]:
@@ -577,8 +586,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         while True:
             time.sleep(0.5)
-    except KeyboardInterrupt:
-        pass
+    except KeyboardInterrupt as exc:
+        logger.debug("main: suppressed %s: %s", type(exc).__name__, exc)
     finally:
         server.stop()
     return 0

@@ -19,6 +19,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "AvatarLink",
     "DEFAULT_AVATAR_PORT",
@@ -61,7 +64,8 @@ def avatar_app_serving(port: int | None = None) -> bool:
     p = int(port or os.environ.get("JAEGER_AVATAR_PORT") or DEFAULT_AVATAR_PORT)
     try:
         return bool(_get_json(f"http://127.0.0.1:{p}/health", timeout=1.0))
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        logger.debug("avatar_app_serving: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -116,7 +120,8 @@ class AvatarLink:
                 if cand.is_file():
                     remembered = json.loads(cand.read_text(encoding="utf-8"))
                     break
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                logger.debug("__init__: suppressed %s: %s", type(exc).__name__, exc)
                 continue
         default_port = int(os.environ.get("JAEGER_AVATAR_PORT") or DEFAULT_AVATAR_PORT)
         self.url = (url or remembered.get("url") or f"http://127.0.0.1:{default_port}").rstrip("/")
@@ -125,7 +130,8 @@ class AvatarLink:
     def is_alive(self) -> bool:
         try:
             return bool(_get_json(f"{self.url}/health", timeout=0.5))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            logger.debug("is_alive: suppressed %s: %s", type(exc).__name__, exc)
             return False
 
     def command(self, op: str, value: Any = None, ttl_ms: int = 5000) -> Any:
@@ -142,7 +148,8 @@ class AvatarLink:
         except urllib.error.HTTPError as exc:
             try:
                 msg = json.loads(exc.read().decode("utf-8", errors="replace")).get("error", str(exc))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("command: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 msg = str(exc)
             raise RuntimeError(msg) from None
 

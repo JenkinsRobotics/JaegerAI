@@ -97,7 +97,8 @@ def build_telegram_adapter(
             return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
         except (urllib.error.URLError, OSError):
             return {"delivered": False, "error": "request_failed"}
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("adapter: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return {"delivered": False, "error": "adapter_error"}
         if 200 <= status < 300 and parsed.get("ok") is True:
             msg_id = (parsed.get("result") or {}).get("message_id") if isinstance(parsed.get("result"), dict) else None
@@ -130,7 +131,8 @@ def build_discord_adapter(
                 return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
             except (urllib.error.URLError, OSError):
                 return {"delivered": False, "error": "request_failed"}
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("webhook_adapter: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return {"delivered": False, "error": "adapter_error"}
             return {"delivered": 200 <= status < 300, "http_status": status}
 
@@ -157,7 +159,8 @@ def build_discord_adapter(
                 return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
             except (urllib.error.URLError, OSError):
                 return {"delivered": False, "error": "request_failed"}
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("bot_adapter: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return {"delivered": False, "error": "adapter_error"}
             if 200 <= status < 300:
                 return {"delivered": True, "http_status": status, **({"message_id": parsed.get("id")} if parsed.get("id") else {})}
@@ -189,7 +192,8 @@ def build_slack_adapter(
                 return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
             except (urllib.error.URLError, OSError):
                 return {"delivered": False, "error": "request_failed"}
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("webhook_adapter: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return {"delivered": False, "error": "adapter_error"}
             return {"delivered": 200 <= status < 300, "http_status": status}
 
@@ -216,7 +220,8 @@ def build_slack_adapter(
                 return {"delivered": False, "http_status": int(exc.code), "error": "http_error"}
             except (urllib.error.URLError, OSError):
                 return {"delivered": False, "error": "request_failed"}
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("bot_adapter: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return {"delivered": False, "error": "adapter_error"}
             if 200 <= status < 300 and parsed.get("ok") is True:
                 return {"delivered": True, "http_status": status}

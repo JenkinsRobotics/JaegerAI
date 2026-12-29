@@ -21,6 +21,9 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
+import logging
+logger = logging.getLogger(__name__)
+
 try:
     from jaeger_authority.redact import redact_object, redact_text
 except ImportError:  # pragma: no cover - standalone fallback
@@ -238,8 +241,9 @@ class ChannelHub:
                 receipt={"error": "Delivery did not start", "attempts": attempts + 1, "retryable": attempts == 0},
                 created_at=msg.created_at,
             )
-        except Exception:  # noqa: BLE001 - ambiguous outcomes fail closed
+        except Exception as exc:  # noqa: BLE001 - ambiguous outcomes fail closed
             # Never persist raw exception strings: they may embed secrets.
+            logger.debug("_deliver: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             final = OutboxMessage(
                 message_id=msg.message_id,
                 channel=msg.channel,

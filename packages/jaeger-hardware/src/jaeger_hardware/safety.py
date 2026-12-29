@@ -70,8 +70,9 @@ class EStopLatch:
             return
         try:
             data = json.loads(self._state_path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             # Corrupt lock file fails CLOSED (stay latched and disarmed)
+            logger.debug("_load_persisted_state: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             self._engaged = True
             self._reason = "corrupt_estop_lock_fail_closed"
             self._source = "safety_boot"
@@ -109,6 +110,7 @@ class EStopLatch:
         try:
             _atomic_write_json(self._state_path, payload)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_persist_locked: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             print(f"[estop] failed to persist latch state: {exc}", file=sys.stderr, flush=True)
 
     @property
@@ -180,6 +182,7 @@ class EStopLatch:
             try:
                 stop_fn()
             except Exception as exc:  # noqa: BLE001
+                logger.debug("engage: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 print(f"[estop] L1 stop for {name} raised: {exc}", file=sys.stderr, flush=True)
 
     def release(self, *, source: str = "operator") -> dict[str, Any]:

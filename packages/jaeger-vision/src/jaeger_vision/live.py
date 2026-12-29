@@ -149,6 +149,7 @@ class CameraStream:
                 try:
                     chunk = proc.stdout.read1(16_384)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("_reader_loop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     self.last_error = f"read_error:{exc}"
                     chunk = b""
                 if not chunk:
@@ -256,7 +257,8 @@ def default_capture_frame(device_index: str = "0", timeout_s: float = 6.0) -> by
             timeout=timeout_s,
             check=False,
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("default_capture_frame: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return None
     raw = proc.stdout or b""
     if proc.returncode != 0 or not raw.startswith(b"\xff\xd8"):
@@ -555,6 +557,7 @@ class LiveVisionReasoner:
                     self._grab_frame(device_index) if self._frame_fn is None else None
                 )
         except Exception as exc:  # noqa: BLE001
+            logger.debug("step_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             self._note_error(f"capture: {exc}")
             return None
         if raw is None:
@@ -578,6 +581,7 @@ class LiveVisionReasoner:
             try:
                 scene_gate = self._scene_gate(raw)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("step_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 self._note_error(f"scene gate: {exc}")
                 scene_gate = False
         if not scene_gate:
@@ -585,6 +589,7 @@ class LiveVisionReasoner:
         try:
             label, throttled = self._describe_governed(raw)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("step_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             self._note_error(f"describe: {exc}")
             return None
         if throttled:
@@ -644,6 +649,7 @@ class LiveVisionReasoner:
                         self._grab_frame(device_index) if self._frame_fn is None else None
                     )
             except Exception as exc:  # noqa: BLE001
+                logger.debug("_loop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 raw = None
                 frame = None
                 self._note_error(f"capture: {exc}")
@@ -674,6 +680,7 @@ class LiveVisionReasoner:
                 try:
                     scene_gate = self._scene_gate(raw)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("_loop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     self._note_error(f"scene gate: {exc}")
                     scene_gate = False
             if not scene_gate:
@@ -682,6 +689,7 @@ class LiveVisionReasoner:
             try:
                 label, throttled = self._describe_governed(raw)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("_loop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 self._note_error(f"describe: {exc}")
                 self._stop.wait(self._poll_interval_s)
                 continue

@@ -70,6 +70,7 @@ class InterruptionCoordinator:
             try:
                 fn(frame)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("trigger: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 with self._lock:
                     self.handler_errors[name] = f"{type(exc).__name__}: {exc}"
         return frame
@@ -137,8 +138,8 @@ class SleepAwareSupervisor:
         else:
             try:
                 self._sleep_latch_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("set_sleep_latch: suppressed %s: %s", type(exc).__name__, exc)
 
     def is_sleep_latched(self) -> bool:
         if self._is_sleeping_fn is not None and self._is_sleeping_fn():
@@ -147,7 +148,8 @@ class SleepAwareSupervisor:
             try:
                 data = json.loads(self._sleep_latch_path.read_text(encoding="utf-8"))
                 return bool(data.get("sleeping", True))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("is_sleep_latched: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return True
         return False
 
@@ -190,6 +192,7 @@ class SleepAwareSupervisor:
             try:
                 healthy = bool(svc.is_healthy())
             except Exception as exc:  # noqa: BLE001
+                logger.debug("tick_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 healthy = False
                 svc.last_error = f"health_check_error:{exc}"
             if healthy:
@@ -207,6 +210,7 @@ class SleepAwareSupervisor:
             try:
                 ok = bool(svc.restart())
             except Exception as exc:  # noqa: BLE001
+                logger.debug("tick_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 ok = False
                 svc.last_error = f"restart_error:{exc}"
             svc.consecutive_restarts += 1

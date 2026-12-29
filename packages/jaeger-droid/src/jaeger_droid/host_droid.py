@@ -166,7 +166,8 @@ class HostDroidEmbodiment(HostDroidActionsMixin):
         if self._estop_latch is not None and getattr(self._estop_latch, "engaged", False):
             try:
                 return str(self._estop_latch.status().get("reason") or self._estop_reason or "estop")
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_estop_reason_str: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return self._estop_reason or "estop"
         return self._estop_reason
 
@@ -316,8 +317,8 @@ class HostDroidEmbodiment(HostDroidActionsMixin):
         if proc is not None and proc.returncode is None:
             try:
                 proc.kill()
-            except (ProcessLookupError, OSError):
-                pass
+            except (ProcessLookupError, OSError) as exc:
+                logger.debug("_kill_active_stream_locked: suppressed %s: %s", type(exc).__name__, exc)
 
     def refresh_devices(self) -> dict[str, Any]:
         found = discover_host_peripherals(probe_system=True)
@@ -362,7 +363,8 @@ class HostDroidEmbodiment(HostDroidActionsMixin):
                 "tilt_arcsec": tilt_arcsec,
                 "raw": data,
             }
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("read_gimbal_pose: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
 
     def observe(self) -> Mapping[str, Any]:
@@ -539,7 +541,8 @@ class HostDroidEmbodiment(HostDroidActionsMixin):
             return True
         try:
             parsed = json.loads(raw_text)
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as exc:
+            logger.debug("_run_droid_ptz: suppressed %s: %s", type(exc).__name__, exc)
             return False
         if isinstance(parsed, dict) and "ok" in parsed:
             return bool(parsed["ok"])
@@ -564,7 +567,8 @@ class HostDroidEmbodiment(HostDroidActionsMixin):
                         return False
                     self._last_dispatched_zoom = zoom_val / 100.0
                 return True
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_dispatch_gimbal_hw: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return False
 
         linkctl = shutil.which("linkctl")
@@ -573,7 +577,8 @@ class HostDroidEmbodiment(HostDroidActionsMixin):
                 cmd = [linkctl, "reset"] if reset else [linkctl, "move", str(round(pan, 1)), str(round(tilt, 1))]
                 res = subprocess.run(cmd, capture_output=True, timeout=3.0, check=False)
                 return res.returncode == 0
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_dispatch_gimbal_hw: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return False
         return False
 

@@ -23,6 +23,9 @@ from typing import Any, Callable, Iterator
 
 from .computer_guard import check_app_automation_allowed
 
+import logging
+logger = logging.getLogger(__name__)
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover — non-POSIX fallback
@@ -81,8 +84,8 @@ def appleevents_lock(target: str = "global") -> Iterator[None]:
             if fd is not None:
                 try:
                     os.close(fd)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    logger.debug("appleevents_lock: suppressed %s: %s", type(exc).__name__, exc)
                 fd = None
         try:
             yield
@@ -175,6 +178,7 @@ def run_applescript(
             "error": _timeout_error(timeout_seconds, target),
         }
     except Exception as exc:  # noqa: BLE001
+        logger.debug("run_applescript: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         return {
             "ok": False,
             "success": False,

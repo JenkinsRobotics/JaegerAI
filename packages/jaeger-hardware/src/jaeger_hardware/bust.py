@@ -260,7 +260,8 @@ class AnimatronicBustDriver:
                 continue
             try:
                 ma = float(ma_raw)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as exc:
+                logger.debug("_check_stall_currents_locked: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             if ma > lim.max_current_ma:
                 return f"stall_current_exceeded:{axis}={ma:.1f}mA>{lim.max_current_ma:.1f}mA"
@@ -314,7 +315,8 @@ class AnimatronicBustDriver:
                     if key in self._axes:
                         try:
                             targets[key] = self._axes[key].clamp(float(raw_val))
-                        except (TypeError, ValueError):
+                        except (TypeError, ValueError) as exc:
+                            logger.debug("execute: suppressed %s: %s", type(exc).__name__, exc)
                             continue
             if not targets:
                 return ActuatorReceipt(

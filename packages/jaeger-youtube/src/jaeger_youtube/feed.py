@@ -92,7 +92,8 @@ _DEFAULT_URLOPEN = urllib.request.urlopen
 def _is_non_public_ip(addr: str) -> bool:
     try:
         ip = ipaddress.ip_address(addr.strip("[]"))
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("_is_non_public_ip: suppressed %s: %s", type(exc).__name__, exc)
         return False
     return bool(
         ip.is_private
@@ -155,14 +156,15 @@ def _parse_timestamp(raw: str | None) -> float:
     try:
         iso = text.replace("Z", "+00:00")
         return datetime.fromisoformat(iso).timestamp()
-    except ValueError:
-        pass
+    except ValueError as exc:
+        logger.debug("_parse_timestamp: suppressed %s: %s", type(exc).__name__, exc)
     try:
         dt = parsedate_to_datetime(text)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
         return dt.timestamp()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_parse_timestamp: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         return time.time()
 
 
@@ -565,6 +567,7 @@ class FeedStore:
             xml_text = _fetch_text(src.feed_url, timeout=8.0)
             feed_title, parsed_items = parse_feed_xml(xml_text, source=src)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("refresh_source: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             err = str(exc)[:240]
             with self._lock, self._connect() as conn:
                 conn.execute("UPDATE feed_sources SET last_fetched_at=?, last_error=? WHERE source_id=?", (now, err, source_id))

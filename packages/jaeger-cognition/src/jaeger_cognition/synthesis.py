@@ -20,6 +20,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = ["CognitiveGraphEngine"]
 
 
@@ -121,7 +124,8 @@ class CognitiveGraphEngine:
             if existing is not None:
                 try:
                     merged_attrs = json.loads(existing["attributes_json"] or "{}")
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("upsert_node: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     merged_attrs = {}
                 # Reinforce salience slightly on repeated observation
                 sal = max(sal, min(1.0, float(existing["salience"]) * 0.92 + 0.12))
@@ -223,7 +227,8 @@ class CognitiveGraphEngine:
             item = dict(nr)
             try:
                 item["attributes"] = json.loads(item.pop("attributes_json", "{}") or "{}")
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("query_graph: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 item["attributes"] = {}
             nodes.append(item)
         return {"ok": True, "nodes": nodes, "edges": edges}

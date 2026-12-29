@@ -161,7 +161,8 @@ class PersonOverlay:
         if cv2 is not None and yolo_path.is_file():
             try:
                 self._object_detector = _YoloObjectDetector(yolo_path, conf_threshold=0.42)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("__init__: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 self._object_detector = None
 
         self.boxes: list[tuple[int, int, int, int]] = []
@@ -223,7 +224,8 @@ class PersonOverlay:
                             for f in scan.faces
                         ]
                         self.faces_meta = [f.to_dict() for f in scan.faces]
-                    except Exception:  # noqa: BLE001
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("render: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                         self.boxes = []
                         self.labels = []
                         self.faces_meta = []
@@ -247,7 +249,8 @@ class PersonOverlay:
                 changed = True
                 try:
                     self.objects = self._object_detector.detect(image)
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("render: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     self.objects = []
 
             if changed:
@@ -295,7 +298,8 @@ class PersonOverlay:
                 sem = self._semantic_getter() or {}
                 if time.time() - float(sem.get("semantic_ts") or 0.0) < 45.0:
                     semantic_items = list(sem.get("semantic_objects") or [])[:6]
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("render: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 semantic_items = []
 
         if semantic_items:

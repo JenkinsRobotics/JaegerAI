@@ -31,6 +31,9 @@ from typing import Any, Callable, Mapping
 from .av_analysis import analyze_video, watch_recorded_video
 from .data_api import _read_key, _request, search_public_videos
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = [
     "YouTubeReferenceLibrary",
     "extract_playlist_id",
@@ -112,6 +115,7 @@ def search_videos_hybrid(state_dir: Path, query: str, *, limit: int = 8) -> dict
         res["backend"] = "youtube_data_api_v3"
         return res
     except Exception as exc:  # noqa: BLE001 — fall through to 3rd-party yt-dlp
+        logger.debug("search_videos_hybrid: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         api_err = str(exc)
 
     raw = _run_cmd(
@@ -163,7 +167,8 @@ def _resolve_saved_playlist_by_name(state_dir: Path, name: str) -> tuple[str, di
     for job_file in sorted(research_root.glob("*/job.json")):
         try:
             rec = json.loads(job_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            logger.debug("_resolve_saved_playlist_by_name: suppressed %s: %s", type(exc).__name__, exc)
             continue
         if not isinstance(rec, dict):
             continue
@@ -235,6 +240,7 @@ def fetch_playlist_items(state_dir: Path, playlist: str, *, limit: int = 25) -> 
                 "url": f"https://www.youtube.com/playlist?list={pid}",
             }
         except Exception as exc:  # noqa: BLE001
+            logger.debug("fetch_playlist_items: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             api_err = str(exc)
 
         # 2. 3rd-party yt-dlp playlist extraction (zero API quota required)
@@ -285,6 +291,7 @@ def fetch_playlist_items(state_dir: Path, playlist: str, *, limit: int = 25) -> 
                 "url": f"https://www.youtube.com/playlist?list={pid}",
             }
         except Exception as exc:  # noqa: BLE001
+            logger.debug("fetch_playlist_items: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             api_err = f"{api_err}; yt-dlp: {exc}" if api_err else str(exc)
 
     # 3. Local saved research state fallback (e.g. ~/.jaeger/research/youtube/yt_*)
@@ -375,8 +382,8 @@ def fetch_video_captions(video_id: str, *, timeout: int = 20) -> dict[str, Any]:
                 try:
                     meta = json.loads(ln)
                     break
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.debug("fetch_video_captions: suppressed %s: %s", type(exc).__name__, exc)
         vtts = sorted(tmp.glob("*.vtt"))
         transcript = _clean_vtt(vtts[0].read_text(encoding="utf-8", errors="replace")) if vtts else ""
         return {

@@ -21,6 +21,9 @@ from .owner_model import PROFILE_DIRECTIVE, OwnerModel
 from .routine_learning import RoutineLearningStore
 from .synthesis import CognitiveGraphEngine
 
+import logging
+logger = logging.getLogger(__name__)
+
 START_TRAITS = ("Curious", "Patient", "Concise", "Direct", "Analytical", "Playful", "Encouraging", "Socratic")
 
 
@@ -104,7 +107,8 @@ class IdentityStore:
             from jaeger_memory.learning import PersistentLearningStore
 
             learning_store = PersistentLearningStore(self._dir)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("__init__: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             learning_store = None
         self.owner_model = OwnerModel(
             self._dir,

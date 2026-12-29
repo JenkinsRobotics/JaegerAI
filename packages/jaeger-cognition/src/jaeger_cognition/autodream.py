@@ -51,7 +51,8 @@ def parse_heartbeat_agenda(path: Path) -> list[dict[str, Any]]:
         return []
     try:
         raw = p.read_text(encoding="utf-8", errors="replace")[:32_000]
-    except OSError:
+    except OSError as exc:
+        logger.debug("parse_heartbeat_agenda: suppressed %s: %s", type(exc).__name__, exc)
         return []
     items: list[dict[str, Any]] = []
     section = "General"
@@ -532,7 +533,8 @@ class AutoDreamEngine:
         if self._learning is not None and hasattr(self._learning, "consolidate"):
             try:
                 pruned = int(self._learning.consolidate(max_age_days=30.0, min_importance=0.25))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_run_cycle: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 pruned = 0
 
         nodes_added, edges_added = self._seed_cognition_graph(checkpoints=checkpoints, facts=facts)

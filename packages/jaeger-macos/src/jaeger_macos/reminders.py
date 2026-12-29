@@ -11,6 +11,9 @@ from typing import Any, Callable
 
 from .appleevents import escape_applescript, run_applescript
 
+import logging
+logger = logging.getLogger(__name__)
+
 _FIELD_SEP = "\x1f"
 _ROW_SEP = "\x1e"
 
@@ -80,7 +83,8 @@ def _eventkit_rows(*args: str) -> list[dict[str, Any]] | None:
             return None
         rows = query(*args)
         return rows if isinstance(rows, list) else None
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError) as exc:
+        logger.debug("_eventkit_rows: suppressed %s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -98,7 +102,8 @@ def _eventkit_reminders(list_name: str | None, include_completed: bool, limit: i
             for row in rows[:limit]
         ]
         return {"ok": True, "reminders": items, "count": len(items), "error": None}
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError) as exc:
+        logger.debug("_eventkit_reminders: suppressed %s: %s", type(exc).__name__, exc)
         return None
 
 

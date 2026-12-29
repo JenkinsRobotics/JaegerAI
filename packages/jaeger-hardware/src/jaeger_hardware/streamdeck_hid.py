@@ -386,8 +386,8 @@ class NativeStreamDeckController:
                 raw = json.loads(self._settings_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     data = raw
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as exc:
+                logger.debug("_load_settings: suppressed %s: %s", type(exc).__name__, exc)
         wp = str(data.get("wallpaper_path") or "").strip()
         if not wp and self._default_wallpaper and self._default_wallpaper.is_file():
             wp = str(self._default_wallpaper)
@@ -483,7 +483,8 @@ class NativeStreamDeckController:
         if Path(wp).expanduser().is_file():
             try:
                 slices = slice_wallpaper_to_keys(wp)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_ensure_wallpaper_cache: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 slices = []
         with self._lock:
             self._wallpaper_loaded_from = wp

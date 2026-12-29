@@ -63,6 +63,7 @@ def _probe_host_battery() -> PowerSnapshot:
                 ts_wall=now,
             )
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_probe_host_battery: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return PowerSnapshot(
                 tier=DroidPowerTier.UNKNOWN,
                 source="unknown",
@@ -93,7 +94,8 @@ def _probe_host_battery() -> PowerSnapshot:
                             driver=f"linux_sysfs:{dev.name}",
                             ts_wall=now,
                         )
-                    except Exception:  # noqa: BLE001
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("_probe_host_battery: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                         continue
     return PowerSnapshot(
         tier=DroidPowerTier.UNKNOWN,
@@ -218,6 +220,7 @@ class StationFilePowerDriver:
                 ts_wall=float(data.get("ts_wall") or self._path.stat().st_mtime),
             )
         except Exception as exc:  # noqa: BLE001
+            logger.debug("read: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return PowerSnapshot(
                 tier=DroidPowerTier.UNKNOWN,
                 source="unknown",

@@ -57,6 +57,17 @@ from .avaudio_guards import (
 from .avaudio_playback import NativeDuplexPlaybackMixin
 
 
+def _teardown_failed_engine(input_node: Any, engine: Any) -> None:
+    try:
+        if input_node is not None:
+            input_node.removeTapOnBus_(0)
+        if engine is not None:
+            engine.stop()
+            engine.reset()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_teardown_failed_engine: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
+
+
 class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
     """Single-AVAudioEngine full-duplex capture (with Apple AEC) + low-latency playback."""
 
@@ -269,6 +280,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
             self.start()
             return True
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_restart_audio_engines: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             self.last_error = f"watchdog_restart_failed: {exc}"
             return False
 
@@ -329,6 +341,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
             try:
                 self._on_input_buffer(buffer)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("_tap_block: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 print(f"[avaudio-duplex] input tap error: {exc}", file=sys.stderr)
 
         if use_split and target_out_id is not None:
@@ -468,6 +481,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                         except Exception:  # noqa: BLE001
                             logger.debug("Suppressed exception", exc_info=True)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("_build_engine: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     self._aec_error = str(exc)
                     print(f"[avaudio-duplex] voice processing unavailable: {exc}", file=sys.stderr)
             # Verify the requested route again before installing a microphone tap.
@@ -510,16 +524,11 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                         break
                     last_err = err
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("start: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     last_err = exc
                 if try_vp:
                     self._aec_error = str(last_err or "Voice Processing engine failed to start")
-                try:
-                    if input_node is not None:
-                        input_node.removeTapOnBus_(0)
-                    if engine is not None:
-                        engine.stop(); engine.reset()
-                except Exception:  # noqa: BLE001
-                    logger.debug("Suppressed exception", exc_info=True)
+                _teardown_failed_engine(input_node, engine)
                 time.sleep(0.25)
             if started: break
 
@@ -568,6 +577,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
                 self._engine.inputNode().removeTapOnBus_(0)
                 self._engine.stop()
         except Exception as exc:  # noqa: BLE001
+            logger.debug("stop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             print(f"[avaudio-duplex] stop warning: {exc}", file=sys.stderr)
         finally:
             self._engine = None

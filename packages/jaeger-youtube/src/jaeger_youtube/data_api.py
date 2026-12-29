@@ -10,6 +10,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 _API_ROOT = "https://www.googleapis.com/youtube/v3"
 _VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
@@ -34,8 +37,8 @@ def _request(resource: str, key: str, **params: str | int) -> dict[str, Any]:
                 candidate = reasons[0]["reason"] if reasons else error.get("status", "")
                 if isinstance(candidate, str) and _ERROR_REASON.fullmatch(candidate):
                     reason = f" ({candidate})"
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError):
-                pass
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError) as exc:
+                logger.debug("_request: suppressed %s: %s", type(exc).__name__, exc)
         raise RuntimeError(f"YouTube Data API {operation} returned HTTP {exc.code}{reason}.") from None
     except (URLError, OSError):
         raise RuntimeError(f"YouTube Data API {operation} network request failed.") from None
@@ -112,7 +115,8 @@ def latest_playlist_video(state_dir: Path, playlist: str) -> dict[str, Any]:
         for job in (state_dir / "research" / "youtube").glob("*/job.json"):
             try:
                 record = json.loads(job.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                logger.debug("latest_playlist_video: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             if not isinstance(record, dict):
                 continue

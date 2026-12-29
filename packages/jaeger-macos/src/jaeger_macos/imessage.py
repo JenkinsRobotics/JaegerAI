@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from .appleevents import run_applescript
 
+import logging
+logger = logging.getLogger(__name__)
+
 SEND_IMESSAGE_SCRIPT = r'''
 on run argv
     set targetHandle to item 1 of argv
@@ -53,7 +56,8 @@ def decode_attributed_body(blob: bytes | None) -> str:
             length = int.from_bytes(rest[1:5], "little")
             offset = 5
         return rest[offset:offset + length].decode("utf-8", errors="replace").strip()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("decode_attributed_body: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return ""
 
 

@@ -20,6 +20,9 @@ from typing import Any, Callable, Mapping
 
 from .camera import CameraFrame, RollingFrameBuffer
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 class SimulatedCameraProducer:
     """Deterministic frame producer for headless CI and staging acceptance tests (A02/A04)."""
@@ -207,6 +210,7 @@ class SharedCameraHub:
             try:
                 producer.stop()
             except Exception as exc:  # noqa: BLE001
+                logger.debug("stop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 with self._lock:
                     self._last_error = f"producer_stop_error:{exc}"
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
@@ -296,6 +300,7 @@ class SharedCameraHub:
                 elif hasattr(producer, "latest"):
                     raw = producer.latest(wait_s=self._poll_interval_s)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("_capture_loop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 with self._lock:
                     self._last_error = str(exc)[:200]
                 raw = None

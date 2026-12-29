@@ -31,6 +31,9 @@ import urllib.request
 from typing import Any, Callable
 from urllib.parse import urlsplit
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = ["WEBHOOK_TIMEOUT_S", "WebhookConfigError", "build_webhook_adapter"]
 
 #: Short bounded timeout (seconds) for the single POST.
@@ -47,7 +50,8 @@ class WebhookConfigError(ValueError):
 def _is_numeric_loopback(host: str) -> bool:
     try:
         return ipaddress.ip_address(host).is_loopback
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("_is_numeric_loopback: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -148,7 +152,8 @@ def build_webhook_adapter(
         except (urllib.error.URLError, OSError):
             # URLError/OSError text can embed the URL and reason: not persisted.
             return {"delivered": False, "error": "request_failed"}
-        except Exception:  # noqa: BLE001 - fail closed with a generic receipt
+        except Exception as exc:  # noqa: BLE001 - fail closed with a generic receipt
+            logger.debug("adapter: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return {"delivered": False, "error": "adapter_error"}
         if 200 <= status < 300:
             return {"delivered": True, "http_status": status}

@@ -5,6 +5,9 @@ import plistlib
 import xml.etree.ElementTree as ET
 from xml.parsers.expat import ExpatError
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 def apple_apps(bundle_id: str = "") -> dict:
     roots = (Path("/System/Applications"), Path("/System/Applications/Utilities"),
@@ -15,7 +18,8 @@ def apple_apps(bundle_id: str = "") -> dict:
             try:
                 with (app / "Contents/Info.plist").open("rb") as handle:
                     info = plistlib.load(handle)
-            except (OSError, ValueError, ExpatError, plistlib.InvalidFileException):
+            except (OSError, ValueError, ExpatError, plistlib.InvalidFileException) as exc:
+                logger.debug("apple_apps: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             identifier = info.get("CFBundleIdentifier", "")
             if not identifier.startswith("com.apple.") or (bundle_id and identifier != bundle_id):

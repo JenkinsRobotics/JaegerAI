@@ -19,6 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import logging
+logger = logging.getLogger(__name__)
+
 _DEFAULT_FACE_COSINE_THRESHOLD = 0.38
 _DEFAULT_VOICE_COSINE_THRESHOLD = 0.62
 _MAX_FACE_EMBEDDINGS = 8
@@ -174,8 +177,8 @@ class PeopleRegistry:
             raw = json.loads(self._registry_path.read_text(encoding="utf-8"))
             if isinstance(raw, dict) and isinstance(raw.get("people"), dict):
                 return raw
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            logger.debug("_load_registry_locked: suppressed %s: %s", type(exc).__name__, exc)
         return {"version": 1, "people": {}}
 
     def _save_registry_locked(self, data: dict[str, Any]) -> None:
@@ -225,7 +228,8 @@ class PeopleRegistry:
             if arr.ndim == 1:
                 arr = arr[None, :]
             return arr.astype(np.float32)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_load_embeddings_locked: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
 
     def _append_embedding_locked(self, person_id: str, kind: str, vec: Any, max_items: int) -> int:
@@ -301,6 +305,7 @@ class PeopleRegistry:
             import cv2
             import numpy as np
         except Exception as exc:  # noqa: BLE001
+            logger.debug("detect_and_identify: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             scan = RoomPeopleScan(ts=now, frame_size=(0, 0), detector_available=False, recognizer_available=False, error=str(exc))
             with self._lock:
                 self._last_scan = scan
@@ -375,7 +380,8 @@ class PeopleRegistry:
                                         m_meta["last_seen_at"] = now
                                         m_meta["seen_count"] = int(m_meta.get("seen_count") or 0) + 1
                                         reg_dirty = True
-                        except Exception:  # noqa: BLE001
+                        except Exception as exc:  # noqa: BLE001
+                            logger.debug("detect_and_identify: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                             emb = None
                     detected.append(
                         DetectedFace(
@@ -571,6 +577,7 @@ class PeopleRegistry:
             try:
                 vec = self._compute_voice_embedding_locked(pcm16_16k)
             except Exception as exc:  # noqa: BLE001
+                logger.debug("enroll_voice_from_pcm: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return {"ok": False, "error": f"voice_embedding_error:{exc}"}
             if vec is None:
                 return {"ok": False, "error": "need_longer_clearer_voice_sample"}
@@ -597,7 +604,8 @@ class PeopleRegistry:
         with self._lock:
             try:
                 vec = self._compute_voice_embedding_locked(pcm16_16k)
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("identify_voice_from_pcm: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return None
             if vec is None:
                 return None

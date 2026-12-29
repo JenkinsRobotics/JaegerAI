@@ -37,7 +37,8 @@ def _tcp_open(host: str, port: int, timeout: float = 0.5) -> bool:
     try:
         with socket.create_connection((host, int(port)), timeout=timeout):
             return True
-    except OSError:
+    except OSError as exc:
+        logger.debug("_tcp_open: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -188,8 +189,8 @@ class MinecraftEmbodiment:
                 saved = json.loads(row[0])
                 if isinstance(saved, dict):
                     self._state.update(saved)
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logger.debug("_restore_latest_checkpoint: suppressed %s: %s", type(exc).__name__, exc)
 
     def _resolve_runtime_dir(self) -> Path | None:
         """Prefer external runtime dir `<state_dir>/runtimes/mineflayer`, falling back to package dir."""
@@ -290,7 +291,8 @@ class MinecraftEmbodiment:
         if isinstance(obs_events, str):
             try:
                 obs_events = json.loads(obs_events)
-            except ValueError:
+            except ValueError as exc:
+                logger.debug("_ingest_observation: suppressed %s: %s", type(exc).__name__, exc)
                 return
         if not isinstance(obs_events, list):
             return
@@ -579,6 +581,7 @@ class MinecraftEmbodiment:
                 try:
                     return self._bridge_post("/lan-broadcast", {**p, "enabled": enabled}, timeout=5.0)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("act: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     return {"ok": False, "error": str(exc)[:200]}
             return {"ok": False, "error": "mineflayer_bridge_not_running"}
 

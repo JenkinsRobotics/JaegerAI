@@ -27,9 +27,13 @@ from jaeger_contracts import (
     SensorPacket,
 )
 
+import logging
+logger = logging.getLogger(__name__)
+
 try:
     import yaml  # type: ignore[import-untyped]
-except Exception:  # noqa: BLE001
+except Exception as exc:  # noqa: BLE001
+    logger.debug("module: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
     yaml = None
 
 

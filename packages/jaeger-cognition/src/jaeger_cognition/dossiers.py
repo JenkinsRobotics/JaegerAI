@@ -18,6 +18,9 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+import logging
+logger = logging.getLogger(__name__)
+
 __all__ = ["GoalDossier", "GoalDossierStore", "parse_dossier_updates"]
 
 _SAFE_ID_RE = re.compile(r"[^a-zA-Z0-9._-]+")
@@ -157,8 +160,8 @@ class GoalDossierStore:
                         if domain and d.domain == "general":
                             d.domain = domain
                         return d
-                except (OSError, json.JSONDecodeError):
-                    pass
+                except (OSError, json.JSONDecodeError) as exc:
+                    logger.debug("load: suppressed %s: %s", type(exc).__name__, exc)
             return GoalDossier(goal_id=str(goal_id), title=title, domain=domain)
 
     def save(self, dossier: GoalDossier) -> GoalDossier:
@@ -213,7 +216,8 @@ class GoalDossierStore:
                     d = GoalDossier.from_dict(raw, fallback_id=path.stem)
                     self.save(d)
                     cleaned += 1
-                except (OSError, json.JSONDecodeError):
+                except (OSError, json.JSONDecodeError) as exc:
+                    logger.debug("sanitize_all: suppressed %s: %s", type(exc).__name__, exc)
                     continue
         return cleaned
 

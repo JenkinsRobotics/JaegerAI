@@ -122,20 +122,20 @@ class _StdlibWSClient:
             self._sock = None
             try:
                 raw_sock.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("connect: suppressed %s: %s", type(exc).__name__, exc)
             raise
 
     def close(self) -> None:
         if self._sock is not None:
             try:
                 self._send_frame(0x8, b"")
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("close: suppressed %s: %s", type(exc).__name__, exc)
             try:
                 self._sock.close()
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("close: suppressed %s: %s", type(exc).__name__, exc)
             self._sock = None
 
     def send_json(self, payload: Mapping[str, Any]) -> None:

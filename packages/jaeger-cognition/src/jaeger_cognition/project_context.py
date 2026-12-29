@@ -13,6 +13,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
 
+import logging
+logger = logging.getLogger(__name__)
+
 INSTRUCTION_FILENAMES: tuple[str, ...] = (
     "JAEGER.md",
     "AGENTS.md",
@@ -98,14 +101,16 @@ def discover_project_instructions(
                 continue
             try:
                 resolved = cand.resolve()
-            except OSError:
+            except OSError as exc:
+                logger.debug("discover_project_instructions: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             if resolved in seen:
                 continue
             seen.add(resolved)
             try:
                 raw = resolved.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+            except OSError as exc:
+                logger.debug("discover_project_instructions: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             if not raw.strip():
                 continue

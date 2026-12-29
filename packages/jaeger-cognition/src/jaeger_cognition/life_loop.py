@@ -31,7 +31,8 @@ logger = logging.getLogger(__name__)
 
 try:  # optional: tick-driven cron (hermes-agent pattern) for scheduled proactive work
     from jaeger_orchestration import CronScheduler
-except Exception:  # noqa: BLE001 - orchestration package not installed
+except Exception as exc:  # noqa: BLE001 - orchestration package not installed
+    logger.debug("module: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
     CronScheduler = None  # type: ignore[assignment]
 
 ProactiveHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None] | dict[str, Any] | None]
@@ -200,6 +201,7 @@ class CognitiveLifeLoop:
                         self._state.last_action = f"{name}:{outcome.get('summary') or 'acted'}"
                         break
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("step_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     self._world.observe(domain="system", key=f"handler_error:{name}", value=str(exc), source=name)
 
             # 4. Otherwise, if Tier 3 Idle Life is allowed, run persistent idle autonomy (e.g. Minecraft)
@@ -218,6 +220,7 @@ class CognitiveLifeLoop:
                                 self._state.last_action = f"{name}:{outcome.get('summary') or 'stepped'}"
                                 break
                         except Exception as exc:  # noqa: BLE001
+                            logger.debug("step_once: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                             self._world.observe(domain="system", key=f"idle_error:{name}", value=str(exc), source=name)
                 if not ran_idle:
                     self._state.mode = "observing"
@@ -244,8 +247,9 @@ class CognitiveLifeLoop:
 
         try:
             task.get_loop().call_soon_threadsafe(deliver)
-        except RuntimeError:
+        except RuntimeError as exc:
             # Shutdown won the race. The next startup re-reads the committed state.
+            logger.debug("_enqueue: suppressed %s: %s", type(exc).__name__, exc)
             return
 
     def signal_wake(self, waking: bool = True) -> None:
@@ -264,8 +268,8 @@ class CognitiveLifeLoop:
                         ev.set_result(None)
                     continue
                 trigger = ev if isinstance(ev, str) else f"perception:{ev.modality}:{ev.kind}"
-            except TimeoutError:
-                pass
+            except TimeoutError as exc:
+                logger.debug("_run_forever: suppressed %s: %s", type(exc).__name__, exc)
             if not self._running:
                 break
             if only_handler is None:
@@ -314,8 +318,8 @@ class CognitiveLifeLoop:
             self._task.cancel()
             try:
                 await self._task
-            except asyncio.CancelledError:
-                pass
+            except asyncio.CancelledError as exc:
+                logger.debug("stop: suppressed %s: %s", type(exc).__name__, exc)
             self._task = None
             self._perception_queue = None
 

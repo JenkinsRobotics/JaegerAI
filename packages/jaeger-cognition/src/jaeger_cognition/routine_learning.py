@@ -38,6 +38,9 @@ from .routine_learning_schema import (
     read_macos_hid_idle_seconds,
 )
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 class RoutineLearningStore:
     """Embedded SQLite WAL passive timeline + bi-temporal routine synthesizer."""
@@ -313,7 +316,8 @@ class RoutineLearningStore:
                 return None
             try:
                 return float(val)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as exc:
+                logger.debug("_opt_float: suppressed %s: %s", type(exc).__name__, exc)
                 return None
 
         lat = _opt_float("lat")

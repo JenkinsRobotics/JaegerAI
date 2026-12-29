@@ -22,6 +22,9 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
 
+import logging
+logger = logging.getLogger(__name__)
+
 HOMECLAW_MAS_ID = "6759682551"
 HOMECLAW_APP_STORE_URL = f"https://apps.apple.com/us/app/homeclaw/id{HOMECLAW_MAS_ID}?mt=12"
 HOMECLAW_MAS_URL = f"macappstore://apps.apple.com/us/app/homeclaw/id{HOMECLAW_MAS_ID}?mt=12"
@@ -114,7 +117,8 @@ def is_homeclaw_running() -> bool:
             check=False,
         )
         return proc.returncode == 0
-    except OSError:
+    except OSError as exc:
+        logger.debug("is_homeclaw_running: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -123,7 +127,8 @@ def probe_homeclaw_http_mcp(timeout_s: float = 1.0) -> bool:
     try:
         with urllib.request.urlopen(HOMECLAW_HTTP_HEALTH_URL, timeout=timeout_s) as resp:  # noqa: S310 (loopback)
             return resp.status == 200
-    except OSError:
+    except OSError as exc:
+        logger.debug("probe_homeclaw_http_mcp: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -267,8 +272,8 @@ def install_or_open_homeclaw(*, try_mas: bool = True) -> dict[str, Any]:
                     "message": "Installed HomeClaw from the Mac App Store and launched it. Grant HomeKit permission when prompted.",
                     "status": home_bridge_status(),
                 }
-        except (OSError, subprocess.SubprocessError):
-            pass
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("install_or_open_homeclaw: suppressed %s: %s", type(exc).__name__, exc)
     # Open Mac App Store directly on the HomeClaw listing
     try:
         subprocess.run(["/usr/bin/open", HOMECLAW_MAS_URL], check=False, timeout=5.0)
