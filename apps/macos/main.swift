@@ -402,12 +402,12 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
                 case .updateAvailable(let item):
                     let alert = NSAlert()
                     alert.messageText = "Jaeger AI \(item.shortVersion) Available"
-                    alert.informativeText = "\(item.releaseNotes.isEmpty ? "A newer signed release is available." : item.releaseNotes)\n\nJaeger AI will not replace itself automatically. Open the download link in your browser?"
+                    alert.informativeText = "\(item.releaseNotes.isEmpty ? "A newer release is available." : item.releaseNotes)\n\nJaeger AI will download it and verify its Ed25519 signature before showing it. It will not replace itself automatically."
                     alert.alertStyle = .informational
-                    alert.addButton(withTitle: "Download…")
+                    alert.addButton(withTitle: "Download and Verify…")
                     alert.addButton(withTitle: "Later")
                     if alert.runModal() == .alertFirstButtonReturn {
-                        NSWorkspace.shared.open(item.enclosureURL)
+                        await downloadAndReveal(item)
                     }
                 case .upToDate(let current, _):
                     if interactive {
@@ -430,6 +430,24 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
                     alert.runModal()
                 }
             }
+        }
+    }
+
+    /// Download the confirmed update, verify length and Ed25519 signature, and only
+    /// then reveal the verified archive in Finder. Fails closed with an alert.
+    private func downloadAndReveal(_ item: AppcastItem) async {
+        do {
+            let verified = try await updater.downloadAndVerify(item: item)
+            log.notice("Verified update archive at \(verified.path, privacy: .public)")
+            NSWorkspace.shared.activateFileViewerSelecting([verified])
+        } catch {
+            log.error("Update download or verification failed: \(error.localizedDescription, privacy: .public)")
+            let alert = NSAlert()
+            alert.messageText = "Update Verification Failed"
+            alert.informativeText = "\(error.localizedDescription)\n\nThe download was discarded and nothing was installed."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
         }
     }
 

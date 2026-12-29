@@ -11,6 +11,10 @@ enum AppUpdaterError: Error, LocalizedError, Equatable {
     case invalidPublicKey(String)
     case signatureMismatch
     case httpFailure(Int)
+    case insecureURL(String)
+    case insecureRedirect(String)
+    case lengthMismatch(expected: Int64, actual: Int64)
+    case downloadFailed(String)
 
     var errorDescription: String? {
         switch self {
@@ -21,7 +25,66 @@ enum AppUpdaterError: Error, LocalizedError, Equatable {
         case .invalidPublicKey(let detail): return "Invalid Ed25519 public key: \(detail)"
         case .signatureMismatch: return "Ed25519 signature verification failed"
         case .httpFailure(let status): return "Update feed returned HTTP \(status)"
+        case .insecureURL(let url): return "Refusing non-HTTPS update URL: \(url)"
+        case .insecureRedirect(let url): return "Refusing update redirect to non-HTTPS URL: \(url)"
+        case .lengthMismatch(let expected, let actual):
+            return "Downloaded update size \(actual) does not match the appcast length \(expected)"
+        case .downloadFailed(let detail): return "Update download failed: \(detail)"
         }
+    }
+}
+
+/// Transport policy for update feeds, enclosures, and redirects:
+/// HTTPS anywhere, or plain HTTP only to a loopback host (local testing).
+enum UpdateURLPolicy {
+    static let loopbackHosts: Set<String> = ["127.0.0.1", "localhost", "::1", "[::1]"]
+
+    static func isAllowed(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased() else { return false }
+        if scheme == "https" { return true }
+        guard scheme == "http" else { return false }
+        return loopbackHosts.contains((url.host ?? "").lowercased())
+    }
+}
+
+/// Ed25519 signature format checks shared by the parser and the downloader.
+enum Ed25519Format {
+    static let signatureByteCount = 64
+
+    /// True only when the signature is valid base64 decoding to exactly 64 bytes.
+    static func isValidSignature(_ signature: String) -> Bool {
+        let trimmed = signature.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let data = Data(base64Encoded: trimmed) else { return false }
+        return data.count == signatureByteCount
+    }
+}
+
+/// Rejects HTTP redirects to non-HTTPS, non-loopback URLs (fails closed).
+final class SecureRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    private let lock = NSLock()
+    private var rejected: URL?
+
+    var rejectedRedirect: URL? {
+        lock.lock()
+        defer { lock.unlock() }
+        return rejected
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url, UpdateURLPolicy.isAllowed(url) else {
+            lock.lock()
+            rejected = request.url
+            lock.unlock()
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
     }
 }
 
@@ -129,13 +192,15 @@ final class AppcastParser: NSObject, XMLParserDelegate {
             enclosureLength = 0
             enclosureSignature = ""
         } else if inItem && name == "enclosure" {
-            if let rawURL = attributeDict["url"], let parsed = URL(string: rawURL) {
+            if let rawURL = attributeDict["url"], let parsed = URL(string: rawURL),
+               UpdateURLPolicy.isAllowed(parsed) {
                 enclosureURL = parsed
             }
             if let rawLen = attributeDict["length"], let len = Int64(rawLen) {
                 enclosureLength = len
             }
-            if let sig = attributeDict["sparkle:edSignature"] ?? attributeDict["edSignature"] {
+            if let sig = attributeDict["sparkle:edSignature"] ?? attributeDict["edSignature"],
+               Ed25519Format.isValidSignature(sig) {
                 enclosureSignature = sig.trimmingCharacters(in: .whitespacesAndNewlines)
             }
             if let ver = attributeDict["sparkle:version"], !ver.isEmpty {
@@ -290,18 +355,108 @@ final class AppUpdater {
         guard !publicEDKey.isEmpty else {
             throw AppUpdaterError.notConfigured("SUPublicEDKey is not set in Info.plist")
         }
-        guard let url = URL(string: feedURLString),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || (scheme == "http" && ["127.0.0.1", "localhost", "::1"].contains(url.host ?? "")) else {
+        guard let url = URL(string: feedURLString), UpdateURLPolicy.isAllowed(url) else {
             throw AppUpdaterError.invalidFeedURL(feedURLString)
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.httpMethod = "GET"
-        let (data, response) = try await session.data(for: request)
+        let redirects = SecureRedirectDelegate()
+        let (data, response) = try await session.data(for: request, delegate: redirects)
+        if let rejected = redirects.rejectedRedirect {
+            throw AppUpdaterError.insecureRedirect(rejected.absoluteString)
+        }
+        if let finalURL = response.url, !UpdateURLPolicy.isAllowed(finalURL) {
+            throw AppUpdaterError.insecureRedirect(finalURL.absoluteString)
+        }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             Self.log.error("Appcast feed HTTP \(http.statusCode)")
             throw AppUpdaterError.httpFailure(http.statusCode)
         }
         return try evaluateAppcast(data)
+    }
+
+    /// Download an update enclosure and verify it before it is shown to the user.
+    ///
+    /// Fails closed (and deletes any partial download) when the enclosure URL or a
+    /// redirect is not HTTPS/loopback, the signature is malformed, the byte length
+    /// differs from a declared enclosure length, or the Ed25519 signature does not
+    /// verify against SUPublicEDKey. Never installs anything.
+    func downloadAndVerify(
+        item: AppcastItem,
+        session: URLSession = .shared,
+        directory: URL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("JaegerAI-Updates", isDirectory: true)
+    ) async throws -> URL {
+        guard !publicEDKey.isEmpty else {
+            throw AppUpdaterError.notConfigured("SUPublicEDKey is not set in Info.plist")
+        }
+        guard UpdateURLPolicy.isAllowed(item.enclosureURL) else {
+            throw AppUpdaterError.insecureURL(item.enclosureURL.absoluteString)
+        }
+        guard Ed25519Format.isValidSignature(item.edSignature) else {
+            throw AppUpdaterError.invalidBase64("sparkle:edSignature")
+        }
+
+        var request = URLRequest(url: item.enclosureURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.httpMethod = "GET"
+        let redirects = SecureRedirectDelegate()
+        let downloaded: URL
+        let response: URLResponse
+        do {
+            (downloaded, response) = try await session.download(for: request, delegate: redirects)
+        } catch let error as URLError {
+            if let rejected = redirects.rejectedRedirect {
+                throw AppUpdaterError.insecureRedirect(rejected.absoluteString)
+            }
+            throw AppUpdaterError.downloadFailed(error.localizedDescription)
+        }
+
+        let destination = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            if let rejected = redirects.rejectedRedirect {
+                throw AppUpdaterError.insecureRedirect(rejected.absoluteString)
+            }
+            if let finalURL = response.url, !UpdateURLPolicy.isAllowed(finalURL) {
+                throw AppUpdaterError.insecureRedirect(finalURL.absoluteString)
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw AppUpdaterError.downloadFailed("non-HTTP response")
+            }
+            guard http.statusCode == 200 else {
+                throw AppUpdaterError.httpFailure(http.statusCode)
+            }
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            let name = Self.safeArchiveName(item.enclosureURL.lastPathComponent)
+            let archive = destination.appendingPathComponent(name)
+            try FileManager.default.moveItem(at: downloaded, to: archive)
+
+            let attributes = try FileManager.default.attributesOfItem(atPath: archive.path)
+            let actual = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+            if item.enclosureLength > 0, actual != item.enclosureLength {
+                throw AppUpdaterError.lengthMismatch(expected: item.enclosureLength, actual: actual)
+            }
+            try verifyArchive(try Data(contentsOf: archive), for: item)
+            return archive
+        } catch {
+            Self.removeIfPresent(downloaded)
+            Self.removeIfPresent(destination)
+            throw error
+        }
+    }
+
+    private static func safeArchiveName(_ raw: String) -> String {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        let cleaned = String(raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "_" })
+        if cleaned.isEmpty || cleaned.hasPrefix(".") { return "JaegerAI-update.zip" }
+        return cleaned
+    }
+
+    private static func removeIfPresent(_ url: URL) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            log.error("Could not remove update temp file \(url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 }
