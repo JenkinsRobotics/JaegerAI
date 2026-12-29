@@ -237,6 +237,19 @@ MODULE_PRESETS: dict[str, dict[str, Any]] = {
 }
 
 
+
+def default_voice_duplex_enabled(state_dir: Path | str | None = None) -> bool:
+    """Return True when real-only full-duplex voice is certified for state_dir."""
+    try:
+        from jaeger_realtime import resolve_duplex_mode
+
+        receipt_path = (Path(state_dir).expanduser() / "voice_duplex_cert.json") if state_dir is not None else None
+        return resolve_duplex_mode(receipt_path=receipt_path).mode == "full_duplex"
+    except Exception:
+        logger.debug("Failed to resolve default voice_duplex mode", exc_info=True)
+        return False
+
+
 class ModuleToggleRegistry:
     """Thread-safe persisted toggle state stored at ``<state_dir>/modules.json``."""
 
@@ -245,6 +258,8 @@ class ModuleToggleRegistry:
         self._lock = threading.Lock()
         self._preset: str = "assistant"
         self._enabled: dict[str, bool] = {spec.id: spec.default_enabled for spec in MODULE_CATALOG}
+        if default_voice_duplex_enabled(state_dir):
+            self._enabled["voice_duplex"] = True
         self._updated_at: float = 0.0
         self._load()
 

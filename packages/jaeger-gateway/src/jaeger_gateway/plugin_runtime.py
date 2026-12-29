@@ -10,7 +10,17 @@ import shutil
 import sys
 from typing import TYPE_CHECKING, Any
 
+from jaeger_skills import (
+    PluginCatalogError,
+    PluginCatalogGate,
+    PluginLifecycleManager,
+    check_plugin_license,
+    load_plugin_catalog,
+)
+
 from .extension_slots import ExtensionSlotRegistry
+
+
 from .plugin_runtime_catalog import (
     ALLOWED_SETTING_TYPES,
     BUILTIN_CATALOG,
@@ -35,6 +45,32 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def check_plugin_allowed(
+    plugin_id: str,
+    plugin_dir: Path,
+    *,
+    gate: PluginCatalogGate | None = None,
+    manifest_license: str = "",
+    enforce_catalog: bool = False,
+) -> tuple[bool, str]:
+    """Enforce curated catalog pin/hash/SPDX license policy before plugin load."""
+    active_gate = gate if gate is not None else PluginCatalogGate(load_plugin_catalog())
+    in_catalog = active_gate.catalog.get(plugin_id) is not None
+    removed_fn = getattr(active_gate.catalog, 'removed_entry', None)
+    in_removed = (removed_fn(plugin_id) is not None) if callable(removed_fn) else False
+    if in_catalog or in_removed or enforce_catalog:
+        try:
+            active_gate.authorize_load(plugin_id, plugin_dir)
+            return True, ""
+        except PluginCatalogError as exc:
+            return False, f"Catalog gate blocked load ({exc.code}): {exc}"
+    if manifest_license.strip():
+        lic = check_plugin_license(manifest_license)
+        if not lic.allowed:
+            return False, f"SPDX license gate blocked load ({manifest_license}): {lic.reason}"
+    return True, ""
+
+
 class PluginRuntime:
     """Discover, install, persist, load, configure, and dispatch Gateway plugins."""
 
@@ -44,6 +80,8 @@ class PluginRuntime:
         *,
         plugins_dir: Path | None = None,
         slot_registry: ExtensionSlotRegistry | None = None,
+        catalog_dir: Path | None = None,
+        enforce_catalog_gate: bool = False,
     ) -> None:
         self._store = store
         self._plugins_dir = Path(plugins_dir) if plugins_dir is not None else Path(store.db_path).parent / "plugins"
@@ -52,6 +90,10 @@ class PluginRuntime:
             if slot_registry is not None
             else ExtensionSlotRegistry(state_dir=Path(store.db_path).parent)
         )
+        self._catalog = load_plugin_catalog(catalog_dir)
+        self._catalog_gate = PluginCatalogGate(self._catalog)
+        self._lifecycle = PluginLifecycleManager(self._catalog, self._plugins_dir)
+        self._enforce_catalog_gate = bool(enforce_catalog_gate)
         self._loaded: dict[str, _LoadedPlugin] = {}
         self._health: dict[str, tuple[bool | None, str]] = {}
         with store._connect() as conn:
@@ -76,6 +118,14 @@ class PluginRuntime:
     @property
     def slot_registry(self) -> ExtensionSlotRegistry:
         return self._slot_registry
+
+    @property
+    def catalog_gate(self) -> PluginCatalogGate:
+        return self._catalog_gate
+
+    @property
+    def lifecycle(self) -> PluginLifecycleManager:
+        return self._lifecycle
 
     def _safe_plugin_dir(self, plugin_id: str) -> Path:
         if not isinstance(plugin_id, str) or not SLUG_RE.match(plugin_id):
@@ -220,6 +270,25 @@ class PluginRuntime:
         entry_path = (plugin_dir / manifest.entry).resolve()
         if not entry_path.is_relative_to(plugin_dir) or entry_path.is_symlink() or not entry_path.is_file():
             self._health[manifest.id] = (False, f"Entry file not found: {manifest.entry}")
+            return False
+        manifest_license = ""
+        manifest_file = plugin_dir / "plugin.json"
+        if manifest_file.is_file():
+            try:
+                raw_m = json.loads(manifest_file.read_text(encoding="utf-8"))
+                if isinstance(raw_m, dict):
+                    manifest_license = str(raw_m.get("license") or "")
+            except (OSError, ValueError):
+                logger.debug("Could not read license field from %s", manifest_file, exc_info=True)
+        allowed, reason = check_plugin_allowed(
+            manifest.id,
+            plugin_dir,
+            gate=self._catalog_gate,
+            manifest_license=manifest_license,
+            enforce_catalog=self._enforce_catalog_gate,
+        )
+        if not allowed:
+            self._health[manifest.id] = (False, reason)
             return False
         mod_name = f"jaeger_loaded_plugin_{manifest.id.replace('-', '_')}"
         try:
@@ -526,4 +595,4 @@ class PluginRuntime:
 
 
 __all__ = [
-"ALLOWED_SETTING_TYPES", "BUILTIN_CATALOG", "CatalogPlugin", "PluginContext", "PluginManifest", "PluginRuntime", "SENSITIVE_KEY_RE", "SLUG_RE", "SUPPORTED_HOOKS", "register_plugin_routes"]
+"ALLOWED_SETTING_TYPES", "BUILTIN_CATALOG", "CatalogPlugin", "PluginContext", "PluginManifest", "PluginRuntime", "check_plugin_allowed", "SENSITIVE_KEY_RE", "SLUG_RE", "SUPPORTED_HOOKS", "register_plugin_routes"]

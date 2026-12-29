@@ -1,0 +1,2 @@
+[console_scripts]
+jaeger-acp = jaeger_acp.__main__:main

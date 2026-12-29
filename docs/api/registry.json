@@ -1,6 +1,6 @@
 {
   "schema": "jr-api-ownership/v1",
-  "revision": "ca9cd7e71",
+  "revision": "ac71cb1f6",
   "counts": {
     "Web routes": 429,
     "METHODS": 271,
@@ -11004,9 +11004,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_transport",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_transport.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -11316,9 +11316,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_transport",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_transport.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -11388,9 +11388,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -11484,9 +11484,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -11556,9 +11556,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -13788,9 +13788,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_transport",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_transport.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -14628,9 +14628,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_transport",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_transport.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15108,9 +15108,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15276,9 +15276,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15300,9 +15300,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_transport",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_transport.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15324,9 +15324,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_mutations",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_mutations.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15420,9 +15420,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_transport",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_transport.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15540,9 +15540,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_binding",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_binding.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15588,9 +15588,9 @@
       "source_status": "missing",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_mutations",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_mutations.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15612,9 +15612,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15732,9 +15732,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15780,9 +15780,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_binding",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_binding.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15852,9 +15852,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_protocol",
+        "module": "jaeger_gateway.canonical_ws_authority",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_protocol.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_authority.py",
         "proposed_file": null
       },
       "hermes_source": null,
@@ -15972,9 +15972,9 @@
       "source_status": "base",
       "ownership": {
         "kind": "proposed",
-        "module": "jaeger_gateway.compat.hermes.phone_mutations",
+        "module": "jaeger_gateway.canonical_ws_phone_rpc",
         "handler": null,
-        "file": "packages/jaeger-gateway/src/jaeger_gateway/compat/hermes/phone_mutations.py",
+        "file": "packages/jaeger-gateway/src/jaeger_gateway/canonical_ws_phone_rpc.py",
         "proposed_file": null
       },
       "hermes_source": null,

@@ -8,6 +8,11 @@ import math
 from pathlib import Path
 from typing import Any, Mapping
 
+from jaeger_orchestration import (
+    get_plan_artifacts,
+    get_plan_supervision,
+    list_active_run_links,
+)
 from jaeger_orchestration.live_work import (
     LiveWorkSources,
     build_live_work_snapshot,
@@ -324,6 +329,24 @@ def build_sources(rt: Any, *, receipts_fn: Any = None) -> LiveWorkSources:
             return 0
         return int(bus.latest_seq())
 
+    def _run_links() -> dict[str, dict[str, Any]]:
+        board = getattr(rt, "task_board", None)
+        if board is None:
+            return {}
+        return list_active_run_links(board)
+
+    def _plan_artifacts(plan_id: str) -> dict[str, dict[str, Any]]:
+        board = getattr(rt, "task_board", None)
+        if board is None:
+            return {}
+        return get_plan_artifacts(board, plan_id)
+
+    def _plan_supervision(plan_id: str) -> dict[str, Any] | None:
+        board = getattr(rt, "task_board", None)
+        if board is None:
+            return None
+        return get_plan_supervision(board, plan_id)
+
     return LiveWorkSources(
         module_statuses=lambda: module_statuses(rt),
         active_runs=lambda: active_runs(rt),
@@ -332,6 +355,9 @@ def build_sources(rt: Any, *, receipts_fn: Any = None) -> LiveWorkSources:
         plans=lambda project_id: plans(rt, project_id),
         receipts=lambda limit: get_receipts(rt, limit),
         latest_seq=latest_seq,
+        run_links=_run_links,
+        plan_artifacts=_plan_artifacts,
+        plan_supervision=_plan_supervision,
     )
 
 

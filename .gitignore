@@ -10,3 +10,8 @@ node_modules/
 *.bak
 .worktrees/
 .jaeger-uploads/
+# Test and lint caches
+.ruff_cache/
+.pytest_cache/
+.coverage
+htmlcov/

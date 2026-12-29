@@ -160,7 +160,28 @@ def init_embodiment_and_vision(rt: Any, *, portable_core: bool) -> None:
     estop_check = lambda: bool(rt.estop_latch.engaged)
     cancel_turn_fn = lambda _sid: rt.expression_sync.on_barge_in(reason="barge_in")
     rt.headless_voice = None
-    if (os.environ.get("JAEGER_VOICE_REAL_DUPLEX", "") or "").strip().lower() in ("1", "true", "yes", "on"):
+    rt.voice_registry = None
+    rt.wake_backend = None
+    rt.voice_duplex_decision = None
+    try:
+        from jaeger_realtime import build_default_voice_registry, resolve_duplex_mode
+
+        rt.voice_registry = build_default_voice_registry()
+        rt.voice_duplex_decision = resolve_duplex_mode()
+    except Exception:
+        logger.debug("Voice engine registry / duplex policy unavailable at bootstrap", exc_info=True)
+    try:
+        from jaeger_wake import build_default_backend
+
+        rt.wake_backend = build_default_backend()
+    except Exception:
+        logger.debug("Wake-word backend unavailable at bootstrap", exc_info=True)
+    _duplex_env = (os.environ.get("JAEGER_VOICE_REAL_DUPLEX", "") or "").strip().lower()
+    _duplex_default_on = bool(
+        rt.voice_duplex_decision is not None and getattr(rt.voice_duplex_decision, "mode", "") == "full_duplex"
+    )
+    _enable_real_duplex = (_duplex_env in ("1", "true", "yes", "on")) or (_duplex_env not in ("0", "false", "no", "off") and _duplex_default_on)
+    if _enable_real_duplex:
         try:
             from jaeger_gateway.droid_voice import transcribe_clip as _room_transcribe
             from jaeger_gateway.real_duplex_adapter import RealDuplexAdapter, room_service

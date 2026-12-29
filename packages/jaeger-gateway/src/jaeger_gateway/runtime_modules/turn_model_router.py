@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .turn_model_router_providers import (discover_omlx_models_for_runtime, get_provider_health_monitor, get_provider_usage_registry, get_task_model_router, resolve_task_route)  # noqa: F401
 import logging
 
 from dataclasses import dataclass
@@ -780,7 +781,6 @@ def infer_model_provider(model_id: str) -> str:
     if "/" in raw:
         return "openrouter"
     return "ollama_local"
-
 
 __all__ = [
     "UnconfiguredModel",
