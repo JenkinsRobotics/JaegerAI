@@ -3,6 +3,9 @@
 import sys
 from pathlib import Path
 
+import logging
+logger = logging.getLogger(__name__)
+
 try:
     import git
 except ImportError:
@@ -493,8 +496,9 @@ def git_cherry_pick_osr_onto_o(texts):
         # cherry pick R onto original
         try:
             repo.git.cherry_pick(replace_hash, "--minimal")
-        except (git.exc.ODBError, git.exc.GitError):
+        except (git.exc.ODBError, git.exc.GitError) as exc:
             # merge conflicts!
+            logger.debug("git_cherry_pick_osr_onto_o: suppressed %s: %s", type(exc).__name__, exc)
             return
 
         new_text = fname.read_text()
@@ -531,8 +535,9 @@ def git_cherry_pick_sr_onto_so(texts):
         # cherry pick replace onto original
         try:
             repo.git.cherry_pick(replace_hash, "--minimal")
-        except (git.exc.ODBError, git.exc.GitError):
+        except (git.exc.ODBError, git.exc.GitError) as exc:
             # merge conflicts!
+            logger.debug("git_cherry_pick_sr_onto_so: suppressed %s: %s", type(exc).__name__, exc)
             return
 
         new_text = fname.read_text()
@@ -621,7 +626,8 @@ def try_strategy(texts, strategy, preproc):
     if res and preproc_relative_indent:
         try:
             res = ri.make_absolute(res)
-        except ValueError:
+        except ValueError as exc:
+            logger.debug("try_strategy: suppressed %s: %s", type(exc).__name__, exc)
             return
 
     return res
@@ -645,7 +651,8 @@ def proc(dname):
         search_text = read_text(dname / "search")
         replace_text = read_text(dname / "replace")
         original_text = read_text(dname / "original")
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        logger.debug("proc: suppressed %s: %s", type(exc).__name__, exc)
         return
 
     ####

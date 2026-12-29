@@ -456,7 +456,8 @@ class PermissionRules:
                 continue
             try:
                 data = _json.loads(p.read_text(encoding="utf-8"))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("load_from_files: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 continue
             if not isinstance(data, Mapping):
                 continue

@@ -66,7 +66,8 @@ class TraceContext:
             int(trace_id, 16)
             int(span_id, 16)
             flag_int = int(flags, 16)
-        except ValueError:
+        except ValueError as exc:
+            logger.debug("from_traceparent: suppressed %s: %s", type(exc).__name__, exc)
             return None
         return cls(trace_id=trace_id.lower(), span_id=span_id.lower(), sampled=bool(flag_int & 1))
 
@@ -131,8 +132,8 @@ class TelemetryEmitter:
         self._closed = True
         try:
             self._q.put(None, timeout=timeout)
-        except queue.Full:
-            pass
+        except queue.Full as exc:
+            logger.debug("close: suppressed %s: %s", type(exc).__name__, exc)
         self._worker.join(timeout=timeout)
 
     def _run(self) -> None:
@@ -174,7 +175,8 @@ def _configure_otel() -> Any:
             return None
         try:
             from opentelemetry import trace
-        except Exception:  # noqa: BLE001 — API not installed: no-op
+        except Exception as exc:  # noqa: BLE001 — API not installed: no-op
+            logger.debug("_configure_otel: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
         try:
             from opentelemetry.sdk.resources import Resource
@@ -231,7 +233,8 @@ def span(name: str, **attributes: Any) -> Iterator[Any]:
             name, attributes={k: v for k, v in attributes.items() if v is not None},
         )
         current = cm.__enter__()
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("span: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         yield None
         return
     exc_info: tuple = (None, None, None)

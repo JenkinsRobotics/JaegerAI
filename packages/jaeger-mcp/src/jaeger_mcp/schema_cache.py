@@ -25,6 +25,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
+import logging
+logger = logging.getLogger(__name__)
+
 try:
     import fcntl
 except ImportError:  # pragma: no cover — non-POSIX fallback
@@ -156,8 +159,8 @@ class MCPSchemaCache:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("servers"), dict):
                 return data
-        except (OSError, json.JSONDecodeError):
-            pass
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("_read_all_unlocked: suppressed %s: %s", type(exc).__name__, exc)
         return {"version": 2, "discovery_only": True, "servers": {}}
 
     def _write_all_unlocked(self, data: dict[str, Any]) -> None:
@@ -174,8 +177,8 @@ class MCPSchemaCache:
         finally:
             try:
                 os.unlink(tmp)
-            except FileNotFoundError:
-                pass
+            except FileNotFoundError as exc:
+                logger.debug("_write_all_unlocked: suppressed %s: %s", type(exc).__name__, exc)
 
     def get(
         self,

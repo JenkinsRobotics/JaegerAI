@@ -204,8 +204,8 @@ class HiveMeshNode:
         self._identity_path.write_text(json.dumps(disk, indent=2, sort_keys=True), encoding="utf-8")
         try:
             self._identity_path.chmod(0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("_load_or_create_identity: suppressed %s: %s", type(exc).__name__, exc)
         return ident, secret
 
     def _init_db(self) -> None:

@@ -11,6 +11,9 @@ import re
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+import logging
+logger = logging.getLogger(__name__)
+
 REDACT_WALK_MAX_DEPTH = 128
 REDACT_WALK_DEPTH_MARKER = "[redacted: nesting limit]"
 
@@ -109,7 +112,8 @@ def _scrub_url(match: re.Match[str]) -> str:
         if not changed:
             return raw
         return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(new_pairs), parts.fragment))
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_scrub_url: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         return raw
 
 

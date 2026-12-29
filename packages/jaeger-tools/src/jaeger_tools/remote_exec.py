@@ -26,6 +26,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
+import logging
+logger = logging.getLogger(__name__)
+
 try:
     from jaeger_authority import redact_text
 except ImportError:  # pragma: no cover - standalone fallback
@@ -124,7 +127,8 @@ def discover_ssh_config_hosts(ssh_config_path: Path | str | None = None) -> dict
         elif current_aliases and key == "port":
             try:
                 port_num = int(val)
-            except ValueError:
+            except ValueError as exc:
+                logger.debug("discover_ssh_config_hosts: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             if 1 <= port_num <= 65535:
                 for alias in current_aliases:
@@ -398,7 +402,8 @@ def _is_private_lan_target(host: str) -> bool:
         return True
     try:
         ip = ipaddress.ip_address(clean)
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("_is_private_lan_target: suppressed %s: %s", type(exc).__name__, exc)
         return False
     return bool(ip.version == 4 and ip.is_private and not ip.is_loopback and not ip.is_link_local and not ip.is_multicast)
 

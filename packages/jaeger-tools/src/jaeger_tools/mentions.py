@@ -11,6 +11,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import logging
+logger = logging.getLogger(__name__)
+
 # Match @path (must be preceded by start-of-string or whitespace/open-paren, not an email char)
 # and must contain either a path separator `/` or a file extension `.ext`.
 _MENTION_RE = re.compile(
@@ -85,7 +88,8 @@ def expand_file_mentions(
                 if cand.stat().st_size > 1_000_000:
                     continue
                 raw_text = cand.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+            except OSError as exc:
+                logger.debug("expand_file_mentions: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             lines = raw_text.splitlines()
             if start_line is not None:

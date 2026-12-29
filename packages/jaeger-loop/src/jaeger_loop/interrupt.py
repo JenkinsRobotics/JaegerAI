@@ -120,6 +120,7 @@ def interruptible_call(
         try:
             box["value"] = context.run(fn)
         except BaseException as exc:  # noqa: BLE001
+            logger.debug("_worker: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             box["error"] = exc
 
     started = time.perf_counter()

@@ -88,8 +88,8 @@ class MCPOAuthTokenStore:
         if os.name != "nt":
             try:
                 os.chmod(self._path, 0o600)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.debug("_save_raw: suppressed %s: %s", type(exc).__name__, exc)
 
     def get(self, server_name: str) -> OAuthTokenRecord | None:
         key = server_name.strip()
@@ -421,6 +421,7 @@ class MCPOAuthFlowManager:
                 flow.status = "completed"
             return True, f"Authorized '{flow.server_name}' ({record.scope or 'default scope'}). You can close this tab and return to Jaeger AI."
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_complete_callback: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             with self._lock:
                 flow.status = "error"
                 flow.error = str(exc)

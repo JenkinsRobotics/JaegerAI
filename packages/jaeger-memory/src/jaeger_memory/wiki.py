@@ -13,6 +13,9 @@ import re
 from pathlib import Path
 from typing import Any
 
+import logging
+logger = logging.getLogger(__name__)
+
 WIKI_SECTIONS: tuple[str, ...] = ("entities", "concepts", "comparisons", "queries", "notes")
 MAX_WIKI_FILES = 5_000
 MAX_WIKI_PAGE_BYTES = 2 * 1024 * 1024
@@ -63,7 +66,8 @@ class LocalWikiStore:
                     target = md.resolve()
                     target.relative_to(sec_dir.resolve())
                     entries[rel.as_posix()] = target
-                except (OSError, ValueError):
+                except (OSError, ValueError) as exc:
+                    logger.debug("_safe_entries: suppressed %s: %s", type(exc).__name__, exc)
                     continue
         return entries
 
@@ -76,7 +80,8 @@ class LocalWikiStore:
                 continue
             try:
                 st = path.stat()
-            except OSError:
+            except OSError as exc:
+                logger.debug("browse: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             pages.append({
                 "path": rel,
@@ -127,7 +132,8 @@ class LocalWikiStore:
         for rel, path in entries.items():
             try:
                 text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
+            except OSError as exc:
+                logger.debug("search: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             low = (rel + "\n" + text).lower()
             score = sum(low.count(tok) for tok in tokens) if tokens else 1

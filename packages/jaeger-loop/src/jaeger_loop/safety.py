@@ -9,6 +9,9 @@ from pathlib import Path
 
 from jaeger_contracts import Message, ToolCall
 
+import logging
+logger = logging.getLogger(__name__)
+
 _UNTRUSTED_NAMES = frozenset({"web_search", "web_extract", "browser"})
 _UNTRUSTED_PREFIXES = ("browser_", "mcp_")
 _MIN_WRAP_CHARS = 32
@@ -79,8 +82,8 @@ def paths_overlap(a: str, b: str) -> bool:
         try:
             if os.path.samefile(pa, pb):
                 return True
-        except FileNotFoundError:
-            pass
+        except FileNotFoundError as exc:
+            logger.debug("paths_overlap: suppressed %s: %s", type(exc).__name__, exc)
         left, right = str(pa.resolve()).casefold(), str(pb.resolve()).casefold()
         common = os.path.commonpath((left, right))
         return common == left or common == right

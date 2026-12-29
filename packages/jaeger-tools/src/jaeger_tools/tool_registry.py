@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from .tool_schema import ToolDef
 
+import logging
+logger = logging.getLogger(__name__)
+
 _registry: dict[str, ToolDef] = {}
 _lock = threading.RLock()
 
@@ -140,7 +143,8 @@ def _synthesize_args_model(
     sig = inspect.signature(fn)
     try:
         hints = get_type_hints(fn)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_synthesize_args_model: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         hints = {}
 
     fields: dict[str, Any] = {}

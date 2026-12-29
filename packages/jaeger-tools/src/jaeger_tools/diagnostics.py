@@ -398,7 +398,8 @@ def _run_external_python_checker(path: Path, workspace: Path | None, timeout_s: 
                         source=tool,
                     ))
                 return tool, out
-            except Exception:
+            except Exception as exc:
+                logger.debug("_run_external_python_checker: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return None
     ruff = shutil.which("ruff")
     if ruff:
@@ -426,7 +427,8 @@ def _run_external_python_checker(path: Path, workspace: Path | None, timeout_s: 
                     source="ruff",
                 ))
             return "ruff", out
-        except Exception:
+        except Exception as exc:
+            logger.debug("_run_external_python_checker: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
     return None
 
@@ -464,7 +466,8 @@ def _diagnose_typescript(path: Path, workspace: Path | None, timeout_s: float) -
             text=True,
             timeout=timeout_s,
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("_diagnose_typescript: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return None
     target_name = path.name
     out: list[Diagnostic] = []
@@ -498,7 +501,8 @@ def _diagnose_swift(path: Path, timeout_s: float) -> tuple[str, list[Diagnostic]
             text=True,
             timeout=timeout_s,
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("_diagnose_swift: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return None
     out: list[Diagnostic] = []
     for line in (proc.stderr or "").splitlines():
@@ -521,7 +525,8 @@ def _diagnose_go(path: Path, timeout_s: float) -> tuple[str, list[Diagnostic]] |
             text=True,
             timeout=timeout_s,
         )
-    except Exception:
+    except Exception as exc:
+        logger.debug("_diagnose_go: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return None
     out: list[Diagnostic] = []
     for line in (proc.stderr or "").splitlines():

@@ -23,6 +23,9 @@ from .inspectors import (
     ToolInspector,
 )
 
+import logging
+logger = logging.getLogger(__name__)
+
 HookFn = Callable[[ActionProposal], Mapping[str, Any] | None]
 
 
@@ -213,6 +216,7 @@ class PolicyEngine:
 
         except Exception as exc:
             # Strict fail-closed invariant
+            logger.debug("evaluate: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             trace.append({"check": "fail_closed", "outcome": "deny", "reason": str(exc)})
             return PolicyVerdict(
                 decision=DecisionKind.DENY,

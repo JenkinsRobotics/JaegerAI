@@ -16,6 +16,9 @@ import threading
 import time
 from typing import Any
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True)
 class RetainedSummary:
@@ -123,7 +126,8 @@ class RetainedEvidenceStore:
                         with self._lock:
                             self._mem[ev_id] = data
                         return data
-                except (OSError, json.JSONDecodeError):
+                except (OSError, json.JSONDecodeError) as exc:
+                    logger.debug("_load_record: suppressed %s: %s", type(exc).__name__, exc)
                     return None
         return None
 

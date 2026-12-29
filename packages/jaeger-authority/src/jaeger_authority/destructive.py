@@ -23,6 +23,9 @@ from typing import Any, Mapping
 
 from .canonical import SHELL_TOOL_IDS, canonical_tool_id
 
+import logging
+logger = logging.getLogger(__name__)
+
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 _WRAPPERS = frozenset({
     "sudo", "doas", "command", "builtin", "exec", "nohup", "time", "nice",
@@ -305,7 +308,8 @@ def _python_reads_stdin_as_data(args: list[str]) -> bool:
                 return False
             try:
                 tree = ast.parse(code)
-            except SyntaxError:
+            except SyntaxError as exc:
+                logger.debug("_python_reads_stdin_as_data: suppressed %s: %s", type(exc).__name__, exc)
                 return False
             blocked_calls = {
                 "exec", "eval", "compile", "__import__", "system", "popen",

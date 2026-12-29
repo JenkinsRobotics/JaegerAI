@@ -186,7 +186,8 @@ class MCPConnectionPool:
             try:
                 self._closer(handle)
                 return
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_close_handle: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return
         close_fn = getattr(handle, "close", None)
         if callable(close_fn):

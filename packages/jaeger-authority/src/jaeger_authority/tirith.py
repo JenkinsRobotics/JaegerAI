@@ -73,7 +73,8 @@ def _cfg() -> Any:
     if _config_provider is not None:
         try:
             return _config_provider()
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_cfg: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
     return None
 
@@ -154,6 +155,7 @@ def scan_command(command: str) -> ScanResult:
         _record_crash()
         return _unavailable(f"timed out after {timeout}s")
     except Exception as exc:  # noqa: BLE001
+        logger.debug("scan_command: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         _warn_once(f"tirith_spawn:{type(exc).__name__}", "tirith spawn failed: %s", exc)
         _record_crash()
         return _unavailable(str(exc))

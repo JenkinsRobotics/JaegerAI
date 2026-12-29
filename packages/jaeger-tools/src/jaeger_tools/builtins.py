@@ -52,7 +52,8 @@ _DEFAULT_URLOPEN = urllib.request.urlopen
 def _is_non_public_ip(addr: str) -> bool:
     try:
         ip = ipaddress.ip_address(addr.strip("[]"))
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("_is_non_public_ip: suppressed %s: %s", type(exc).__name__, exc)
         return False
     return bool(
         ip.is_private

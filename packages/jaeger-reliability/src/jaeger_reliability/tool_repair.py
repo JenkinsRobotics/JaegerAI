@@ -35,7 +35,8 @@ def _safe_parse_json(raw: str) -> Any | None:
         logger.debug("Suppressed exception", exc_info=True)
     try:
         return json.loads(repair_json_string(raw))
-    except Exception:
+    except Exception as exc:
+        logger.debug("_safe_parse_json: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return None
 
 
@@ -55,12 +56,12 @@ def safe_parse_tool_arguments(raw: Any) -> dict[str, Any]:
         if isinstance(parsed, list):
             return {"items": parsed}
         return {"value": parsed}
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        pass
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        logger.debug("safe_parse_tool_arguments: suppressed %s: %s", type(exc).__name__, exc)
     try:
         return repair_arguments("tool", text, None)
-    except ValueError:
-        pass
+    except ValueError as exc:
+        logger.debug("safe_parse_tool_arguments: suppressed %s: %s", type(exc).__name__, exc)
 
     extracted: dict[str, Any] = {}
     for line in text.splitlines():

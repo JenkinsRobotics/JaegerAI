@@ -11,6 +11,9 @@ from pydantic import BaseModel
 
 from .arg_coercion import coerce_args
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 def tool_result_failed(result: Any) -> bool:
     """Recognize native and MCP failure envelopes before result truncation."""
@@ -55,7 +58,8 @@ class ToolDef:
         if self.check_fn is not None:
             try:
                 return bool(self.check_fn())
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("is_available: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return False
         if self.requires_env:
             return all(os.environ.get(k) for k in self.requires_env)

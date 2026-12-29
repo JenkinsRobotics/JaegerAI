@@ -269,8 +269,8 @@ class AgentLoop:
                 window = int(env_window)
                 if window > 0:
                     return window
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logger.debug("_resolve_window: suppressed %s: %s", type(exc).__name__, exc)
         return 24_000
 
     def select_history(self, prompt: str, newest_first: Iterable[dict[str, str]]) -> list[dict[str, str]]:
@@ -492,7 +492,8 @@ class AgentLoop:
         if self._reliability is not None and hasattr(self._reliability, "resolve_tool_alias"):
             try:
                 return str(self._reliability.resolve_tool_alias(tool_name))
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("_resolve_tool_name: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return tool_name
         return tool_name
 
@@ -505,6 +506,7 @@ class AgentLoop:
             try:
                 args = self._reliability.repair_arguments(tool_name, raw_args, schema)
             except Exception as exc:
+                logger.debug("_invoke_tool: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return ToolResult(tool_name=tool_name, ok=False, error=f"Argument repair failed: {exc}")
         elif isinstance(raw_args, Mapping):
             args = dict(raw_args)
@@ -527,7 +529,8 @@ class AgentLoop:
                 # Records the tool name and ok/error type only, never arguments or results.
                 try:
                     from jaeger_events import mark, tool_span
-                except Exception:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("_invoke_tool: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     return chain(tool_name, args)
                 with tool_span(tool_name) as current:
                     result = chain(tool_name, args)

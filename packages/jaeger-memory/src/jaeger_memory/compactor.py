@@ -70,7 +70,8 @@ def _default_ledger_text() -> str:
     if _ledger_provider is not None:
         try:
             return str(_ledger_provider() or "")
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_default_ledger_text: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return ""
     return ""
 
@@ -494,7 +495,8 @@ def compact_agent(
             return False
         messages[:] = compacted
         return True
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("compact_agent: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return False
 
 

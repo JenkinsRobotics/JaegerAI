@@ -196,7 +196,8 @@ def _parse_ddg_html(body: str, limit: int) -> list[dict[str, str]]:
 def _parse_bing_rss(body: str, limit: int) -> list[dict[str, str]]:
     try:
         root = ET.fromstring(body)
-    except ET.ParseError:
+    except ET.ParseError as exc:
+        logger.debug("_parse_bing_rss: suppressed %s: %s", type(exc).__name__, exc)
         return []
     results: list[dict[str, str]] = []
     for item in root.findall("./channel/item")[:limit]:
@@ -247,16 +248,19 @@ def _search_ddgs(query: str, limit: int, timeout_s: float) -> dict[str, Any] | N
     ddgs_cls = None
     try:
         from ddgs import DDGS as ddgs_cls  # type: ignore[import-not-found]
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_search_ddgs: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         try:
             from duckduckgo_search import DDGS as ddgs_cls  # type: ignore[import-not-found]
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_search_ddgs: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
     if ddgs_cls is None:
         return None
     try:
         rows = list(ddgs_cls(timeout=int(max(3, min(timeout_s, 20)))).text(query, max_results=limit) or [])
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_search_ddgs: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
         return None
     results = [
         {

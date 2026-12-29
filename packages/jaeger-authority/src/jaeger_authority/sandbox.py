@@ -16,6 +16,9 @@ from pathlib import Path
 
 from jaeger_contracts import SandboxProfile, SandboxSpec
 
+import logging
+logger = logging.getLogger(__name__)
+
 _SEATBELT_BIN = Path("/usr/bin/sandbox-exec")
 _SEATBELT_BASE = (Path(__file__).resolve().parent / "seatbelt_base.sbpl").read_text(encoding="utf-8")
 
@@ -159,7 +162,8 @@ def _safe_exists(path: Path) -> bool:
     """Check existence without crashing when a parent sandbox denies stat()."""
     try:
         return path.exists()
-    except OSError:
+    except OSError as exc:
+        logger.debug("_safe_exists: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 

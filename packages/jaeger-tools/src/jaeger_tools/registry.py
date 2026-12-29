@@ -40,6 +40,9 @@ from .arg_coercion import coerce_args
 from .process_evidence import process_receipt
 from .process_feedback import failed_process
 
+import logging
+logger = logging.getLogger(__name__)
+
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
 _tool_session: ContextVar[str | None] = ContextVar("jaeger_builtin_tool_session", default=None)
@@ -77,7 +80,8 @@ class ToolSpec:
         if refresh or self._available_cache is None:
             try:
                 self._available_cache = bool(self.check_fn())
-            except Exception:
+            except Exception as exc:
+                logger.debug("is_available: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 self._available_cache = False
         return self._available_cache
 
@@ -307,6 +311,7 @@ class ToolRegistry:
                 try:
                     approved = bool(self._approval_handler(proposal, verdict))
                 except Exception as exc:
+                    logger.debug("execute: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                     return ToolResult(
                         tool_name=tool_name,
                         ok=False,
@@ -336,6 +341,7 @@ class ToolRegistry:
         try:
             return spec.handler(args)
         except Exception as exc:
+            logger.debug("execute: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return ToolResult(tool_name=tool_name, ok=False, error=f"{type(exc).__name__}: {exc}")
         finally:
             if sess_token is not None:

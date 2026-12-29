@@ -147,8 +147,8 @@ def _repair_bare_dirs(store: Path) -> None:
     for sub in ("refs", "refs/heads", "branches"):
         try:
             (store / sub).mkdir(parents=True, exist_ok=True)
-        except OSError:
-            pass
+        except OSError as exc:
+            logger.debug("_repair_bare_dirs: suppressed %s: %s", type(exc).__name__, exc)
 
 
 def _init_store(store: Path, working_dir: Any) -> bool:
@@ -202,6 +202,7 @@ def _init_store(store: Path, working_dir: Any) -> bool:
         )
         return True
     except Exception as exc:  # noqa: BLE001
+        logger.debug("_init_store: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         logger.warning("checkpoints: store init error: %s", exc)
         return False
 
@@ -260,7 +261,8 @@ class CheckpointManager:
         if provider is not None:
             try:
                 return bool(provider())
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("enabled: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
                 return False
         return False
 
@@ -281,6 +283,7 @@ class CheckpointManager:
         try:
             return self._take(working_dir, reason)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("ensure_checkpoint: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             logger.warning(
                 "checkpoints: snapshot failed for %s: %s", working_dir, exc
             )
@@ -370,7 +373,8 @@ class CheckpointManager:
             commit, ts, subject = parts
             try:
                 created = float(ts)
-            except ValueError:
+            except ValueError as exc:
+                logger.debug("list_checkpoints: suppressed %s: %s", type(exc).__name__, exc)
                 continue
             out.append(
                 SnapshotRecord(
@@ -414,6 +418,7 @@ class CheckpointManager:
             try:
                 safety = self._take(wd, "pre-restore safety")
             except Exception as exc:  # noqa: BLE001
+                logger.debug("restore: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
                 return False, (
                     f"pre-restore safety snapshot failed ({exc}); "
                     "nothing was changed"
@@ -441,6 +446,7 @@ class CheckpointManager:
             oldest_kept = commits[self.max_snapshots - 1]
             _git(["replace", "--force", "--graft", oldest_kept], store, wd, index)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_prune: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             logger.debug("checkpoints: prune skipped: %s", exc)
 
 

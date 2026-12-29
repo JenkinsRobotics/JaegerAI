@@ -30,30 +30,20 @@ def _resolve_builtins_attr(name: str, fallback: Any) -> Any:
     return getattr(mod, name, fallback) if mod is not None else fallback
 
 
-def register_extra_builtin_tools(
+
+def _register_web_and_code_tools(
     registry: ToolRegistry,
     *,
     _add: Callable[[ToolSpec], None],
+    include_process_tools: bool,
     ws: Path,
-    memory: Any = None,
-    workflows: Any = None,
-    include_macos: bool = True,
-    include_process_tools: bool = True,
-    allow_network: bool = False,
-    shell_timeout_s: float = 45.0,
-    _full_access: Callable[[], bool] | None = None,
-    _extra_writable: Callable[[], tuple[Path, ...]] | None = None,
+    allow_network: bool,
+    shell_timeout_s: float,
+    _full_access: Callable[[], bool] | None,
+    _extra_writable: Callable[[], tuple[Path, ...]] | None,
 ) -> None:
-    """Register web, code execution, memory/offload, workflow, and macOS Mail tools."""
-    from .builtins import (
-        _DEFAULT_URLOPEN,
-        _SAFE_WEB_OPENER,
-        _SafeRedirectHandler,
-        _first_arg,
-        _validate_public_http_url,
-    )
+    from .builtins import _DEFAULT_URLOPEN, _SAFE_WEB_OPENER, _SafeRedirectHandler, _first_arg, _validate_public_http_url
     _ = (_DEFAULT_URLOPEN, _SAFE_WEB_OPENER, _SafeRedirectHandler, _first_arg, _validate_public_http_url)
-
     # 7. web_fetch
     def _web_fetch(args: Mapping[str, Any]) -> ToolResult:
         url = str(args.get("url") or "").strip()
@@ -101,6 +91,7 @@ def register_extra_builtin_tools(
             )
             return ToolResult("web_search", True, output=json.dumps(res, ensure_ascii=False))
         except Exception as exc:  # noqa: BLE001
+            logger.debug("_web_search: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return ToolResult("web_search", False, error=str(exc))
 
     _add(ToolSpec(
@@ -198,6 +189,15 @@ def register_extra_builtin_tools(
             tags=("python", "code", "compute"),
         ))
 
+
+def _register_memory_and_workflow_tools(
+    *,
+    _add: Callable[[ToolSpec], None],
+    memory: Any,
+    workflows: Any,
+) -> None:
+    from .builtins import _first_arg
+    _ = _first_arg
     # 8. Memory + offload tools (when SqliteStateMemory attached)
     if memory is not None:
         _MEM_THREAT_RES = (
@@ -398,6 +398,12 @@ def register_extra_builtin_tools(
             tags=("workflow", "status"),
         ))
 
+
+def _register_macos_mail_tools(
+    *,
+    _add: Callable[[ToolSpec], None],
+    include_macos: bool,
+) -> None:
     # 10. macOS Mail tools (Darwin only, backed by jaeger-macos)
     if include_macos and platform.system() == "Darwin":
         try:
@@ -577,4 +583,29 @@ def register_extra_builtin_tools(
             ))
         except Exception:  # noqa: BLE001
             logger.debug("Optional macOS Mail builtin registration skipped", exc_info=True)
+
+
+def register_extra_builtin_tools(
+    registry: ToolRegistry,
+    *,
+    _add: Callable[[ToolSpec], None],
+    ws: Path,
+    memory: Any = None,
+    workflows: Any = None,
+    include_macos: bool = True,
+    include_process_tools: bool = True,
+    allow_network: bool = False,
+    shell_timeout_s: float = 45.0,
+    _full_access: Callable[[], bool] | None = None,
+    _extra_writable: Callable[[], tuple[Path, ...]] | None = None,
+) -> None:
+    """Register web, code execution, memory/offload, workflow, and macOS Mail tools."""
+    _register_web_and_code_tools(
+        registry,
+        _add=_add,
+        include_process_tools=include_process_tools, ws=ws, allow_network=allow_network,
+        shell_timeout_s=shell_timeout_s, _full_access=_full_access, _extra_writable=_extra_writable,
+    )
+    _register_memory_and_workflow_tools(_add=_add, memory=memory, workflows=workflows)
+    _register_macos_mail_tools(_add=_add, include_macos=include_macos)
 

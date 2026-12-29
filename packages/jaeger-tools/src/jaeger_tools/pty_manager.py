@@ -28,6 +28,8 @@ from typing import Any
 
 from jaeger_contracts import SandboxPort, SandboxProfile
 
+logger = logging.getLogger(__name__)
+
 try:
     import pty
 except ImportError:  # pty is Unix-only; importing the portable Gateway must still work.
@@ -174,14 +176,16 @@ class PtySessionManager:
         for _ in range(64):
             try:
                 ready, _, _ = select.select([fd], [], [], 0.05)
-            except (OSError, ValueError):
+            except (OSError, ValueError) as exc:
+                logger.debug("_flush_pending: suppressed %s: %s", type(exc).__name__, exc)
                 return
             if not ready:
                 return
             with rec.lock:
                 try:
                     chunk = os.read(fd, 65536)
-                except OSError:
+                except OSError as exc:
+                    logger.debug("_flush_pending: suppressed %s: %s", type(exc).__name__, exc)
                     return
                 if not chunk:
                     return

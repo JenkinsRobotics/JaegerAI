@@ -9,6 +9,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping, Sequence
 
+import logging
+logger = logging.getLogger(__name__)
+
 StatusProvider = Callable[[], Mapping[str, Any]]
 
 EPHEMERAL_MARKER = "[JAEGER_EPHEMERAL_STATUS]"
@@ -19,7 +22,8 @@ def build_ephemeral_status_message(providers: Sequence[StatusProvider]) -> dict[
     for fn in providers:
         try:
             data = fn() or {}
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("build_ephemeral_status_message: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             continue
         for k, v in data.items():
             if v is not None and v != "":

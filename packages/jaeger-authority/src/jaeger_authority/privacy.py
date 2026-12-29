@@ -12,6 +12,9 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Mapping, Sequence
 
+import logging
+logger = logging.getLogger(__name__)
+
 
 class DataSensitivity(str, Enum):
     PUBLIC = "public"
@@ -74,8 +77,8 @@ def classify_sensitivity(
     if explicit:
         try:
             return DataSensitivity(explicit)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.debug("classify_sensitivity: suppressed %s: %s", type(exc).__name__, exc)
 
     source = str(meta.get("source") or "").strip().lower()
     if source in ("secret_vault", "api_key", "credential", "keychain"):

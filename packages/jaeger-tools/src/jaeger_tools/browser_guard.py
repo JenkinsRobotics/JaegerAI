@@ -24,6 +24,9 @@ import time
 from typing import Any, Iterable, Mapping
 from urllib.parse import urlsplit
 
+import logging
+logger = logging.getLogger(__name__)
+
 _PROMPT_INJECTION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ignore\s+(all\s+)?(previous|prior)\s+instructions", re.IGNORECASE),
     re.compile(r"disregard\s+system\s+prompt", re.IGNORECASE),
@@ -54,7 +57,8 @@ def _is_ip_literal(host: str) -> bool:
     try:
         ipaddress.ip_address(clean)
         return True
-    except ValueError:
+    except ValueError as exc:
+        logger.debug("_is_ip_literal: suppressed %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -180,7 +184,8 @@ class SiteGotchasStore:
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("_load: suppressed %s: %s", type(exc).__name__, exc)
             return {}
 
     def _save(self, data: dict[str, list[dict[str, Any]]]) -> None:

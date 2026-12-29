@@ -162,8 +162,8 @@ class ContextGuard:
                     for t in tools
                 ]
                 chars += len(json.dumps(serialized, ensure_ascii=False, default=str))
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug("observed_call: suppressed %s: %s", type(exc).__name__, exc)
         if chars < 800:
             return
         raw_ratio = chars / float(prompt_tokens)
@@ -400,7 +400,8 @@ class ContextGuard:
         prompt = STRUCTURED_COMPACTION_INSTRUCTIONS + serialized
         try:
             out = self.summarizer(prompt)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_try_llm_digest: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
         text = str(out or "").strip()
         if not text:
@@ -601,7 +602,8 @@ class ContextGuard:
             path = d / f"{ts}_{stub}{suffix}"
             path.write_text(serialised, encoding="utf-8")
             return path
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_persist_artifact: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             return None
 
     def _serialise_result(self, result: Any) -> str:
@@ -609,7 +611,8 @@ class ContextGuard:
             return result
         try:
             return json.dumps(result, ensure_ascii=False, default=str)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("_serialise_result: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return str(result)
 
 
@@ -625,8 +628,8 @@ def _result_stub(tool_name: str, body: str) -> str:
                 error_line = (
                     f"; FAILED: {str(parsed['error']).splitlines()[0][:120]}"
                 )
-    except (ValueError, TypeError):
-        pass
+    except (ValueError, TypeError) as exc:
+        logger.debug("_result_stub: suppressed %s: %s", type(exc).__name__, exc)
     return (
         f"[{tool_name} result pruned for context — was {len(body)} chars"
         f"{error_line}{artifact}]"

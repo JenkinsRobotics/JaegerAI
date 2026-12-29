@@ -91,8 +91,8 @@ def coerce_args(args: Any, schema: dict[str, Any] | None) -> dict[str, Any]:
         if expected == "string" and isinstance(value, (dict, list)):
             try:
                 out[key] = json.dumps(value, ensure_ascii=False)
-            except (TypeError, ValueError):
-                pass
+            except (TypeError, ValueError) as exc:
+                logger.debug("coerce_args: suppressed %s: %s", type(exc).__name__, exc)
             continue
 
         if not isinstance(value, str):

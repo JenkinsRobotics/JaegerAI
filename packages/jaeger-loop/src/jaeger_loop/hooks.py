@@ -64,7 +64,8 @@ def load_shell_hooks(*config_paths: Path) -> list[ShellHookRule]:
             continue
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("load_shell_hooks: suppressed %s: %s", type(exc).__name__, exc, exc_info=True)
             continue
         if not isinstance(data, Mapping):
             continue
@@ -128,6 +129,7 @@ def run_shell_hook(
             env=env,
         )
     except Exception as exc:  # noqa: BLE001
+        logger.debug("run_shell_hook: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
         if rule.fail_closed:
             return HookOutcome(blocked=True, reason=f"Hook failed (fail_closed): {exc}", returncode=-1)
         return HookOutcome(blocked=False, reason=str(exc), returncode=-1)

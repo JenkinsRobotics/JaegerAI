@@ -330,7 +330,8 @@ def _coerce_value(val: Any, prop_schema: Mapping[str, Any], depth: int = 0) -> A
             parsed = json.loads(val)
             if isinstance(parsed, list):
                 return parsed
-        except Exception:
+        except Exception as exc:
+            logger.debug("_coerce_value: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return [val]
     if expected == "object" and isinstance(val, str):
         try:

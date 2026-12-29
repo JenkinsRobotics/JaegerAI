@@ -45,6 +45,8 @@ from .client_content import (
     extract_mcp_content,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class LiveMCPManager:
     """Manages live MCP client sessions, schema budgets, health probes, and tool calls."""
@@ -342,6 +344,7 @@ class LiveMCPManager:
         try:
             result = self._run(_invoke(), timeout=timeout)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("call_tool: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             result = {"ok": False, "error": redact_secrets(str(exc), known_secrets)}
 
         # Transparent 1-shot OAuth refresh + reconnect on expired/401 token errors
@@ -423,6 +426,7 @@ class LiveMCPManager:
             resources = self._run(_list(), timeout=timeout)
             return {"ok": True, "server": server_name, "count": len(resources), "resources": resources}
         except Exception as exc:  # noqa: BLE001
+            logger.debug("list_resources: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return {"ok": False, "server": server_name, "error": str(exc), "resources": []}
 
     def read_resource(self, server_name: str, uri: str) -> dict[str, Any]:
@@ -471,6 +475,7 @@ class LiveMCPManager:
         try:
             return self._run(_read(), timeout=timeout)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("read_resource: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return {"ok": False, "server": server_name, "uri": uri, "error": redact_secrets(str(exc), known_secrets)}
 
     def list_prompts(self, server_name: str) -> dict[str, Any]:
@@ -538,6 +543,7 @@ class LiveMCPManager:
             prompts = self._run(_list(), timeout=timeout)
             return {"ok": True, "server": server_name, "count": len(prompts), "prompts": prompts}
         except Exception as exc:  # noqa: BLE001
+            logger.debug("list_prompts: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return {"ok": False, "server": server_name, "error": str(exc), "prompts": []}
 
     def get_prompt(
@@ -572,6 +578,7 @@ class LiveMCPManager:
         try:
             return self._run(_get(), timeout=timeout)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("get_prompt: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return {"ok": False, "server": server_name, "prompt": prompt_name, "error": str(exc)}
 
     async def _disconnect_one(self, name: str) -> None:
