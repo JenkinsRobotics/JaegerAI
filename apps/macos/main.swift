@@ -16,6 +16,14 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     private var webView: WKWebView?
     private var themeBridge: ThemeBridge?
     private var gatewayStatusMenuItem: NSMenuItem?
+    private var gatewayHealthMenuItem: NSMenuItem?
+    private var restartGatewayMenuItem: NSMenuItem?
+    private var saveCrashReportsMenuItems: [NSMenuItem] = []
+    private var autoUpdateMenuItems: [NSMenuItem] = []
+    private let crashReporter = CrashReporter()
+    private lazy var crashViewer = CrashReportViewer(reporter: crashReporter)
+    private let updater = AppUpdater()
+    private var healthMonitor: GatewayHealthMonitor?
     private static let iconKey = "JaegerSelectedAppIcon"
     private static let iconChoices: [(title: String, resource: String)] = [
         ("Jenkins Shield (White)", "AppIcon"),
@@ -32,11 +40,16 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        crashReporter.installIfEnabled()
         applySavedAppIcon()
         installMainMenu()
         if let services {
             retryUntil = Date().addingTimeInterval(30)
             startup = Task.detached { services.start() }
+            startHealthMonitor(services: services)
+        }
+        if updater.autoCheckEnabled && updater.isConfigured {
+            checkForUpdates(interactive: false)
         }
         let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(systemSymbolName: "j.circle.fill", accessibilityDescription: "JaegerAI")
@@ -58,6 +71,19 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "Jaeger AI")
         appMenu.addItem(withTitle: "About Jaeger AI", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let updateItem = appMenu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdatesClicked), keyEquivalent: "")
+        updateItem.target = self
+        let autoUpdateItem = appMenu.addItem(withTitle: "Automatically Check for Updates", action: #selector(toggleAutoUpdates(_:)), keyEquivalent: "")
+        autoUpdateItem.target = self
+        autoUpdateItem.state = updater.autoCheckEnabled ? .on : .off
+        autoUpdateMenuItems.append(autoUpdateItem)
+        appMenu.addItem(.separator())
+        let crashViewerItem = appMenu.addItem(withTitle: "Crash Reports…", action: #selector(showCrashReports), keyEquivalent: "")
+        crashViewerItem.target = self
+        let saveCrashItem = appMenu.addItem(withTitle: "Save Crash Reports (Local Only)", action: #selector(toggleCrashReports(_:)), keyEquivalent: "")
+        saveCrashItem.target = self
+        saveCrashItem.state = crashReporter.isEnabled ? .on : .off
+        saveCrashReportsMenuItems.append(saveCrashItem)
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Jaeger AI", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -131,10 +157,28 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         gwInfo.isEnabled = false
         menu.addItem(gwInfo)
         self.gatewayStatusMenuItem = gwInfo
+        let healthItem = NSMenuItem(
+            title: services != nil ? GatewayHealthState.starting.menuTitle : "Health: Remote",
+            action: nil,
+            keyEquivalent: ""
+        )
+        healthItem.isEnabled = false
+        if services != nil {
+            healthItem.image = NSImage(systemSymbolName: GatewayHealthState.starting.symbolName, accessibilityDescription: "Gateway Health")
+        }
+        menu.addItem(healthItem)
+        self.gatewayHealthMenuItem = healthItem
+        let restartItem = menu.addItem(withTitle: "Restart Gateway", action: #selector(restartGatewayClicked), keyEquivalent: "")
+        restartItem.target = self
+        restartItem.isEnabled = (services != nil)
+        self.restartGatewayMenuItem = restartItem
+        menu.addItem(.separator())
         for (title, action, key) in [
             ("Open JaegerAI", #selector(showWindow), ""),
             ("Connect to Self-Hosted Gateway…", #selector(connectGateway), ""),
             ("Settings…", #selector(awakeSettings), ""),
+            ("Crash Reports…", #selector(showCrashReports), ""),
+            ("Check for Updates…", #selector(checkForUpdatesClicked), ""),
             ("Open in Browser", #selector(openBrowser), ""),
             ("Reload", #selector(reloadWindow), "r"),
         ] {
@@ -284,7 +328,113 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         }
     }
 
+    private func startHealthMonitor(services: LocalServices) {
+        guard GatewayConfig.isLoopback(gateway) else { return }
+        healthMonitor?.stop()
+        let monitor = GatewayHealthMonitor(
+            gateway: gateway,
+            restartGateway: { services.start() },
+            onStateChange: { [weak self] state in
+                DispatchQueue.main.async {
+                    self?.applyHealthState(state)
+                }
+            }
+        )
+        healthMonitor = monitor
+        monitor.start()
+    }
+
+    private func applyHealthState(_ state: GatewayHealthState) {
+        gatewayHealthMenuItem?.title = state.menuTitle
+        gatewayHealthMenuItem?.image = NSImage(
+            systemSymbolName: state.symbolName,
+            accessibilityDescription: state.menuTitle
+        )
+        statusItem?.button?.toolTip = "\(windowTitle(for: gateway)) — \(state.menuTitle)"
+    }
+
+    @objc private func restartGatewayClicked() {
+        guard let monitor = healthMonitor else { return }
+        retryUntil = Date().addingTimeInterval(30)
+        monitor.manualRestart()
+    }
+
+    @objc private func showCrashReports() {
+        crashViewer.show()
+    }
+
+    @objc private func toggleCrashReports(_ sender: NSMenuItem) {
+        let next = !crashReporter.isEnabled
+        crashReporter.isEnabled = next
+        for item in saveCrashReportsMenuItems {
+            item.state = next ? .on : .off
+        }
+    }
+
+    @objc private func toggleAutoUpdates(_ sender: NSMenuItem) {
+        let next = !updater.autoCheckEnabled
+        updater.autoCheckEnabled = next
+        for item in autoUpdateMenuItems {
+            item.state = next ? .on : .off
+        }
+    }
+
+    @objc private func checkForUpdatesClicked() {
+        checkForUpdates(interactive: true)
+    }
+
+    private func checkForUpdates(interactive: Bool) {
+        guard updater.isConfigured else {
+            if interactive {
+                let alert = NSAlert()
+                alert.messageText = "Updates Not Configured"
+                alert.informativeText = "No update feed (SUFeedURL) or Ed25519 signing key (SUPublicEDKey) is configured in this build."
+                alert.alertStyle = .informational
+                alert.addButton(withTitle: "OK")
+                alert.runModal()
+            }
+            return
+        }
+        Task { @MainActor in
+            do {
+                let result = try await updater.fetchAndCheck()
+                switch result {
+                case .updateAvailable(let item):
+                    let alert = NSAlert()
+                    alert.messageText = "Jaeger AI \(item.shortVersion) Available"
+                    alert.informativeText = "\(item.releaseNotes.isEmpty ? "A newer signed release is available." : item.releaseNotes)\n\nJaeger AI will not replace itself automatically. Open the download link in your browser?"
+                    alert.alertStyle = .informational
+                    alert.addButton(withTitle: "Download…")
+                    alert.addButton(withTitle: "Later")
+                    if alert.runModal() == .alertFirstButtonReturn {
+                        NSWorkspace.shared.open(item.enclosureURL)
+                    }
+                case .upToDate(let current, _):
+                    if interactive {
+                        let alert = NSAlert()
+                        alert.messageText = "Jaeger AI is Up to Date"
+                        alert.informativeText = "You are running version \(current)."
+                        alert.alertStyle = .informational
+                        alert.addButton(withTitle: "OK")
+                        alert.runModal()
+                    }
+                }
+            } catch {
+                log.error("Update check failed: \(error.localizedDescription, privacy: .public)")
+                if interactive {
+                    let alert = NSAlert()
+                    alert.messageText = "Update Check Failed"
+                    alert.informativeText = error.localizedDescription
+                    alert.alertStyle = .warning
+                    alert.addButton(withTitle: "OK")
+                    alert.runModal()
+                }
+            }
+        }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        healthMonitor?.stop()
         guard let services else { return .terminateNow }
         retryUntil = .distantPast
         Task { @MainActor in
