@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from jaeger_models.fallback_chain import FallbackStep
 from jaeger_models.optional_providers import OPTIONAL_PROVIDER_SPECS
@@ -177,14 +177,29 @@ def _validate_provider(
         errs.append(f"provider id {entry.id!r} must match {_SLUG_RE.pattern}")
     if entry.kind not in VALID_PROVIDER_KINDS:
         errs.append(f"provider {entry.id!r} has invalid kind {entry.kind!r}")
-    if entry.kind == "local":
-        backend = entry.backend.strip().lower()
-        if backend in DISALLOWED_LOCAL_BACKENDS:
-            errs.append(f"provider {entry.id!r} uses disallowed local backend {backend!r}; use MLX/oMLX only")
-        elif backend not in VALID_LOCAL_BACKENDS:
-            errs.append(f"local provider {entry.id!r} backend must be one of {sorted(VALID_LOCAL_BACKENDS)}")
-    if entry.base_url and not _validate_url(entry.base_url):
-        errs.append(f"provider {entry.id!r} has invalid base_url {entry.base_url!r}")
+    backend = entry.backend.strip().lower()
+    if "ollama" in entry.id.strip().lower():
+        errs.append(f"provider id {entry.id!r} refers to disallowed provider ollama; use MLX/oMLX only")
+    backend_disallowed = "ollama" in backend or backend in DISALLOWED_LOCAL_BACKENDS
+    if backend_disallowed:
+        errs.append(f"provider {entry.id!r} uses disallowed local backend {backend!r}; use MLX/oMLX only")
+    if entry.kind == "local" and not backend_disallowed and backend not in VALID_LOCAL_BACKENDS:
+        errs.append(f"local provider {entry.id!r} backend must be one of {sorted(VALID_LOCAL_BACKENDS)}")
+    if "ollama" in entry.api_key_env.strip().lower():
+        errs.append(f"provider {entry.id!r} api_key_env refers to disallowed provider ollama; use MLX/oMLX only")
+    if any(m.strip().lower().startswith(("ollama:", "ollama/", "ollama_cloud:", "ollama_cloud/")) for m in entry.models):
+        errs.append(f"provider {entry.id!r} declares disallowed ollama models; use MLX/oMLX only")
+    if entry.base_url:
+        if not _validate_url(entry.base_url):
+            errs.append(f"provider {entry.id!r} has invalid base_url {entry.base_url!r}")
+        else:
+            try:
+                port = urlparse(entry.base_url).port
+            except ValueError as exc:
+                errs.append(f"provider {entry.id!r} has invalid base_url {entry.base_url!r}: {exc}")
+                port = None
+            if "ollama" in unquote(entry.base_url).lower() or port == 11434:
+                errs.append(f"provider {entry.id!r} base_url refers to disallowed provider ollama; use MLX/oMLX only")
     if entry.api_key_env and not _ENV_VAR_RE.match(entry.api_key_env):
         errs.append(f"provider {entry.id!r} has invalid api_key_env {entry.api_key_env!r}")
     if not entry.capabilities:
@@ -228,6 +243,8 @@ def validate_provider_config(
         errors.append("health_policy.probe_timeout_s must be in (0, 60]")
 
     for pid, entry in config.providers.items():
+        if "ollama" in str(pid).lower() and "ollama" not in entry.id.lower():
+            errors.append(f"provider key {pid!r} refers to disallowed provider ollama; use MLX/oMLX only")
         if pid != entry.id:
             errors.append(f"provider key {pid!r} does not match entry.id {entry.id!r}")
         errors.extend(_validate_provider(entry, usage_registry=usage_registry))

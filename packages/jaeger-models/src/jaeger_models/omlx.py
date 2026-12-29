@@ -9,6 +9,7 @@ Supports:
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import os
@@ -233,18 +234,30 @@ def list_resident_omlx_models(
     base_url: str | None = None,
     api_key: str | None = None,
     timeout_s: float = 2.5,
+    strict: bool = False,
 ) -> list[dict[str, Any]]:
     """Query oMLX `GET /admin/api/models` for currently loaded models.
 
     Returns `[]` if oMLX is not running on the configured port.
+    In strict mode, only an HTTP 200 response can return an empty list successfully.
     Raises `ResidencyProbeError` if oMLX IS running but refuses/fails the admin status probe.
     """
     root = resolve_omlx_base_url(base_url)
     req = urllib.request.Request(f"{root}/admin/api/models", headers=_omlx_headers(api_key), method="GET")
     try:
         with _urlopen(req, timeout=timeout_s) as resp:
+            if strict:
+                status = resp.getcode()
+                if status != 200:
+                    raise ResidencyProbeError(
+                        "omlx",
+                        f"oMLX admin residency probe returned HTTP {status}",
+                        status_code=status,
+                    )
             raw = resp.read().decode("utf-8", errors="replace")
             data = json.loads(raw) if raw.strip() else {}
+            if strict and not isinstance(data, (Mapping, list)):
+                raise ValueError("expected a JSON object or list")
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:240]
         hint = " Set OMLX_API_KEY to the main admin key." if exc.code in (401, 403) else ""
@@ -254,8 +267,12 @@ def list_resident_omlx_models(
             status_code=exc.code,
         ) from exc
     except (urllib.error.URLError, OSError, TimeoutError, socket.timeout) as exc:
-        if _is_server_not_running_error(exc):
+        if not strict and _is_server_not_running_error(exc):
             return []
+        raise ResidencyProbeError("omlx", f"oMLX residency probe failed: {exc}") from exc
+    except http.client.HTTPException as exc:
+        if not strict:
+            raise
         raise ResidencyProbeError("omlx", f"oMLX residency probe failed: {exc}") from exc
     except ValueError as exc:
         raise ResidencyProbeError("omlx", f"oMLX returned invalid JSON on /admin/api/models: {exc}") from exc
