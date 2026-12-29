@@ -120,6 +120,23 @@ def _settle_bot_exchange(
         return None
 
 
+def _resolve_exchange_target(rt: Any, src: str, dst: str, origin_session: str) -> tuple[str, Any]:
+    origin_sid = resolve_exchange_origin(rt, src=src, dst=dst, explicit_origin=origin_session)
+    target_bot = None if dst == "chief" else rt.bot_roster.get(dst)
+    if dst != "chief" and target_bot is None:
+        raise RoutineError("unknown_bot", f"Target bot '@{dst}' not found in roster.", status=404)
+    if target_bot is not None and not getattr(target_bot, "enabled", True):
+        raise RoutineError("bot_disabled", f"Target bot '@{dst}' is disabled.", status=409)
+    if src == "chief" and rt.bot_exchanges.count_outstanding("chief", origin_session=origin_sid) >= MAX_PEER_FAN_OUT:
+        raise RoutineError(
+            "fan_out_limit",
+            f"Coordinator reached max outstanding peer fan-out ({MAX_PEER_FAN_OUT}).",
+            status=429,
+        )
+
+    return origin_sid, target_bot
+
+
 def send_async_bot_message(
     rt: Any,
     *,
@@ -167,18 +184,7 @@ def send_async_bot_message(
             status=429,
         )
 
-    origin_sid = resolve_exchange_origin(rt, src=src, dst=dst, explicit_origin=origin_session)
-    target_bot = None if dst == "chief" else rt.bot_roster.get(dst)
-    if dst != "chief" and target_bot is None:
-        raise RoutineError("unknown_bot", f"Target bot '@{dst}' not found in roster.", status=404)
-    if target_bot is not None and not getattr(target_bot, "enabled", True):
-        raise RoutineError("bot_disabled", f"Target bot '@{dst}' is disabled.", status=409)
-    if src == "chief" and rt.bot_exchanges.count_outstanding("chief", origin_session=origin_sid) >= MAX_PEER_FAN_OUT:
-        raise RoutineError(
-            "fan_out_limit",
-            f"Coordinator reached max outstanding peer fan-out ({MAX_PEER_FAN_OUT}).",
-            status=429,
-        )
+    origin_sid, target_bot = _resolve_exchange_target(rt, src, dst, origin_session)
 
     history = ""
     if assignment_key:
