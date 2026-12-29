@@ -92,8 +92,95 @@ RULE_DOCS: dict[str, tuple[str, str]] = {
         f"file exceeds {MAX_FILE_LINES} lines",
         "Split cohesive sub-responsibilities into sibling modules under the package.",
     ),
+    "JH010": (
+        "Forbidden inline JH009 (800-line) waiver",
+        "Remove '# health: allow JH009' and split the module into cohesive siblings <=800 lines.",
+    ),
 }
 
+
+# Shrinking allowlists for remaining other-lane legacy debt (Score-Raise Wave Lane B).
+# Owned/cleaned paths have an enforced ceiling of 0 and may never be added here.
+LEGACY_JH009_WAIVER_ALLOWLIST: frozenset[str] = frozenset({
+    "packages/jaeger-gateway/src/jaeger_gateway/mail_steward_service.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/plugin_runtime.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_autonomy_board.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_canonical_ws.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_team_service.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/vault.py",
+    "packages/jaeger-gateway/src/jaeger_gateway/web_push.py",
+    "packages/jaeger-models/src/jaeger_models/provider_telemetry.py",
+    "packages/jaeger-orchestration/src/jaeger_orchestration/routines.py",
+})
+
+LEGACY_JH001_ALLOWLIST: dict[str, int] = {
+    "packages/jaeger-acp/src/jaeger_acp/bridge.py": 1,
+    "packages/jaeger-acp/src/jaeger_acp/client.py": 1,
+    "packages/jaeger-acp/src/jaeger_acp/registry.py": 1,
+    "packages/jaeger-acp/src/jaeger_acp/worktree.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/auth.py": 3,
+    "packages/jaeger-gateway/src/jaeger_gateway/authorized_tasks.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/browser_manager.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/checkpoint_repo.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/checkpoints.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/coordinator.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/global_events.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/modules.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_http_compat.py": 4,
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_media_compat.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/nexus_screen_helpers.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/permissions.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_droid_os.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_helpers.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_nexus_compat.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_runs_ws.py": 5,
+    "packages/jaeger-gateway/src/jaeger_gateway/routes_sessions.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/approval_coordinator.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/artifacts_research_service.py": 5,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/assignment_coordinator.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/bot_dm_service.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/channel_bridge_service.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/health_restart_service.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/memory_wiki_service.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/model_catalog_service.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/serve_launcher.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/system_soak_service.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/tool_apple_integration.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_context_builder.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_runner.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/vision_camera_service.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/schedule_repo.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/sse_middleware.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/store_db.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/stream.py": 2,
+    "packages/jaeger-gateway/src/jaeger_gateway/supervised_browser.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/tool_workspace.py": 1,
+    "packages/jaeger-gateway/src/jaeger_gateway/watch_along.py": 2,
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts/node.py": 1,
+    "packages/jaeger-kokoro-tts/jaeger_kokoro_tts/persistent_player.py": 3,
+    "packages/jaeger-models/src/jaeger_models/fallback_chain.py": 1,
+    "packages/jaeger-models/src/jaeger_models/llama_server.py": 1,
+    "packages/jaeger-models/src/jaeger_models/local_budget.py": 2,
+    "packages/jaeger-models/src/jaeger_models/local_engine.py": 3,
+    "packages/jaeger-models/src/jaeger_models/provider_config.py": 4,
+    "packages/jaeger-models/src/jaeger_models/provider_telemetry.py": 6,
+    "packages/jaeger-orchestration/src/jaeger_orchestration/deep_research.py": 3,
+    "packages/jaeger-orchestration/src/jaeger_orchestration/roster.py": 1,
+    "packages/jaeger-orchestration/src/jaeger_orchestration/sysmon.py": 2,
+    "packages/jaeger-skills/src/jaeger_skills/merge.py": 1,
+    "packages/jaeger-skills/src/jaeger_skills/skill_linter.py": 1,
+    "packages/jaeger-skills/src/jaeger_skills/skills_ast_audit.py": 2,
+    "packages/jaeger-skills/src/jaeger_skills/skills_guard.py": 3,
+    "packages/jaeger-skills/src/jaeger_skills/skills_guard_credentials.py": 1,
+    "packages/jaeger-skills/src/jaeger_skills/workspace.py": 1,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/cli.py": 1,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/_base.py": 3,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/continuous/pipeline.py": 1,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/two_pass/pipeline.py": 1,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/engine/window/pipeline.py": 1,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/node.py": 1,
+    "packages/jaeger-whisper-stt/jaeger_whisper_stt/offline.py": 1,
+}
 
 @dataclass(frozen=True)
 class Finding:
@@ -285,6 +372,18 @@ def analyze_source(source: str, rel_path: str) -> list[Finding]:
     findings: list[Finding] = []
     lines = source.splitlines()
 
+    for lineno_idx, raw_line in enumerate(lines, start=1):
+        m_w = _WAIVER_RE.search(raw_line)
+        if m_w and "JH009" in {t.upper() for t in re.split(r"[,\s]+", m_w.group(1).strip()) if t}:
+            if rel_path not in LEGACY_JH009_WAIVER_ALLOWLIST:
+                findings.append(
+                    Finding(
+                        rel_path,
+                        lineno_idx,
+                        "JH010",
+                        "inline JH009 (800-line) waiver is forbidden outside legacy allowlist",
+                    )
+                )
     if len(lines) > MAX_FILE_LINES and "JH009" not in _waived_rules_for_line(lines, 1):
         findings.append(Finding(rel_path, 1, "JH009", f"file has {len(lines)} lines (limit {MAX_FILE_LINES})"))
 
@@ -374,7 +473,12 @@ def compare_against_baseline(
     for rel_path, rule_counts in sorted(counts.items()):
         file_base = baseline.get(rel_path, {})
         for rule, current in sorted(rule_counts.items()):
-            cap = int(file_base.get(rule, 0))
+            if rule == "JH010":
+                cap = 0
+            elif rule == "JH001":
+                cap = min(int(file_base.get(rule, 0)), int(LEGACY_JH001_ALLOWLIST.get(rel_path, 0)))
+            else:
+                cap = int(file_base.get(rule, 0))
             if current > cap:
                 # Report the excess findings (or all findings for a brand-new violation).
                 regressions.extend(by_file_rule[(rel_path, rule)][cap:])
