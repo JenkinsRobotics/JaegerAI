@@ -12,12 +12,17 @@ Standalone ModelProfile catalog, local-first + auxiliary router, sticky fallback
 - `src/jaeger_models/catalog.py`
 - `src/jaeger_models/preflight.py`
 - `src/jaeger_models/fallback_chain.py`
+- `src/jaeger_models/provider_schema.py`
+- `src/jaeger_models/provider_health.py`
+- `src/jaeger_models/mlx_discovery.py`
+- `src/jaeger_models/provider_usage.py`
+- `src/jaeger_models/task_router.py`
 - `tests/`: package unit tests.
 - `pyproject.toml`: package metadata and declared dependencies.
 
 ## Public API
 
-Exported from `jaeger_models` (`__all__`, 197 names): `PreflightGate`.
+Exported from `jaeger_models` (`__all__`, 236 names): `PreflightGate`.
 
 ## Dependencies and boundaries
 

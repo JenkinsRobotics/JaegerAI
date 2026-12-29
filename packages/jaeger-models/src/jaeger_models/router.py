@@ -265,7 +265,7 @@ class StickyFallbackModel:
 
 
 class ModelRouter:
-    """Routes primary, auxiliary (compression/classify), and privacy-gated turns."""
+    """Routes primary, per-task (chat/code/vision/voice), auxiliary, and privacy-gated turns."""
 
     def __init__(
         self,
@@ -274,26 +274,33 @@ class ModelRouter:
         auxiliary: ModelPort | None = None,
         local_only_model: ModelPort | None = None,
         catalog: ModelCatalog | None = None,
+        task_models: Mapping[str, ModelPort] | None = None,
     ) -> None:
         self._primary = primary
         self._auxiliary = auxiliary or primary
         self._local = local_only_model
         self._catalog = catalog or ModelCatalog()
+        self._task_models: dict[str, ModelPort] = {
+            str(k).strip().lower(): v for k, v in (task_models or {}).items()
+        }
 
     @property
     def name(self) -> str:
         return f"router({self._primary.name})"
 
     def select(self, *, task_kind: str = "primary", sensitive: bool = False) -> ModelPort:
+        tk = str(task_kind or "primary").strip().lower()
         if sensitive:
             if self._local is not None:
                 return self._local
-            # Fail closed on sensitive egress if primary is cloud-only
-            if not self._primary.profile(self._primary.name).local_only:
+            candidate = self._task_models.get(tk, self._primary)
+            if not candidate.profile(candidate.name).local_only:
                 raise PermissionError("Sensitive turn blocked: no local-only model configured.")
-            return self._primary
-        if task_kind in ("compact", "classify", "title", "auxiliary"):
+            return candidate
+        if tk in ("compact", "classify", "title", "auxiliary"):
             return self._auxiliary
+        if tk in self._task_models:
+            return self._task_models[tk]
         return self._primary
 
     def profile(self, model_id: str) -> ModelProfile:
