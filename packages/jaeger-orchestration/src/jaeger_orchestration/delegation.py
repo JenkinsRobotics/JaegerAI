@@ -1,0 +1,257 @@
+"""Hermes-style sub-agent delegation contracts: isolated context, bounded budgets, structured results.
+
+Provides:
+- ToolBudget: clamped step, tool-call, wall-time, and optional token ceilings.
+- DelegationContext: isolated sub-agent handoff boundary (no inherited mutable chat history).
+- DelegationRequest: typed bundle of context + budget for SubagentOrchestrator.delegate().
+- DelegationResult: normalized, bounded structured result handed back to the parent agent.
+"""
+
+from __future__ import annotations
+
+import inspect
+from dataclasses import dataclass, field
+from typing import Any, Literal, Mapping, Sequence
+
+from .plan_artifacts import MAX_EXCERPT_LEN, MAX_SUMMARY_LEN, sanitize_artifact_text
+
+WorkspaceMode = Literal["inherit", "read_only", "worktree"]
+DelegationStatus = Literal["completed", "failed", "cancelled", "budget_exhausted"]
+
+MAX_STEPS_CEILING = 100
+MAX_TOOL_CALLS_CEILING = 200
+MAX_WALL_SECONDS_CEILING = 3600.0
+MIN_WALL_SECONDS = 5.0
+MAX_FINDINGS = 12
+MAX_ARTIFACTS_TOUCHED = 30
+
+
+@dataclass(frozen=True)
+class ToolBudget:
+    """Bounded execution budget enforced on delegated sub-agents."""
+
+    max_steps: int = 24
+    max_tool_calls: int = 48
+    max_wall_seconds: float = 300.0
+    max_tokens: int | None = None
+
+    def bounded(self, *, is_read_only: bool = False) -> ToolBudget:
+        """Return a clamped ToolBudget, tightening tool calls for read-only workers."""
+        steps = max(1, min(int(self.max_steps), MAX_STEPS_CEILING))
+        tool_cap = 48 if is_read_only else MAX_TOOL_CALLS_CEILING
+        tools = max(1, min(int(self.max_tool_calls), tool_cap))
+        wall = max(MIN_WALL_SECONDS, min(float(self.max_wall_seconds), MAX_WALL_SECONDS_CEILING))
+        tokens = None if self.max_tokens is None else max(256, int(self.max_tokens))
+        return ToolBudget(
+            max_steps=steps,
+            max_tool_calls=tools,
+            max_wall_seconds=wall,
+            max_tokens=tokens,
+        )
+
+    def to_run_kwargs(self, run_sig: inspect.Signature) -> dict[str, Any]:
+        """Map budget fields onto loop.run_turn keyword arguments accepted by run_sig."""
+        kwargs: dict[str, Any] = {}
+        if "max_steps" in run_sig.parameters:
+            kwargs["max_steps"] = self.max_steps
+        if "max_tool_calls" in run_sig.parameters:
+            kwargs["max_tool_calls"] = self.max_tool_calls
+        if "max_wall_seconds" in run_sig.parameters:
+            kwargs["max_wall_seconds"] = self.max_wall_seconds
+        if "max_tokens" in run_sig.parameters and self.max_tokens is not None:
+            kwargs["max_tokens"] = self.max_tokens
+        return kwargs
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "max_steps": self.max_steps,
+            "max_tool_calls": self.max_tool_calls,
+            "max_wall_seconds": self.max_wall_seconds,
+            "max_tokens": self.max_tokens,
+        }
+
+
+@dataclass(frozen=True)
+class DelegationContext:
+    """Isolated context boundary handed to a delegated sub-agent."""
+
+    task: str
+    role: str
+    parent_id: str = "coordinator"
+    goal_id: str = ""
+    plan_id: str = ""
+    step_id: str = ""
+    depth: int = 1
+    isolated_memory: bool = True
+    context_summary: str = ""
+    allowed_tools: tuple[str, ...] = ()
+    denied_tools: tuple[str, ...] = ()
+    workspace_mode: WorkspaceMode = "inherit"
+
+    def build_isolated_prompt(self) -> str:
+        """Build a clean child prompt containing only explicit handoff context and the task."""
+        clean_task = str(self.task or "").strip()
+        clean_summary = sanitize_artifact_text(self.context_summary, max_len=MAX_EXCERPT_LEN)
+        if not clean_summary:
+            return clean_task
+        return f"[Isolated Handoff Context]\n{clean_summary}\n\n[Task]\n{clean_task}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "role": self.role,
+            "parent_id": self.parent_id,
+            "goal_id": self.goal_id,
+            "plan_id": self.plan_id,
+            "step_id": self.step_id,
+            "depth": self.depth,
+            "isolated_memory": self.isolated_memory,
+            "context_summary": sanitize_artifact_text(self.context_summary, max_len=MAX_EXCERPT_LEN),
+            "allowed_tools": list(self.allowed_tools),
+            "denied_tools": list(self.denied_tools),
+            "workspace_mode": self.workspace_mode,
+        }
+
+
+@dataclass(frozen=True)
+class DelegationRequest:
+    """Typed delegation request pairing isolated context with a bounded tool budget."""
+
+    context: DelegationContext
+    budget: ToolBudget = field(default_factory=ToolBudget)
+    title: str = ""
+    is_autonomous: bool = False
+    user_request: str | None = None
+
+
+def _string_tuple(raw: Any, *, max_items: int, max_len: int = MAX_SUMMARY_LEN) -> tuple[str, ...]:
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    out: list[str] = []
+    for item in raw:
+        text = sanitize_artifact_text(item, max_len=max_len)
+        if text:
+            out.append(text)
+        if len(out) >= max_items:
+            break
+    return tuple(out)
+
+
+@dataclass(frozen=True)
+class DelegationResult:
+    """Structured, bounded result returned from a delegated sub-agent to its parent."""
+
+    agent_id: str
+    role: str
+    parent_id: str
+    plan_id: str
+    step_id: str
+    goal_id: str
+    status: DelegationStatus
+    verdict: str
+    summary: str
+    findings: tuple[str, ...] = ()
+    artifacts_touched: tuple[str, ...] = ()
+    verification: Mapping[str, Any] = field(default_factory=dict)
+    budget_used: Mapping[str, Any] = field(default_factory=dict)
+    error: str = ""
+
+    @classmethod
+    def from_raw_result(
+        cls,
+        raw: Mapping[str, Any],
+        *,
+        agent_id: str,
+        context: DelegationContext,
+        budget: ToolBudget,
+        elapsed_s: float,
+    ) -> DelegationResult:
+        """Normalize a raw loop result into a structured DelegationResult."""
+        verdict = str(raw.get("verdict") or "").strip().lower()
+        steps_used = int(raw.get("steps") or 0)
+        tool_calls_raw = raw.get("tool_calls")
+        if isinstance(tool_calls_raw, Sequence) and not isinstance(tool_calls_raw, (str, bytes)):
+            tool_calls_used = len(tool_calls_raw)
+        else:
+            tool_calls_used = int(raw.get("tool_calls_count") or 0)
+
+        over_budget = (
+            verdict == "budget_exhausted"
+            or steps_used > budget.max_steps
+            or tool_calls_used > budget.max_tool_calls
+            or elapsed_s > budget.max_wall_seconds
+        )
+        raw_status = str(raw.get("status") or "").strip().lower()
+        if raw_status == "cancelled" or verdict == "cancelled":
+            status: DelegationStatus = "cancelled"
+        elif over_budget:
+            status = "budget_exhausted"
+            if not verdict:
+                verdict = "budget_exhausted"
+        elif raw_status == "failed" or raw.get("ok") is False or verdict in {
+            "incomplete", "error", "failed", "loop_halted", "interrupted",
+        }:
+            status = "failed"
+        else:
+            status = "completed"
+
+        findings = _string_tuple(raw.get("findings"), max_items=MAX_FINDINGS)
+        artifacts = _string_tuple(
+            raw.get("artifacts_touched") or raw.get("files_changed") or raw.get("artifacts"),
+            max_items=MAX_ARTIFACTS_TOUCHED,
+            max_len=160,
+        )
+        ver_map = dict(raw["verification"]) if isinstance(raw.get("verification"), Mapping) else {}
+        summary = sanitize_artifact_text(raw.get("summary") or raw.get("content") or "", max_len=MAX_EXCERPT_LEN)
+        error = sanitize_artifact_text(raw.get("error") or "", max_len=MAX_SUMMARY_LEN)
+
+        return cls(
+            agent_id=agent_id,
+            role=context.role,
+            parent_id=context.parent_id,
+            plan_id=context.plan_id,
+            step_id=context.step_id,
+            goal_id=context.goal_id,
+            status=status,
+            verdict=verdict or status,
+            summary=summary,
+            findings=findings,
+            artifacts_touched=artifacts,
+            verification=ver_map,
+            budget_used={
+                "steps": steps_used,
+                "max_steps": budget.max_steps,
+                "tool_calls": tool_calls_used,
+                "max_tool_calls": budget.max_tool_calls,
+                "elapsed_s": round(max(0.0, float(elapsed_s)), 3),
+                "max_wall_seconds": budget.max_wall_seconds,
+            },
+            error=error,
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "agent_id": self.agent_id,
+            "role": self.role,
+            "parent_id": self.parent_id,
+            "plan_id": self.plan_id,
+            "step_id": self.step_id,
+            "goal_id": self.goal_id,
+            "status": self.status,
+            "verdict": self.verdict,
+            "summary": self.summary,
+            "findings": list(self.findings),
+            "artifacts_touched": list(self.artifacts_touched),
+            "verification": dict(self.verification),
+            "budget_used": dict(self.budget_used),
+            "error": self.error,
+        }
+
+
+__all__ = [
+    "DelegationContext",
+    "DelegationRequest",
+    "DelegationResult",
+    "DelegationStatus",
+    "ToolBudget",
+    "WorkspaceMode",
+]

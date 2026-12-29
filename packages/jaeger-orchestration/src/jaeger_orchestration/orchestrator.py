@@ -30,6 +30,9 @@ from typing import Any
 
 from jaeger_contracts import EventBusPort, ExecutionLoopPort, SandboxProfile
 
+from .delegation import DelegationContext, DelegationRequest, DelegationResult, ToolBudget
+from .step_run_links import link_run_to_step, unlink_run_from_step
+
 
 _BARE_INTENT_CLAUSE_RE = re.compile(
     r"^(?:(?:i(?:['’]ll| will)|let me|i am going to|i['’]m going to)\s+)"
@@ -212,6 +215,7 @@ class SubagentOrchestrator:
         self._profiles: dict[str, SandboxProfile | None] = {}
         self._agents: dict[str, dict[str, Any]] = {}
         self._live_mailboxes: dict[str, Any] = {}
+        self._delegation_results: dict[str, DelegationResult] = {}
 
     @property
     def name(self) -> str:
@@ -234,6 +238,11 @@ class SubagentOrchestrator:
         title: str = "",
         is_autonomous: bool = False,
         user_request: str | None = None,
+        plan_id: str = "",
+        step_id: str = "",
+        budget: ToolBudget | None = None,
+        context: DelegationContext | None = None,
+        run_link_board: Any | None = None,
         on_start: Callable[[str], None] | None = None,
         on_complete: Callable[[Mapping[str, Any]], None] | None = None,
     ) -> str:
@@ -261,6 +270,8 @@ class SubagentOrchestrator:
                 "task": str(task or "")[:300],
                 "parent_id": parent_id,
                 "goal_id": goal_id,
+                "plan_id": plan_id or (context.plan_id if context is not None else ""),
+                "step_id": step_id or (context.step_id if context is not None else ""),
                 "is_autonomous": bool(is_autonomous),
                 "status": "running",
                 "started_at": now,
@@ -314,19 +325,32 @@ class SubagentOrchestrator:
                 run_kwargs: dict[str, Any] = {}
                 if "user_request" in run_sig.parameters and user_request is not None:
                     run_kwargs["user_request"] = user_request
-                if "max_steps" in run_sig.parameters:
-                    run_kwargs["max_steps"] = max(1, int(max_steps))
-                if "max_tool_calls" in run_sig.parameters:
-                    is_ro = bool(getattr(effective, "read_only_default", False))
-                    steps_val = max(1, int(max_steps))
-                    run_kwargs["max_tool_calls"] = (
-                        max(24, min(steps_val * 2, 48)) if is_ro else max(48, min(steps_val * 3, 120))
-                    )
+                is_ro = bool(getattr(effective, "read_only_default", False))
+                steps_val = max(1, int(max_steps))
+                default_tools = max(24, min(steps_val * 2, 48)) if is_ro else max(48, min(steps_val * 3, 120))
+                eff_budget = (budget or ToolBudget(max_steps=steps_val, max_tool_calls=default_tools)).bounded(
+                    is_read_only=is_ro,
+                )
+                eff_context = context or DelegationContext(
+                    task=task,
+                    role=role,
+                    parent_id=parent_id,
+                    goal_id=goal_id,
+                    plan_id=plan_id,
+                    step_id=step_id,
+                    depth=depth,
+                )
+                run_kwargs.update(eff_budget.to_run_kwargs(run_sig))
+                if "allowed_tools" in run_sig.parameters and eff_context.allowed_tools:
+                    run_kwargs["allowed_tools"] = eff_context.allowed_tools
+                if "denied_tools" in run_sig.parameters and eff_context.denied_tools:
+                    run_kwargs["denied_tools"] = eff_context.denied_tools
                 if "mailbox" in run_sig.parameters and live_mb is not None:
                     run_kwargs["mailbox"] = live_mb
                 if "allow_continue_after_verify" in run_sig.parameters and not getattr(effective, "read_only_default", False):
                     run_kwargs["allow_continue_after_verify"] = True
-                result = dict(loop.run_turn(task, **run_kwargs))
+                prompt_text = eff_context.build_isolated_prompt() if context is not None else task
+                result = dict(loop.run_turn(prompt_text, **run_kwargs))
                 result["agent_id"] = child_id
                 result["role"] = role
                 result["goal_id"] = goal_id
@@ -358,6 +382,18 @@ class SubagentOrchestrator:
                     rec["error"] = str(result.get("error") or "")[:240]
                     if result.get("verification"):
                         rec["verification"] = result["verification"]
+                    structured = DelegationResult.from_raw_result(
+                        result,
+                        agent_id=child_id,
+                        context=eff_context,
+                        budget=eff_budget,
+                        elapsed_s=max(0.0, (rec["finished_at"] or time.time()) - now),
+                    )
+                    self._delegation_results[child_id] = structured
+                    rec["structured_result"] = structured.to_dict()
+                    result["structured_result"] = structured.to_dict()
+                if run_link_board is not None and eff_context.step_id:
+                    unlink_run_from_step(run_link_board, child_id, final_status=status)
                 _deliver(result)
                 return result
             except Exception as exc:
@@ -377,13 +413,27 @@ class SubagentOrchestrator:
                         rec["finished_at"] = time.time()
                         rec["verdict"] = "error"
                         rec["error"] = err_res["error"][:240]
+                if run_link_board is not None and (step_id or (context.step_id if context is not None else "")):
+                    unlink_run_from_step(run_link_board, child_id, final_status="failed")
                 _deliver(err_res)
                 raise
             finally:
                 with self._lock:
                     self._live_mailboxes.pop(child_id, None)
 
+        eff_plan = plan_id or (context.plan_id if context is not None else "")
+        eff_step = step_id or (context.step_id if context is not None else "")
         try:
+            if run_link_board is not None and eff_step:
+                link_run_to_step(
+                    run_link_board,
+                    run_id=child_id,
+                    plan_id=eff_plan,
+                    step_id=eff_step,
+                    agent=role,
+                    kind="subagent",
+                    status="running",
+                )
             if on_start is not None:
                 on_start(child_id)
             with self._lock:
@@ -395,6 +445,44 @@ class SubagentOrchestrator:
                 self._live_mailboxes.pop(child_id, None)
             raise
         return child_id
+
+    def delegate(
+        self,
+        request: DelegationRequest,
+        *,
+        parent_profile: SandboxProfile | None = None,
+        requested_profile: SandboxProfile | None = None,
+        run_link_board: Any | None = None,
+        on_start: Callable[[str], None] | None = None,
+        on_complete: Callable[[Mapping[str, Any]], None] | None = None,
+    ) -> str:
+        """Spawn a sub-agent using an explicit isolated DelegationContext and ToolBudget."""
+        ctx = request.context
+        return self.spawn(
+            ctx.task,
+            role=ctx.role,
+            parent_profile=parent_profile,
+            requested_profile=requested_profile,
+            depth=ctx.depth,
+            parent_id=ctx.parent_id,
+            max_steps=request.budget.max_steps,
+            goal_id=ctx.goal_id,
+            title=request.title,
+            is_autonomous=request.is_autonomous,
+            user_request=request.user_request,
+            plan_id=ctx.plan_id,
+            step_id=ctx.step_id,
+            budget=request.budget,
+            context=ctx,
+            run_link_board=run_link_board,
+            on_start=on_start,
+            on_complete=on_complete,
+        )
+
+    def get_delegation_result(self, agent_id: str) -> DelegationResult | None:
+        """Return the structured DelegationResult for a settled sub-agent, if available."""
+        with self._lock:
+            return self._delegation_results.get(agent_id)
 
     def send_message(
         self,
