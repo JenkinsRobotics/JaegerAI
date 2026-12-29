@@ -1,0 +1,59 @@
+{
+  "vendored_packages": {
+    "packages/jaeger-embodiment-minecraft/src/jaeger_embodiment_minecraft/mineflayer/package.json": {
+      "license": "ISC",
+      "reason": "Vendored MineDojo/Voyager Mineflayer JS bridge; third-party permissive ISC license recorded in NOTICE."
+    },
+    "packages/jaeger-embodiment-minecraft/src/jaeger_embodiment_minecraft/mineflayer/mineflayer-collectblock/package.json": {
+      "license": "MIT",
+      "reason": "Vendored mineflayer-collectblock JS library (Copyright 2020 TheDudeFromCI); third-party MIT license preserved in subtree LICENSE and NOTICE."
+    }
+  },
+  "python_packages": {
+    "hidapi": {
+      "license": "BSD-3-Clause",
+      "reason": "Upstream trezor/cython-hidapi is multi-licensed (BSD-3-Clause / GPL-3.0 / original HIDAPI); JaegerAI uses it under BSD-3-Clause."
+    },
+    "autocommand": {
+      "license": "LGPL-3.0-only",
+      "reason": "Transitive setuptools/jaraco dependency; dynamically imported unmodified Python package under LGPL-3.0."
+    },
+    "num2words": {
+      "license": "LGPL-2.1-only",
+      "reason": "Optional local TTS text-normalization dependency; dynamically imported unmodified Python package under LGPL-2.1."
+    },
+    "paramiko": {
+      "license": "LGPL-2.1-or-later",
+      "reason": "Optional SSH transport dependency; dynamically imported unmodified Python package under LGPL-2.1."
+    },
+    "python-telegram-bot": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Telegram channel adapter; dynamically imported unmodified Python package under LGPL-3.0."
+    },
+    "pyside6": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; used dynamically under LGPL-3.0-only."
+    },
+    "pyside6-addons": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; used dynamically under LGPL-3.0-only."
+    },
+    "pyside6-essentials": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; used dynamically under LGPL-3.0-only."
+    },
+    "pyside6-pdf": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; used dynamically under LGPL-3.0-only."
+    },
+    "pyside6-webengine": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Qt desktop binding multi-licensed LGPL-3.0-only OR GPL; used dynamically under LGPL-3.0-only."
+    },
+    "shiboken6": {
+      "license": "LGPL-3.0-only",
+      "reason": "Optional Qt binding runtime multi-licensed LGPL-3.0-only OR GPL; used dynamically under LGPL-3.0-only."
+    }
+  },
+  "npm_packages": {}
+}
