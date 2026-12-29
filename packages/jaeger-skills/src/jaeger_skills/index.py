@@ -7,6 +7,7 @@ non-boilerplate procedural playbooks.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -52,6 +53,7 @@ class SkillIndexEntry:
     description: str
     source: str
     path: str = ""
+    content_sha256: str = ""
 
 
 def is_boilerplate_auto_skill(name: str, text: str) -> bool:
@@ -193,6 +195,7 @@ def discover_safe_skill_entries(
                     description=desc,
                     source=source_label,
                     path=str(child / SKILL_FILE),
+                    content_sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
                 )
             )
     return entries
