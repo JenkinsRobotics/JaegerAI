@@ -65,6 +65,60 @@ class AcpAgentBackend(Protocol):
         ...
 
 
+class _PromptStream:
+    """Own the SSE connection of exactly one prompt; closing it never affects other prompts."""
+
+    def __init__(self) -> None:
+        self.closed = threading.Event()
+        self._lock = threading.Lock()
+        self._conn: http.client.HTTPConnection | None = None
+        self._sock: Any = None
+        self._interrupted = False
+
+    def attach(self, conn: http.client.HTTPConnection) -> bool:
+        """Register the connection; return False if this prompt already closed."""
+        with self._lock:
+            if self.closed.is_set():
+                return False
+            self._conn = conn
+            return True
+
+    def remember_socket(self) -> None:
+        """Keep the socket, which HTTPConnection may detach for a closing response."""
+        with self._lock:
+            if self._conn is not None and self._conn.sock is not None:
+                self._sock = self._conn.sock
+            if self.closed.is_set():
+                self._interrupt_locked()
+
+    def _interrupt_locked(self) -> None:
+        if self._interrupted or self._sock is None:
+            return
+        self._interrupted = True
+        try:
+            self._sock.shutdown(socket.SHUT_RDWR)
+        except OSError as exc:
+            logger.debug("SSE socket shutdown: %s", exc)
+
+    def interrupt(self) -> None:
+        """Idempotently unblock this prompt's reader. The reader thread closes the connection."""
+        with self._lock:
+            self.closed.set()
+            self._interrupt_locked()
+
+    def release(self, conn: http.client.HTTPConnection) -> None:
+        """Close and forget this prompt's connection once the reader has finished."""
+        with self._lock:
+            self._conn = None
+            self._sock = None
+            try:
+                conn.close()
+            except (OSError, AttributeError, ValueError) as exc:
+                logger.debug("Error while closing gateway connection: %s", exc)
+            finally:
+                self.closed.set()
+
+
 class GatewayAcpBackend:
     """Talks to a local Jaeger Gateway over HTTP/SSE without importing jaeger_gateway."""
 
@@ -81,8 +135,6 @@ class GatewayAcpBackend:
         self._token = token if token is not None else os.environ.get("JAEGER_GATEWAY_TOKEN")
         self._request_timeout = float(request_timeout)
         self._stream_timeout = float(stream_timeout)
-        self._stream_lock = threading.Lock()
-        self._stream_conns: list[http.client.HTTPConnection] = []
 
     def _headers(self, *, accept: str = "application/json") -> dict[str, str]:
         headers = {
@@ -223,48 +275,17 @@ class GatewayAcpBackend:
         )
         return str(data.get("request_id") or "")
 
-    def _track_connection(self, conn: http.client.HTTPConnection) -> None:
-        with self._stream_lock:
-            self._stream_conns.append(conn)
-
-    def _untrack_connection(self, conn: http.client.HTTPConnection) -> None:
-        with self._stream_lock:
-            if conn in self._stream_conns:
-                self._stream_conns.remove(conn)
-
     @staticmethod
-    def _safe_close(conn: http.client.HTTPConnection) -> None:
-        try:
-            conn.close()
-        except (OSError, AttributeError, ValueError) as exc:
-            logger.debug("Ignoring error while closing gateway connection: %s", exc)
-
     def _watch_cancel(
-        self,
         cancel_event: asyncio.Event,
         stop_watch: threading.Event,
+        stream: _PromptStream,
     ) -> None:
-        """Close open SSE sockets as soon as the prompt is cancelled."""
+        """Interrupt only this prompt's SSE socket as soon as it is cancelled."""
         while not stop_watch.wait(0.05):
             if cancel_event.is_set():
-                self._close_active_streams()
+                stream.interrupt()
                 return
-
-    def _close_active_streams(self) -> None:
-        """Shut down open SSE sockets so a blocked readline returns immediately."""
-        with self._stream_lock:
-            conns = list(self._stream_conns)
-        for conn in conns:
-            sock = conn.sock
-            if sock is not None:
-                try:
-                    sock.shutdown(socket.SHUT_RDWR)
-                except OSError as exc:
-                    logger.debug("SSE socket shutdown during cancel: %s", exc)
-            try:
-                conn.close()
-            except OSError as exc:
-                logger.debug("SSE connection close during cancel: %s", exc)
 
     def _stream_events_sync(
         self,
@@ -274,17 +295,18 @@ class GatewayAcpBackend:
         loop: asyncio.AbstractEventLoop,
         queue: asyncio.Queue[dict[str, Any] | None],
         cancel_event: asyncio.Event,
+        stream: _PromptStream,
     ) -> None:
         conn, base_path = self._open_connection(self._stream_timeout)
-        self._track_connection(conn)
         try:
-            if cancel_event.is_set():
+            if cancel_event.is_set() or not stream.attach(conn):
                 return
             conn.request(
                 "GET",
                 f"{base_path}/v1/sessions/{gw_sid}/events?after_seq={int(cursor)}",
                 headers=self._headers(accept="text/event-stream"),
             )
+            stream.remember_socket()
             resp = conn.getresponse()
             if resp.status >= 400:
                 loop.call_soon_threadsafe(
@@ -293,7 +315,7 @@ class GatewayAcpBackend:
                 )
                 return
             event_name = ""
-            while not cancel_event.is_set():
+            while not cancel_event.is_set() and not stream.closed.is_set():
                 raw_line = resp.readline()
                 if not raw_line:
                     break
@@ -324,14 +346,13 @@ class GatewayAcpBackend:
         except (OSError, ValueError, AttributeError, http.client.HTTPException) as exc:
             # Closing the socket from the cancel watcher unblocks readline; the
             # chunked decoder may then raise while the connection tears down.
-            if not cancel_event.is_set():
+            if not cancel_event.is_set() and not stream.closed.is_set():
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
                     {"type": "_error", "message": f"Gateway stream error: {exc}"},
                 )
         finally:
-            self._untrack_connection(conn)
-            self._safe_close(conn)
+            stream.release(conn)
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
     async def run_prompt(self, ctx: PromptContext) -> str:
@@ -342,6 +363,7 @@ class GatewayAcpBackend:
         request_id = await asyncio.to_thread(self._submit_run_sync, gw_sid, ctx.prompt_text)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+        stream = _PromptStream()
         stream_task = asyncio.create_task(
             asyncio.to_thread(
                 self._stream_events_sync,
@@ -351,12 +373,13 @@ class GatewayAcpBackend:
                 loop,
                 queue,
                 ctx.cancel_event,
+                stream,
             )
         )
         stop_watch = threading.Event()
         watcher = threading.Thread(
             target=self._watch_cancel,
-            args=(ctx.cancel_event, stop_watch),
+            args=(ctx.cancel_event, stop_watch, stream),
             name="jaeger-acp-cancel-watch",
             daemon=True,
         )
@@ -392,9 +415,9 @@ class GatewayAcpBackend:
                 cancel_wait.cancel()
                 await asyncio.gather(cancel_wait, return_exceptions=True)
         finally:
+            stream.interrupt()
             if ctx.cancel_event.is_set() or stop_reason == "cancelled":
                 await self._cancel_gateway_session(gw_sid)
-            self._close_active_streams()
             try:
                 await asyncio.wait_for(asyncio.shield(stream_task), timeout=2.0)
             except TimeoutError:
