@@ -276,13 +276,14 @@ __all__ = [
     "UnsafeExpressionError",
     "evaluate_condition",
     "validate_condition",
+    "build_work_health_summary",
 ]
 from .goal_continuation import (
     GoalRouteStatus,
     audit_goal_continuation,
     reclaim_stale_board_claims,
 )
-from .live_work import LiveWorkSources, build_live_work_snapshot
+from .live_work import LiveWorkSources, build_live_work_snapshot, build_work_health_summary
 from .project_plans import (
     DeliverableCheckResult,
     ProjectStepSpec,

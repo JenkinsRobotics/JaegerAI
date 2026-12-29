@@ -250,3 +250,111 @@ def test_step_verify_publishes_receipt_and_pending_is_not_fail(tmp_path: Path) -
         assert step_receipts and step_receipts[0]["outcome"] == "pass"
     finally:
         rt.coordinator.close()
+
+
+def test_health_refresh_skips_full_snapshot_and_handles_concurrent_writes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    from jaeger_gateway.runtime_modules import live_work_wiring as wiring
+
+    monkeypatch.setenv("JAEGER_MODULE_STATUS_ENABLED", "1")
+    rt = _runtime(tmp_path)
+    state = {"health": "unknown"}
+
+    class _StubService:
+        def status_answer(self):
+            return [{"module": "jaeger-status", "health": state["health"], "maturity": "unit_tested", "reasons": ()}]
+
+    rt.module_status = SimpleNamespace(service=_StubService(), ledger=None)
+    try:
+        install_live_work(rt)
+        monkeypatch.setattr(
+            wiring,
+            "build_live_work_snapshot",
+            lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("full snapshot should not run on health refresh")),
+        )
+        entered = threading.Event()
+        release = threading.Event()
+        orig_refresh = wiring._refresh_health_deltas
+        calls = 0
+
+        def _gated_refresh(target):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                entered.set()
+                release.wait(timeout=5)
+            return orig_refresh(target)
+
+        monkeypatch.setattr(wiring, "_refresh_health_deltas", _gated_refresh)
+        state["health"] = "healthy"
+        t1 = threading.Thread(target=wiring._after_evidence_write, args=(rt,))
+        t1.start()
+        assert entered.wait(timeout=5)
+        state["health"] = "failing"
+        wiring._after_evidence_write(rt)
+        release.set()
+        t1.join(timeout=5)
+        assert calls == 2
+        events = _work_events(rt.global_bus, "work.health.changed")
+        assert events and events[-1]["payload"]["module"]["status_health"] == "failing"
+    finally:
+        rt.coordinator.close()
+
+
+def test_receipt_refresh_lock_prevents_duplicates_and_routes_per_runtime(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import threading
+    from jaeger_gateway.runtime_modules import live_work_wiring as wiring
+
+    rt1 = _runtime(tmp_path / "rt1")
+    rt2 = _runtime(tmp_path / "rt2")
+    try:
+        install_live_work(rt1)
+        install_live_work(rt2)
+        assert wiring._resolve_repair_target((rt1,), {}, rt2) is rt1
+        assert wiring._resolve_repair_target((), {"rt": rt1}, rt2) is rt1
+
+        rows = [{
+            "receipt_id": "rcpt-1",
+            "kind": "self_repair_verify",
+            "subject": "rep-1",
+            "outcome": "pass",
+            "verifier": "tester",
+            "checks": ["pytest"],
+            "recorded_at": 100.0,
+        }]
+        monkeypatch.setattr(wiring, "_receipts", lambda _rt, _limit: list(rows))
+        barrier = threading.Barrier(4)
+
+        def _worker():
+            barrier.wait(timeout=5)
+            wiring.refresh_receipt_deltas(rt1)
+
+        threads = [threading.Thread(target=_worker) for _ in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5)
+        recorded = _work_events(rt1.global_bus, "work.receipt.recorded")
+        assert len(recorded) == 1
+
+        # Evict rcpt-1 from top window then re-introduce it with same marker -> no duplicate emit
+        rows[:] = []
+        wiring.refresh_receipt_deltas(rt1)
+        rows[:] = [{
+            "receipt_id": "rcpt-1",
+            "kind": "self_repair_verify",
+            "subject": "rep-1",
+            "outcome": "pass",
+            "verifier": "tester",
+            "checks": ["pytest"],
+            "recorded_at": 100.0,
+        }]
+        wiring.refresh_receipt_deltas(rt1)
+        assert len(_work_events(rt1.global_bus, "work.receipt.recorded")) == 1
+    finally:
+        rt1.coordinator.close()
+        rt2.coordinator.close()

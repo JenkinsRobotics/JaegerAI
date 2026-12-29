@@ -83,8 +83,7 @@ def tool_from_mapping(payload: Mapping[str, Any]) -> WorkToolCall:
     )
 
 
-def _health(sources: LiveWorkSources) -> WorkHealthSummary:
-    raw = sources.module_statuses()
+def build_work_health_summary(raw: Sequence[Any] | None) -> WorkHealthSummary:
     if raw is None:
         return WorkHealthSummary(False, 0, 0, 0, 0, 0, (), 0)
     modules: list[WorkModuleHealth] = []
@@ -120,6 +119,10 @@ def _health(sources: LiveWorkSources) -> WorkHealthSummary:
         modules=tuple(modules),
         open_defect_count=defects,
     )
+
+
+def _health(sources: LiveWorkSources) -> WorkHealthSummary:
+    return build_work_health_summary(sources.module_statuses())
 
 
 def _current_tool(sources: LiveWorkSources, session_id: str) -> WorkToolCall | None:

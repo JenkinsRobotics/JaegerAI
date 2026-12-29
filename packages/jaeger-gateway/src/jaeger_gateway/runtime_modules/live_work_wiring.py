@@ -4,16 +4,24 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
+from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Mapping
 
 from jaeger_contracts.live_work import LIVE_WORK_SCHEMA
-from jaeger_orchestration.live_work import LiveWorkSources, build_live_work_snapshot, tool_file
+from jaeger_orchestration.live_work import (
+    LiveWorkSources,
+    build_live_work_snapshot,
+    build_work_health_summary,
+    tool_file,
+)
 
 logger = logging.getLogger(__name__)
 
 _RUNTIME: Any = None
+_MAX_RECEIPT_HISTORY = 500
 
 
 def current_live_work_runtime() -> Any:
@@ -450,26 +458,37 @@ def _observe_global(rt: Any, rec: Mapping[str, Any]) -> None:
         _emit_health(rt, str(payload.get("module") or ""))
 
 
-def _emit_health(rt: Any, module: str) -> None:
-    snap = build_live_work_snapshot(build_sources(rt))
+def _emit_health(rt: Any, module: str, *, summary: Any = None) -> None:
+    health = summary if summary is not None else build_work_health_summary(_module_statuses(rt))
     counts = {
-        "up": snap.health.up,
-        "degraded": snap.health.degraded,
-        "down": snap.health.down,
-        "off": snap.health.off,
-        "unknown": snap.health.unknown,
+        "up": health.up,
+        "degraded": health.degraded,
+        "down": health.down,
+        "off": health.off,
+        "unknown": health.unknown,
     }
-    chosen = next((item for item in snap.health.modules if item.module == module), None)
-    if chosen is None and snap.health.modules:
-        chosen = snap.health.modules[0]
+    chosen = next((item for item in health.modules if item.module == module), None)
+    if chosen is None and health.modules:
+        chosen = health.modules[0]
     if chosen is None:
         return
     _publish(rt, "work.health.changed", {"module": chosen.to_dict(), "counts": counts})
 
 
+def _ensure_wiring_locks(rt: Any) -> None:
+    if getattr(rt, "_live_work_health_lock", None) is None:
+        rt._live_work_health_lock = threading.Lock()
+    if getattr(rt, "_live_work_receipt_lock", None) is None:
+        rt._live_work_receipt_lock = threading.Lock()
+    if getattr(rt, "_live_work_receipt_seen", None) is None:
+        rt._live_work_receipt_seen = OrderedDict()
+
+
 def install_live_work(rt: Any) -> None:
     global _RUNTIME
     _RUNTIME = rt
+    rt._live_work_installed = True
+    _ensure_wiring_locks(rt)
     if getattr(rt, "_live_work_open_tools", None) is None:
         rt._live_work_open_tools = {}
     if getattr(rt, "_live_work_waiting", None) is None:
@@ -507,14 +526,16 @@ def install_live_work(rt: Any) -> None:
     _seed_health(rt)
 
 
-def _health_fingerprint(rt: Any) -> tuple[tuple[str, tuple[str, int]], ...]:
-    snap = build_live_work_snapshot(build_sources(rt))
-    return tuple((item.module, (item.health, len(item.open_defects))) for item in snap.health.modules)
+def _health_summary_and_fingerprint(rt: Any) -> tuple[Any, tuple[tuple[str, tuple[str, int]], ...]]:
+    summary = build_work_health_summary(_module_statuses(rt))
+    fp = tuple((item.module, (item.health, len(item.open_defects))) for item in summary.modules)
+    return summary, fp
 
 
 def _seed_health(rt: Any) -> None:
     try:
-        rt._live_work_health_fp = _health_fingerprint(rt)
+        _, fp = _health_summary_and_fingerprint(rt)
+        rt._live_work_health_fp = fp
     except Exception:
         logger.debug("live work health seed failed", exc_info=True)
         rt._live_work_health_fp = ()
@@ -522,7 +543,7 @@ def _seed_health(rt: Any) -> None:
 
 def _refresh_health_deltas(rt: Any) -> None:
     try:
-        current = _health_fingerprint(rt)
+        summary, current = _health_summary_and_fingerprint(rt)
     except Exception:
         logger.debug("live work health refresh failed", exc_info=True)
         return
@@ -530,19 +551,34 @@ def _refresh_health_deltas(rt: Any) -> None:
     changed = [module for module, health in current if previous.get(module) != health]
     rt._live_work_health_fp = current
     for module in changed:
-        _emit_health(rt, module)
+        _emit_health(rt, module, summary=summary)
 
 
 def _after_evidence_write(rt: Any) -> None:
-    if getattr(rt, "_live_work_health_busy", False):
-        return
-    rt._live_work_health_busy = True
+    _ensure_wiring_locks(rt)
+    lock: threading.Lock = rt._live_work_health_lock
+    with lock:
+        if getattr(rt, "_live_work_health_busy", False):
+            rt._live_work_health_pending = True
+            return
+        rt._live_work_health_busy = True
     try:
-        _refresh_health_deltas(rt)
-    except Exception:
-        logger.debug("live work health observe failed", exc_info=True)
-    finally:
-        rt._live_work_health_busy = False
+        while True:
+            with lock:
+                rt._live_work_health_pending = False
+            try:
+                _refresh_health_deltas(rt)
+            except Exception:
+                logger.debug("live work health observe failed", exc_info=True)
+            with lock:
+                if not getattr(rt, "_live_work_health_pending", False):
+                    rt._live_work_health_busy = False
+                    return
+    except BaseException:
+        with lock:
+            rt._live_work_health_busy = False
+            rt._live_work_health_pending = False
+        raise
 
 
 def _bind_health_evidence(rt: Any) -> None:
@@ -582,48 +618,76 @@ def _on_board_change(rt: Any) -> None:
     refresh_receipt_deltas(rt)
 
 
-def _receipt_index(rt: Any) -> dict[str, tuple[str, str]]:
-    rows = _receipts(rt, 50)
-    return {str(row.get("receipt_id")): (str(row.get("kind")), str(row.get("outcome"))) for row in rows}
+def _receipt_marker(row: Mapping[str, Any]) -> tuple[str, str, float]:
+    try:
+        recorded_at = float(row.get("recorded_at") or 0.0)
+    except (TypeError, ValueError):
+        recorded_at = 0.0
+    return (str(row.get("kind")), str(row.get("outcome")), recorded_at)
+
+
+def _record_seen_receipts(seen: OrderedDict[str, tuple[str, str, float]], markers: Mapping[str, tuple[str, str, float]]) -> None:
+    for rid, marker in markers.items():
+        seen[rid] = marker
+        seen.move_to_end(rid)
+    while len(seen) > _MAX_RECEIPT_HISTORY:
+        seen.popitem(last=False)
 
 
 def _seed_receipts(rt: Any) -> None:
-    try:
-        rt._live_work_receipt_fp = _receipt_index(rt)
-    except Exception:
-        logger.debug("live work receipt seed failed", exc_info=True)
-        rt._live_work_receipt_fp = {}
-    rt._live_work_receipt_seeded = True
+    _ensure_wiring_locks(rt)
+    with rt._live_work_receipt_lock:
+        try:
+            rows = _receipts(rt, 50)
+            markers = {str(row.get("receipt_id")): _receipt_marker(row) for row in rows}
+            _record_seen_receipts(rt._live_work_receipt_seen, markers)
+            rt._live_work_receipt_fp = markers
+        except Exception:
+            logger.debug("live work receipt seed failed", exc_info=True)
+            rt._live_work_receipt_fp = {}
+        rt._live_work_receipt_seeded = True
 
 
 def refresh_receipt_deltas(rt: Any) -> None:
-    try:
-        current_rows = _receipts(rt, 50)
-    except Exception:
-        logger.debug("live work receipt refresh failed", exc_info=True)
-        return
-    current = {str(row.get("receipt_id")): row for row in current_rows}
-    if not getattr(rt, "_live_work_receipt_seeded", False):
-        rt._live_work_receipt_fp = {rid: (str(row.get("kind")), str(row.get("outcome"))) for rid, row in current.items()}
-        rt._live_work_receipt_seeded = True
-        return
-    previous: dict[str, tuple[str, str]] = getattr(rt, "_live_work_receipt_fp", {}) or {}
-    for rid, row in current.items():
-        marker = (str(row.get("kind")), str(row.get("outcome")))
-        if previous.get(rid) == marker:
-            continue
-        if str(row.get("kind")) == "self_repair_apply":
-            continue
-        _publish(rt, "work.receipt.recorded", {"receipt": {
-            "receipt_id": rid,
-            "kind": row.get("kind"),
-            "subject": row.get("subject"),
-            "outcome": row.get("outcome"),
-            "verifier": row.get("verifier") or "",
-            "checks": list(row.get("checks") or []),
-            "recorded_at": row.get("recorded_at") or 0.0,
-        }})
-    rt._live_work_receipt_fp = {rid: (str(row.get("kind")), str(row.get("outcome"))) for rid, row in current.items()}
+    _ensure_wiring_locks(rt)
+    with rt._live_work_receipt_lock:
+        try:
+            current_rows = _receipts(rt, 50)
+        except Exception:
+            logger.debug("live work receipt refresh failed", exc_info=True)
+            return
+        current = {str(row.get("receipt_id")): row for row in current_rows}
+        markers = {rid: _receipt_marker(row) for rid, row in current.items()}
+        seen: OrderedDict[str, tuple[str, str, float]] = rt._live_work_receipt_seen
+        if not getattr(rt, "_live_work_receipt_seeded", False):
+            _record_seen_receipts(seen, markers)
+            rt._live_work_receipt_fp = markers
+            rt._live_work_receipt_seeded = True
+            return
+        for rid, row in current.items():
+            marker = markers[rid]
+            if seen.get(rid) == marker:
+                continue
+            if str(row.get("kind")) == "self_repair_apply":
+                continue
+            _publish(rt, "work.receipt.recorded", {"receipt": {
+                "receipt_id": rid,
+                "kind": row.get("kind"),
+                "subject": row.get("subject"),
+                "outcome": row.get("outcome"),
+                "verifier": row.get("verifier") or "",
+                "checks": list(row.get("checks") or []),
+                "recorded_at": row.get("recorded_at") or 0.0,
+            }})
+        _record_seen_receipts(seen, markers)
+        rt._live_work_receipt_fp = markers
+
+
+def _resolve_repair_target(args: tuple[Any, ...], kwargs: Mapping[str, Any], fallback_rt: Any) -> Any:
+    candidate = args[0] if args else kwargs.get("rt")
+    if candidate is not None and getattr(candidate, "_live_work_installed", False):
+        return candidate
+    return current_live_work_runtime() or fallback_rt
 
 
 def _bind_receipt_writers(rt: Any) -> None:
@@ -636,7 +700,7 @@ def _bind_receipt_writers(rt: Any) -> None:
 
     def _verify(*args: Any, **kwargs: Any) -> Any:
         result = original_verify(*args, **kwargs)
-        target = current_live_work_runtime() or rt
+        target = _resolve_repair_target(args, kwargs, rt)
         try:
             if isinstance(result, Mapping) and result.get("repair_id") and result.get("ok") is False and "checks" in result:
                 failures = getattr(target, "_live_work_verify_failures", None)
@@ -651,7 +715,7 @@ def _bind_receipt_writers(rt: Any) -> None:
 
     def _peer(*args: Any, **kwargs: Any) -> Any:
         result = original_peer(*args, **kwargs)
-        target = current_live_work_runtime() or rt
+        target = _resolve_repair_target(args, kwargs, rt)
         try:
             refresh_receipt_deltas(target)
         except Exception:
