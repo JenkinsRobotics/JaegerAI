@@ -318,7 +318,8 @@ class KokoroTTS:
                     try:
                         self.compute = next(
                             self._pipeline.model.parameters()).device.type
-                    except Exception:  # noqa: BLE001 — a report, never a blocker
+                    except (AttributeError, RuntimeError, StopIteration) as exc:
+                        _LOGGER.debug("Compute device probe fell back to cpu: %s", exc)
                         self.compute = "cpu"
         return self._pipeline
 
@@ -370,7 +371,8 @@ class KokoroTTS:
             for _ in pipe(" ", voice=self._pipeline_voice()):
                 break
             load_s = time.perf_counter() - t0
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError, ImportError) as exc:
+            _LOGGER.warning("Kokoro warmup pipeline load failed: %s", exc)
             return {"warmed": False, "reason": f"pipeline load: {exc}",
                     "load_s": round(load_s, 3),
                     "prime_s": round(prime_s, 3)}
@@ -409,7 +411,8 @@ class KokoroTTS:
             if chunks:
                 _ = np.concatenate(chunks)
             prime_s = time.perf_counter() - t1
-        except Exception as exc:
+        except (OSError, RuntimeError, ValueError) as exc:
+            _LOGGER.warning("Kokoro warmup primer synthesis failed: %s", exc)
             return {"warmed": False, "reason": f"primer: {exc}",
                     "load_s": round(load_s, 3),
                     "prime_s": round(prime_s, 3),
@@ -557,7 +560,8 @@ class KokoroTTS:
         try:
             player = self._ensure_player()
             player.begin(correlation_id)
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, RuntimeError) as exc:
+            _LOGGER.warning("Kokoro audio player open failed: %s", exc)
             return {
                 "spoken": False,
                 "reason": f"player open failed: {exc}",
@@ -567,7 +571,8 @@ class KokoroTTS:
             return {"spoken": False, "reason": "interrupted", "text": cleaned, "samples": 0}
         try:
             self._ensure_pipeline()
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError, ImportError) as exc:
+            _LOGGER.warning("Kokoro pipeline load failed during speak: %s", exc)
             return {
                 "spoken": False,
                 "reason": f"pipeline load failed: {exc}",
@@ -622,7 +627,8 @@ class KokoroTTS:
                     if cancellation.is_set():
                         break
                     _enqueue_chunk(np.asarray(chunk, dtype=np.float32))
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError) as exc:
+            _LOGGER.warning("Kokoro synthesis failed: %s", exc)
             return {
                 "spoken": False,
                 "reason": f"synthesis failed: {exc}",

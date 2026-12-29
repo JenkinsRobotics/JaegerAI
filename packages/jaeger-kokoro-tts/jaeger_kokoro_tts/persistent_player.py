@@ -249,7 +249,8 @@ class PersistentKokoroPlayer:
                                         else sd.default.device[1])
                 self.device_index = device
                 self.device_name = info["name"]
-            except Exception:  # noqa: BLE001 — informational only
+            except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                logger.debug("Audio output device name lookup failed: %s", exc)
                 self.device_name = "(unknown)"
             self._stream = sd.OutputStream(
                 samplerate=self.samplerate,

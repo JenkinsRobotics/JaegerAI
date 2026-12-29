@@ -455,7 +455,8 @@ class TTSNode(Node):
                     node_id=self.name,
                     correlation_id=correlation_id,
                 ))
-            except Exception:  # noqa: BLE001
+            except (OSError, RuntimeError, ValueError) as exc:
+                logger.debug("Kokoro heartbeat publish stopped: %s", exc)
                 return
             stop_event.wait(timeout=interval_s)
 

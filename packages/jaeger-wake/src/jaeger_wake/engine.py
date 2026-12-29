@@ -12,16 +12,16 @@ Key behavior:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+import logging
 import os
-from pathlib import Path
 import re
 import struct
 import threading
 import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -219,7 +219,12 @@ class CallbackWakeBackend:
         return None
 
 
-def build_default_backend(*, model_dir: str | Path | None = None) -> WakeWordBackend | None:
+def build_default_backend(
+    *,
+    model_dir: str | Path | None = None,
+    phrases: Iterable[str] | None = None,
+    include_mlx: bool = True,
+) -> WakeWordBackend | None:
     """Auto-discover the best available local pre-STT wake backend without failing if uninstalled."""
     env_dir = (os.environ.get("JAEGER_WAKE_MODEL_DIR") or "").strip()
     cand_dir = Path(model_dir or env_dir or Path.home() / ".jaeger/models/wake").expanduser()
@@ -229,6 +234,12 @@ def build_default_backend(*, model_dir: str | Path | None = None) -> WakeWordBac
     oww = OpenWakeWordBackend()
     if oww.available:
         return oww
+    if include_mlx:
+        from .mlx_keyword import DEFAULT_WAKE_PHRASES, MlxKeywordWakeBackend
+
+        mlx_wake = MlxKeywordWakeBackend(phrases=phrases or DEFAULT_WAKE_PHRASES)
+        if mlx_wake.available:
+            return mlx_wake
     return None
 
 
@@ -346,7 +357,7 @@ class WakeWordGate:
         if cb is not None:
             try:
                 cb(det)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
         return det
 
@@ -390,7 +401,7 @@ class WakeWordGate:
                 if cb is not None:
                     try:
                         cb(det)
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         logger.debug("Suppressed exception", exc_info=True)
                 return True, rest or cleaned
         with self._lock:

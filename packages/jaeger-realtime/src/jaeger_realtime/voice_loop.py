@@ -360,6 +360,20 @@ class FullDuplexVoiceBridge:
                 "barge_in_count": self.session.snapshot()["barge_in_count"],
             }
 
+    @staticmethod
+    def default_duplex_mode(
+        *,
+        receipt_path: str | None = None,
+        aec_available: bool = True,
+    ) -> dict[str, Any]:
+        """Resolve default full_duplex vs half_duplex mode from hardware certification."""
+        from .duplex_policy import resolve_duplex_mode
+
+        return resolve_duplex_mode(
+            receipt_path=receipt_path,
+            aec_available=aec_available,
+        ).to_dict()
+
     @property
     def history(self) -> list[dict[str, Any]]:
         with self._lock:
