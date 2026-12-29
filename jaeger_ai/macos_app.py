@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-from pathlib import Path
 import plistlib
 import re
 import shutil
@@ -13,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from pathlib import Path
 
 from .stack import stack_up
 from .webui import installed_webui
@@ -22,6 +22,12 @@ MACOS_APP_VERSION = "0.0.9"
 _BUNDLE_ID = "com.jenkinsrobotics.jaeger.app"
 _SIGN_IDENTITY_ENV = "JAEGER_MACOS_SIGN_IDENTITY"
 _SIGN_IDENTITY_RE = re.compile(r"[0-9a-fA-F]{40}")
+_SIGN_TIMESTAMP_ENV = "JAEGER_MACOS_SIGN_TIMESTAMP"
+_FEED_URL_ENV = "JAEGER_MACOS_FEED_URL"
+_PUBLIC_ED_KEY_ENV = "JAEGER_MACOS_PUBLIC_ED_KEY"
+_DEV_ID_LINE_RE = re.compile(
+    r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(Developer ID Application:[^"]+)"\s*$'
+)
 _LSREGISTER = Path(
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/"
     "LaunchServices.framework/Support/lsregister"
@@ -99,7 +105,35 @@ def _verify_signed_app(app: Path, identity: str) -> None:
     )
 
 
-def build_app(gateway_url: str, cache: Path) -> Path:
+def detect_developer_id_identity() -> tuple[str, str] | None:
+    """Return (fingerprint, name) for the first Developer ID Application identity, or None."""
+    if sys.platform != "darwin":
+        return None
+    proc = subprocess.run(
+        ["/usr/bin/security", "find-identity", "-v", "-p", "codesigning"],
+        capture_output=True,
+        text=True,
+        timeout=15.0,
+        check=False,
+    )
+    if proc.returncode != 0:
+        _LOG.warning("security find-identity failed (rc=%s): %s", proc.returncode, proc.stderr.strip())
+        return None
+    for line in proc.stdout.splitlines():
+        match = _DEV_ID_LINE_RE.match(line)
+        if match:
+            return (match.group(1).upper(), match.group(2))
+    return None
+
+
+def build_app(
+    gateway_url: str,
+    cache: Path,
+    *,
+    feed_url: str | None = None,
+    public_ed_key: str | None = None,
+    timestamp: bool | None = None,
+) -> Path:
     source = ROOT / "apps" / "macos"
     plist = plistlib.loads((source / "Info.plist").read_bytes())
     if plist.get("CFBundleIdentifier") != _BUNDLE_ID:
@@ -113,6 +147,17 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     # jaeger.toml and the gateway version must stay aligned with it.
     plist["CFBundleShortVersionString"] = MACOS_APP_VERSION
     plist["CFBundleVersion"] = MACOS_APP_VERSION
+    resolved_feed = (feed_url if feed_url is not None else os.environ.get(_FEED_URL_ENV, "")).strip()
+    resolved_ed_key = (
+        public_ed_key if public_ed_key is not None else os.environ.get(_PUBLIC_ED_KEY_ENV, "")
+    ).strip()
+    plist["SUFeedURL"] = resolved_feed
+    plist["SUPublicEDKey"] = resolved_ed_key
+    use_timestamp = (
+        timestamp
+        if timestamp is not None
+        else os.environ.get(_SIGN_TIMESTAMP_ENV, "").strip().lower() in ("1", "true", "yes")
+    )
     info = plistlib.dumps(plist)
     sources = sorted(source.glob("*.swift"))
     icon = source / "AppIcon.icns"
@@ -142,7 +187,7 @@ def build_app(gateway_url: str, cache: Path) -> Path:
     digest.update(b"sign-identity:")
     digest.update((identity.lower() if identity is not None else "-").encode())
     if entitlements is not None:
-        digest.update(b"sign-options:runtime:v1:")
+        digest.update(f"sign-options:runtime:ts={int(use_timestamp)}:v1:".encode())
         digest.update(hashlib.sha256(entitlements).digest())
     revision = digest.hexdigest()[:16]
     destination = cache / revision
@@ -169,6 +214,20 @@ def build_app(gateway_url: str, cache: Path) -> Path:
             for alt in alt_icons:
                 shutil.copy2(alt, icons_dest / alt.name)
         subprocess.run(["xcrun", "swiftc", "-O", *map(str, sources), "-o", str(executable)], check=True, timeout=180.0)
+        dsym_path = Path(temp) / "JaegerAI.app.dSYM"
+        dsymutil_bin = shutil.which("dsymutil")
+        if dsymutil_bin:
+            dsym_proc = subprocess.run(
+                [dsymutil_bin, str(executable), "-o", str(dsym_path)],
+                capture_output=True,
+                text=True,
+                timeout=60.0,
+                check=False,
+            )
+            rc = getattr(dsym_proc, "returncode", 0)
+            if rc != 0:
+                stderr = getattr(dsym_proc, "stderr", "") or ""
+                _LOG.debug("dsymutil skipped (rc=%s): %s", rc, stderr.strip())
         if identity is not None and entitlements is not None:
             entitlements_path = Path(temp) / "entitlements.plist"
             entitlements_path.write_bytes(entitlements)
@@ -178,6 +237,7 @@ def build_app(gateway_url: str, cache: Path) -> Path:
                 "--deep",
                 "--options",
                 "runtime",
+                *(["--timestamp"] if use_timestamp else []),
                 "--entitlements",
                 str(entitlements_path),
                 "--sign",
@@ -197,6 +257,11 @@ def build_app(gateway_url: str, cache: Path) -> Path:
         if identity is not None:
             _verify_signed_app(staged, identity)
         destination.mkdir(exist_ok=True)
+        if dsym_path.is_dir():
+            dest_dsym = destination / "JaegerAI.app.dSYM"
+            if dest_dsym.exists():
+                shutil.rmtree(dest_dsym)
+            shutil.move(str(dsym_path), str(dest_dsym))
         try:
             staged.rename(app)
         except OSError:
@@ -224,7 +289,7 @@ def launch(gateway_url: str) -> int:
         status = stack_up(["gateway"])
         if not status["ok"]:
             raise ValueError(status["error"])
-        with urllib.request.urlopen(gateway_url, timeout=5) as response:  # noqa: S310
+        with urllib.request.urlopen(gateway_url, timeout=5) as response:
             if response.headers.get_content_type() != "text/html":
                 raise ValueError("The Gateway is running without the WebUI. Start the full install with ./jaeger start.")
         app = build_app(gateway_url, Path.home() / ".cache" / "jaeger" / "macos")
