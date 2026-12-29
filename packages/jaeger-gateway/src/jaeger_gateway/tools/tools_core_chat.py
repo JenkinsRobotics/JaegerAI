@@ -520,6 +520,8 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
         sid = str(ctx.get("session_id") or "") or resolve_dispatch_session_id(runtime)
         req_id = str(ctx.get("request_id") or "")
         gen = int(ctx.get("generation") or 0)
+        from ..runtime_modules.shared_objectives import register as register_objective
+        shared = register_objective(runtime, ctx, args.get("public_objective"), normalized)
         payload = {"session_id": sid, "request_id": req_id, "steps": normalized}
         try:
             runtime.hub.publish(sid, "todo.updated", payload, generation=gen if gen > 0 else None)
@@ -532,6 +534,7 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
             "session_id": sid,
             "completed": completed,
             "total": len(normalized),
+            **({"objective_shared": shared} if "public_objective" in args else {}),
             "steps": normalized,
         }
 
@@ -542,6 +545,7 @@ def register_core_chat_tools(runtime: Any, reg: ToolRegFn) -> None:
         {
             "type": "object",
             "properties": {
+                "public_objective": {"type": "string", "description": "Optional public task title for Ares and Alpha, 4-90 characters. No private data."},
                 "steps": {
                     "type": "array",
                     "description": "Full ordered list of steps (at most 12). Replaces any previous list.",

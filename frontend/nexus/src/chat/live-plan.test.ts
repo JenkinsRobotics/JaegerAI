@@ -144,3 +144,19 @@ test('buildLivePlan includes active subagent runs alongside active turn', () => 
   assert.equal(plan.steps[0].state, 'active');
   assert.ok(plan.headline.includes('Audit tokens'));
 });
+
+test('a settled 2/5 checklist pauses without restarting on an unrelated reply', () => {
+  const pending: ReplyDraft = { requestId: 'a', kind: 'chat', answer: '', reasoning: '', tools: [] };
+  const statuses = ['done', 'done', 'in_progress', 'pending', 'pending'] as const;
+  const state = { turnState: null, todoRequestId: 'a', todoSteps: statuses.map((status, i) => ({
+    id: String(i), title: `Step ${i + 1}`, status,
+  })) };
+  assert.equal(buildLivePlan({ ...state, pending })?.steps[2].state, 'active');
+  const idle = buildLivePlan({ ...state, pending: null });
+  assert.ok(idle);
+  assert.equal(idle.completed, 2);
+  assert.equal(idle.total, 5);
+  assert.deepEqual(idle.steps.map(s => s.state), ['done', 'done', 'paused', 'pending', 'pending']);
+  const next = buildLivePlan({ ...state, pending: { ...pending, requestId: 'b' } });
+  assert.equal(next?.steps[0].id, 'phase:b');
+});

@@ -14,13 +14,13 @@ import json
 import logging
 import os
 import re
-import socket
 import threading
 import time
-from typing import Any, Mapping, Sequence
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from jaeger_contracts import ModelProfile
 
@@ -266,7 +266,7 @@ def list_resident_omlx_models(
             f"oMLX admin residency probe failed (HTTP {exc.code}): {body}{hint}",
             status_code=exc.code,
         ) from exc
-    except (urllib.error.URLError, OSError, TimeoutError, socket.timeout) as exc:
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
         if not strict and _is_server_not_running_error(exc):
             return []
         raise ResidencyProbeError("omlx", f"oMLX residency probe failed: {exc}") from exc
@@ -384,7 +384,7 @@ def unload_omlx_model(
                 f"oMLX refused to unload '{bare}' (HTTP {exc.code}): {body}{hint}",
                 status_code=exc.code,
             ) from exc
-        except (urllib.error.URLError, OSError, TimeoutError, socket.timeout) as exc:
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
             if _is_server_not_running_error(exc):
                 return True
             raise ResidencyProbeError("omlx", f"oMLX unload request failed for '{bare}': {exc}") from exc
@@ -464,7 +464,7 @@ def list_resident_ollama_models(
     except urllib.error.HTTPError as exc:
         body = exc.read().decode("utf-8", errors="replace")[:240]
         raise ResidencyProbeError("ollama", f"Ollama /api/ps failed (HTTP {exc.code}): {body}", status_code=exc.code) from exc
-    except (urllib.error.URLError, OSError, TimeoutError, socket.timeout) as exc:
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
         if _is_server_not_running_error(exc):
             return []
         raise ResidencyProbeError("ollama", f"Ollama /api/ps probe failed: {exc}") from exc
@@ -555,7 +555,7 @@ def unload_resident_ollama_models_verified(
                 f"Ollama unload failed for '{name}' (HTTP {exc.code}): {body}",
                 status_code=exc.code,
             ) from exc
-        except (urllib.error.URLError, OSError, TimeoutError, socket.timeout) as exc:
+        except (urllib.error.URLError, OSError, TimeoutError) as exc:
             if _is_server_not_running_error(exc):
                 return unloaded
             raise ResidencyProbeError("ollama", f"Ollama unload failed for '{name}': {exc}") from exc
@@ -584,7 +584,7 @@ def unload_resident_ollama_models_verified(
                         {"model": rname, "messages": [], "keep_alive": 0, "stream": False},
                         rname,
                     )
-                except (urllib.error.URLError, urllib.error.HTTPError, OSError, TimeoutError, socket.timeout) as exc:
+                except (urllib.error.URLError, urllib.error.HTTPError, OSError, TimeoutError) as exc:
                     logging.getLogger(__name__).debug(
                         "Ollama /api/chat unload fallback failed for %s: %s", rname, exc
                     )
@@ -671,8 +671,11 @@ class OmlxLocalModel(OpenAICompatModel):
         cancel_event: threading.Event | None = None,
         **_kwargs: Any,
     ) -> Mapping[str, Any]:
-        res = dict(super().complete(
-            messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
-        ))
+        from .omlx_trace import trace_completion
+
+        with trace_completion(self.model_id):
+            res = dict(super().complete(
+                messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+            ))
         res["model"] = self.model_id
         return res

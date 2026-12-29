@@ -80,7 +80,7 @@ def agent_for_session(rt: Any, session_id: str) -> str:
             row = {}
         meta = row.get("metadata") if isinstance(row, Mapping) else {}
         if isinstance(meta, Mapping):
-            agent = str(meta.get("agent_id") or meta.get("agent") or "").strip()
+            agent = str(meta.get("bot_id") or meta.get("agent_id") or meta.get("agent") or "").strip()
             if agent:
                 return agent
     return "jaeger"
@@ -137,10 +137,16 @@ def resolve_safe_turn_context(
     plan_id: str = "",
     step_id: str = "",
     current_tool: Mapping[str, Any] | None = None,
+    session_id: str = "", request_id: str = "",
 ) -> tuple[str, str, str]:
     """Return (safe_task_label, resolved_plan_id, resolved_step_id) using only safe metadata."""
     resolved_plan = str(plan_id or "").strip()
     resolved_step = str(step_id or "").strip()
+    if not resolved_step and not resolved_plan and session_id and request_id:
+        from .shared_objectives import current
+        label = current(rt, session_id, request_id)
+        if label:
+            return label, "", ""
     step_title = ""
     board = getattr(rt, "task_board", None)
     if board is not None:
@@ -195,8 +201,8 @@ def active_runs(rt: Any) -> list[dict[str, Any]]:
         sid = str(row.get("session_id") or "")
         agent = agent_for_session(rt, sid)
         row["agent"] = agent
-        waiting = getattr(rt, "_live_work_waiting", None)
-        if isinstance(waiting, set) and sid in waiting:
+        from .shared_objectives import waiting_for_approval
+        if waiting_for_approval(rt, sid):
             row["status"] = "waiting_approval"
         opened = list((open_map.get(sid) or {}).values())
         current = tool_from_mapping(safe_tool_mapping(opened[-1])).to_dict() if opened else None
@@ -205,7 +211,7 @@ def active_runs(rt: Any) -> list[dict[str, Any]]:
             agent,
             plan_id=str(row.get("plan_id") or ""),
             step_id=str(row.get("step_id") or ""),
-            current_tool=current,
+            current_tool=current, session_id=sid, request_id=str(row.get("request_id") or ""),
         )
         row["task"] = safe_label
         if pid:
@@ -216,11 +222,62 @@ def active_runs(rt: Any) -> list[dict[str, Any]]:
     return rows
 
 
+def _reconcile_stale_live_state(rt: Any, live_session_ids: set[str]) -> None:
+    """Prune stale open-tool and waiting-approval markers for sessions/workers no longer active."""
+    open_map = open_tools_map(rt)
+    for sid in list(open_map.keys()):
+        if sid not in live_session_ids:
+            open_map.pop(sid, None)
+    waiting = getattr(rt, "_live_work_waiting", None)
+    if isinstance(waiting, set):
+        for sid in list(waiting):
+            if sid not in live_session_ids:
+                waiting.discard(sid)
+    tracked = getattr(rt, "_tracked_approval_sessions", None)
+    if isinstance(tracked, set):
+        for sid in list(tracked):
+            if sid not in live_session_ids:
+                tracked.discard(sid)
+
+
 def subagents(rt: Any) -> list[dict[str, Any]]:
     orch = getattr(rt, "subagents", None)
     if orch is None or not callable(getattr(orch, "list_agents", None)):
         return []
-    return [dict(item) for item in orch.list_agents(include_completed=False, limit=100)]
+    meta_map = getattr(rt, "_subagent_meta", {}) or {}
+    out: list[dict[str, Any]] = []
+    live_ids: set[str] = set()
+    coordinator = getattr(rt, "coordinator", None)
+    if coordinator is not None and callable(getattr(coordinator, "active_runs", None)):
+        for run in coordinator.active_runs():
+            sid = str(run.get("session_id") or "")
+            if sid:
+                live_ids.add(sid)
+    for raw in orch.list_agents(include_completed=False, limit=100):
+        row = dict(raw)
+        if row.get("finished_at"):
+            continue
+        aid = str(row.get("agent_id") or "")
+        meta = meta_map.get(aid) if isinstance(meta_map, Mapping) else None
+        meta = meta if isinstance(meta, Mapping) else {}
+        origin_sid = str(meta.get("origin_session") or row.get("session_id") or "").strip()
+        if not origin_sid:
+            pid = str(row.get("parent_id") or "").strip()
+            if pid and pid not in ("coordinator", "sess_jaeger_agents"):
+                origin_sid = pid
+        if origin_sid:
+            row["session_id"] = origin_sid
+            live_ids.add(origin_sid)
+        if aid:
+            row["worker_id"] = aid
+            live_ids.add(aid)
+        role = str(row.get("role") or meta.get("role") or "").strip()
+        if role:
+            row["owner_agent"] = role
+        row["scope"] = "conversation" if origin_sid else "global"
+        out.append(row)
+    _reconcile_stale_live_state(rt, live_ids)
+    return out
 
 
 def read_json(path: Path) -> dict[str, Any] | None:

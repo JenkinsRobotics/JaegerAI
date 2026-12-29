@@ -91,6 +91,9 @@ const NEEDS_INPUT_STATUSES = new Set([
 const RUNNING_STATUSES = new Set([
   'running',
   'streaming',
+  'thinking',
+  'executing',
+  'tool_use',
   'busy',
   'working',
   'canceling',
@@ -232,6 +235,7 @@ export function partitionPersistentHome<
   sessions: T[],
   agentId: string,
   isPrimary: boolean,
+  activity?: Parameters<typeof classifySessionRunBucket>[1],
 ): { persistent: T | undefined; legacyHome: T | undefined; children: T[] } {
   const normalized = agentId.trim().toLowerCase();
   const isPrimaryDispatch = (s: T): boolean =>
@@ -272,6 +276,10 @@ export function partitionPersistentHome<
   }
   if (legacyHome && persistent && legacyHome.sessionId === persistent.sessionId) {
     legacyHome = undefined;
+  }
+  // Idle homes already have a shortcut. Active homes also need a status row.
+  if (persistent && activity && classifySessionRunBucket(persistent, activity) !== 'idle') {
+    children.unshift(persistent);
   }
   return { persistent, legacyHome, children };
 }
@@ -341,4 +349,34 @@ export function formatWorktreeChip(worktree?: string | null): string | null {
   const label = segments[segments.length - 1];
   if (label.length <= WORKTREE_CHIP_MAX) return label;
   return `${label.slice(0, WORKTREE_CHIP_MAX - 1)}…`;
+}
+
+// Activity belongs to the originating session, not whichever chat is open now.
+export function railActivity(
+  runs: readonly { session_id: string; status: string }[],
+  agents: readonly { originSession?: string; directSession?: string; status: string }[],
+  current: string | null, pending: boolean, turn: string | null, request: boolean,
+) {
+  const runningSessionIds = new Set<string>();
+  const needsInputSessionIds = new Set<string>();
+  function add(sessionId: string | undefined, status: string) {
+    if (!sessionId) return;
+    const kind = classifySessionRunBucket({ sessionId, status });
+    if (kind === 'needs_input') needsInputSessionIds.add(sessionId);
+    if (kind === 'running') runningSessionIds.add(sessionId);
+  }
+  for (const run of runs) add(run.session_id, run.status);
+  for (const agent of agents) add(agent.originSession || agent.directSession, agent.status);
+  if (current) {
+    add(current, turn || 'idle');
+    if (request) needsInputSessionIds.add(current);
+    if (pending) runningSessionIds.add(current);
+  }
+  for (const id of needsInputSessionIds) runningSessionIds.delete(id);
+  return { runningSessionIds, needsInputSessionIds };
+}
+
+export function isHistoricalGroup(group: { title: string; memberCount?: number }, pinned: boolean) {
+  return !pinned && group.title === 'Everybody' &&
+    (group.memberCount == null || group.memberCount === 6);
 }

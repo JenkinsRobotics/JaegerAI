@@ -172,6 +172,9 @@ def autonomy_grants_http(rt: Any, action: str, body: Mapping[str, Any] | None = 
 # health: allow JH007 -- subagent HTTP action dispatch kept together; split tracked separately
 def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None = None) -> dict[str, Any]:
     payload = dict(body or {})
+    if action in ('profiles', 'change_profile'):
+        from ..work_profiles import profiles
+        return profiles(rt.state_dir, payload if action == 'change_profile' else None)
     if action in ("workbench", "control", "get"):
         from .worker_activity import control_worker, worker_activity, worker_detail
 

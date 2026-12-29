@@ -315,6 +315,12 @@ def _execute_turn_inner(
         bool(getattr(routing_cfg_pre, "jev_sensitive_local_only", True))
         and (privacy_blocked or bool(_HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE.search(prompt or "")))
     )
+    from .shared_objectives import brief
+    peer_brief = brief(
+        rt, run_ctx_initial, agent_id, prompt or "",
+        guest or offline or active_char is not None or privacy_blocked or sensitive_local_required
+        or bool(_HIGH_CONFIDENCE_PRIVATE_PAYLOAD_RE.search(prompt or "")),
+    )
     requested_model_id = (
         str(client_controls.model or "").strip()
         or session_model_override
@@ -487,9 +493,21 @@ def _execute_turn_inner(
                 name for name in available_tool_names
                 if not name.startswith(("memory_", "learning_")) and name != "execute_with_tools"
             ]
+        _chan_ok = (
+            not guest and not offline and active_char is None
+            and (direct_bot is not None or active_agent is not None or share_owner_context)
+            and intake.get("owner_local") is True and intake.get("owner_authenticated") is True
+            and not intake.get("reactive_wake") and not client_controls.system_prompt
+            and rt.store.awake.chat_settings().get("chat_recall") is True
+        )
         tool_gate = ClientToolGate(
             client_controls, turn_tools, scope=None if recall else frozenset(available_tool_names),
             offline=offline, session_id=session_id,
+            channel_agent=(agent_id or "jaeger") if _chan_ok else "",
+            owner_recall=bool(recall and owner_actions and active_char is None
+                              and intake.get("owner_local") is True
+                              and intake.get("owner_authenticated") is True
+                              and not client_controls.system_prompt),
         )
         available_tool_names = [row["name"] for row in tool_gate.list_tools()]
         is_local_owner_chat = session_id == dispatch_sid and bool(
@@ -641,6 +659,7 @@ def _execute_turn_inner(
                     "ultra": "\nReasoning effort: ultra. Apply maximum-depth analysis, double-check all edge cases, and verify rigorously.",
                 }.get(effective_effort, "")
                 + static_rules
+                + peer_brief
                 + (("\n" + project_context_block) if project_context_block else "")
                 + skills_index_block
                 + (live_runtime_truth_block(rt, turn_workspace) if share_owner_context and not offline else "")

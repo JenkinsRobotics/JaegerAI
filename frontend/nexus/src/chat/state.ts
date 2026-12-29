@@ -45,6 +45,7 @@ export type ChatState = {
   pending: ReplyDraft | null; // the in-progress reply; null when nothing is streaming
   openRequest: OpenRequest | null; // an approval or clarification awaiting an answer; null otherwise
   turnState: string | null; // the last turn.state text, e.g. "thinking"
+  todoRequestId?: string | null;
   todoSteps: TodoStep[]; // live ordered step checklist from update_steps
   sessionMode: SessionInteractiveMode; // active interactive mode ('agent' | 'plan' | 'chat')
   sessions: SessionSummary[];
@@ -387,7 +388,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return { ...state, turnState: action.state || null };
 
     case 'todo.updated':
-      return { ...state, todoSteps: action.steps };
+      return { ...state, todoSteps: action.steps, todoRequestId: state.pending?.requestId ?? null };
 
     case 'session.mode_changed':
     case 'session.mode.loaded':

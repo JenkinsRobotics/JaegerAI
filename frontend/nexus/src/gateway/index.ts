@@ -546,6 +546,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     updatePermissionRule: (ruleId, patch) => rest.updatePermissionRule(ruleId, patch),
     deletePermissionRule: (ruleId) => rest.deletePermissionRule(ruleId),
     listPermissionRuleSuggestions: (minCount) => rest.listPermissionRuleSuggestions(minCount),
+    workProfiles: change => rest.workProfiles(change),
     listSubagents: () => rest.listSubagents(),
     getSubagent: (agentId) => rest.getSubagent(agentId),
     messageSubagent: (agentId, message, kind) => rest.messageSubagent(agentId, message, kind),

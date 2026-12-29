@@ -166,7 +166,7 @@ export default function Page({gateway,open}:TabProps) {
       {!loading && view === 'Accounts' && <>
         {!providers.length && <div className="ns-line"><p>Provider accounts unavailable.</p></div>}
         {providers.map(p => <div className="ns-line" key={p.id}>
-          <div><strong>{p.name}</strong><p>{p.connected === undefined ? 'Account status unavailable' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}</p>
+          <div><strong>{p.name}</strong>{p.name !== p.id && <small> · {p.id}</small>}<p>{p.connected === undefined ? 'Connection unknown' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}</p>
             {!!p.models.length && <details><summary>Catalog models ({p.models.length})</summary>{p.models.map(m => <p key={m.id}>{m.label || m.id}</p>)}</details>}
           </div>
           {p.configured ? <button onClick={() => { show('API keys'); expand(p.id) }}>API keys</button> : !p.external && (p.connected ? <div>

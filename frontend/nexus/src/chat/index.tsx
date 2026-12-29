@@ -8,7 +8,6 @@ import {createPortal} from 'react-dom';
 import {useContext} from 'react';
 import { PanelActions, View } from '../layout-editor/PanelActions.tsx';
 import { ChatTabs } from './ChatTabs.tsx';
-import { ChatMachineStatus } from './ChatMachineStatus.tsx';
 import {FooterIcon} from '../status/FooterIcon.tsx';
 import {EdgeSheet} from './EdgeSheet.tsx';
 import {WorkspaceTool} from '../layout-editor/Tools.tsx';
@@ -18,11 +17,12 @@ import { installShortcuts, matchShortcut } from './shortcuts.ts';
 import { Composer, currentModel } from './Composer.tsx';
 import { ConversationRail } from './ConversationRail.tsx';
 import { WorkspaceWorktreeBar } from './WorkspaceWorktreeBar.tsx';
-import { classifySessionRunBucket } from './rail-helpers.ts';
+import { useLiveWorkFeed } from '../work/useLiveWorkFeed.ts';
+import { railActivity } from './rail-helpers.ts';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { ShortcutHelp } from './ShortcutHelp.tsx';
 import type { SlashCommandSpec, SlashSkillEntry, SubagentRun, WorkPlanProposal } from '../gateway/types.ts';
-import { selectActiveSubagents } from './handoffs.ts';
+import { selectActiveSubagents, sessionWorkers, workerKeys } from './handoffs.ts';
 import { ContextMeter } from './ContextMeter.tsx';
 import { LivePlanBar } from './LivePlanBar.tsx';
 import { buildLivePlan, inferPopOutTarget } from './live-plan.ts';
@@ -80,7 +80,7 @@ export type ChatModuleProps = {
   onOpenMachine?: () => void;
 };
 
-export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings, onOpenMachine }: ChatModuleProps) {
+export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings }: ChatModuleProps) {
   const initialRequest=useRef(chatRequest);
   const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
   const controller = created;
@@ -91,7 +91,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [help, setHelp] = useState(false);
   const [machineName, setMachineName] = useState<string | undefined>(undefined);
   const [idleHideHours, setIdleHideHours] = useState<number>(24);
-  const [activeSubagents, setActiveSubagents] = useState<SubagentRun[]>([]);
+  const [workers, setActiveSubagents] = useState<SubagentRun[]>([]);
+  const activeSubagents = useMemo(() => sessionWorkers(workers, state.sessionId), [workers, state.sessionId]);
   const [slashCommands, setSlashCommands] = useState<SlashCommandSpec[]>([]);
   const [slashSkills, setSlashSkills] = useState<SlashSkillEntry[]>([]);
   const [workPlans, setWorkPlans] = useState<WorkPlanProposal[]>([]);
@@ -192,10 +193,12 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     const listFn = controller.gateway.listSubagents;
     if (!listFn) return;
     let alive = true;
+    let revision = 0;
     const poll = () => {
+      const ticket = ++revision;
       void listFn().then((runs) => {
-        if (alive) setActiveSubagents(selectActiveSubagents(runs));
-      }).catch(() => {});
+        if (alive && ticket === revision) setActiveSubagents(selectActiveSubagents(runs));
+      }).catch(() => { if (alive && ticket === revision) setActiveSubagents([]); });
     };
     poll();
     const timer = setInterval(poll, 5000);
@@ -325,45 +328,13 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
 
   // A hidden dock cannot host the narrow drawer. Mount only one conversation list at a time.
   const railOverlay = drawer === 'chats';
-  const needsInputSessionIds = useMemo(() => {
-    const ids = new Set<string>();
-    const hasWaitingSubagent = activeSubagents.some((s) => {
-      const st = String(s.status || '').toLowerCase();
-      return st === 'waiting_input' || st === 'needs_input' || st === 'clarify';
-    });
-    if ((Boolean(state.openRequest) || hasWaitingSubagent) && state.sessionId) {
-      ids.add(state.sessionId);
-    }
-    for (const s of state.sessions) {
-      if (classifySessionRunBucket(s) === 'needs_input') {
-        ids.add(s.sessionId);
-      }
-    }
-    return ids;
-  }, [state.openRequest, state.sessionId, state.sessions, activeSubagents]);
-  const runningSessionIds = useMemo(() => {
-    const ids = new Set<string>();
-    const currentRunning =
-      Boolean(state.pending) ||
-      (Boolean(state.turnState) && state.turnState !== 'idle') ||
-      activeSubagents.length > 0;
-    if (currentRunning && state.sessionId) ids.add(state.sessionId);
-    for (const s of state.sessions) {
-      const st = String((s as { status?: string }).status || '').toLowerCase();
-      if (st === 'running' || st === 'streaming' || st === 'busy' || st === 'working') {
-        ids.add(s.sessionId);
-      }
-    }
-    return ids;
-  }, [state.pending, state.turnState, state.sessionId, state.sessions, activeSubagents.length]);
+  const { snapshot: liveWork } = useLiveWorkFeed();
+  const { runningSessionIds, needsInputSessionIds } = useMemo(() => railActivity(
+    liveWork?.runs ?? [], workers, state.sessionId, Boolean(state.pending),
+    state.turnState, Boolean(state.openRequest),
+  ), [liveWork, workers, state.sessionId, state.pending, state.turnState, state.openRequest]);
   const activeAgentIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const sub of activeSubagents) {
-      if (sub.agentId) {
-        ids.add(sub.agentId);
-        ids.add(sub.agentId.trim().toLowerCase());
-      }
-    }
+    const ids = workerKeys(workers);
     for (const s of state.sessions) {
       if (!runningSessionIds.has(s.sessionId)) continue;
       const rawAgent = (s as { agentId?: string | null }).agentId;
@@ -372,11 +343,13 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
       if (typeof rawAgent === 'string' && rawAgent.trim()) ids.add(rawAgent.trim());
     }
     return ids;
-  }, [activeSubagents, runningSessionIds, state.sessions]);
+  }, [workers, runningSessionIds, state.sessions]);
 
   const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
-        onStart={async(ids,title)=>{await controller.startWithAgent(ids,title);if(railOverlay)closeDrawer();}}
+        onDirect={async(id,title)=>{await controller.startDirectSession(id,title);if(railOverlay)closeDrawer();}}
+        loadRoomModels={controller.gateway.listModels}
+        onStart={async(ids,title,locks)=>{await controller.startWithAgent(ids,title,locks);if(railOverlay)closeDrawer();}}
         onOpenPersistent={async(agentId)=>{await controller.openPersistentAgentSession(agentId);if(railOverlay)closeDrawer();}}
         connection={state.connection}
         agentName={name}
@@ -500,7 +473,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
 
   const livePlan = useMemo(
     () => buildLivePlan(state, activeSubagents),
-    [state.pending, state.turnState, state.todoSteps, activeSubagents],
+    [state.pending, state.turnState, state.todoSteps, state.todoRequestId, activeSubagents],
   );
 
   // Sync active session to Apple Handoff (iPhone/iPad -> Mac)
@@ -637,7 +610,6 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
-            <ChatMachineStatus gateway={gateway} connection={state.connection} onOpenMachine={onOpenMachine} />
             {leftControl}{rightControl}
             <PanelActions label="View" sidebar={toggleRight} sideOpen={rightOpen} setup={openSetup}
               context={state.sessionId ? () => setContextOpen(true) : undefined}

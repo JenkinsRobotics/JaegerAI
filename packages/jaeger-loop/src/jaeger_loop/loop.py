@@ -39,6 +39,7 @@ from jaeger_memory.context_guard import ContextBudget, ContextGuard, ContextOver
 from jaeger_models.invocation import complete_model
 from jaeger_models.providers import bind_activity_heartbeat, invoke_model_attempt
 from jaeger_tools.builtins import bind_tool_session
+from jaeger_tools.registry import bind_tool_execution_controls
 
 from .auto_recovery import (
     invoke_with_auto_recovery,
@@ -521,10 +522,17 @@ class AgentLoop:
             prev = chain
             chain = lambda n, a, m=mw, nxt=prev: m.on_tool_call(ctx, n, a, nxt)
         touch_cb = ctx.metadata.get("_liveness_touch")
+        cancel_ev = ctx.metadata.get("_tool_cancel_event")
         if callable(touch_cb):
             touch_cb(f"tool_start:{tool_name}")
         try:
-            with bind_tool_session(ctx.session_id):
+            with (
+                bind_tool_session(ctx.session_id),
+                bind_tool_execution_controls(
+                    cancel_event=cancel_ev,
+                    heartbeat=touch_cb if callable(touch_cb) else None,
+                ),
+            ):
                 # Local-only OTel GenAI tool span (restored from the pre-966fd4235 ToolExecutor wiring).
                 # Records the tool name and ok/error type only, never arguments or results.
                 try:
@@ -570,64 +578,89 @@ class AgentLoop:
                 return bool(checker())
             return bool(getattr(cancel_scope, "is_cancelled", False))
 
+        class _CombinedCancel:
+            @staticmethod
+            def is_set() -> bool:
+                return _is_cancelled()
+
+        prev_cancel = ctx.metadata.get("_tool_cancel_event")
+        ctx.metadata["_tool_cancel_event"] = _CombinedCancel()
+        from .turn_harness import short_circuit_repeated_invalid_call
+
+        def _run_read_only_batch(batch: list[Mapping[str, Any]]) -> list[tuple[Mapping[str, Any], ToolResult]]:
+            if len(batch) == 1:
+                tc = batch[0]
+                return [(tc, self._invoke_tool(ctx, str(tc.get("name") or ""), tc.get("arguments", {})))]
+            out: list[tuple[Mapping[str, Any], ToolResult]] = []
+            with ThreadPoolExecutor(max_workers=min(8, len(batch))) as pool:
+                futs = [
+                    (tc, pool.submit(copy_context().run, self._invoke_tool, ctx, str(tc.get("name") or ""), tc.get("arguments", {})))
+                    for tc in batch
+                ]
+                for tc, fut in futs:
+                    if _is_cancelled() and fut.cancel():
+                        out.append((
+                            tc,
+                            ToolResult(
+                                tool_name=str(tc.get("name") or ""),
+                                ok=False,
+                                error="Cancelled by CancelScope/barge-in.",
+                            ),
+                        ))
+                    else:
+                        out.append((tc, fut.result()))
+            return out
+
         results: list[tuple[Mapping[str, Any], ToolResult]] = []
         errors = call_errors or {}
-        i = 0
-        n = len(tool_calls)
-        while i < n:
-            error = errors.get(str(tool_calls[i].get("id") or ""))
-            if error:
-                tc = tool_calls[i]
-                results.append((tc, ToolResult(tool_name=str(tc.get("name") or ""), ok=False, error=error)))
-                i += 1
-                continue
-            if _is_cancelled():
-                tc = tool_calls[i]
-                results.append((
-                    tc,
-                    ToolResult(
-                        tool_name=str(tc.get("name") or ""),
-                        ok=False,
-                        error="Cancelled by CancelScope/barge-in before execution.",
-                    ),
-                ))
-                i += 1
-                continue
-            if self._is_call_read_only(tool_calls[i]):
-                batch: list[Mapping[str, Any]] = []
-                while (
-                    i < n
-                    and str(tool_calls[i].get("id") or "") not in errors
-                    and self._is_call_read_only(tool_calls[i])
-                ):
-                    batch.append(tool_calls[i])
+        try:
+            i = 0
+            n = len(tool_calls)
+            while i < n:
+                error = errors.get(str(tool_calls[i].get("id") or ""))
+                if error:
+                    tc = tool_calls[i]
+                    results.append((tc, ToolResult(tool_name=str(tc.get("name") or ""), ok=False, error=error)))
                     i += 1
-                if len(batch) > 1:
-                    with ThreadPoolExecutor(max_workers=min(8, len(batch))) as pool:
-                        futs = [
-                            (tc, pool.submit(copy_context().run, self._invoke_tool, ctx, str(tc.get("name") or ""), tc.get("arguments", {})))
-                            for tc in batch
-                        ]
-                        for tc, fut in futs:
-                            if _is_cancelled() and fut.cancel():
-                                results.append((
-                                    tc,
-                                    ToolResult(
-                                        tool_name=str(tc.get("name") or ""),
-                                        ok=False,
-                                        error="Cancelled by CancelScope/barge-in.",
-                                    ),
-                                ))
-                            else:
-                                results.append((tc, fut.result()))
+                    continue
+                if _is_cancelled():
+                    tc = tool_calls[i]
+                    results.append((
+                        tc,
+                        ToolResult(
+                            tool_name=str(tc.get("name") or ""),
+                            ok=False,
+                            error="Cancelled by CancelScope/barge-in before execution.",
+                        ),
+                    ))
+                    i += 1
+                    continue
+                blocked = short_circuit_repeated_invalid_call(ctx, tool_calls[i])
+                if blocked is not None:
+                    results.append((tool_calls[i], blocked))
+                    i += 1
+                    continue
+                if self._is_call_read_only(tool_calls[i]):
+                    batch: list[Mapping[str, Any]] = []
+                    while (
+                        i < n
+                        and str(tool_calls[i].get("id") or "") not in errors
+                        and short_circuit_repeated_invalid_call(ctx, tool_calls[i]) is None
+                        and self._is_call_read_only(tool_calls[i])
+                    ):
+                        batch.append(tool_calls[i])
+                        i += 1
+                    results.extend(_run_read_only_batch(batch))
                 else:
-                    tc = batch[0]
+                    tc = tool_calls[i]
                     results.append((tc, self._invoke_tool(ctx, str(tc.get("name") or ""), tc.get("arguments", {}))))
+                    i += 1
+            return results
+        finally:
+            if prev_cancel is None:
+                ctx.metadata.pop("_tool_cancel_event", None)
             else:
-                tc = tool_calls[i]
-                results.append((tc, self._invoke_tool(ctx, str(tc.get("name") or ""), tc.get("arguments", {}))))
-                i += 1
-        return results
+                ctx.metadata["_tool_cancel_event"] = prev_cancel
 
     def _is_call_read_only(self, tc: Mapping[str, Any]) -> bool:
         """Return True if a tool call (including deferred `tool_call` wrappers) is read-only."""
@@ -666,12 +699,9 @@ class AgentLoop:
         catalog_block = _format_deferred_catalog(deferred)
         excluded_pairs = tuple(getattr(plan, "excluded_tools", ()) or ())
         if excluded_pairs:
-            summary = "; ".join(f"{nm} ({reason})" for nm, reason in excluded_pairs[:16])
-            catalog_block = (
-                f"{catalog_block}\n[Unavailable tools excluded by module status: {summary}]"
-                if catalog_block
-                else f"\n[Unavailable tools excluded by module status: {summary}]"
-            )
+            # Routing retains the exact exclusions. Avoid repeating identical module
+            # errors in the static prompt for every unavailable tool.
+            catalog_block += f"\n[Unavailable tools excluded by module status: {len(excluded_pairs)}]"
         self._deferred_catalog_block = catalog_block
 
     def run_turn(

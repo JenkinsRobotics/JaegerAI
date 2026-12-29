@@ -263,8 +263,8 @@ def _workflow_directive_block(verb: str, _body: str) -> str:
             "[Slash workflow: /goal]\n"
             "Autonomous completion mode: drive this owner goal all the way to a verified final deliverable. Do NOT stop early after planning or partial work.\n"
             "1. Break the goal into concrete steps with real acceptance criteria and verification commands.\n"
-            "2. Execute directly with your tools or coordinate Tier-1 native Jaeger agents (`systems_principal`/Rivet, "
-            "`reliability_auditor`/Vale, `research_strategist`/Folio, `robotics_architect`/Caliper, `creative_producer`/Lumen) "
+            "2. Execute directly with your tools or coordinate Tier-1 native Jaeger agents (`systems_principal`, "
+            "`reliability_auditor`, `research_strategist`, `robotics_architect`, `creative_producer`) "
             "via `delegate_task` / `propose_work_plan`.\n"
             "3. Run real tests/checks and confirm passing output before marking the goal complete."
         )
@@ -280,8 +280,8 @@ def _workflow_directive_block(verb: str, _body: str) -> str:
         return (
             "[Slash workflow: /teamwork]\n"
             "Coordinate a multi-agent team pass across Jaeger's **Tier-1 native built-in agents** "
-            "(`systems_principal`/Rivet, `reliability_auditor`/Vale, `research_strategist`/Folio, "
-            "`robotics_architect`/Caliper, `creative_producer`/Lumen) via `delegate_task` using your configured providers. "
+            "(`systems_principal`, `reliability_auditor`, `research_strategist`, "
+            "`robotics_architect`, `creative_producer`) via `delegate_task` using your configured providers. "
             "Do NOT use Tier-2/3 external runners (`hermes`, `codex`, `antigravity`, `acp_delegate`) unless explicitly asked or native quotas fail. "
             "Give each agent an isolated scope (and `isolate_worktree=true` for parallel edits), require real file diffs and executable test output "
             "before accepting any handoff, and synthesize verified results."

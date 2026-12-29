@@ -9,7 +9,8 @@
 
 .nx-handoff-card {
   width: 100%;
-  max-width: 680px;
+  max-width: 100%;
+  box-sizing: border-box;
   border: 1px solid var(--jg-border, var(--aether-color-border-subtle, #2a3646));
   border-radius: 12px;
   background: var(--jg-raised, var(--aether-color-bg-panel, #1b2532));
@@ -158,7 +159,8 @@
 
 .nx-working-pill {
   width: 100%;
-  max-width: 680px;
+  max-width: 100%;
+  box-sizing: border-box;
   border: 1px solid rgba(59, 130, 246, 0.32);
   border-radius: 12px;
   background: var(--jg-raised, var(--aether-color-bg-panel, #1b2532));
@@ -301,4 +303,47 @@
   .nx-handoff-chevron {
     transition: none;
   }
+}
+
+/* Match the actual transcript wrappers, not just the cards inside them. */
+#root .nx-chat .nx-transcript-content > :is(.nx-working-wrap, .nx-handoff-row) {
+  min-width: 0;
+  margin: 0 auto;
+  width: 100%;
+}
+@media (min-width: 600px) {
+  #root .nx-chat { --stream-width: 960px; }
+  #root .nx-chat .nx-chat-transcript { padding-inline: 16px; }
+  #root .nx-chat .nx-transcript-content > :is(.nx-chat-row, .nx-chat-thinking, .nx-chat-request, .nx-working-wrap, .nx-handoff-row),
+  #root .nx-chat .nx-chat-composer > :is(.jg-plan-dock, .nb-strip, .nx-chat-chips, .nx-chat-composer-row, .nx-chat-notice) {
+    width: 100%;
+    max-width: var(--stream-width);
+    box-sizing: border-box;
+    min-width: 0;
+    margin-inline: auto;
+  }
+  #root .nx-chat .nx-chat-composer > .nb-strip:not(:has(span)) {
+    background: transparent;
+    border: none;
+    padding: 0;
+  }
+  #root .nx-chat .nx-transcript-content { gap: 14px; }
+}
+@container chatstage (min-width: 760px) {
+  .nx-chat-tool-toggle .nx-chat-tool-name {
+    flex: 0 0 21ch;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .nx-chat-tool-toggle .nx-chat-tool-status { min-width: 6em; }
+  .nx-chat-tool-toggle .nx-chat-tool-duration { min-width: 7ch; }
+}
+@media (max-width: 599px) {
+  /* The compact composer already has 8px outer margins. */
+  #root .nx-chat .nx-chat-composer {
+    inset-inline: 4px;
+    max-width: calc(100% - 24px);
+  }
+  #root .nx-chat .nx-chat-composer > .nx-chat-chips { width: 100%; }
 }

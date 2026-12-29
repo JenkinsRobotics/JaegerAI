@@ -11,6 +11,7 @@ import './styles/workbench.css';
 import './styles/components-compat.css';
 import './styles/light-theme.css';
 import './destinations/frame.css';
+import './styles/destinations.css';
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -58,7 +59,7 @@ import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
 import type { Target } from './status/FooterMenu.tsx';
 import { useMarketTabs } from './app-shell/useMarketTabs.ts';
 import { useSettingsAppearance } from './settings/preferences.ts';
-import { SettingsHome } from './settings/SettingsHome.tsx';
+
 import { getSharedSpeaker } from './voice.ts';
 
 import NavAgents from './destinations/agents.tsx';
@@ -71,6 +72,7 @@ import NavAccount from './destinations/account.tsx';
 import NavNotifications from './destinations/notifications.tsx';
 
 // Lazy-loaded optional Jaeger extensions & heavy hardware/3D visualizations
+const SettingsHome = lazy(() => import('./settings/SettingsHome.tsx').then(m => ({ default: m.SettingsHome })));
 const LazyWorldviewPane = lazy(() => import('./worldview/WorldviewPane.tsx').then((m) => ({ default: m.WorldviewPane })));
 const LazyLiveOffice = lazy(() => import('./LiveOffice.tsx').then((m) => ({ default: m.LiveOffice })));
 const LazyWork = lazy(() => import('./Work.tsx').then((m) => ({ default: m.Work })));
@@ -446,18 +448,20 @@ function App() {
     if (page === 'chat') return null;
 
     if (page === 'settings') {
-      return page === 'settings' ? <SettingsHome
-        request={settingsRequest}
-        gateway={gateway}
-        legacy={SETTINGS_TABS}
-        mac={
-          <Suspense fallback={<p className="nx-zone-empty">Loading Mac settings…</p>}>
-            <LazyShellSettings />
-          </Suspense>
-        }
-        close={() => navigate(snap.previousPage || 'chat')}
-        layouts={() => setLayoutsOpen(true)}
-      /> : null;
+      return <Suspense fallback={<p role="status">Loading Settings…</p>}>
+        <SettingsHome
+          request={settingsRequest}
+          gateway={gateway}
+          legacy={SETTINGS_TABS}
+          mac={
+            <Suspense fallback={<p className="nx-zone-empty">Loading Mac settings…</p>}>
+              <LazyShellSettings />
+            </Suspense>
+          }
+          close={() => navigate(snap.previousPage || 'chat')}
+          layouts={() => setLayoutsOpen(true)}
+        />
+      </Suspense>;
     }
 
     if (page === 'home') {
@@ -477,10 +481,9 @@ function App() {
         <div className="jg-work-shell">
           <PageHeader
             title="Library"
-            subtitle="Knowledge, research, documents, files, and links"
             actions={
               <button type="button" className="jg-plans-btn" onClick={() => navigate('settings:memory')}>
-                Manage Memory in Settings →
+                Memory settings →
               </button>
             }
           />
@@ -609,6 +612,8 @@ function App() {
           }}
           statusBar={
             <StatusBar
+              page={page}
+              showWork={() => { setWorkTab('live'); navigate('work'); }}
               bar={bar}
               sid={snap.activeSessionId}
               api={gateway.footer}

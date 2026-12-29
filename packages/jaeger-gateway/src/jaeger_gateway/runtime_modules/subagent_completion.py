@@ -73,9 +73,26 @@ def _make_delegate_on_done(
             mutating_tool_calls=ev_check.mutating_tool_calls,
             worktree_has_changes=wt_has_changes,
         )
+        structured_res = res.get("structured_result") if isinstance(res.get("structured_result"), Mapping) else {}
+        evidence["tool_counts"] = {
+            "ok": ev_check.ok_tool_calls,
+            "failed": ev_check.failed_tool_calls,
+            "mutating": ev_check.mutating_tool_calls,
+        }
+        evidence["evidence_verified"] = bool(structured_res.get("evidence_verified", False))
+        evidence["verification_status"] = str(
+            structured_res.get("verification_status")
+            or ("unverified_narrative" if ev_check.ok_tool_calls == 0 else "unverified_tools_only")
+        )
         if fake_diff_err:
             evidence["unexecuted_diff_warning"] = True
-            summary = f"{summary}\n\n> [HARNESS WARNING] {fake_diff_err}"
+            evidence["evidence_verified"] = False
+            evidence["verification_status"] = "failed"
+            status = "failed"
+            verdict = "incomplete"
+            summary = f"{summary}\n\n> [HARNESS FAILURE] {fake_diff_err}"
+            if aid in rt._subagent_meta:
+                rt._subagent_meta[aid].update({"status": status, "verdict": verdict, "error": fake_diff_err})
         _record_subagent_telemetry_and_dossier(
             rt,
             aid=aid,

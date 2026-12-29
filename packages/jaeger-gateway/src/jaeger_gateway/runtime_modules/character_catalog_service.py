@@ -172,6 +172,7 @@ def list_specialist_agents(rt: Any) -> dict[str, Any]:
         for entry in list_canonical_agents(
             store=getattr(rt, "store", None),
             roster=getattr(rt, "bot_roster", None),
+            configured_only=getattr(rt, "bot_roster", None) is not None,
         )
     }
     agents: list[dict[str, Any]] = []
@@ -179,9 +180,10 @@ def list_specialist_agents(rt: Any) -> dict[str, Any]:
     for a in BUILTIN_SPECIALIST_AGENTS:
         item = a.to_dict()
         canon = canonical_by_id.get(a.agent_id)
-        if canon:
-            item["callsign"] = canon.get("callsign") or ""
-            item["role"] = canon.get("role") or item.get("role") or a.name
+        if not canon:
+            continue
+        item["callsign"] = canon.get("callsign") or ""
+        item["role"] = canon.get("role") or item.get("role") or a.name
         agents.append(item)
     for cid, canon in canonical_by_id.items():
         if cid not in builtin_ids and canon.get("kind") != "runner":

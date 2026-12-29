@@ -8,6 +8,9 @@ import { estopChipLabel, loadStatusCollapsed, saveStatusCollapsed, workspaceLabe
 import { isFullAccessMode, TRUST_TIERS } from '../chat/live-plan.ts';
 import { openStatusSheet } from './statusEvents.ts';
 import './status.css';
+import { ControlCenter } from './ControlCenter.tsx';
+import './rail.css';
+import { Ellipsis } from 'lucide-react';
 
 const browserStorage = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
 
@@ -20,18 +23,18 @@ function ToggleGlyph(): ReactNode {
 }
 
 const labels = {
-  workspace: 'Workspace',
+  workspace: 'Workspace (legacy shortcut)',
   status: 'Status',
-  trust: 'Trust tier',
+  trust: 'Gateway access',
   estop: 'E-Stop',
-  approvals: 'Approvals',
+  approvals: 'Gateway approvals',
   client: 'Client version',
   backend: 'Backend version',
 };
 type Id = keyof typeof labels;
 const ids = Object.keys(labels) as Id[];
 const fixed = (id: Id) => id === 'client' || id === 'backend';
-const defaults = { order: ids, visible: ['workspace', 'status', 'trust', 'estop', 'approvals', 'client', 'backend'] as Id[] };
+const defaults = { order: ids, visible: ['status', 'trust', 'estop', 'approvals', 'client', 'backend'] as Id[] };
 const prefKey = 'nexus.status.items.v4';
 
 function preferences() {
@@ -46,6 +49,8 @@ function preferences() {
 }
 
 export type StatusBarProps = {
+  page?: string;
+  showWork?: () => void;
   bar: ReturnType<typeof useStatusBar>;
   sid: string | null;
   api?: FooterAPI;
@@ -55,12 +60,14 @@ export type StatusBarProps = {
   files: () => void;
 };
 
-export function StatusBar({ bar, sid, api, target, open, intro, files }: StatusBarProps) {
+export function StatusBar({ page, showWork, bar, sid, api, target, open, intro, files }: StatusBarProps) {
   const { facts, pending, cwd, executionMode, canSetExecutionMode, setExecutionMode } = bar;
   const [collapsed, setCollapsed] = useState(() => loadStatusCollapsed(browserStorage()));
+  const [expanded, expand] = useState(false);
+  const [failure, report] = useState('');
   const [prefs, setPrefs] = useState(preferences);
   const [trustBusy, setTrustBusy] = useState(false);
-  const visible = prefs.order.filter((id) => prefs.visible.includes(id) || (id === 'estop' && Boolean(facts.estop?.active)));
+  const visible = prefs.order.filter((id) => id === 'estop' || prefs.visible.includes(id));
 
   function save(next: typeof defaults) {
     setPrefs(next);
@@ -108,25 +115,25 @@ export function StatusBar({ bar, sid, api, target, open, intro, files }: StatusB
     }
 
     if (id === 'trust') {
-      if (!executionMode || !canSetExecutionMode) return null;
+      if (!executionMode) return <span key={key} data-chip="trust">Gateway access unknown</span>;
       const currentMode = String(executionMode.autonomyMode || '').trim().toLowerCase();
       const full = isFullAccessMode(currentMode);
       return (
         <div key={key} className="jg-trust-seg" data-chip="trust" role="group" aria-label="Execution trust tier">
-          <span className="jg-trust-label">Trust</span>
+          <span className="jg-trust-label">Gateway</span>
           {TRUST_TIERS.map((tier) => (
             <button
               key={tier.id}
               type="button"
               className="jg-trust-btn"
               data-tier={tier.id}
-              title={tier.hint}
-              disabled={trustBusy}
+              title={`Gateway default · ${tier.hint}`}
+              disabled={trustBusy || !canSetExecutionMode}
               aria-pressed={currentMode === tier.id}
               onClick={() => {
                 if (trustBusy || currentMode === tier.id) return;
-                setTrustBusy(true);
-                void setExecutionMode(tier.id).catch(() => {}).finally(() => setTrustBusy(false));
+                report(''); setTrustBusy(true);
+                void setExecutionMode(tier.id).catch(() => report('Gateway access change failed')).finally(() => setTrustBusy(false));
               }}
             >
               {tier.label}
@@ -149,12 +156,12 @@ export function StatusBar({ bar, sid, api, target, open, intro, files }: StatusB
         data-pending={(id === 'approvals' && pending > 0) || undefined}
         data-tone={id === 'approvals' ? (facts.approvalsMode === 'Off' || facts.approvalsMode === 'unknown' ? 'warn' : 'ok') : undefined}
         data-active={(id === 'estop' && facts.estop?.active) || undefined}
-        onClick={(e) => open(target?.panel === id ? null : { panel: id, anchor: e.currentTarget })}
+        onClick={(e) => open(target?.panel === id ? null : { panel: id, anchor: target?.panel === 'customize' ? target.anchor : e.currentTarget })}
       >
         {id === 'workspace' ? (
           <><FooterIcon name="folder" size={12} /><span>{workspaceLabel(cwd)}</span></>
         ) : id === 'approvals' ? (
-          <><FooterIcon name="shield" size={13} /><span>{facts.approvalsMode === 'unknown' ? 'Unknown' : facts.approvalsMode}</span>{pending > 0 && <b className="nx-sb-count">{pending}</b>}</>
+          <><FooterIcon name="shield" size={13} /><span><span className="nx-approval-label">Approvals: </span>{facts.approvalsMode === 'unknown' ? 'Unknown' : facts.approvalsMode}</span>{pending > 0 && <b className="nx-sb-count">{pending}</b>}</>
         ) : id === 'estop' ? (
           <><OctagonAlert size={13} aria-hidden="true" /><span>{estopChipLabel(facts.estop)}</span></>
         ) : (
@@ -166,12 +173,24 @@ export function StatusBar({ bar, sid, api, target, open, intro, files }: StatusB
 
   const customize = (
     <>
+      <h3>Gateway access</h3>
+      {chip('trust')}
+      <h3>Versions & updates</h3>
+      {chip('client')}{chip('backend')}
       <h3>Status bar</h3>
+      <label>
+        <input type="checkbox" checked={collapsed} onChange={e => {
+          const compact = e.currentTarget.checked;
+          saveStatusCollapsed(browserStorage(), compact);
+          setCollapsed(compact);
+        }} />
+        Compact status bar
+      </label>
       {prefs.order.map((id) => (
         <label key={id}>
           <input
             type="checkbox"
-            checked={prefs.visible.includes(id)}
+            disabled={id === 'estop'} checked={id === 'estop' || prefs.visible.includes(id)}
             onChange={(e) => save({ ...prefs, visible: e.target.checked ? [...visible, id] : visible.filter((i) => i !== id) })}
           />
           {labels[id]}
@@ -185,19 +204,28 @@ export function StatusBar({ bar, sid, api, target, open, intro, files }: StatusB
 
   return (
     <>
+      {expanded && <ControlCenter bar={bar} sid={sid} page={page} showWork={showWork}
+        access={<>{chip('trust')}{chip('approvals')}</>} close={() => { open(null); expand(false); }} />}
       <span
         className="nx-status-bar"
         data-collapsed={collapsed || undefined}
         onContextMenu={(e) => { e.preventDefault(); open({ panel: 'customize', anchor: e.currentTarget }); }}
         onKeyDown={(e) => { if (e.shiftKey && e.key === 'F10') { e.preventDefault(); open({ panel: 'customize', anchor: e.target as HTMLElement }); } }}
       >
-        {!collapsed && <span className="nx-sb-chips">{visible.map(chip)}</span>}
+        <span className="nx-workspace-slot" data-sid={sid ?? ''}/>
+        {failure && <span role="alert">{failure}<button onClick={() => report('')} aria-label="Dismiss error">×</button></span>}
+        <span className="nx-sb-chips">{(collapsed ? (['status', 'approvals'] as Id[]) : visible).filter(id => id !== 'estop').map(chip)}</span>
+        <button className="nx-sb-chip nx-rail-more" type="button" aria-label="Gateway access, versions and status settings"
+          aria-expanded={target?.panel === 'customize'} title="Gateway access, versions and status settings"
+          onClick={e => open(target?.panel === 'customize' ? null : { panel: 'customize', anchor: e.currentTarget })}><Ellipsis size={15}/></button>
+        {chip('estop')}
         <button
           className="nx-sb-toggle"
           type="button"
-          aria-expanded={!collapsed}
-          aria-label={collapsed ? 'Show status bar' : 'Collapse status bar'}
-          onClick={() => { open(null); saveStatusCollapsed(browserStorage(), !collapsed); setCollapsed(!collapsed); }}
+          aria-expanded={expanded}
+          aria-label="Control Center"
+          title="Control Center"
+          onClick={() => { open(null); expand(!expanded); }}
         >
           <ToggleGlyph />
         </button>

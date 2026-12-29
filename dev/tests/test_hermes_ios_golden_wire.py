@@ -153,11 +153,18 @@ async def test_health_and_v1_health_return_ok_and_non_empty_machine_name(tmp_pat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("configured", [False, True])
 async def test_profiles_list_returns_canonical_specialists_without_duplicates_or_runners(
-    tmp_path: Path,
+    tmp_path: Path, configured: bool,
 ) -> None:
     """2. profiles.list returns canonical specialist profiles with callsigns, zero duplicates, zero runners."""
     app, _store = _build_golden_gateway_app(tmp_path)
+    # Callsigns are optional owner data, not built-in role defaults. Replay both contracts.
+    from jaeger_gateway import native_identity
+
+    if configured:
+        with _store._connect() as db:
+            native_identity.save(db, "systems_principal", {"callsign": "Rivet"})
     async with TestClient(TestServer(app)) as client:
         headers = await _login_headers(client)
         ticket = await _ws_ticket(client, headers)
@@ -179,8 +186,10 @@ async def test_profiles_list_returns_canonical_specialists_without_duplicates_or
             assert not leaked_runners, f"Runner entries leaked into profiles.list: {leaked_runners}"
 
             display_names = {str(p.get("display_name") or "").strip() for p in profiles}
-            assert "Rivet" in display_names, (
-                f"Expected canonical specialist callsign 'Rivet' in display_names, got {sorted(display_names)}"
+            expected = "Rivet" if configured else "Systems Principal"
+            assert next(p["display_name"] for p in profiles if p["name"] == "systems_principal") == expected
+            assert expected in display_names, (
+                f"Expected canonical specialist label {expected} in display_names, got {sorted(display_names)}"
             )
 
 

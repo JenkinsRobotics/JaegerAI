@@ -8,6 +8,10 @@ from ..runtime_modules.live_work_wiring import snapshot_for_runtime
 
 
 def register_work_live_tools(runtime: Any, reg: Any) -> None:
+    from .chat_tasks import register_chat_tasks
+
+    register_chat_tasks(runtime, reg)
+
     def _snapshot(args: Any) -> dict[str, Any]:
         project_id = str((args or {}).get("project_id") or "").strip() or None
         return snapshot_for_runtime(runtime, project_id=project_id, receipts_limit=20)

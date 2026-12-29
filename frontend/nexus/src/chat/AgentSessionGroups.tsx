@@ -33,21 +33,21 @@ export function AgentSessionGroups<T extends { sessionId: string; title: string 
 
   return (
     <div className="nx-rail-agent-groups" data-agent-groups={agentLabel}>
+      {needsApproval.length > 0 ? (
+        <div className="nx-rail-ag-bucket" data-bucket="needs_approval">
+          <div className="nx-rail-group-caption" data-state="needs_input">
+            <span>Needs attention · {needsApproval.length}</span>
+          </div>
+          {needsApproval.map((s) => renderRow(s, 'needs_input'))}
+        </div>
+      ) : null}
+
       {running.length > 0 ? (
         <div className="nx-rail-ag-bucket" data-bucket="running">
           <div className="nx-rail-group-caption" data-state="running">
             <span>Running · {running.length}</span>
           </div>
           {running.map((s) => renderRow(s, 'running'))}
-        </div>
-      ) : null}
-
-      {needsApproval.length > 0 ? (
-        <div className="nx-rail-ag-bucket" data-bucket="needs_approval">
-          <div className="nx-rail-group-caption" data-state="needs_input">
-            <span>Needs approval · {needsApproval.length}</span>
-          </div>
-          {needsApproval.map((s) => renderRow(s, 'needs_input'))}
         </div>
       ) : null}
 
@@ -71,7 +71,7 @@ export function AgentSessionGroups<T extends { sessionId: string; title: string 
             onClick={onToggleIdle}
           >
             <ChevronRight size={12} className="nx-rail-chevron" data-folded={!idleExpanded ? '' : undefined} />
-            <span>Idle ({idle.length})</span>
+            <span>Older ({idle.length})</span>
           </button>
           {idleExpanded ? idle.map((s) => renderRow(s, 'idle')) : null}
         </div>

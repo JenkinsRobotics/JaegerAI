@@ -47,10 +47,9 @@ export function WorkView({
     <div className="jg-work-shell">
       <PageHeader
         title="Work"
-        subtitle="Live execution, task board, multi-step project plans, routines, inbox, and dispatcher activity"
       />
       <TabBar tabs={WORK_TABS} active={tab} onSelect={onTabChange} ariaLabel="Work sections" />
-      <div className="jg-work-body">
+      <div className="jg-work-body" data-work-view={tab}>
         <Suspense fallback={<div className="jg-plans-muted" style={{ padding: 20 }}>Loading…</div>}>
           {tab === 'live' ? (
             <LiveWorkHost onOpenChat={(sid) => onOpenChat(sid)} />

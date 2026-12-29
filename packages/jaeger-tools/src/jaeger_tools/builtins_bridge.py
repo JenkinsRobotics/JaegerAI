@@ -136,9 +136,19 @@ def register_progressive_tool_bridge(
         def _tool_call(args: Mapping[str, Any]) -> ToolResult:
             target_name, inner_args, err = extract_tool_call(args, _tool_schemas(registry))
             if err:
-                return ToolResult("tool_call", False, error=err)
+                return ToolResult(
+                    "tool_call",
+                    False,
+                    error=err,
+                    metadata={"error_code": "invalid_tool_call", "via_tool_call": True, "target_tool": target_name or "tool_call"},
+                )
             if target_name == "tool_call":
-                return ToolResult("tool_call", False, error="Recursive tool_call is not allowed")
+                return ToolResult(
+                    "tool_call",
+                    False,
+                    error="Recursive tool_call is not allowed",
+                    metadata={"error_code": "invalid_tool_call", "via_tool_call": True, "target_tool": "tool_call"},
+                )
             spec = registry.get_spec(target_name)
             if spec is None or not spec.is_available():
                 query_hint = target_name.replace("mcp__", "").replace("__", " ").replace("_", " ").strip()
@@ -148,8 +158,31 @@ def register_progressive_tool_bridge(
                     if isinstance(t, Mapping) and t.get("name")
                 ]
                 sug_msg = f" Did you mean one of: {', '.join(suggestions)}?" if suggestions else " Call tool_search to list available tools."
-                return ToolResult("tool_call", False, error=f"Unknown or unavailable tool: {target_name!r}.{sug_msg}")
-            return registry.execute_nested(target_name, inner_args)
+                return ToolResult(
+                    "tool_call",
+                    False,
+                    error=f"Unknown or unavailable tool: {target_name!r}.{sug_msg}",
+                    metadata={"error_code": "unknown_tool", "via_tool_call": True, "target_tool": target_name},
+                )
+            res = registry.execute_nested(target_name, inner_args)
+            if not res.ok and isinstance(res.metadata, Mapping) and res.metadata.get("error_code") == "invalid_arguments":
+                missing = [str(x) for x in (res.metadata.get("missing_required") or ()) if str(x)]
+                example_args = {k: f"<{k}>" for k in missing} if missing else {}
+                wrapper_hint = f' When using tool_call, pass: {json.dumps({"name": target_name, "arguments": example_args}, ensure_ascii=False)}'
+                meta = {
+                    **dict(res.metadata),
+                    "via_tool_call": True,
+                    "target_tool": target_name,
+                    "matched_tools": [target_name],
+                }
+                return ToolResult(
+                    res.tool_name,
+                    False,
+                    output=res.output,
+                    error=f"{res.error}{wrapper_hint}",
+                    metadata=meta,
+                )
+            return res
 
         _add_meta(ToolSpec(
             name="tool_call",

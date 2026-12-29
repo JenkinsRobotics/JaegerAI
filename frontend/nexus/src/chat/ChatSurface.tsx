@@ -18,15 +18,16 @@ export function RailFrame({ actions, children }: { actions?: ReactNode; children
 }
 
 const MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-export function NewChat({ onNew, disabled, children, shortcuts }: {
-  onNew: () => void; disabled: boolean; children?: ReactNode; shortcuts?: boolean;
+export function NewChat({ onNew, disabled, children, shortcuts, expanded }: {
+  onNew: () => void; disabled: boolean; children?: ReactNode; shortcuts?: boolean; expanded?: boolean;
 }) {
   return (
     <div className="nx-chat-new nx-rail-new" role="group" aria-label="New chat">
-      <button type="button" className="nx-rail-new-main" onClick={onNew} disabled={disabled}
+      <button type="button" className="nx-rail-new-main" aria-expanded={expanded} onClick={onNew} disabled={disabled}
         title={shortcuts ? 'New chat (⌃⌘N / Ctrl+K)' : 'New chat'}>
         <MessageSquare size={16} className="nx-rail-new-icon" />
         <span className="nx-rail-new-label">New chat</span>
+        {expanded !== undefined && <span aria-hidden="true">{expanded ? '▴' : '▾'}</span>}
         {shortcuts && <span className="nx-rail-keys" aria-hidden="true">
           {MAC ? <><kbd>⌃</kbd><kbd>⌘</kbd><kbd>N</kbd></> : <><kbd>Ctrl</kbd><kbd>K</kbd></>}
         </span>}
@@ -55,7 +56,7 @@ export function SessionButton({ session, running, needsInput, current, disabled,
       {needsInput ? (
         <span className="nx-needs-input-pill" aria-label="Session needs input">Input</span>
       ) : running ? (
-        <span className="nx-run-dots" aria-label="Running session"><i /><i /><i /><i /></span>
+        <span className="nx-run-dots" aria-label="Running session">{Array.from({length:8},(_,i)=><i key={i} style={{"--dot":i} as React.CSSProperties} />)}</span>
       ) : (
         <span className="nx-chat-rail-time">{relativeTime(session.updatedAt)}</span>
       )}

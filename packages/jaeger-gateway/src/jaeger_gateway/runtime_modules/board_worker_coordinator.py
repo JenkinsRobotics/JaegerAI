@@ -357,10 +357,12 @@ def _settle_working_board_item(
     if cur_item is None or cur_item.state != "working" or cur_item.later_at is not None or cur_item.attempts != item.attempts:
         return False
     if asg.get("status") == "queued" and asg.get("outcome") == "continue":
-        if rt.task_board.is_plan_paused(item.goal_id):
+        estop_active = bool(rt.governor.snapshot().get("estop_active")) if getattr(rt, "governor", None) is not None else False
+        if estop_active or rt.task_board.is_plan_paused(item.goal_id):
             if rt._active_board_items.get(item.item_id) == agent_id:
                 rt._active_board_items.pop(item.item_id, None)
-            rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text="Plan paused before the next slice.")
+            reason = "E-Stop active before the next slice." if estop_active else "Plan paused before the next slice."
+            rt.task_board.move(item.item_id, "release", actor_kind="dispatcher", expected_attempt=item.attempts, text=reason)
             return True
         launch_board_assignment(rt, cur_item, bot_id, assignment_id, continuation_note=summary[:600])
         return True
@@ -369,10 +371,15 @@ def _settle_working_board_item(
     status = asg.get("status")
     if asg.get("outcome") == "stalled":
         rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or "Stopped: no progress"))
+        if item.goal_id:
+            sync_goal_from_task_board(rt, item.goal_id)
     elif status == "needs_input":
         rt.task_board.move(item.item_id, "ask", actor_kind="dispatcher", expected_attempt=item.attempts, text=needs_q)
     elif status == "failed":
-        rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=str(asg.get("outcome_detail") or summary[:400] or "Worker failed"), verification=ev.verification)
+        fail_text = str(asg.get("outcome_detail") or asg.get("last_error_text") or summary[:400] or "Worker failed")
+        rt.task_board.move(item.item_id, "failed", actor_kind="dispatcher", expected_attempt=item.attempts, text=fail_text, verification=ev.verification)
+        if item.goal_id:
+            sync_goal_from_task_board(rt, item.goal_id)
     elif status == "completed" and (
         ev.verification.get("status") == "verified" or (not item.completion and ev.ok_tool_calls > 0 and summary)
     ):

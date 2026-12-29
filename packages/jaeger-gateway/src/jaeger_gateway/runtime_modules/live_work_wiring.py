@@ -96,7 +96,7 @@ def _run_payload(rt: Any, session_id: str, payload: Mapping[str, Any], generatio
         agent,
         plan_id=str(payload.get("plan_id") or ""),
         step_id=str(payload.get("step_id") or ""),
-        current_tool=current,
+        current_tool=current, session_id=session_id, request_id=request_id,
     )
     return {
         "run_id": request_id,
@@ -120,23 +120,34 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
     generation = int(rec.get("generation") or 0)
     open_map = _open_tools_map(rt)
     run_id = str(payload.get("request_id") or "")
+    if event == "todo.updated" and run_id:
+        from .shared_objectives import current
+        if current(rt, session_id, run_id):
+            run = _run_payload(rt, session_id, payload, generation)
+            _publish(rt, "work.run.updated", {"run": run, "_safe_turn_label": True})
+        return
     if event == "run.started":
         run = _run_payload(rt, session_id, payload, generation)
         _publish(rt, "work.run.started", {"run": run, "_safe_turn_label": True})
         return
     if event in ("run.finished", "run.completed", "run.failed", "run.cancelled"):
         status = str(payload.get("verdict") or payload.get("status") or event.removeprefix("run."))
+        from .shared_objectives import settle
+        settle(rt, session_id, run_id, event, status)
         _publish(rt, "work.run.finished", {"run_id": run_id, "session_id": session_id, "status": status})
         open_map.pop(session_id, None)
         waiting = getattr(rt, "_live_work_waiting", None)
         if isinstance(waiting, set):
             waiting.discard(session_id)
+            rt._tracked_approval_sessions.discard(session_id)
         return
     if event == "approval.requested":
         waiting = getattr(rt, "_live_work_waiting", None)
         if waiting is None:
             waiting = set()
             rt._live_work_waiting = waiting
+        if payload.get("approval_id"):
+            rt._tracked_approval_sessions.add(session_id)
         waiting.add(session_id)
         run = _run_payload(rt, session_id, {**dict(payload), "waiting_approval": True}, generation)
         run["status"] = "waiting_approval"
@@ -146,6 +157,7 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
         waiting = getattr(rt, "_live_work_waiting", None)
         if isinstance(waiting, set):
             waiting.discard(session_id)
+            rt._tracked_approval_sessions.discard(session_id)
         run = _run_payload(rt, session_id, payload, generation)
         run["status"] = "running"
         _publish(rt, "work.run.updated", {"run": run, "_safe_turn_label": True})
@@ -153,6 +165,8 @@ def _observe_hub(rt: Any, rec: Mapping[str, Any]) -> None:
     if event == "tool.started":
         call_id = str(payload.get("call_id") or "")
         tool_name = str(payload.get("tool") or payload.get("tool_name") or "")
+        from .shared_objectives import observe_tool
+        observe_tool(rt, session_id, run_id, tool_name)
         fpath = tool_file(payload)
         tool = {
             "call_id": call_id,
@@ -274,12 +288,16 @@ def _observe_global(rt: Any, rec: Mapping[str, Any]) -> None:
         refresh_plan_deltas(rt)
     if event.startswith("subagent."):
         agent_id = str(payload.get("agent_id") or "")
+        meta_map = getattr(rt, "_subagent_meta", {}) or {}
+        sub_meta = meta_map.get(agent_id) if isinstance(meta_map, Mapping) else None
+        sub_meta = sub_meta if isinstance(sub_meta, Mapping) else {}
+        origin_sid = str(payload.get("origin_session") or payload.get("session_id") or sub_meta.get("origin_session") or "")
         if event == "subagent.spawned":
             _publish(rt, "work.run.started", {"run": {
                 "run_id": agent_id,
                 "kind": "subagent",
-                "agent": str(payload.get("role") or payload.get("title") or agent_id),
-                "session_id": str(payload.get("session_id") or ""),
+                "agent": str(payload.get("role") or sub_meta.get("role") or payload.get("title") or agent_id),
+                "session_id": origin_sid,
                 "generation": int(payload.get("generation") or 0),
                 "status": "running",
                 "task": str(payload.get("task") or payload.get("title") or ""),
@@ -289,9 +307,18 @@ def _observe_global(rt: Any, rec: Mapping[str, Any]) -> None:
                 "started_at": float(payload.get("started_at") or time.time()),
             }})
         elif event in ("subagent.completed", "subagent.failed", "subagent.cancelled"):
+            open_map = _open_tools_map(rt)
+            if agent_id:
+                open_map.pop(agent_id, None)
+                waiting = getattr(rt, "_live_work_waiting", None)
+                if isinstance(waiting, set):
+                    waiting.discard(agent_id)
+                tracked = getattr(rt, "_tracked_approval_sessions", None)
+                if isinstance(tracked, set):
+                    tracked.discard(agent_id)
             _publish(rt, "work.run.finished", {
                 "run_id": agent_id,
-                "session_id": str(payload.get("session_id") or ""),
+                "session_id": origin_sid,
                 "status": event.removeprefix("subagent."),
             })
     if event in ("self_repair.completed", "self_repair.rolled_back"):
@@ -390,6 +417,7 @@ def install_live_work(rt: Any) -> None:
         rt._live_work_open_tools = {}
     if getattr(rt, "_live_work_waiting", None) is None:
         rt._live_work_waiting = set()
+    rt._tracked_approval_sessions = set()
     _ensure_wiring_locks(rt)
     rt.live_work_sources = build_sources(rt)
     rt.live_work_snapshot = lambda project_id=None, receipts_limit=20: snapshot_for_runtime(

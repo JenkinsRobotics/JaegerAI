@@ -223,6 +223,8 @@ export function toModelInfo(entry: unknown): ModelInfo | null {
   const model: ModelInfo = { id, label: text(entry.label, text(entry.name, id)) };
   const provider = text(entry.provider);
   if (provider) model.provider = provider;
+  const route=entry.connection_info;
+  if(isRecord(route)&&route.room_eligible===true&&entry.available===true&&entry.chat_capable===true) model.roomCompany=text(route.company);
   if(text(entry.provider_label)) model.providerLabel=text(entry.provider_label);
   const u=entry.provider_usage;
   if(isRecord(u)&&typeof u.remaining_percent==='number'&&u.remaining_percent>=0&&u.remaining_percent<=100){
@@ -1105,8 +1107,8 @@ export class RestClient {
          typeof agent.agent_id!=='string'||!agent.agent_id.trim())throw Error('Agent profile not confirmed');
       return {id:agent.agent_id,name};
     },
-    createGroup:async(title:string,agentIds:string[])=>{
-      const r=await this.call<Json>('POST','/v1/sessions/groups',{title,agent_ids:agentIds});
+    createGroup:async(title:string,agentIds:string[],locks?:Record<string,string>)=>{
+      const r=await this.call<Json>('POST','/v1/sessions/groups',{title,agent_ids:agentIds,...(locks?{room_models:locks}:{})});
       const session=toSessionSummary(r.session);if(!session)throw Error('Group not confirmed');return session;
     },
     listGroups:async()=>{
@@ -1119,14 +1121,20 @@ export class RestClient {
         memberCount:Array.isArray(g.members)?g.members.length:0,
       })).filter(g=>Boolean(g.sessionId));
     },
-    chat:async(agentId:string)=>{
-      const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId});
+    chat:async(agentId:string,title?:string)=>{
+      const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId,...(title?.trim()?{title:title.trim()}:{})});
       const session=toSessionSummary(r.session);
       if(!session||!isRecord(r.session)||r.session.agent_id!==agentId)throw Error('Agent not confirmed');return session;
     },
     openPersistent:async(agentId:string)=>{
       const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId,persistent:true,canonical:true});
-      const session=toSessionSummary(r.session);
+      // Canonical DMs are internal to keep them out of general session lists.
+      const row=r.session;
+      const meta=isRecord(row) && isRecord(row.metadata) ? row.metadata : null;
+      const direct=isRecord(row) && row.is_home===true && row.agent_id===agentId &&
+        row.session_id===row.canonical_session_id && meta?.kind==='bot_dm' &&
+        meta.bot_id===agentId && meta.internal===true;
+      const session=toSessionSummary(direct ? {...row,metadata:{...meta,internal:false}} : row);
       if(!session)throw Error('Persistent session not confirmed');
       return session;
     },
@@ -1817,6 +1825,12 @@ export class RestClient {
     return Array.isArray(data.suggestions)
       ? data.suggestions.map(toPermissionRuleSuggestion).filter((s): s is PermissionRuleSuggestion => s !== null)
       : [];
+  }
+
+  async workProfiles(change?: import('./types').ProfileChange): Promise<import('./types').ProfileList> {
+    const data = await this.call<Json>(change ? 'POST' : 'GET', '/v1/autonomy/work-profiles', change);
+    if (!data.ok || !Array.isArray(data.profiles)) throw new GatewayHttpError(text(data.error) || 'Profiles unavailable.', 502);
+    return {profiles: data.profiles, changed: text(data.changed)};
   }
 
   async listSubagents(): Promise<SubagentRun[]> {

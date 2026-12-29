@@ -232,15 +232,23 @@ def test_phone_directory_and_catalog_enrichment(tmp_path: Path):
     assert len(rows) == 5
     sp_row = rows["systems_principal"]
     assert sp_row["name"] == "systems_principal"
-    assert sp_row["display_name"] == "Rivet"
+    assert sp_row["display_name"] == "Systems Principal"
     assert sp_row["description"] == "Systems Principal"
 
     rt = SimpleNamespace(store=store, bot_roster=None, business=None)
     catalog = list_specialist_agents(rt)
     assert catalog["ok"] is True
     sp_entry = next(a for a in catalog["agents"] if a["agent_id"] == "systems_principal")
-    assert sp_entry["callsign"] == "Rivet"
+    assert sp_entry["callsign"] == "Systems Principal"
     assert sp_entry["role"] == "Systems Principal"
     assert sp_entry["name"] == "Systems Principal"
     assert sp_entry["discipline"]
     assert sp_entry["tool_scope"]
+
+
+def test_sidebar_empty_roster_does_not_restore_specialists(tmp_path: Path):
+    rt = SimpleNamespace(store=GatewayStore(tmp_path / "sidebar.db"), business=None,
+                         bot_roster=SimpleNamespace(list_bots=lambda: []))
+    assert list_specialist_agents(rt)["agents"] == []
+    rt.bot_roster.list_bots = lambda: [SimpleNamespace(bot_id="rivet", enabled=True)]
+    assert [a["agent_id"] for a in list_specialist_agents(rt)["agents"]] == ["systems_principal"]

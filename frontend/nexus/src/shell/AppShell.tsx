@@ -95,6 +95,24 @@ export function AppShell({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [internalSearchOpen, setInternalSearchOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [sideStatus, setSideStatus] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      const root = document.documentElement;
+      const inset = (name: string) => parseFloat(root.style.getPropertyValue(name)) || 0;
+      setSideStatus(root.dataset.jaegerHost === 'ios' && (
+        inset('--jaeger-status-trailing') > 0 || inset('--jaeger-status-island-bottom') > 0 ||
+        (window.innerHeight > window.innerWidth && inset('--jaeger-native-safe-area-right') >= 44)
+      ));
+    };
+    sync();
+    window.addEventListener('jaeger:ios-scene', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      window.removeEventListener('jaeger:ios-scene', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, []);
 
   const searchOpen = searchOpenExternal !== undefined ? searchOpenExternal : internalSearchOpen;
   const setSearchOpen = (next: boolean) => {
@@ -138,7 +156,12 @@ export function AppShell({
   useEffect(() => {
     const vv = window.visualViewport;
     const onResize = () => {
-      if (vv) setKeyboardOpen(window.innerHeight - vv.height > 140);
+      if (!vv || Math.abs(vv.scale - 1) > 0.01) return;
+      const covered = window.innerHeight - vv.height > 140;
+      const root = document.documentElement.style;
+      if (covered) root.setProperty('--jg-typing-height', `${Math.round(vv.height)}px`);
+      else root.removeProperty('--jg-typing-height');
+      setKeyboardOpen(covered);
     };
     const onIosKeyboard = (e: Event) => {
       const detail = (e as CustomEvent<{ visible?: boolean }>).detail;
@@ -150,6 +173,7 @@ export function AppShell({
     window.addEventListener('orientationchange', onResize, { passive: true });
     window.addEventListener('jaeger:ios-keyboard', onIosKeyboard);
     return () => {
+      document.documentElement.style.removeProperty('--jg-typing-height');
       vv?.removeEventListener('resize', onResize);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('orientationchange', onResize);
@@ -202,6 +226,7 @@ export function AppShell({
       data-sidebar-collapsed={collapsed}
       data-drawer={drawerOpen}
       data-keyboard-open={keyboardOpen}
+      data-side-status={sideStatus}
     >
       {/* Mobile Compact Header (< 600px) */}
       <header className="jg-mobile-header jg-glass-material" aria-label="Mobile navigation">

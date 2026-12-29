@@ -7,5 +7,6 @@ test('Settings never embeds another Nexus document',()=>{
    assert.equal(/<(iframe|object|embed)\b/i.test(readFileSync(new URL(f,dir),'utf8')),false,f);
  }
  const main=readFileSync(new URL('../main.tsx',dir),'utf8');
- assert.match(main,/page === 'settings' \? <SettingsHome/);
+ assert.match(main,/if \(page === 'settings'\) \{\s*return <Suspense fallback=\{[^}]+\}>\s*<SettingsHome\b/);
+ assert.match(main,/const SettingsHome = lazy\(\(\) => import\('\.\/settings\/SettingsHome\.tsx'\)/);
 });

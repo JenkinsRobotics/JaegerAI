@@ -39,7 +39,7 @@ from .codex_oauth import (
 )
 from .grok_cli import discover_grok_subscription_models
 from .http_transport import ModelCallCancelled
-from .providers import PartialModelStreamError, _emit_delta, check_cancelled
+from .providers import PartialModelStreamError, _emit_delta, check_cancelled, emit_activity_heartbeat
 from .structured_tools import (
     ToolTagStreamFilter,
     extract_structured_tool_calls_with_error,
@@ -713,6 +713,7 @@ class CliSubscriptionModel:
                 assert proc.stdout is not None
                 for raw_line in proc.stdout:
                     raw_lines.append(raw_line)
+                    emit_activity_heartbeat(f"cli_stream:{self._provider}")
                     _, maybe_err = self._consume_stream_line(raw_line, chunks, usage, stream_filter=stream_filter)
                     if maybe_err:
                         err_msg = maybe_err

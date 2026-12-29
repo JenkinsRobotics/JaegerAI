@@ -253,3 +253,16 @@ export function openLiveWorkEventStream(
 export function createFetchLiveWorkStreamFactory(options?: OpenLiveWorkStreamOptions): LiveWorkStreamFactory {
   return (request, handlers) => openLiveWorkEventStream(request, handlers, options);
 }
+
+// Don't normalize missing or malformed permission data to Agent mode.
+export async function readToolScope(sid:string, signal:AbortSignal) {
+  const data=await jsonReq<{session_id?:string;mode?:string;ok?:boolean}>(
+    `/v1/sessions/${encodeURIComponent(sid)}/mode`, {signal});
+  if(data.ok!==true || data.session_id!==sid) return 'Unknown';
+  switch(data.mode) {
+    case 'plan': return 'Read only';
+    case 'chat': return 'No tools';
+    case 'agent': return 'Policy-limited tools';
+    default: return 'Unknown';
+  }
+}

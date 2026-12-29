@@ -18,6 +18,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
@@ -46,6 +47,24 @@ logger = logging.getLogger(__name__)
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
 _tool_session: ContextVar[str | None] = ContextVar("jaeger_builtin_tool_session", default=None)
+_tool_cancel_event: ContextVar[Any] = ContextVar("jaeger_builtin_tool_cancel_event", default=None)
+_tool_heartbeat_cb: ContextVar[Callable[[str], None] | None] = ContextVar("jaeger_builtin_tool_heartbeat", default=None)
+
+
+@contextmanager
+def bind_tool_execution_controls(
+    *,
+    cancel_event: Any = None,
+    heartbeat: Callable[[str], None] | None = None,
+):
+    """Bind cooperative cancellation and liveness heartbeat callbacks for long-running tools."""
+    c_tok = _tool_cancel_event.set(cancel_event)
+    h_tok = _tool_heartbeat_cb.set(heartbeat)
+    try:
+        yield
+    finally:
+        _tool_cancel_event.reset(c_tok)
+        _tool_heartbeat_cb.reset(h_tok)
 
 
 @contextmanager
@@ -115,39 +134,191 @@ def _command_text(
     return subprocess.CompletedProcess(process.args, process.returncode, decode(process.stdout), decode(process.stderr))
 
 
+def _is_cancel_requested(cancel_event: Any) -> bool:
+    if cancel_event is None:
+        return False
+    is_set = getattr(cancel_event, "is_set", None)
+    if callable(is_set):
+        return bool(is_set())
+    return bool(getattr(cancel_event, "is_cancelled", False))
+
+
+def _communicate_with_liveness(
+    proc: subprocess.Popen[bytes],
+    *,
+    name: str,
+    timeout: float,
+    cancel_event: Any = None,
+    heartbeat: Callable[[str], None] | None = None,
+    heartbeat_interval_s: float = 5.0,
+) -> tuple[bytes, bytes, bool]:
+    """Drain stdout/stderr while honoring cancellation and emitting periodic liveness heartbeats."""
+    out_chunks: list[bytes] = []
+    err_chunks: list[bytes] = []
+
+    def _drain(stream: Any, bucket: list[bytes]) -> None:
+        if stream is None:
+            return
+        try:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                bucket.append(chunk)
+        except OSError:
+            logger.debug("Subprocess output pipe closed while draining %s", name)
+
+    t_out = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+    t_err = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+    t_out.start()
+    t_err.start()
+    deadline = time.monotonic() + max(0.05, float(timeout))
+    last_hb = time.monotonic()
+    cancelled = False
+    timed_out = False
+    try:
+        while proc.poll() is None:
+            if _is_cancel_requested(cancel_event):
+                cancelled = True
+                break
+            now = time.monotonic()
+            if now >= deadline:
+                timed_out = True
+                break
+            if heartbeat is not None and (now - last_hb) >= heartbeat_interval_s:
+                last_hb = now
+                try:
+                    heartbeat(f"tool_running:{name}")
+                except Exception:  # noqa: BLE001
+                    logger.debug("Tool liveness heartbeat callback failed", exc_info=True)
+            rem = deadline - now
+            with suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=min(0.2, max(0.01, rem)))
+    finally:
+        if cancelled or timed_out or proc.poll() is None:
+            with suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with suppress(OSError):
+                proc.kill()
+            with suppress(subprocess.TimeoutExpired, OSError):
+                proc.wait(timeout=2.0)
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+    if timed_out:
+        raise subprocess.TimeoutExpired(proc.args, timeout)
+    return b"".join(out_chunks), b"".join(err_chunks), cancelled
+
+
 def run_workspace_command(
     argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str],
     receipt: dict[str, Any] | None = None,
+    cancel_event: Any = None,
+    heartbeat: Callable[[str], None] | None = None,
+    name: str = "shell",
 ) -> subprocess.CompletedProcess[str]:
-    """Keep one-shot private commands and their background jobs in a dedicated group."""
+    """Keep one-shot commands and their background jobs in a dedicated group with liveness & cancel."""
+    eff_cancel = cancel_event if cancel_event is not None else _tool_cancel_event.get()
+    eff_hb = heartbeat if heartbeat is not None else _tool_heartbeat_cb.get()
     with subprocess.Popen(
         argv, cwd=cwd, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     ) as proc:
         try:
-            stdout, stderr = proc.communicate(timeout=timeout)
+            stdout, stderr, cancelled = _communicate_with_liveness(
+                proc, name=name, timeout=timeout, cancel_event=eff_cancel, heartbeat=eff_hb,
+            )
         finally:
             # A redirected background job can still be alive after its parent exits.
-            with suppress(ProcessLookupError):
+            with suppress(ProcessLookupError, PermissionError, OSError):
                 os.killpg(proc.pid, signal.SIGKILL)
-        return _command_text(subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr), receipt)
+        if cancelled:
+            raise InterruptedError("Process cancelled before completion.")
+        return _command_text(subprocess.CompletedProcess(argv, proc.returncode or 0, stdout, stderr), receipt)
 
 
 def run_tool_command(
     name: str, argv: Sequence[str], *, cwd: Path, timeout: float, env: Mapping[str, str],
     restricted: bool, receipt: dict[str, Any],
 ) -> subprocess.CompletedProcess[str] | ToolResult:
-    """Collect raw stdout evidence before rendering the display text for either process tool."""
+    """Collect raw stdout evidence while keeping process groups cancellable and liveness-tracked."""
+    eff_cancel = _tool_cancel_event.get()
+    eff_hb = _tool_heartbeat_cb.get()
+    if _is_cancel_requested(eff_cancel):
+        return ToolResult(name, False, error="Cancelled before starting subprocess.", metadata={**receipt, "cancelled": True})
     try:
-        if restricted:
-            return run_workspace_command(argv, cwd=cwd, timeout=timeout, env=env, receipt=receipt)
-        process = subprocess.run(
-            argv, cwd=str(cwd), capture_output=True, check=False, timeout=timeout, env=env,
+        return run_workspace_command(
+            argv, cwd=cwd, timeout=timeout, env=env, receipt=receipt,
+            cancel_event=eff_cancel, heartbeat=eff_hb, name=name,
         )
-        return _command_text(process, receipt)
+    except InterruptedError:
+        return ToolResult(name, False, error="Cancelled while running subprocess.", metadata={**receipt, "cancelled": True})
     except subprocess.TimeoutExpired:
         # TimeoutExpired's message contains the full argv, including code and sandbox paths.
-        return ToolResult(name, False, error=f"Process timed out after {timeout:g} seconds.", metadata=receipt)
+        return ToolResult(name, False, error=f"Process timed out after {timeout:g} seconds.", metadata={**receipt, "timed_out": True})
+
+
+_ALLOW_BLANK_STRING_REQUIRED = frozenset({"replacement", "new_string", "new_text", "content", "text", "body"})
+
+
+def _check_arg_type(key: str, val: Any, expected: Any) -> str | None:
+    if expected == "object" and not isinstance(val, Mapping):
+        return f"{key} must be an object"
+    if expected == "array" and not isinstance(val, (list, tuple)):
+        return f"{key} must be an array"
+    if expected == "boolean" and not isinstance(val, bool):
+        return f"{key} must be a boolean"
+    if expected == "integer" and (isinstance(val, bool) or not isinstance(val, int)):
+        return f"{key} must be an integer"
+    if expected == "number" and (isinstance(val, bool) or not isinstance(val, (int, float))):
+        return f"{key} must be a number"
+    return None
+
+
+def _validate_tool_arguments(spec: ToolSpec, tool_name: str, args: Mapping[str, Any]) -> ToolResult | None:
+    if spec.name == "tool_call":
+        return None
+    schema = spec.schema if isinstance(spec.schema, Mapping) else {}
+    props = schema.get("properties") if isinstance(schema.get("properties"), Mapping) else {}
+    raw_req = schema.get("required")
+    required_keys = raw_req if isinstance(raw_req, Sequence) and not isinstance(raw_req, (str, bytes)) else ()
+    missing = [
+        str(req)
+        for req in required_keys
+        if req not in args
+        or args[req] is None
+        or (isinstance(args[req], str) and not args[req].strip() and str(req) not in _ALLOW_BLANK_STRING_REQUIRED)
+    ]
+    type_errors: list[str] = []
+    for key, val in args.items():
+        prop_schema = props.get(key)
+        if not isinstance(prop_schema, Mapping) or val is None:
+            continue
+        err = _check_arg_type(key, val, prop_schema.get("type"))
+        if err:
+            type_errors.append(err)
+    if not missing and not type_errors:
+        return None
+    accepted = ", ".join(sorted(str(k) for k in props.keys()))
+    hint = f" Accepted properties: {accepted}." if accepted else ""
+    if spec.name == "load_workspace_skill":
+        hint += ' Example: {"name": "<skill-name>"} (or call search_workspace_skills first to list names).'
+    parts: list[str] = []
+    if missing:
+        parts.append(f"Missing required argument(s) for {spec.name}: {', '.join(missing)}.")
+    if type_errors:
+        parts.append(f"Invalid argument type(s) for {spec.name}: {'; '.join(type_errors)}.")
+    return ToolResult(
+        tool_name=tool_name,
+        ok=False,
+        error=" ".join(parts) + hint,
+        metadata={
+            "error_code": "invalid_arguments",
+            "target_tool": spec.name,
+            "missing_required": missing,
+            "type_errors": type_errors,
+            "accepted_properties": sorted(str(k) for k in props.keys()),
+        },
+    )
 
 
 class ToolRegistry:
@@ -255,31 +426,14 @@ class ToolRegistry:
         # A caller may still hold nested lists while an owner reviews this proposal.
         args = coerce_args(deepcopy(dict(arguments)), dict(spec.schema) if isinstance(spec.schema, Mapping) else None)
         if spec.name == "load_workspace_skill" and not str(args.get("name") or "").strip():
-            for alias in ("skill", "skill_name", "id", "slug", "target"):
+            for alias in ("skill", "skill_name", "skill_id", "id", "slug", "target", "title", "query", "path"):
                 val = args.get(alias)
                 if isinstance(val, str) and val.strip():
                     args["name"] = val.strip()
                     break
-        schema = spec.schema if isinstance(spec.schema, Mapping) else {}
-        required_keys = schema.get("required") if isinstance(schema.get("required"), Sequence) and not isinstance(schema.get("required"), (str, bytes)) else ()
-        if required_keys and spec.name != "tool_call":
-            missing = [
-                str(req)
-                for req in required_keys
-                if req not in args or args[req] is None
-                or (spec.name == "load_workspace_skill" and req == "name" and isinstance(args[req], str) and not args[req].strip())
-            ]
-            if missing:
-                props = schema.get("properties") if isinstance(schema.get("properties"), Mapping) else {}
-                accepted = ", ".join(sorted(str(k) for k in props.keys()))
-                hint = f" Accepted properties: {accepted}." if accepted else ""
-                if spec.name == "load_workspace_skill":
-                    hint += ' Example: {"name": "<skill-name>"} (or call search_workspace_skills first to list names).'
-                return ToolResult(
-                    tool_name=tool_name,
-                    ok=False,
-                    error=f"Missing required argument(s) for {spec.name}: {', '.join(missing)}.{hint}",
-                )
+        validation_err = _validate_tool_arguments(spec, tool_name, args)
+        if validation_err is not None:
+            return validation_err
         wants_unsandboxed = spec.name == "shell" and bool(args.get("unsandboxed"))
         effective_sandboxed = self._sandbox is not None and not wants_unsandboxed
         if wants_unsandboxed and getattr(self._sandbox, "workspace_only", False):

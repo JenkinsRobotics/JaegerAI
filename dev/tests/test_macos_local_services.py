@@ -99,14 +99,20 @@ def test_main_swift_starts_local_services_on_launch():
     assert "startup = Task.detached { services.start() }" in launch
 
 
-def test_main_swift_stops_local_services_on_quit_after_startup():
+def test_only_confirmed_shutdown_stops_local_services_after_startup():
     main = (MACOS / "main.swift").read_text()
     quit_ = _section(
         main,
         "func applicationShouldTerminate(",
         "func applicationShouldTerminateAfterLastWindowClosed",
     )
-    assert "guard let services else { return .terminateNow }" in quit_
+    assert main.count('"Quit Desktop Interface", action: #selector(NSApplication.terminate(_:))') == 2
+    assert 'private var shutdownRequested = false' in main
+    assert main.count('shutdownRequested = true') == 1
+    confirm = _section(main, 'private func confirmShutdown()', 'func applicationShouldTerminate(')
+    assert confirm.index('guard alert.runModal() == .alertSecondButtonReturn else { return }') < confirm.index('shutdownRequested = true') < confirm.index('NSApp.terminate(nil)')
+    assert main.count('services.stop()') == 1
+    assert quit_.index('guard shutdownRequested, let services else { return .terminateNow }') < quit_.index('services.stop()')
     assert "retryUntil = .distantPast" in quit_
     # Quit waits for the launch-time start() before stopping, so a slow start
     # cannot re-bootstrap jobs after stop() ran.
@@ -841,7 +847,7 @@ def test_status_menu_labels_match_nexus_and_keep_native_controls():
         assert label in work
     for label in ('"Miniature Scene"', '"Floating Companion"'):
         assert label in views
-    for label in ('"Open JaegerAI"', '"Connect to Self-Hosted Gateway…"', '"Open in Browser"', '"Quit JaegerAI"'):
+    for label in ('"Open JaegerAI"', '"Connect to Self-Hosted Gateway…"', '"Open in Browser"', '"Quit Desktop Interface"'):
         assert label in main
 
 

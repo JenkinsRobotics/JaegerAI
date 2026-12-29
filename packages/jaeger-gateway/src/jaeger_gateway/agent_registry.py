@@ -179,6 +179,7 @@ def list_canonical_agents(
     roster: Any = None,
     *,
     include_runners: bool = False,
+    configured_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Return deduplicated canonical agents across builtin specialists, store profiles, and BotRoster."""
     by_id: dict[str, dict[str, Any]] = {}
@@ -263,6 +264,10 @@ def list_canonical_agents(
             is_exact = raw_id == cid
             existing = by_id.get(cid)
             if existing is not None:
+                # Preserve a configured roster name when the identity is still just the role title.
+                saved_name = str(getattr(bot, 'name', '') or '').strip()
+                if saved_name and existing.get('builtin') and existing.get('callsign') == existing.get('role'):
+                    existing['name'] = existing['callsign'] = saved_name
                 _merge_roster_bot(existing, bot, canonical_id=cid, is_exact_canonical=is_exact)
             else:
                 kind = "runner" if (str(getattr(bot, "kind", "agent") or "agent").strip().lower() == "runner" or cid in KNOWN_RUNNER_IDS) else "agent"
@@ -293,7 +298,11 @@ def list_canonical_agents(
     results: list[dict[str, Any]] = []
     for cid in order:
         item = dict(by_id[cid])
-        item.pop("_roster_merged", None)
+        merged = item.pop("_roster_merged", False)
+        if configured_only and (not item.get("enabled") or (
+            not merged and any(spec.agent_id == cid for spec in BUILTIN_SPECIALIST_AGENTS)
+        )):
+            continue
         if not include_runners and item.get("kind") == "runner":
             continue
         results.append(item)

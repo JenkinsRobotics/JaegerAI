@@ -5,10 +5,13 @@ from typing import Any
 from jaeger_models import model_capabilities
 from jaeger_models.antigravity_cli import strip_agy_effort_suffix
 
+from ...room_connections import CODEX_ALIASES
 from .phone_subscription_catalog import (
     _annotate_subscription_row,
     _subscription_effort,
     _subscription_groups,
+)
+from .phone_subscription_catalog import (
     listed_models as listed_models,
 )
 
@@ -182,11 +185,10 @@ _UNCONFIGURED_SKELETON_ORDER: tuple[str, ...] = (
     "ollama",
 )
 
+
 _PROVIDER_ALIASES: dict[str, tuple[str, ...]] = {
-    "openai-codex": ("codex", "chatgpt"),
+    **dict.fromkeys(CODEX_ALIASES, ("codex", "chatgpt")),
     "openai": ("codex", "openai", "chatgpt"),
-    "chatgpt": ("codex", "chatgpt"),
-    "chatgpt-codex": ("codex", "chatgpt"),
     "xai": ("xai-oauth", "grok", "xai"),
     "x-ai": ("xai-oauth", "grok", "xai"),
     "grok-oauth": ("xai-oauth", "grok"),

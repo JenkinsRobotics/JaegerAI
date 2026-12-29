@@ -1,3 +1,4 @@
+import { WorkspaceDock } from './WorkspaceDock.tsx';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AudioLines, ChevronDown, Mic, Plus, FileText, FolderOpen, Link, Check, ListPlus, CornerUpRight, Square, X } from 'lucide-react';
 import { ComposerLens, SendButton } from './ChatSurface.tsx';
@@ -571,24 +572,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       <input hidden type="file" multiple ref={file} onChange={(e) => { void add(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
       <input hidden type="file" multiple ref={folder} {...{ webkitdirectory: '' }} onChange={(e) => { void add(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
 
-      {(docs.length > 0 || images.length > 0 || (state.sessionMode && state.sessionMode !== 'agent')) && (
-        <div className="nx-chat-chips">
-          {state.sessionMode && state.sessionMode !== 'agent' && (
-            <button
-              type="button"
-              className="nx-chat-chip"
-              title="Session is in restricted mode — click to switch back to Agent mode"
-              aria-label={`Exit ${state.sessionMode} mode and return to Agent mode`}
-              onClick={() => { void onSetSessionMode?.('agent'); }}
-            >
-              <span>{state.sessionMode === 'plan' ? 'PLAN · Read-only' : 'CHAT · No tools'}</span>
-              <X size={12} />
-            </button>
-          )}
-          {docs.map((d, i) => <button key={i} className="nx-chat-chip" title={d.name === 'Link' ? d.body : d.name} onClick={() => attach((arr) => arr.filter((_, j) => i !== j))}>{d.name === 'Link' ? d.body : d.name}<X size={12} /></button>)}
-          {images.map((src, i) => <button key={'img' + i} className="nx-chat-chip" aria-label="Remove image" onClick={() => setImages((arr) => arr.filter((_, j) => i !== j))}><img src={src} alt="" /><X size={12} /></button>)}
-        </div>
-      )}
+      {planBar}
       {queue.map((item, i) => (
         <div className="nb-strip" key={i}>
           <span>{paused ? 'Paused — edit to resend' : 'Queued'} · {item.prompt.slice(0, 60)}</span>
@@ -609,8 +593,24 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           <button disabled={lock} onClick={() => void submit()}><ListPlus size={14} />Queue message</button>
         </div>
       )}
-      {planBar}
-      {workspaceBar}
+      {(docs.length > 0 || images.length > 0 || (state.sessionMode && state.sessionMode !== 'agent')) && (
+        <div className="nx-chat-chips">
+          {state.sessionMode && state.sessionMode !== 'agent' && (
+            <button
+              type="button"
+              className="nx-chat-chip"
+              title="Session is in restricted mode — click to switch back to Agent mode"
+              aria-label={`Exit ${state.sessionMode} mode and return to Agent mode`}
+              onClick={() => { void onSetSessionMode?.('agent'); }}
+            >
+              <span>{state.sessionMode === 'plan' ? 'PLAN · Read-only' : 'CHAT · No tools'}</span>
+              <X size={12} />
+            </button>
+          )}
+          {docs.map((d, i) => <button key={i} className="nx-chat-chip" title={d.name === 'Link' ? d.body : d.name} onClick={() => attach((arr) => arr.filter((_, j) => i !== j))}>{d.name === 'Link' ? d.body : d.name}<X size={12} /></button>)}
+          {images.map((src, i) => <button key={'img' + i} className="nx-chat-chip" aria-label="Remove image" onClick={() => setImages((arr) => arr.filter((_, j) => i !== j))}><img src={src} alt="" /><X size={12} /></button>)}
+        </div>
+      )}
       {slashMatches.length > 0 && (
         <div className="nx-mention-bar jg-glass-popover" role="listbox" aria-label="Slash commands">
           {slashMatches.map((c, idx) => (
@@ -734,6 +734,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
             </button>
           )}
       </ComposerLens>
+      {workspaceBar && <WorkspaceDock sid={state.sessionId}>{workspaceBar}</WorkspaceDock>}
       {(notice || reading) && <div role="status" className="nx-chat-notice">{reading ? 'Reading files…' : notice}</div>}
     </div>
   );

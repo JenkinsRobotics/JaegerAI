@@ -33,6 +33,18 @@ export function TabBar<T extends string = string>({
             type="button"
             role="tab"
             aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
+            onKeyDown={event => {
+              const index = tabs.indexOf(tab);
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+                event.key === 'ArrowRight' ? (index + 1) % tabs.length :
+                event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : -1;
+              const target = tabs[next];
+              if (!target) return;
+              event.preventDefault();
+              event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+              onSelect(target.id);
+            }}
             className="jg-tab-btn"
             onClick={() => onSelect(tab.id)}
           >

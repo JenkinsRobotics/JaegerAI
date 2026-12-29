@@ -39,6 +39,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        JumpAlerts.shared.start()
         NSApp.setActivationPolicy(.regular)
         crashReporter.installIfEnabled()
         applySavedAppIcon()
@@ -90,7 +91,7 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Jaeger AI", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Desktop Interface", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
@@ -189,7 +190,11 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         iconMenuItem.submenu = makeIconSubmenu()
         menu.addItem(iconMenuItem)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit JaegerAI", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        if services != nil {
+            let shutdown = menu.addItem(withTitle: "Shut Down Local Services…", action: #selector(confirmShutdown), keyEquivalent: "")
+            shutdown.target = self
+        }
+        menu.addItem(withTitle: "Quit Desktop Interface", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         return menu
     }
 
@@ -451,15 +456,30 @@ final class JaegerApp: NSObject, NSApplicationDelegate, WKNavigationDelegate, WK
         }
     }
 
+    private var shutdownRequested = false
+
+    @objc private func confirmShutdown() {
+        guard services != nil, !shutdownRequested else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Stop local JaegerAI services and quit?"
+        alert.informativeText = "Active assignments may be interrupted and other clients disconnected. To keep services running, cancel and choose Quit Desktop Interface instead."
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
+        alert.addButton(withTitle: "Stop Services and Quit").keyEquivalent = ""
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        shutdownRequested = true
+        NSApp.terminate(nil)
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         healthMonitor?.stop()
-        guard let services else { return .terminateNow }
+        guard shutdownRequested, let services else { return .terminateNow }
         retryUntil = .distantPast
         Task { @MainActor in
             await startup?.value
             let failures = await Task.detached { services.stop() }.value
             if !failures.isEmpty {
-                log.error("Jaeger services still loaded after Quit: \(failures.joined(separator: ", "))")
+                log.error("Jaeger services still loaded after shutdown request: \(failures.joined(separator: ", "))")
             }
             sender.reply(toApplicationShouldTerminate: true)
         }

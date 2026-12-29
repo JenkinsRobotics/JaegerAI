@@ -636,11 +636,7 @@ class TaskBoard(TaskBoardPlansMixin, TaskBoardActivityMixin, TaskBoardReviewsMix
                 conn.execute("SELECT * FROM board_items WHERE item_id = ?", (item_id,)).fetchone()
             )
             move_actor = str(actor_id or bot_id or actor_kind or "owner").strip() or "owner"
-            notify_title = ""
-            notify_body = ""
-            if updated.state != item.state and updated.state in BOARD_NOTIFY_STATES:
-                notify_title = f"Task {updated.ledger_status}: {updated.title}"[:200]
-                notify_body = str(text or updated.question or updated.result or "")[:400]
+            notify_title, notify_body = self._format_move_notification(item, updated, text)
             self._record_event_locked(
                 conn,
                 item_id=item_id,
@@ -660,6 +656,47 @@ class TaskBoard(TaskBoardPlansMixin, TaskBoardActivityMixin, TaskBoardReviewsMix
             )
         self._emit_change()
         return updated
+
+    @staticmethod
+    def _format_move_notification(item: TaskBoardItem, updated: TaskBoardItem, text: str) -> tuple[str, str]:
+        if updated.state == item.state or updated.state not in BOARD_NOTIFY_STATES:
+            return "", ""
+        labels = {
+            "done": "done",
+            "failed": "failed",
+            "cancelled": "canceled",
+            "needs_person": "blocked (needs input)",
+            "for_review": "ready for review",
+        }
+        state_label = labels.get(updated.state, updated.ledger_status)
+        return (
+            f"Task {state_label}: {updated.title}"[:200],
+            str(text or updated.question or updated.result or "")[:400],
+        )
+
+    def list_dependency_blocked_items(self, *, goal_id: str | None = None) -> list[dict[str, Any]]:
+        """Return `waiting` items whose prerequisite in `needs` failed or was cancelled."""
+        with self._lock, self._connect() as conn:
+            by_id = self._all_items_unlocked(conn)
+        blocked: list[dict[str, Any]] = []
+        for it in by_id.values():
+            if it.state != "waiting":
+                continue
+            if goal_id is not None and it.goal_id != goal_id:
+                continue
+            failed_deps = [
+                dep_id
+                for dep_id in it.needs
+                if (dep := by_id.get(dep_id)) is None or dep.state in ("failed", "cancelled")
+            ]
+            if failed_deps:
+                blocked.append({
+                    "item_id": it.item_id,
+                    "title": it.title,
+                    "goal_id": it.goal_id,
+                    "blocked_by": failed_deps,
+                })
+        return blocked
 
     def get(self, item_id: str) -> TaskBoardItem | None:
         with self._lock, self._connect() as conn:

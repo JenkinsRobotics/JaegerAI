@@ -53,6 +53,25 @@ def register_autonomy_subagent_routes(
         return web.json_response(res, status=200 if res.get("ok") else 400)
 
     @owner_required
+    async def work_profiles(request: web.Request) -> web.Response:
+        if autonomy_subagents_handler is None:
+            return web.json_response({'ok': False, 'error': 'Profiles unavailable'}, status=501)
+        action, body = 'profiles', {}
+        if request.method == 'POST':
+            body = await strict_json_object(request)
+            if isinstance(body, web.Response):
+                return body
+            action = 'change_profile'
+        try:
+            data = await asyncio.to_thread(autonomy_subagents_handler, action, body)
+        except ValueError as exc:
+            return web.json_response({'ok': False, 'error': str(exc)}, status=400)
+        return web.json_response(data, headers={'Cache-Control': 'no-store'})
+
+    app.router.add_get('/v1/autonomy/work-profiles', work_profiles)
+    app.router.add_post('/v1/autonomy/work-profiles', work_profiles)
+
+    @owner_required
     async def autonomy_subagents_get(request: web.Request) -> web.Response:
         if autonomy_subagents_handler is None:
             return web.json_response({"ok": False, "error": "subagents unavailable"}, status=501)

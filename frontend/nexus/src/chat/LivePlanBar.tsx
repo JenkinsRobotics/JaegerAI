@@ -1,6 +1,6 @@
 // Activity & executable plan approval dock above the composer.
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, Loader2, AlertCircle, Play, X } from 'lucide-react';
+import { Check, ChevronDown, Loader2, AlertCircle, Pause, Play, X } from 'lucide-react';
 import type { LivePlanSummary } from './live-plan.ts';
 import type { WorkPlanProposal } from '../gateway/types.ts';
 
@@ -28,7 +28,22 @@ export function LivePlanBar({
     if (plan?.explicitChecklist) setCollapsed(false);
   }, [plan?.explicitChecklist]);
 
+  // Background runs already have a dedicated, stoppable transcript card.
+  // Only filter the display; native activity reporting still gets all runs.
+  if (plan && !estopActive) {
+    const steps = plan.steps.filter(step => !step.id.startsWith('sub:'));
+    if (steps.length !== plan.steps.length) {
+      const current = steps.find(step => step.state === 'paused') ?? steps.find(step => step.state === 'active') ?? steps.find(step => step.state === 'pending');
+      plan = steps.length ? { ...plan, steps, total: steps.length,
+        headline: current?.title ?? steps[steps.length - 1].title } : null;
+    }
+  }
   if (!plan && !proposedPlan) return null;
+  const running = !estopActive && plan?.steps.some(step => step.state === 'active');
+  const status = estopActive ? 'E-Stop latched' : running ? 'Progress'
+    : plan?.steps.some(step => step.state === 'failed') ? 'Failed'
+    : plan?.steps.some(step => step.state === 'paused') ? 'Paused'
+    : plan?.completed === plan?.total ? 'Complete' : 'Pending';
 
   return (
     <>
@@ -98,7 +113,7 @@ export function LivePlanBar({
       {plan && (
         <section
           className="jg-plan-dock plan-dock jg-glass-material"
-          aria-label="Active execution plan"
+          aria-label={`Execution plan: ${status}`}
           data-collapsed={collapsed ? 'true' : 'false'}
           data-estop={estopActive ? 'true' : undefined}
         >
@@ -109,8 +124,8 @@ export function LivePlanBar({
               aria-expanded={!collapsed}
               onClick={() => setCollapsed((c) => !c)}
             >
-              <span className="jg-plan-spinner" aria-hidden="true" />
-              <span className="jg-plan-summary">{estopActive ? `E-Stop latched · ${plan.headline}` : plan.headline}</span>
+              {running && <span className="jg-plan-spinner" aria-hidden="true" />}
+              <span className="jg-plan-summary">{collapsed ? (running ? plan.headline : `${status} · ${plan.headline}`) : status}</span>
               <span className="jg-plan-progress">{plan.completed}/{plan.total}</span>
               <ChevronDown size={14} className="jg-plan-caret" aria-hidden="true" />
             </button>
@@ -122,7 +137,7 @@ export function LivePlanBar({
                 <div key={step.id} className="jg-plan-step" data-state={step.state} role="listitem">
                   <div className="jg-plan-step-row">
                     <span className="jg-step-badge" aria-hidden="true">
-                      {step.state === 'done' ? <Check size={11} /> : step.state === 'failed' ? <AlertCircle size={11} /> : step.state === 'active' ? <Loader2 size={11} className="jg-spin" /> : index + 1}
+                      {step.state === 'done' ? <Check size={11} /> : step.state === 'failed' ? <AlertCircle size={11} /> : step.state === 'paused' || (estopActive && step.state === 'active') ? <Pause size={11} /> : step.state === 'active' ? <Loader2 size={11} className="jg-spin" /> : index + 1}
                     </span>
                     <span className="jg-plan-step-title" title={step.title}>{step.title}</span>
                   </div>

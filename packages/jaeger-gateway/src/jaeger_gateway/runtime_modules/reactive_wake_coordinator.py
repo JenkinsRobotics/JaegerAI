@@ -296,24 +296,41 @@ class ReactiveWakeCoordinator:
         )
 
     def on_board_group_settled(self, *, goal_id: str, item_id: str, title: str, state: str, summary: str) -> bool:
-        """Notify dispatch session when all TaskBoard items for a goal/plan reach a terminal state."""
+        """Notify dispatch session when a TaskBoard goal/plan settles or becomes dependency-blocked."""
         if not goal_id:
             return False
         rt = self._rt
         items = rt.task_board.list_items(goal_id=goal_id, limit=100)
-        if not items or any(it.state in ("waiting", "ready", "working", "for_review") for it in items):
+        if not items:
             return False
+        if any(it.state in ("ready", "working", "for_review") for it in items):
+            return False
+        by_id = {it.item_id: it for it in items}
+        waiting_items = [it for it in items if it.state == "waiting"]
+        blocked_items: list[Any] = []
+        for wit in waiting_items:
+            deps = list(getattr(wit, "needs", ()) or ())
+            if deps and any(
+                (dep := by_id.get(dep_id)) is None or dep.state in ("failed", "cancelled")
+                for dep_id in deps
+            ):
+                blocked_items.append(wit)
+            else:
+                # Still has a non-failed/non-cancelled waiting dependency path
+                return False
         target_sid = resolve_dispatch_session_id(rt)
         done_cnt = sum(1 for it in items if it.state == "done")
         fail_cnt = sum(1 for it in items if it.state == "failed")
         ask_cnt = sum(1 for it in items if it.state == "needs_person")
+        blocked_cnt = len(blocked_items)
+        blocked_suffix = f", {blocked_cnt} dependency-blocked" if blocked_cnt else ""
         note = (
-            f"- TaskBoard group `{goal_id}` settled ({done_cnt} done, {fail_cnt} failed, {ask_cnt} needs input). "
+            f"- TaskBoard group `{goal_id}` settled ({done_cnt} done, {fail_cnt} failed, {ask_cnt} needs input{blocked_suffix}). "
             f"Latest `{item_id}` (*{title}* -> {state}): {summary[:400]}"
         )
         return self._enqueue_note(
             target_sid,
-            dedup_key=f"board_group:{goal_id}:{len(items)}:{done_cnt}:{fail_cnt}:{ask_cnt}",
+            dedup_key=f"board_group:{goal_id}:{len(items)}:{done_cnt}:{fail_cnt}:{ask_cnt}:{blocked_cnt}",
             note=note,
             barrier_fn=lambda: True,
         )

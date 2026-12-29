@@ -307,3 +307,47 @@ def test_vision_candidates_prioritize_cloud_and_preserve_primary_error(monkeypat
     monkeypatch.setattr("jaeger_gateway.runtime_modules.vision_inference_service.urlopen", _boom_ollama)
     with pytest.raises(RuntimeError, match="primary_cloud_vision_quota_exceeded"):
         call_ollama_vision(rt, b64_image="iVBORw0KGgo=", prompt="describe")
+
+
+def test_room_models_shared_snapshot_and_pins(tmp_path, monkeypatch):
+    from threading import Barrier
+    from jaeger_gateway.runtime_modules import room_first_pass
+
+    rt, store, _, _ = _make_group_runtime(tmp_path)
+    pins = {'jaeger': 'codex:test', 'systems_principal': 'gemini-cli:test'}
+    session = store.create_session(title='Room', metadata={'kind': 'group', 'agent_ids': list(pins),
+                                   'room_models': pins, 'model': 'grok:ignore'})
+    sid = session['session_id']
+    gate = Barrier(2, timeout=3)
+    histories = {}
+
+    def build(*, explicit_model_id, allow_fallback):
+        assert not allow_fallback
+        return SimpleNamespace(model_id=explicit_model_id)
+
+    def reply(model, messages, **kwargs):
+        histories[model.model_id] = messages[1:]
+        gate.wait()
+        return {'content': 'response ' + model.model_id, 'model': model.model_id}
+
+    rt._build_active_model = build
+    monkeypatch.setattr(room_first_pass, 'guard_with_preflight', lambda rt, model, **kw: model)
+    monkeypatch.setattr(room_first_pass, 'complete_model', reply)
+    hub = SessionEventHub()
+    result = execute_group_turn(rt, sid, 'question', hub.open_generation(sid), hub)
+    assert result['ok'], result
+    assert set(histories) == set(pins.values())
+    assert histories['codex:test'] == histories['gemini-cli:test']
+    assert [r['company'] for r in result['group_replies']] == ['OpenAI', 'Google']
+    rt._build_active_model = lambda **kw: SimpleNamespace(model_id='grok:wrong')
+    result = execute_group_turn(rt, sid, '@rivet check', hub.open_generation(sid), hub)
+    assert result['error'] == 'room_unavailable'
+    assert len([m for m in store.list_messages(sid) if m['role'] == 'assistant']) == 2
+
+
+def test_room_connection_boundaries():
+    from jaeger_gateway.room_connections import connection_info, valid_locks
+    assert not valid_locks({'a': 'gemini:m', 'b': 'gemini-cli:n'}, ['a', 'b'])
+    assert not valid_locks({'a': 'codex:m', 'b': 'agy-claude:n'}, ['a', 'b'])
+    assert connection_info('chatgpt:test')['connection'] == 'codex'
+    assert connection_info('agy-claude:test')['connection'] == 'agy-claude'

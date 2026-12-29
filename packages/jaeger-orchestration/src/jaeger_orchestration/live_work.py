@@ -211,14 +211,14 @@ def _runs(sources: LiveWorkSources) -> tuple[WorkRun, ...]:
             WorkRun(
                 run_id=run_id,
                 kind="subagent",
-                agent=_text(row.get("role") or row.get("title") or row.get("agent_id")),
+                agent=_text(row.get("owner_agent") or row.get("role") or row.get("title") or row.get("agent_id")),
                 session_id=session_id,
                 generation=int(row.get("generation") or 0),
                 status=status_raw,  # type: ignore[arg-type]
                 task=_text(row.get("task") or row.get("title")),
                 plan_id=_text(row.get("plan_id") or row.get("goal_id")) or linked_plan,
                 step_id=_text(row.get("step_id")) or linked_step,
-                current_tool=_current_tool(sources, session_id),
+                current_tool=_current_tool(sources, session_id) or _current_tool(sources, run_id),
                 started_at=_float(row.get("started_at")),
             )
         )

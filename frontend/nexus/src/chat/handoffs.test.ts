@@ -7,7 +7,7 @@ import {
   formatElapsed,
   formatSingleHandoffLabel,
   groupTranscriptRows,
-  selectActiveSubagents,
+  selectActiveSubagents, sessionWorkers, workerKeys,
   summarizeWorkingPill,
 } from './handoffs.ts';
 
@@ -115,9 +115,25 @@ test('selectActiveSubagents and summarizeWorkingPill derive live working status 
 
   const multi = summarizeWorkingPill([
     active[0],
-    { ...active[0], agentId: 'sub_2', title: 'Gateway Bot', progress: [], steps: 2 },
+    { ...active[0], agentId: 'sub_2', role: 'gateway Bot', title: 'Gateway Bot', progress: [], steps: 2 },
   ], nowMs);
   assert.ok(multi);
-  assert.equal(multi.headline, '2 bots working');
+  assert.equal(multi.headline, '2 tasks running');
   assert.equal(multi.detail, 'Researcher, Gateway Bot');
+});
+
+test('switching chats scopes jobs while sidebar tracks the agent across chats', () => {
+  const job: SubagentRun = { agentId:'sub_ops_1', role:'ops', title:'Review', status:'running', steps:1,
+    startedAt:1, finishedAt:null, controlRevision:1, controlState:'running', deliveryIncomplete:false,
+    progress:[], originSession:'group', directSession:'direct' };
+  const jobs = selectActiveSubagents([job, {...job,agentId:'sub_ops_2'}, {...job, finishedAt:2},
+    ...['paused','unknown','idle','queued'].map(status => ({...job,status}))]);
+  assert.equal(jobs.length,2);
+  assert.ok(workerKeys(jobs).has('ops'));
+  assert.equal(sessionWorkers(jobs,'other').length,0);
+  assert.equal(sessionWorkers(jobs,null).length,0);
+  assert.equal(sessionWorkers(jobs,'direct').length,2);
+  const pill = summarizeWorkingPill(sessionWorkers(jobs,'group'));
+  assert.equal(pill?.headline,'2 tasks running');
+  assert.equal(pill?.detail,'Ops');
 });

@@ -86,7 +86,7 @@ export function SettingsHome({request,gateway,close,layouts,legacy,mac}:Props){
     <button className="ns-back" aria-label="Back" onClick={back}><Glyph name="arrow-left"/></button>
     <header className="ns-head" data-slot="settings-home-heading"><div className="ns-title"><h1 tabIndex={-1} ref={heading}>{options.find(o=>o.id===current)?.label||(current==='plugins'?'Plugins':'Settings')}</h1>
       <button className="ns-search" aria-label="Search settings" onClick={show}><Glyph name="search"/><span>Search settings…</span><kbd>⌘K</kbd></button></div>
-      {!current&&<><p>These settings apply to all your agents. Each agent has its own settings for the model it uses and the providers it connects to.</p><button className="ns-link" onClick={()=>open('agents')}>Go to agent settings</button> · <button className="ns-link" onClick={()=>openStatusSheet({section:'overview'})}>Open Status &amp; 40-Module Health</button></>}
+      {!current&&<><p>Shared defaults. Individual agents can use different models and providers.</p><button className="ns-link" onClick={()=>open('agents')}>Go to agent settings</button> · <button className="ns-link" onClick={()=>openStatusSheet({section:'overview'})}>System health</button></>}
     </header>
     <div className="ns-scroll" ref={scroll}><div className="ns-content" key={current}>
     {!current?groups.map(group=><section key={group.title}><h2>{group.title}</h2><p>{group.description}</p>

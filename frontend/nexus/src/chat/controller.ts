@@ -1,3 +1,4 @@
+import {openChatTabs} from './openChatTabs.ts';
 // The chat controller: the one place the chat module talks to the gateway client. It subscribes to events, feeds them to
 // the pure reducer, and exposes the actions the screen needs (send, stop, retry, sessions, models, routing, health).
 // Components read `getState()` through useSyncExternalStore and call these methods; they never call the gateway directly.
@@ -349,10 +350,19 @@ export class ChatController {
     }
   }
 
-  async startWithAgent(agentIds:string[],title?:string){
+  async startDirectSession(agentId:string,title:string) {
+    const nav=this.gateway.navigation;
+    if (!nav || this.state.pending) throw Error('Chat unavailable');
+    const session=await nav.chat(agentId,title);
+    if (session.isHome || session.isGroup || session.isDispatcher || session.isDispatch) throw Error('Expected separate session');
+    this.dispatch({type:'session.added',session});
+    await this.selectSession(session.sessionId);
+  }
+
+  async startWithAgent(agentIds:string[],title?:string,locks?:Record<string,string>){
     const nav=this.gateway.navigation;
     if(!nav||this.state.pending)throw Error('Chat unavailable');
-    const session=title?await nav.createGroup(title,agentIds):await nav.chat(agentIds[0]);
+    const session=title?await nav.createGroup(title,agentIds,locks):await nav.chat(agentIds[0]);
     this.dispatch({type:'session.added',session});
     await this.selectSession(session.sessionId);
   }
@@ -588,6 +598,7 @@ export class ChatController {
       this.dispatch({ type: 'error', message: `Could not delete: ${errorMessage(e)}` });
       return;
     }
+    openChatTabs.close(sessionId);
     this.dispatch({ type: 'session.removed', sessionId });
     if (!wasOpen) return;
     const latest = this.state.sessions.find(s => s.isDispatch && !s.archived)

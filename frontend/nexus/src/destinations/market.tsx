@@ -367,7 +367,7 @@ export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:Mar
     <header>
       <button aria-label="Back" onClick={back}><ArrowLeft size={16}/></button>
       <h1>Jaeger Market</h1>
-      <p>Open Jaeger tools and manage sidebar shortcuts. Optional add-ons enable independently, and plugins/skills install separately.</p>
+      <p>Pin a shortcut without enabling or installing an add-on.</p>
     </header>
     <div className="nm-bar">
       <div className="nm-tabs" role="group" aria-label="Market sections">

@@ -391,7 +391,7 @@ class ReliabilityEngine:
         return repair_arguments(tool_name, raw_args, schema)
 
     def check_loop(self, history: Sequence[Mapping[str, Any]]) -> bool:
-        """Detect identical consecutive tool-call loops or ABAB oscillation (hermes-agent tool_guardrails)."""
+        """Detect identical consecutive tool-call loops, invalid-argument loops, or ABAB oscillation."""
         if len(history) < self._repeat_threshold:
             return False
         sigs = [
@@ -402,6 +402,19 @@ class ReliabilityEngine:
         tail = sigs[-self._repeat_threshold :]
         if len(set(tail)) == 1:
             return True
+        # Consecutive invalid-argument failures against the same target tool (even with varied malformed args)
+        invalid_tail = history[-self._repeat_threshold :]
+        if all(
+            h.get("ok") is False
+            and str(h.get("error_code") or "") in ("invalid_arguments", "invalid_tool_call")
+            for h in invalid_tail
+        ):
+            targets = {
+                str(h.get("target_tool") or h.get("tool") or "").strip().lower()
+                for h in invalid_tail
+            }
+            if len(targets) == 1 and "" not in targets:
+                return True
         # ABAB oscillation (4+ entries alternating 2 identical calls with no progress)
         if len(sigs) >= 4 and sigs[-4] == sigs[-2] and sigs[-3] == sigs[-1] and sigs[-1] != sigs[-2]:
             # Don't false-positive halt when one of the recent calls mutated state or changed outcome

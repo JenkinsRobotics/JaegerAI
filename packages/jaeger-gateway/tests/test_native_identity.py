@@ -3,7 +3,8 @@ from types import SimpleNamespace
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
-from jaeger_gateway.native_identity import STORIES, for_turn
+from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
+from jaeger_gateway.native_identity import defaults, for_turn
 from jaeger_gateway.routes_agent_profiles import register_agent_profile_routes
 from jaeger_gateway.routes_helpers import ACTOR_KEY, SCOPES_KEY
 from jaeger_gateway.runtime_modules.character_catalog_service import (
@@ -12,9 +13,11 @@ from jaeger_gateway.runtime_modules.character_catalog_service import (
 from jaeger_gateway.store import GatewayStore
 
 
-def test_stories():
-    for key, story in STORIES.items():
-        assert story[0] in for_turn(None, key).discipline
+def test_identity_is_opt_in():
+    for agent in BUILTIN_SPECIALIST_AGENTS:
+        assert defaults(agent)["callsign"] == agent.name
+        assert not defaults(agent)["backstory"]
+        assert for_turn(None, agent.agent_id) == agent
     assert for_turn(None, "codex") is None
 
 

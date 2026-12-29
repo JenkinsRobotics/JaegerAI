@@ -8,27 +8,27 @@ live over ``SessionEventHub``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import logging
 import re
 import time
 import uuid
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from jaeger_cognition import IdentityProfile, compile_layered_system_prompt
-from jaeger_models import estimate_local_model_gb, infer_local_model_backend
 from jaeger_models.invocation import complete_model
-from jaeger_orchestration import PriorityTier
 
 from ..agent_registry import resolve_agent_id
 from ..client_controls import ClientControls, offline_model, offline_scope
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..core_groups_store import CoreGroupStore, is_group_estop_active
 from ..model_failure import failure, provider_failure
+from ..room_connections import valid_locks
 from ..stream import SessionEventHub
 from .character_catalog_service import resolve_run_character_and_agent
-from .subagent_loop_builder import guard_local_model_port
+from .group_tool_executor import can_use_group_tools, format_member_action_summary, invoke_group_member
+from .room_first_pass import first_pass
 from .turn_model_router import (
     UnconfiguredModel,
     guard_with_preflight,
@@ -337,6 +337,7 @@ def _build_member_system_prompt(
     group_name: str,
     all_members: list[GroupMemberProfile],
     owner_label: str,
+    tools_enabled: bool = False,
 ) -> str:
     ident = rt.identity.get() if hasattr(rt, "identity") else IdentityProfile()
     if member.is_primary:
@@ -355,6 +356,12 @@ def _build_member_system_prompt(
         f"- {m.display_name} (@{m.member_id}) — {m.role}" + (" [you]" if m.member_id == member.member_id else "")
         for m in all_members
     )
+    tool_rule = (
+        "- You have live workspace tools enabled in this group chat. When asked to inspect, verify, edit, or run tests, "
+        "use your tools directly and report verified results—never claim you lack tool access or fabricate outputs.\n"
+        if tools_enabled
+        else "- Tools are disabled for this turn (text-only/relayed/locked mode). Do not claim to have executed commands or edited files.\n"
+    )
     group_block = (
         f"\n\n<group_chat_context>\n"
         f"Room: {group_name}\n"
@@ -364,7 +371,8 @@ def _build_member_system_prompt(
         f"Group chat rules:\n"
         f"- You are speaking as **{member.display_name}** (@{member.member_id}). Stay authentically in your own voice and specialty.\n"
         f"- Acknowledge the room and your teammates naturally; do NOT claim you are alone or that no other agents are in the group.\n"
-        f"- Respond concisely (usually 1–4 sentences unless depth is explicitly requested) and NEVER write dialogue on behalf of other members.\n"
+        f"{tool_rule}"
+        f"- Respond concisely unless depth or execution output is requested, and NEVER write dialogue on behalf of other members.\n"
         f"- Do NOT prefix your reply with your own name (the UI already displays your speaker badge).\n"
         f"</group_chat_context>"
     )
@@ -385,12 +393,12 @@ def _resolve_member_model(
     if client_controls.model:
         exact = selection_is_exact(client_controls.model, capability_tier=tier)
         turn_model = rt._build_active_model(explicit_model_id=client_controls.model, allow_fallback=False)
-    elif session_model_override:
-        exact = selection_is_exact(session_model_override, capability_tier=tier)
-        turn_model, _ = resolve_model_or_tier(rt, session_model_override, allow_fallback=not exact)
     elif member.model_override:
         exact = selection_is_exact(member.model_override)
         turn_model, _ = resolve_model_or_tier(rt, member.model_override, allow_fallback=not exact)
+    elif session_model_override:
+        exact = selection_is_exact(session_model_override, capability_tier=tier)
+        turn_model, _ = resolve_model_or_tier(rt, session_model_override, allow_fallback=not exact)
     else:
         pinned_primary = ""
         try:
@@ -458,6 +466,54 @@ def _sync_group_owner_prompt(
     )
 
 
+def _persist_attributed_reply(
+    rt: Any, core_store: Any, *, group_id: str, session_id: str, request_id: str,
+    member: Any, reply_text: str, receipt: dict[str, Any],
+) -> bool:
+    msg_meta: dict[str, Any] = {
+        "request_id": request_id,
+        "verdict": "complete",
+        "kind": "group_reply",
+        "group_id": group_id,
+        **receipt,
+        "sender_id": member.member_id,
+        "sender_name": member.display_name,
+        "sender_role": member.role,
+        "agent_id": member.member_id,
+        "presentation": [{"type": "text", "text": reply_text}],
+    }
+    has_transcript = hasattr(rt.store, "append_message")
+    if has_transcript:
+        rt.store.append_message(session_id, "assistant", reply_text, metadata=msg_meta)
+
+    if core_store is not None and group_id:
+        try:
+            core_store.append_message(
+                group_id,
+                sender_id=member.member_id,
+                content=reply_text,
+                sender_kind="agent",
+                hop_count=1,
+                idempotency_key=f"reply:{request_id}:{member.member_id}",
+                metadata={"session_id": session_id, "sender_name": member.display_name},
+                is_relay=False,
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("CoreGroupStore reply sync skipped for %s/%s", group_id, member.member_id, exc_info=True)
+
+    _sync_phone_bridge_group_message(
+        rt,
+        group_id,
+        sender_id=member.member_id,
+        display_name=member.display_name,
+        text=reply_text,
+        is_user=False,
+        idempotency_key=f"reply:{request_id}:{member.member_id}",
+    )
+
+    return has_transcript
+
+
 def execute_group_turn(
     rt: Any,
     session_id: str,
@@ -497,6 +553,15 @@ def execute_group_turn(
         hub.publish(session_id, "text.delta", {"delta": msg}, generation=generation)
         return {"ok": False, "verdict": "error", "content": msg, "error": "no_group_members"}
 
+    stored = (sess_row.get("metadata") or {}) if isinstance(sess_row, Mapping) else {}
+    locks = stored.get("room_models", sess_meta.get("room_models"))
+    if locks is not None:
+        if offline:
+            return failure("local_model_required")
+        if not valid_locks(locks, [m.member_id for m in members]):
+            return {"ok": False, "verdict": "error", "error": "room_members_changed",
+                    "content": "Room members and provider locks no longer match."}
+
     # Sync owner prompt into CoreGroupStore + PhoneBridgeState.
     user_mentions = [m.member_id for m in responders] if _MENTION_RE.search(prompt or "") else []
     _sync_group_owner_prompt(
@@ -522,18 +587,42 @@ def execute_group_turn(
     else:
         base_history.append({"role": "user", "content": user_line})
 
+    if locks and any(offline_scope(row["content"]) for row in base_history):
+        return failure("local_model_required")
     rt.governor.begin_owner_work(reason=f"group:{group_id or session_id}")
     turn_history = list(base_history)
     replies: list[dict[str, Any]] = []
     streamed_chunks: list[str] = []
+    all_tool_calls: list[dict[str, Any]] = []
+    prior_actions: list[str] = []
+    prior_mutating_calls = 0
+    explicit_mentions = bool(user_mentions)
+    use_tools = can_use_group_tools(
+        rt, run_ctx, client_controls, locks=locks, session_id=session_id, offline=offline,
+    )
     total_prompt_tokens = 0
     total_completion_tokens = 0
     last_model_id = ""
     persisted_any = False
 
     try:
+        def stopped():
+            return _is_aborted(rt, session_id) or is_group_estop_active(
+                getattr(rt, "state_dir", None), getattr(rt, "governor", None))
+
+        batch = {}
+        if locks is not None:
+            jobs = [(m, locks[m.member_id], _build_member_system_prompt(
+                rt, m, group_name=group_name, all_members=members, owner_label=owner_label)) for m in responders]
+            hub.publish(session_id, "state", {"text": "Preparing independent replies…"}, generation=generation)
+            try:
+                batch = first_pass(rt, jobs, base_history, stopped)
+            except Exception:
+                logger.warning("Room first pass stopped or unavailable", exc_info=True)
+                return {"ok": False, "verdict": "error", "error": "room_interrupted" if stopped() else "room_unavailable",
+                        "content": "Round Table interrupted." if stopped() else "A locked model failed. No substitute was used."}
         for idx, member in enumerate(responders):
-            if _is_aborted(rt, session_id):
+            if stopped():
                 break
             hub.publish(
                 session_id,
@@ -541,74 +630,53 @@ def execute_group_turn(
                 {"text": f"{member.display_name} is replying ({idx + 1}/{len(responders)})…"},
                 generation=generation,
             )
-            try:
-                turn_model, model_id = _resolve_member_model(
-                    rt,
-                    member,
-                    prompt=effective_prompt,
-                    client_controls=client_controls,
-                    session_model_override=session_model_override,
-                    offline=offline,
-                )
-            except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
-                if not replies:
-                    return provider_failure(exc)
-                logger.warning("Group member %s model resolution failed: %s", member.member_id, exc)
-                continue
-
-            if turn_model is None and model_id == "local_model_required":
-                if not replies:
-                    return failure("local_model_required")
-                logger.warning("Group member %s requires local model after partial reply", member.member_id)
-                continue
-            if isinstance(turn_model, UnconfiguredModel):
-                if not replies:
-                    return failure("model_unavailable" if client_controls.model else "setup_required")
-                continue
-
-            last_model_id = model_id or last_model_id
-            local_backend = infer_local_model_backend(model_id)
-            needs_local_slot = local_backend is not None
-            acquired = False
-            try:
-                if needs_local_slot:
-                    base_mod = getattr(turn_model, "active_model", getattr(turn_model, "primary", turn_model))
-                    acquired, reason = rt.governor.acquire_heavy_model(
-                        model_id,
-                        tier=PriorityTier.OWNER_WORK,
-                        owner_tag=session_id,
-                        estimated_gb=estimate_local_model_gb(model_id, model=base_mod),
-                        backend=local_backend,
+            receipt = {}
+            if batch:
+                res, receipt = batch[member.member_id]
+                model_id = last_model_id = receipt["requested_model"]
+            else:
+                try:
+                    turn_model, model_id = _resolve_member_model(
+                        rt,
+                        member,
+                        prompt=effective_prompt,
+                        client_controls=client_controls,
+                        session_model_override=session_model_override,
+                        offline=offline,
                     )
-                    if not acquired:
-                        raise RuntimeError(f"Local chat model slot unavailable: {reason}.")
-                elif hasattr(turn_model, "local_model") or hasattr(turn_model, "fallbacks"):
-                    turn_model = guard_local_model_port(
-                        turn_model,
-                        governor=rt.governor,
-                        owner_tag=session_id,
-                        is_autonomous=False,
-                    )
+                except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
+                    if not replies:
+                        return provider_failure(exc)
+                    logger.warning("Group member %s model resolution failed: %s", member.member_id, exc)
+                    continue
 
-                sys_prompt = _build_member_system_prompt(
-                    rt,
-                    member,
-                    group_name=group_name,
-                    all_members=members,
-                    owner_label=owner_label,
-                )
-                model_messages: list[dict[str, Any]] = [
-                    {"role": "system", "content": sys_prompt},
-                    *turn_history,
-                ]
-                res = complete_model(
-                    turn_model,
-                    model_messages,
-                    max_tokens=480,
-                    temperature=0.6,
-                )
+                if turn_model is None and model_id == "local_model_required":
+                    if not replies:
+                        return failure("local_model_required")
+                    logger.warning("Group member %s requires local model after partial reply", member.member_id)
+                    continue
+                if isinstance(turn_model, UnconfiguredModel):
+                    if not replies:
+                        return failure("model_unavailable" if client_controls.model else "setup_required")
+                    continue
+
+                last_model_id = model_id or last_model_id
+            try:
+                if not batch:
+                    sys_prompt = _build_member_system_prompt(
+                        rt, member, group_name=group_name, all_members=members,
+                        owner_label=owner_label, tools_enabled=use_tools,
+                    )
+                    res = invoke_group_member(
+                        rt, session_id=session_id, generation=generation, hub=hub,
+                        member=member, turn_model=turn_model, model_id=model_id,
+                        sys_prompt=sys_prompt, turn_history=turn_history,
+                        prior_actions=prior_actions, prior_mutating_calls=prior_mutating_calls,
+                        explicit_mention=explicit_mentions, use_tools=use_tools,
+                        client_controls=client_controls, offline=offline, stopped=stopped,
+                        complete_fn=complete_model,
+                    )
                 reply_text = str((res or {}).get("content") or "").strip()
-                # Strip accidental leading "[Name]: " or "**Name:** " self-prefixes.
                 prefix_re = re.compile(
                     rf"^(?:\*\*|\[)?{re.escape(member.display_name)}(?:\*\*|\])?\s*[:\-—]\s*",
                     re.IGNORECASE,
@@ -622,63 +690,35 @@ def execute_group_turn(
                 if not replies and idx == len(responders) - 1:
                     return provider_failure(exc)
                 reply_text = f"(Could not reply right now: {type(exc).__name__})"
-            finally:
-                if acquired and model_id:
-                    rt.governor.release_heavy_model(model_id)
 
             if not reply_text:
                 continue
 
-            # Persist individual attributed message into session transcript.
-            msg_meta: dict[str, Any] = {
-                "request_id": request_id,
-                "verdict": "complete",
-                "kind": "group_reply",
-                "group_id": group_id,
-                "sender_id": member.member_id,
-                "sender_name": member.display_name,
-                "sender_role": member.role,
-                "agent_id": member.member_id,
-                "presentation": [{"type": "text", "text": reply_text}],
-            }
-            if hasattr(rt.store, "append_message"):
-                rt.store.append_message(session_id, "assistant", reply_text, metadata=msg_meta)
+            member_tools, mut_cnt, action_line = format_member_action_summary(member, res or {})
+            if member_tools:
+                all_tool_calls.extend(member_tools)
+                prior_mutating_calls += mut_cnt
+                prior_actions.append(action_line)
+
+            if _persist_attributed_reply(
+                rt, core_store, group_id=group_id, session_id=session_id, request_id=request_id,
+                member=member, reply_text=reply_text, receipt=receipt,
+            ):
                 persisted_any = True
 
-            if core_store is not None and group_id:
-                try:
-                    core_store.append_message(
-                        group_id,
-                        sender_id=member.member_id,
-                        content=reply_text,
-                        sender_kind="agent",
-                        hop_count=1,
-                        idempotency_key=f"reply:{request_id}:{member.member_id}",
-                        metadata={"session_id": session_id, "sender_name": member.display_name},
-                        is_relay=False,
-                    )
-                except Exception:  # noqa: BLE001
-                    logger.debug("CoreGroupStore reply sync skipped for %s/%s", group_id, member.member_id, exc_info=True)
-
-            _sync_phone_bridge_group_message(
-                rt,
-                group_id,
-                sender_id=member.member_id,
-                display_name=member.display_name,
-                text=reply_text,
-                is_user=False,
-                idempotency_key=f"reply:{request_id}:{member.member_id}",
-            )
-
             replies.append({
+                **receipt,
                 "sender_id": member.member_id,
                 "sender_name": member.display_name,
                 "sender_role": member.role,
                 "content": reply_text,
+                "tool_calls": member_tools,
             })
             turn_history.append({"role": "assistant", "content": f"[{member.display_name}]: {reply_text}"})
 
             chunk = f"**{member.display_name}** *({member.role})*\n\n{reply_text}"
+            if receipt:
+                chunk = chunk.replace("\n\n", f" · {receipt['requested_model']}\n\n", 1)
             delta = chunk if not streamed_chunks else f"\n\n---\n\n{chunk}"
             streamed_chunks.append(chunk)
             hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
@@ -700,6 +740,7 @@ def execute_group_turn(
         "group_id": group_id,
         "group_messages_persisted": persisted_any,
         "group_replies": replies,
+        "tool_calls": all_tool_calls,
         "model_id": last_model_id,
         "usage": {
             "prompt_tokens": total_prompt_tokens,
@@ -711,34 +752,9 @@ def execute_group_turn(
 
 def build_core_group_relay_dispatcher(store: Any, coordinator: Any) -> Any:
     """Build the `/v1/groups` relay dispatcher callback without inflating `server.py`."""
-    import uuid as _uuid
+    from .group_relay_dispatch import build_core_group_relay_dispatcher as build_dispatcher
 
-    def _core_group_relay_dispatcher(group: dict[str, Any], message: dict[str, Any]) -> dict[str, Any]:
-        gid = str(group.get("group_id") or "").strip()
-        text = str(message.get("content") or "").strip()
-        if not gid or not text or coordinator is None:
-            return {"dispatched": False, "reason": "coordinator_unavailable"}
-        meta = group.get("metadata") if isinstance(group.get("metadata"), Mapping) else {}
-        linked_sid = str(meta.get("session_id") or "").strip()
-        safe_gid = "".join(c if (c.isalnum() or c in "-_") else "_" for c in gid).strip("_") or "default"
-        target_sid = linked_sid if (linked_sid and not linked_sid.startswith("group:")) else f"sess_group_{safe_gid}"
-        member_ids = [
-            str(m.get("member_id") or "").strip()
-            for m in (group.get("members") or ())
-            if isinstance(m, Mapping) and str(m.get("member_id") or "").strip()
-        ] or ["jaeger"]
-        if store.get_session(target_sid) is None:
-            store.create_session(
-                session_id=target_sid,
-                title=str(group.get("name") or f"Group · {gid}"),
-                metadata={"kind": "group", "group_id": gid, "agent_ids": member_ids},
-            )
-        req_id = f"grprelay_{str(message.get('message_id') or _uuid.uuid4().hex[:10])}"
-        rid, _fut = coordinator.submit(target_sid, text, request_id=req_id, owner_authenticated=True)
-        return {"dispatched": True, "session_id": target_sid, "request_id": rid}
-
-    return _core_group_relay_dispatcher
-
+    return build_dispatcher(store, coordinator)
 
 __all__ = [
     "GroupMemberProfile",

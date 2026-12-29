@@ -7,7 +7,11 @@ from typing import Any
 from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
 from jaeger_orchestration import SpecialistBot
 
-from ..agent_registry import list_canonical_agents, resolve_role_or_agent_id, sort_workers_by_priority
+from ..agent_registry import (
+    list_canonical_agents,
+    resolve_role_or_agent_id,
+    sort_workers_by_priority,
+)
 
 
 def _builtin_specialist_bot(agent_id: str) -> SpecialistBot | None:
@@ -21,7 +25,7 @@ def _builtin_specialist_bot(agent_id: str) -> SpecialistBot | None:
                 bot_id=spec.agent_id,
                 name=spec.name,
                 specialty=spec.role or spec.description,
-                instructions=instr,
+                instructions="\n\n".join(dict.fromkeys(filter(None, (instr, spec.discipline.strip())))),
                 enabled=True,
                 builtin=True,
             )

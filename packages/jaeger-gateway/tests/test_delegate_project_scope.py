@@ -194,3 +194,19 @@ def test_missing_default_workspace_is_not_silently_recreated(projects):
         assert not model.calls and not rt.workspace.exists()
     finally:
         _TRUSTED_SUPERVISED_SESSION.reset(token)
+
+
+def test_profile_reaches_worker_without_roster_or_write_access(projects):
+    rt, project, model = projects
+    roster = list(rt.bot_roster.list_bots())
+    with pytest.raises(ValueError):
+        rt._delegate_task(task='Review', profile_id='unknown', wait=True)
+    with pytest.raises(ValueError):
+        rt._delegate_task(task='Review', profile_id='review', role='worker', wait=True)
+    assert not model.calls
+    rt._delegate_task(task='Review only', profile_id='review', read_only=True, wait=True)
+    assert 'Rank findings by impact' in str(model.calls[0])
+    assert not (project / 'proof.txt').exists()
+    assert list(rt.bot_roster.list_bots()) == roster
+    meta = next(m for m in rt._subagent_meta.values() if m.get('work_profile'))
+    assert meta['implicit_role'] and meta['work_profile']['version'] == 1

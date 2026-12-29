@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><title>Chat clearance</title>
+<div id="root"><div class="nx-chat" style="display:flex;height:100dvh"><main class="nx-chat-main"><div class="nx-chat-transcript-wrap"><div class="nx-chat-transcript"><div class="nx-transcript-content"><div style="height:1800px"></div><span id="last">Last line</span></div></div></div><div class="nx-composer-fade"></div><div class="nx-chat-composer nb"><div id="dock">Controls</div></div></main></div></div>
+<script>
+// Load the built styles supplied by the test runner.
+function measure() {
+ const log=document.querySelector('.nx-chat-transcript'), bar=document.querySelector('.nx-chat-composer');
+ return [65,148,210].map(height=>{
+ document.querySelector('#dock').style.height=height+'px'; log.scrollTop=log.scrollHeight;
+ const line=document.querySelector('#last').getBoundingClientRect(), box=log.getBoundingClientRect(), input=bar.getBoundingClientRect();
+ if(box.height<=0 || input.height<height || box.bottom>input.top+0.5 || line.bottom>box.bottom+0.5 || line.top<box.top || input.bottom>innerHeight+0.5) throw Error('Overlap at '+innerWidth+'x'+innerHeight+' dock '+height);
+ return Math.round(input.top-line.bottom);
+ });
+}
+</script></html>

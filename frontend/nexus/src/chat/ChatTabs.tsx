@@ -1,4 +1,5 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {openChatTabs} from './openChatTabs.ts';
+import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Pin, Plus, X} from 'lucide-react';
 import type {ChatController} from './controller.ts';
 import type {ChatState} from './state.ts';
@@ -15,18 +16,23 @@ function download(file:SessionExportFile){
 // Tabs are local views. Closing a tab must never delete its session.
 export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{state:ChatState;controller:ChatController;chats:()=>void;agent:()=>void;rewind?:()=>void;review?:()=>void;tasks?:()=>void}){
   const id=state.sessionId||'';
-  const [opened,setOpened]=useState<string[]>([]);
+  const opened=useSyncExternalStore(openChatTabs.subscribe,openChatTabs.snapshot,openChatTabs.snapshot);
+  const titles=useRef(new Map<string,string>());
+  useLayoutEffect(()=>{
+    for(const session of state.sessions) if(opened.includes(session.sessionId)) titles.current.set(session.sessionId,session.title || 'Untitled chat');
+    for(const key of titles.current.keys()) if(!opened.includes(key))titles.current.delete(key);
+  },[opened,state.sessions]);
   const [mode,setMode]=useState<'actions'|'rename'|'delete'|'branches'>('actions');
   const [branches,setBranches]=useState<LineageRow[]|null>(null);
   const [message,report]=useState('');
   const pop=useRef<HTMLDivElement>(null),strip=useRef<HTMLDivElement>(null);
-  const tabs=Array.from(new Set([...opened.filter(k=>state.sessions.some(s=>s.sessionId===k)),id]));
+  const tabs=opened.includes(id)?opened:[...opened,id];
   const current=state.sessions.find(s=>s.sessionId===id);
   const active=()=>strip.current?.querySelector<HTMLElement>('[aria-selected=true]');
   const close=()=>pop.current?.hidePopover();
   useLayoutEffect(()=>{
     pop.current?.setAttribute('popover','auto');
-    close();setOpened(prev=>id&&!prev.includes(id)?[...prev,id]:prev);
+    close();openChatTabs.open(id);
     active()?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[id]);
   useEffect(()=>{
@@ -57,12 +63,12 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
       const next=tabs.find(k=>k&&k!==key);if(!next||state.pending)return;
       void controller.selectSession(next);
     }
-    setOpened(prev=>prev.filter(k=>k!==key));
+    openChatTabs.close(key);
   }
   return <div className="nx-session-tabs" data-zone-tabstrip="">
     <div ref={strip} role="tablist" aria-label="Chat tabs">{tabs.map((key,i)=>{
       const session=state.sessions.find(s=>s.sessionId===key);
-      const title=session?.title || 'Untitled chat';
+      const title=session?.title || titles.current.get(key) || 'Untitled chat';
       return <div key={key} role="presentation" className="nx-session-tab-wrap" data-active={key===id || undefined}>
         <button type="button" role="tab" title={title} aria-label={title} aria-selected={key===id} tabIndex={key===id?0:-1}
           onClick={()=>select(key)} onContextMenu={e=>{if(key===id){e.preventDefault();actions();}}}

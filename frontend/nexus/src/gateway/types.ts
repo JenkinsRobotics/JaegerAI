@@ -124,6 +124,7 @@ export type SessionContextSnapshot = {
 
 export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string; extended_context?:boolean };
 export type ModelInfo = {
+  roomCompany?:string;
   providerLabel?:string;
   usage?:{remaining_percent:number;resets_at?:string};
   capabilities?:{fast?:boolean;reasoning_efforts?:string[];service_tiers?:string[];context_tokens?:number};
@@ -404,7 +405,14 @@ export type PlanSummary = {
   sign_in:string;
 }
 export type GuidedLesson = {id:string; title:string; summary:string; prompt:string; permissions:string[]};
+export type WorkProfile = {id:string; name:string; instructions:string; version:number; template:boolean};
+export type ProfileChange = {action:'create'; name:string; instructions:string} |
+  {action:'edit'; id:string; version:number; name:string; instructions:string} |
+  {action:'delete'; id:string; version:number};
+export type ProfileList = {profiles:WorkProfile[]; changed?:string};
+
 export interface Gateway {
+  workProfiles?(change?:ProfileChange):Promise<ProfileList>;
   mediaPolicy?(): Promise<{policy:{camera_enabled:boolean;microphone_enabled:boolean}}>;
   setMediaPolicy?(patch:Record<string,boolean>): Promise<{policy:{camera_enabled:boolean;microphone_enabled:boolean}}>;
   pairChatPhone?(): Promise<{device:{device_id:string;pair_token:string}}>;
@@ -428,10 +436,10 @@ export interface Gateway {
     status():Promise<{inbox?:number;routineAlert?:boolean}>;
     agentIdentity?(id:string,identity?:Record<string,string>):Promise<Record<string,string>>;
     createAgent(name:string,identity?:Record<string,string>):Promise<{id:string;name:string}>;
-    createGroup(title:string,agentIds:string[]):Promise<SessionSummary>;
+    createGroup(title:string,agentIds:string[],locks?:Record<string,string>):Promise<SessionSummary>;
     listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number}>>;
     agents():Promise<NavigationAgent[]>;
-    chat(agentId:string):Promise<SessionSummary>;
+    chat(agentId:string,title?:string):Promise<SessionSummary>;
     openPersistent?(agentId:string):Promise<SessionSummary>;
   };
   sidebarTabs?: { list():Promise<string[]>; set(id:string,added:boolean):Promise<void> };

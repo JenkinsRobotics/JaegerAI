@@ -13,6 +13,7 @@ from enum import Enum
 from typing import Any, Mapping, Sequence
 
 import logging
+import re
 logger = logging.getLogger(__name__)
 
 
@@ -49,7 +50,7 @@ _LEGAL_KEYWORDS = frozenset({
 
 _SECRET_KEYWORDS = frozenset({
     "api_key", "apikey", "private_key", "secret_key", "access_token",
-    "refresh_token", "bearer ", "sk-", "ghp_", "-----begin ", "passwd",
+    "refresh_token", "bearer ", "ghp_", "-----begin ", "passwd",
 })
 
 
@@ -85,6 +86,10 @@ def classify_sensitivity(
         return DataSensitivity.SECRET
 
     low = (content or "").lower()
+    # Only exempt the exact UI term. Keep all other sk- matches, including
+    # embedded credentials and a second marker in the same message.
+    if "sk-" in re.sub(r"\btask-sessions?(?![a-z0-9_-])", "", low):
+        return DataSensitivity.SECRET
     if any(kw in low for kw in _SECRET_KEYWORDS):
         return DataSensitivity.SECRET
     if any(kw in low for kw in _FINANCIAL_KEYWORDS):

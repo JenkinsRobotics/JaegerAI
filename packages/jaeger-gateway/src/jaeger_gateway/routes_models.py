@@ -93,6 +93,9 @@ def _hydrate_catalog_models(
         entry = {**m, "label": m.get("name") or mid} if not m.get("label") else dict(m)
         if isinstance(opts, dict) and opts:
             entry["options"] = {**(entry.get("options") if isinstance(entry.get("options"), dict) else {}), **opts}
+        from .room_connections import connection_info
+
+        entry["connection_info"] = connection_info(mid)
         out.append(entry)
     return out
 

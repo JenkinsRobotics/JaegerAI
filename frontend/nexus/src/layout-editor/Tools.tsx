@@ -65,7 +65,7 @@ export function WorkspaceTool({ api, sid, review, reveal }: Props & { review: bo
   }
 
   return (
-    <div className="nx-tool">
+    <div className="nx-tool" data-files={!review || undefined}>
       {!!trail.length && (
         <div className="nx-tool-crumb">
           <button type="button" onClick={() => setTrail(trail.slice(0, -1))}>← {trail.at(-1)?.name}</button>

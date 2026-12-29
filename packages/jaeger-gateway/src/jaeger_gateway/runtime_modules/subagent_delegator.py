@@ -280,6 +280,8 @@ def delegate_task(
     *,
     task: str,
     role: str = "",
+    profile_id: str = "",
+    _resume_profile: Mapping[str, Any] | None = None,
     _default_role: str = "worker",
     read_only: bool = False,
     wait: bool = False,
@@ -296,6 +298,12 @@ def delegate_task(
     if not clean_task or len(clean_task) > 12_000:
         raise ValueError("task must be 1-12000 characters")
     requested = (role or "").strip().lower()
+    method = _resume_profile
+    if profile_id:
+        from ..work_profiles import resolve_profile
+        method = resolve_profile(rt.state_dir, profile_id)
+    if method and requested:
+        raise ValueError("Choose a temporary profile or a roster role, not both.")
     bot = worker_specialist(rt, requested) if requested else None
     clean_role = bot.bot_id if bot else re.sub(r"[^a-z0-9_-]+", "_", requested or _default_role)[:32]
     route = capture_worker_route(rt, bot)
@@ -317,6 +325,8 @@ def delegate_task(
     handoff_id = uuid.uuid4().hex
     allow_net = not bool(read_only)
     task_title = title or clean_task.splitlines()[0][:140]
+    if method and not _resume_profile:
+        task_title = f"{method['name']} v{method['version']} · {task_title}"[:140]
     project, target_workspace, worktree_info, wt_manager = _resolve_delegate_workspace(
         rt,
         supervised=supervised,
@@ -350,6 +360,7 @@ def delegate_task(
         )
     task_parts = [p for p in (
         dossier_block,
+        (f"Working method only; no added authority or changes to the assignment:\n{method['instructions']}\nEnd working method." if method else ""),
         f"[Origin Thread Context]:\n{origin_history}" if origin_history else "",
         clean_task,
     ) if p]
@@ -388,6 +399,7 @@ def delegate_task(
             "spawn_request_id": spawn_request_id,
             **route,
             "implicit_role": not requested,
+            **({"work_profile": dict(method)} if method else {}),
             "task": clean_task[:240],
             "full_task": clean_task[:3500],
             "workspace_path": str(target_workspace),
@@ -567,7 +579,8 @@ def resume_subagent(
     res = delegate_task(
         rt,
         task=resume_task,
-        role=role,
+        role="" if meta.get("implicit_role") else role,
+        _resume_profile=meta.get("work_profile"),
         read_only=read_only,
         wait=False,
         max_steps=max(4, min(int(max_steps), 40)),

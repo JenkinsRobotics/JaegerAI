@@ -608,7 +608,10 @@ def build_subagent_loop(
     register_progressive_tool_bridge(child_tools, include_tool_call=not read_only_child)
     _register_report_to_parent_tool(rt, child_tools, child_id, role)
     try:
-        specialist_mem_store = _register_specialist_memory_tools(rt, child_tools, role, read_only_child=read_only_child)
+        # A reusable method is not a persistent identity or a shared memory namespace.
+        specialist_mem_store = None if meta.get("work_profile") else _register_specialist_memory_tools(
+            rt, child_tools, role, read_only_child=read_only_child,
+        )
     except Exception:  # noqa: BLE001 - memory must never break worker setup
         logger.debug("Specialist memory tools unavailable", exc_info=True)
         specialist_mem_store = None

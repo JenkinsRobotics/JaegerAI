@@ -22,7 +22,6 @@ export function LiveOffice({
     <div className="jg-work-shell">
       <PageHeader
         title="Live Office"
-        subtitle="Real-time active runs, current tools, assigned steps, and system health"
         badge={runningCount + ' running'}
         actions={
           <>
@@ -41,7 +40,7 @@ export function LiveOffice({
           </>
         }
       />
-      <div className="jg-work-body" style={{ padding: 20 }}>
+      <div className="jg-work-body" style={{ padding: 'var(--page-gutter)' }}>
         {error ? <div className="jg-plans-notice" role="alert" style={{ marginBottom: 12 }}>{error}</div> : null}
         <OfficeLiveWorkView
           snapshot={snapshot}

@@ -236,12 +236,15 @@ _CURRENT_CHAT_TOOLS = frozenset({"session_search", "session_reset"})
 class ClientToolGate:
     def __init__(
         self, controls: ClientControls, tools, *, scope: frozenset[str] | None = None,
-        offline: str = "", session_id: str = "",
+        offline: str = "", session_id: str = "", owner_recall: bool = False,
+        channel_agent: str = "",
     ):
         self.controls, self.tools = controls, tools
         self.scope = scope
         self.offline = offline
         self.session_id = session_id
+        self.channel_agent = channel_agent
+        self.owner_recall = owner_recall
 
     def list_tools(self):
         """Expose the same turn-local boundary to routing and execution."""
@@ -258,6 +261,10 @@ class ClientToolGate:
 
     def _permitted(self, name):
         # A model cannot authorize access to other chats by supplying an ID.
+        if name in {"chat_tasks", "chat_task_control"} and not (self.owner_recall and self.session_id):
+            return False
+        if name == "channel_recall" and not (self.session_id and self.channel_agent):
+            return False
         if name.startswith("session_") and (not self.session_id or name not in _CURRENT_CHAT_TOOLS):
             return False
         if self.offline and name not in _LOCAL_TOOLS:
@@ -271,7 +278,7 @@ class ClientToolGate:
             spec = self.tools.get_spec(name)
             if not (spec and spec.read_only):
                 return False
-        if name in {"execute_with_tools", "spawn_agent", "delegate_task"}:
+        if name in {"execute_with_tools", "spawn_agent", "delegate_task", "chat_task_control"}:
             return controls.helpers_enabled and not (controls.disabled_tools or controls.read_only_tools)
         return True
 
@@ -308,6 +315,38 @@ class ClientToolGate:
             return ToolResult(tool_name, False, error="Offline task. Use local workspace file tools or sandboxed shell only.")
         if not self._permitted(name) or not self._permitted(tool_name):
             return ToolResult(tool_name=tool_name, ok=False, error="This tool is disabled by the conversation's tool controls.")
+        if name in {"chat_tasks", "chat_task_control"}:
+            from .owner_recall import SEARCH_SCOPE
+
+            token = SEARCH_SCOPE.set((self.session_id, ""))
+            try:
+                dispatch = {"name": name, "arguments": args} if tool_name == "tool_call" else args
+                return call_next(tool_name, dispatch)
+            finally:
+                SEARCH_SCOPE.reset(token)
+        if name == "channel_recall":
+            from .channel_recall import SCOPE
+
+            token = SCOPE.set((self.session_id, self.channel_agent))
+            try:
+                dispatch = {"name": name, "arguments": args} if tool_name == "tool_call" else args
+                return call_next(tool_name, dispatch)
+            finally:
+                SCOPE.reset(token)
+        if name == "session_search" and self.owner_recall and isinstance(args, Mapping):
+            from .owner_recall import SEARCH_SCOPE
+
+            target = args.get("session_id") or ""
+            if not isinstance(target, str):
+                return ToolResult(tool_name, False, error="Invalid session identifier.")
+            # Pin the forwarded arguments so loss of execution context can only narrow access.
+            pinned = {**args, "session_id": self.session_id}
+            dispatch = {"name": name, "arguments": pinned} if tool_name == "tool_call" else pinned
+            token = SEARCH_SCOPE.set((self.session_id, target))
+            try:
+                return call_next(tool_name, dispatch)
+            finally:
+                SEARCH_SCOPE.reset(token)
         if name in _CURRENT_CHAT_TOOLS:
             if not isinstance(args, Mapping) or args.get("session_id", self.session_id) != self.session_id:
                 return ToolResult(tool_name, False, error="Only the active conversation is available to this tool.")

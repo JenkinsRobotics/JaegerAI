@@ -58,14 +58,14 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
     reg(
         "delegate_task",
         "Assign one background task to a specialist or generic worker. Returns immediately with a worker ID. "
-        "Priority order: ALWAYS prefer Tier 1 native Jaeger agents (systems_principal/Rivet, reliability_auditor/Vale, "
-        "research_strategist/Folio, robotics_architect/Caliper, creative_producer/Lumen, or custom agents) running on configured providers. "
+        "Handle simple requests directly. Delegate for parallel work, focused expertise or independent checks. Prefer native workers. "
         "Only assign to Tier 2/3 runners (hermes, codex, antigravity) when explicitly requested by the owner or as quota fallback. "
         "Acknowledge the handoff and let the worker finish. Use message_subagent for corrections.",
         {
             "type": "object",
             "properties": {
                 "task": {"type": "string", "description": "Self-contained assignment with inputs and the expected result."},
+                "profile_id": {"type": "string", "description": "Optional method for a temporary worker instead of role: research, planning, writing, creative, technical, review or an owner-provided custom ID. No additional access."},
                 "role": {
                     "type": "string",
                     "description": "Use the exact specialist ID from the roster when named. Omit for a generic worker.",
@@ -83,6 +83,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
         },
         lambda args: _remember_dispatch(runtime._delegate_task(
             task=str(args["task"]),
+            **({"profile_id": str(args["profile_id"])} if args.get("profile_id") else {}),
             role=str(args.get("role") or ""),
             read_only=bool(args.get("read_only", False)),
             **_dispatch_wait(args),

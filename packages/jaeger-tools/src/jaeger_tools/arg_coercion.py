@@ -242,9 +242,16 @@ def extract_tool_call(
         else:
             break
 
-    target_name = str(
-        cur.get("name") or cur.get("tool") or cur.get("tool_name") or cur.get("function") or ""
-    ).strip()
+    selector_key = ""
+    target_name = ""
+    # Prefer explicit tool-selector keys when both `tool`/`tool_name`/`function` and `name`
+    # are supplied (e.g. {"tool": "load_workspace_skill", "name": "jaeger-bug-defense"}).
+    for candidate_key in ("tool", "tool_name", "function", "name"):
+        val = str(cur.get(candidate_key) or "").strip()
+        if val:
+            selector_key = candidate_key
+            target_name = val
+            break
     if not target_name:
         hint = ""
         if schemas:
@@ -268,13 +275,29 @@ def extract_tool_call(
             inner_args = cur[k]
             break
     if isinstance(inner_args, str):
+        raw_str = inner_args.strip()
         try:
-            inner_args = json.loads(inner_args)
+            inner_args = json.loads(raw_str)
         except ValueError as exc:
-            return target_name, {}, f"Invalid JSON arguments for {target_name}: {exc}"
+            # Plain string shorthand when the target tool has a single required string parameter
+            # (e.g. tool_call({"name": "load_workspace_skill", "arguments": "jaeger-bug-defense"})).
+            target_schema = schemas.get(target_name) if schemas else None
+            mapped = False
+            if raw_str and isinstance(target_schema, Mapping):
+                props = target_schema.get("properties")
+                req = [str(r) for r in (target_schema.get("required") or ())]
+                if isinstance(props, Mapping) and len(req) == 1:
+                    req_schema = props.get(req[0])
+                    if isinstance(req_schema, Mapping) and req_schema.get("type") in (None, "string"):
+                        inner_args = {req[0]: raw_str}
+                        mapped = True
+            if not mapped:
+                return target_name, {}, f"Invalid JSON arguments for {target_name}: {exc}"
     if inner_args is None:
-        # Forward flat extra keys passed alongside `name` as the target's arguments
-        extra = {k: v for k, v in cur.items() if k not in _META_WRAPPER_KEYS}
+        # Forward flat extra keys passed alongside the tool selector as the target's arguments.
+        # Keep `name` when the tool itself was selected via `tool` / `tool_name` / `function`.
+        excluded = _META_WRAPPER_KEYS - ({"name"} if selector_key != "name" else set())
+        extra = {k: v for k, v in cur.items() if k not in excluded}
         inner_args = extra
     if not isinstance(inner_args, Mapping):
         return target_name, {}, f"arguments for {target_name} must be a JSON object"

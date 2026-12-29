@@ -46,8 +46,10 @@ def is_goal_eligible_for_background(
     return len(recent_bursts) < max_bursts_24h
 
 
-def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldown_s: float = 1800.0) -> bool:
-    """Zero-LLM watchdog: enqueue one bounded check-back if an active goal has zero open work, check-backs, or assignments."""
+def _reconcile_stalled_active_goals(
+    rt: Any, *, now: float | None = None, cooldown_s: float = 1800.0, max_watchdog_nudges: int = 3
+) -> bool:
+    """Zero-LLM watchdog: enqueue bounded check-backs or pause stagnant goals so watchdogs never loop forever."""
     t = now if now is not None else time.time()
     try:
         active_goals = list(rt.learning.list_goals(status="active") or [])
@@ -82,12 +84,30 @@ def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldo
         ):
             continue
         cp = dict(getattr(g, "checkpoint", None) or {})
-        last_touch = max(
-            float(cp.get("last_auto_at") or 0.0),
-            float(cp.get("last_watchdog_nudge_at") or 0.0),
-            float(getattr(g, "updated_at", 0.0) or 0.0),
-        )
+        last_auto = float(cp.get("last_auto_at") or 0.0)
+        last_nudge = float(cp.get("last_watchdog_nudge_at") or 0.0)
+        last_touch = max(last_auto, last_nudge, float(getattr(g, "updated_at", 0.0) or 0.0))
         if (t - last_touch) < cooldown_s:
+            continue
+        # Reset consecutive no-progress watchdog count only when real autonomous progress ran after the prior nudge.
+        nudges = 0 if (last_auto > last_nudge and last_nudge > 0) else int(cp.get("watchdog_nudges_without_progress") or 0)
+        if nudges >= max(1, int(max_watchdog_nudges)):
+            cp["watchdog_nudges_without_progress"] = nudges
+            cp["needs_owner_decision"] = True
+            cp["verdict"] = "watchdog_stalled_no_progress"
+            cp["last_watchdog_nudge_at"] = t
+            try:
+                rt.learning.upsert_goal(
+                    goal_id=g.goal_id,
+                    domain=g.domain,
+                    title=g.title,
+                    status="paused",
+                    priority=g.priority,
+                    checkpoint=cp,
+                    notes=g.notes,
+                )
+            except Exception:
+                logger.debug("Goal watchdog pause update skipped for %s", gid, exc_info=True)
             continue
         try:
             rt.check_backs.schedule(
@@ -96,10 +116,11 @@ def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldo
                 session_id=dispatch_sid,
                 goal_id=gid,
                 dedupe_key=f"goal_watchdog:{gid}",
-                max_attempts=3,
+                max_attempts=max(1, int(max_watchdog_nudges)),
                 now=t,
             )
             cp["last_watchdog_nudge_at"] = t
+            cp["watchdog_nudges_without_progress"] = nudges + 1
             rt.learning.upsert_goal(
                 goal_id=g.goal_id,
                 domain=g.domain,
@@ -111,6 +132,24 @@ def _reconcile_stalled_active_goals(rt: Any, *, now: float | None = None, cooldo
             )
             nudged = True
             break
+        except ValueError as exc:
+            # Chain cap reached in CheckBackStore — pause goal cleanly rather than retrying forever.
+            logger.info("Goal watchdog pausing %s after check-back cap: %s", gid, exc)
+            cp["needs_owner_decision"] = True
+            cp["verdict"] = "watchdog_stalled_no_progress"
+            cp["last_watchdog_nudge_at"] = t
+            try:
+                rt.learning.upsert_goal(
+                    goal_id=g.goal_id,
+                    domain=g.domain,
+                    title=g.title,
+                    status="paused",
+                    priority=g.priority,
+                    checkpoint=cp,
+                    notes=g.notes,
+                )
+            except Exception:
+                logger.debug("Goal watchdog cap-pause skipped for %s", gid, exc_info=True)
         except Exception:
             logger.debug("Goal watchdog skipped %s", gid, exc_info=True)
     return nudged

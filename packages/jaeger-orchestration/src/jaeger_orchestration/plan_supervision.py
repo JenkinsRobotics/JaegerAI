@@ -67,6 +67,10 @@ class AgentProgressView:
     steps_total: int = 0
     progress_fraction: float = 0.0
     updated_at: float = 0.0
+    active_tasks: int = 0
+    worker_ids: tuple[str, ...] = ()
+    activity_state: str = "idle"
+    scope: str = "global"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -84,6 +88,10 @@ class AgentProgressView:
             "steps_total": self.steps_total,
             "progress_fraction": self.progress_fraction,
             "updated_at": self.updated_at,
+            "active_tasks": self.active_tasks,
+            "worker_ids": list(self.worker_ids),
+            "activity_state": self.activity_state,
+            "scope": self.scope,
         }
 
 
@@ -319,11 +327,30 @@ def supervision_view_from_mapping(raw: Mapping[str, Any] | None) -> PlanSupervis
     )
 
 
+def _derive_activity_state(status: str, current_tool: str) -> str:
+    norm = str(status or "").strip().lower()
+    if norm in ("waiting_approval", "needs_input", "blocked"):
+        return "blocked"
+    if norm == "queued":
+        return "queued"
+    if norm in ("paused", "pausing"):
+        return "paused"
+    if norm in ("failed", "error"):
+        return "failed"
+    if norm in ("completed", "done"):
+        return "completed"
+    if norm == "offline":
+        return "offline"
+    if norm in ("running", "working", "executing", "thinking"):
+        return "executing" if current_tool else ("executing" if norm == "executing" else "thinking")
+    return "idle"
+
+
 def build_agent_progress(
     runs: Sequence[Any],
     plans: Sequence[Any],
 ) -> tuple[AgentProgressView, ...]:
-    """Compute per-agent progress using explicit step_id links only (no agent-name matching)."""
+    """Compute per-agent progress grouped by permanent agent identity (tasks, not duplicate agents)."""
     steps_by_id: dict[str, Any] = {}
     counts_by_owner: dict[str, dict[str, Any]] = {}
 
@@ -350,28 +377,59 @@ def build_agent_progress(
             if not bucket["plan_id"]:
                 bucket["plan_id"] = str(getattr(step, "plan_id", "") or "")
 
+    # Group runs by canonical agent identity so multiple tasks under one agent count as tasks, not separate agents.
+    runs_by_agent: dict[str, list[Any]] = {}
+    agent_order: list[str] = []
+    for run in runs:
+        agent = str(getattr(run, "agent", "") or "").strip() or "agent"
+        if agent not in runs_by_agent:
+            runs_by_agent[agent] = []
+            agent_order.append(agent)
+        runs_by_agent[agent].append(run)
+
     views: list[AgentProgressView] = []
     seen_agents: set[str] = set()
 
-    for run in runs:
-        agent = str(getattr(run, "agent", "") or "").strip() or "agent"
+    for agent in agent_order:
         seen_agents.add(agent)
-        step_id = str(getattr(run, "step_id", "") or "").strip()
+        agent_runs = runs_by_agent[agent]
+        # Prefer a blocked/waiting_approval run or a run with an active tool/step as the primary representative.
+        primary = next(
+            (r for r in agent_runs if str(getattr(r, "status", "") or "").lower() == "waiting_approval"),
+            None,
+        ) or next(
+            (r for r in agent_runs if getattr(r, "current_tool", None) is not None),
+            None,
+        ) or next(
+            (r for r in agent_runs if str(getattr(r, "step_id", "") or "").strip()),
+            agent_runs[0],
+        )
+        step_id = str(getattr(primary, "step_id", "") or "").strip()
         linked_step = steps_by_id.get(step_id) if step_id else None
         step_title = sanitize_artifact_text(getattr(linked_step, "title", ""), max_len=MAX_TITLE_LEN) if linked_step else ""
-        plan_id = str(getattr(run, "plan_id", "") or (getattr(linked_step, "plan_id", "") if linked_step else "") or "")
-        current_tool_obj = getattr(run, "current_tool", None)
+        plan_id = str(getattr(primary, "plan_id", "") or (getattr(linked_step, "plan_id", "") if linked_step else "") or "")
+        current_tool_obj = getattr(primary, "current_tool", None)
         current_tool = sanitize_artifact_text(getattr(current_tool_obj, "tool", ""), max_len=64) if current_tool_obj else ""
         bucket = counts_by_owner.get(agent) or {"done": 0, "verified": 0, "active": 0, "total": 0, "updated_at": 0.0}
         total = int(bucket["total"])
         done = int(bucket["done"])
         frac = round(done / total, 4) if total > 0 else 0.0
+        worker_ids = tuple(
+            rid for rid in (str(getattr(r, "run_id", "") or "").strip() for r in agent_runs) if rid
+        )
+        raw_status = str(getattr(primary, "status", "") or "running")
+        has_conv_scope = any(
+            bool(str(getattr(r, "session_id", "") or "").strip())
+            and not str(getattr(r, "session_id", "") or "").startswith("sess_jaeger_agents")
+            for r in agent_runs
+        )
+        latest_started = max((float(getattr(r, "started_at", 0.0) or 0.0) for r in agent_runs), default=0.0)
         views.append(
             AgentProgressView(
                 agent=agent,
-                run_id=str(getattr(run, "run_id", "") or ""),
-                kind=str(getattr(run, "kind", "") or "subagent"),
-                status=str(getattr(run, "status", "") or "running"),
+                run_id=str(getattr(primary, "run_id", "") or ""),
+                kind=str(getattr(primary, "kind", "") or "subagent"),
+                status=raw_status,
                 plan_id=plan_id,
                 current_step_id=step_id,
                 current_step_title=step_title,
@@ -381,7 +439,11 @@ def build_agent_progress(
                 steps_active=int(bucket["active"]),
                 steps_total=total,
                 progress_fraction=frac,
-                updated_at=max(float(getattr(run, "started_at", 0.0) or 0.0), float(bucket["updated_at"])),
+                updated_at=max(latest_started, float(bucket["updated_at"])),
+                active_tasks=len(agent_runs),
+                worker_ids=worker_ids,
+                activity_state=_derive_activity_state(raw_status, current_tool),
+                scope="conversation" if has_conv_scope else "global",
             )
         )
 
@@ -404,6 +466,10 @@ def build_agent_progress(
                 steps_total=total,
                 progress_fraction=frac,
                 updated_at=float(bucket["updated_at"]),
+                active_tasks=0,
+                worker_ids=(),
+                activity_state="idle",
+                scope="global",
             )
         )
     return tuple(views)

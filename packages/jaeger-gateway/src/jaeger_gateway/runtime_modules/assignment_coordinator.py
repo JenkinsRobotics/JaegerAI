@@ -438,7 +438,11 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
                     },
                 )
             if will_continue:
-                run_assignment_worker(rt, assignment_id)
+                estop_active = bool(rt.governor.snapshot().get("estop_active")) if getattr(rt, "governor", None) is not None else False
+                if estop_active:
+                    rt.assignments.cancel(assignment_id, reason="E-Stop active before continuation slice.")
+                else:
+                    run_assignment_worker(rt, assignment_id)
             elif rec.origin == "check_back":
                 _deliver_check_back_result(rt, rec, asg, full_content, str(res.get("error") or ""), ev.ok_tool_calls)
             elif rec.requester.startswith("sess_bot_") and asg.get("status") in ("completed", "failed", "cancelled"):
@@ -487,6 +491,9 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
         )
     except _SpecialistUnavailable:
         return unavailable()
+    except RuntimeError as exc:
+        logger.warning("Subagent spawn deferred for %s: %s", assignment_id, exc)
+        return {"ok": False, "assignment_id": assignment_id, "error": str(exc), "retryable": True}
     append_agent_session(
         rt,
         "chief",

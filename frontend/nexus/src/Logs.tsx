@@ -59,11 +59,14 @@ function cleanTitle(a: SubagentRun): string {
 }
 
 export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
+  const [query, setQuery] = useState('');
+  const [stale, setStale] = useState(false);
+  const [cancelError, setCancelError] = useState(false);
   const [filter, setFilter] = useState<LogFilter>('all');
-  const [agentMsgs, setAgentMsgs] = useState<AgentSessionMsg[]>([]);
-  const [workers, setWorkers] = useState<SubagentRun[]>([]);
-  const [journal, setJournal] = useState<JournalAction[]>([]);
-  const [checkBacks, setCheckBacks] = useState<CheckBackRow[]>([]);
+  const [allAgentMsgs, setAgentMsgs] = useState<AgentSessionMsg[]>([]);
+  const [allWorkers, setWorkers] = useState<SubagentRun[]>([]);
+  const [allJournal, setJournal] = useState<JournalAction[]>([]);
+  const [allCheckBacks, setCheckBacks] = useState<CheckBackRow[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [refresh, setRefresh] = useState(0);
 
@@ -89,6 +92,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
       if (actRes.status === 'fulfilled' && actRes.value?.ok) {
         setJournal(Array.isArray(actRes.value.actions) ? actRes.value.actions : []);
       }
+      setStale([boardRes, subsRes, actRes].some(r => r.status !== 'fulfilled' || !r.value?.ok));
       setLoaded(true);
       timer = setTimeout(poll, 4000);
     };
@@ -99,21 +103,29 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
 
   async function cancelCheckBack(id: string) {
     try {
-      await fetch(`/v1/autonomy/check-backs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      setCancelError(false);
+      const response = await fetch(`/v1/autonomy/check-backs/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      if (!response.ok) throw new Error('Cancel failed');
       setRefresh(n => n + 1);
     } catch {
-      // ignore
+      setCancelError(true);
     }
   }
 
+  const needle = query.trim().toLowerCase();
+  const matches = (...fields: (string | undefined)[]) => !needle || fields.some(f => f?.toLowerCase().includes(needle));
+  const workers = allWorkers.filter(w => matches(cleanTitle(w), w.role, w.status, w.summary, w.error));
+  const journal = allJournal.filter(a => matches(a.kind, a.status, a.summary));
+  const agentMsgs = allAgentMsgs.filter(m => matches(m.content, m.metadata?.sender, m.metadata?.kind));
+  const checkBacks = allCheckBacks.filter(c => matches(c.note, c.status, c.when_text));
   const runningCount = workers.filter(w => w.status === 'running').length;
 
   return (
     <div className="work-view">
       <div className="work-hero">
         <div>
-          <h1>Activity · Dispatcher Stream</h1>
-          <p>Live dispatcher stream, worker runs, and autonomy journal — kept separate from Chat.</p>
+          <h1>Runtime activity</h1>
+          <input type="search" aria-label="Filter runtime activity" placeholder="Filter events" value={query} onChange={e=>setQuery(e.target.value)}/>
         </div>
         <div className="work-actions">
           <button type="button" className="ghost" onClick={onOpenOfficeWork}>
@@ -146,6 +158,8 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
         ))}
       </nav>
 
+      {stale && <p role="status">Some feeds are unavailable. Displayed events may be out of date.</p>}
+      {cancelError && <p role="alert">Cancellation failed. Refresh to check the current state.</p>}
       {!loaded && <p role="status" className="work-empty">Loading live agent feeds…</p>}
 
       {(filter === 'all' || filter === 'agent_bus') && (
@@ -155,7 +169,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
             <span className="work-pill">Dispatcher</span>
           </div>
           {agentMsgs.length === 0 ? (
-            <p className="work-empty">No internal agent-to-agent messages yet since this session started. Dispatches, steers, and specialist updates will stream here.</p>
+            <p className="work-empty">{needle ? 'No matches.' : stale ? 'No cached events.' : 'No internal agent-to-agent messages.'}</p>
           ) : (
             <div className="work-queue-list">
               {agentMsgs.slice().reverse().map((m, i) => (
@@ -179,7 +193,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
             <h2 id="logs-workers-title"><Terminal size={17} aria-hidden="true" /> Specialist Worker Runs ({runningCount} running · {workers.length} total)</h2>
           </div>
           {workers.length === 0 ? (
-            <p className="work-empty">No specialist runs recorded since Gateway boot.</p>
+            <p className="work-empty">{needle ? 'No matches.' : stale ? 'No cached events.' : 'No specialist runs.'}</p>
           ) : (
             <div className="work-recent-runs">
               {workers.slice(0, 20).map(w => (
@@ -210,7 +224,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
             <h2 id="logs-cb-title"><Clock size={17} aria-hidden="true" /> Scheduled Check-Backs ({checkBacks.length})</h2>
           </div>
           {checkBacks.length === 0 ? (
-            <p className="work-empty">No pending check-backs.</p>
+            <p className="work-empty">{needle ? 'No matches.' : stale ? 'No cached events.' : 'No pending check-backs.'}</p>
           ) : (
             <div className="work-queue-list">
               {checkBacks.map(cb => (
@@ -233,7 +247,7 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
             <h2 id="logs-journal-title"><ScrollText size={17} aria-hidden="true" /> Autonomy Journal ({journal.length})</h2>
           </div>
           {journal.length === 0 ? (
-            <p className="work-empty">No journal entries yet.</p>
+            <p className="work-empty">{needle ? 'No matches.' : stale ? 'No cached events.' : 'No journal entries.'}</p>
           ) : (
             <div className="work-recent-runs">
               {journal.slice(0, 25).map((act, i) => (

@@ -153,6 +153,23 @@ class TaskBoardItem:
         """Grok Bot canonical ledger status: queued | in_progress | for_review | done | canceled."""
         return BOARD_STATE_TO_LEDGER_STATUS.get(self.state, "canceled")
 
+    @property
+    def execution_state(self) -> str:
+        """Truthful execution state distinguishing blocked/paused/failed from active work."""
+        if self.state in ("waiting", "ready"):
+            return "queued"
+        if self.state == "working":
+            return "paused" if self.later_at is not None else "executing"
+        if self.state == "needs_person":
+            return "blocked"
+        if self.state == "for_review":
+            return "paused"
+        if self.state == "done":
+            return "completed"
+        if self.state == "failed":
+            return "failed"
+        return "cancelled"
+
     def human_status(self, *, now: float | None = None) -> str:
         """Plain-English status pill (OpenMausBot DESIGN.md style)."""
         if self.state in ("waiting", "ready"):
@@ -171,13 +188,14 @@ class TaskBoardItem:
         if self.state == "done":
             return "Done"
         if self.state == "failed":
-            return "Stopped"
+            return "Failed"
         return "Cancelled"
 
     def to_dict(self, *, now: float | None = None) -> dict[str, Any]:
         d = asdict(self)
         d["human_status"] = self.human_status(now=now)
         d["ledger_status"] = self.ledger_status
+        d["execution_state"] = self.execution_state
         return d
 
 

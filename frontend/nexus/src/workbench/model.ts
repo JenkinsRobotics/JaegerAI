@@ -120,7 +120,7 @@ export const BUILTIN_TEMPLATES: readonly WorkbenchTemplate[] = [
     root: makeSplit(
       'split-root',
       'horizontal',
-      0.58,
+      0.73,
       makeGroup('group-main', ['chat']),
       makeSplit(
         'split-right',
@@ -727,7 +727,7 @@ export function resolveResponsiveTree(
     return makeSplit('split-responsive-drawer', 'horizontal', 0.5, chatOnly, consolidatedSecondary);
   }
   const ratio = Math.max(minChat / containerWidth,
-    Math.min(1 - minSide / containerWidth, responsiveRatio ?? 0.56));
+    Math.min(1 - minSide / containerWidth, responsiveRatio ?? (state.templateId === 'default' ? 0.73 : 0.56)));
   return makeSplit('split-responsive-h', 'horizontal', ratio, chatOnly, consolidatedSecondary);
 }
 
@@ -831,7 +831,7 @@ function legacyZonesToTree(zones: LegacyLayoutV1['zones'], shape?: string): Work
       const bottomGroup = makeGroup('group-bottom', [bottom]);
       rightNode = rightNode ? makeSplit('split-right', 'vertical', 0.62, rightNode, bottomGroup) : bottomGroup;
     }
-    return rightNode ? makeSplit('split-root', 'horizontal', 0.58, mainGroup, rightNode) : mainGroup;
+    return rightNode ? makeSplit('split-root', 'horizontal', shape === 'default' ? 0.73 : 0.58, mainGroup, rightNode) : mainGroup;
   }
 
   let top: WorkbenchNode = right ? makeSplit('split-top', 'horizontal', 0.64, mainGroup, makeGroup('group-right', [right])) : mainGroup;

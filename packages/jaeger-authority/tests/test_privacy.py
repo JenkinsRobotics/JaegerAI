@@ -40,3 +40,12 @@ def test_filter_items_for_egress_produces_redacted_manifest() -> None:
     assert len(kept) == 1 and "Minecraft" in kept[0]["content"]
     assert len(blocked) == 2
     assert {b["sensitivity"] for b in blocked} == {"sensitive", "secret"}
+
+
+def test_worker_summary_compounds_are_not_secret_keys():
+    from jaeger_authority import evaluate_cloud_egress
+    note = '[Reactive Worker Settlement — background workers finished] @alpha: review task-session architecture'
+    assert evaluate_cloud_egress(note, local_only_mode=False).cloud_allowed
+    assert not evaluate_cloud_egress(note, local_only_mode=True).cloud_allowed
+    for key in ('sk-abc', 'sk-proj-test', 'xsk-ant-test', 'prefixsk-' + 'x' * 26, 'ghp_test'):
+        assert not evaluate_cloud_egress(note + ' ' + key, local_only_mode=False).cloud_allowed

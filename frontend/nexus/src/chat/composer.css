@@ -247,3 +247,96 @@
   .nx-mention-chip:hover,
   .nx-mention-chip[aria-selected="true"] { border-color: var(--accent-primary); background: var(--accent-soft); }
 }
+
+/* The unified row forces nowrap, even when the controls request 100%.
+   Give typing and actions separate tracks on the phone cover display. */
+@media (max-width: 599px) {
+  #root .nx-chat .nx-chat-composer .nx-chat-composer-row.composer-lens {
+    display: grid !important;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  #root .nx-chat .nx-chat-composer-row > .nx-chat-input {
+    width: 100%;
+    box-sizing: border-box;
+    max-height: clamp(44px, 18dvh, 132px);
+    overflow-y: auto;
+  }
+  #root .nx-chat .nx-chat-composer-row > .nx-chat-composer-controls {
+    grid-column: 1 / -1;
+    width: 100%;
+    flex-wrap: nowrap;
+  }
+  #root .nx-chat .nx-chat-composer-controls > .nx-chat-model {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+  }
+  /* Keep the scroll viewport itself below the vertical status indicators.
+     Padding alone scrolls out of view with the first message. */
+  #root .nx-chat .nx-chat-transcript-wrap {
+    margin-top: max(0px, calc(var(--jaeger-status-island-bottom, 0px) - 48px - var(--safe-top, 0px)));
+  }
+  #root .nx-chat .nx-chat-transcript-wrap > .nx-chat-transcript {
+    padding-top: 16px;
+  }
+}
+
+/* Let the dock's actual height (including notices and workspace controls)
+   bound the scrollport. No overlay or guessed clearance at any width. */
+#root .nx-chat .nx-chat-main:not([data-empty="true"]) > .nx-chat-composer {
+  position: relative;
+  inset: auto;
+  flex: 0 0 auto;
+  align-self: center;
+  width: calc(100% - 32px);
+  margin-bottom: 14px;
+}
+#root .nx-chat .nx-chat-main:not([data-empty="true"]) > .nx-composer-fade {
+  display: none;
+}
+#root .nx-chat .nx-chat-main > .nx-chat-transcript-wrap > .nx-chat-transcript {
+  padding-bottom: 16px;
+}
+#root .nx-chat .nx-chat-transcript-wrap .nx-chat-jump {
+  bottom: 12px;
+}
+
+/* Chat history is portalled outside the shell. Follow the navigation edge. */
+@layer components {
+  @media (max-width: 599px) {
+    body:has(.jg-shell[data-side-status="true"]) .nx-edge-sheet[data-narrow-overlay="sessions"] {
+      inset: 0 0 0 auto;
+      border-left: 1px solid var(--border-subtle);
+      border-right: 0;
+      padding-inline: 0 max(var(--safe-right), var(--jaeger-status-trailing, 0px));
+    }
+    body:has(.jg-shell[data-side-status="true"]) [data-narrow-overlay="sessions"] .nx-edge-close {
+      top: calc(8px + var(--safe-top));
+      right: calc(8px + max(var(--safe-right), var(--jaeger-status-trailing, 0px)));
+    }
+  }
+}
+
+@media (max-width: 599px) {
+  #root .jg-shell[data-keyboard-open="true"] .nx-chat {
+    & .nx-chat-main:not([data-empty="true"]) > .nx-chat-composer {
+      width: calc(100% - 12px);
+      margin-bottom: 4px;
+      padding-block: 2px;
+    }
+    & .nx-chat-composer .nx-chat-composer-row.composer-lens {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      padding-block: 2px;
+    }
+    & .nx-chat-composer-row > .nx-chat-input { max-height: 77px; }
+    & .nx-chat-composer-row > .nx-chat-composer-controls {
+      grid-column: 3;
+      width: auto;
+      min-width: 0;
+    }
+    /* Keep send/stop and attachments accessible; restore options on dismissal. */
+    & .nx-chat-composer-controls > :is(.nx-chat-model, .nx-chat-composer-effort, .nx-chat-composer-voice) { display: none; }
+    & .nx-chat-main > .nx-chat-transcript-wrap > .nx-chat-transcript { padding-block: 6px; }
+  }
+}

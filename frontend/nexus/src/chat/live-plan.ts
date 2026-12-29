@@ -3,7 +3,7 @@
 import type { SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
 import type { ChatRow, ChatState } from './state.ts';
 
-export type LivePlanStepState = 'done' | 'active' | 'failed' | 'pending' | 'skipped';
+export type LivePlanStepState = 'done' | 'active' | 'paused' | 'failed' | 'pending' | 'skipped';
 
 export type LivePlanStep = {
   id: string;
@@ -23,20 +23,22 @@ const FILE_TOOL_RE = /^(?:read_file|edit_file|write_file|apply_patch|create_file
 
 /** Build a live execution checklist from `update_steps` (when active) or real active-turn tool calls & subagents. */
 export function buildLivePlan(
-  state: Pick<ChatState, 'pending' | 'turnState'> & Partial<Pick<ChatState, 'todoSteps'>>,
+  state: Pick<ChatState, 'pending' | 'turnState'> & Partial<Pick<ChatState, 'todoSteps' | 'todoRequestId'>>,
   activeSubagents: readonly SubagentRun[] = [],
 ): LivePlanSummary | null {
   const pending = state.pending;
   const todoSteps = Array.isArray(state.todoSteps) ? state.todoSteps : [];
   const hasIncompleteTodos = todoSteps.some((s) => s.status === 'in_progress' || s.status === 'pending' || s.status === 'failed');
 
-  if (todoSteps.length > 0 && (pending || activeSubagents.length > 0 || hasIncompleteTodos)) {
+  // Saved steps describe progress, not liveness. A different reply gets its own activity.
+  const ownsChecklist = !pending || state.todoRequestId === undefined || state.todoRequestId === pending.requestId;
+  if (ownsChecklist && todoSteps.length > 0 && (pending || activeSubagents.length > 0 || hasIncompleteTodos)) {
     const steps: LivePlanStep[] = todoSteps.map((s) => ({
       id: `todo:${s.id}`,
       title: s.title,
       state:
         s.status === 'done' ? 'done'
-        : s.status === 'in_progress' ? 'active'
+        : s.status === 'in_progress' ? (pending ? 'active' : 'paused')
         : s.status === 'failed' ? 'failed'
         : s.status === 'skipped' ? 'skipped'
         : 'pending',
@@ -50,7 +52,7 @@ export function buildLivePlan(
       });
     }
     const completed = steps.filter((s) => s.state === 'done' || s.state === 'skipped').length;
-    const active = steps.find((s) => s.state === 'active') ?? steps.find((s) => s.state === 'pending') ?? steps[steps.length - 1];
+    const active = steps.find((s) => s.state === 'paused') ?? steps.find((s) => s.state === 'active') ?? steps.find((s) => s.state === 'pending') ?? steps[steps.length - 1];
     return {
       headline: active.title,
       completed,

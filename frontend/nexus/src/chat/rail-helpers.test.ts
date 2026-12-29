@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  railActivity,
+  isHistoricalGroup,
   ageBucket,
   filterSessions,
   isFiltering,
@@ -268,4 +270,40 @@ test('groupPastSessionsAntigravity splits sessions into Running, Needs approval,
   assert.deepEqual(grouped.needsApproval.map((s) => s.sessionId), ['s_app']);
   assert.deepEqual(grouped.recent.map((s) => s.sessionId), ['s_rec']);
   assert.deepEqual(grouped.idle.map((s) => s.sessionId), ['s_old']);
+});
+
+test('sidebar follows the executing chat after switching, then clears it', () => {
+  const sessions = [{sessionId:'a'}, {sessionId:'b'}];
+  const buckets = (runs: {session_id:string;status:string}[], current='b', pending=false) => {
+    const ids = railActivity(runs, [], current, pending, null, false);
+    return partitionSessionsByRunState(sessions, {runningIds:ids.runningSessionIds, needsInputIds:ids.needsInputSessionIds});
+  };
+  assert.deepEqual(buckets([]).idle, sessions);
+  assert.deepEqual(buckets([], 'a', true).running, [sessions[0]]);
+  assert.deepEqual(buckets([{session_id:'a',status:'running'}]).running,[sessions[0]]);
+  assert.deepEqual(buckets([{session_id:'a',status:'waiting_approval'}]).needsInput,[sessions[0]]);
+  assert.deepEqual(buckets([]).idle, sessions);
+});
+test('subagent work does not light up an unrelated selected chat', () => {
+  const ids = railActivity([], [{originSession:'a',status:'running'}], 'b', false, 'idle', false);
+  assert.deepEqual([...ids.runningSessionIds], ['a']);
+});
+
+test('former Everybody history stays older without hiding pinned or smaller groups', () => {
+  const old = { title: 'Everybody', memberCount: 6 };
+  assert.equal(isHistoricalGroup(old, false), true);
+  assert.equal(isHistoricalGroup(old, true), false);
+  assert.equal(isHistoricalGroup({ ...old, memberCount: 2 }, false), false);
+});
+test('both active homes survive a switch; approval wins and completion clears', () => {
+  const a = { sessionId: 'sess_jaeger_chat' };
+  const b = { sessionId: 'sess_bot_alpha' };
+  const runs = [a, b].map(({sessionId}) => ({session_id: sessionId, status: 'tool_use'}));
+  const ids = railActivity(runs, [], b.sessionId, true, 'thinking', true);
+  const activity = { runningIds: ids.runningSessionIds, needsInputIds: ids.needsInputSessionIds };
+  assert.deepEqual([...ids.runningSessionIds], [a.sessionId]);
+  const rows = [...partitionPersistentHome([a], 'ares', true, activity).children,
+    ...partitionPersistentHome([b], 'alpha', false, activity).children];
+  assert.deepEqual(partitionSessionsByRunState(rows, activity), {running:[a], needsInput:[b], idle:[]});
+  assert.deepEqual(partitionPersistentHome([b], 'alpha', false, {}).children, []);
 });

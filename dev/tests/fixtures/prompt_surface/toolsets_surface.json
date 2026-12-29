@@ -298,6 +298,8 @@
         "persistent_goals",
         "propose_work_plan",
         "work_live_snapshot",
+        "chat_tasks",
+        "chat_task_control",
         "task_board_list",
         "task_board_add",
         "task_board_update",

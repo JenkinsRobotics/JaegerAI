@@ -1,3 +1,4 @@
+import {WorkProfiles} from './WorkProfiles';
 import {AgentHistory} from './AgentHistory';
 // Adapted from Hermes Agent desktop app/agent-settings/{directory,overview}.tsx
 // Copyright (c) 2025 Nous Research. MIT notice in agents.css.
@@ -432,7 +433,7 @@ function BotTeamSection({gateway, go, query, overview}: {query:string; overview:
   return (
     <section className="bot-team-section">
       <div className="subagent-section-head">
-        <h2>My Team <small>{teamBots.length}</small></h2>
+        <h2>My Agents <small>{teamBots.length}</small></h2>
         <div className="subagent-filters">
           <label className="bot-team-toggle">
             <input type="checkbox" checked={includeDisabled} onChange={(e) => setIncludeDisabled(e.target.checked)} />
@@ -466,17 +467,17 @@ function BotTeamSection({gateway, go, query, overview}: {query:string; overview:
       )}
 
       {bots === undefined ? (
-        <p role="status">Loading specialist bots…</p>
+        <p role="status">Loading agents…</p>
       ) : bots === null ? (
         <p role="alert">Specialist bot roster unavailable.</p>
       ) : bots.length === 0 ? (
-        <p className="subagent-empty">No specialist bots configured yet.</p>
+        <p className="subagent-empty">You can keep using chat as usual. Create an agent only if you want it to handle an ongoing responsibility.</p>
       ) : (
         <>
           {teamBots.length > 0 && (
             <>
               <h3 style={{margin: "12px 0 8px", fontSize: 13, fontWeight: 600, color: "var(--ink-secondary)"}}>
-                Team Agents <small>{teamBots.length}</small>
+                Assistants <small>{teamBots.length}</small>
               </h3>
               <div className="bot-team-grid">
                 {teamBots.filter(matches).map(renderBotCard)}
@@ -632,7 +633,7 @@ function BotTeamSection({gateway, go, query, overview}: {query:string; overview:
 
 function SubagentRunsSection({gateway, go}: {gateway: PageProps["gateway"]; go: PageProps["go"]}) {
   const [runs, setRuns] = useState<SubagentRun[] | null>();
-  const [filter, setFilter] = useState<"all" | "running" | "finished">("all");
+  const [filter, setFilter] = useState<"all" | "running" | "finished">("running");
   const [selectedId, setSelectedId] = useState("");
   const [detail, setDetail] = useState<SubagentRun | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -757,7 +758,7 @@ function SubagentRunsSection({gateway, go}: {gateway: PageProps["gateway"]; go: 
     <section className="subagents-section">
       <div className="subagents-header">
         <h2>
-          Subagent runs
+          Active work &amp; history
           {runs && <small>{runs.length}{runningCount > 0 ? " · " + runningCount + " running" : ""}</small>}
         </h2>
         <div className="subagents-toolbar">
@@ -786,7 +787,7 @@ function SubagentRunsSection({gateway, go}: {gateway: PageProps["gateway"]; go: 
           Subagent runs unavailable. <button type="button" onClick={() => setTick((n) => n + 1)}>Retry</button>
         </p>
       ) : visibleRuns.length === 0 ? (
-        <p>{filter === "all" ? "No subagent runs recorded yet." : "No " + filter + " subagent runs."}</p>
+        <p>{filter === "all" ? "No temporary assignments yet." : filter === "running" ? "No temporary assignments in progress." : "No finished assignments."}</p>
       ) : (
         <div className="subagents-list">
           {visibleRuns.map((run) => {
@@ -2130,8 +2131,8 @@ function TaskLedgerSection({gateway, go}: {gateway: PageProps['gateway']; go: Pa
 }
 
 export default function Page({gateway,go,back}:PageProps) {
-  const views=['Overview','My Team','Group Chats','Administration'] as const;
-  const [view,setView]=useState<typeof views[number]>('My Team');
+  const views=['My Agents','Overview','Group Chats','Administration'] as const;
+  const [view,setView]=useState<typeof views[number]>('My Agents');
   const nav=gateway.navigation;
   const api=gateway.destinations;
   const [roster,setRoster]=useState<Agent[]|null>();
@@ -2264,18 +2265,20 @@ export default function Page({gateway,go,back}:PageProps) {
       {nav?.agentIdentity && <IdentityEditor key={current.id} id={current.id} request={nav.agentIdentity}/>}
       <Overview key={current.id} gateway={gateway} agent={current}/>
     </> : <>
-      <header><div><h1>Agents</h1><p>Team and workspaces · {machineName}</p></div><button type="button" onClick={()=>go('work')}>Work Board →</button>
+      <header><div><h1>Agents</h1><p>{machineName}</p></div><button type="button" onClick={()=>go('work')}>Work Board →</button>
         {view==='Administration' && <><button disabled={!api||busy} onClick={()=>promptFor('section')}>Add section</button>
         <button disabled={!api||busy} onClick={()=>void run('import')}>Import agent from file…</button>
         <button disabled={!nav||busy} onClick={()=>promptFor('agent')}>Create machine profile</button></> }
       </header>
       {error && !dialog.current?.open && <p role="alert">{error}</p>}
       <nav className="subagent-filters" aria-label="Agents">{views.map(v=><button key={v} aria-pressed={v===view} className={v===view?'active':''} onClick={()=>setView(v)}>{v}</button>)}</nav>
-      {(view==='My Team'||view==='Administration') && <input type="search" aria-label="Search agents" placeholder="Search" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>}
+      {(view==='My Agents'||view==='Administration') && <input type="search" aria-label="Search agents" placeholder="Search agents" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setQuery('')}}/>}
       <div className="agent-directory-sections">
-      {(view==='My Team'||view==='Overview') && <BotTeamSection key={view} gateway={gateway} go={go} query={needle} overview={view==='Overview'}/>}
+      {(view==='My Agents'||view==='Overview') && <BotTeamSection key={view} gateway={gateway} go={go} query={needle} overview={view==='Overview'}/>}
       
       
+      {view==='My Agents' && gateway.listSubagents && <SubagentRunsSection gateway={gateway} go={go}/>}
+      {view==='My Agents' && gateway.workProfiles && <WorkProfiles request={gateway.workProfiles}/>}
       {view==='Group Chats' && <TeamPanel key={view} view={view} gateway={gateway} go={go}/>}
       {view==='Administration' && <><section><h2>Machine profiles <small>{roster && visible.length}</small></h2>
         {roster===undefined?<p role="status">Loading agents…</p>:roster===null?<p role="alert">Agent list unavailable. <button onClick={()=>refresh(i=>i+1)}>Retry</button></p>:<>
@@ -2289,7 +2292,7 @@ export default function Page({gateway,go,back}:PageProps) {
             {visibleRunnerAgents.length>0 && <details open><summary>Execution Runners <small>{visibleRunnerAgents.length}</small></summary>{grid(visibleRunnerAgents)}</details>}
           </>}
         </>}
-      </section><PaperclipAdaptersSection gateway={gateway}/><SubagentRunsSection gateway={gateway} go={go}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></>}</div>
+      </section><PaperclipAdaptersSection gateway={gateway}/><section><h2>All agents</h2><div className="agent-directory-shared-row"><div><div>AI accounts &amp; keys</div><div style={{fontSize:12,opacity:0.65}}>Shared by all your agents. Managed in Settings.</div></div> {prefs}</div></section></>}</div>
     </>}
     <dialog ref={dialog} aria-label={`Create ${mode}`} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>setError('')}>
       <form onSubmit={e=>{e.preventDefault(); if(name.trim()) void run(mode)}}>

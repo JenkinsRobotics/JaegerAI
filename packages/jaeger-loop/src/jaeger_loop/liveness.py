@@ -129,6 +129,7 @@ class TurnLivenessWatchdog:
         self._meter = AwakeIdleMeter(awake_clock=awake_clock)
         self._generation = max(1, int(generation))
         self._activity_ts = self._meter.touch()
+        self._last_activity_label = "turn_start"
         self._paused_depth = 0
         self._active = True
         self._fired = False
@@ -157,10 +158,17 @@ class TurnLivenessWatchdog:
                 self._paused_depth -= 1
             self._activity_ts = self._meter.touch()
 
+    @property
+    def last_activity_label(self) -> str:
+        with self._lock:
+            return self._last_activity_label
+
     def touch(self, *, label: str = "") -> float:
         """Stamp fresh awake activity so an active turn is never aborted."""
         with self._lock:
             self._activity_ts = self._meter.touch()
+            if label:
+                self._last_activity_label = str(label)[:80]
             return self._activity_ts
 
     def start(self) -> TurnLivenessWatchdog:
@@ -203,9 +211,10 @@ class TurnLivenessWatchdog:
             )
             self._fired = True
             self._active = False
+            label_note = f", last_activity={self._last_activity_label}" if self._last_activity_label else ""
             reason = (
                 f"Turn stalled with no awake activity for {idle_s:.1f}s "
-                f"(limit {self._timeout_s:.1f}s, generation={self._generation})"
+                f"(limit {self._timeout_s:.1f}s, generation={self._generation}{label_note})"
             )
             return snap, reason
 

@@ -1,0 +1,25 @@
+.nx-chat .nx-rail .nx-rail-agent-head[data-pulse] .nx-agent-live-dot {
+  animation:none; background:var(--session-color); box-shadow:none; opacity:1;
+}
+.nx-rail-agent-head[data-pulse=idle] { --session-color:#38bd85 }
+.nx-rail-agent-head[data-pulse=working] { --session-color:#539cff }
+.nx-rail-agent-head[data-pulse=attention] { --session-color:#eca637 }
+.nx-rail-agent-head[data-pulse=offline] { --session-color:#89929f }
+.nx-rail-agent-head[data-pulse=offline] .nx-rail-orb { opacity:.55 }
+.nx-chat .nx-rail .nx-run-dots {
+  position:relative; display:inline-block; width:14px; height:14px; flex:none;
+  color:#539cff; animation:session-orbit 1s linear infinite;
+}
+.nx-chat .nx-rail .nx-run-dots i {
+  position:absolute; left:5.5px; top:5.5px; width:3px; height:3px; border-radius:50%;
+  background:currentColor; animation:none; transform:rotate(calc(45deg * var(--dot))) translateY(-5px);
+  opacity:calc(.2 + var(--dot) * .11);
+}
+@keyframes session-orbit { to { transform:rotate(360deg) } }
+@keyframes session-focus { 50% { transform:translateY(-1px) rotate(-7deg) } }
+.nx-rail-agent-head[data-pulse=working] .nx-rail-orb svg { animation:session-focus 1.6s ease-in-out infinite }
+.nx-rail-agent-head[data-pulse=attention] .nx-rail-orb { outline:1px solid var(--session-color) }
+@media (prefers-reduced-motion:reduce) {
+  .nx-chat .nx-rail :is(.nx-run-dots,.nx-rail-orb svg) { animation:none!important }
+}
+:root[data-nexus-reduce] .nx-rail :is(.nx-run-dots,.nx-rail-orb svg) { animation:none!important }

@@ -379,6 +379,24 @@ async def test_reading_unrelated_chat_requires_permission(gateway, case):
 
 
 @pytest.mark.asyncio
+async def test_owner_recall_stays_in_workspace(gateway):
+    probe, rt, _ = gateway
+    await awake(probe, "configure", settings={"chat_recall": True, "turn_reflection": False})
+    origin = await probe.session("alpha")
+    sibling = await probe.session("alpha")
+    unrelated = await probe.session("alpha-other")
+    allowed, denied = uuid4().hex, uuid4().hex
+    rt.store.append_message(sibling, "user", "violetchart " + allowed)
+    rt.store.append_message(unrelated, "user", "violetchart " + denied)
+    for target in ({}, {"session_id": sibling}):
+        call = ("session_search", {"query": "violetchart", **target})
+        answer, payloads = await probe.turn(origin, "Find earlier notes.", call, offline=False)
+        assert answer["result"]["tool_calls"][0]["ok"]
+        assert allowed in str(payloads[-1])
+        assert denied not in str(payloads)
+
+
+@pytest.mark.asyncio
 async def test_active_chat_search_in_cached_workspace(gateway):
     probe, rt, _ = gateway
     await awake(probe, "configure", settings={"turn_reflection": False})

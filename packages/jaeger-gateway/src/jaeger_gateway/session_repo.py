@@ -368,12 +368,28 @@ class SessionRepository:
         visibility: SessionVisibility = FULL_JOURNAL,
     ) -> list[dict[str, Any]]:
         """Full-text search (SQLite FTS5) across past session transcripts (including archived chats by default)."""
+        from .owner_recall import OWNER_FILTER, SEARCH_SCOPE
+
+        scope = SEARCH_SCOPE.get()
+        if scope:
+            if scope[0] != session_id:
+                return []
+            session_id = scope[1] or None
         cleaned = (query or "").strip()
         if not cleaned:
             return []
         cap = max(1, min(int(limit), 50))
         tokens = _FTS_TOKEN_RE.findall(cleaned)
         with self._db._lock, self._db.connect() as conn:
+            # Reject explicit out-of-scope targets without disclosing whether they exist.
+            # OWNER_FILTER also enforces workspace equality on every returned row.
+            if scope and session_id and not conn.execute(
+                """SELECT 1 FROM sessions origin JOIN sessions target
+                   ON target.workspace = origin.workspace
+                   WHERE origin.session_id = ? AND target.session_id = ?""",
+                (scope[0], session_id),
+            ).fetchone():
+                raise PermissionError("Conversation unavailable in this workspace.")
             rows: list[sqlite3.Row] = []
             if self._db._fts_ready and tokens:
                 fts_query = " AND ".join(f'"{tok}"' for tok in tokens[:8])
@@ -387,6 +403,9 @@ class SessionRepository:
                 if not include_archived:
                     filters.append("COALESCE(s.status, 'idle') != 'archived'")
                 filters.append(visibility.sql("m"))
+                if scope:
+                    filters.append(OWNER_FILTER)
+                    params.append(scope[0])
                 where = " AND ".join(filters)
                 try:
                     rows = conn.execute(
@@ -416,6 +435,9 @@ class SessionRepository:
                 if not include_archived:
                     filters2.append("COALESCE(s.status, 'idle') != 'archived'")
                 filters2.append(visibility.sql("m"))
+                if scope:
+                    filters2.append(OWNER_FILTER)
+                    params2.append(scope[0])
                 rows = conn.execute(
                     f"""SELECT m.id, m.session_id, s.title AS session_title,
                                COALESCE(s.status, 'idle') AS session_status, m.role,

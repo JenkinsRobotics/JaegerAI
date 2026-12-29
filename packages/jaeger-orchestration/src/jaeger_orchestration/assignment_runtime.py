@@ -223,6 +223,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         now = time.time()
         aid = ""
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             if dispatch_request_id:
                 if parent_id or origin != "person" or not requester or len(dispatch_request_id) > 128:
                     return {"ok": False, "error": "Invalid Dispatch request identity."}
@@ -287,6 +288,17 @@ class AssignmentRuntime(AssignmentReconcileMixin):
                 existing = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (aid,)).fetchone()
                 if existing is not None:
                     return {"ok": True, "deduped": True, "assignment": _row_to_record(existing).to_dict()}
+            clean_board_item = str(board_item_id or "").strip()[:80]
+            if clean_board_item and not rework:
+                dup_board = conn.execute(
+                    """SELECT * FROM assignments
+                       WHERE board_item_id = ?
+                         AND status NOT IN ('completed', 'failed', 'cancelled')
+                       ORDER BY created_at DESC LIMIT 1""",
+                    (clean_board_item,),
+                ).fetchone()
+                if dup_board is not None:
+                    return {"ok": True, "deduped": True, "assignment": _row_to_record(dup_board).to_dict()}
             if not root_id:
                 root_id = aid
             conn.execute(
@@ -325,6 +337,8 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         """Transition queued/resume -> running and increment executions."""
         now = time.time()
         with self._lock, self._connect() as conn:
+            # Serialize eligibility checks and lease acquisition across runtime instances.
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             if row is None:
                 return None
@@ -354,9 +368,12 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         """Parent handed out child work and now waits until children settle."""
         now = time.time()
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             if row is None or str(row["status"]) in ASSIGNMENT_TERMINAL_STATES:
                 return _row_to_record(row) if row is not None else None
+            if row["status"] in ("pausing", "paused"):
+                return _row_to_record(row)
             conn.execute(
                 "UPDATE assignments SET status = 'waiting', updated_at = ? WHERE assignment_id = ?",
                 (now, assignment_id),
@@ -375,6 +392,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
             return False
         now = time.time()
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT outward_actions_json, status, agent_id FROM assignments WHERE assignment_id = ?",
                 (assignment_id,),
@@ -413,12 +431,16 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         wake_parent: tuple[AssignmentRecord, list[dict[str, Any]]] | None = None
 
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             if row is None:
                 return {"ok": False, "error": f"Unknown assignment: {assignment_id}"}
             cur = _row_to_record(row)
             if cur.status in ASSIGNMENT_TERMINAL_STATES:
                 return {"ok": True, "already_terminal": True, "assignment": cur.to_dict()}
+
+            if cur.status == "paused":
+                return {"ok": True, "already_paused": True, "assignment": cur.to_dict()}
 
             outward = list(cur.outward_actions)
             for act in ev.outward_actions:
@@ -474,13 +496,21 @@ class AssignmentRuntime(AssignmentReconcileMixin):
                 rec = _row_to_record(conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone())
             # 2. Hard failure / error
             elif clean_error or verdict not in ("complete", "budget_exhausted"):
-                detail = clean_error or f"verdict={verdict}"
+                content_first_line = clean_content.splitlines()[0].strip()[:240] if clean_content else ""
+                ev_last_err = ev.errors[-1].strip()[:240] if ev.errors else ""
+                actionable_err = clean_error or (
+                    content_first_line
+                    if content_first_line.lower().startswith(("halted:", "aborted:", "error:", "cancelled", "stopped"))
+                    else ""
+                ) or ev_last_err or f"verdict={verdict}"
+                detail = actionable_err[:500]
+                last_err = (clean_error or ev_last_err or actionable_err)[:240]
                 conn.execute(
                     """UPDATE assignments
-                       SET status = 'failed', outcome = 'error', outcome_detail = ?, result = ?,
-                           evidence_json = ?, outward_actions_json = ?, finished_at = ?, updated_at = ?
+                       SET status = 'failed', outcome = 'error', outcome_detail = ?, last_error_text = ?,
+                           result = ?, evidence_json = ?, outward_actions_json = ?, finished_at = ?, updated_at = ?
                        WHERE assignment_id = ?""",
-                    (detail, clean_content, json.dumps(ev.to_dict()), json.dumps(outward[-20:]), now, now, assignment_id),
+                    (detail, last_err, clean_content, json.dumps(ev.to_dict()), json.dumps(outward[-20:]), now, now, assignment_id),
                 )
                 self._emit_event(conn, assignment_id, "failed", detail[:240])
                 rec = _row_to_record(
@@ -630,6 +660,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
             return {"ok": False, "error": "answer text is required"}
         now = time.time()
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             if row is None:
                 return {"ok": False, "error": f"Unknown assignment: {assignment_id}"}
@@ -653,6 +684,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
     def change_pause(self, assignment_id: str, *, pause: bool, note: str = "") -> dict[str, Any]:
         """Park standalone work. A running worker must acknowledge cancellation before resume."""
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             if row is None or row["board_item_id"]:
                 return {"ok": False, "error": "Only standalone assignments can be paused with this control"}
@@ -682,6 +714,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
         cancelled_ids: list[str] = []
         wake_parent: tuple[AssignmentRecord, list[dict[str, Any]]] | None = None
         with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             root_row = conn.execute("SELECT * FROM assignments WHERE assignment_id = ?", (assignment_id,)).fetchone()
             if root_row is None:
                 return {"ok": False, "error": f"Unknown assignment: {assignment_id}"}

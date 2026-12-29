@@ -121,9 +121,16 @@ def test_over_budget_when_fallback_forbidden_fails_closed(tmp_path: Path) -> Non
         fallback="ollama:qwen3:8b",
         autonomous_cloud_budget_usd=1.5,
     )
-    gate = PreflightGate(ledger=ledger, config=cfg)
+    probes: list[HybridRoutingConfig] = []
+
+    def resolve_local(config: HybridRoutingConfig) -> str:
+        probes.append(config)
+        return config.fallback
+
+    gate = PreflightGate(ledger=ledger, config=cfg, local_fallback_resolver=resolve_local)
     with pytest.raises(BudgetExceededError):
         gate.enforce("openai:gpt-5", is_autonomous=True, allow_local_fallback=False)
+    assert not probes
 
 
 def test_circuit_breaker_open_forces_local_and_recovers_after_cooldown() -> None:

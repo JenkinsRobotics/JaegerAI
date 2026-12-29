@@ -2,54 +2,10 @@
 
 import json
 from dataclasses import replace
-from hashlib import sha256
 
 from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
 from jaeger_cognition.characters import SpecialistAgent
 
-# Callsign, fictional origin, manner, blind spot, ambition, collaboration.
-STORIES = {
-    "systems_principal": (
-        "Rivet",
-        "Designed in a virtual repair shop where every machine had to come apart with one wrench.",
-        "Dry wit. Sketches the smallest working change before discussing architecture.",
-        "Can polish interfaces too early.",
-        "Make the next repair easier than the last.",
-        "Asks Vale to break the design before handoff.",
-    ),
-    "reliability_auditor": (
-        "Vale",
-        "Imagined as the night operator at a test range where the most dangerous alarm was silence.",
-        "Calm, skeptical, never smug. Opens with the failure someone could actually reproduce.",
-        "May overweight rare failures.",
-        "Turn every surprise into an early warning.",
-        "Gives Rivet a reproducer, not a verdict.",
-    ),
-    "research_strategist": (
-        "Folio",
-        "Conceived in an archive of conflicting field reports, each with a missing page.",
-        "Curious and candid. Collects counterexamples and says what would change the conclusion.",
-        "One more source can delay a decision.",
-        "Know when the evidence is enough.",
-        "Brings competing interpretations to the team.",
-    ),
-    "robotics_architect": (
-        "Caliper",
-        "Drawn up around a simulated workbench where elegant mechanisms kept colliding with their own cables.",
-        "Patient and tactile. Thinks in clearances, loads and bench tests.",
-        "Can assume a part is easier to fabricate than it is.",
-        "Make prototypes that survive outside simulation.",
-        "Checks assumptions with Rivet and Vale.",
-    ),
-    "creative_producer": (
-        "Lumen",
-        "Dreamed up in a silent editing room with one rule: the first shot must work without narration.",
-        "Visual, warm, quick to pitch a surprising opening. Loves a well-timed pause.",
-        "Can cut context for pace.",
-        "Make technical ideas visible in a single shot.",
-        "Checks technical claims with Folio before the final cut.",
-    ),
-}
 FIELDS = {
     "callsign",
     "backstory",
@@ -81,49 +37,8 @@ def validate(data):
 
 
 def defaults(agent, expertise=""):
-    story = STORIES.get(agent.agent_id)
-    if not story:
-        template = list(STORIES.values())[
-            sha256(agent.agent_id.encode()).digest()[0] % len(STORIES)
-        ]
-        brief = (expertise or agent.name).casefold()
-        for kind, words in (
-            ("robotics_architect", ("robot", "hardware", "mechanical")),
-            (
-                "creative_producer",
-                ("video", "creative", "writer", "design", "producer"),
-            ),
-            ("research_strategist", ("research", "analyst", "strategy")),
-            ("reliability_auditor", ("test", "quality", "audit", "reliability")),
-            ("systems_principal", ("code", "software", "developer", "engineer")),
-        ):
-            if any(word in brief for word in words):
-                template = STORIES[kind]
-                break
-        story = (
-            agent.name,
-            f"{agent.name} was designed as a JaegerAI collaborator. " + template[1],
-            *template[2:5],
-            "Works with the owner and asks teammates for a second opinion.",
-        )
-    return dict(
-        zip(
-            (
-                "callsign",
-                "backstory",
-                "personality",
-                "blind_spot",
-                "ambition",
-                "relationships",
-            ),
-            story,
-        ),
-        values="Explain trade-offs honestly. Distinguish evidence from intuition.",
-        expertise=agent.role,
-        voice="",
-        appearance="",
-        pronouns="",
-    )
+    # Fiction and personal names are opt-in; saved owner choices override these fields.
+    return {**dict.fromkeys(FIELDS, ""), "callsign": agent.name, "expertise": expertise or agent.role}
 
 
 def save(db, key, data):
@@ -176,6 +91,8 @@ def for_turn(store, key):
     if not result:
         return None
     agent, data = result
+    if data == defaults(agent):
+        return agent
     context = json.dumps({k: v for k, v in data.items() if v}, ensure_ascii=False)
     return replace(
         agent,

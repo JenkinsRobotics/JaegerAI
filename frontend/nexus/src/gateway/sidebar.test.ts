@@ -70,3 +70,24 @@ test('navigation.openPersistent requests F-018 canonical sess_bot_<id> and prese
  assert.equal(session.agentId,'systems_principal');
  assert.deepEqual(requests,['POST /v1/sessions/with-agent {"agent_id":"systems_principal","persistent":true,"canonical":true}']);
 });
+
+test('explicit Alpha open accepts only her canonical internal DM; ordinary lists still hide it', async () => {
+ const {toSessionSummary}=await import('./rest.ts');
+ const metadata={internal:true,kind:'bot_dm',bot_id:'alpha'};
+ const row={agent_id:'alpha',is_home:true,session_id:'sess_bot_alpha',canonical_session_id:'sess_bot_alpha',metadata};
+ const open=(session:unknown)=>new RestClient({baseUrl:'http://localhost',fetchImpl:async()=>Response.json({ok:true,session})}).navigation.openPersistent!('alpha');
+ assert.equal(toSessionSummary(row),null);
+ assert.equal((await open(row)).sessionId,row.session_id);
+ assert.equal(toSessionSummary(row),null);
+ for(const change of [{metadata:{...metadata,hidden:true}},{metadata:{...metadata,kind:'worker'}},{metadata:{...metadata,bot_id:'other'}},{agent_id:'other'},{canonical_session_id:'other'},{is_home:false}]) {
+   await assert.rejects(open({...row,...change}),/Persistent session not confirmed/);
+ }
+});
+test('named task is a direct session, not a group or persistent home',async()=>{
+ const rest=new RestClient({baseUrl:'http://localhost',fetchImpl:async(url,init)=>{
+   assert.equal(new URL(String(url)).pathname,'/v1/sessions/with-agent');
+   assert.deepEqual(JSON.parse(String(init?.body)),{agent_id:'alpha',title:'Review'});
+   return Response.json({session:{session_id:'sess_review',agent_id:'alpha',title:'Review'}});
+ }});
+ assert.equal((await rest.navigation.chat('alpha',' Review ')).sessionId,'sess_review');
+});

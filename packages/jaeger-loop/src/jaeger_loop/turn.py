@@ -27,6 +27,7 @@ from .turn_harness import (
     _maybe_retry_bare_intent_first_step,
     _maybe_retry_empty_first_step,
     _start_liveness_watchdog,
+    repeated_failure_hint,
 )
 from .verification_receipt import TurnVerificationReceipt
 
@@ -279,13 +280,21 @@ class _TurnState:
             )
             if hint:
                 strategy_hint = hint
-            if res.ok and t_name in ("tool_search", "tool_describe"):
-                matched = (res.metadata or {}).get("matched_tools") if isinstance(res.metadata, Mapping) else None
+            res_meta = res.metadata if isinstance(res.metadata, Mapping) else {}
+            if (res.ok and t_name in ("tool_search", "tool_describe")) or (
+                not res.ok and t_name == "tool_call" and res_meta.get("error_code") == "invalid_arguments"
+            ):
+                matched = res_meta.get("matched_tools")
                 if isinstance(matched, Sequence) and not isinstance(matched, (str, bytes)):
                     promoted = loop._promote_tools(matched)
                     if promoted:
                         loop._emit("tools.promoted", {"step": step, "tools": promoted})
-            ctx.tool_history.append({"tool": t_name, "arguments": t_args, "ok": res.ok})
+            hist_entry: dict[str, Any] = {"tool": t_name, "arguments": t_args, "ok": res.ok}
+            if res_meta.get("error_code"):
+                hist_entry["error_code"] = str(res_meta["error_code"])
+            if res_meta.get("target_tool"):
+                hist_entry["target_tool"] = str(res_meta["target_tool"])
+            ctx.tool_history.append(hist_entry)
             loop._emit("tool.result", {"step": step, "tool": t_name, "ok": res.ok})
             raw_tool_text = res.output if res.ok else f"ERROR: {res.error}"
             # Only local process tools explicitly prepare bounded, scrubbed failure evidence.
@@ -346,24 +355,7 @@ def _bounded_output(loop: AgentLoop, name: str, text: str) -> str:
 
 
 def _repeated_failure_hint(ctx: TurnContext) -> str | None:
-    # Pre-halt loop breaker: if the last 2 consecutive calls were identical failures,
-    # inject an explicit recovery hint before the next identical retry triggers loop_halted.
-    if len(ctx.tool_history) >= 2:
-        h1, h2 = ctx.tool_history[-2], ctx.tool_history[-1]
-        if (
-            not h1.get("ok")
-            and not h2.get("ok")
-            and h1.get("tool") == h2.get("tool")
-            and json.dumps(h1.get("arguments", {}), sort_keys=True, default=str)
-            == json.dumps(h2.get("arguments", {}), sort_keys=True, default=str)
-        ):
-            return (
-                f"LOOP WARNING: Your last 2 identical calls to `{h2.get('tool')}` both failed. "
-                "Do NOT repeat the exact same call again or this turn will halt. "
-                "Read the error message carefully, fix the argument shape/names (or call `tool_describe`), "
-                "or change your approach."
-            )
-    return None
+    return repeated_failure_hint(ctx)
 
 
 def _bound_calls(loop, tool_calls, remaining_tool_calls, mutation_limit):

@@ -1,0 +1,77 @@
+@layer components {
+.jg-status-bar-frame:has(.cc-panel) { flex-direction:column; height:auto; gap:0; min-width:0; }
+.jg-status-bar-frame:has(.cc-panel) .nx-status-bar { min-height:var(--status-bar-h); }
+.nx-status-bar .nx-sb-toggle[aria-expanded=true], .cc-panel button[aria-pressed=true] { color:var(--accent-text);background:var(--accent-soft); }
+.cc-panel { width:100%; min-width:0; max-height:55vh; display:flex;flex-direction:column; color:var(--ink-primary); font-size:12px; font-variant-numeric:tabular-nums; }
+.cc-panel [role=separator] { height:12px; flex:none;cursor:ns-resize;touch-action:none;display:grid;place-items:center; }
+.cc-panel [role=separator]::after { content:'';width:46px;height:3px;border-radius:5px;background:var(--border-strong); }
+.cc-panel header,.cc-library,.cc-panel button { display:flex;align-items:center;gap:6px; }
+.cc-panel header { font-weight:550; }
+.cc-panel header>b,.cc-panel header>small { margin-right:auto; }
+.cc-panel header>svg { color:var(--accent-text); }
+.cc-panel small { font-size:11px;color:var(--ink-secondary);font-weight:400; }
+.cc-panel button:not(.nx-sb-chip,.jg-trust-btn) { padding:4px; color:inherit; border:0; background:transparent; font:inherit; cursor:pointer; border-radius:6px; min-height:24px; justify-content:center; }
+.cc-panel button:not(.nx-sb-chip,.jg-trust-btn):is(:hover,[aria-pressed=true]) { color:var(--accent-text);background:var(--accent-soft); }
+.cc-panel :focus-visible { outline:2px solid var(--accent-primary);outline-offset:-2px; }
+.cc-panel button[draggable=true] { cursor:grab; }
+.cc-library { flex-wrap:wrap; padding:5px 0; max-height:30%; overflow:auto; }
+.cc-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,226px),1fr)); gap:8px;grid-auto-flow:row dense; overflow:auto; padding:8px 0;align-content:start;container-type:inline-size; }
+.cc-grid article { min-width:0;display:flex;flex-direction:column;align-items:stretch; gap:6px; padding:8px 12px 12px; background:var(--control-background);border:1px solid var(--border-hairline);border-radius:14px;overflow-wrap:anywhere; }
+.cc-grid article[data-current=true] {border-color:var(--accent-primary)}
+.cc-grid article header { margin:0 -5px;gap:3px; }
+.cc-grid article header b { margin-left:4px; }
+.cc-grid strong { font-size:15px; margin:auto 0; }
+@container (min-width:460px) { .cc-grid article[data-wide=true] {grid-column:span 2;} }
+.cc-access,.cc-run { display:flex;flex-direction:column;gap:5px;align-items:flex-start; }
+.cc-access .jg-trust-seg {max-width:100%;overflow-x:auto;}
+.cc-run progress { width:100%;height:6px;accent-color:var(--accent-primary); }
+.cc-panel button.cc-presence { justify-content:flex-start; }
+.cc-panel i { display:block;width:8px;height:8px;border-radius:50%;background:var(--ink-muted); }
+.cc-panel i[data-busy=true] { background:var(--accent-primary); box-shadow:0 0 0 4px var(--accent-soft); }
+.cc-panel i[data-wait=true] { background:var(--status-warn); }
+.cc-library i {width:23px;height:14px;padding:2px;box-sizing:border-box;border-radius:12px;}
+.cc-library i:after {content:'';display:block;border-radius:50%;height:10px;width:10px;background:var(--workspace-background);}
+.cc-library [aria-checked=true] i {background:var(--accent-primary);}
+.cc-library [aria-checked=true] i:after {transform:translateX(9px);}
+.cc-machine { flex-wrap:wrap; }
+.cc-machine span {display:grid;place-items:center;gap:3px; font-size:10px;}
+.cc-machine b,.cc-machine svg {grid-area:1/1;}
+.cc-machine svg {width:47px;fill:none;stroke-width:3;stroke:var(--border-strong);transform:rotate(-90deg);}
+.cc-machine circle+circle {stroke:var(--accent-primary);stroke-linecap:round;}
+.cc-machine svg.cc-trace {width:100%;height:22px;transform:none;stroke-width:1.6;stroke:var(--accent-primary);}
+}
+@layer components {
+.nx-chat .nx-chat-composer > .nx-wt-bar-composer { pointer-events:auto; margin-bottom:0; }
+}
+@layer components {
+.jg-status-bar-frame:has(.cc-access) .nx-status-bar [data-chip=trust],
+.jg-status-bar-frame:has(.cc-access) .nx-status-bar [data-chip=approvals]:not([data-pending]) { display:none; }
+.cc-grid article:not([data-wide=true]) .cc-run span {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;}
+}
+@layer components {
+.cc-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,208px),1fr));gap:6px;padding-block:5px;}
+.cc-grid article {padding:5px 9px 8px;gap:4px;border-radius:11px;}
+.cc-grid article[data-compact=true] {align-self:start;}
+.cc-grid article header b {min-width:0;line-height:1.2;}
+.cc-grid article header button {flex:none;}
+.cc-grid .cc-summary {text-align:left;overflow-wrap:anywhere;}
+.cc-idle {display:flex;gap:10px;align-items:center;margin-block:auto;padding:6px;}
+.cc-idle>span {display:grid;place-items:center;width:38px;aspect-ratio:1;flex:none;border-radius:50%;color:var(--accent-text);background:var(--accent-soft);font-weight:600;}
+[data-widget=alpha] .cc-idle>span {color:var(--status-warn);background:color-mix(in srgb,var(--status-warn) 12%,transparent);}
+.cc-idle small {display:block;margin-top:3px;}
+.cc-machine {justify-content:space-evenly;}
+.cc-machine svg.cc-trace {height:26px;background:linear-gradient(transparent 49%,var(--border-hairline) 50%,transparent 54%);}
+.cc-machine polyline {vector-effect:non-scaling-stroke;stroke-width:2;stroke-linejoin:round;}
+}
+@layer components {
+.cc-panel header svg.cc-face { flex:none; }
+.cc-panel [data-widget=alpha] header svg.cc-face {color:var(--status-warn)}
+.cc-eyes,.cc-orbit { transform-origin:center; }
+@keyframes cc-blink { 0%,93%,100% {transform:scaleY(1)} 96% {transform:scaleY(.1)} }
+@keyframes cc-spin { to {transform:rotate(360deg)} }
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-effects=off],[data-effects=reduced]) .cc-eyes { animation:cc-blink 5.7s infinite; }
+  :root:not([data-effects=off],[data-effects=reduced]) [data-widget=alpha] .cc-eyes {animation-delay:-2s;}
+  :root:not([data-effects=off],[data-effects=reduced]) .cc-face[data-active=true] .cc-orbit {animation:cc-spin 5s linear infinite;}
+}
+}

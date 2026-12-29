@@ -15,7 +15,7 @@
   .jg-wb-session-col {
     display: flex;
     flex-direction: column;
-    flex: 0 0 clamp(264px, 23%, 316px);
+    flex: 0 0 clamp(236px, 16vw, 316px);
     min-width: 0;
     min-height: 0;
     overflow: hidden;
@@ -765,4 +765,13 @@
       min-height: 36px;
     }
   }
+}
+@layer components {
+  .nx-tool[data-files] { min-width:0; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }
+  .nx-tool[data-files] > :is(small,pre,button),
+  .nx-tool[data-files] .nx-tool-crumb button:first-child {
+    min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; overflow:visible;
+  }
+  .nx-tool[data-files] .nx-tree-actions { flex-wrap:wrap; }
+  .nx-tool[data-files] .nx-tree-actions button { flex-shrink:0; }
 }

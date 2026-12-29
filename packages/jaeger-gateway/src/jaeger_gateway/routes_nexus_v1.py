@@ -320,6 +320,12 @@ def _register_composer_model_routes(
 
 
 def _register_session_group_and_pin_routes(app: web.Application, *, store: Any, bot_roster: Any = None) -> None:
+    _register_session_group_routes(app, store=store)
+    _register_session_with_agent_route(app, store=store, bot_roster=bot_roster)
+    _register_session_pin_route(app, store=store)
+
+
+def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
     def _bridge_state() -> PhoneBridgeState:
         pstate = app.get(PHONE_BRIDGE_STATE_KEY)
         if isinstance(pstate, PhoneBridgeState):
@@ -419,11 +425,19 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any, 
         agent_ids = [str(a).strip() for a in raw_ids if str(a).strip()] if isinstance(raw_ids, list) else ["jaeger"]
         if not agent_ids:
             agent_ids = ["jaeger"]
+        from .room_connections import valid_locks
+
+        room_options = {}
+        if "room_models" in body:
+            locks = body["room_models"]
+            if not valid_locks(locks, agent_ids):
+                return web.json_response({"ok": False, "error": "Select two different model companies."}, status=400)
+            room_options = {"room_models": locks}
         gid = f"grp_{uuid.uuid4().hex[:10]}"
         now = time.time()
         sess = store.create_session(
             title=title,
-            metadata={"kind": "group", "group_id": gid, "agent_ids": agent_ids},
+            metadata={"kind": "group", "group_id": gid, "agent_ids": agent_ids, **room_options},
         )
         members = [
             {
@@ -472,6 +486,11 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any, 
                 logger.debug("CoreGroupStore sync skipped for %s: %s", gid, exc)
         return web.json_response({"ok": True, "group": group_rec, "session": sess}, status=201)
 
+    app.router.add_get("/v1/sessions/groups", list_groups)
+    app.router.add_post("/v1/sessions/groups", create_group)
+
+
+def _register_session_with_agent_route(app: web.Application, *, store: Any, bot_roster: Any) -> None:
     async def create_session_with_agent(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return web.json_response({"ok": False, "error": "Creating a chat requires owner access."}, status=403)
@@ -549,6 +568,10 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any, 
         sess = store.create_session(title=title, metadata=meta)
         return web.json_response({"ok": True, "session": {**sess, "agent_id": resolved or agent_id}}, status=201)
 
+    app.router.add_post("/v1/sessions/with-agent", create_session_with_agent)
+
+
+def _register_session_pin_route(app: web.Application, *, store: Any) -> None:
     async def put_session_pin(request: web.Request) -> web.Response:
         sid = request.match_info["session_id"]
         guard = external_session_guard(store, request, sid)
@@ -565,9 +588,6 @@ def _register_session_group_and_pin_routes(app: web.Application, *, store: Any, 
             return web.json_response({"ok": False, "error": "session not found"}, status=404)
         return web.json_response({"ok": True, "session_id": sid, "pinned": pinned})
 
-    app.router.add_get("/v1/sessions/groups", list_groups)
-    app.router.add_post("/v1/sessions/groups", create_group)
-    app.router.add_post("/v1/sessions/with-agent", create_session_with_agent)
     app.router.add_put("/v1/sessions/{session_id}/pin", put_session_pin)
 
 

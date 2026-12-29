@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
+
+from jaeger_contracts import ToolResult
 
 from .liveness import TurnLivenessWatchdog
 
@@ -145,6 +149,7 @@ def _start_liveness_watchdog(
             {
                 "generation": snap.generation,
                 "awake_idle_s": round(snap.awake_idle_s, 2),
+                "last_activity": watchdog.last_activity_label,
                 "reason": reason,
             },
         )
@@ -166,6 +171,69 @@ def _start_liveness_watchdog(
     ).start()
     ctx.metadata["_liveness_touch"] = lambda label="": watchdog.touch(label=label)
     return watchdog
+
+
+def short_circuit_repeated_invalid_call(ctx: TurnContext, tool_call: Mapping[str, Any]) -> ToolResult | None:
+    """Prevent re-executing a byte-identical tool call that already failed argument validation this turn."""
+    name = str(tool_call.get("name") or "").strip()
+    args = tool_call.get("arguments", {})
+    if not name or not isinstance(args, Mapping):
+        return None
+    sig = json.dumps(dict(args), sort_keys=True, default=str)
+    for prior in reversed(ctx.tool_history):
+        if prior.get("ok") is not False:
+            continue
+        code = str(prior.get("error_code") or "")
+        if code not in ("invalid_arguments", "invalid_tool_call"):
+            continue
+        if str(prior.get("tool") or "") != name:
+            continue
+        prior_sig = json.dumps(prior.get("arguments", {}), sort_keys=True, default=str)
+        if prior_sig == sig:
+            target = str(prior.get("target_tool") or name)
+            return ToolResult(
+                tool_name=name,
+                ok=False,
+                error=(
+                    f"Duplicate invalid call blocked for {target}: identical arguments already failed validation "
+                    "in this turn. Fix the missing/invalid arguments or call `tool_describe` before retrying."
+                ),
+                metadata={
+                    "error_code": code,
+                    "target_tool": target,
+                    "duplicate_invalid_blocked": True,
+                },
+            )
+    return None
+
+
+def repeated_failure_hint(ctx: TurnContext) -> str | None:
+    """Inject a pre-halt recovery hint after 2 consecutive identical or same-target validation failures."""
+    if len(ctx.tool_history) < 2:
+        return None
+    h1, h2 = ctx.tool_history[-2], ctx.tool_history[-1]
+    if h1.get("ok") is not False or h2.get("ok") is not False:
+        return None
+    same_exact = (
+        h1.get("tool") == h2.get("tool")
+        and json.dumps(h1.get("arguments", {}), sort_keys=True, default=str)
+        == json.dumps(h2.get("arguments", {}), sort_keys=True, default=str)
+    )
+    same_invalid = (
+        str(h1.get("error_code") or "") in ("invalid_arguments", "invalid_tool_call")
+        and str(h2.get("error_code") or "") in ("invalid_arguments", "invalid_tool_call")
+        and str(h1.get("target_tool") or h1.get("tool") or "").strip().lower()
+        == str(h2.get("target_tool") or h2.get("tool") or "").strip().lower()
+    )
+    if not (same_exact or same_invalid):
+        return None
+    target = str(h2.get("target_tool") or h2.get("tool") or "tool")
+    return (
+        f"LOOP WARNING: Your last 2 calls to `{target}` failed validation or repeated identically. "
+        "Do NOT repeat the same invalid call again or this turn will halt. "
+        "Read the exact required properties in the error above, fix the argument shape/names (or call `tool_describe`), "
+        "or change your approach."
+    )
 
 
 def _drain_step_mailbox(

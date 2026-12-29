@@ -1,0 +1,34 @@
+@layer legacy {
+  .nx-chat .nx-rail .nx-group-entry {
+    display:flex; align-items:center; gap:10px; flex:none; width:100%;
+    padding:0 12px; margin-block:4px; font:inherit; font-weight:500;
+    cursor:pointer; text-align:start;
+  }
+  .nx-chat .nx-rail .nx-group-entry,
+  .nx-chat .nx-rail .nx-agent-actions :is(select, button:not([aria-label]), label) {
+    box-sizing:border-box; min-height:44px; border-radius:9px;
+    color:var(--nx-rail-ink); border:1px solid var(--nx-rail-rule);
+    background:var(--nx-rail-fill-05,transparent);
+  }
+  .nx-chat .nx-rail .nx-group-entry:hover { background:var(--nx-rail-fill-10); }
+  .nx-chat .nx-rail .nx-agent-actions :is(select, button:not([aria-label]), label, input:not([type=checkbox])) {
+    width:100%; margin-block:6px; padding:10px; font:inherit;
+  }
+  .nx-chat .nx-rail .nx-agent-actions :is(.nx-direct-heading, form > strong) {display:block; padding:7px 36px 7px 0;}
+  .nx-chat .nx-rail .nx-agent-actions button:disabled {opacity:.6; cursor:not-allowed;}
+  .nx-chat .nx-rail .nx-agent-actions input[type=checkbox] {margin-inline-end:8px;}
+}
+@layer legacy {
+  .nx-chat .nx-rail .nx-agent-actions .nx-group-form {
+    & fieldset {border:0; padding:0; margin:6px 0; min-width:0; border-bottom:1px solid var(--nx-rail-rule);}
+    & legend {padding:0; font-weight:600;}
+    & label {display:flex; align-items:center; cursor:pointer; margin:0; padding:0; border:none; background:none;}
+    & label.nx-group-name {display:block; padding-top:6px; cursor:default;}
+    & input[type=checkbox] {width:18px; height:18px; flex:none; margin-left:0;}
+    & select, & input:not([type=checkbox]) {box-sizing:border-box; font-size:16px; max-width:100%; min-height:44px;}
+    & small {display:block; color:inherit; line-height:1.45; margin-bottom:6px;}
+    & summary {cursor:pointer; padding:12px 0; line-height:20px;}
+    & button[type=submit] {text-align:center; font-weight:600; background:var(--nx-rail-ink); color:var(--nx-rail-card);}
+    & button[type=submit]:disabled {background:var(--nx-rail-fill-10); color:inherit;}
+  }
+}

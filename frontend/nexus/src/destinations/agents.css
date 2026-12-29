@@ -809,3 +809,11 @@ SOFTWARE.
 .nd-agents .bot-team-panel { min-width: 0; overflow-wrap: anywhere; }
 .nd-agents .bot-team-panel textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; }
 .nd-agents .subagent-filters button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.nd-agents .work-profiles { min-width: 0; overflow-wrap: anywhere; padding-block: 0.75rem; }
+.nd-agents .work-profiles summary { cursor: pointer; font-weight: 600; }
+.nd-agents .work-profiles label { display: grid; gap: 0.4rem; min-width: 0; }
+.nd-agents .work-profiles :is(input,textarea,select) { box-sizing: border-box; width: 100%; min-width: 0; }
+.nd-agents .work-profiles code { display: block; white-space: pre-wrap; user-select: all; margin-block: 0.75rem; }
+.nd-agents .work-profiles .profile-method { white-space: pre-wrap; line-height: 1.5; }
+.nd-agents .work-profiles :focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

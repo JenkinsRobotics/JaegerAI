@@ -154,6 +154,9 @@ class DelegationResult:
     verification: Mapping[str, Any] = field(default_factory=dict)
     budget_used: Mapping[str, Any] = field(default_factory=dict)
     error: str = ""
+    evidence_verified: bool = False
+    verification_status: str = "unverified"
+    tool_summary: Mapping[str, int] = field(default_factory=dict)
 
     @classmethod
     def from_raw_result(
@@ -201,6 +204,42 @@ class DelegationResult:
             max_len=160,
         )
         ver_map = dict(raw["verification"]) if isinstance(raw.get("verification"), Mapping) else {}
+        receipt = raw.get("verification_receipt") if isinstance(raw.get("verification_receipt"), Mapping) else {}
+        ok_calls = 0
+        failed_calls = 0
+        if isinstance(tool_calls_raw, Sequence) and not isinstance(tool_calls_raw, (str, bytes)):
+            for tc in tool_calls_raw:
+                if isinstance(tc, Mapping):
+                    if tc.get("ok") is False or tc.get("error"):
+                        failed_calls += 1
+                    else:
+                        ok_calls += 1
+        ver_status_raw = str(ver_map.get("status") or "").strip().lower()
+        ver_runs = ver_map.get("runs") if isinstance(ver_map.get("runs"), Sequence) else ()
+        ver_issues = ver_map.get("issues") if isinstance(ver_map.get("issues"), Sequence) else ()
+        receipt_passed = bool(receipt.get("passed")) or bool(receipt.get("verified"))
+        has_passing_run = any(
+            isinstance(r, Mapping) and int(r.get("exit_code", 1)) == 0
+            for r in ver_runs
+        )
+        evidence_verified = (
+            status == "completed"
+            and not ver_issues
+            and (ver_status_raw == "verified" or receipt_passed or has_passing_run)
+        )
+        if status != "completed":
+            verification_status = "failed" if status in ("failed", "budget_exhausted") else "cancelled"
+        elif evidence_verified:
+            verification_status = "verified"
+        elif ok_calls == 0:
+            verification_status = "unverified_narrative"
+        else:
+            verification_status = "unverified_tools_only"
+        tool_summary = {
+            "total": tool_calls_used,
+            "ok": ok_calls,
+            "failed": failed_calls,
+        }
         summary = sanitize_artifact_text(raw.get("summary") or raw.get("content") or "", max_len=MAX_EXCERPT_LEN)
         error = sanitize_artifact_text(raw.get("error") or "", max_len=MAX_SUMMARY_LEN)
 
@@ -226,6 +265,9 @@ class DelegationResult:
                 "max_wall_seconds": budget.max_wall_seconds,
             },
             error=error,
+            evidence_verified=evidence_verified,
+            verification_status=verification_status,
+            tool_summary=tool_summary,
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -244,6 +286,9 @@ class DelegationResult:
             "verification": dict(self.verification),
             "budget_used": dict(self.budget_used),
             "error": self.error,
+            "evidence_verified": self.evidence_verified,
+            "verification_status": self.verification_status,
+            "tool_summary": dict(self.tool_summary),
         }
 
 

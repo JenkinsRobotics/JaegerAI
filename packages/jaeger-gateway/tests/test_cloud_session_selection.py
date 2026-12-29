@@ -365,3 +365,28 @@ async def test_session_mutate_resume_keeps_codex_and_grok_ids(tmp_path):
             assert store.get_session(sid)["metadata"]["model"] == model_id
     finally:
         coord.close()
+
+
+@pytest.mark.parametrize("offline", ["", "private"])
+def test_member_default_precedes_saved_room_model(monkeypatch, offline):
+    selected = "gemini:gemini-2.5-pro"
+    calls = []
+
+    def resolve(rt, model, *, allow_fallback):
+        calls.append((model, allow_fallback))
+        return SimpleNamespace(model_id=model), "member"
+
+    def guard(rt, model, **options):
+        assert not options["allow_local_fallback"]
+        assert not options["allow_provider_failover"]
+        return model
+
+    monkeypatch.setattr(group, "resolve_model_or_tier", resolve)
+    monkeypatch.setattr(group, "guard_with_preflight", guard)
+    _, active = group._resolve_member_model(
+        SimpleNamespace(), SimpleNamespace(model_override=selected),
+        prompt="hello", client_controls=SimpleNamespace(model=""),
+        session_model_override="codex:gpt-6-sol", offline=offline,
+    )
+    assert calls == [(selected, False)]
+    assert active == ("local_model_required" if offline else selected)

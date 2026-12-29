@@ -169,7 +169,6 @@ export default function Page({gateway,back}:PageProps) {
   return <div className="nd-connections"><div className="conn-page" ref={page}>
     <header className="conn-header"><button className="crumb" onClick={()=>category?navigate(''):back()}><ChevronLeft size={15}/>{category?'Connections':'Back'}</button>
       <h1 className="conn-title">{category||'Connections'}</h1>
-      {!category && <p className="conn-subtitle">Connect the apps you already use with Jaeger.</p>}
     </header>
     <div className="conn-toolbar">
       <label className="conn-search"><Search size={16}/><input ref={search} type="search" placeholder={category?`Search ${category}`:'Search connections'} aria-label="Search connections" value={query} onChange={e=>setQuery(e.target.value)}/><kbd>/</kbd></label>

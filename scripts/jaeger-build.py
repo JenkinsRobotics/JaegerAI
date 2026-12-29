@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run JaegerAI backend build verification."""
+"""Run JaegerAI build verification."""
 
 from __future__ import annotations
 
@@ -99,20 +99,24 @@ def build_backend(*, full: bool = False) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="JaegerAI backend build verification")
+    parser = argparse.ArgumentParser(description="JaegerAI build verification")
     parser.add_argument("target", nargs="?", default="all", choices=["ui", "frontend", "backend", "mac-app", "all"])
     parser.add_argument("--full", action="store_true", help="Run full backend pytest suite instead of fast core suite.")
     parser.add_argument("--skip-tests", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON summary.")
     args = parser.parse_args()
 
-    if args.target in ("ui", "frontend", "mac-app"):
-        print("Frontend sources and builds moved to JenkinsRobotics/UI-Playground.", file=sys.stderr)
-        return 2
-
-    result = build_backend(full=args.full)
-    results = [result]
-    ok = result["ok"]
+    results = []
+    if args.target in ('backend', 'all'):
+        results.append(build_backend(full=args.full))
+    if args.target == 'mac-app':
+        parser.error('Use scripts/build-macos-release.py for macOS packaging.')
+    if args.target in ('ui', 'frontend', 'all') and all(r['ok'] for r in results):
+        step = _run([sys.executable, '-B', 'scripts/build-webui.py', '--verify'],
+                    cwd=REPO_ROOT, timeout=600.0)
+        step['step'] = 'verify and publish Nexus'
+        results.append({'target': 'ui', 'ok': step['ok'], 'steps': [step]})
+    ok = all(r['ok'] for r in results)
 
     summary = {"ok": ok, "target": args.target, "results": results}
     if args.as_json:

@@ -1,7 +1,10 @@
+import { SessionChooser } from './SessionChooser.tsx';
+import { sessionPulse } from './sessionPulse.ts';
+import './sessionPulse.css';
 // The chats column: a compact "Chats" header with filter and search buttons, a New chat row,
-// a top "Pinned" section (primary Dispatcher agent + user-pinned peer agents & group chats),
+// a top "Pinned" section (explicitly pinned agents and group chats),
 // a top-level "Group chats" section, and an "Agents" section holding the host machine and
-// unpinned specialist agents with live presence and expandable session lists.
+// unpinned agents with live presence and expandable session lists.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Bot, Check, CheckCheck, ChevronDown, ChevronRight, Ellipsis, EyeOff, FolderPlus, GitBranch, History, ListFilter, Monitor, MoreVertical, Pencil, Pin, Plus, Search, SquareArrowOutUpRight, Trash2, Upload, Users, X, Archive } from 'lucide-react';
@@ -9,8 +12,8 @@ import { RailFrame, NewChat, SessionButton } from './ChatSurface.tsx';
 import { relativeTime } from './format.ts';
 import {
   AGE_BUCKETS,
-  agentTag,
   chatCountLabel,
+  isHistoricalGroup,
   filterSessions,
   groupPastSessionsAntigravity,
   groupSessionsByAgent,
@@ -24,10 +27,12 @@ import {
   type SessionBucketFilter,
 } from './rail-helpers.ts';
 import { AgentSessionGroups } from './AgentSessionGroups.tsx';
+import { GroupCreator } from './RoomModels.tsx';
 import type { ChatSearchHit, NavigationAgent, SessionSummary } from '../gateway/index.ts';
 import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
 import type { ConnectionState } from './state.ts';
 import './rail.css';
+import './group-entry.css';
 
 type RailSession = SessionSummary & {
   worktree?: string | null;
@@ -60,7 +65,9 @@ export type ConversationRailProps = {
   loaded: boolean;
   onNew: () => void;
   api?: import('../gateway/index.ts').Gateway['navigation'];
-  onStart?: (agents: string[], title?: string) => Promise<void>;
+  onDirect?: (id:string,title:string)=>Promise<void>;
+  loadRoomModels?: import('../gateway/index.ts').Gateway['listModels'];
+  onStart?: (agents: string[], title?: string, locks?: Record<string,string>) => Promise<void>;
   onOpenPersistent?: (agentId: string) => Promise<void>;
   onDetails?: () => void;
   onSelect: (sessionId: string) => void;
@@ -92,7 +99,7 @@ export type ConversationRailProps = {
 
 export function ConversationRail({
   api,
-  onStart,
+  onStart, onDirect, loadRoomModels,
   onOpenPersistent,
   onDetails,
   sessions,
@@ -113,10 +120,11 @@ export function ConversationRail({
   onLoadArchived,
   onSearchMessages,
   connection = 'open',
-  agentName = 'Jaeger',
+  agentName: configuredName = 'Ares',
 }: ConversationRailProps) {
   const hostLabel = (machineName && machineName.trim()) || 'Local machine';
   const primaryAgentId = 'jaeger';
+  const agentName = configuredName === 'Jaeger' ? 'Ares' : configuredName;
 
   // The latest callback, so an inline prop does not restart the debounced search on every render.
   const searchMessages = useRef(onSearchMessages);
@@ -188,7 +196,7 @@ export function ConversationRail({
         .then((rows) => {
           if (live) {
             setAgents(rows);
-            if (panel === 'group' && rows.filter((a) => a.kind !== 'runner').length < 2) report('Group chat needs at least two agents.');
+            if (panel === 'group' && !rows.some(a=>a.kind!=='runner'&&a.id!==primaryAgentId)) report('Group chat needs at least two agents.');
           }
         })
         .catch(() => { if (live) report('Agent directory not connected.'); });
@@ -196,7 +204,7 @@ export function ConversationRail({
     return () => { live = false; };
   }, [api, panel]);
 
-  async function submit(ids: string[], title?: string) {
+  async function submit(ids: string[], title?: string, locks?: Record<string,string>) {
     if (busy) return;
     working(true);
     try {
@@ -205,7 +213,7 @@ export function ConversationRail({
         setAgents((old) => [...old, agent]);
         report('Created ' + agent.name);
       } else if (onStart) {
-        await onStart(ids, title);
+        await onStart(ids, title, locks);
         pick(null);
       }
     } catch {
@@ -474,7 +482,6 @@ export function ConversationRail({
   }, [api, sessions.length, connection]);
 
   const filtering = isFiltering(filter) || statusFilter !== 'all';
-  const tag = agentTag(agentName);
   const teamAgents = useMemo(() => agents.filter((a) => a.kind !== 'runner'), [agents]);
   const rawOtherAgents = teamAgents.filter(
     (a) =>
@@ -585,14 +592,14 @@ export function ConversationRail({
     return [...byId.values()].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }, [sessionGroups, remoteGroups]);
 
+  // Preserve former team history without presenting it as a live group.
+  const activity = { runningIds: runningSessionIds, needsInputIds: needsInputSessionIds };
+  const olderGroups = groupSessions.filter((g) => isHistoricalGroup(g, Boolean(pinnedGroups[g.sessionId])));
   const pinnedGroupSessions = useMemo(
     () => groupSessions.filter((g) => Boolean(pinnedGroups[g.sessionId])),
     [groupSessions, pinnedGroups],
   );
-  const unpinnedGroupSessions = useMemo(
-    () => groupSessions.filter((g) => !pinnedGroups[g.sessionId]),
-    [groupSessions, pinnedGroups],
-  );
+  const unpinnedGroupSessions = groupSessions.filter((g) => !pinnedGroups[g.sessionId] && !olderGroups.includes(g));
   const effectiveGroupsOpen = groupsToggled ? groupsOpen : unpinnedGroupSessions.length > 0;
 
   const orbGradients = [
@@ -690,23 +697,18 @@ export function ConversationRail({
     const agentAllSessions = allDirectByAgent.get(normalizedId) ?? [];
     const agentVisibleSessions = visibleByAgent.get(normalizedId) ?? [];
     const { persistent: peerPersistent, legacyHome: peerLegacyHome, children: peerChildAll } = partitionPersistentHome(
-      agentAllSessions,
-      normalizedId,
-      false,
+      agentAllSessions, normalizedId, false, activity,
     );
     const peerChildVisible = isFiltering(filter)
       ? agentVisibleSessions
-      : partitionPersistentHome(agentVisibleSessions, normalizedId, false).children;
+      : partitionPersistentHome(agentVisibleSessions, normalizedId, false, activity).children;
     const isAgentActive = Boolean(
       activeAgentIds?.has(agent.id) ||
       activeAgentIds?.has(normalizedId) ||
       agentAllSessions.some((s) => runningSessionIds?.has(s.sessionId) || needsInputSessionIds?.has(s.sessionId)),
     );
-    const peerStatus = isAgentActive ? 'Active' : connection === 'open' ? 'Ready' : 'Offline';
-    const roleLabel = agent.role?.trim() || hostLabel;
-    const subParts = [roleLabel, peerStatus];
-    if (peerChildAll.length > 0) subParts.push(chatCountLabel(peerChildAll.length));
-
+    const peerPulse = sessionPulse(agentAllSessions, activity, connection === 'open', isAgentActive);
+    const subParts = [peerPulse.label, agent.role?.trim().toLowerCase() === displayName.toLowerCase() ? null : agent.role?.trim(), chatCountLabel(peerChildAll.length)].filter(Boolean);
     const peerGroups = groupPastSessionsAntigravity(peerChildVisible, {
       runningIds: runningSessionIds,
       needsApprovalIds: needsInputSessionIds,
@@ -741,7 +743,7 @@ export function ConversationRail({
 
     return (
       <div key={agent.id} className="nx-rail-agent nx-rail-agent-peer" data-open={isExpanded || undefined}>
-        <div className="nx-rail-agent-head" data-selected={isPeerPersistentSelected ? 'true' : undefined}>
+        <div data-pulse={peerPulse.tone} className="nx-rail-agent-head" data-selected={isPeerPersistentSelected ? 'true' : undefined}>
           <span className="nx-rail-orb" style={{ background: orbGradients[(idx + 1) % orbGradients.length] }} aria-hidden="true">
             <Bot size={15} />
           </span>
@@ -756,7 +758,7 @@ export function ConversationRail({
               <span>{displayName}</span>
             </span>
             <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>
-              <i className="nx-agent-live-dot" data-active={isAgentActive ? 'true' : undefined} aria-hidden="true" />
+              <i className="nx-agent-live-dot" aria-hidden="true" />
               <span>{subParts.join(' · ')}</span>
             </span>
           </button>
@@ -772,15 +774,6 @@ export function ConversationRail({
             >
               <MoreVertical size={14} />
             </button>
-            <button
-              type="button"
-              className="nx-rail-icon-button nx-rail-agent-action"
-              title={`New chat with ${fullLabel}`}
-              aria-label={`New chat with ${displayName}`}
-              onClick={(e) => { e.stopPropagation(); void submit([agent.id]); }}
-            >
-              <Plus size={14} />
-            </button>
           </span>
           <button
             type="button"
@@ -795,13 +788,7 @@ export function ConversationRail({
         {isExpanded ? (
           <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${displayName}`}>
             {peerChildAll.length === 0 && !linkedLegacy ? (
-              <button
-                type="button"
-                className="nx-rail-show-more"
-                onClick={() => void submit([agent.id])}
-              >
-                Start first chat with {displayName}
-              </button>
+              <div className="nx-chat-rail-empty">No conversations yet.</div>
             ) : peerChildVisible.length === 0 && !linkedLegacy ? (
               <div className="nx-chat-rail-empty">No chats match this filter.</div>
             ) : (
@@ -821,6 +808,190 @@ export function ConversationRail({
       </div>
     );
   };
+
+  const primaryPinned = Boolean(agentPrefs[primaryAgentId]?.pinned);
+  const agentCount = 1 + rawOtherAgents.length;
+  const hasPinnedAgents = primaryPinned || pinnedPeerAgents.length > 0;
+  const primaryCard = (() => {
+              // The header is the idle home shortcut. Surface its actual row during work.
+              const primaryPulse = sessionPulse(primaryDirectAll, activity, connection === 'open', primaryIsActive);
+              const primaryChildAll = partitionPersistentHome(primaryDirectAll, primaryAgentId, true, activity).children;
+              const primaryChildVisible = isFiltering(filter) ? primaryVisible :
+                partitionPersistentHome(primaryVisible, primaryAgentId, true, activity).children;
+              const isPrimaryPersistentSelected = Boolean(
+                selectedId && (
+                  (primaryPersistent && selectedId === primaryPersistent.sessionId) ||
+                  selectedId === 'sess_jaeger_chat'
+                ),
+              );
+              const openPrimaryPersistent = () => {
+                if (onOpenPersistent) {
+                  void onOpenPersistent(primaryAgentId);
+                  return;
+                }
+                const target = primaryPersistent ?? primaryChildAll[0];
+                if (target) onSelect(target.sessionId);
+                else void newChat();
+              };
+              return (
+            <div className="nx-rail-agent" data-open={agentOpen || undefined}>
+              <div data-pulse={primaryPulse.tone} className="nx-rail-agent-head nx-rail-agent-head-primary" data-selected={isPrimaryPersistentSelected ? 'true' : undefined}>
+                <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={16} /></span>
+                <button type="button" className="nx-rail-agent-text" title={`Open ${agentName} persistent chat`} aria-label={`Open ${agentName} persistent chat`} onClick={openPrimaryPersistent}>
+                  <span className="nx-rail-agent-name">
+                    {primaryPinned && <Pin size={11} className="nx-chat-rail-pin-badge" aria-label="Pinned agent" />}
+                    <span>{agentName}</span>
+                  </span>
+                  <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>
+                    <i className="nx-agent-live-dot" aria-hidden="true" />
+                    <span>{primaryPulse.label} · {chatCountLabel(primaryChildAll.length)}</span>
+                  </span>
+                </button>
+                <span className="nx-rail-hover-tools">
+                  <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agentName} actions`} aria-label={`More actions for ${agentName}`} aria-haspopup="menu" aria-expanded={agentMenuPos?.agentId === primaryAgentId} onClick={(e) => openAgentCtxMenu(e, primaryAgentId, agentName, 0, 1 + visibleOtherAgents.length)}>
+                    <MoreVertical size={14} />
+                  </button>
+                </span>
+                <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={agentOpen ? `Collapse: ${agentName}` : `Expand: ${agentName}`} aria-expanded={agentOpen} onClick={() => setAgentOpen((o) => !o)}>
+                  <ChevronDown size={14} className="nx-rail-chevron" data-folded={!agentOpen ? '' : undefined} />
+                </button>
+              </div>
+              {agentOpen ? (
+                <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${agentName}`}>
+                  {!loaded ? <div className="nx-chat-rail-empty">Loading conversations…</div> : null}
+                  {loaded && primaryChildAll.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
+                  {loaded && primaryChildAll.length > 0 && primaryChildVisible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
+                  {(() => {
+                    const { needsInput: needsInputList, running: runningList, idle: idleList } = partitionSessionsByRunState(primaryChildVisible, {
+                      needsInputIds: needsInputSessionIds,
+                      runningIds: runningSessionIds,
+                    });
+                    const { recent: recentIdle, older: olderIdle } =
+                      isFiltering(filter) || statusFilter === 'idle'
+                        ? { recent: idleList, older: [] as RailSession[] }
+                        : partitionIdleByAge(idleList, idleHideHours, selectedId);
+
+                    const idlePreviewCap = Math.max(0, 25 - needsInputList.length - runningList.length);
+                    const shownIdle =
+                      showAllSessions || isFiltering(filter) || statusFilter === 'idle'
+                        ? recentIdle
+                        : recentIdle.slice(0, idlePreviewCap);
+                    const hiddenIdleCount = recentIdle.length - shownIdle.length;
+
+                    const showNeedsInput = statusFilter === 'all' || statusFilter === 'needs_input';
+                    const showRunning = statusFilter === 'all' || statusFilter === 'running';
+                    const showIdle = statusFilter === 'all' || statusFilter === 'idle';
+                    const showStatusChips = needsInputList.length > 0 || runningList.length > 0 || statusFilter !== 'all';
+                    const olderCount = olderIdle.length + olderGroups.length;
+                    const showFooterToggles = statusFilter === 'all' && (olderCount > 0 || Boolean(onLoadArchived));
+
+                    return (
+                      <>
+                        {showStatusChips ? (
+                          <div className="nx-rail-state-chips" role="tablist" aria-label="Filter sessions by run state">
+                            <button type="button" role="tab" aria-selected={statusFilter === 'all'} className="nx-rail-state-chip" onClick={() => setStatusFilter('all')}>
+                              All <span>{primaryChildVisible.length}</span>
+                            </button>
+                            <button type="button" role="tab" aria-selected={statusFilter === 'needs_input'} className="nx-rail-state-chip" data-tone="warn" onClick={() => setStatusFilter(statusFilter === 'needs_input' ? 'all' : 'needs_input')}>
+                              Input <span>{needsInputList.length}</span>
+                            </button>
+                            <button type="button" role="tab" aria-selected={statusFilter === 'running'} className="nx-rail-state-chip" data-tone="active" onClick={() => setStatusFilter(statusFilter === 'running' ? 'all' : 'running')}>
+                              Running <span>{runningList.length}</span>
+                            </button>
+                            <button type="button" role="tab" aria-selected={statusFilter === 'idle'} className="nx-rail-state-chip" onClick={() => setStatusFilter(statusFilter === 'idle' ? 'all' : 'idle')}>
+                              Idle <span>{idleList.length}</span>
+                            </button>
+                          </div>
+                        ) : null}
+                        {showNeedsInput && (needsInputList.length > 0 || statusFilter === 'needs_input') ? (
+                          <>
+                            <div className="nx-rail-group-caption" data-state="needs_input">
+                              <span>Needs attention · {needsInputList.length}</span>
+                            </div>
+                            {needsInputList.length > 0
+                              ? needsInputList.map((s) => renderSessionRow(s, 'needs_input'))
+                              : <div className="nx-chat-rail-empty">No sessions waiting for input.</div>}
+                          </>
+                        ) : null}
+                        {showRunning && (runningList.length > 0 || statusFilter === 'running') ? (
+                          <>
+                            <div className="nx-rail-group-caption" data-state="running">
+                              <span>Running · {runningList.length}</span>
+                              <button type="button" className="nx-rail-group-filter" aria-label={statusFilter === 'running' ? 'Show all sessions' : 'Show running sessions only'} aria-pressed={statusFilter === 'running'} title={statusFilter === 'running' ? 'Show all states' : 'Filter Running only'} onClick={() => setStatusFilter((v) => (v === 'running' ? 'all' : 'running'))}>
+                                <ListFilter size={12} />
+                              </button>
+                            </div>
+                            {runningList.length > 0
+                              ? runningList.map((s) => renderSessionRow(s, 'running'))
+                              : <div className="nx-chat-rail-empty">No running sessions right now.</div>}
+                          </>
+                        ) : null}
+                        {showIdle && shownIdle.length > 0 ? (
+                          <>
+                            <div className="nx-rail-group-caption" data-state="idle">
+                              <span>Recent · {recentIdle.length}</span>
+                              {runningList.length === 0 && needsInputList.length === 0 ? (
+                                <button type="button" className="nx-rail-group-filter" aria-label="Show running sessions only" aria-pressed={false} title="Filter Running only" onClick={() => setStatusFilter('running')}>
+                                  <ListFilter size={12} />
+                                </button>
+                              ) : null}
+                            </div>
+                            {shownIdle.map((s) => renderSessionRow(s, 'idle'))}
+                          </>
+                        ) : null}
+                        {statusFilter === 'all' && !isFiltering(filter) && hiddenIdleCount > 0 ? (
+                          <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(true)}>
+                            Show {hiddenIdleCount} more
+                          </button>
+                        ) : null}
+                        {statusFilter === 'all' && !isFiltering(filter) && showAllSessions && recentIdle.length > idlePreviewCap ? (
+                          <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(false)}>
+                            Show fewer chats
+                          </button>
+                        ) : null}
+                        {showFooterToggles ? (
+                          <div className="nx-rail-footer-toggles">
+                            {olderCount > 0 ? (
+                              <button type="button" className="nx-rail-older-toggle" aria-expanded={olderOpen} onClick={() => setOlderOpen((v) => !v)}>
+                                <ChevronRight size={12} className="nx-rail-chevron" data-folded={!olderOpen ? '' : undefined} />
+                                <span>Older ({olderCount})</span>
+                              </button>
+                            ) : null}
+                            {onLoadArchived ? (
+                              <button type="button" className="nx-rail-older-toggle" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((v) => !v)}>
+                                <ChevronRight size={12} className="nx-rail-chevron" data-folded={!archivedOpen ? '' : undefined} />
+                                <span>{archivedOpen ? 'Hide archived' : 'Archived'}</span>
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {statusFilter === 'all' && olderOpen && olderCount > 0 ? (
+                          <>
+                            <div className="nx-rail-group-caption"><span>Older · {olderCount}</span></div>
+                            {olderIdle.map((s) => renderSessionRow(s, 'idle'))}
+                            {olderGroups.map(renderGroupRow)}
+                          </>
+                        ) : null}
+                        {statusFilter === 'all' && onLoadArchived && archivedOpen ? (
+                          <>
+                            <div className="nx-rail-group-caption"><span>Archived</span></div>
+                            {archivedSessions === null ? (
+                              <div className="nx-chat-rail-empty">Loading archived chats…</div>
+                            ) : filterSessions(archivedSessions, filter).length === 0 ? (
+                              <div className="nx-chat-rail-empty">No archived chats.</div>
+                            ) : (
+                              filterSessions(archivedSessions, filter).map((s) => renderSessionRow(s, 'idle'))
+                            )}
+                          </>
+                        ) : null}
+                      </>
+                    );
+                  })()}
+                </div>
+              ) : null}
+            </div>
+              );
+            })();
 
   return (
     <RailFrame actions={<>
@@ -871,246 +1042,63 @@ export function ConversationRail({
         </section>
       ) : null}
       <div className="nx-chat-rail-list nx-rail-list" aria-label="Conversation list">
-        <NewChat shortcuts onNew={() => void newChat()} disabled={creating}>
-          <button type="button" className="nx-rail-new-agent" aria-label={`New chat in: ${agentName}`} title={`New chat in: ${agentName}`} aria-expanded={panel === 'choose'} onClick={() => pick(panel === 'choose' ? null : 'choose')}>
-            <span className="nx-rail-tag">{tag}</span>
-            <ChevronDown size={12} className="nx-rail-chevron" />
-          </button>
-        </NewChat>
+        <NewChat expanded={panel === 'choose' || panel === 'group'} disabled={creating || busy}
+          onNew={() => pick(panel === 'choose' || panel === 'group' ? null : 'choose')} />
         {panel && (
           <div className="nx-agent-actions" onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); pick(null); } }}>
             <button aria-label="Close actions" style={{ float: 'right' }} onClick={() => pick(null)}>×</button>
             {panel === 'choose' && (
               <>
-                <strong>New chat in</strong>
-                <button onClick={() => { pick(null); void newChat(); }}>{agentName} · {hostLabel}</button>
-                {teamAgents.map((a) => <button key={a.id} disabled={busy} onClick={() => void submit([a.id])}>{agentPickerLabel(a)}</button>)}
+                <button type="button" disabled={busy || creating} onClick={() => pick('group')}><Users size={16} /> New group chat</button>
+                <button type="button" disabled={busy || creating} onClick={() => { pick(null); void newChat(); }}>{agentName}</button>
+                {visibleOtherAgents.map(agent => <button type="button" key={agent.id} disabled={busy || creating} onClick={() => void submit([agent.id])}>{agentPickerLabel(agent)}</button>)}
+                <details><summary>Named sessions and folders</summary>
+              <SessionChooser sessions={sessions} agents={[
+                {id:primaryAgentId,label:agentName},
+                ...visibleOtherAgents.map(a=>({id:a.id,label:agentPickerLabel(a)})),
+              ]} start={async(id,title)=>{
+                if(!onDirect) throw Error('No direct chat');
+                await onDirect(id,title); pick(null);
+              }} open={id=>{pick(null);onSelect(id);}} />
+                </details>
               </>
             )}
             {panel === 'device' && (
               <>
                 <strong>{hostLabel} · {machine}</strong>
                 <button onClick={() => pick('create')}>New agent</button>
-                <button onClick={() => pick('group')}>New group chat</button>
               </>
             )}
             {panel === 'agent' && (
               <>
-                <button onClick={() => { pick(null); void newChat(); }}>New chat</button>
                 <button onClick={() => { pick(null); onDetails?.(); }}>Agent details</button>
               </>
             )}
-            {(panel === 'create' || panel === 'group') && (
-              <form onSubmit={(e) => {
+            {panel === 'group' && <GroupCreator busy={busy} submit={submit} load={loadRoomModels}
+              agents={groupCandidateAgents.map(a => ({id:a.id, name:agentPickerLabel(a)}))} />}
+            {panel === 'create' && (
+              <form onSubmit={e => {
                 e.preventDefault();
-                const data = new FormData(e.currentTarget);
-                const title = String(data.get('name') || '').trim();
-                const ids = data.getAll('member').map(String);
-                if (panel === 'group' && ids.length < 2) { report('Select at least two agents.'); return; }
-                if (title) void submit(ids, title);
+                const name = String(new FormData(e.currentTarget).get('name') || '').trim();
+                if (name) void submit([], name);
               }}>
-                <strong>{panel === 'create' ? 'New agent' : 'New group chat'}</strong>
+                <strong>New agent</strong>
                 <input required name="name" placeholder="Name" aria-label="Name" />
-                {panel === 'group' && groupCandidateAgents.map((a) => (
-                  <label key={a.id}><input name="member" type="checkbox" value={a.id} />{agentPickerLabel(a)}</label>
-                ))}
-                <button disabled={busy || (panel === 'group' && groupCandidateAgents.length < 2)}>Create</button>
+                <button disabled={busy}>Create</button>
               </form>
             )}
             {notice && <small role="status">{notice}</small>}
           </div>
         )}
 
-        {/* Top Pinned Section: Primary Dispatcher + user-pinned peer agents + user-pinned group chats */}
+        {(hasPinnedAgents || pinnedGroupSessions.length > 0) ? (
         <section className="nx-rail-section nx-rail-pinned" aria-label="Pinned">
           <div className="nx-rail-section-header">
             <span className="nx-rail-section-label">Pinned</span>
+            {hasPinnedAgents && <span className="nx-rail-machine-name" title={hostLabel}>{hostLabel}</span>}
           </div>
           <div className="nx-rail-pinned-body">
-            {(() => {
-              const { persistent: primaryPersistent, children: primaryChildAll } = partitionPersistentHome(
-                primaryDirectAll,
-                primaryAgentId,
-                true,
-              );
-              const primaryChildVisible = isFiltering(filter)
-                ? primaryVisible
-                : partitionPersistentHome(primaryVisible, primaryAgentId, true).children;
-              const isPrimaryPersistentSelected = Boolean(
-                selectedId && (
-                  (primaryPersistent && selectedId === primaryPersistent.sessionId) ||
-                  selectedId === 'sess_jaeger_chat'
-                ),
-              );
-              const openPrimaryPersistent = () => {
-                if (onOpenPersistent) {
-                  void onOpenPersistent(primaryAgentId);
-                  return;
-                }
-                const target = primaryPersistent ?? primaryChildAll[0];
-                if (target) onSelect(target.sessionId);
-                else void newChat();
-              };
-              return (
-            <div className="nx-rail-agent" data-open={agentOpen || undefined}>
-              <div className="nx-rail-agent-head nx-rail-agent-head-primary" data-selected={isPrimaryPersistentSelected ? 'true' : undefined}>
-                <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={16} /></span>
-                <button type="button" className="nx-rail-agent-text" title={`Open ${agentName} persistent chat`} aria-label={`Open ${agentName} persistent chat`} onClick={openPrimaryPersistent}>
-                  <span className="nx-rail-agent-name">
-                    <span>{agentName}</span>
-                    <span className="nx-dispatcher-badge">Dispatcher</span>
-                  </span>
-                  <span className="nx-rail-agent-sub" data-offline={connection === 'open' ? undefined : true}>
-                    <i className="nx-agent-live-dot" data-active={primaryIsActive ? 'true' : undefined} aria-hidden="true" />
-                    <span>{primaryIsActive ? 'Active' : connection === 'open' ? 'Ready' : 'Offline'} · {chatCountLabel(primaryChildAll.length)}</span>
-                  </span>
-                </button>
-                <span className="nx-rail-hover-tools">
-                  <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`${agentName} actions`} aria-label={`More actions for ${agentName}`} aria-haspopup="menu" aria-expanded={agentMenuPos?.agentId === primaryAgentId} onClick={(e) => openAgentCtxMenu(e, primaryAgentId, agentName, 0, 1 + visibleOtherAgents.length)}>
-                    <MoreVertical size={14} />
-                  </button>
-                  <button type="button" className="nx-rail-icon-button nx-rail-agent-action" title={`New chat with ${agentName}`} aria-label={`New chat with ${agentName}`} onClick={(e) => { e.stopPropagation(); void newChat(); }}>
-                    <Plus size={14} />
-                  </button>
-                </span>
-                <button type="button" className="nx-rail-icon-button nx-rail-agent-caret" aria-label={agentOpen ? `Collapse: ${agentName}` : `Expand: ${agentName}`} aria-expanded={agentOpen} onClick={() => setAgentOpen((o) => !o)}>
-                  <ChevronDown size={14} className="nx-rail-chevron" data-folded={!agentOpen ? '' : undefined} />
-                </button>
-              </div>
-              {agentOpen ? (
-                <div className="nx-rail-agent-sessions" role="listbox" aria-label={`Chats with ${agentName}`}>
-                  {!loaded ? <div className="nx-chat-rail-empty">Loading conversations…</div> : null}
-                  {loaded && primaryChildAll.length === 0 ? <div className="nx-chat-rail-empty">No conversations yet.</div> : null}
-                  {loaded && primaryChildAll.length > 0 && primaryChildVisible.length === 0 ? <div className="nx-chat-rail-empty">No chats match this filter.</div> : null}
-                  {(() => {
-                    const { needsInput: needsInputList, running: runningList, idle: idleList } = partitionSessionsByRunState(primaryChildVisible, {
-                      needsInputIds: needsInputSessionIds,
-                      runningIds: runningSessionIds,
-                    });
-                    const { recent: recentIdle, older: olderIdle } =
-                      isFiltering(filter) || statusFilter === 'idle'
-                        ? { recent: idleList, older: [] as RailSession[] }
-                        : partitionIdleByAge(idleList, idleHideHours, selectedId);
-
-                    const idlePreviewCap = Math.max(0, 25 - needsInputList.length - runningList.length);
-                    const shownIdle =
-                      showAllSessions || isFiltering(filter) || statusFilter === 'idle'
-                        ? recentIdle
-                        : recentIdle.slice(0, idlePreviewCap);
-                    const hiddenIdleCount = recentIdle.length - shownIdle.length;
-
-                    const showNeedsInput = statusFilter === 'all' || statusFilter === 'needs_input';
-                    const showRunning = statusFilter === 'all' || statusFilter === 'running';
-                    const showIdle = statusFilter === 'all' || statusFilter === 'idle';
-                    const showStatusChips = needsInputList.length > 0 || runningList.length > 0 || statusFilter !== 'all';
-                    const showFooterToggles = statusFilter === 'all' && (olderIdle.length > 0 || Boolean(onLoadArchived));
-
-                    return (
-                      <>
-                        {showStatusChips ? (
-                          <div className="nx-rail-state-chips" role="tablist" aria-label="Filter sessions by run state">
-                            <button type="button" role="tab" aria-selected={statusFilter === 'all'} className="nx-rail-state-chip" onClick={() => setStatusFilter('all')}>
-                              All <span>{primaryChildVisible.length}</span>
-                            </button>
-                            <button type="button" role="tab" aria-selected={statusFilter === 'needs_input'} className="nx-rail-state-chip" data-tone="warn" onClick={() => setStatusFilter(statusFilter === 'needs_input' ? 'all' : 'needs_input')}>
-                              Input <span>{needsInputList.length}</span>
-                            </button>
-                            <button type="button" role="tab" aria-selected={statusFilter === 'running'} className="nx-rail-state-chip" data-tone="active" onClick={() => setStatusFilter(statusFilter === 'running' ? 'all' : 'running')}>
-                              Running <span>{runningList.length}</span>
-                            </button>
-                            <button type="button" role="tab" aria-selected={statusFilter === 'idle'} className="nx-rail-state-chip" onClick={() => setStatusFilter(statusFilter === 'idle' ? 'all' : 'idle')}>
-                              Idle <span>{idleList.length}</span>
-                            </button>
-                          </div>
-                        ) : null}
-                        {showNeedsInput && (needsInputList.length > 0 || statusFilter === 'needs_input') ? (
-                          <>
-                            <div className="nx-rail-group-caption" data-state="needs_input">
-                              <span>Needs input · {needsInputList.length}</span>
-                            </div>
-                            {needsInputList.length > 0
-                              ? needsInputList.map((s) => renderSessionRow(s, 'needs_input'))
-                              : <div className="nx-chat-rail-empty">No sessions waiting for input.</div>}
-                          </>
-                        ) : null}
-                        {showRunning && (runningList.length > 0 || statusFilter === 'running') ? (
-                          <>
-                            <div className="nx-rail-group-caption" data-state="running">
-                              <span>Running · {runningList.length}</span>
-                              <button type="button" className="nx-rail-group-filter" aria-label={statusFilter === 'running' ? 'Show all sessions' : 'Show running sessions only'} aria-pressed={statusFilter === 'running'} title={statusFilter === 'running' ? 'Show all states' : 'Filter Running only'} onClick={() => setStatusFilter((v) => (v === 'running' ? 'all' : 'running'))}>
-                                <ListFilter size={12} />
-                              </button>
-                            </div>
-                            {runningList.length > 0
-                              ? runningList.map((s) => renderSessionRow(s, 'running'))
-                              : <div className="nx-chat-rail-empty">No running sessions right now.</div>}
-                          </>
-                        ) : null}
-                        {showIdle && shownIdle.length > 0 ? (
-                          <>
-                            <div className="nx-rail-group-caption" data-state="idle">
-                              <span>Idle · {recentIdle.length}</span>
-                              {runningList.length === 0 && needsInputList.length === 0 ? (
-                                <button type="button" className="nx-rail-group-filter" aria-label="Show running sessions only" aria-pressed={false} title="Filter Running only" onClick={() => setStatusFilter('running')}>
-                                  <ListFilter size={12} />
-                                </button>
-                              ) : null}
-                            </div>
-                            {shownIdle.map((s) => renderSessionRow(s, 'idle'))}
-                          </>
-                        ) : null}
-                        {statusFilter === 'all' && !isFiltering(filter) && hiddenIdleCount > 0 ? (
-                          <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(true)}>
-                            Show {hiddenIdleCount} more
-                          </button>
-                        ) : null}
-                        {statusFilter === 'all' && !isFiltering(filter) && showAllSessions && recentIdle.length > idlePreviewCap ? (
-                          <button type="button" className="nx-rail-show-more" onClick={() => setShowAllSessions(false)}>
-                            Show fewer chats
-                          </button>
-                        ) : null}
-                        {showFooterToggles ? (
-                          <div className="nx-rail-footer-toggles">
-                            {olderIdle.length > 0 ? (
-                              <button type="button" className="nx-rail-older-toggle" aria-expanded={olderOpen} onClick={() => setOlderOpen((v) => !v)}>
-                                <ChevronRight size={12} className="nx-rail-chevron" data-folded={!olderOpen ? '' : undefined} />
-                                <span>Older ({olderIdle.length})</span>
-                              </button>
-                            ) : null}
-                            {onLoadArchived ? (
-                              <button type="button" className="nx-rail-older-toggle" aria-expanded={archivedOpen} onClick={() => setArchivedOpen((v) => !v)}>
-                                <ChevronRight size={12} className="nx-rail-chevron" data-folded={!archivedOpen ? '' : undefined} />
-                                <span>{archivedOpen ? 'Hide archived' : 'Archived'}</span>
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
-                        {statusFilter === 'all' && olderOpen && olderIdle.length > 0 ? (
-                          <>
-                            <div className="nx-rail-group-caption"><span>Older · {olderIdle.length}</span></div>
-                            {olderIdle.map((s) => renderSessionRow(s, 'idle'))}
-                          </>
-                        ) : null}
-                        {statusFilter === 'all' && onLoadArchived && archivedOpen ? (
-                          <>
-                            <div className="nx-rail-group-caption"><span>Archived</span></div>
-                            {archivedSessions === null ? (
-                              <div className="nx-chat-rail-empty">Loading archived chats…</div>
-                            ) : filterSessions(archivedSessions, filter).length === 0 ? (
-                              <div className="nx-chat-rail-empty">No archived chats.</div>
-                            ) : (
-                              filterSessions(archivedSessions, filter).map((s) => renderSessionRow(s, 'idle'))
-                            )}
-                          </>
-                        ) : null}
-                      </>
-                    );
-                  })()}
-                </div>
-              ) : null}
-            </div>
-              );
-            })()}
+            {primaryPinned && primaryCard}
             {pinnedPeerAgents.map((agent, idx) => renderPeerAgentCard(agent, idx, visibleOtherAgents.length))}
             {pinnedGroupSessions.length > 0 ? (
               <div className="nx-rail-group-list">
@@ -1119,8 +1107,10 @@ export function ConversationRail({
             ) : null}
           </div>
         </section>
+        ) : null}
 
         {/* Top-level Group chats section cleanly OUTSIDE Agents */}
+        {unpinnedGroupSessions.length > 0 ? (
         <section className="nx-rail-section nx-rail-groups" aria-label="Group chats">
           <div className="nx-rail-section-header">
             <button
@@ -1135,9 +1125,6 @@ export function ConversationRail({
               <span className="nx-rail-section-label">Group chats</span>
               <ChevronDown size={14} className="nx-rail-chevron" />
             </button>
-            <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" title="New group chat" aria-label="New group chat" onClick={() => pick(panel === 'group' ? null : 'group')}>
-              <Plus size={15} />
-            </button>
           </div>
           {effectiveGroupsOpen && unpinnedGroupSessions.length > 0 ? (
             <div className="nx-rail-group-list">
@@ -1145,6 +1132,7 @@ export function ConversationRail({
             </div>
           ) : null}
         </section>
+        ) : null}
 
         {/* Living Agent Team under Agents -> host machine */}
         <section className="nx-rail-section" aria-label="Agents">
@@ -1152,7 +1140,7 @@ export function ConversationRail({
             <button type="button" className="nx-rail-section-title" aria-expanded={agentsOpen} onClick={() => setAgentsOpen((o) => !o)}>
               <span className="nx-rail-section-label">Agents</span>
             </button>
-            <span className="nx-rail-count" aria-label={`${unpinnedPeerAgents.length} agents`}>{unpinnedPeerAgents.length}</span>
+            <span className="nx-rail-count" aria-label={`${agentCount} ${agentCount === 1 ? 'agent' : 'agents'}`}>{agentCount}</span>
           </div>
           {agentsOpen ? (
             <div className="nx-rail-section-body">
@@ -1161,6 +1149,7 @@ export function ConversationRail({
                   <button
                     type="button"
                     className="nx-rail-machine-row"
+                    aria-description={machine}
                     aria-expanded={deviceOpen}
                     aria-label={deviceOpen ? `Collapse agents for ${hostLabel}` : `Expand agents for ${hostLabel}`}
                     onClick={() => expand(!deviceOpen)}
@@ -1168,15 +1157,17 @@ export function ConversationRail({
                     <i className="nx-rail-dot" />
                     <span className="nx-rail-machine-name">{hostLabel}</span>
                   </button>
-                  <button
-                    type="button"
-                    aria-label={`Device details and actions: ${hostLabel}`}
-                    onClick={() => pick('device')}
-                    className="nx-rail-machine-status"
-                    data-machine={machine}
-                  >
-                    <span className="nx-rail-status-value">{machine}</span>
-                  </button>
+                  {machine === 'Offline' && (
+                    <button
+                      type="button"
+                      aria-label={`Device details and actions: ${hostLabel}`}
+                      onClick={() => pick('device')}
+                      className="nx-rail-machine-status"
+                      data-machine={machine}
+                    >
+                      <span className="nx-rail-status-value">{machine}</span>
+                    </button>
+                  )}
                   <span className="nx-rail-hover-tools">
                     <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" title="New agent" aria-label={`New agent: ${hostLabel}`} onClick={() => pick('create')}><Plus size={14} /></button>
                     <button type="button" className="nx-rail-icon-button nx-rail-inline-plus" title="Device actions" aria-label={`More device actions: ${hostLabel}`} onClick={() => pick(panel === 'device' ? null : 'device')}><Ellipsis size={14} /></button>
@@ -1186,9 +1177,10 @@ export function ConversationRail({
                   </button>
                 </div>
                 <div className="nx-rail-agents" style={deviceOpen ? undefined : { display: 'none' }}>
-                  {unpinnedPeerAgents.length === 0 ? (
+                  {!primaryPinned && primaryCard}
+                  {primaryPinned && unpinnedPeerAgents.length === 0 ? (
                     <div className="nx-chat-rail-empty">
-                      {pinnedPeerAgents.length > 0 ? 'All specialist agents are pinned above.' : 'No specialist agents yet.'}
+                      {hiddenPeerAgents.length ? 'Visible agents are pinned above.' : 'All agents are pinned above.'}
                     </div>
                   ) : (
                     unpinnedPeerAgents.map((agent, idx) =>
@@ -1258,7 +1250,7 @@ export function ConversationRail({
                   <Archive size={14} /> Archive and start fresh
                 </button>
               ) : null}
-              <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={isPrimary} title={isPrimary ? 'Primary agent is always pinned at the top' : 'Pin this agent to the top Pinned section'} onClick={() => { updateAgentPref(agentMenuPos.agentId, { pinned: !pref.pinned }); close(); }}><Pin size={14} />{pref.pinned ? 'Unpin from top' : 'Pin to top'}</button>
+              <button type="button" className="nx-agent-ctx-item" role="menuitem" title={pref.pinned ? 'Unpin this agent' : 'Pin this agent'} onClick={() => { updateAgentPref(agentMenuPos.agentId, { pinned: !pref.pinned }); close(); }}><Pin size={14} />{pref.pinned ? 'Unpin from top' : 'Pin to top'}</button>
               <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled={!isPrimary || !onDetails} title={isPrimary ? 'Edit primary agent profile' : 'Edit peer agents from the Agents page'} onClick={() => { close(); onDetails?.(); }}><Pencil size={14} />Edit…</button>
               <button type="button" className="nx-agent-ctx-item" role="menuitem" onClick={() => { close(); pick('group'); }}><Users size={14} />Manage groups…</button>
               <button type="button" className="nx-agent-ctx-item" role="menuitem" disabled title="Custom agent sections are planned for 0.1.0">

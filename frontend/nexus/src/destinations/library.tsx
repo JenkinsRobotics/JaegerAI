@@ -1744,8 +1744,7 @@ export default function Page({gateway,go,back}:PageProps) {
         ) : (
           <>
             <header className="portal-page-header">
-              <h1><Button size="icon" variant="ghost" aria-label="Back" onClick={back}><ChevronLeft/></Button>Library</h1>
-              <p>Images, files, links and live pages your agents made or saved, all in one place.</p>
+              <Button variant="ghost" aria-label="Back" onClick={back}><ChevronLeft/>Back</Button>
             </header>
             <div className="portal-page-sticky-bar">
               {stickyPinned && <strong>Library</strong>}

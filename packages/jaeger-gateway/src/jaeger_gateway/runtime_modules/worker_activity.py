@@ -6,6 +6,8 @@ import math
 import re
 from typing import Any
 
+from ..agent_registry import resolve_agent_id
+
 _PHASES = {
     "step.model_start",
     "turn.recovery_wait",
@@ -53,14 +55,57 @@ def _direct_chat(rt: Any, role: str) -> str | None:
     return sid if meta.get("kind") == "bot_dm" and meta.get("bot_id") == role else None
 
 
+def _derive_worker_activity_state(status: str, progress: list[dict[str, Any]], *, finished_at: Any) -> str:
+    norm = str(status or "").strip().lower()
+    if norm == "running" and finished_at:
+        return "completed"
+    if norm in ("completed", "done"):
+        return "completed"
+    if norm in ("failed", "error"):
+        return "failed"
+    if norm in ("cancelled", "canceled", "stopped"):
+        return "cancelled"
+    if norm in ("paused", "pausing"):
+        return "paused"
+    if norm in ("needs_input", "waiting_approval", "blocked"):
+        return "blocked"
+    if norm == "queued":
+        return "queued"
+    if norm != "running":
+        return "idle"
+    last_ev = progress[-1].get("event") if progress else ""
+    if last_ev == "turn.complete":
+        return "completed"
+    if last_ev in ("turn.cancelled", "turn.aborted"):
+        return "cancelled"
+    if last_ev == "turn.recovery_wait":
+        return "paused"
+    if last_ev == "tool.result":
+        return "executing"
+    if last_ev == "step.model_start":
+        return "thinking"
+    return "executing"
+
+
 def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) -> dict[str, Any]:
     aid = agent["agent_id"]
     role = agent["role"]
     row = {k: agent[k] for k in _FIELDS if k in agent}
     row.setdefault("control_revision", 0)
+    row["worker_id"] = aid
+    row["owner_agent"] = resolve_agent_id(role) or str(role or "").strip().lower() or "jaeger"
+    row["is_temporary"] = str(aid).startswith("sub_")
     if agent.get("delivery_failures"):
         row["delivery_incomplete"] = True
-    row["progress"] = _recent(rt, aid)
+    progress = _recent(rt, aid)
+    row["progress"] = progress
+    activity_state = _derive_worker_activity_state(
+        str(row.get("status") or ""), progress, finished_at=row.get("finished_at")
+    )
+    row["activity_state"] = activity_state
+    # Reconcile stale "running" status when a terminal event or finish timestamp is already present.
+    if row.get("status") == "running" and activity_state in ("completed", "cancelled", "failed"):
+        row["status"] = activity_state
     profile = rt.subagents.effective_profile(aid)
     if profile:
         row.update(
@@ -73,6 +118,9 @@ def _worker_row(rt: Any, agent: dict[str, Any], chats: dict[str, str | None]) ->
     origin = meta.get("origin_session")
     if origin and rt.store.get_session(origin):
         row["origin_session"] = origin
+        row["scope"] = "conversation"
+    else:
+        row["scope"] = "global"
     if meta.get("resumed_from"):
         row["resumed_from"] = str(meta["resumed_from"])
     if role not in chats:
@@ -102,8 +150,8 @@ def worker_detail(rt: Any, agent_id: str) -> dict[str, Any]:
     if meta.get("goal_id"):
         row["goal_id"] = str(meta["goal_id"])
     row["result_ready"] = bool(rt.subagents.result_ready(aid))
-    row["can_stop"] = agent.get("status") == "running"
-    row["can_resume"] = agent.get("status") != "running"
+    row["can_stop"] = row.get("status") == "running"
+    row["can_resume"] = row.get("status") != "running"
     return {"ok": True, "subagent": row}
 
 

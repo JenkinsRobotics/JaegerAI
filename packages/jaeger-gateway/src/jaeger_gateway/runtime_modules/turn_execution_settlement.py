@@ -158,8 +158,8 @@ def chat_goal(rt: Any, session_id: str, prompt: str, images: list[str] | None) -
             "You have an owner goal to drive to a verified final deliverable. Do NOT stop after acknowledging the goal.\n"
             "1. Break the goal into concrete steps with real acceptance criteria and verification commands.\n"
             "2. If it spans multiple phases/deliverables, submit a structured plan via `propose_work_plan` (targeting Tier-1 native Jaeger agents) "
-            "or start executing step 1 immediately with your tools / Tier-1 native agents (`systems_principal`/Rivet, `reliability_auditor`/Vale, "
-            "`research_strategist`/Folio, `robotics_architect`/Caliper, `creative_producer`/Lumen).\n"
+            "or start executing step 1 immediately with your tools / Tier-1 native agents (`systems_principal`, `reliability_auditor`, "
+            "`research_strategist`, `robotics_architect`, `creative_producer`).\n"
             "3. Require actual file edits and passing test output before marking any step complete.\n\n"
             f"Goal:\n{goal_body}"
         )

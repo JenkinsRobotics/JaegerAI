@@ -50,15 +50,15 @@ export function useStatusBar(gateway: Gateway): {
       if (!alive) return;
       setPending(waiting);setMetrics(health?.statusMetrics??{});setAccount(health?.accountName??'');
       setUnread(health?.unreadNotifications??0);
-      if (execMode) setExecutionModeState(execMode);
+      setExecutionModeState(execMode);
       if(health?.workspaceCwd){liveCwd=health.workspaceCwd;setCwd(liveCwd);}
       setFacts((prev) => ({
         healthy: Boolean(health?.ok),
         version: health?.version ?? '',
         uiVersion: prev.uiVersion,
         primaryModel: routing?.primary ?? '',
-        routingMode: String(routing?.routing_mode ?? routing?.routingMode ?? prev.routingMode),
-        effort: effortFrom(routing) ?? prev.effort,
+        routingMode: String(routing?.routing_mode ?? routing?.routingMode ?? ''),
+        effort: effortFrom(routing),
         approvalsMode: approvalsLabel(health),
         monitor,
         estop,

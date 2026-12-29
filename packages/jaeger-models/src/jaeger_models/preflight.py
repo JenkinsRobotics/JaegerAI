@@ -445,12 +445,14 @@ class PreflightGate:
                 self._record_decision(decision)
                 return decision
 
-        local_fb = _resolve_local_fallback(
-            cfg,
-            explicit_fallback=local_fallback_model,
-            resolver=self._local_fallback_resolver,
-        )
-        if allow_local_fallback and local_fb:
+        local_fb = ""
+        if allow_local_fallback:
+            local_fb = _resolve_local_fallback(
+                cfg,
+                explicit_fallback=local_fallback_model,
+                resolver=self._local_fallback_resolver,
+            )
+        if local_fb:
             decision = PreflightDecision(
                 allowed=True,
                 action="force_local",

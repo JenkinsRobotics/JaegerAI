@@ -57,6 +57,12 @@ const TERMINAL_SUBAGENT_STATUSES = new Set([
   'canceled',
   'timeout',
   'timed_out',
+  'paused',
+  'blocked',
+  'needs_input',
+  'idle',
+  'offline',
+  'stalled',
 ]);
 
 function str(v: unknown): string {
@@ -74,7 +80,7 @@ export function extractHandoffEntry(row: MessageRow): HandoffEntry {
   const status = str(meta?.status) || 'handoff';
   const title = str(meta?.title);
   const firstLine = row.content.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? '';
-  const preview = (title || firstLine).slice(0, 140);
+  const preview = (title || firstLine).replace(/^\*\*|\*\*$/g, '').slice(0, 140);
   return {
     id: row.id,
     sender,
@@ -160,8 +166,29 @@ export function groupTranscriptRows(rows: readonly ChatRow[]): TranscriptSegment
 export function isSubagentActive(run: SubagentRun): boolean {
   const status = (run.status || '').trim().toLowerCase();
   if (TERMINAL_SUBAGENT_STATUSES.has(status)) return false;
-  if (run.finishedAt !== null && run.finishedAt > 0 && status !== 'running' && status !== 'working') return false;
-  return status === 'running' || status === 'working' || status === 'queued' || status === 'starting' || status === 'in_progress' || status === 'thinking' || status === 'executing' || !run.finishedAt;
+  if (run.finishedAt && run.finishedAt > 0) return false;
+  return ['running', 'working', 'in_progress', 'thinking', 'executing'].includes(status);
+}
+
+export function sessionWorkers(workers: readonly SubagentRun[], id: string | null) {
+  return workers.filter(w => !!id && (w.originSession === id || w.directSession === id));
+}
+
+export function workerKeys(workers: readonly SubagentRun[]) {
+  const keys = new Set<string>();
+  for (const w of workers) {
+    if (!isSubagentActive(w)) continue;
+    const role = (w.role || '').trim().toLowerCase();
+    const owner = String((w as { ownerAgent?: string; owner_agent?: string }).ownerAgent ?? (w as { owner_agent?: string }).owner_agent ?? '').trim().toLowerCase();
+    if (owner) keys.add(owner);
+    if (role) keys.add(role);
+    // Only include agentId when it is NOT an ephemeral sub_* worker run ID (or when no permanent role/owner exists).
+    const aid = (w.agentId || '').trim().toLowerCase();
+    if (aid && (!aid.startsWith('sub_') || (!role && !owner))) {
+      keys.add(aid);
+    }
+  }
+  return keys;
 }
 
 export function selectActiveSubagents(runs: readonly SubagentRun[]): SubagentRun[] {
@@ -195,7 +222,7 @@ export function summarizeWorkingPill(active: readonly SubagentRun[], nowMs: numb
   if (active.length === 0) return null;
   const items: WorkingSubagentItem[] = active.map((run) => ({
     agentId: run.agentId,
-    name: (run.title || run.role || run.agentId).trim(),
+    name: run.role && run.role !== 'worker' ? run.role[0].toUpperCase() + run.role.slice(1) : run.title || run.agentId,
     role: run.role || 'subagent',
     stepLabel: latestStepLabel(run),
     elapsed: formatElapsed(run.startedAt, nowMs),
@@ -210,11 +237,17 @@ export function summarizeWorkingPill(active: readonly SubagentRun[], nowMs: numb
       items,
     };
   }
-  const names = items.slice(0, 2).map((it) => it.name).join(', ');
-  const extra = items.length > 2 ? ' +' + (items.length - 2) : '';
+  const owners = new Map<string, string>();
+  for (const run of active) {
+    const role = run.role.trim();
+    const key = role && role !== 'worker' ? role.toLowerCase() : run.agentId;
+    owners.set(key, role && role !== 'worker' ? role[0].toUpperCase() + role.slice(1) : run.title || key);
+  }
+  const names = [...owners.values()].slice(0, 2).join(', ');
+  const extra = owners.size > 2 ? ' +' + (owners.size - 2) : '';
   return {
     count: items.length,
-    headline: items.length + ' bots working',
+    headline: items.length + ' tasks running',
     detail: names + extra,
     items,
   };
