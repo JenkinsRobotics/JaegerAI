@@ -54,6 +54,7 @@ export type SessionSummary = {
   agentIds?: string[];
   isDispatch?: boolean;
   isHome?: boolean;
+  workspace?: string | null;
   worktree?: string | null;
   agentId?: string | null;
   isDispatcher?: boolean;
@@ -771,6 +772,14 @@ export interface Gateway {
   recoverDeliveryLedger?(owner?: string): Promise<DeliveryLedgerRecoverResult>;
   /** P1-6: list worktree pool leases and per-state summary counts (GET /v1/system/worktrees). */
   listWorktrees?(query?: WorktreeListQuery): Promise<WorktreeListResult>;
+  /** Create and acquire a new isolated Git worktree lease for a repo/session (POST /v1/system/worktrees). */
+  acquireWorktree?(input: { repo: string; name?: string; base_ref?: string; session_id?: string }): Promise<WorktreeLease>;
+  /** Inspect Git branch and dirty files for a repo path (GET /v1/git/status). */
+  getGitStatus?(repo?: string): Promise<{ ok: boolean; repo: string; branch: string; dirty_count: number; files: Array<{ status: string; path: string }> }>;
+  /** List local Git branches for a repo path (GET /v1/git/branches). */
+  listGitBranches?(repo?: string): Promise<{ ok: boolean; repo: string; branches: Array<{ current: boolean; name: string; sha: string; subject: string }> }>;
+  /** Switch the active Git branch in a repo checkout (POST /v1/git/branch/switch). */
+  switchGitBranch?(repo: string, branch: string): Promise<{ ok: boolean; branch: string; output?: string; error?: string }>;
   /** P1-6: inspect a single worktree lease and optional working-tree diff (GET /v1/system/worktrees/{lease_id}). */
   getWorktree?(leaseId: string, query?: WorktreeDetailQuery): Promise<WorktreeDetailResult>;
   /** P1-6: create a crash-safe synthetic snapshot commit for a worktree lease (POST /v1/system/worktrees/{lease_id}/snapshot). */

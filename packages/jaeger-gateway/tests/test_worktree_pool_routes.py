@@ -8,6 +8,7 @@ from pathlib import Path
 
 from typing import Any
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -81,6 +82,7 @@ def test_worktree_pool_routes_owner_local_only(tmp_path: Path) -> None:
         async with TestClient(TestServer(app)) as client:
             for method, url in (
                 ("GET", "/v1/system/worktrees"),
+                ("POST", "/v1/system/worktrees"),
                 ("GET", "/v1/system/worktrees/wt_missing"),
                 ("POST", "/v1/system/worktrees/wt_missing/snapshot"),
                 ("POST", "/v1/system/worktrees/wt_missing/restore"),
@@ -202,6 +204,31 @@ def test_worktree_pool_routes_lifecycle_and_errors(tmp_path: Path) -> None:
         coord.close()
 
 
+def test_worktree_pool_acquire_route_creates_isolated_worktree(tmp_path: Path) -> None:
+    repo = _init_repo(tmp_path / "repo")
+    pool = WorktreePool(base_dir=tmp_path / "pool", min_free_ratio=0.0, min_free_bytes=0)
+    app, coord = _make_app(tmp_path, pool=pool)
+
+    async def _run() -> None:
+        async with TestClient(TestServer(app)) as client:
+            resp = await client.post(
+                "/v1/system/worktrees",
+                json={"repo": str(repo), "name": "ui-picker", "session_id": "sess_test_wt"},
+            )
+            assert resp.status == 201
+            body = await resp.json()
+            assert body["ok"] is True
+            lease = body["lease"]
+            assert lease["state"] == "active"
+            assert lease["owner_run"] == "sess_test_wt"
+            assert Path(lease["path"]).is_dir()
+
+    try:
+        asyncio.run(_run())
+    finally:
+        coord.close()
+
+
 def test_worktree_pool_merge_back_conflict_returns_409(tmp_path: Path) -> None:
     repo = _init_repo(tmp_path / "repo")
     pool = WorktreePool(base_dir=tmp_path / "pool", min_free_ratio=0.0, min_free_bytes=0)
@@ -234,3 +261,30 @@ def test_worktree_pool_merge_back_conflict_returns_409(tmp_path: Path) -> None:
         asyncio.run(_run())
     finally:
         coord.close()
+
+
+def test_workbench_project_accepts_managed_worktree_extra_roots(tmp_path: Path) -> None:
+    from jaeger_gateway.routes_workspace import workbench_project
+    from jaeger_gateway.tool_workspace import ToolWorkspace
+
+    repo = _init_repo(tmp_path / "repo")
+    pool_dir = tmp_path / "state" / "worktree-pool"
+    pool = WorktreePool(base_dir=pool_dir, min_free_ratio=0.0, min_free_bytes=0)
+    lease = pool.acquire(repo, owner_run="sess_wt_bind", name="bind-check")
+    tw = ToolWorkspace(repo.resolve())
+
+    # Without extra_roots, a worktree outside tool_workspace.root is rejected.
+    with pytest.raises(ValueError, match="configured workspace"):
+        workbench_project(tw, lease.path)
+
+    # With the managed worktree pool passed in extra_roots, binding succeeds.
+    bound = workbench_project(tw, lease.path, extra_roots=(pool_dir,))
+    assert Path(bound).resolve() == Path(lease.path).resolve()
+
+    # Home directory and arbitrary outside paths remain rejected even with extra_roots.
+    outside = (tmp_path / "outside").resolve()
+    outside.mkdir()
+    with pytest.raises(ValueError, match="configured workspace"):
+        workbench_project(tw, str(outside), extra_roots=(pool_dir,))
+    with pytest.raises(ValueError, match="configured workspace"):
+        workbench_project(tw, str(Path.home().resolve()), extra_roots=(pool_dir,))

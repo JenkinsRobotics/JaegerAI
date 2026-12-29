@@ -11,6 +11,7 @@ Exposes inspection and owner-local operations over the unified WorktreePool:
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -221,7 +222,32 @@ def register_worktree_pool_routes(
         emit_global(global_bus, "system.worktree_gc", payload)
         return web.json_response(payload)
 
+    async def post_worktree_acquire(request: web.Request) -> web.Response:
+        if not owner_local_only(request):
+            return web.json_response({"ok": False, "error": "Worktree creation is owner-local only."}, status=403)
+        body = await optional_json_body(request)
+        raw_repo = str(body.get("repo") or "").strip()
+        if not raw_repo:
+            return web.json_response({"ok": False, "error": "repo path is required."}, status=400)
+        owner_run = str(body.get("session_id") or body.get("owner_run") or "owner-chat").strip() or "owner-chat"
+        base_ref = str(body.get("base_ref") or "HEAD").strip() or "HEAD"
+        raw_name = str(body.get("name") or "").strip() or None
+        try:
+            lease = await asyncio.to_thread(
+                worktree_pool.acquire,
+                Path(raw_repo).expanduser().resolve(),
+                owner_run=owner_run,
+                base_ref=base_ref,
+                name=raw_name,
+            )
+        except WorktreePoolError as exc:
+            return _pool_error_response(exc)
+        payload = {"ok": True, "lease": lease.to_dict()}
+        emit_global(global_bus, "system.worktree_acquired", payload)
+        return web.json_response(payload, status=201)
+
     app.router.add_get("/v1/system/worktrees", list_worktrees)
+    app.router.add_post("/v1/system/worktrees", post_worktree_acquire)
     app.router.add_post("/v1/system/worktrees/gc", post_worktree_gc)
     app.router.add_get("/v1/system/worktrees/{lease_id}", get_worktree)
     app.router.add_post("/v1/system/worktrees/{lease_id}/snapshot", post_worktree_snapshot)

@@ -37,6 +37,8 @@ export type ComposerProps = {
   onSetEffort?: (effort: Effort) => Promise<boolean> | boolean | void;
   /** Optional pinned delegative plan/steering bar docked cleanly above the floating lens. */
   planBar?: ReactNode;
+  /** Optional workspace & worktree target bar docked flush above the composer input. */
+  workspaceBar?: ReactNode;
   /** Canonical slash commands from `GET /v1/commands` (falls back to built-in SLASH_COMMANDS). */
   commands?: ReadonlyArray<SlashCommandSpec>;
   /** Optional discovered workspace/global skills for inline `/<skill>` autocomplete anywhere in a prompt. */
@@ -91,7 +93,7 @@ const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
   { token: '/help', label: '/help', hint: 'List all slash commands', immediate: true },
 ];
 
-export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, workspaceBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
   const sid = state.sessionId;
   // BUG-015: restore this session's persisted queued messages on mount and on session switch.
   // Declared before the store subscription reads the draft so the first render already sees them.
@@ -608,6 +610,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
         </div>
       )}
       {planBar}
+      {workspaceBar}
       {slashMatches.length > 0 && (
         <div className="nx-mention-bar jg-glass-popover" role="listbox" aria-label="Slash commands">
           {slashMatches.map((c, idx) => (

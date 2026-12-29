@@ -99,11 +99,23 @@ def _allowed_target(target: Path, roots: tuple[Path, ...]) -> Path:
     raise PermissionError
 
 
-def workbench_project(workspace: ToolWorkspace | None, path: str) -> str:
-    """Bind a tool session only inside its configured root. Read grants are browse-only."""
+def workbench_project(
+    workspace: ToolWorkspace | None,
+    path: str,
+    *,
+    extra_roots: tuple[Path, ...] = (),
+) -> str:
+    """Bind a tool session only inside its configured root or managed worktree roots. Read grants are browse-only."""
     target = Path(path)
     try:
-        _allowed_target(target, _roots(workspace, None))
+        base_roots = _roots(workspace, None)
+        home = Path.home().resolve()
+        valid_extra = tuple(
+            r.resolve()
+            for r in extra_roots
+            if r and r.is_absolute() and r.resolve() != r.resolve().parent and r.resolve() != home
+        )
+        _allowed_target(target, tuple(dict.fromkeys((*base_roots, *valid_extra))))
         if os.name == "posix":
             with _open_target(target) as (_, info):
                 if not stat.S_ISDIR(info.st_mode):

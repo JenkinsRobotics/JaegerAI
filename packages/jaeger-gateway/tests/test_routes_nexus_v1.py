@@ -123,10 +123,21 @@ async def test_nexus_v1_routes_roundtrip(tmp_path: Path) -> None:
         assert resp.status == 200
         assert (await resp.json())["follow_default"] is True
 
-        # 5. Workspace cwd + approval mode + /health confirmation
+        # 5. Workspace cwd + home/root rejection + reset + approval mode + /health confirmation
+        resp = await client.put("/v1/workspace/cwd", json={"session_id": sid, "path": str(Path.home())})
+        assert resp.status == 400
+        assert "home directory" in (await resp.json())["error"].lower()
+
+        resp = await client.put("/v1/workspace/cwd", json={"session_id": sid, "path": "/"})
+        assert resp.status == 400
+
         resp = await client.put("/v1/workspace/cwd", json={"session_id": sid, "path": str(tmp_path)})
         assert resp.status == 200
         assert (await resp.json())["cwd"] == str(tmp_path.resolve())
+
+        resp = await client.put("/v1/workspace/cwd", json={"session_id": sid, "path": ""})
+        assert resp.status == 200
+        assert (await resp.json())["cwd"] == ""
 
         resp = await client.put("/v1/approvals/mode", json={"mode": "safe"})
         assert resp.status == 200

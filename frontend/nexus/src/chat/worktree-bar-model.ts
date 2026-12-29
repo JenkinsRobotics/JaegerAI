@@ -1,4 +1,4 @@
-// Pure model helpers for the Working Folder + Git Worktree selector bar over the chat tab strip.
+// Pure model helpers for the Antigravity-style Host + Working Folder + Branch/Worktree target bar.
 import type { WorktreeLease } from '../gateway/types.ts';
 
 const SELECTED_WORKTREE_PREFIX = 'jaeger.chat.worktree.';
@@ -10,6 +10,28 @@ export function folderLeafName(rawPath: string | null | undefined): string {
   return parts[parts.length - 1] || cleaned;
 }
 
+export function parentDirectory(rawPath: string | null | undefined): string | null {
+  const cleaned = (rawPath || '').trim().replace(/[\\/]+$/, '');
+  if (!cleaned || cleaned === '/' || /^[A-Za-z]:$/.test(cleaned)) return null;
+  const sep = cleaned.includes('\\') && !cleaned.includes('/') ? '\\' : '/';
+  const idx = cleaned.lastIndexOf(sep);
+  if (idx <= 0) return sep === '/' ? '/' : null;
+  return cleaned.slice(0, idx);
+}
+
+/** Normalize `git status -b` branch headers like `main...origin/main [ahead 1]` -> `main`. */
+export function cleanGitBranch(rawBranch: string | null | undefined): string {
+  const trimmed = (rawBranch || '').trim().replace(/^##\s*/, '');
+  if (!trimmed) return '';
+  const noCommits = trimmed.match(/^No commits yet on\s+(.+)$/i);
+  if (noCommits) return noCommits[1].trim();
+  const initial = trimmed.match(/^Initial commit on\s+(.+)$/i);
+  if (initial) return initial[1].trim();
+  if (/^HEAD\s*\(no branch\)/i.test(trimmed)) return 'detached HEAD';
+  const beforeTracking = trimmed.split('...')[0].trim();
+  return beforeTracking.split(/\s+\[/)[0].trim();
+}
+
 export function formatWorktreeLabel(lease: Pick<WorktreeLease, 'branch' | 'lease_id'>): string {
   const branch = (lease.branch || '').trim();
   return branch || lease.lease_id;
@@ -18,6 +40,40 @@ export function formatWorktreeLabel(lease: Pick<WorktreeLease, 'branch' | 'lease
 export function shortSha(sha: string | null | undefined): string {
   const trimmed = (sha || '').trim();
   return trimmed ? trimmed.slice(0, 7) : '';
+}
+
+function normalizePath(raw: string | null | undefined): string {
+  return (raw || '').trim().replace(/[\\/]+$/, '');
+}
+
+/** Detect if the active session workspace path is inside an existing non-released worktree lease. */
+export function detectWorktreeForPath(
+  workspacePath: string | null | undefined,
+  leases: ReadonlyArray<WorktreeLease>,
+): WorktreeLease | null {
+  const target = normalizePath(workspacePath);
+  if (!target) return null;
+  for (const lease of leases) {
+    if (lease.state === 'released') continue;
+    const lp = normalizePath(lease.path);
+    if (!lp) continue;
+    if (target === lp || target.startsWith(lp + '/') || target.startsWith(lp + '\\')) {
+      return lease;
+    }
+  }
+  return null;
+}
+
+/** Build the compact Antigravity-style branch & mode label (`feat/foo · local` or `wt-fix · worktree`). */
+export function formatBranchModeLabel(
+  branch: string | null | undefined,
+  activeWorktree: Pick<WorktreeLease, 'branch' | 'lease_id'> | null,
+): { label: string; mode: 'worktree' | 'local' } {
+  if (activeWorktree) {
+    return { label: formatWorktreeLabel(activeWorktree), mode: 'worktree' };
+  }
+  const clean = cleanGitBranch(branch);
+  return { label: clean || 'Main checkout', mode: 'local' };
 }
 
 export function summarizeWorktreePool(leases: ReadonlyArray<WorktreeLease>): {

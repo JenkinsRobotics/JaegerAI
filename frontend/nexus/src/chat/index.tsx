@@ -504,10 +504,12 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   );
 
   // Sync active session to Apple Handoff (iPhone/iPad -> Mac)
-  const activeSessionTitle = useMemo(() => {
-    const found = state.sessions.find((s) => s.sessionId === state.sessionId);
-    return found?.title || 'Jaeger Session';
-  }, [state.sessions, state.sessionId]);
+  const activeSession = useMemo(
+    () => state.sessions.find((s) => s.sessionId === state.sessionId) ?? null,
+    [state.sessions, state.sessionId],
+  );
+  const activeSessionTitle = activeSession?.title || 'Jaeger Session';
+  const activeSessionWorkspace = activeSession?.workspace ?? null;
 
   useEffect(() => {
     if (state.sessionId) {
@@ -632,20 +634,6 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         </WelcomeOptions>
       )}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
-        {!simple && (
-          <WorkspaceWorktreeBar
-            gateway={gateway}
-            sessionId={state.sessionId}
-            sessionDiff={sessionDiff}
-            offline={offline}
-            onOpenFiles={() => {
-              if (view?.openPanel && view.wide) view.openPanel('files');
-              else setDrawer('files');
-            }}
-            onOpenReview={handleOpenReview}
-            onToggleBrowser={onTogglePane}
-          />
-        )}
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
@@ -722,6 +710,28 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
               onProceedPlan={(planId) => handleMovePlan(planId, 'run')}
               onDismissPlan={(planId) => handleMovePlan(planId, 'dismiss')}
               estopActive={estopActive}
+            />
+          }
+          workspaceBar={
+            <WorkspaceWorktreeBar
+              gateway={gateway}
+              sessionId={state.sessionId}
+              sessionWorkspace={activeSessionWorkspace}
+              sessionDiff={sessionDiff}
+              offline={offline}
+              placement="composer"
+              onOpenFiles={() => {
+                if (view?.openPanel && view.wide) view.openPanel('files');
+                else setDrawer('files');
+              }}
+              onOpenReview={handleOpenReview}
+              onToggleBrowser={!simple ? onTogglePane : undefined}
+              onWorkspaceChanged={() => {
+                void controller.refreshSessions();
+                if (state.sessionId) {
+                  void controller.getSessionDiff(state.sessionId).then(setSessionDiff).catch(() => {});
+                }
+              }}
             />
           }
         />

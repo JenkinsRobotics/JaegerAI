@@ -598,9 +598,20 @@ def _register_footer_workspace_and_approval_routes(
             return body
         sid = str(body.get("session_id") or "").strip()
         raw_path = str(body.get("path") or "").strip()
-        if not sid or not raw_path:
-            return web.json_response({"ok": False, "error": "session_id and path are required."}, status=400)
+        if not sid:
+            return web.json_response({"ok": False, "error": "session_id is required."}, status=400)
+        if not raw_path:
+            updated = store.update_session_preferences(sid, model=None, workspace="")
+            if not updated:
+                return web.json_response({"ok": False, "error": "session not found"}, status=404)
+            return web.json_response({"ok": True, "session_id": sid, "cwd": ""})
         resolved = Path(raw_path).expanduser().resolve()
+        home_dir = Path.home().resolve()
+        if resolved == home_dir or resolved == resolved.parent:
+            return web.json_response(
+                {"ok": False, "error": "Choose a project folder (not your home directory or filesystem root)."},
+                status=400,
+            )
         if not await asyncio.to_thread(resolved.is_dir):
             return web.json_response({"ok": False, "error": "Selected workspace folder does not exist."}, status=400)
         updated = store.update_session_preferences(sid, model=None, workspace=str(resolved))

@@ -305,11 +305,19 @@ class CanonicalRpcAuthority:
             "extensions": self._extensions_provider() if self._extensions_provider and caller.is_owner else [],
         }
 
+    def _managed_worktree_roots(self) -> tuple[Path, ...]:
+        roots: list[Path] = []
+        db_path = getattr(self._store, "db_path", None)
+        if db_path is not None:
+            roots.append(Path(db_path).parent / "worktree-pool")
+        roots.append(Path.home() / ".cache" / "jaeger" / "worktrees")
+        return tuple(roots)
+
     def _bind_workspace(self, caller: CallerContext, path: str) -> str:
         if not caller.is_owner_local:
             raise ContractValidationError(4003, "Changing projects requires a local owner.", field_path="workspace")
         try:
-            return workbench_project(self._tool_workspace, path)
+            return workbench_project(self._tool_workspace, path, extra_roots=self._managed_worktree_roots())
         except ValueError as exc:
             raise ContractValidationError(4000, str(exc), field_path="workspace") from exc
 
@@ -509,7 +517,11 @@ class CanonicalRpcAuthority:
             return self._refuse_submit(params, "agent_unavailable")
         try:
             if session.get("workspace"):
-                workbench_project(self._tool_workspace, session["workspace"])
+                workbench_project(
+                    self._tool_workspace,
+                    session["workspace"],
+                    extra_roots=self._managed_worktree_roots(),
+                )
             validated = validate_canonical_submission(
                 prompt=params.prompt,
                 attachments=params.attachments,

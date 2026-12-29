@@ -144,6 +144,8 @@ export function toSessionSummary(row: unknown): SessionSummary | null {
       if (ids.length > 0) summary.agentIds = ids;
     }
   }
+  const workspace = typeof row.workspace === 'string' && row.workspace.trim() ? row.workspace.trim() : undefined;
+  if (workspace !== undefined) summary.workspace = workspace;
   if (Object.hasOwn(row, 'worktree')) {
     summary.worktree = typeof row.worktree === 'string' && row.worktree.trim() ? row.worktree.trim() : null;
   }
@@ -1169,7 +1171,7 @@ export class RestClient {
     },
     change:async(session_id,path)=>{
       const r=await this.call<Json>('PUT','/v1/workspace/cwd',{session_id,path});
-      if(r.session_id!==session_id||!text(r.cwd))throw Error();return text(r.cwd);
+      if(r.session_id!==session_id||(path.trim()&&!text(r.cwd)))throw Error();return text(r.cwd);
     },
     reveal:async path=>{const r=await this.call<Json>('POST','/v1/workspace/reveal',{path});if(r.ok!==true)throw Error();},
     approval:async mode=>{
@@ -3572,6 +3574,66 @@ export class RestClient {
     return {
       recovered: num(data.recovered) ?? 0,
       stats: toDeliveryLedgerStats(data.stats),
+    };
+  }
+
+  /** Create and acquire a new isolated Git worktree lease for a repo/session (POST /v1/system/worktrees). */
+  async acquireWorktree(input: { repo: string; name?: string; base_ref?: string; session_id?: string }): Promise<WorktreeLease> {
+    const data = await this.call<Json>('POST', '/v1/system/worktrees', {
+      repo: input.repo,
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.base_ref ? { base_ref: input.base_ref } : {}),
+      ...(input.session_id ? { session_id: input.session_id } : {}),
+    });
+    const lease = toWorktreeLease(data.lease);
+    if (!lease) {
+      throw new GatewayHttpError('Malformed worktree lease response.', 500);
+    }
+    return lease;
+  }
+
+  /** Inspect Git branch and dirty files for a repo path (GET /v1/git/status). */
+  async getGitStatus(repo?: string): Promise<{ ok: boolean; repo: string; branch: string; dirty_count: number; files: Array<{ status: string; path: string }> }> {
+    const qs = repo && repo.trim() ? '?repo=' + encodeURIComponent(repo.trim()) : '';
+    const data = await this.call<Json>('GET', '/v1/git/status' + qs);
+    const files = Array.isArray(data.files)
+      ? data.files.filter(isRecord).map((f) => ({ status: text(f.status), path: text(f.path) }))
+      : [];
+    return {
+      ok: data.ok !== false,
+      repo: text(data.repo),
+      branch: text(data.branch),
+      dirty_count: num(data.dirty_count) ?? files.length,
+      files,
+    };
+  }
+
+  /** List local Git branches for a repo path (GET /v1/git/branches). */
+  async listGitBranches(repo?: string): Promise<{ ok: boolean; repo: string; branches: Array<{ current: boolean; name: string; sha: string; subject: string }> }> {
+    const qs = repo && repo.trim() ? '?repo=' + encodeURIComponent(repo.trim()) : '';
+    const data = await this.call<Json>('GET', '/v1/git/branches' + qs);
+    const branches = Array.isArray(data.branches)
+      ? data.branches
+          .filter(isRecord)
+          .map((b) => ({
+            current: Boolean(b.current),
+            name: text(b.name),
+            sha: text(b.sha),
+            subject: text(b.subject),
+          }))
+          .filter((b) => Boolean(b.name))
+      : [];
+    return { ok: data.ok !== false, repo: text(data.repo), branches };
+  }
+
+  /** Switch the active Git branch in a repo checkout (POST /v1/git/branch/switch). */
+  async switchGitBranch(repo: string, branch: string): Promise<{ ok: boolean; branch: string; output?: string; error?: string }> {
+    const data = await this.call<Json>('POST', '/v1/git/branch/switch', { repo, branch });
+    return {
+      ok: data.ok === true,
+      branch: text(data.branch, branch),
+      output: typeof data.output === 'string' ? data.output : undefined,
+      error: typeof data.error === 'string' ? data.error : undefined,
     };
   }
 
