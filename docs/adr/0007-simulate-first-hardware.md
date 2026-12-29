@@ -1,7 +1,7 @@
 # 0007. Simulate-first hardware
 
-- **Status:** Accepted in code; the date of the decision is not recorded in the sources checked
-- **Date:** date not recorded
+- **Status:** Accepted in code
+- **Date:** Decision date not recorded. Git evidence: hardware safety code appears in `081a38dbd` (2026-11-25); `rehearse_clip()` appears in `1d404216d` (2026-12-08).
 - **Sources:** [`docs/architecture/PACKAGE_OWNERSHIP.md`](../architecture/PACKAGE_OWNERSHIP.md); [`AGENTS.md`](../../AGENTS.md) Golden Rule 6; hardware and choreography source.
 
 ## Context
@@ -16,7 +16,7 @@ Hardware behaviour is exercised in simulation first. `jaeger-hardware` ships sim
 
 - Motion logic can be developed and tested without attached hardware.
 - E-Stop latches `~/.jaeger/droid/estop.lock` and blocks actuation fail-closed.
-- No source checked here records when "simulate first" was decided, so no date is claimed.
+- These commits show when the code appears, not when the policy was decided. No source checked here records when "simulate first" was decided, so no date is claimed.
 
 ## Evidence in the code
 

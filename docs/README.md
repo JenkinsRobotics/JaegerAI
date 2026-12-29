@@ -42,14 +42,17 @@ Operator instructions live in the root [README](../README.md); contributor workf
 Stale plans, comparison essays, and dated status handoffs were deleted from the
 active tree so they stop competing with PRODUCT.md. Git history still has them.
 
-Removed examples: `AGENT_*_PLAN*.md`, `MASTER_IMPLEMENTATION_PLAN.md`,
-`STATUS-2026-11-01.md`, `RELEASE_AUDIT_2026-11-01.md`, UI comparison essays,
-`WEBUI_PRODUCTION_PLAN.md`, `IDE_AGENT_PROMPT.md`, and similar dated ledgers.
+Historical note: documents removed from the active tree include the master implementation
+plan, the November 1 status report, the November 1 release audit, the WebUI production
+plan and the IDE agent prompt, among others. They are no longer present as files; Git
+history still has them.
 
-Component docs stay with their code: [JaegerAgent](../packages/jaeger-agent/README.md),
-[JaegerOS](../packages/jaeger-os/README.md),
-[IDE client](../jaeger_ai/interfaces/ide/README.md),
-and the repo map in [architecture/STRUCTURE.md](architecture/STRUCTURE.md).
+The former separate agent and OS packages, and the former IDE client, have since been
+removed. The repo's current components for these areas are: [core agent loop](../packages/jaeger-loop/README.md),
+[Gateway](../packages/jaeger-gateway/README.md),
+[editor integration (ACP)](../packages/jaeger-acp/README.md),
+[IDE chat design](design/SPEC-02-ide-chat.md), and the repo map in
+[architecture/STRUCTURE.md](architecture/STRUCTURE.md).
 The subagent result contract is [subagent-contract.md](subagent-contract.md).
 
 On 2026-11-11 every remaining document that no code, build, install step or

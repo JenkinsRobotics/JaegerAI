@@ -1,7 +1,7 @@
 # 0008. Camera frames stay local
 
 - **Status:** Accepted as a trust goal; enforcement across every path is not audited here
-- **Date:** date not recorded
+- **Date:** Decision date not recorded. Git evidence: the on-device rule for raw audio and video is recorded in `docs/TRUST.md` at `836ab7aed` (2026-10-26).
 - **Sources:** [`docs/TRUST.md`](../TRUST.md) ("Stays on device / NAS, always: Raw audio and video, camera and microphone feeds"); [`AGENTS.md`](../../AGENTS.md) Golden Rule 4.
 
 ## Context

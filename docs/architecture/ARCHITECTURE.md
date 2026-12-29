@@ -5,6 +5,19 @@
 
 ---
 
+## Which architecture document to use
+
+This document is the canonical master specification: system topology, the authoritative
+owner of each fact, the Section 8 backend module catalog, and the rules for placing new code.
+Update it when an architectural boundary or module changes.
+
+The root [ARCHITECTURE.md](../../ARCHITECTURE.md) is the quick reference map of the current
+source tree: a short overview, the frontend and backend boundary rules, key entry points for
+each package, and the everyday edit and verification commands.
+It is the canonical reference for the quick package-entry-point map and the file-health limits.
+When the two describe the same boundary differently, reconcile the root map with this
+specification in the same change, after checking the source.
+
 ## 1. End-to-End Master System Architecture
 
 ### Status Legend

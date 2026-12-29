@@ -4,6 +4,25 @@ The agent loop, contracts, models, tools, policy, reliability, events and checkp
 
 [Module index](README.md) · [Docs index](../README.md)
 
+## Data flow
+
+1. The Gateway turn runner ([`packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_runner.py`](../../packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/turn_runner.py)) builds the turn context, using [`packages/jaeger-gateway/src/jaeger_gateway/prompt_composer.py`](../../packages/jaeger-gateway/src/jaeger_gateway/prompt_composer.py) for the layered prompt, and starts the `jaeger-loop` agent loop.
+2. [`packages/jaeger-loop/src/jaeger_loop/turn.py`](../../packages/jaeger-loop/src/jaeger_loop/turn.py) runs a single turn with per-turn budgets, evidence and middleware. [`packages/jaeger-loop/src/jaeger_loop/loop.py`](../../packages/jaeger-loop/src/jaeger_loop/loop.py) uses only contract ports for models, tools, memory, reliability and events.
+3. Before an outgoing provider call, [`packages/jaeger-models/src/jaeger_models/preflight.py`](../../packages/jaeger-models/src/jaeger_models/preflight.py) checks provider cooldowns, the circuit breaker and budget limits.
+4. Model tool proposals are normalized by [`packages/jaeger-loop/src/jaeger_loop/tool_calls.py`](../../packages/jaeger-loop/src/jaeger_loop/tool_calls.py). The authority kernel, [`packages/jaeger-authority/src/jaeger_authority/engine.py`](../../packages/jaeger-authority/src/jaeger_authority/engine.py), makes fail-closed policy decisions before actions. Read-only tool calls can run concurrently; mutating calls are serialized.
+5. [`packages/jaeger-loop/src/jaeger_loop/quality_gate.py`](../../packages/jaeger-loop/src/jaeger_loop/quality_gate.py) inspects modified Python files before a turn completes, and [`packages/jaeger-loop/src/jaeger_loop/verification_receipt.py`](../../packages/jaeger-loop/src/jaeger_loop/verification_receipt.py) records runner-generated evidence separately from the model's own description. The Gateway tracks file changes with the checkpoints package ([`packages/jaeger-checkpoints/src/jaeger_checkpoints/shadow_manager.py`](../../packages/jaeger-checkpoints/src/jaeger_checkpoints/shadow_manager.py)).
+
+## Failure modes & where to look
+
+| Failure | Where to look |
+| --- | --- |
+| Model provider is rate-limited, out of credits, signed out or offline | Run `./jaeger model routing check --live`. Check [`packages/jaeger-models/src/jaeger_models/preflight.py`](../../packages/jaeger-models/src/jaeger_models/preflight.py) and [`packages/jaeger-models/src/jaeger_models/fallback_chain.py`](../../packages/jaeger-models/src/jaeger_models/fallback_chain.py). Transient failures retry only the single provider call: [`packages/jaeger-loop/src/jaeger_loop/auto_recovery.py`](../../packages/jaeger-loop/src/jaeger_loop/auto_recovery.py). |
+| Turn hangs or never ends | [`packages/jaeger-loop/src/jaeger_loop/liveness.py`](../../packages/jaeger-loop/src/jaeger_loop/liveness.py) aborts wedged turns; [`packages/jaeger-loop/src/jaeger_loop/backstop.py`](../../packages/jaeger-loop/src/jaeger_loop/backstop.py) and [`packages/jaeger-loop/src/jaeger_loop/budget.py`](../../packages/jaeger-loop/src/jaeger_loop/budget.py) bound the turn; [`packages/jaeger-loop/src/jaeger_loop/interrupt.py`](../../packages/jaeger-loop/src/jaeger_loop/interrupt.py) handles cancellation. |
+| Tool call is refused or behaves unexpectedly | Check policy in [`packages/jaeger-authority/src/jaeger_authority/engine.py`](../../packages/jaeger-authority/src/jaeger_authority/engine.py), approvals in [`packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/approval_policy.py`](../../packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/approval_policy.py), and tool dispatch in [`packages/jaeger-loop/src/jaeger_loop/safety.py`](../../packages/jaeger-loop/src/jaeger_loop/safety.py). List enabled tools with `./jaeger tools`. |
+| Agent says work is done but evidence disagrees | Check [`packages/jaeger-loop/src/jaeger_loop/verification_receipt.py`](../../packages/jaeger-loop/src/jaeger_loop/verification_receipt.py) and the Live Work receipts served by [`packages/jaeger-gateway/src/jaeger_gateway/routes_work_live.py`](../../packages/jaeger-gateway/src/jaeger_gateway/routes_work_live.py). |
+| Need to review or undo file changes | [`packages/jaeger-checkpoints/src/jaeger_checkpoints/shadow_manager.py`](../../packages/jaeger-checkpoints/src/jaeger_checkpoints/shadow_manager.py) provides shadow-Git checkpoints and rollback. |
+| Unexpected error during a turn | Read `~/.jaeger/logs/gateway.log` and run `./jaeger doctor --json` and `./jaeger status`. |
+
 ## `jaeger-contracts`
 
 **What it does.** Zero-dependency SPI ports, wire envelopes, completion, status and live-work types.
