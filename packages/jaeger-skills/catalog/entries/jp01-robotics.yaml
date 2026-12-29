@@ -1,0 +1,13 @@
+id: jp01-robotics
+name: Jenkins Robotics — JP01 Droid & Robotics Stack
+version: 0.1.0
+sha256: f24df53ab69c8f2a3300c0e5ad482092a077535277dc747270793e225e4bc89b
+source: in-tree:extensions/jenkins-robotics/jp01-robotics
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: connectors
+entry: extension.py
+description: Connects Jaeger to the 10 JP01 robot, firmware, JROS, arena simulation,
+  avatar, LED matrix, studio, and Arduino/servo driver repositories.

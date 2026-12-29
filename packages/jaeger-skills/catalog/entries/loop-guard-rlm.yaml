@@ -1,0 +1,14 @@
+id: loop-guard-rlm
+name: Loop Guard & RLM Chunk Planner
+version: 0.1.0
+sha256: 8e549068bd2a86b06f30fb477d116bac531a1596c5fd6d619a7ff66ddb2b2372
+source: in-tree:extensions/openjarvis/loop-guard-rlm
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: orchestration
+entry: extension.py
+description: Detects repeated tool-call loops, A<->B oscillation, and no-progress
+  streaks with recovery hints, and plans overlapping bounded map-reduce chunks for
+  huge text/log payloads.

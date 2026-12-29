@@ -1,0 +1,14 @@
+id: desk-companion-choreography
+name: Desk Companion Expressive Choreography (Fail-Closed)
+version: 0.1.0
+sha256: d07c1be4d29bfd05bc7fdf621614d2773e7dd3123734162b4e4ff88271004475
+source: in-tree:extensions/voice-companion/desk-companion-choreography
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: orchestrator
+entry: extension.py
+description: Fail-closed symbolic desk-robot head, antenna, nod, and idle breathing
+  keyframe planner with strict angular bounds clamping and E-Stop gating. Zero hardware
+  activation.

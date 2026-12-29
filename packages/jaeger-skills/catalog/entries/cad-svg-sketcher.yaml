@@ -1,0 +1,13 @@
+id: cad-svg-sketcher
+name: 1:1 mm Parametric CAD SVG Sketcher
+version: 0.1.0
+sha256: 6974faab014e09ff60753aef08eeb4f904b7e3c9db18a3f89fdb1a79c09845dd
+source: in-tree:extensions/salvaged/cad-svg-sketcher
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: engineering
+entry: extension.py
+description: Generates 1:1 millimetre dimensioned SVG engineering sketches (Fusion
+  360 / Onshape / FreeCAD importable) across 7 parametric mechanical part templates.

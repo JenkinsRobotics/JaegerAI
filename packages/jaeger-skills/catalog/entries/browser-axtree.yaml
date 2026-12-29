@@ -1,0 +1,13 @@
+id: browser-axtree
+name: Browser AXTree Grounding Compressor
+version: 0.1.0
+sha256: 55e6acd2c9ecb5b2a3e040bda73a5290067558777289f22bd7f7bb93651d1646
+source: in-tree:extensions/openjarvis/browser-axtree
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: browser
+entry: extension.py
+description: Compresses verbose browser accessibility trees into compact numbered
+  interactive reference lists, dropping decorative and empty nodes to cut token overhead.

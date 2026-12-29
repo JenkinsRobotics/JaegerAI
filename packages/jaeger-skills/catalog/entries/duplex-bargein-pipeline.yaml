@@ -1,0 +1,13 @@
+id: duplex-bargein-pipeline
+name: Duplex Voice Turn-Taking & Barge-In Pipeline
+version: 0.1.0
+sha256: f2d1fcd74b9832b5ccc5a4b7e19beba6e0da4174b7a4d7593d22c10f8ac6391e
+source: in-tree:extensions/voice-companion/duplex-bargein-pipeline
+license: BSD-2-Clause AND Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: speech
+entry: extension.py
+description: In-process duplex voice turn state machine with VAD energy/silence transitions,
+  sub-5ms barge-in TTS generation invalidation, and offline local stop-intent matching.

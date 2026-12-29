@@ -1,0 +1,13 @@
+id: streaming-speech-queue
+name: Streaming Sentence TTS Chunker & Interruptible Queue
+version: 0.1.0
+sha256: b148742c524a59668a16968891fdd136a3292ec1c6bd3511cbdd4f5e86a904e3
+source: in-tree:extensions/voice-companion/streaming-speech-queue
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: speech
+entry: extension.py
+description: Incremental LLM-to-TTS sentence-boundary chunker (abbreviation/decimal/markdown/code-block
+  aware) paired with a generation-tagged interruptible utterance FIFO queue.

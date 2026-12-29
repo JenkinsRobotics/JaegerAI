@@ -1,0 +1,13 @@
+id: jenkins-studio-templates
+name: Jenkins Robotics — Studio, Web & Project Templates
+version: 0.1.0
+sha256: 2f564edcb7efc393a840683a46d8de9e70215872ba146fba8ca768323153372f
+source: in-tree:extensions/jenkins-robotics/jenkins-studio-templates
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: connectors
+entry: extension.py
+description: Connects Jaeger to the 8 Jenkins Robotics studio, website, GitHub Pages,
+  and engineering/software project template repositories.

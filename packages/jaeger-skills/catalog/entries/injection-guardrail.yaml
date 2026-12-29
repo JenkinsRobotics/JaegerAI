@@ -1,0 +1,14 @@
+id: injection-guardrail
+name: Prompt Injection Guardrail & Data Boundary Auditor
+version: 0.1.0
+sha256: 2b1f1de43a574834eab534d200330851af7d396d87c38551af21bd07f896f07e
+source: in-tree:extensions/openjarvis/injection-guardrail
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: security
+entry: extension.py
+description: Detects prompt injection, chat-template delimiter spoofing, shell/exfiltration
+  directives, and jailbreak markers, and audits static configuration data boundaries
+  without reading private user content.

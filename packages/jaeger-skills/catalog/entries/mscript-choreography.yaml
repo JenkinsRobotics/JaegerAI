@@ -1,0 +1,13 @@
+id: mscript-choreography
+name: MochiScript Choreography Engine
+version: 0.1.0
+sha256: 09a949cd12bd246a4e0685031b1c8cc4aa9f4c0fb718edddd94e82c5edfee270
+source: in-tree:extensions/salvaged/mscript-choreography
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: choreography
+entry: extension.py
+description: Parses, validates, and deterministically simulates MochiScript v3.0 (.mscript)
+  procedural animation and multi-track choreography scripts with runaway-loop protection.

@@ -1,0 +1,14 @@
+id: personal-sync-rag
+name: Personal Incremental Sync & Hybrid RAG
+version: 0.1.0
+sha256: 717d69c213e5fbbdd05b2ac792a4d8b87caa6c282b54a4227731cdf184453e2a
+source: in-tree:extensions/openjarvis/personal-sync-rag
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: knowledge
+entry: extension.py
+description: SQLite WAL incremental sync engine with pre-fetch watermark cursors,
+  FTS5 BM25 + metadata/recency Reciprocal Rank Fusion, and a local Markdown/Obsidian
+  folder connector.

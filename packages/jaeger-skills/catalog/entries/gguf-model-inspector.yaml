@@ -1,0 +1,13 @@
+id: gguf-model-inspector
+name: GGUF Binary Metadata & 32 GB Memory Inspector
+version: 0.1.0
+sha256: 3ad2f4387394e8a97efe3e1d054b6ce0de91e602b7217d4d92fcbecaccc4db44
+source: in-tree:extensions/salvaged/gguf-model-inspector
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: models
+entry: extension.py
+description: Pure-stdlib GGUF v2/v3 binary header, KV metadata, and tensor quantization
+  inspector with Apple Silicon 32 GB unified memory and KV-cache footprint estimation.

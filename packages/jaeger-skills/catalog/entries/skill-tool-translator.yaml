@@ -1,0 +1,14 @@
+id: skill-tool-translator
+name: Skill Tool Translator
+version: 0.1.0
+sha256: 3d1e47321d43e7c0be8db4016d3aff7a5fdd85300e0b2001f51088747524be84
+source: in-tree:extensions/openjarvis/skill-tool-translator
+license: Apache-2.0
+review_status: reviewed
+reviewer: shuwalker
+reviewed_at: '2026-12-28'
+category: skills
+entry: extension.py
+description: Rewrites foreign Claude Code, Hermes, and OpenClaw tool references into
+  JaegerAI canonical tool names across skill markdown bodies and YAML allowed-tools
+  headers.
