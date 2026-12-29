@@ -1,6 +1,0 @@
-
-[oww]
-openwakeword>=0.6
-
-[sherpa]
-sherpa-onnx>=1.10

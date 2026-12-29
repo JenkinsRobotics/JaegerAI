@@ -1,7 +1,0 @@
-Metadata-Version: 2.4
-Name: jaeger-acp
-Version: 0.1.0
-Summary: Agent Client Protocol (ACP) v1 JSON-RPC stdio server and client adapter, login-shell PATH hydration, git worktree isolation & cross-agent fallback bridge
-License-Expression: Apache-2.0
-Requires-Python: >=3.11
-Requires-Dist: jaeger-models
