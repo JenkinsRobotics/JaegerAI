@@ -1,18 +1,19 @@
-# Getting Started with Jaeger AI (`0.0.9`)
+# Getting started with Jaeger AI (`0.0.9`)
 
-This guide covers installing Jaeger AI on an Apple Silicon Mac (including headless Mac Studio hosts), connecting securely from a MacBook browser without remote desktop, configuring models, verifying security, and recovering from issues.
+This guide takes you from a fresh checkout to a verified, running Jaeger: install, first run, the Mac app, the WebUI, and verification. Commands were checked against the launcher [`jaeger`](../jaeger), the dispatcher [`jaeger_ai/cli.py`](../jaeger_ai/cli.py), [`install.sh`](../install.sh) and [`scripts/setup.sh`](../scripts/setup.sh) at `0.0.9-dev`.
 
----
+Next: [module guides](modules/README.md) · [architecture decisions](adr/README.md) · [docs index](README.md).
 
 ## 1. Prerequisites
 
-- **Apple Silicon Mac** (macOS 14+ recommended; 16–32 GB unified memory for local MLX/oMLX models) or **Linux / Windows** for Jaeger Core.
-- **Node.js 22+** and **Python 3.11 or 3.12** (installed automatically or via `uv` by `./install.sh`).
-- **Optional:** [Tailscale](https://tailscale.com) for private HTTPS access from a MacBook or mobile device, and `oMLX` for local Apple Silicon inference.
+- **Apple Silicon Mac** for the Mac app and local MLX/oMLX models. Jaeger Core also runs on Linux and Windows.
+- **Python 3.11 or 3.12.** Setup stops with a clear message if neither is found.
+- **Node.js and npm** for the full profile, which builds the Nexus WebUI. Pass `--skip-ui` to install the backend only.
+- **Optional:** [Tailscale](https://tailscale.com) for private access from another device (section 7).
 
----
+## 2. Install
 
-## 2. Installation (Host Machine)
+From a developer checkout:
 
 ```bash
 git clone https://github.com/JenkinsRobotics/JaegerAI.git
@@ -20,83 +21,119 @@ cd JaegerAI
 bash ./install.sh --profile full
 ```
 
-What this installs (zero runtime junk inside the repo):
-- Python virtual environment: `~/.jaeger/venv`
-- Runtime state, SQLite WAL databases, and config: `~/.jaeger/`
-- Immutable production Nexus WebUI builds: `~/.cache/jaeger/web/current`
-- Native macOS menu/wrapper app: `~/Applications/JaegerAI.app`
+`./install.sh` runs [`scripts/setup.sh`](../scripts/setup.sh). Profiles are `core`, `business`, `companion`, `droid` and `full` (the default). `./jaeger setup --profile full` runs the same script once the environment exists.
 
-Set your portal login and start the Gateway:
+Where things go (nothing runtime-related is written inside the repo):
+
+| What | Where |
+| --- | --- |
+| Python environment | `~/.jaeger/venv` (`~/.jaeger/core-venv` for the `core` profile) |
+| Runtime state, databases and config | `~/.jaeger/` |
+| Built Nexus WebUI | `~/.cache/jaeger/web/current` |
+| Mac app built by `./jaeger app` | `~/.cache/jaeger/macos/<revision>/JaegerAI.app` |
+| Mac app installed by the downloaded Mac release | `~/Applications/JaegerAI.app` |
+
+Setup ends by running `jaeger doctor` and printing the first-run commands.
+
+## 3. First run
 
 ```bash
-./jaeger web-password    # Creates or updates ~/.jaeger/web-login.key (optional if reusing an existing configured portal login)
-./jaeger start           # Starts the Gateway on http://127.0.0.1:33418
-./jaeger doctor          # Verifies packages, WebUI artifact, and live /health
+./jaeger web-password    # set or change the web login (stored under the state directory)
+./jaeger start           # start the Gateway and serve the installed WebUI on http://127.0.0.1:33418
+./jaeger onboard         # 30-second Day-1 wizard: identity, hybrid model routing and first goal
+./jaeger ask "hello"     # one prompt against the live Gateway
 ```
 
----
+Useful daily commands, all listed by `./jaeger help`:
 
-## 3. Headless Mac Studio Setup & MacBook Browser Access
+| Command | What it does |
+| --- | --- |
+| `./jaeger status` | Live Gateway, memory, Mind Loop, Droid and Minecraft status |
+| `./jaeger doctor [--json]` | Verify packages, binaries, the WebUI and the live Gateway |
+| `./jaeger model [id \| routing ...]` | List models, switch the active model, configure routing tiers |
+| `./jaeger model routing check [--live]` | Inspect routes and optionally probe provider replies |
+| `./jaeger channels setup` | Optional: connect Telegram, Discord, Slack or iMessage |
+| `./jaeger stop` / `./jaeger restart` | Stop or restart the Gateway cleanly |
+| `./jaeger core` | Start the portable Jaeger Core API (no WebUI, optional workers disabled) |
 
-Jaeger AI is designed to run on a headless Mac Studio while you work daily from a MacBook browser—without needing Screen Sharing or a permanently attached monitor, keyboard, or mouse.
+## 4. The Mac app
 
-### Expose Nexus privately over Tailscale Serve (never public internet)
+```bash
+./jaeger app
+```
 
-On the Mac Studio host:
+On macOS, `./jaeger app` builds the Nexus WebUI if it is missing (needs npm), starts the Gateway through the launchd stack, checks that the Gateway serves the WebUI, builds `JaegerAI.app` under `~/.cache/jaeger/macos/` and opens it. The app is a thin Swift menu bar shell ([`apps/macos/`](../apps/macos/)) that loads the same WebUI in a `WKWebView`. On other systems it exits and points you to `./jaeger open`.
+
+The downloaded Mac release uses [`Install Jaeger AI.command`](<../Install Jaeger AI.command>), which installs `~/Applications/JaegerAI.app`. In a developer checkout, that installer runs `./install.sh --profile full` and then `./jaeger app`. Signing and notarization are covered in [macos-signing.md](macos-signing.md).
+
+## 5. The WebUI
+
+```bash
+./jaeger open            # open the installed WebUI in your browser
+```
+
+The Nexus WebUI ([`frontend/nexus/`](../frontend/nexus/)) is served by the Gateway on the same origin, `http://127.0.0.1:33418`, so the browser and the Mac app show the same UI and the same Gateway state. If the WebUI is not built, `./jaeger open` tells you to run `python scripts/build-webui.py`. Sign in at `/web/login` with the login set by `./jaeger web-password`.
+
+## 6. Verify
+
+```bash
+./jaeger doctor                      # packages, binaries, WebUI artifact and live /health
+./jaeger status                      # is the Gateway live?
+curl -s http://127.0.0.1:33418/health
+```
+
+Developers can also run:
+
+```bash
+./jaeger verify ci                   # local CI preflight: lint, health, contracts, pytest, builds
+./jaeger verify frontend             # Nexus typecheck, tests and production build
+python -B scripts/check_health.py    # health ratchet
+python -B scripts/check_architecture_docs_drift.py --check
+```
+
+`./jaeger verify` accepts `all`, `backend`, `evals`, `voice`, `ci`, `live`, `frontend`, `devtools` and `full` (see [`scripts/verify.sh`](../scripts/verify.sh)).
+
+## 7. Models and providers
+
+Jaeger uses cloud models by default, with hybrid routing to local models for fallback and offline use (see [ADR 0004](adr/0004-cloud-default-models-local-router.md)).
+
+| Provider | Prefix | How to connect |
+| --- | --- | --- |
+| Local oMLX / MLX | `omlx:*` / `local:*` | Start your local oMLX server; Jaeger discovers the model it serves. |
+| ChatGPT / Codex OAuth | `codex:*` | Sign in through Connections or the Codex CLI. |
+| xAI / Grok | `grok:*` / `xai-oauth:*` | Sign in through the Grok CLI or Connections. |
+| Google Antigravity | `agy-gemini:*` / `agy-claude:*` / `agy-acp:*` | Available when the Antigravity CLI is signed in on the host. |
+| Optional adapters | `nous:*`, `google-ai-ultra:*` | Stay unwired until credentials are configured. |
+
+Switch models or reasoning effort from the chat model selector or Settings without losing session history.
+
+## 8. Access from another device (optional)
+
+Run Jaeger on a Mac Studio and use it from a MacBook browser over your private tailnet:
 
 ```bash
 tailscale serve --https=8445 http://127.0.0.1:33418
 tailscale serve status
 ```
 
-- **Never** use `tailscale funnel`, router port-forwarding, or bind `0.0.0.0:33418` publicly.
-- Confirm the output shows `(tailnet only)` proxying to `http://127.0.0.1:33418`.
+- Never use `tailscale funnel`, router port forwarding, or a public `0.0.0.0` bind.
+- Open `https://<studio-host>.<tailnet>.ts.net:8445` from a device on the same tailnet and sign in at `/web/login`.
+- With FileVault enabled, a cold reboot needs pre-boot unlock before user services start. Do not disable FileVault to automate reboots.
 
-### Connect from your MacBook Pro
+## 9. Security basics
 
-1. Ensure Tailscale is connected on the MacBook to the same tailnet.
-2. Open `https://<your-studio-host>.<your-tailnet>.ts.net:8445` in Safari or Chrome.
-3. Sign in on `/web/login` with your portal username and password.
-4. Sessions persist in SQLite WAL on the Studio; closing your browser or reconnecting after Wi-Fi sleep restores your conversation history automatically.
+- Unauthenticated requests to `/v1/*` fail closed with `401`. Browser sessions use `HttpOnly`, `SameSite=Lax` cookies.
+- Fresh installs start with safe approval policies and workspace sandboxing.
+- E-Stop latches `~/.jaeger/droid/estop.lock` and blocks hardware actuation fail-closed.
+- User identity lives in `~/.jaeger/identity.json`, never in platform code.
+- More: [TRUST.md](TRUST.md) and the [threat model](architecture/THREAT_MODEL.md).
 
-### Headless Recovery & Honest OS Prerequisites
+## 10. Troubleshooting
 
-- **Service restarts:** Run `./jaeger update` or `launchctl kickstart -k gui/$(id -u)/com.jaegerai.gateway` over SSH. The Gateway restarts cleanly on `127.0.0.1:33418` and Nexus reconnects its WebSocket automatically.
-- **Cold reboot / power loss:** If **FileVault** full-disk encryption is enabled on the Mac Studio, macOS requires pre-boot unlock and user login before user LaunchAgents start. Do not disable FileVault to automate reboots; use your trusted macOS recovery/SSH path after OS unlock.
-- **No attached hardware required:** If no display, webcam, microphone, or Stream Deck is attached, optional media/hardware modules stay disabled and Chat + Workbench operate normally.
-
----
-
-## 4. Configuring Models & Providers
-
-Jaeger supports both local on-device inference and cloud subscriptions without forcing API keys:
-
-| Provider | Prefix | How to Connect |
-|---|---|---|
-| **Local oMLX / MLX** | `omlx:*` / `local:*` | Start your local `oMLX` server; Jaeger dynamically discovers whatever model is served (no hardcoded default). |
-| **ChatGPT / Codex OAuth** | `codex:*` | Sign in via **Connections → ChatGPT / Codex** (or Codex CLI); supports direct OAuth streaming, tool calls, and CLI fallback. |
-| **xAI / Grok** | `grok:*` / `xai-oauth:*` | Sign in via Grok CLI or **Connections → xAI**; displays available models and usage limits. |
-| **Google Antigravity** | `agy-gemini:*` / `agy-claude:*` / `agy-acp:*` | Available automatically when the Antigravity CLI is signed in on the host. |
-| **Optional Adapters** | `nous:*`, `google-ai-ultra:*` | Stay cleanly unwired until credentials / OAuth client IDs are configured. |
-
-Switch models or reasoning effort (`low` / `medium` / `high`) at any time from the Chat model selector or **Settings → Models** without losing session history.
-
----
-
-## 5. Security, Privacy & Permissions
-
-- **Authentication:** Unauthenticated requests to `/v1/*` fail closed with `401`. Browser sessions use `HttpOnly`, `SameSite=Lax` cookies and expire after 12 hours or Gateway restart.
-- **Safe defaults:** Fresh installations start with safe approval policies and workspace sandboxing enabled.
-- **Emergency Stop (`E-Stop`):** Engaging E-Stop latches `~/.jaeger/droid/estop.lock` and blocks hardware actuation and external RoomLink peer execution fail-closed.
-- **Private data isolation:** User identity lives strictly in `~/.jaeger/identity.json`, never in platform code.
-
----
-
-## 6. Troubleshooting & Rollback
-
-| Symptom | Check & Resolution |
-|---|---|
-| Browser redirects to `/web/login` repeatedly | Verify cookies are enabled for the Tailscale HTTPS origin, check `tailscale serve status`, or reset your password via `./jaeger web-password`. |
-| Gateway shows Offline in Nexus | Run `./jaeger status` and `./jaeger doctor` on the host; inspect `~/.jaeger/logs/` and restart via `./jaeger start`. |
-| WebUI looks stale after pulling updates | Run `./jaeger update` to rebuild `~/.cache/jaeger/web/current`, clear any stray in-repo `frontend/nexus/dist`, and verify `/v1/system/provenance`. |
-| Need to roll back an update | Check out the prior known-good Git commit and run `./jaeger update`. Previous SQLite backups should be restored only while the Gateway is stopped. |
+| Symptom | What to do |
+| --- | --- |
+| `Environment not installed yet` | Run `./install.sh` (or `./install.sh --profile core` for `./jaeger core`). |
+| Browser keeps returning to `/web/login` | Check cookies for that origin and `tailscale serve status`, or reset the login with `./jaeger web-password`. |
+| Gateway shows offline | Run `./jaeger status` and `./jaeger doctor`; check `~/.jaeger/logs/`; start it with `./jaeger start`. |
+| WebUI looks stale after an update | Run `./jaeger update` to rebuild `~/.cache/jaeger/web/current`. |
+| Need to roll back | Check out the prior known-good commit and run `./jaeger update`. Restore SQLite backups only while the Gateway is stopped. |

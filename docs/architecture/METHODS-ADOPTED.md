@@ -1,0 +1,29 @@
+# Methods adopted from higher-scoring products
+
+Score-Raise Wave, 2026-12-28. Scores come from `~/Documents/Jaeger-Handoffs/repo-comparison-2026-12-28/comparison.md` (baseline `0.0.9-dev` at `3fcc5acd7`). Matthew's rule for the wave: adopt the **methods** of higher scorers, not their code.
+
+Hermes earned its docs score of 9 with a method Jaeger can copy without copying text: a large set of task-oriented pages, one guide per area indexed from a routing table, and an automated docs-drift test. This wave adds the getting-started path, [module guides](../modules/README.md) and [ADRs](../adr/README.md), and Jaeger already has the drift check [`scripts/check_architecture_docs_drift.py`](../../scripts/check_architecture_docs_drift.py).
+
+Status values: **exists** (in the tree at `3fcc5acd7`), **added in docs lane** (this lane), **pending lane X** (owned by another lane; path filled in when its report lands).
+
+| # | Aspect | Jaeger | Higher scorer(s) | Method adopted | Jaeger module or file | Status |
+| ---: | --- | :---: | --- | --- | --- | --- |
+| 1 | Architecture & modularity | 7 | Grok Bot 8, Antigravity 8 | Keep clear, checkable boundaries between host, UI and core; document each boundary where readers look | [`ARCHITECTURE.md`](../../ARCHITECTURE.md) §2, [`dev/tests/test_package_layering.py`](../../dev/tests/test_package_layering.py), [module guides](../modules/README.md) | exists; guides added in docs lane; further work pending lane A |
+| 2 | Code quality & size discipline | 6 | none higher (tie with Hermes Agent at 6) | Keep the health ratchet and split oversized files | [`scripts/check_health.py`](../../scripts/check_health.py) | exists; further work pending lane B |
+| 3 | Tests & CI | 8 | Hermes Agent 9 | Broad automated checks that also keep docs in sync | [`scripts/verify.sh`](../../scripts/verify.sh), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`dev/tests/test_architecture_docs_drift.py`](../../dev/tests/test_architecture_docs_drift.py) | exists; further work pending lane (not yet reported) |
+| 4 | Docs & architecture clarity | 8 | Hermes Agent 9 | One getting-started path, one guide per module indexed from a table, ADRs for major decisions, drift-checked generated docs | [`docs/getting-started.md`](../getting-started.md), [`docs/modules/`](../modules/README.md), [`docs/adr/`](../adr/README.md), [`scripts/check_architecture_docs_drift.py`](../../scripts/check_architecture_docs_drift.py) | added in docs lane |
+| 5 | Agent core | 8 | Hermes Agent 9, Grok Bot 9, Antigravity 9 | Explicit turn lifecycle with verification receipts and recovery | [`packages/jaeger-loop/src/jaeger_loop/`](../../packages/jaeger-loop/src/jaeger_loop/) | exists; further work pending lane C |
+| 6 | Multi-agent orchestration & live work visibility | 8 | Hermes Agent 9, Grok Bot 9, Antigravity 9 | One live-work snapshot that agents and UI share | [`packages/jaeger-orchestration/src/jaeger_orchestration/live_work.py`](../../packages/jaeger-orchestration/src/jaeger_orchestration/live_work.py), [`packages/jaeger-gateway/src/jaeger_gateway/routes_work_live.py`](../../packages/jaeger-gateway/src/jaeger_gateway/routes_work_live.py) | exists; further work pending lane (not yet reported) |
+| 7 | UI/UX surfaces | 7 | Grok Bot 9, Antigravity 9 | Reach more editors and let reviewers comment on specific diff lines | [`packages/jaeger-acp/`](../../packages/jaeger-acp/), [`frontend/nexus/src/WorkReview.tsx`](../../frontend/nexus/src/WorkReview.tsx) | pending lane F (editor reach) and the UI/UX lane |
+| 8 | Voice & multimodal | 6 | Hermes Agent 9, Grok Bot 9 | Offline wake word, several live-voice engines, voice across surfaces | [`packages/jaeger-realtime/`](../../packages/jaeger-realtime/), [`packages/jaeger-wake/`](../../packages/jaeger-wake/) | pending voice-multimodal lane |
+| 9 | Local models & provider flexibility | 8 | Hermes Agent 9 | Managed local inference with hardware-aware model choice and provider fallback | [`packages/jaeger-models/src/jaeger_models/hybrid_routing.py`](../../packages/jaeger-models/src/jaeger_models/hybrid_routing.py), [`packages/jaeger-models/src/jaeger_models/fallback_chain.py`](../../packages/jaeger-models/src/jaeger_models/fallback_chain.py) | exists; further work pending lane H |
+| 10 | Extensibility | 8 | Hermes Agent 10, Antigravity 9 | Progressive skill loading, several skill sources, one curated catalog | [`packages/jaeger-skills/`](../../packages/jaeger-skills/), [`packages/jaeger-gateway/src/jaeger_gateway/plugin_runtime.py`](../../packages/jaeger-gateway/src/jaeger_gateway/plugin_runtime.py) | pending lane G |
+| 11 | Security, privacy & permissions | 8 | none higher (tie with Grok Bot at 8) | Keep fail-closed approvals and local-only private data | [`packages/jaeger-authority/`](../../packages/jaeger-authority/), [`docs/TRUST.md`](../TRUST.md) | exists |
+| 12 | Maturity, stability & real-world readiness | 6 | Grok Bot 8, Hermes Agent 7, Antigravity 7 | Signed and notarized builds, automatic updates, soak evidence | [`docs/macos-signing.md`](../macos-signing.md), [`jaeger_ai/macos_app.py`](../../jaeger_ai/macos_app.py) | pending macapp lane |
+| 13 | Licensing, community & ecosystem | 5 | Hermes Agent 10 | Consistent license metadata, public release, curated and pinned plugin catalog | [`LICENSE`](../../LICENSE), [`NOTICE`](../../NOTICE), [`extensions/`](../../extensions/) | pending licensing-ci-release lane |
+
+## Lane reports
+
+Lane reports land in `~/Documents/Jaeger-Handoffs/score-wave-2026-12-28/`. When this file was written (2026-12-28, about 4:45 PM PT), that folder held no reports. Lane clone folders present under `~/GitHub/jaeger-score-wave-2026-12-28/`: `lane-a`, `lane-b-code-quality`, `lane-c-agent-core`, `docs`, `lane-f-editor-reach`, `lane-g`, `lane-h-providers`, `licensing-ci-release`, `macapp`, `ui-ux`, `voice-multimodal`.
+
+Update the status column and file paths from each lane report as it arrives.

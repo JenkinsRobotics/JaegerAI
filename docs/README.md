@@ -8,6 +8,13 @@ proactive / world-model paper library in `research/README.md`.
 Operator instructions live in the root [README](../README.md); contributor workflow lives in
 [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## Start here
+
+- [Getting started](getting-started.md): install, first run, the Mac app, the WebUI and verification.
+- [Module guides](modules/README.md): one guide per domain, covering all 40 packages.
+- [Architecture decision records](adr/README.md): the major decisions, with dates and sources.
+- [Methods adopted](architecture/METHODS-ADOPTED.md): methods taken from higher-scoring products, by rubric aspect.
+
 ## Current documents
 
 | Document | Classification | Purpose |
@@ -26,6 +33,9 @@ Operator instructions live in the root [README](../README.md); contributor workf
 | [architecture/STRUCTURE.md](architecture/STRUCTURE.md) | CURRENT REFERENCE | Directory map |
 | [architecture/TEST_ARCHITECTURE.md](architecture/TEST_ARCHITECTURE.md) | CURRENT AUTHORITATIVE | Test tiers |
 | [architecture/THREAT_MODEL.md](architecture/THREAT_MODEL.md) | CURRENT AUTHORITATIVE | Threat model |
+| [modules/README.md](modules/README.md) | CURRENT REFERENCE | Module guides by domain, covering all 40 packages |
+| [adr/README.md](adr/README.md) | CURRENT REFERENCE | Architecture decision records, template and index |
+| [architecture/METHODS-ADOPTED.md](architecture/METHODS-ADOPTED.md) | CURRENT REFERENCE | Methods adopted from higher-scoring products, by rubric aspect |
 
 ## Removed as unnecessary (2026-11-09, 2026-11-11)
 
