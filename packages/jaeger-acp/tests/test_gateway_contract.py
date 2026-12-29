@@ -61,6 +61,7 @@ class _IdleGatewayHandler(BaseHTTPRequestHandler):
                 self.wfile.write(b"")
                 self.wfile.flush()
             except OSError:
+                # The ACP client closed the idle stream; stop holding it open.
                 return
         self.close_connection = True
 
