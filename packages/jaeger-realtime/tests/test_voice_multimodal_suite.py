@@ -13,6 +13,7 @@ from typing import Any
 import cv2
 import numpy as np
 import pytest
+import soundfile as sf
 from jaeger_realtime import (
     CertificationThresholds,
     EngineCapability,
@@ -138,7 +139,7 @@ def test_duplex_policy_default_on_when_certified_and_fallback_otherwise(tmp_path
     assert d_failed.reason == "certification_failed"
 
     passed = tmp_path / "passed_cert.json"
-    passed.write_text(json.dumps({"passed": True}), encoding="utf-8")
+    passed.write_text(json.dumps({"passed": True, "mode": "real"}), encoding="utf-8")
     d_ok = resolve_duplex_mode(receipt_path=passed, aec_available=True, env={})
     assert d_ok.mode == "full_duplex"
     assert d_ok.reason == "certified_default_on"
@@ -174,7 +175,9 @@ def test_synthetic_certification_harness_writes_passing_receipt(tmp_path: Path) 
     assert out.is_file()
     loaded = json.loads(out.read_text(encoding="utf-8"))
     assert loaded["passed"] is True
-    assert resolve_duplex_mode(receipt_path=out, env={}).mode == "full_duplex"
+    synthetic_decision = resolve_duplex_mode(receipt_path=out, env={})
+    assert synthetic_decision.mode == "half_duplex"
+    assert synthetic_decision.reason == "certification_not_real_mode:synthetic"
 
 
 def test_multimodal_image_video_prep_and_omlx_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,3 +261,117 @@ def test_multimodal_image_video_prep_and_omlx_client(tmp_path: Path, monkeypatch
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+class _FailingStt(_StubStt):
+    def transcribe(self, audio_or_path: Any, *, sample_rate: int = 16000) -> TranscriptionResult:
+        raise RuntimeError(f"{self.capability.name}_forced_failure")
+
+
+def _tone_24k() -> Any:
+    t = np.arange(24000, dtype=np.float32) / 24000.0
+    return (0.2 * np.sin(2 * np.pi * 220.0 * t)).astype(np.float32)
+
+
+def test_duplex_policy_only_real_receipts_certify(tmp_path: Path) -> None:
+    real = tmp_path / "real.json"
+    real.write_text(json.dumps({"passed": True, "mode": "real"}), encoding="utf-8")
+    d_real = resolve_duplex_mode(receipt_path=real, aec_available=True, env={})
+    assert d_real.mode == "full_duplex"
+    assert d_real.reason == "certified_default_on"
+    assert d_real.certified is True
+
+    synthetic = tmp_path / "synthetic.json"
+    synthetic.write_text(json.dumps({"passed": True, "mode": "synthetic"}), encoding="utf-8")
+    d_syn = resolve_duplex_mode(receipt_path=synthetic, aec_available=True, env={})
+    assert d_syn.mode == "half_duplex"
+    assert d_syn.reason == "certification_not_real_mode:synthetic"
+    assert d_syn.certified is False
+
+    untyped = tmp_path / "untyped.json"
+    untyped.write_text(json.dumps({"passed": True}), encoding="utf-8")
+    d_untyped = resolve_duplex_mode(receipt_path=untyped, aec_available=True, env={})
+    assert d_untyped.mode == "half_duplex"
+    assert d_untyped.reason == "certification_not_real_mode:missing"
+
+
+def test_whisper_adapter_resamples_24khz_audio(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from jaeger_realtime.engine_adapters import WhisperFallbackSttAdapter
+
+    seen: dict[str, Any] = {}
+
+    class _FakeWhisper:
+        def transcribe(self, path: str) -> list[Any]:
+            data, sr = sf.read(path)
+            seen["sr"] = sr
+            seen["samples"] = len(data)
+            return [type("Seg", (), {"text": " twenty four k"})()]
+
+    ggml = tmp_path / "ggml-base.en.bin"
+    ggml.write_bytes(b"stub")
+    adapter = WhisperFallbackSttAdapter()
+    monkeypatch.setattr(adapter, "_find_cached_ggml", lambda: ggml)
+    adapter._model = _FakeWhisper()
+
+    res = adapter.transcribe(_tone_24k(), sample_rate=24000)
+    assert res.engine == "whisper"
+    assert res.text == "twenty four k"
+    assert seen["sr"] == 16000
+    assert abs(seen["samples"] - 16000) <= 2
+
+    wav24 = tmp_path / "tts_24k.wav"
+    sf.write(str(wav24), _tone_24k(), 24000)
+    res2 = adapter.transcribe(str(wav24))
+    assert res2.text == "twenty four k"
+    assert seen["sr"] == 16000
+
+
+def test_whisper_adapter_wraps_bare_exception_as_runtime_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jaeger_realtime.engine_adapters import WhisperFallbackSttAdapter
+
+    class _BareBoom:
+        def transcribe(self, path: str) -> list[Any]:
+            raise Exception("WAV file must be 16000 Hz")  # noqa: TRY002 - simulates pywhispercpp
+
+    ggml = tmp_path / "ggml-base.en.bin"
+    ggml.write_bytes(b"stub")
+    adapter = WhisperFallbackSttAdapter()
+    monkeypatch.setattr(adapter, "_find_cached_ggml", lambda: ggml)
+    adapter._model = _BareBoom()
+    with pytest.raises(RuntimeError, match="whisper_transcribe_failed"):
+        adapter.transcribe(_tone_24k(), sample_rate=24000)
+
+
+def test_registry_24khz_stt_failover_to_whisper_or_clean_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from jaeger_realtime.engine_adapters import WhisperFallbackSttAdapter
+
+    class _FakeWhisper:
+        def transcribe(self, path: str) -> list[Any]:
+            return [type("Seg", (), {"text": "fallback ok"})()]
+
+    ggml = tmp_path / "ggml-base.en.bin"
+    ggml.write_bytes(b"stub")
+    whisper = WhisperFallbackSttAdapter()
+    monkeypatch.setattr(whisper, "_find_cached_ggml", lambda: ggml)
+    whisper._model = _FakeWhisper()
+
+    reg = VoiceEngineRegistry(stt_preference=("parakeet", "moonshine", "whisper"))
+    reg.register_stt(_FailingStt("parakeet"))
+    reg.register_stt(_StubStt("moonshine", available=False))
+    reg.register_stt(whisper)
+    res = reg.transcribe(_tone_24k(), sample_rate=24000)
+    assert res.engine == "whisper"
+    assert res.text == "fallback ok"
+    assert res.fallback_chain == ("parakeet", "whisper")
+
+    class _BareBoom:
+        def transcribe(self, path: str) -> list[Any]:
+            raise Exception("WAV file must be 16000 Hz")  # noqa: TRY002 - simulates pywhispercpp
+
+    whisper._model = _BareBoom()
+    with pytest.raises(RuntimeError, match="All STT engines failed"):
+        reg.transcribe(_tone_24k(), sample_rate=24000)

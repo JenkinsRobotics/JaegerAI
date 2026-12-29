@@ -392,6 +392,48 @@ class MoonshineSttAdapter:
                     logger.debug("Failed to remove temporary Moonshine wav %s", wav_path)
 
 
+WHISPER_SAMPLE_RATE = 16000
+
+
+def _resample_linear(samples: Any, src_rate: int, dst_rate: int) -> Any:
+    """Resample mono float32 audio with linear interpolation (numpy only)."""
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if int(src_rate) == int(dst_rate) or arr.size == 0:
+        return arr
+    n_out = max(1, round(arr.size * float(dst_rate) / float(src_rate)))
+    x_old = np.linspace(0.0, 1.0, num=arr.size, endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=n_out, endpoint=False)
+    return np.interp(x_new, x_old, arr).astype(np.float32)
+
+
+def _prepare_whisper_wav(audio_or_path: Any, sample_rate: int) -> tuple[str, bool]:
+    """Return (16 kHz wav path, should_unlink) for Whisper, resampling 24 kHz TTS audio etc."""
+    import numpy as np
+    import soundfile as sf
+
+    if isinstance(audio_or_path, (str, Path)):
+        data, file_sr = sf.read(str(audio_or_path), dtype="float32", always_2d=True)
+        arr = data.mean(axis=1).astype(np.float32)
+        src_sr = int(file_sr)
+        if src_sr == WHISPER_SAMPLE_RATE and data.shape[1] == 1:
+            return str(audio_or_path), False
+    else:
+        arr = np.asarray(audio_or_path, dtype=np.float32)
+        if arr.ndim > 1:
+            arr = arr.mean(axis=1)
+        arr = arr.reshape(-1)
+        src_sr = int(sample_rate)
+    if src_sr <= 0:
+        raise ValueError(f"invalid_sample_rate:{src_sr}")
+    arr = _resample_linear(arr, src_sr, WHISPER_SAMPLE_RATE)
+    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+        tmp_path = tf.name
+    sf.write(tmp_path, arr, WHISPER_SAMPLE_RATE)
+    return tmp_path, True
+
+
 class WhisperFallbackSttAdapter:
     """Metal/CPU fallback STT adapter backed by pywhispercpp."""
 
@@ -458,14 +500,25 @@ class WhisperFallbackSttAdapter:
         if ggml is None:
             raise RuntimeError(f"whisper_model_not_cached:{self.capability.model_id}")
         t0 = time.monotonic()
-        wav_path, cleanup = _write_temp_wav(audio_or_path, sample_rate)
+        wav_path, cleanup = "", False
         try:
-            with self._lock:
-                if self._model is None:
-                    from pywhispercpp.model import Model as WhisperModel
+            wav_path, cleanup = _prepare_whisper_wav(audio_or_path, sample_rate)
+        except (OSError, RuntimeError, ValueError, TypeError) as exc:
+            logger.warning("Whisper input preparation failed: %s", exc)
+            raise RuntimeError(f"whisper_input_prepare_failed:{exc}") from exc
+        try:
+            try:
+                with self._lock:
+                    if self._model is None:
+                        from pywhispercpp.model import Model as WhisperModel
 
-                    self._model = WhisperModel(str(ggml), print_realtime=False, print_progress=False)
-                segs = self._model.transcribe(wav_path)
+                        self._model = WhisperModel(str(ggml), print_realtime=False, print_progress=False)
+                    segs = self._model.transcribe(wav_path)
+            except (OSError, RuntimeError, ValueError, ImportError):
+                raise
+            except Exception as exc:  # pywhispercpp raises a bare Exception
+                logger.warning("Whisper transcription failed: %s", exc)
+                raise RuntimeError(f"whisper_transcribe_failed:{exc}") from exc
             text = " ".join(str(getattr(s, "text", "")).strip() for s in segs).strip()
             return TranscriptionResult(
                 engine=self.capability.name,

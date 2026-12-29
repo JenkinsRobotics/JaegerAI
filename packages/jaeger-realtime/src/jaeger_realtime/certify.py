@@ -306,11 +306,15 @@ async def run_certification(
     )
 
     if output_path is not None:
-        out = Path(output_path).expanduser()
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(receipt.to_dict(), indent=2) + "\n", encoding="utf-8")
+        await asyncio.to_thread(_write_receipt, Path(output_path).expanduser(), receipt)
 
     return receipt
+
+
+def _write_receipt(out: Path, receipt: CertificationReceipt) -> None:
+    """Write the certification receipt JSON (runs in a worker thread)."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(receipt.to_dict(), indent=2) + "\n", encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

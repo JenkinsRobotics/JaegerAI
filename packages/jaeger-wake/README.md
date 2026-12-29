@@ -13,7 +13,7 @@ Pre-STT offline wake-word engine and room-standby conversation gate (Sherpa-ONNX
 
 ## Public API
 
-Exported from `jaeger_wake` (`__all__`, 7 names): `WakeWordGate`, `WakeWordBackend`, `build_default_backend`.
+Exported from `jaeger_wake` (`__all__`, 12 names): `WakeWordGate`, `WakeWordBackend`, `build_default_backend`.
 
 ## Dependencies and boundaries
 

@@ -54,6 +54,9 @@ def load_cert_receipt(receipt_path: str | Path | None = None) -> tuple[dict[str,
         return None, "certification_receipt_malformed"
     if not bool(data.get("passed")):
         return data, "certification_failed"
+    mode = str(data.get("mode") or "").strip().lower()
+    if mode != "real":
+        return data, f"certification_not_real_mode:{mode or 'missing'}"
     return data, "certified"
 
 
@@ -100,7 +103,7 @@ def resolve_duplex_mode(
         )
 
     receipt, cert_reason = load_cert_receipt(receipt_path)
-    certified = receipt is not None and bool(receipt.get("passed"))
+    certified = receipt is not None and cert_reason == "certified"
 
     if registry is not None:
         st = registry.status()
