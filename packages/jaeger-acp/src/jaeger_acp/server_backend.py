@@ -7,6 +7,8 @@ import http.client
 import json
 import logging
 import os
+import socket
+import threading
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -79,6 +81,8 @@ class GatewayAcpBackend:
         self._token = token if token is not None else os.environ.get("JAEGER_GATEWAY_TOKEN")
         self._request_timeout = float(request_timeout)
         self._stream_timeout = float(stream_timeout)
+        self._stream_lock = threading.Lock()
+        self._stream_conns: list[http.client.HTTPConnection] = []
 
     def _headers(self, *, accept: str = "application/json") -> dict[str, str]:
         headers = {
@@ -136,21 +140,36 @@ class GatewayAcpBackend:
         data = await asyncio.to_thread(
             self._post_json_sync,
             "/v1/sessions",
-            {"workspace": session.cwd, "workspace_folder": session.cwd},
+            {"title": "Jaeger ACP", "workspace": session.cwd},
         )
-        gw_sid = str(data.get("session_id") or data.get("id") or "")
+        nested = data.get("session")
+        gw_sid = ""
+        if isinstance(nested, dict):
+            gw_sid = str(nested.get("session_id") or nested.get("id") or "")
+        if not gw_sid:
+            gw_sid = str(data.get("session_id") or data.get("id") or "")
         if not gw_sid:
             raise JsonRpcError(INTERNAL_ERROR, "Jaeger gateway returned no session_id")
         session.gateway_session_id = gw_sid
         return gw_sid
 
     async def _resolve_approval(self, approval_id: str, decision: PermissionDecision) -> None:
-        allow = bool(decision.allowed and not decision.cancelled)
+        # The gateway stores an approval as approved only for decision values in
+        # approve/approved/allow/allow_session/session/allow_always/always/yes
+        # (event_journal_repo.resolve_approval). "allow_once" is not in that set,
+        # so a one-time allow is sent as "allow".
+        if decision.allowed and not decision.cancelled:
+            if decision.kind == "allow_always":
+                body: dict[str, Any] = {"decision": "allow_always", "always": True}
+            else:
+                body = {"decision": "allow"}
+        else:
+            body = {"decision": "deny"}
         try:
             await asyncio.to_thread(
                 self._post_json_sync,
                 f"/v1/approvals/{approval_id}/resolve",
-                {"allow": allow, "approve": allow},
+                body,
             )
         except JsonRpcError as exc:
             logger.warning("Failed to resolve gateway approval %s: %s", approval_id, exc.message)
@@ -165,29 +184,112 @@ class GatewayAcpBackend:
         except JsonRpcError as exc:
             logger.warning("Gateway cancel failed for %s: %s", gw_sid, exc.message)
 
-    def _stream_run_sync(
+    def _snapshot_cursor_sync(self, gw_sid: str) -> int:
+        """Return the latest session event seq via GET /events?after_seq=0&once=1."""
+        conn, base_path = self._open_connection(self._request_timeout)
+        try:
+            conn.request(
+                "GET",
+                f"{base_path}/v1/sessions/{gw_sid}/events?after_seq=0&once=1",
+                headers=self._headers(accept="text/event-stream"),
+            )
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+            if resp.status >= 400:
+                raise JsonRpcError(
+                    INTERNAL_ERROR,
+                    f"Jaeger gateway HTTP {resp.status} on events snapshot",
+                )
+            cursor = 0
+            for line in raw.splitlines():
+                if line.startswith("id:"):
+                    try:
+                        cursor = max(cursor, int(line[3:].strip()))
+                    except ValueError:
+                        logger.warning("Ignoring non-integer SSE id %r", line)
+            return cursor
+        except OSError as exc:
+            raise JsonRpcError(
+                INTERNAL_ERROR,
+                f"Failed to snapshot Jaeger gateway events at {self.gateway_url}: {exc}",
+            ) from exc
+        finally:
+            conn.close()
+
+    def _submit_run_sync(self, gw_sid: str, prompt_text: str) -> str:
+        data = self._post_json_sync(
+            f"/v1/sessions/{gw_sid}/runs",
+            {"prompt": prompt_text},
+        )
+        return str(data.get("request_id") or "")
+
+    def _track_connection(self, conn: http.client.HTTPConnection) -> None:
+        with self._stream_lock:
+            self._stream_conns.append(conn)
+
+    def _untrack_connection(self, conn: http.client.HTTPConnection) -> None:
+        with self._stream_lock:
+            if conn in self._stream_conns:
+                self._stream_conns.remove(conn)
+
+    @staticmethod
+    def _safe_close(conn: http.client.HTTPConnection) -> None:
+        try:
+            conn.close()
+        except (OSError, AttributeError, ValueError) as exc:
+            logger.debug("Ignoring error while closing gateway connection: %s", exc)
+
+    def _watch_cancel(
+        self,
+        cancel_event: asyncio.Event,
+        stop_watch: threading.Event,
+    ) -> None:
+        """Close open SSE sockets as soon as the prompt is cancelled."""
+        while not stop_watch.wait(0.05):
+            if cancel_event.is_set():
+                self._close_active_streams()
+                return
+
+    def _close_active_streams(self) -> None:
+        """Shut down open SSE sockets so a blocked readline returns immediately."""
+        with self._stream_lock:
+            conns = list(self._stream_conns)
+        for conn in conns:
+            sock = conn.sock
+            if sock is not None:
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError as exc:
+                    logger.debug("SSE socket shutdown during cancel: %s", exc)
+            try:
+                conn.close()
+            except OSError as exc:
+                logger.debug("SSE connection close during cancel: %s", exc)
+
+    def _stream_events_sync(
         self,
         gw_sid: str,
-        prompt_text: str,
-        mode_id: str,
+        cursor: int,
+        request_id: str,
         loop: asyncio.AbstractEventLoop,
         queue: asyncio.Queue[dict[str, Any] | None],
         cancel_event: asyncio.Event,
     ) -> None:
         conn, base_path = self._open_connection(self._stream_timeout)
+        self._track_connection(conn)
         try:
-            payload = json.dumps({"message": prompt_text, "mode": mode_id}).encode("utf-8")
+            if cancel_event.is_set():
+                return
             conn.request(
-                "POST",
-                f"{base_path}/v1/sessions/{gw_sid}/runs",
-                body=payload,
+                "GET",
+                f"{base_path}/v1/sessions/{gw_sid}/events?after_seq={int(cursor)}",
                 headers=self._headers(accept="text/event-stream"),
             )
             resp = conn.getresponse()
             if resp.status >= 400:
                 loop.call_soon_threadsafe(
                     queue.put_nowait,
-                    {"type": "_error", "message": f"Gateway HTTP {resp.status}"},
+                    {"type": "_error", "message": f"Gateway HTTP {resp.status} on events"},
                 )
                 return
             event_name = ""
@@ -195,53 +297,77 @@ class GatewayAcpBackend:
                 raw_line = resp.readline()
                 if not raw_line:
                     break
-                line = raw_line.decode("utf-8", errors="replace").strip()
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
                 if line.startswith("event:"):
                     event_name = line[6:].strip()
-                elif line.startswith("data:"):
-                    data_str = line[5:].strip()
-                    if not data_str or data_str == "[DONE]":
-                        continue
-                    try:
-                        parsed = json.loads(data_str)
-                    except json.JSONDecodeError as exc:
-                        logger.warning("Ignoring malformed SSE JSON frame: %s", exc.msg)
-                        continue
-                    if isinstance(parsed, dict):
-                        if event_name and "type" not in parsed:
-                            parsed["type"] = event_name
-                        loop.call_soon_threadsafe(queue.put_nowait, parsed)
-        except OSError as exc:
-            loop.call_soon_threadsafe(
-                queue.put_nowait,
-                {"type": "_error", "message": f"Gateway stream error: {exc}"},
-            )
+                    continue
+                if not line.startswith("data:"):
+                    if not line:
+                        event_name = ""
+                    continue
+                data_str = line[5:].strip()
+                if not data_str or data_str == "[DONE]":
+                    continue
+                try:
+                    parsed = json.loads(data_str)
+                except json.JSONDecodeError as exc:
+                    logger.warning("Ignoring malformed SSE JSON frame: %s", exc.msg)
+                    continue
+                if not isinstance(parsed, dict):
+                    continue
+                if event_name and "type" not in parsed:
+                    parsed["type"] = event_name
+                event_rid = parsed.get("request_id")
+                if request_id and event_rid is not None and str(event_rid) != request_id:
+                    continue
+                loop.call_soon_threadsafe(queue.put_nowait, parsed)
+        except (OSError, ValueError, AttributeError, http.client.HTTPException) as exc:
+            # Closing the socket from the cancel watcher unblocks readline; the
+            # chunked decoder may then raise while the connection tears down.
+            if not cancel_event.is_set():
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    {"type": "_error", "message": f"Gateway stream error: {exc}"},
+                )
         finally:
-            conn.close()
+            self._untrack_connection(conn)
+            self._safe_close(conn)
             loop.call_soon_threadsafe(queue.put_nowait, None)
 
     async def run_prompt(self, ctx: PromptContext) -> str:
         gw_sid = await self._ensure_gateway_session(ctx.session)
+        if ctx.cancel_event.is_set():
+            return "cancelled"
+        cursor = await asyncio.to_thread(self._snapshot_cursor_sync, gw_sid)
+        request_id = await asyncio.to_thread(self._submit_run_sync, gw_sid, ctx.prompt_text)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         stream_task = asyncio.create_task(
             asyncio.to_thread(
-                self._stream_run_sync,
+                self._stream_events_sync,
                 gw_sid,
-                ctx.prompt_text,
-                ctx.session.mode_id,
+                cursor,
+                request_id,
                 loop,
                 queue,
                 ctx.cancel_event,
             )
         )
+        stop_watch = threading.Event()
+        watcher = threading.Thread(
+            target=self._watch_cancel,
+            args=(ctx.cancel_event, stop_watch),
+            name="jaeger-acp-cancel-watch",
+            daemon=True,
+        )
+        watcher.start()
         stop_reason = "end_turn"
+        saw_terminal = False
         try:
             cancel_wait = asyncio.create_task(ctx.cancel_event.wait())
             try:
                 while True:
                     if ctx.cancel_event.is_set():
-                        await self._cancel_gateway_session(gw_sid)
                         stop_reason = "cancelled"
                         break
                     get_task = asyncio.create_task(queue.get())
@@ -249,10 +375,9 @@ class GatewayAcpBackend:
                         {get_task, cancel_wait},
                         return_when=asyncio.FIRST_COMPLETED,
                     )
-                    if cancel_wait in done:
+                    if cancel_wait in done and get_task not in done:
                         get_task.cancel()
                         await asyncio.gather(get_task, return_exceptions=True)
-                        await self._cancel_gateway_session(gw_sid)
                         stop_reason = "cancelled"
                         break
                     event = get_task.result()
@@ -261,15 +386,26 @@ class GatewayAcpBackend:
                     stop_override = await self._handle_sse_event(ctx, event)
                     if stop_override is not None:
                         stop_reason = stop_override
+                        saw_terminal = True
                         break
             finally:
                 cancel_wait.cancel()
                 await asyncio.gather(cancel_wait, return_exceptions=True)
         finally:
-            await asyncio.gather(stream_task, return_exceptions=True)
+            if ctx.cancel_event.is_set() or stop_reason == "cancelled":
+                await self._cancel_gateway_session(gw_sid)
+            self._close_active_streams()
+            try:
+                await asyncio.wait_for(asyncio.shield(stream_task), timeout=2.0)
+            except TimeoutError:
+                logger.warning("Gateway event reader did not exit within 2s after close")
+            stop_watch.set()
+            await asyncio.to_thread(watcher.join, 1.0)
 
         if ctx.cancel_event.is_set():
             return "cancelled"
+        if not saw_terminal and stop_reason == "end_turn":
+            raise JsonRpcError(INTERNAL_ERROR, "Jaeger gateway event stream ended before the run finished")
         return stop_reason if stop_reason in VALID_STOP_REASONS else "end_turn"
 
     async def _handle_sse_event(
@@ -314,8 +450,8 @@ class GatewayAcpBackend:
         return None
 
     async def _emit_tool_start(self, ctx: PromptContext, event: dict[str, Any]) -> None:
-        tc_id = str(event.get("tool_call_id") or event.get("id") or "tool_1")
-        title = str(event.get("title") or event.get("name") or "Tool call")
+        tc_id = str(event.get("tool_call_id") or event.get("call_id") or event.get("id") or "tool_1")
+        title = str(event.get("title") or event.get("tool") or event.get("name") or "Tool call")
         kind = str(event.get("kind") or "other")
         locations = (
             [tool_location(str(event["path"]), event.get("line"))]
@@ -340,7 +476,7 @@ class GatewayAcpBackend:
         *,
         failed: bool,
     ) -> None:
-        tc_id = str(event.get("tool_call_id") or event.get("id") or "tool_1")
+        tc_id = str(event.get("tool_call_id") or event.get("call_id") or event.get("id") or "tool_1")
         content_items: list[dict[str, Any]] = []
         if event.get("path") and event.get("new_text") is not None:
             content_items.append(
@@ -350,6 +486,9 @@ class GatewayAcpBackend:
                     str(event["old_text"]) if event.get("old_text") is not None else None,
                 )
             )
+        elif isinstance(event.get("file_change"), dict) and event["file_change"].get("diff") is not None:
+            change = event["file_change"]
+            content_items.append(text_tool_content(str(change["diff"])))
         elif event.get("output") is not None:
             content_items.append(text_tool_content(str(event["output"])))
         await ctx.emit_update(
@@ -363,8 +502,13 @@ class GatewayAcpBackend:
 
     async def _handle_approval_event(self, ctx: PromptContext, event: dict[str, Any]) -> None:
         approval_id = str(event.get("approval_id") or event.get("id") or "")
-        tc_id = str(event.get("tool_call_id") or approval_id or "approval_1")
-        title = str(event.get("title") or event.get("tool") or "Approve tool execution")
+        tc_id = str(event.get("tool_call_id") or event.get("call_id") or approval_id or "approval_1")
+        title = str(
+            event.get("title")
+            or event.get("tool")
+            or event.get("tool_name")
+            or "Approve tool execution"
+        )
         tc_update = {
             "toolCallId": tc_id,
             "title": title,

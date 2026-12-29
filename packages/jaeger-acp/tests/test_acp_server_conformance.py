@@ -565,45 +565,74 @@ def test_error_codes_and_malformed_input_resilience() -> None:
 
 def test_gateway_backend_sse_and_approval_bridge() -> None:
     resolved_approvals: list[dict[str, Any]] = []
+    submitted_runs: list[dict[str, Any]] = []
+    created_sessions: list[dict[str, Any]] = []
 
     class _MockGatewayHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def log_message(self, format: str, *args: Any) -> None:
             return
+
+        def _json(self, status: int, payload: dict[str, Any]) -> None:
+            raw = json.dumps(payload).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self) -> None:
+            path = self.path.split("?", 1)[0]
+            if path != "/v1/sessions/gw_sess_1/events":
+                self.send_response(404)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            if "once=1" in self.path:
+                frame = b'id: 4\nevent: run.completed\ndata: {"request_id": "old"}\n\n'
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(frame)))
+                self.end_headers()
+                self.wfile.write(frame)
+                return
+            assert "after_seq=4" in self.path
+            frames = [
+                'id: 5\nevent: text.delta\ndata: {"delta": "stale", "request_id": "old"}\n\n',
+                'id: 6\nevent: tool.started\ndata: {"call_id": "t1", "tool": "edit_file", "arguments": {"path": "/tmp/main.py"}, "request_id": "req_1"}\n\n',
+                'id: 7\nevent: approval.requested\ndata: {"approval_id": "appr_1", "tool_name": "edit_file", "prompt": "Edit main.py", "request_id": "req_1"}\n\n',
+                'id: 8\nevent: tool.completed\ndata: {"call_id": "t1", "tool": "edit_file", "ok": true, "output": "edited", "request_id": "req_1"}\n\n',
+                'id: 9\nevent: text.delta\ndata: {"delta": "Done editing.", "request_id": "req_1"}\n\n',
+                'id: 10\nevent: run.completed\ndata: {"request_id": "req_1", "verdict": "complete", "content": "Done editing."}\n\n',
+            ]
+            body = "".join(frames).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def do_POST(self) -> None:
             length = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(length).decode("utf-8")) if length else {}
             if self.path == "/v1/sessions":
-                resp = json.dumps({"session_id": "gw_sess_1"}).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(resp)
+                created_sessions.append(body)
+                self._json(201, {"ok": True, "session": {"session_id": "gw_sess_1", "workspace": body.get("workspace")}})
                 return
             if self.path == "/v1/approvals/appr_1/resolve":
                 resolved_approvals.append(body)
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(b'{"ok":true}')
+                self._json(200, {"ok": True})
                 return
             if self.path == "/v1/sessions/gw_sess_1/runs":
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.end_headers()
-                events = [
-                    {"type": "thought.delta", "delta": "Checking files"},
-                    {"type": "tool.call", "tool_call_id": "t1", "title": "Edit main.py", "kind": "edit", "path": "/tmp/main.py"},
-                    {"type": "approval.requested", "approval_id": "appr_1", "tool_call_id": "t1", "title": "Edit main.py", "kind": "edit"},
-                    {"type": "tool.result", "tool_call_id": "t1", "path": "/tmp/main.py", "old_text": "a=1", "new_text": "a=2"},
-                    {"type": "text.delta", "delta": "Done editing."},
-                    {"type": "run.completed", "stop_reason": "end_turn"},
-                ]
-                for ev in events:
-                    self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
-                    self.wfile.flush()
+                submitted_runs.append(body)
+                if not body.get("prompt"):
+                    self._json(400, {"ok": False, "error": "prompt is required"})
+                    return
+                self._json(202, {"ok": True, "request_id": "req_1", "status": "queued"})
                 return
             self.send_response(404)
+            self.send_header("Content-Length", "0")
             self.end_headers()
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), _MockGatewayHandler)
@@ -633,7 +662,16 @@ def test_gateway_backend_sse_and_approval_bridge() -> None:
                 assert p_resp["result"]["stopReason"] == "end_turn"
                 for note in notes:
                     validate_def("SessionNotification", note["params"])
-                assert resolved_approvals == [{"allow": True, "approve": True}]
+                texts = [
+                    n["params"]["update"]["content"]["text"]
+                    for n in notes
+                    if n["params"]["update"]["sessionUpdate"] == "agent_message_chunk"
+                ]
+                assert "stale" not in texts
+                assert "Done editing." in texts
+                assert submitted_runs == [{"prompt": "fix main.py"}]
+                assert created_sessions and created_sessions[0].get("workspace") == "/tmp"
+                assert resolved_approvals == [{"decision": "allow"}]
 
         _run(_scenario())
     finally:
