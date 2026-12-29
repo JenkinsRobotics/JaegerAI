@@ -313,6 +313,7 @@ def register_models_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     async def get_model_routing(_request: web.Request) -> web.Response:

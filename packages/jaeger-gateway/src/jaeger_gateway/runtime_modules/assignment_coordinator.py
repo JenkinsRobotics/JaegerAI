@@ -615,6 +615,7 @@ def coordinate_bots_initiated_by(requester: str) -> str:
 
         ctx = ACTIVE_RUN_CONTEXT.get() or {}
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return ""
     if ctx.get("reactive_wake") is True:
         return "background"

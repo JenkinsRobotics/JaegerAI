@@ -53,6 +53,7 @@ from .model_visibility import (
 )
 from .subagent_loop_builder import guard_local_model_port
 from .turn_model_router import UnconfiguredModel, base_model, jev_engine_status
+logger = logging.getLogger(__name__)
 
 
 _NON_CHAT_MODEL_MARKERS = (
@@ -623,6 +624,7 @@ def cookbook_info(
         try:
             installed = [str(m.get("id") or "") for m in base.list_models() if m.get("id")]
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             installed = []
     return recommend_models(
         modality=modality,
@@ -677,6 +679,7 @@ def installed_model_entries(rt: Any) -> list[dict[str, Any]]:
         try:
             return list(base.list_models())
         except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
             return []
     mid = str(getattr(base, "model_id", base.name))
     return [{"id": mid, "provider": getattr(base, "name", "model"), "size": None}]

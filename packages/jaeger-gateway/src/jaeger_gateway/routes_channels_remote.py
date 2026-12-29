@@ -15,6 +15,8 @@ from jaeger_channels.pairing import PairingConflict
 from .routes_channels_pairing import register_channel_pairing_routes
 from .routes_helpers import owner_local_only, strict_json_object
 from .store import RequestConflictError
+import logging
+logger = logging.getLogger(__name__)
 
 SUPPORTED_EXTERNAL_CHANNELS = frozenset({"telegram", "discord", "slack", "imessage", "matrix", "webhook"})
 
@@ -351,6 +353,7 @@ def register_channels_remote_routes(
         try:
             return web.json_response(await asyncio.to_thread(apple_home_status_getter))
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
     async def post_apple_home_setup(request: web.Request) -> web.Response:
@@ -362,6 +365,7 @@ def register_channels_remote_routes(
         except ValueError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=500)
 
     app.router.add_get("/v1/channels/status", channels_status)

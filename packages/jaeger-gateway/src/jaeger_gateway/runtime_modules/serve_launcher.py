@@ -532,7 +532,7 @@ async def run_serve_modular_gateway(
             try:
                 loop.add_signal_handler(sig, stop_event.set)
             except NotImplementedError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         # Only the primary serving instance owns USB. UI listeners and test apps never claim it.
         if not portable_core:

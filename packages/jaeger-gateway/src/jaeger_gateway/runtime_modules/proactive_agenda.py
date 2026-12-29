@@ -96,6 +96,7 @@ def _pick_due_agenda_item(rt: Any, now_ts: float) -> dict[str, Any] | None:
     try:
         preds = rt.cognition_graph.list_predictions(status="active", limit=5) if hasattr(rt.cognition_graph, "list_predictions") else []
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         preds = []
     for pred in preds:
         conf = float(pred.get("confidence") or 0.0)

@@ -10,6 +10,8 @@ from typing import Any, Callable, Mapping
 from aiohttp import WSMsgType, web
 from .routes_perception_controls import capture_enabled
 from jaeger_contracts import HiveEnvelope, NodeIdentity, SpatialObject, TransformStamped
+import logging
+logger = logging.getLogger(__name__)
 
 
 def register_droid_os_routes(
@@ -45,6 +47,7 @@ def register_droid_os_routes(
             raw = await request.json()
             return raw if isinstance(raw, dict) else {}
         except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
             return {}
 
     # ── Device Registry & Capability Manifest ───────────────────────────
@@ -359,6 +362,7 @@ def register_droid_os_routes(
                 try:
                     req = json.loads(msg.data)
                 except Exception:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     await ws.send_json({"type": "error", "error": "invalid_json"})
                     continue
                 if not isinstance(req, dict):

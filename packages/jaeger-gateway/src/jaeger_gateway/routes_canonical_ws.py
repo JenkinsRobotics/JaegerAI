@@ -18,6 +18,11 @@ from typing import Any, Callable, Mapping
 from aiohttp import WSMsgType, web
 
 from .canonical_ws_events import SocketSubscriptions
+from .canonical_ws_phone_rpc import (
+    _phone_model_options,  # noqa: F401
+    _record_group_member_reply,  # noqa: F401
+    _relay_group_turn_reply,  # noqa: F401
+)
 from .canonical_ws_helpers import (
     CallerContext,
 )

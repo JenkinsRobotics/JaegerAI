@@ -30,6 +30,7 @@ def predictive_synthesis_context(rt: Any) -> dict[str, Any]:
     try:
         unread_peers = rt.store.count_unread_agent_messages("jaeger")
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         unread_peers = 0
     return {
         "pressure_level": pressure,

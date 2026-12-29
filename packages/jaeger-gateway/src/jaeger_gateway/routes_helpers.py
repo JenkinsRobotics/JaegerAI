@@ -110,6 +110,7 @@ async def optional_json_body(request: web.Request) -> dict[str, Any]:
         parsed = json.loads(raw.decode("utf-8"))
         return parsed if isinstance(parsed, dict) else {}
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return {}
 
 
@@ -150,6 +151,7 @@ def governor_estop_active(governor: Any) -> bool:
         try:
             return bool(governor.snapshot().get("estop_active"))
         except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
             return False
     return False
 

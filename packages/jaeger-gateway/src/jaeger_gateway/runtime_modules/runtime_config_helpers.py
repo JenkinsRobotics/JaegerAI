@@ -168,6 +168,7 @@ def _run_bounded_close(label: str, fn: Callable[[], Any], *, timeout_s: float = 
                     finally:
                         loop.close()
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             print(f"[jaeger-gateway] shutdown hook '{label}' ignored error: {exc}", file=sys.stderr, flush=True)
 
     t = threading.Thread(target=_runner, name=f"jaeger-close-{label}", daemon=True)

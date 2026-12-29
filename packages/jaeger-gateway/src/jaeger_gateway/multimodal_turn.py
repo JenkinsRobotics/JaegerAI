@@ -73,6 +73,7 @@ def attach_hot_vision_frame(
             if frame is not None and getattr(frame, "raw_bytes", None):
                 raw_jpeg = bytes(frame.raw_bytes)
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             raw_jpeg = None
 
     if raw_jpeg is None and droid is not None and hasattr(droid, "shared_camera_sample"):
@@ -81,6 +82,7 @@ def attach_hot_vision_frame(
             if sample is not None and sample[0]:
                 raw_jpeg = bytes(sample[0])
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             raw_jpeg = None
 
     if not raw_jpeg:
@@ -114,6 +116,7 @@ class PanTiltLandmarkMap:
             if isinstance(data, dict):
                 self._landmarks = {str(k): dict(v) for k, v in data.items() if isinstance(v, dict)}
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             self._landmarks = {}
 
     def _save_locked(self) -> None:

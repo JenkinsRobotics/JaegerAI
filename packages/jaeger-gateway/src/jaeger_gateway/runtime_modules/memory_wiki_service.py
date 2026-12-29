@@ -266,6 +266,7 @@ def read_auto_skill(rt: Any, name: str) -> str | None:
     try:
         return WorkspaceSkillStore(rt.state_dir).load(name=name)
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return None
 
 
@@ -321,6 +322,7 @@ def _merge_into_existing_learned_skill(
     try:
         existing_md = store.load(name=target_name)
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return target_path
     merged_md, changed = merge_learned_skill_markdown(existing_md, incoming_md, max_chars=max_chars)
     if not changed:
@@ -546,6 +548,7 @@ def load_unified_skill(
             if not legacy_auto_capture(text):
                 return text
         except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
             continue
     raise FileNotFoundError(f"Skill not found in state, workspace, or shared stores: {name}")
 

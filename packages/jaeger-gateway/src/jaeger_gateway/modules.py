@@ -258,6 +258,7 @@ class ModuleToggleRegistry:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            logger.debug("Suppressed exception", exc_info=True)
             return
         if not isinstance(raw, dict):
             return

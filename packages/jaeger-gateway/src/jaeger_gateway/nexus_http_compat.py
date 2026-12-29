@@ -20,6 +20,8 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from .nexus_media_compat import serve_chat_media, serve_chat_upload, serve_range_file
+import logging
+logger = logging.getLogger(__name__)
 
 KEEP = 10
 
@@ -94,7 +96,7 @@ def build_nexus_handler(
                 self.end_headers()
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         def _serve_chat_media(self, *, head_only: bool = False) -> None:
             serve_chat_media(self, screen, head_only=head_only)
@@ -143,6 +145,7 @@ def build_nexus_handler(
                     from jaeger_droid import list_audio_playback_processes
                     return self._json({"ok": True, "processes": list_audio_playback_processes()})
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     return self._json({"ok": False, "error": str(exc), "processes": []})
             if path == "/agent/events": return self._events()
             if path == "/agent/history":
@@ -196,7 +199,7 @@ def build_nexus_handler(
             try:
                 super().do_GET()
             except (BrokenPipeError, ConnectionResetError):
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
         def _events(self) -> None:
             b = screen.bridge
@@ -228,7 +231,7 @@ def build_nexus_handler(
                     self.wfile.flush()
                     last_ping = time.monotonic()
             except OSError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             finally:
                 b.unlisten(q)
             self.close_connection = True
@@ -342,6 +345,7 @@ def build_nexus_handler(
                 except (TypeError, ValueError) as exc:
                     return self._json({"ok": False, "error": str(exc)}, 400)
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     return self._json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 503)
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
             if not self.headers.get("X-Jaeger") or host not in ("127.0.0.1", "localhost"):
@@ -412,7 +416,7 @@ def build_nexus_handler(
                             try:
                                 screen.bridge.gw.call("POST", "/v1/watch/room-check", {"assistant_playback": text}, timeout=0.35)
                             except (RuntimeError, OSError):
-                                pass
+                                logger.debug("Suppressed exception", exc_info=True)
                     return self._json(result)
                 if path == "/agent/turn-check":
                     return self._json(screen.smart_turn.evaluate_pcm16(str(body.get("pcm", "")), trailing_silence_ms=float(body.get("trailing_silence_ms") or 0.0)))

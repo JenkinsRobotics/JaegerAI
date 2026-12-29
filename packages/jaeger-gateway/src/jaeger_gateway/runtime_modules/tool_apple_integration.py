@@ -12,6 +12,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .mcp_registry_service import delete_mcp_server, upsert_mcp_server
+import logging
+logger = logging.getLogger(__name__)
 
 
 def native_macos_tool(rt: Any, family: str, args: Mapping[str, Any]) -> dict[str, Any]:
@@ -40,6 +42,7 @@ def native_macos_tool(rt: Any, family: str, args: Mapping[str, Any]) -> dict[str
         try:
             detail = json.loads(exc.read() or b"{}").get("error")
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             detail = None
         return {"ok": False, "error": detail or f"Jaeger Mac app bridge returned HTTP {exc.code}"}
     except (OSError, URLError, ValueError) as exc:
@@ -74,6 +77,7 @@ def sample_passive_presence(rt: Any, *, min_interval_s: float = 120.0) -> bool:
         res = rt.identity.routine_learning.sample_macos_presence()
         return bool(res.get("ok"))
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return False
 
 

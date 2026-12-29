@@ -54,6 +54,7 @@ def register_embodiment_routes(
         except (PermissionError, ValueError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc), "station_url": url}, status=502)
 
     async def get_nexus_snapshot(request: web.Request) -> web.Response:
@@ -65,6 +66,7 @@ def register_embodiment_routes(
         except (PermissionError, ValueError) as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc), "station_url": url}, status=502)
 
     async def embodiment_status(_request: web.Request) -> web.Response:
@@ -209,6 +211,7 @@ def register_embodiment_routes(
         except RuntimeError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=503)
 
     async def droid_live_vision_status(_request: web.Request) -> web.Response:
@@ -292,6 +295,7 @@ def register_embodiment_routes(
         except RuntimeError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=503)
 
     async def watch_status_route(_request: web.Request) -> web.Response:

@@ -10,6 +10,8 @@ from typing import Any, Mapping
 
 from .checkpoints import build_heuristic_checkpoints
 from .store_db import MAIN_CHAT_SESSION_ID, StoreDatabase
+import logging
+logger = logging.getLogger(__name__)
 
 
 class CheckpointRepository:
@@ -405,6 +407,7 @@ class CheckpointRepository:
         try:
             return max(0, int(meta.get("context_reset_after_id") or 0))
         except (TypeError, ValueError):
+            logger.debug("Suppressed exception", exc_info=True)
             return 0
 
     def count_messages_since_reset(self, session_id: str) -> dict[str, int]:

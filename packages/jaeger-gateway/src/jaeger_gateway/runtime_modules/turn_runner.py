@@ -274,7 +274,7 @@ def _execute_turn_inner(
             rt.identity.owner_model.observe(prompt, session_id=session_id, message_id=intake.get("message_id"))
             owner_profile_context = rt.identity.owner_model.chat_context()
         except (OSError, ValueError):
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     if share_owner_context and not offline and workflow_prompt is None:
         if prompt.lstrip().startswith("/"):
             slash_res = try_slash_command(rt, session_id, prompt, generation, hub)
@@ -306,6 +306,7 @@ def _execute_turn_inner(
                 sess_meta.get("local_only") is True or sess_meta.get("privacy_scope") == "local_only"
             )
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         session_model_override = ""
         session_local_only = False
     routing_cfg_pre = rt.routing.load()

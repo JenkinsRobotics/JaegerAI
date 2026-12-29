@@ -154,6 +154,7 @@ def register_grokbot_routes(
                 status=201,
             )
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -211,6 +212,7 @@ def register_grokbot_routes(
             emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "enabled": r.enabled})
             return web.json_response({"ok": True, "routine": r.to_dict()})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -235,6 +237,7 @@ def register_grokbot_routes(
             )
             return web.json_response({"ok": True, "routine": r.to_dict()})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -252,6 +255,7 @@ def register_grokbot_routes(
             emit_global(global_bus, "routine.updated", {"routine_id": r.routine_id, "enabled": r.enabled})
             return web.json_response({"ok": True, "routine": r.to_dict()})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -266,6 +270,7 @@ def register_grokbot_routes(
             emit_global(global_bus, "routine.deleted", {"routine_id": rid})
             return web.json_response({"ok": True, "deleted": True, "routine_id": rid})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -289,6 +294,7 @@ def register_grokbot_routes(
             res = routines.save_progress(rid, bot_id=bid, content=str(body.get("content") or ""))
             return web.json_response(res)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     async def webhook_route(request: web.Request) -> web.Response:
@@ -333,6 +339,7 @@ def register_grokbot_routes(
                 res = await asyncio.to_thread(webhook_trigger, rid, token, payload)
             return web.json_response(res)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -347,6 +354,7 @@ def register_grokbot_routes(
             r = routines.rotate_webhook_token(rid)
             return web.json_response({"ok": True, "routine": r.to_dict(include_secret=True)})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required
@@ -377,6 +385,7 @@ def register_grokbot_routes(
             )
             return web.json_response(res)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _err_resp(exc)
 
     @owner_required

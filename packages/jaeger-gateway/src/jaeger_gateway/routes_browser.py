@@ -44,7 +44,7 @@ def _emit(global_bus: Any, kind: str, payload: dict[str, Any]) -> None:
         return
     try:
         global_bus.publish(kind, payload)
-    except Exception:  # noqa: BLE001  # health: allow JH001 -- merged from master G10/H28 browser routes
+    except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
 
 
@@ -72,7 +72,8 @@ def register_browser_routes(
             })
         try:
             result = await asyncio.to_thread(browser_status, None)
-        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _error_response(exc, "browser status failed")
         return web.json_response({"ok": True, "local_only": True, **result})
 
@@ -86,7 +87,8 @@ def register_browser_routes(
             return web.json_response({"ok": False, "error": "browser status unavailable"}, status=503)
         try:
             result = await asyncio.to_thread(browser_status, sid)
-        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _error_response(exc, "browser status failed")
         return web.json_response({"ok": True, "local_only": True, **result})
 
@@ -111,7 +113,8 @@ def register_browser_routes(
                 if interactive
                 else asyncio.to_thread(browser_grant, sid, url.strip())
             )
-        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _error_response(exc, "browser grant failed")
         _emit(global_bus, "browser.grant", {
             "session_id": sid,
@@ -159,7 +162,8 @@ def register_browser_routes(
                 element=element,
                 text=text,
             )
-        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _error_response(exc, "browser action failed")
         return web.json_response({"ok": True, "result": result})
 
@@ -179,7 +183,8 @@ def register_browser_routes(
             return web.json_response({"ok": False, "error": "page_id is required and must be a string"}, status=400)
         try:
             result = await asyncio.to_thread(browser_revoke, sid, page_id.strip())
-        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _error_response(exc, "browser revoke failed")
         _emit(global_bus, "browser.revoke", {
             "session_id": sid,
@@ -202,7 +207,8 @@ def register_browser_routes(
             return body
         try:
             result = await asyncio.to_thread(browser_stop, sid)
-        except Exception as exc:  # noqa: BLE001  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return _error_response(exc, "browser stop failed")
         _emit(global_bus, "browser.stop", {
             "session_id": sid,

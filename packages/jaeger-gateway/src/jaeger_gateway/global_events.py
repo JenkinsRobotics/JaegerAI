@@ -66,7 +66,7 @@ class GlobalEventBus:
                 if not loop.is_closed():
                     loop.call_soon_threadsafe(self._safe_put, queue, rec)
             except RuntimeError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return rec
 
     def mark_read(self, chat_id: str, *, rev: int | None = None) -> dict[str, Any]:
@@ -105,7 +105,7 @@ class GlobalEventBus:
                 try:
                     queue.get_nowait()
                 except asyncio.QueueEmpty:
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
             queue.put_nowait(rec)
         except Exception:  # noqa: BLE001
             logger.debug("Suppressed exception", exc_info=True)

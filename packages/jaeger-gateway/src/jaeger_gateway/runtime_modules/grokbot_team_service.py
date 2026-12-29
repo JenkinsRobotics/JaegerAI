@@ -31,6 +31,7 @@ from .coordination_stream import (
 from .grokbot_bot_messaging import (
     MAX_BOT_EXCHANGE_HOPS,
     _ACTIVE_BOT_HOP_CHAIN,
+    _settle_bot_exchange,  # noqa: F401
     send_async_bot_message,
 )
 from .grokbot_team_events import (

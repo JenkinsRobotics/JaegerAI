@@ -10,6 +10,8 @@ from typing import Any, Callable, Mapping
 
 from jaeger_authority import redact_text
 from jaeger_events import FencedEventStream, StaleWriterError
+import logging
+logger = logging.getLogger(__name__)
 
 
 def format_sse(
@@ -74,7 +76,7 @@ class SessionEventHub:
                 if not loop.is_closed():
                     loop.call_soon_threadsafe(ev.set)
             except RuntimeError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
 
     def open_generation(self, session_id: str, *, floor_seq: int = 0, request_id: str = "") -> int:
         """Mint a new monotonic writer generation, fencing out any prior zombie worker."""
@@ -299,7 +301,7 @@ class SessionEventHub:
             try:
                 await asyncio.wait_for(ev.wait(), timeout=max(0.01, float(timeout)))
             except asyncio.TimeoutError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         finally:
             with self._lock:
                 waiters = self._async_waiters.get(session_id)

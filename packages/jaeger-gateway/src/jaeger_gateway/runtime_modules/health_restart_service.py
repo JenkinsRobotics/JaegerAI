@@ -42,6 +42,7 @@ def launchd_gateway_plist(rt: Any) -> Path | None:
             if cand.is_file():
                 return cand
         except OSError:
+            logger.debug("Suppressed exception", exc_info=True)
             continue
     return None
 
@@ -117,6 +118,7 @@ def gateway_restart(
                     for sid in list(rt.coordinator._active_requests.keys())  # noqa: SLF001
                 )
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 busy = False
             if not busy:
                 break
@@ -144,6 +146,7 @@ def gateway_restart(
             try:
                 os.execv(sys.executable, argv)
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 os._exit(0)
 
     threading.Thread(
@@ -253,6 +256,7 @@ def _omlx_endpoint_answers(base_url: str, *, timeout_s: float = 1.5) -> bool:
     except urllib.error.HTTPError:
         return True
     except (urllib.error.URLError, OSError, TimeoutError):
+        logger.debug("Suppressed exception", exc_info=True)
         return False
 
 
@@ -288,6 +292,7 @@ def _probe_local_model_health() -> dict[str, Any]:
                 # and when it is up with no loaded models.
                 omlx_ok = _omlx_endpoint_answers(omlx_base_url)
     except Exception as exc:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         detail = str(exc)
     local_model_ok = bool(omlx_ok or mlx_ok)
     return {
@@ -337,6 +342,7 @@ def self_health(
                 wal_p = Path(f"{mem_db}-wal")
                 mem_wal_bytes = wal_p.stat().st_size if wal_p.exists() else 0
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             mem_ok = False
             mem_integrity = f"error: {exc}"
 
@@ -362,6 +368,7 @@ def self_health(
                 else:
                     launchd_info["managed"] = False
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 launchd_info["managed"] = None
 
         issues: list[dict[str, str]] = []

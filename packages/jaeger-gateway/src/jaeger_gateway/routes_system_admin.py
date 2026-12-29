@@ -1,15 +1,11 @@
 """Modular aiohttp route registrations for system health, modules, resources, E-Stop, monitor, soak, and onboarding."""
-
 from __future__ import annotations
-
 import asyncio
 import logging
 import os
 import time
 from typing import Any, Callable, Mapping
-
 from aiohttp import web
-
 from .build_provenance import collect_build_provenance, read_provenance_receipt
 from .diagnostics_token import (
     diagnostics_token_path,
@@ -255,6 +251,7 @@ def register_system_admin_routes(
                     "reason": "estop_active" if estop_active else ("parked" if st.get("sleeping") else ""),
                 }
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "probe_error"}
         else:
             overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "not_attached"}
@@ -265,6 +262,7 @@ def register_system_admin_routes(
                 lv_st = lv.get("status") if isinstance(lv, dict) and isinstance(lv.get("status"), dict) else (lv if isinstance(lv, dict) else {})
                 overlay["live_vision"] = {"available": True, "running": bool(lv_st.get("running"))}
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 overlay["live_vision"] = {"available": False, "running": False}
         else:
             overlay["live_vision"] = {"available": False, "running": False, "reason": "not_attached"}
@@ -289,6 +287,7 @@ def register_system_admin_routes(
                 try:
                     effects["live_vision"] = await asyncio.to_thread(live_vision_controller["stop"])
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     effects["live_vision"] = {"ok": False, "error": str(exc)}
             elif changed["live_vision"] and callable(live_vision_controller.get("start")):
                 if estop_active:
@@ -299,12 +298,14 @@ def register_system_admin_routes(
                     try:
                         effects["live_vision"] = await asyncio.to_thread(live_vision_controller["start"])
                     except Exception as exc:  # noqa: BLE001
+                        logger.debug("Handled exception", exc_info=True)
                         effects["live_vision"] = {"ok": False, "error": str(exc)}
         if "camera_gimbal" in changed and droid_embodiment is not None:
             if not changed["camera_gimbal"]:
                 try:
                     effects["camera_gimbal"] = await asyncio.to_thread(droid_embodiment.sleep, reason="module_disabled")
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     effects["camera_gimbal"] = {"ok": False, "error": str(exc)}
             elif estop_active:
                 effects["camera_gimbal"] = {"ok": False, "error": "estop_active"}
@@ -312,6 +313,7 @@ def register_system_admin_routes(
                 try:
                     effects["camera_gimbal"] = await asyncio.to_thread(droid_embodiment.wake, reason="module_enabled")
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     effects["camera_gimbal"] = {"ok": False, "error": str(exc)}
         return effects
 
@@ -492,6 +494,7 @@ def register_system_admin_routes(
         try:
             return web.json_response(await asyncio.to_thread(self_healer, body))
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
 
     async def system_restart(request: web.Request) -> web.Response:
@@ -503,6 +506,7 @@ def register_system_admin_routes(
         try:
             res = await asyncio.to_thread(gateway_restarter, body)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=409)
         return web.json_response(res, status=200 if res.get("ok") else 400)
 

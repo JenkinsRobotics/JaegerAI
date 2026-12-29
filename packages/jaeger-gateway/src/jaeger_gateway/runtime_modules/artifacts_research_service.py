@@ -13,6 +13,8 @@ from jaeger_orchestration import DeepResearchEngine, list_research_reports
 from jaeger_tools import run_web_search
 
 from .turn_model_router import base_model
+import logging
+logger = logging.getLogger(__name__)
 
 
 def run_deep_research(
@@ -56,6 +58,7 @@ def resolve_artifact_file(rt: Any, raw_path: str) -> Path | None:
             p = rt.workspace / p
         resolved = p.resolve()
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return None
     if not resolved.is_file():
         return None
@@ -87,6 +90,7 @@ def resolve_artifact_file(rt: Any, raw_path: str) -> Path | None:
             matched_rel = resolved.relative_to(root)
             break
         except ValueError:
+            logger.debug("Suppressed exception", exc_info=True)
             continue
     if matched_rel is None:
         return None
@@ -117,6 +121,7 @@ def list_artifacts(rt: Any, *, category: str = "", limit: int = 120) -> dict[str
         try:
             st = resolved.stat()
         except OSError:
+            logger.debug("Suppressed exception", exc_info=True)
             return
         try:
             rel = str(resolved.relative_to(rt.workspace.resolve()))
@@ -159,6 +164,7 @@ def list_artifacts(rt: Any, *, category: str = "", limit: int = 120) -> dict[str
                 for art in raw.get("artifacts") or []:
                     _add_path(str(art), source="dossier", goal_id=gid)
             except Exception:  # noqa: BLE001
+                logger.debug("Suppressed exception", exc_info=True)
                 continue
 
     for asg in rt.assignments.list_assignments(limit=60):
@@ -188,6 +194,7 @@ def list_artifacts(rt: Any, *, category: str = "", limit: int = 120) -> dict[str
                     continue
                 _add_path(str(p), source=src_label)
         except Exception:  # noqa: BLE001
+            logger.debug("Suppressed exception", exc_info=True)
             continue
 
     ordered = sorted(items_by_path.values(), key=lambda x: x["mtime"], reverse=True)[: max(1, min(int(limit), 250))]

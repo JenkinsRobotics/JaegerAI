@@ -8,6 +8,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Mapping
 from urllib.parse import urlparse
+import logging
+logger = logging.getLogger(__name__)
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 _RFC1123_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -164,6 +166,7 @@ class GatewayAuthPolicy:
         try:
             ip = ipaddress.ip_address(host)
         except ValueError:
+            logger.debug("Suppressed exception", exc_info=True)
             return False
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
@@ -183,6 +186,7 @@ class GatewayAuthPolicy:
         try:
             ip = ipaddress.ip_address(raw)
         except ValueError:
+            logger.debug("Suppressed exception", exc_info=True)
             return False
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
             ip = ip.ipv4_mapped
@@ -208,6 +212,7 @@ class GatewayAuthPolicy:
         try:
             _ = parsed.port
         except ValueError:
+            logger.debug("Suppressed exception", exc_info=True)
             return False
         hostname = parsed.hostname.lower()
         base = f"{parsed.scheme}://{hostname}"

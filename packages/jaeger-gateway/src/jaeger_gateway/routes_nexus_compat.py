@@ -113,6 +113,7 @@ def register_nexus_compat_routes(
             res = await asyncio.to_thread(fn, *a, **kw)
             return res if isinstance(res, dict) else {"ok": True, "result": res}
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return {"ok": False, "error": str(exc)}
 
     def _module_runtime_overlay() -> dict[str, dict[str, Any]]:
@@ -123,6 +124,7 @@ def register_nexus_compat_routes(
                 st = droid_embodiment.observe() if hasattr(droid_embodiment, "observe") else droid_embodiment.status()
                 overlay["camera_gimbal"] = {"available": True, "running": bool(st.get("awake")), "reason": "estop_active" if estop else ("parked" if st.get("sleeping") else "")}
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "probe_error"}
         else:
             overlay["camera_gimbal"] = {"available": False, "running": False, "reason": "not_attached"}
@@ -132,6 +134,7 @@ def register_nexus_compat_routes(
                 lv_st = lv.get("status") if isinstance(lv, dict) and isinstance(lv.get("status"), dict) else (lv if isinstance(lv, dict) else {})
                 overlay["live_vision"] = {"available": True, "running": bool(lv_st.get("running"))}
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 overlay["live_vision"] = {"available": False, "running": False}
         else:
             overlay["live_vision"] = {"available": False, "running": False, "reason": "not_attached"}
@@ -165,6 +168,7 @@ def register_nexus_compat_routes(
                             lv_resp = await lv_handler(request)
                             effects["live_vision"] = json.loads(lv_resp.body.decode("utf-8")) if getattr(lv_resp, "body", None) else {"ok": lv_resp.status < 400}
                         except Exception as exc:  # noqa: BLE001
+                            logger.debug("Handled exception", exc_info=True)
                             effects["live_vision"] = {"ok": False, "error": str(exc)}
         if "camera_gimbal" in changed and droid_embodiment is not None:
             if not changed["camera_gimbal"]:
@@ -255,7 +259,7 @@ def register_nexus_compat_routes(
                     await resp.write(format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"]).encode("utf-8"))
                     cursor = max(cursor, int(ev["seq"]))
         except (ConnectionResetError, asyncio.CancelledError):
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return resp
 
     async def agent_history(request: web.Request) -> web.Response:
@@ -344,7 +348,7 @@ def register_nexus_compat_routes(
             try:
                 await asyncio.to_thread(character_activator, cid)
             except KeyError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
         return web.json_response({"worn": cid})
 
     async def agent_transcribe(request: web.Request) -> web.Response:
@@ -362,6 +366,7 @@ def register_nexus_compat_routes(
             else:
                 res = await asyncio.to_thread(transcribe_clip_fn, raw, require_speaker_gate=False)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=422)
         return web.json_response({"heard": str(res.get("transcript") or "").strip(), **res})
 

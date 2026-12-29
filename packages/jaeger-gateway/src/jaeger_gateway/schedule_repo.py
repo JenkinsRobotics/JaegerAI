@@ -14,6 +14,8 @@ from jaeger_orchestration import next_cron_time, validate_cron
 
 from .routine_history import record_settlement_locked, strip_fire_metadata
 from .store_db import StoreDatabase, _is_complete_result
+import logging
+logger = logging.getLogger(__name__)
 
 
 def insert_pending_job(
@@ -201,11 +203,13 @@ class ScheduleExecutionRepository:
                     if missed_due <= completed_at and previous + 1 < policy["max_runs"]:
                         next_due, catch_up_count = missed_due, previous + 1
             except ValueError:
+                logger.debug("Suppressed exception", exc_info=True)
                 return None
         else:
             try:
                 interval_s = float(interval_raw)
             except (TypeError, ValueError, OverflowError):
+                logger.debug("Suppressed exception", exc_info=True)
                 return None
             if not math.isfinite(interval_s) or interval_s <= 0:
                 return None

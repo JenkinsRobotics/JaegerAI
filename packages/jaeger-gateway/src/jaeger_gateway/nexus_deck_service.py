@@ -76,6 +76,7 @@ def upload_wallpaper(state_dir: Path, body: dict[str, Any], native_deck: Any = N
     try:
         raw = base64.b64decode(raw_b64, validate=False)
     except Exception as exc:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return {"ok": False, "error": f"Invalid base64 image: {exc}"}
     if len(raw) > 15 * 1024 * 1024:
         return {"ok": False, "error": "Image exceeds 15 MB limit"}
@@ -83,6 +84,7 @@ def upload_wallpaper(state_dir: Path, body: dict[str, Any], native_deck: Any = N
         with Image.open(io.BytesIO(raw)) as im:
             im.verify()
     except Exception as exc:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return {"ok": False, "error": f"Unsupported or corrupt image: {exc}"}
 
     wdir = _wallpapers_dir(state_dir)
@@ -191,11 +193,13 @@ def set_screen_modules(screen: Any, payload: dict[str, Any]) -> dict[str, Any]:
             elif not changed["voice_duplex"] and screen.host_duplex.running:
                 local_effects["voice_duplex"] = screen.host_duplex.stop()
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             local_effects["voice_duplex"] = {"ok": False, "error": str(exc)}
     if "watch_with_me" in changed and not changed["watch_with_me"]:
         try:
             local_effects["watch_with_me"] = screen.watch_live.stop()
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             local_effects["watch_with_me"] = {"ok": False, "error": str(exc)}
     if "webui_surface" in changed:
         screen._webui_enabled = bool(changed["webui_surface"])

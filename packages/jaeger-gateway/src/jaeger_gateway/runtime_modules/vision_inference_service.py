@@ -38,6 +38,7 @@ def _detect_image_mime(b64_image: str) -> str:
     try:
         head = base64.b64decode(b64_image[:32], validate=False)
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return "image/jpeg"
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
         return "image/png"
@@ -225,6 +226,7 @@ def describe_images(
                             generation=generation,
                         )
                 except Exception as exc:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     answer = ""
                     hub.publish(session_id, "tool", {"tool": "vision", "error": f"image {i + 1}: {exc}"},
                                 generation=generation)

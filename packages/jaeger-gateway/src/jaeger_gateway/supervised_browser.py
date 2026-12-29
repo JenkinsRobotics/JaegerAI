@@ -33,6 +33,8 @@ import threading
 import time
 from typing import Any, Callable, Protocol
 from urllib.parse import urlsplit
+import logging
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "SupervisedBrowser",
@@ -422,7 +424,8 @@ class SupervisedBrowser:
         try:
             self._client.action({"action": "close", "page_id": match.page_id})
             closed = True
-        except Exception:  # noqa: BLE001 - best effort; revocation is what matters  # health: allow JH003 -- merged from master G10/H28 browser routes
+        except Exception:  # noqa: BLE001 - best effort; revocation is what matters
+            logger.debug("Handled exception", exc_info=True)
             closed = False
         return {
             "session_id": session_id.strip(),
@@ -447,6 +450,7 @@ class SupervisedBrowser:
                 self._client.action({"action": "close", "page_id": grant.page_id})
                 closed.append(grant.page_id)
             except Exception:  # noqa: BLE001 - best effort; the latch is what matters
+                logger.debug("Suppressed exception", exc_info=True)
                 continue
         return {"session_id": session_id, "stopped": True, "closed_pages": closed}
 

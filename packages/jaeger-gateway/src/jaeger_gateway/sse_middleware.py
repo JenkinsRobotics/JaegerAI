@@ -131,6 +131,7 @@ class _SseLoopMiddleware:
             try:
                 resp = call_next(ctx)
             except _StoppedStream:
+                logger.debug("Suppressed exception", exc_info=True)
                 return {}
             finally:
                 if prev_wait_cb is None:
@@ -319,6 +320,7 @@ class _CheckpointDiffMiddleware:
                 return None
             return path.read_text(encoding="utf-8", errors="replace")
         except OSError:
+            logger.debug("Suppressed exception", exc_info=True)
             return None
 
     def on_model_call(self, ctx: TurnContext, call_next: Any) -> Mapping[str, Any]:

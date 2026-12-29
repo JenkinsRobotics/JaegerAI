@@ -18,6 +18,8 @@ from .store_db import (
     RequestConflictError,
     StoreDatabase,
 )
+import logging
+logger = logging.getLogger(__name__)
 
 
 class ChannelAgentRepository:
@@ -280,6 +282,7 @@ class ChannelAgentRepository:
             try:
                 item["metadata"] = json.loads(item.pop("metadata_json", "{}") or "{}")
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 item["metadata"] = {}
             out.append(item)
         return out
@@ -352,5 +355,6 @@ class ChannelAgentRepository:
             try:
                 updated["metadata"] = json.loads(updated.pop("metadata_json", "{}") or "{}")
             except Exception:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 updated["metadata"] = {}
             return updated

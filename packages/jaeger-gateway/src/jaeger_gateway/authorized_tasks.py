@@ -52,6 +52,8 @@ from .authorized_grants import (
     looks_like_provider_refusal,
     mask_secret_value,
 )
+import logging
+logger = logging.getLogger(__name__)
 
 
 class AuthorizedTaskEngine:
@@ -271,6 +273,7 @@ class AuthorizedTaskEngine:
                         continue
                     text = fpath.read_text(encoding="utf-8", errors="ignore")
                 except OSError:
+                    logger.debug("Suppressed exception", exc_info=True)
                     continue
                 scanned += 1
                 for line_no, line in enumerate(text.splitlines(), start=1):

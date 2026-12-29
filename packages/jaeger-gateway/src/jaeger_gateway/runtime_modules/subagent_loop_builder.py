@@ -635,6 +635,7 @@ def build_subagent_loop(
                 and str(h.get("alias") or h.get("name") or h.get("host_id") or "").strip()
             )
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         remote_keywords = ()
     progressive_enabled = os.environ.get("JAEGER_ALL_TOOLS", "").strip().lower() not in ("1", "true", "yes")
     subagent_router = _SubagentToolsetRouter(

@@ -11,6 +11,8 @@ from jaeger_tools import ToolSpec
 
 from ..permissions import is_external_effect_tool
 from ..runtime_modules.runtime_config_helpers import legacy_addon_available
+import logging
+logger = logging.getLogger(__name__)
 
 ToolRegFn = Callable[..., None]
 
@@ -39,6 +41,7 @@ def make_tool_registrar(runtime: Any, *, registry: Any = None) -> ToolRegFn:
             try:
                 return _ok(name, fn(args))
             except Exception as exc:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 return ToolResult(tool_name=name, ok=False, error=str(exc))
 
         target = runtime.tools if registry is None else registry

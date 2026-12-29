@@ -62,6 +62,7 @@ def _cloud_first_fallback_ids(rt: Any, primary_id: str, cfg: Any, *, local_ids: 
         try:
             allow_sub_failover = bool(manager.get_policy().get("allow_subscription_failover", True))
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             allow_sub_failover = True
     if allow_sub_failover:
         try:

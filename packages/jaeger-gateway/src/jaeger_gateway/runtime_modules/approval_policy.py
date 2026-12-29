@@ -14,6 +14,8 @@ from jaeger_authority.inspectors import PermissionRules, PrecedenceAndAutonomyIn
 from jaeger_contracts import ActionProposal, AutonomyMode, DecisionKind, PolicyVerdict
 
 from ..permissions import OwnerPermissionAllowlist, is_external_effect_tool
+import logging
+logger = logging.getLogger(__name__)
 
 
 class GatewayApprovalInspector:
@@ -161,6 +163,7 @@ def evaluate_jev_auto_review(
         else:
             return False, "jev_scorer_unsupported"
     except Exception as exc:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return False, f"jev_review_error:{type(exc).__name__}"
 
     if prob >= floor:

@@ -396,6 +396,7 @@ def dispatch_due_scheduled_job(rt: Any) -> None:
             from ..inbox_delivery import deliver_completed_job
             deliver_completed_job(rt.store, delivery)
         except Exception:
+            logger.debug("Handled exception", exc_info=True)
             logger.warning('Scheduler inbox mirror failed; original chat delivery retained')
 
     job = rt.store.claim_due_job(on_delivery=publish_delivery)

@@ -141,7 +141,7 @@ def parse_structured_objects(raw_text: str) -> tuple[str, list[dict[str, str]]]:
                             objs.append({"label": item.strip()[:48], "position": "center", "source": "local_vision"})
                 return scene, objs
         except ValueError:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     return text[:300], []
 
 

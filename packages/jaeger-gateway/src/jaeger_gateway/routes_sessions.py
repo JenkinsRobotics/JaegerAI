@@ -91,7 +91,7 @@ def _resolve_session_worktree(row: dict[str, Any], leases: list[Any]) -> str | N
                     if str(Path(lease_path).expanduser().resolve()) == resolved_ws:
                         matched = True
                 except OSError:
-                    pass
+                    logger.debug("Suppressed exception", exc_info=True)
         if matched:
             label = _lease_label(lease)
             if label:
@@ -440,6 +440,7 @@ def register_session_routes(
                     routing = (routing_provider() or {}).get("routing") or {}
                     bg_model = str(routing.get("background") or "").strip()
                 except Exception:
+                    logger.debug("Handled exception", exc_info=True)
                     bg_model = ""
             if lines and bg_model:
                 prompt = (
@@ -463,6 +464,7 @@ def register_session_routes(
                         )
                         mode = "ai"
                 except Exception:
+                    logger.debug("Handled exception", exc_info=True)
                     result = heuristic
 
         saved = store.save_session_checkpoints(sid, checkpoints=result["checkpoints"], active_project=result["active_project"])

@@ -11,6 +11,8 @@ import json
 import re
 import time
 from typing import Any, Sequence
+import logging
+logger = logging.getLogger(__name__)
 
 _NOISE_USER_RE = re.compile(
     r"^(?:\[SCHEDULED JOB FIRED NOW|yes|yeah|yep|no|nope|ok|okay|sure|continue|go ahead|"
@@ -106,6 +108,7 @@ def build_heuristic_checkpoints(
         try:
             mid = int(cp.get("message_id") or 0)
         except (TypeError, ValueError):
+            logger.debug("Suppressed exception", exc_info=True)
             continue
         if mid > 0:
             pinned_by_mid[mid] = {
@@ -264,6 +267,7 @@ def merge_ai_checkpoints(
         try:
             mid = int(item.get("message_id") or 0)
         except (TypeError, ValueError):
+            logger.debug("Suppressed exception", exc_info=True)
             continue
         if mid <= 0 or (valid_message_ids and mid not in valid_message_ids):
             continue

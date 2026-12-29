@@ -166,6 +166,7 @@ def identify_room_people(rt: Any, *, center_on_primary: bool = False) -> dict[st
     try:
         jpeg = capture_fresh_droid_jpeg(rt, summary="people_scan")
     except Exception as exc:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return {"ok": False, "error": str(exc), "total_faces": 0, "faces": [], "known_people": rt.people.list_people()}
     scan = rt.people.detect_and_identify(jpeg)
     if center_on_primary and scan.primary_offset is not None:
@@ -220,6 +221,7 @@ def remember_person(
                 face_slot=face_slot,
             )
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             prof = rt.people.register_person_profile(name=clean_name, role=clean_role, notes=notes)
             res = {**prof, "camera_warning": str(exc)}
     else:

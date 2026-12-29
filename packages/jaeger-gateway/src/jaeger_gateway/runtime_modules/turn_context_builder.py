@@ -46,6 +46,7 @@ def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
         if hosts:
             host_line = f"- Configured remote hosts (use exact alias): {', '.join(hosts[:10])}\n"
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         host_line = ""
 
     if is_full_access:
@@ -65,6 +66,7 @@ def live_runtime_truth_block(rt: Any, workspace: Path | None = None) -> str:
     try:
         roster_text = rt.bot_roster.render_prompt_roster()
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         roster_text = ""
     roster_line = f"- Specialist roster:\n{roster_text}\n" if roster_text else ""
 
@@ -136,6 +138,7 @@ def learned_lessons_block(rt: Any, prompt: str) -> str:
                 if f"learning:{e.entry_id}" in allowed_ids or e.subject == pid
             ]
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return ""
     entries = [
         e for e in (entries or ())

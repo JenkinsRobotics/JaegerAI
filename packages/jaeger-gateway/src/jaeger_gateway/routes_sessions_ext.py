@@ -23,6 +23,8 @@ from .session_branch_export import (
     session_lineage,
 )
 from .store import MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
+import logging
+logger = logging.getLogger(__name__)
 
 
 def _render_markdown_export(session: Mapping[str, Any], messages: list[dict[str, Any]], *, redact: bool) -> str:
@@ -135,6 +137,7 @@ def register_session_ext_routes(
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             body = {}
         if not isinstance(body, Mapping):
             body = {}
@@ -147,6 +150,7 @@ def register_session_ext_routes(
             )
             return web.json_response(res, status=200 if res.get("ok") else 400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     def _store_fork(sid: str, *, message_id: int | None, title: str) -> dict[str, Any]:
@@ -185,6 +189,7 @@ def register_session_ext_routes(
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             body = {}
         if not isinstance(body, Mapping):
             body = {}
@@ -293,6 +298,7 @@ def register_session_ext_routes(
             res = await asyncio.to_thread(session_compressor, sid)
             return web.json_response(res, status=200 if res.get("ok") else 400)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def get_session_export(request: web.Request) -> web.StreamResponse:

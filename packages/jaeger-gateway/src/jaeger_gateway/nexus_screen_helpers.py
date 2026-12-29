@@ -127,7 +127,7 @@ def screen_transcribe(screen: Any, pcm_b64: str, wav_fn: Any) -> str:
             screen.live_metrics.record("stt_done", stt_ms=round((time.monotonic() - t0) * 1000.0, 1), backend="voice_worker")
             return text
         except RuntimeError:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
     req = screen.bridge.gw._req("POST", "/v1/droid/transcribe?speaker_gate=0")
     req.data = wav_fn(base64.b64decode(pcm_b64))
     req.add_header("Content-Type", "audio/wav")

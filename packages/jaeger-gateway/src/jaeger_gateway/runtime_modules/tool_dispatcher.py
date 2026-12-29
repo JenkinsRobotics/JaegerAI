@@ -101,6 +101,7 @@ def dispatch_plugin_hook_safe(
         try:
             box["result"] = plugin_runtime.dispatch_hook(hook_name, safe_payload)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             box["error"] = exc
         finally:
             done.set()
@@ -422,6 +423,7 @@ def jaeger_build_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     try:
         return json.loads(stdout)
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         return {
             "ok": proc.returncode == 0,
             "returncode": proc.returncode,

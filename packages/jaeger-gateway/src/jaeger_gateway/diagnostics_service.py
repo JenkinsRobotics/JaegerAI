@@ -46,6 +46,7 @@ def resolve_droid_ptz_truth() -> dict[str, Any]:
 
         ptz_path = _resolve_droid_ptz()
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         ptz_path = None
     return {
         "installed": bool(ptz_path),

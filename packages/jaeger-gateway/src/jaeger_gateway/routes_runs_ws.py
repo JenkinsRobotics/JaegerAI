@@ -74,6 +74,7 @@ def _save_run_files(store: Any, sid: str, raw: Any) -> list[dict[str, Any]]:
         try:
             file_bytes = base64.b64decode(b64_payload, validate=True)
         except (ValueError, binascii.Error):
+            logger.debug("Suppressed exception", exc_info=True)
             continue
         if not file_bytes or len(file_bytes) > MAX_RUN_FILE_BYTES:
             continue
@@ -107,6 +108,7 @@ def _clean_image_list(raw: Any) -> list[str]:
         try:
             raw_bytes = base64.b64decode(data, validate=True)
         except (ValueError, binascii.Error):
+            logger.debug("Suppressed exception", exc_info=True)
             continue
         if not raw_bytes or len(raw_bytes) > MAX_RUN_IMAGE_BYTES:
             continue
@@ -128,6 +130,7 @@ def _save_run_images(store: Any, sid: str, images: list[str]) -> list[dict[str, 
         try:
             raw_bytes = base64.b64decode(b64, validate=True)
         except (ValueError, binascii.Error):
+            logger.debug("Suppressed exception", exc_info=True)
             continue
         if not raw_bytes:
             continue
@@ -357,7 +360,7 @@ def register_runs_ws_routes(
                     if audience.visible(ev):
                         await resp.write(format_sse(event=ev["event"], data=ev["payload"], seq=ev["seq"]).encode("utf-8"))
         except (ConnectionResetError, asyncio.CancelledError):
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return resp
 
     async def stream_global_events(request: web.Request) -> web.StreamResponse:
@@ -390,7 +393,7 @@ def register_runs_ws_routes(
                 except asyncio.TimeoutError:
                     await resp.write(b": keepalive\n\n")
         except (ConnectionResetError, asyncio.CancelledError, OSError):
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         finally:
             global_bus.unsubscribe(q)
         return resp

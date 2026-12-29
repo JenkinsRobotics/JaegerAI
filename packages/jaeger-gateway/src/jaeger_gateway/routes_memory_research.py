@@ -316,6 +316,7 @@ def register_memory_research_routes(
             try:
                 return web.json_response({"ok": True, "page": wiki_store.read_page(path)})
             except Exception as exc:  # noqa: BLE001
+                logger.debug("Handled exception", exc_info=True)
                 return web.json_response({"ok": False, "error": str(exc)}, status=404)
         q = (request.query.get("q") or "").strip()
         if q:
@@ -337,6 +338,7 @@ def register_memory_research_routes(
             )
             return web.json_response({"ok": True, "page": saved}, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def list_goals(request: web.Request) -> web.Response:

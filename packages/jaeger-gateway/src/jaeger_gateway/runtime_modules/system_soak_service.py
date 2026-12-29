@@ -30,6 +30,7 @@ def record_soak_sample(rt: Any, *, min_interval_s: float = 0.0) -> bool:
                 if isinstance(sys_snap, Mapping) and isinstance(sys_snap.get("current"), Mapping):
                     sys_cur = sys_snap["current"]
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             sys_cur = {}
         ram_gb = float(
             sys_cur.get("ram_used_gb")
@@ -91,6 +92,7 @@ def record_soak_sample(rt: Any, *, min_interval_s: float = 0.0) -> bool:
         rt._last_soak_sample_mono = time.monotonic()
         return recorded
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return False
 
 

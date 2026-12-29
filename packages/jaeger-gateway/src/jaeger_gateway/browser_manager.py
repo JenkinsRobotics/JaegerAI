@@ -45,6 +45,7 @@ def _probe_ready(port: int, token: str, timeout: float = 1.0) -> bool:
         with urlopen(req, timeout=timeout) as resp:
             return int(resp.status) == 200
     except (HTTPError, URLError, OSError):
+        logger.debug("Suppressed exception", exc_info=True)
         return False
 
 
@@ -164,6 +165,7 @@ class BrowserWorkerManager:
                     proc.terminate()
                     proc.wait(timeout=2.0)
                 except Exception:  # noqa: BLE001
+                    logger.debug("Handled exception", exc_info=True)
                     proc.kill()
                 raise RuntimeError(f"Auto-managed browser worker ({mode}) failed to become ready. {err_tail}".strip())
 
@@ -198,7 +200,7 @@ class BrowserWorkerManager:
             if proc.stdin:
                 proc.stdin.close()
         except OSError:
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         if proc.poll() is None:
             try:
                 proc.wait(timeout=2.0)

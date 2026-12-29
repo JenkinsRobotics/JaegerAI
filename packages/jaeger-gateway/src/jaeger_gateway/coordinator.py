@@ -730,7 +730,7 @@ class RunCoordinator:
                     generation=gen,
                 )
             except StaleWriterError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             item.future.set_result(result)
         except StaleWriterError:
             record = self._store.get_request(item.request_id)

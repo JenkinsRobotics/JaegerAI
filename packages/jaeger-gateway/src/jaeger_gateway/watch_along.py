@@ -20,6 +20,8 @@ from jaeger_cognition.world_model import WorldModelStore
 from jaeger_orchestration import PriorityTier, ResourceGovernor
 
 from .global_events import GlobalEventBus
+import logging
+logger = logging.getLogger(__name__)
 
 
 class WatchAlong:
@@ -212,7 +214,7 @@ async def _main(args) -> int:
             try:
                 await asyncio.wait_for(watch.finished.wait(), timeout=args.ask_at)
             except asyncio.TimeoutError:
-                pass
+                logger.debug("Suppressed exception", exc_info=True)
             await respond(args.question)
 
     loop = asyncio.get_running_loop()
@@ -232,7 +234,7 @@ async def _main(args) -> int:
                 try:
                     await respond(text.strip())
                 except (OSError, RuntimeError, subprocess.SubprocessError):
-                    pass  # Already reported; keep watching.
+                    logger.debug("Suppressed exception", exc_info=True)
             terminal_question = loop.create_task(handle())
 
     if interactive:

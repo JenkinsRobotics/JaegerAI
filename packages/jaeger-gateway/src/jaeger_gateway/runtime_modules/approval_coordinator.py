@@ -65,6 +65,7 @@ class _LiveApproval:
         try:
             amount = float(raw)
         except (TypeError, ValueError, OverflowError):
+            logger.debug("Suppressed exception", exc_info=True)
             return False
         if isinstance(raw, bool) or not math.isfinite(amount) or amount <= 0:
             return False
@@ -223,6 +224,7 @@ def _resolve_auto_review_scorer(rt: Any, decider_id: str = "") -> Any:
         scorer, _ = resolve_jev_scorer(rt, decider_id or "auto", samples=1, use_logprobs=True)
         return scorer
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return None
 
 

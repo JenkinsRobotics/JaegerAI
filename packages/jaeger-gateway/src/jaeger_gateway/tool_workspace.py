@@ -9,6 +9,8 @@ import stat
 import tempfile
 import threading
 from pathlib import Path
+import logging
+logger = logging.getLogger(__name__)
 
 SOURCE_LIMIT = 256_000
 DRAFT_ROOT = "packages/jaeger-tools/src/jaeger_tools/custom"
@@ -59,6 +61,7 @@ class ToolWorkspace:
                 if self._path(path).is_file():
                     rows.append({"path": path, "label": SOURCES.get(path, Path(path).stem)})
             except ValueError:
+                logger.debug("Suppressed exception", exc_info=True)
                 continue
         from .runtime_modules.slash_catalog import SLASH_COMMAND_SPECS
 

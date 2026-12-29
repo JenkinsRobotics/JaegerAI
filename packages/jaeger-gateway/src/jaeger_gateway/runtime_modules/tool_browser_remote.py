@@ -302,6 +302,7 @@ def open_in_browser_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
                 "message": f"Opened directly in macOS {'Safari' if target == 'safari' else 'default browser'}.",
             }
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return {"ok": False, "opened_in": target, "url": raw, "error": str(exc)}
 
     emit_sidebar_browser_open(rt, raw, title=title, autoplay=autoplay)

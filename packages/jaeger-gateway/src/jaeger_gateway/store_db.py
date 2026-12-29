@@ -14,6 +14,8 @@ from typing import Any, Mapping
 from .awake import SCHEMA as AWAKE_SCHEMA
 from .routine_history import SCHEMA as ROUTINE_HISTORY_SCHEMA
 from .work_review import SCHEMA as WORK_REVIEW_SCHEMA
+import logging
+logger = logging.getLogger(__name__)
 
 MAIN_CHAT_SESSION_ID = "sess_jaeger_chat"
 TEST_LOG_SESSION_ID = "sess_jaeger_test"
@@ -42,6 +44,7 @@ def _result_json_is_complete(result_json: Any) -> bool:
     try:
         parsed = json.loads(result_json) if isinstance(result_json, str) else None
     except (TypeError, ValueError):
+        logger.debug("Suppressed exception", exc_info=True)
         return False
     if not isinstance(parsed, Mapping):
         return False

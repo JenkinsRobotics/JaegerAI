@@ -45,6 +45,7 @@ def append_agent_session(
         )
         return msg_id
     except Exception:  # noqa: BLE001
+        logger.debug("Suppressed exception", exc_info=True)
         return None
 
 
@@ -349,6 +350,7 @@ def launch_dispatch_ready(rt: Any, bot_id: str, sid: str) -> dict[str, Any] | No
         try:
             return run_assignment_worker(rt, ready[0].assignment_id)
         except RuntimeError:
+            logger.debug("Suppressed exception", exc_info=True)
             return None
 
 

@@ -55,6 +55,7 @@ def build_decision_digest(rt: Any) -> dict[str, Any]:
         elif hasattr(rt.store, "list_approvals"):
             pending_approvals = list(rt.store.list_approvals(status="pending") or [])[:20]
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         pending_approvals = []
     needs_decision_cards: list[dict[str, Any]] = []
     try:
@@ -291,6 +292,7 @@ def autonomy_subagents_http(rt: Any, action: str, body: Mapping[str, Any] | None
                 for m in rt.store.list_messages(AGENT_SESSION_ID, limit=30, latest=True)
             ]
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             agent_messages = []
         return {
             "ok": True,

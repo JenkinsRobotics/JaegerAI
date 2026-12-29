@@ -251,6 +251,7 @@ def register_mcp_and_bot_routes(
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             body = {}
         res = await asyncio.to_thread(bot_dm_sender, bot_id, body if isinstance(body, Mapping) else {})
         return web.json_response(res, status=200 if res.get("ok") else 400)
@@ -292,6 +293,7 @@ def register_mcp_and_bot_routes(
             servers = await asyncio.to_thread(mcp_upsert, spec, connect=bool(body.get("connect", False)))
             return web.json_response({"ok": True, "servers": servers}, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def patch_mcp_server_route(request: web.Request) -> web.Response:
@@ -312,6 +314,7 @@ def register_mcp_and_bot_routes(
         except KeyError as exc:
             return web.json_response({"ok": False, "error": str(exc)}, status=404)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def upsert_mcp_server(request: web.Request) -> web.Response:
@@ -324,6 +327,7 @@ def register_mcp_and_bot_routes(
             servers = await asyncio.to_thread(mcp_upsert, body, connect=bool(body.get("connect", False)))
             return web.json_response({"ok": True, "servers": servers}, status=201)
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def delete_mcp_server(request: web.Request) -> web.Response:
@@ -335,6 +339,7 @@ def register_mcp_and_bot_routes(
             servers = await asyncio.to_thread(mcp_delete, request.match_info["name"])
             return web.json_response({"ok": True, "servers": servers})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
     async def reload_mcp_servers(request: web.Request) -> web.Response:
@@ -346,6 +351,7 @@ def register_mcp_and_bot_routes(
             servers = await asyncio.to_thread(mcp_reload)
             return web.json_response({"ok": True, "servers": servers})
         except Exception as exc:  # noqa: BLE001
+            logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
     app.router.add_get("/v1/bots", list_bots_route)

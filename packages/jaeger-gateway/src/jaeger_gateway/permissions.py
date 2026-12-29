@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+import logging
+logger = logging.getLogger(__name__)
 
 __all__ = ["OwnerPermissionAllowlist", "derive_permission_pattern", "is_catastrophic_action"]
 
@@ -195,7 +197,7 @@ class OwnerPermissionAllowlist:
             if isinstance(rules, list):
                 return [dict(r) for r in rules if isinstance(r, Mapping)]
         except (OSError, ValueError):
-            pass
+            logger.debug("Suppressed exception", exc_info=True)
         return []
 
     def _save(self, rules: list[dict[str, Any]]) -> None:

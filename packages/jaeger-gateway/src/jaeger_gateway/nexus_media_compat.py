@@ -10,6 +10,8 @@ from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
+import logging
+logger = logging.getLogger(__name__)
 
 _MEDIA_MIMES: dict[str, str] = {
     ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
@@ -55,7 +57,7 @@ def _send_json(handler: SimpleHTTPRequestHandler, data: Any, code: int = 200) ->
         handler.end_headers()
         handler.wfile.write(body)
     except (BrokenPipeError, ConnectionResetError):
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def serve_range_file(
@@ -110,7 +112,7 @@ def serve_range_file(
                 handler.wfile.write(chunk)
                 rem -= len(chunk)
     except (BrokenPipeError, ConnectionResetError):
-        pass
+        logger.debug("Suppressed exception", exc_info=True)
 
 
 def serve_chat_media(handler: SimpleHTTPRequestHandler, screen: Any, *, head_only: bool = False) -> None:

@@ -339,6 +339,7 @@ def session_compress(
         prof = active_model.profile() if hasattr(active_model, "profile") else None
         ctx_win = max(8192, int(getattr(prof, "context_window", 0) or 32_768))
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         ctx_win = 32_768
     guard = ContextGuard(ContextBudget(ctx_window=ctx_win, reserve_for_completion=1024, safety_margin=256), summarizer=_llm_sum)
     before_tokens = guard.estimate_messages_tokens(convo, system_prompt="", tools=())
@@ -349,6 +350,7 @@ def session_compress(
         if _is_meta_compaction_stub(summary_text):
             summary_text = _llm_sum(transcript_slice, strict_retry=True)
     except Exception:  # noqa: BLE001
+        logger.debug("Handled exception", exc_info=True)
         summary_text = ""
     if _is_meta_compaction_stub(summary_text):
         fallback_parts: list[str] = []
