@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from contextvars import ContextVar
 import hashlib
 import hmac
 import logging
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -21,6 +21,7 @@ from jaeger_orchestration import (
 from jaeger_orchestration.routines import routine_lifecycle_status
 
 from ..store import MAIN_CHAT_SESSION_ID
+from .acp_turn_runner import execute_acp_bot_turn  # noqa: F401
 from .bot_dm_service import append_bot_dm_message, ensure_bot_dm_session
 from .coordination_stream import (
     emit_routine_wake,
@@ -29,8 +30,6 @@ from .coordination_stream import (
     set_exchange_chain_id,
 )
 from .grokbot_bot_messaging import (
-    MAX_BOT_EXCHANGE_HOPS,
-    _ACTIVE_BOT_HOP_CHAIN,
     _settle_bot_exchange,  # noqa: F401
     send_async_bot_message,
 )

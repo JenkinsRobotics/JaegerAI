@@ -2,19 +2,15 @@
 
 from __future__ import annotations
 
-from contextvars import ContextVar
 import json
 import logging
 import threading
 from typing import Any, Mapping, Sequence
 
-from jaeger_contracts import SandboxProfile
 from jaeger_models import infer_local_model_backend
 from jaeger_orchestration import PriorityTier, RoutineError
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
-from .acp_turn_runner import execute_acp_bot_turn
-from .bot_dm_service import ensure_bot_dm_session
 from .coordination_stream import (
     ACTIVE_CHAIN_ID,
     MAX_PEER_FAN_OUT,
@@ -28,23 +24,14 @@ from .coordination_stream import (
 
 logger = logging.getLogger(__name__)
 
-MAX_BOT_EXCHANGE_HOPS = 4
-
-def _bot_sandbox_profile(bot: Any) -> SandboxProfile:
-    raw = getattr(bot, "sandbox_profile", None) or "workspace_write"
-    try:
-        return SandboxProfile(str(raw))
-    except ValueError:
-        return SandboxProfile.WORKSPACE_WRITE
-
-_ACTIVE_BOT_HOP_CHAIN: ContextVar[tuple[str, ...]] = ContextVar("active_bot_hop_chain", default=())
-
-
 def _resolve_hop_chain(
     source_bot_id: str,
     explicit_chain: Sequence[str] | None,
 ) -> tuple[str, ...]:
-    ambient = _ACTIVE_BOT_HOP_CHAIN.get()
+    # Imported at call time: grokbot_team_service imports this module.
+    from . import grokbot_team_service as team
+
+    ambient = team._ACTIVE_BOT_HOP_CHAIN.get()
     raw = list(ambient) if ambient else []
     if explicit_chain:
         for item in explicit_chain:
@@ -152,6 +139,10 @@ def send_async_bot_message(
     priority: bool | str = True,
 ) -> dict[str, Any]:
     """Enqueue a hop-capped, cycle-checked bot-to-bot exchange (supports jaeger_loop, local oMLX/Ollama, and ACP bots)."""
+    # Use the facade module so shared state and patches on it stay consistent.
+    from . import grokbot_team_service as team
+
+    MAX_BOT_EXCHANGE_HOPS = team.MAX_BOT_EXCHANGE_HOPS
     src = str(source_bot_id or "chief").strip().lower()
     dst = str(target_bot_id or "").strip().lower()
     if not dst:
@@ -257,7 +248,7 @@ def send_async_bot_message(
         return {"ok": True, "exchange": ex, "dispatched": False, "hop_chain": next_chain}
 
     eid = ex["exchange_id"]
-    sid = ensure_bot_dm_session(rt, dst)
+    sid = team.ensure_bot_dm_session(rt, dst)
     prompt = (
         f"[BOT HANDOFF from @{src} (exchange={eid}, hop={effective_hops + 1}/{cap}, chain={' -> '.join(next_chain)})]\n"
         f"{history}{text}\n\n"
@@ -267,16 +258,17 @@ def send_async_bot_message(
     # ACP external coding agents (@gemini, @codex) route through the supervised ACP turn runner.
     if target_bot is not None and getattr(target_bot, "backend", "jaeger_loop") == "acp":
         def _run_acp() -> dict[str, Any]:
-            tok = _ACTIVE_BOT_HOP_CHAIN.set(tuple(next_chain))
+            hop_chain_var = team._ACTIVE_BOT_HOP_CHAIN
+            tok = hop_chain_var.set(tuple(next_chain))
             ctok = ACTIVE_CHAIN_ID.set(effective_chain_id)
             try:
-                res = execute_acp_bot_turn(rt, target_bot, sid, prompt, generation=1, hub=rt.hub)
+                res = team.execute_acp_bot_turn(rt, target_bot, sid, prompt, generation=1, hub=rt.hub)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("ACP bot exchange %s failed: %s", eid, exc, exc_info=True)
                 res = {"ok": False, "verdict": "error", "error": str(exc), "content": ""}
             finally:
                 ACTIVE_CHAIN_ID.reset(ctok)
-                _ACTIVE_BOT_HOP_CHAIN.reset(tok)
+                hop_chain_var.reset(tok)
             settled = _settle_bot_exchange(rt, eid=eid, src=src, dst=dst, result=res)
             return {"res": dict(res), "exchange": settled or ex}
 
@@ -311,7 +303,7 @@ def send_async_bot_message(
     if effective_chain_id:
         set_exchange_chain_id(rt, eid, effective_chain_id)
 
-    profile = _bot_sandbox_profile(rt)
+    profile = team._bot_sandbox_profile(rt)
     done_ev = threading.Event()
     settled_box: dict[str, Any] = {}
 
