@@ -15,6 +15,10 @@ import urllib.request
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any
+import http.client
+import logging
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -65,7 +69,8 @@ def _print_status() -> int:
         ident = _api_json("GET", "/v1/identity").get("identity") or {}
         droid = _api_json("GET", "/v1/droid/devices?refresh=1").get("devices") or {}
         emb = _api_json("GET", "/v1/embodiment/status")
-    except Exception as exc:  # noqa: BLE001
+    except (OSError, http.client.HTTPException, ValueError, TypeError, LookupError, AttributeError, ArithmeticError, RuntimeError, ImportError) as exc:
+        logger.debug("_print_status: %s: %s", type(exc).__name__, exc)
         print(f"{_RED}Gateway offline at {_gateway_url()}{_RESET} ({exc})")
         print(f"Start it with: {_BOLD}./jaeger start{_RESET}")
         return 1
@@ -108,7 +113,8 @@ def _stream_turn(session_id: str, prompt: str) -> int:
                     payload_raw = line.split(":", 1)[1].strip()
                     try:
                         payload = json.loads(payload_raw)
-                    except ValueError:
+                    except ValueError as exc:
+                        logger.debug("_stream_turn: %s: %s", type(exc).__name__, exc)
                         continue
                     if event_type == "thinking.delta":
                         delta = str(payload.get("delta") or "")
@@ -288,7 +294,8 @@ def _cmd_health(args: list[str]) -> int:
         else:
             res = _api_json("GET", "/v1/system/health-audit")
             report = res
-    except Exception as exc:  # noqa: BLE001
+    except (OSError, http.client.HTTPException, ValueError, TypeError, LookupError, AttributeError, ArithmeticError, RuntimeError, ImportError) as exc:
+        logger.debug("_cmd_health: %s: %s", type(exc).__name__, exc)
         print(f"{_RED}Gateway unreachable at {_gateway_url()}{_RESET} ({exc})", file=sys.stderr)
         return 1
     if as_json:
@@ -318,7 +325,8 @@ def _cmd_reset(args: list[str]) -> int:
         try:
             dispatch_sid = _resolve_cli_dispatch_session_id()
             out["chat"] = _api_json("POST", f"/v1/sessions/{dispatch_sid}/reset", {"reason": "cli_reset"})
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, http.client.HTTPException, ValueError, TypeError, LookupError, AttributeError, ArithmeticError, RuntimeError, ImportError) as exc:
+            logger.debug("_cmd_reset: %s: %s", type(exc).__name__, exc)
             out["chat"] = {"ok": False, "error": str(exc)}
             out["ok"] = False
     if do_gateway:

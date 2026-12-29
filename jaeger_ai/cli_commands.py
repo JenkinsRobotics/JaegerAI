@@ -11,6 +11,10 @@ import urllib.request
 from urllib.parse import quote
 from pathlib import Path
 from typing import Any
+import http.client
+import logging
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _COLOR = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
@@ -127,8 +131,8 @@ def _resolve_cli_dispatch_session_id() -> str:
                 sid = str(r.get("session_id") or "").strip()
                 if sid:
                     return sid
-    except Exception:  # noqa: BLE001
-        pass
+    except (OSError, http.client.HTTPException, ValueError, TypeError, LookupError, AttributeError, ArithmeticError, RuntimeError, ImportError) as exc:
+        logger.debug("_resolve_cli_dispatch_session_id: %s: %s", type(exc).__name__, exc)
     return "sess_jaeger_chat"
 
 
@@ -445,7 +449,9 @@ def _cmd_droid(rest: list[str]) -> int:
             try:
                 __import__(mod)
                 checks[mod] = True
-            except Exception:  # noqa: BLE001
+            except Exception as exc:  # noqa: BLE001
+                # Diagnostic boundary: any module-initialization error marks this module as failed.
+                logger.exception("Module import check failed for %s", mod)
                 checks[mod] = False
         out = {"ok": all(checks.values()), "modules": checks}
         if as_json:

@@ -15,6 +15,10 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import http.client
+import logging
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -163,7 +167,8 @@ def _current_git_commit() -> str | None:
                 sha = proc.stdout.strip()
                 if sha:
                     return sha
-        except OSError:
+        except OSError as exc:
+            logger.debug("_current_git_commit: %s: %s", type(exc).__name__, exc)
             return None
     from ._build_info import build_commit
 
@@ -182,7 +187,8 @@ def _launchctl(args: list[str], *, timeout: float = 15.0) -> subprocess.Complete
             timeout=timeout,
             check=False,
         )
-    except Exception as exc:  # noqa: BLE001
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        logger.warning("_launchctl: %s: %s", type(exc).__name__, exc)
         return subprocess.CompletedProcess(args=[exe, *args], returncode=1, stdout="", stderr=str(exc))
 
 
@@ -195,7 +201,8 @@ def _find_plist(service: ServiceDef) -> Path | None:
         try:
             if path.is_file():
                 return path
-        except OSError:
+        except OSError as exc:
+            logger.debug("_find_plist: %s: %s", type(exc).__name__, exc)
             continue
     return None
 
@@ -226,7 +233,8 @@ def _probe_http(
         if accept_4xx and 200 <= int(exc.code) < 500:
             return True, None
         return False, None
-    except Exception:  # noqa: BLE001
+    except (OSError, http.client.HTTPException, ValueError, AttributeError, TypeError) as exc:
+        logger.debug("_probe_http: %s: %s", type(exc).__name__, exc)
         return False, None
 
 
@@ -266,7 +274,8 @@ def _pid_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
         return True
-    except OSError:
+    except OSError as exc:
+        logger.debug("_pid_alive: %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -276,7 +285,8 @@ def _signal_pid(pid: int, sig: int) -> bool:
     try:
         os.kill(pid, sig)
         return True
-    except OSError:
+    except OSError as exc:
+        logger.debug("_signal_pid: %s: %s", type(exc).__name__, exc)
         return False
 
 
@@ -285,7 +295,8 @@ def _read_pidfile(path: Path) -> int | None:
         raw = path.read_text(encoding="utf-8").strip()
         pid = int(raw)
         return pid if pid > 1 else None
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError) as exc:
+        logger.debug("_read_pidfile: %s: %s", type(exc).__name__, exc)
         return None
 
 
@@ -294,8 +305,8 @@ def _read_lockfile_pid(path: Path) -> int | None:
         data = json.loads(path.read_text(encoding="utf-8").strip())
         if isinstance(data, dict) and isinstance(data.get("pid"), int) and data["pid"] > 1:
             return int(data["pid"])
-    except Exception:  # noqa: BLE001
-        pass
+    except (OSError, ValueError) as exc:
+        logger.debug("_read_lockfile_pid: %s: %s", type(exc).__name__, exc)
     return None
 
 
@@ -314,8 +325,8 @@ def _pid_matches_jaeger(pid: int) -> bool:
         cmd = (proc.stdout or "").strip()
         if proc.returncode == 0 and cmd:
             return "jaeger" in cmd.lower()
-    except Exception:  # noqa: BLE001
-        pass
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        logger.debug("_pid_matches_jaeger: %s: %s", type(exc).__name__, exc)
     return True
 
 
@@ -341,11 +352,13 @@ def _find_orphaned_standard_portal_pids() -> list[int]:
                 continue
             try:
                 pid = int(parts[0])
-            except ValueError:
+            except ValueError as exc:
+                logger.debug("_find_orphaned_standard_portal_pids: %s: %s", type(exc).__name__, exc)
                 continue
             if pid > 1 and pid != me and "jaeger_gateway.standard_portal" in parts[1]:
                 out.append(pid)
-    except Exception:  # noqa: BLE001
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as exc:
+        logger.debug("_find_orphaned_standard_portal_pids: %s: %s", type(exc).__name__, exc)
         return []
     return out
 
@@ -381,8 +394,8 @@ def _spawn_detached_gateway() -> int:
         )
     try:
         _gateway_pidfile().write_text(f"{proc.pid}\n", encoding="utf-8")
-    except OSError:
-        pass
+    except OSError as exc:
+        logger.warning("_spawn_detached_gateway: %s: %s", type(exc).__name__, exc)
     return int(proc.pid)
 
 

@@ -25,6 +25,9 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+import logging
+
+logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -388,7 +391,8 @@ def stack_up(
         elif svc.id == "gateway":
             try:
                 _spawn_detached_gateway()
-            except Exception as exc:  # noqa: BLE001
+            except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
+                logger.warning("stack_up: %s: %s", type(exc).__name__, exc)
                 return {
                     "ok": False,
                     "step": "up",
@@ -481,8 +485,8 @@ def _stop_service(service: ServiceDef, *, wait_timeout: float = 5.0) -> tuple[bo
         if not booted_out:
             try:
                 pidfile.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as exc:
+                logger.warning("_stop_service: %s: %s", type(exc).__name__, exc)
 
     if not tracked_pids:
         if booted_out:
@@ -618,7 +622,8 @@ def stack_restart(
             _stop_service(svc, wait_timeout=5.0)
             try:
                 _spawn_detached_gateway()
-            except Exception as exc:  # noqa: BLE001
+            except (OSError, subprocess.SubprocessError, ValueError, RuntimeError) as exc:
+                logger.warning("stack_restart: %s: %s", type(exc).__name__, exc)
                 return {
                     "ok": False,
                     "step": "restart",
