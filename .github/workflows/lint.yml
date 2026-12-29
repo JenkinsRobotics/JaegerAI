@@ -1,30 +1,42 @@
-name: Static analysis
+name: Lint
 
 on:
   push:
-    branches: [master]
+    branches: [main, master, dev, 0.0.9-dev, dev-0.0.8, dev-0.0.9, 'release/**']
   pull_request:
-    branches: [master]
-  workflow_dispatch:
+    branches: [main, master, dev, 0.0.9-dev, dev-0.0.8, 'release/**']
 
 permissions:
   contents: read
 
 concurrency:
-  group: static-analysis-${{ github.ref }}
+  group: jaeger-lint-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONPYCACHEPREFIX: /tmp/jaeger-lint-pycache
+  RUFF_CACHE_DIR: /tmp/jaeger-lint-ruff
+
 jobs:
-  ruff:
-    name: Ruff (Python)
+  ruff-and-hygiene:
+    name: Ruff, Hygiene & License Consistency
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
-          cache: pip
-      - name: Run critical Python checks
-        run: |
-          python -m pip install ruff
-          ruff check --select E9,F63,F7,F82 .
+          python-version: "3.12"
+      - name: Install ruff
+        run: python -m pip install --upgrade pip ruff
+      - name: Run critical Python syntax and undefined-name checks
+        run: ruff check --no-cache --select E9,F63,F7,F82 .
+      - name: Check repository hygiene (zero tracked or working-tree cache junk)
+        run: python -B scripts/check_repo_hygiene.py
+      - name: Check license metadata and npm lockfile compliance
+        run: python -B scripts/check_licenses.py
+      - name: Check release metadata and required community docs
+        run: python -B scripts/prepare_release.py --check

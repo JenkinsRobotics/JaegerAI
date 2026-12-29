@@ -99,7 +99,18 @@ def read_package_versions(repo_root: Path) -> dict[str, str]:
 def find_latest_semver_tag(repo_root: Path) -> str | None:
     try:
         out = subprocess.check_output(
-            ["git", "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--sort=-v:refname"],
+            ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*.[0-9]*.[0-9]*"],
+            cwd=repo_root,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+        if out:
+            return out
+    except subprocess.CalledProcessError:
+        pass
+    try:
+        out = subprocess.check_output(
+            ["git", "tag", "--list", "v[0-9]*.[0-9]*.[0-9]*", "--sort=-creatordate"],
             cwd=repo_root,
             text=True,
         )

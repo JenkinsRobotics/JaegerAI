@@ -96,6 +96,8 @@ jobs:
         python: ["3.11", "3.12"]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
@@ -105,19 +107,62 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r dev/requirements-verify.txt
+          python -m pip install "coverage>=7.6"
       - name: Run critical Python checks and Stage 0 gates
         run: |
           STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
           ruff check --no-cache --select E9,F63,F7,F82 .
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_health.py
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_licenses.py --scan-env
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/check_repo_hygiene.py
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/prepare_release.py --check
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/gen_gateway_contracts.py --check
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/prompt_surface.py check
           PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/refresh_api_registry.py --check
-      - name: Run standalone package, layering, E2E, and hygiene tests
+      - name: Run standalone package, layering, E2E, and hygiene tests (with single-pass flake check)
         run: |
           STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
           mapfile -t PKG_TEST_PATHS < <(python -B scripts/discover_packages.py --test-paths --no-extra)
-          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib -W error::pytest.PytestUnhandledThreadExceptionWarning "${PKG_TEST_PATHS[@]}" dev/tests dev/benchmark tests extensions
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B scripts/run_pytest_with_flake_check.py \
+            --cache-dir "$RUNNER_TEMP/pytest-cache-${{ matrix.python }}" \
+            --report-json "$RUNNER_TEMP/flake-report-py${{ matrix.python }}.json" \
+            -- -q --no-header --import-mode=importlib -W error::pytest.PytestUnhandledThreadExceptionWarning \
+            "${PKG_TEST_PATHS[@]}" dev/tests dev/benchmark tests extensions scripts/tests
+      - name: Upload flake-detection report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flake-report-py${{ matrix.python }}
+          path: ${{ runner.temp }}/flake-report-py${{ matrix.python }}.json
+          if-no-files-found: ignore
+      - name: Measure core package coverage with 65% floor
+        if: matrix.python == '3.12'
+        run: |
+          STANDALONE_SRC_PATHS="$(python -B scripts/discover_packages.py --src-paths --include-root)"
+          mkdir -p "$RUNNER_TEMP/coverage"
+          COV_SOURCES="packages/jaeger-contracts/src,packages/jaeger-events/src,packages/jaeger-loop/src,packages/jaeger-reliability/src,packages/jaeger-status/src,packages/jaeger-authority/src,packages/jaeger-tools/src"
+          PYTHONPATH="${STANDALONE_SRC_PATHS}" python -B -m coverage run \
+            --data-file="$RUNNER_TEMP/coverage/.coverage" \
+            --source="${COV_SOURCES}" \
+            -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib \
+            packages/jaeger-contracts/tests \
+            packages/jaeger-events/tests \
+            packages/jaeger-loop/tests \
+            packages/jaeger-reliability/tests \
+            packages/jaeger-status/tests \
+            packages/jaeger-authority/tests \
+            packages/jaeger-tools/tests
+          python -B -m coverage xml --data-file="$RUNNER_TEMP/coverage/.coverage" -o "$RUNNER_TEMP/coverage/coverage.xml"
+          python -B -m coverage report --data-file="$RUNNER_TEMP/coverage/.coverage" --skip-empty --precision=1 --fail-under=65 | tee "$RUNNER_TEMP/coverage/coverage.txt"
+      - name: Upload coverage report artifact
+        if: matrix.python == '3.12' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-coverage-report-py312
+          path: |
+            ${{ runner.temp }}/coverage/coverage.xml
+            ${{ runner.temp }}/coverage/coverage.txt
+          if-no-files-found: ignore
       - name: Test optional voice module contracts without hardware
         run: JAEGER_VENV="$(dirname "$(dirname "$(command -v python)")")" bash scripts/verify.sh voice
       - name: Run isolated live production verification gate
@@ -142,22 +187,27 @@ jobs:
           for script in install.sh jaeger scripts/*.sh; do
             bash -n "$script" || exit 1
           done
-          junk="$(git status --porcelain --ignored | grep -E '__pycache__|\.pytest_cache|\.jaeger_ai|\.jaeger_agent' || true)"
-          if [ -n "$junk" ]; then echo "$junk"; exit 1; fi
+          python -B scripts/check_repo_hygiene.py
 
   cross-platform-core:
-    name: Cross-Platform Core (${{ matrix.os }})
+    name: Cross-Platform Core (${{ matrix.os }} / Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-15, windows-latest]
+        python: ["3.11", "3.12"]
+        exclude:
+          - os: windows-latest
+            python: "3.11"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - name: Install core runtime and test dependencies
         run: |
           python -m pip install --upgrade pip
@@ -175,7 +225,8 @@ jobs:
             packages/jaeger-reliability/tests \
             dev/tests/test_package_layering.py \
             dev/tests/test_personal_data_hygiene.py \
-            dev/tests/test_cross_platform_install.py
+            dev/tests/test_cross_platform_install.py \
+            scripts/tests
 
   distribution:
     name: Build Jaeger Core release bundle
@@ -183,6 +234,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -208,6 +261,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-15-intel, macos-15]
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"

@@ -93,6 +93,9 @@ run_stage0() {
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_health.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prompt_surface.py" check
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_licenses.py" --scan-env --requirements "${REPO_ROOT}/dev/requirements-verify.txt"
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_repo_hygiene.py" --tracked-only
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/prepare_release.py" --check
 }
 
 run_evals() {
@@ -119,6 +122,7 @@ run_backend() {
   local extra_dirs=(dev/tests dev/benchmark)
   [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
   [[ -d "$REPO_ROOT/extensions" ]] && extra_dirs+=(extensions)
+  [[ -d "$REPO_ROOT/scripts/tests" ]] && extra_dirs+=(scripts/tests)
   "${VENV_PY}" -B -m pytest -q --no-header -p no:cacheprovider --import-mode=importlib "${PKG_TEST_PATHS[@]}" "${extra_dirs[@]}"
   run_voice_contracts
 }
@@ -162,6 +166,7 @@ run_ci() {
   local extra_dirs=(dev/tests dev/benchmark)
   [[ -d "$REPO_ROOT/tests" ]] && extra_dirs+=(tests)
   [[ -d "$REPO_ROOT/extensions" ]] && extra_dirs+=(extensions)
+  [[ -d "$REPO_ROOT/scripts/tests" ]] && extra_dirs+=(scripts/tests)
   local pw_env=()
   [[ -n "$pw_cache" ]] && pw_env=("PLAYWRIGHT_BROWSERS_PATH=${pw_cache}")
   local xdist_args=()
@@ -215,6 +220,7 @@ run_ci() {
   for script in install.sh jaeger scripts/*.sh .githooks/pre-push; do
     [[ -f "$script" ]] && bash -n "$script"
   done
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_repo_hygiene.py"
   local junk
   junk="$(git status --porcelain --ignored | grep -E '__pycache__|\.pytest_cache|\.ruff_cache|\.jaeger_ai|\.jaeger_agent' || true)"
   if [[ -n "$junk" ]]; then
