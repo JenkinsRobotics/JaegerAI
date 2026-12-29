@@ -7,6 +7,12 @@ from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Sequence
 
 from .plan_artifacts import PlanArtifactView, artifact_views_for_live_work
+from .plan_supervision import (
+    AgentProgressView,
+    PlanSupervisionView,
+    build_agent_progress,
+    supervision_view_from_mapping,
+)
 from .step_run_links import resolve_run_link
 
 from jaeger_contracts.live_work import (
@@ -34,17 +40,33 @@ class LiveWorkSources:
     latest_seq: Callable[[], int]
     run_links: Callable[[], Mapping[str, Mapping[str, Any]]] | None = None
     plan_artifacts: Callable[[str], Sequence[Mapping[str, Any]] | Mapping[str, Mapping[str, Any]]] | None = None
+    plan_supervision: Callable[[str], Mapping[str, Any] | None] | None = None
 
 
 @dataclass(frozen=True)
 class EnrichedWorkPlan(WorkPlan):
-    """WorkPlan extended with reviewable Antigravity-style artifacts."""
+    """WorkPlan extended with reviewable Antigravity-style artifacts and supervision state."""
 
     artifacts: tuple[PlanArtifactView, ...] = ()
+    supervision: PlanSupervisionView | None = None
 
     def to_dict(self) -> dict[str, Any]:
         base = super().to_dict()
         base["artifacts"] = [a.to_dict() for a in self.artifacts]
+        if self.supervision is not None:
+            base["supervision"] = self.supervision.to_dict()
+        return base
+
+
+@dataclass(frozen=True)
+class EnrichedLiveWorkSnapshot(LiveWorkSnapshot):
+    """LiveWorkSnapshot extended with explicit per-agent progress."""
+
+    agents: tuple[AgentProgressView, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        base = super().to_dict()
+        base["agents"] = [a.to_dict() for a in self.agents]
         return base
 
 
@@ -265,6 +287,8 @@ def _plans(sources: LiveWorkSources, project_id: str | None) -> tuple[WorkPlan, 
         raw_arts = sources.plan_artifacts(plan_id) if sources.plan_artifacts is not None else row.get("artifacts")
         step_dicts = tuple(s.to_dict() for s in steps)
         artifacts = artifact_views_for_live_work(raw_arts, plan_id=plan_id, steps=step_dicts)
+        raw_sup = sources.plan_supervision(plan_id) if sources.plan_supervision is not None else row.get("supervision")
+        supervision = supervision_view_from_mapping(raw_sup if isinstance(raw_sup, Mapping) else None)
         plans.append(
             EnrichedWorkPlan(
                 plan_id=plan_id,
@@ -276,6 +300,7 @@ def _plans(sources: LiveWorkSources, project_id: str | None) -> tuple[WorkPlan, 
                 verified=int(row.get("verified") if row.get("verified") is not None else verified),
                 total=int(row.get("total") if row.get("total") is not None else len(steps)),
                 artifacts=artifacts,
+                supervision=supervision,
             )
         )
     return tuple(plans)
@@ -318,7 +343,8 @@ def build_live_work_snapshot(
     runs = _runs(sources)
     plans = _plans(sources, project_id)
     receipts = _receipts(sources, receipts_limit)
-    return LiveWorkSnapshot(
+    agents = build_agent_progress(runs, plans)
+    return EnrichedLiveWorkSnapshot(
         schema=LIVE_WORK_SCHEMA,
         cursor=cursor,
         generated_at=time.time(),
@@ -326,7 +352,18 @@ def build_live_work_snapshot(
         runs=runs,
         plans=plans,
         receipts=receipts,
+        agents=agents,
     )
 
 
-__all__ = ["EnrichedWorkPlan", "LiveWorkSources", "PlanArtifactView", "build_live_work_snapshot", "tool_file", "tool_from_mapping"]
+__all__ = [
+    "AgentProgressView",
+    "EnrichedLiveWorkSnapshot",
+    "EnrichedWorkPlan",
+    "LiveWorkSources",
+    "PlanArtifactView",
+    "PlanSupervisionView",
+    "build_live_work_snapshot",
+    "tool_file",
+    "tool_from_mapping",
+]

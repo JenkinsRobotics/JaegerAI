@@ -355,6 +355,17 @@ def init_task_board_schema(board: Any) -> None:
                 PRIMARY KEY (plan_id, artifact_type)
             );
             CREATE INDEX IF NOT EXISTS idx_plan_artifacts_plan ON plan_artifacts(plan_id, updated_at DESC);
+            CREATE TABLE IF NOT EXISTS plan_supervision_events (
+                event_id TEXT PRIMARY KEY,
+                plan_id TEXT NOT NULL,
+                action TEXT NOT NULL CHECK(action IN ('approve','steer','pause','resume','reject')),
+                actor TEXT NOT NULL DEFAULT 'owner',
+                directive TEXT NOT NULL DEFAULT '',
+                target_step_id TEXT NOT NULL DEFAULT '',
+                target_agent TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_plan_supervision_plan ON plan_supervision_events(plan_id, created_at DESC);
             """
         )
         conn.execute("BEGIN IMMEDIATE")
@@ -371,7 +382,14 @@ def init_task_board_schema(board: Any) -> None:
                 conn.execute(f"ALTER TABLE board_items ADD COLUMN {column} TEXT NOT NULL DEFAULT {default_sql}")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_board_items_task_key ON board_items(task_key)")
         plan_columns = {r["name"] for r in conn.execute("PRAGMA table_info(work_plans)")}
-        for column, sql_type in (("first_decision", "TEXT"), ("first_decision_at", "REAL")):
+        for column, sql_type in (
+            ("first_decision", "TEXT"),
+            ("first_decision_at", "REAL"),
+            ("supervision_state", "TEXT NOT NULL DEFAULT 'pending'"),
+            ("approved_by", "TEXT NOT NULL DEFAULT ''"),
+            ("approved_at", "REAL"),
+            ("steer_directive", "TEXT NOT NULL DEFAULT ''"),
+        ):
             if column not in plan_columns:
                 conn.execute(f"ALTER TABLE work_plans ADD COLUMN {column} {sql_type}")
 
