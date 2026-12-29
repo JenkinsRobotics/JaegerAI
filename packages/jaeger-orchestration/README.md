@@ -17,7 +17,7 @@ Subagent orchestration with spawn permission intersection, eviction-safe SQLite 
 
 ## Public API
 
-Exported from `jaeger_orchestration` (`__all__`, 136 names): `SubagentOrchestrator`, `AssignmentRuntime`, `TaskBoard`, `RoutineStore`, `ResourceGovernor`.
+Exported from `jaeger_orchestration` (`__all__`, 137 names): `SubagentOrchestrator`, `AssignmentRuntime`, `TaskBoard`, `RoutineStore`, `ResourceGovernor`.
 
 ## Dependencies and boundaries
 
