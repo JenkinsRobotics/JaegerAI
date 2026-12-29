@@ -6,6 +6,7 @@ import './styles/tokens.css';
 import './jaeger-tokens-bridge.css';
 import './styles/shell.css';
 import './layout/mobile-unified.css';
+import './layout/responsive-regions.css';
 import './styles/workbench.css';
 import './styles/components-compat.css';
 import './styles/light-theme.css';
@@ -50,6 +51,8 @@ import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
 import { WorkView, type WorkTabId } from './work/WorkView.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
+import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
+import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
 import type { Target } from './status/FooterMenu.tsx';
 import { useMarketTabs } from './app-shell/useMarketTabs.ts';
 import { useSettingsAppearance } from './settings/preferences.ts';
@@ -146,6 +149,7 @@ function App() {
 
   const [workbench, setWorkbenchState] = useState<WorkbenchState>(() => loadWorkbenchState(window.localStorage));
   const [layoutsOpen, setLayoutsOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [sidebarToggleSeq, setSidebarToggleSeq] = useState(0);
   const [chatToggleSeq, setChatToggleSeq] = useState(0);
@@ -326,11 +330,23 @@ function App() {
     });
   }, []);
 
-  // Global keyboard shortcuts driven by src/registry/commands.ts
+  // Global keyboard shortcuts driven by src/registry/commands.ts + discoverable navigation/help shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const cmd = matchCommand(e);
-      if (!cmd) return;
+      if (!cmd) {
+        const nav = matchNavigationShortcut(e, { helpOpen: shortcutsOpen });
+        if (!nav) return;
+        e.preventDefault();
+        if (nav === 'help.toggleShortcuts') setShortcutsOpen((open) => !open);
+        else if (nav === 'help.closeShortcuts') setShortcutsOpen(false);
+        else if (nav === 'nav.chat') runtime.navigate('chat');
+        else if (nav === 'nav.work') runtime.navigate('work');
+        else if (nav === 'nav.liveWork') { setWorkTab('live'); runtime.navigate('work'); }
+        else if (nav === 'nav.agents') runtime.navigate('agents');
+        else if (nav === 'nav.settings') runtime.navigate('settings');
+        return;
+      }
       if (cmd === 'shell.openSearch' && (pageRef.current === 'settings' || document.querySelector('dialog[open]'))) {
         // Yield ⌘K to SettingsHome's own search dialog or any active modal.
         return;
@@ -356,7 +372,7 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [shortcutsOpen]);
 
   const navigate = useCallback((rawId: string, sid?: string) => {
     setFooterTarget(null);
@@ -727,6 +743,8 @@ function App() {
           onClose={() => setLayoutsOpen(false)}
         />
       )}
+
+      <ShortcutHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     </ErrorBoundary>
   );
 }

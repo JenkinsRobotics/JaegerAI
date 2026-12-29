@@ -3,7 +3,7 @@ export type WorkHealth = 'up' | 'degraded' | 'down' | 'off' | 'unknown';
 export interface WorkModuleHealth { module: string; health: WorkHealth; status_health: string; maturity: string; open_defects: string[]; last_evidence_at: number | null }
 export interface WorkHealthSummary { enabled: boolean; up: number; degraded: number; down: number; off: number; unknown: number; modules: WorkModuleHealth[]; open_defect_count: number }
 export interface WorkToolCall { call_id: string; tool: string; file: string; summary: string; started_at: number; progress: string; fraction: number | null }
-export interface WorkRun { run_id: string; kind: 'turn' | 'subagent'; agent: string; session_id: string; generation: number; status: 'running' | 'waiting_approval' | 'queued'; task: string; plan_id: string; step_id: string; current_tool: WorkToolCall | null; started_at: number }
+export interface WorkRun { run_id: string; kind: 'turn' | 'subagent'; agent: string; session_id: string; generation: number; status: 'running' | 'waiting_approval' | 'queued'; task: string; plan_id: string; step_id: string; current_tool: WorkToolCall | null; started_at: number; step_title?: string; tool_name?: string; file_path?: string }
 export type WorkVerification = 'unverified' | 'verified' | 'failed' | 'pending';
 export interface WorkStep { step_id: string; plan_id: string; project_id: string; key: string; title: string; state: string; owner: string; holder: string; deliverables: string[]; verification: WorkVerification; verification_detail: Record<string, unknown>; result: string; active: boolean; updated_at: number }
 export interface WorkPlan { plan_id: string; project_id: string; title: string; state: string; steps: WorkStep[]; done: number; verified: number; total: number }

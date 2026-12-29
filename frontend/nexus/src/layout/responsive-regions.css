@@ -1,0 +1,80 @@
+/* Responsive layout rules for planned iPhone, iPad (portrait/landscape/split), and Mac regions.
+   Driven by data-region / data-size-class on :root plus @media fallbacks. Uses --jg-* tokens only. */
+
+:root[data-region='iphone'] .jg-live-host,
+:root[data-region='iphone'] .jg-diff-review,
+:root[data-region='iphone'] .jg-artifact-review {
+  padding-bottom: calc(var(--jg-bottom-bar-height, 64px) + env(safe-area-inset-bottom, 0px) + var(--jg-space-3, 12px));
+  padding-left: max(var(--jg-space-3, 12px), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--jg-space-3, 12px), env(safe-area-inset-right, 0px));
+}
+
+:root[data-region='iphone'] .jg-live-toolbar,
+:root[data-region='iphone'] .jg-diff-review-head,
+:root[data-region='iphone'] .jg-artifact-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--jg-space-2, 8px);
+}
+
+:root[data-region='iphone'] .jg-live-grid,
+:root[data-region='iphone'] .jg-diff-review-body,
+:root[data-region='iphone'] .jg-artifact-grid {
+  grid-template-columns: 1fr;
+}
+
+:root[data-region='iphone'] button,
+:root[data-region='iphone'] [role='tab'] {
+  min-height: 44px;
+}
+
+/* iPad portrait & split-view (600px–839px) */
+:root[data-region='ipad-portrait'] .jg-live-grid,
+:root[data-region='ipad-portrait'] .jg-diff-review-body {
+  grid-template-columns: 1fr;
+}
+
+:root[data-region='ipad-portrait'] .jg-artifact-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* iPad landscape (840px–1199px) */
+:root[data-region='ipad-landscape'] .jg-diff-review-body {
+  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+}
+
+:root[data-region='ipad-landscape'] .jg-artifact-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Mac desktop (1200px+) */
+:root[data-region='mac'] .jg-diff-review-body {
+  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+}
+
+:root[data-region='mac'] .jg-artifact-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* @media fallbacks when JS region dataset has not initialized yet */
+@media (max-width: 599px) {
+  .jg-diff-review-body,
+  .jg-artifact-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (min-width: 600px) and (max-width: 1199px) {
+  .jg-artifact-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jg-live-host *,
+  .jg-diff-review *,
+  .jg-artifact-review * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

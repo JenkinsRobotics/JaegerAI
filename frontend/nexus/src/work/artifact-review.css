@@ -1,0 +1,246 @@
+/* Live Artifact Review panel (--jg-* tokens only, WCAG AA) */
+
+.jg-artifact-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jg-space-3, 12px);
+  padding: var(--jg-space-4, 16px);
+  border-radius: var(--jg-radius-md, 10px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface-raised, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+}
+
+.jg-artifact-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jg-space-2, 8px);
+}
+
+.jg-artifact-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jg-space-2, 8px);
+}
+
+.jg-artifact-title-row h3 {
+  margin: 0;
+  font-size: var(--jg-font-size-md, 0.95rem);
+  font-weight: 600;
+}
+
+.jg-artifact-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.jg-artifact-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: transparent;
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jg-artifact-tab.is-active {
+  border-color: var(--jg-accent);
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+}
+
+.jg-artifact-tab:focus-visible,
+.jg-artifact-btn:focus-visible,
+.jg-artifact-input:focus-visible {
+  outline: 2px solid var(--jg-focus-ring, var(--jg-accent));
+  outline-offset: 2px;
+}
+
+.jg-artifact-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  font-weight: 600;
+}
+
+.jg-artifact-badge--pass {
+  border-color: var(--jg-status-ok, var(--jg-accent));
+}
+
+.jg-artifact-badge--fail {
+  border-color: var(--jg-status-danger, var(--jg-danger));
+}
+
+.jg-artifact-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jg-space-2, 8px);
+  padding: var(--jg-space-3, 12px);
+  border-radius: var(--jg-radius-sm, 8px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface, transparent);
+}
+
+.jg-artifact-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jg-space-2, 8px);
+}
+
+.jg-artifact-meta {
+  margin: 2px 0 0;
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+}
+
+.jg-artifact-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.jg-artifact-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--jg-radius-xs, 4px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface-raised, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.75rem);
+}
+
+.jg-artifact-task-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jg-artifact-task-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jg-space-2, 8px);
+  padding: 8px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface, transparent);
+}
+
+.jg-artifact-task-title {
+  font-size: var(--jg-font-size-sm, 0.875rem);
+  font-weight: 500;
+}
+
+.jg-artifact-task-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.jg-artifact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--jg-space-3, 12px);
+}
+
+.jg-artifact-pre {
+  margin: 0;
+  padding: 8px;
+  border-radius: var(--jg-radius-xs, 4px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface-raised, var(--jg-surface));
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  white-space: pre-wrap;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.jg-artifact-receipts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+}
+
+.jg-artifact-steer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--jg-space-2, 8px);
+  padding-top: var(--jg-space-2, 8px);
+  border-top: 1px solid var(--jg-border-subtle, var(--jg-border));
+}
+
+.jg-artifact-input {
+  flex: 1 1 240px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface, transparent);
+  color: var(--jg-text-primary, var(--jg-text));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+}
+
+.jg-artifact-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jg-artifact-btn--primary {
+  border-color: var(--jg-accent);
+  background: var(--jg-accent);
+  color: var(--jg-on-accent, var(--jg-text-inverse, var(--jg-text)));
+}
+
+.jg-artifact-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.jg-artifact-notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+}

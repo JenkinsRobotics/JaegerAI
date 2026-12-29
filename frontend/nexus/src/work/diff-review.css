@@ -1,0 +1,332 @@
+/* Line-anchored Diff Review Panel (--jg-* tokens only, WCAG AA) */
+
+.jg-diff-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jg-space-3, 12px);
+  padding: var(--jg-space-4, 16px);
+  border-radius: var(--jg-radius-md, 10px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface-raised, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+}
+
+.jg-diff-review-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jg-space-2, 8px);
+}
+
+.jg-diff-review-title {
+  display: flex;
+  align-items: center;
+  gap: var(--jg-space-2, 8px);
+}
+
+.jg-diff-review-title h3 {
+  margin: 0;
+  font-size: var(--jg-font-size-md, 0.95rem);
+  font-weight: 600;
+}
+
+.jg-diff-count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  font-weight: 600;
+}
+
+.jg-diff-review-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jg-space-2, 8px);
+}
+
+.jg-diff-input {
+  min-height: 34px;
+  padding: 6px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface, transparent);
+  color: var(--jg-text-primary, var(--jg-text));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+}
+
+.jg-diff-input:focus-visible,
+.jg-diff-paste textarea:focus-visible,
+.jg-diff-composer textarea:focus-visible {
+  outline: 2px solid var(--jg-focus-ring, var(--jg-accent));
+  outline-offset: 2px;
+}
+
+.jg-diff-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  color: var(--jg-text-primary, var(--jg-text));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jg-diff-btn--primary {
+  border-color: var(--jg-accent);
+  background: var(--jg-accent);
+  color: var(--jg-on-accent, var(--jg-text-inverse, var(--jg-text)));
+}
+
+.jg-diff-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.jg-diff-btn:focus-visible,
+.jg-diff-icon-btn:focus-visible,
+.jg-diff-file-item:focus-visible,
+.jg-diff-line:focus-visible {
+  outline: 2px solid var(--jg-focus-ring, var(--jg-accent));
+  outline-offset: -2px;
+}
+
+.jg-diff-paste {
+  display: flex;
+  flex-direction: column;
+  gap: var(--jg-space-1, 6px);
+}
+
+.jg-diff-paste label {
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+}
+
+.jg-diff-paste textarea,
+.jg-diff-composer textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--jg-space-2, 8px);
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface, transparent);
+  color: var(--jg-text-primary, var(--jg-text));
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+}
+
+.jg-diff-notice {
+  margin: 0;
+  padding: var(--jg-space-2, 8px) var(--jg-space-3, 12px);
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-elevated, var(--jg-surface));
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+}
+
+.jg-diff-review-body {
+  display: grid;
+  grid-template-columns: minmax(210px, 260px) minmax(0, 1fr);
+  gap: var(--jg-space-3, 12px);
+}
+
+.jg-diff-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.jg-diff-file-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jg-space-2, 8px);
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--jg-text-primary, var(--jg-text));
+  text-align: left;
+  cursor: pointer;
+}
+
+.jg-diff-file-item.is-active {
+  border-color: var(--jg-accent);
+  background: var(--jg-surface-elevated, var(--jg-surface));
+}
+
+.jg-diff-file-path {
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-diff-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.75rem);
+}
+
+.jg-diff-stat-add {
+  color: var(--jg-status-ok, var(--jg-success, var(--jg-accent)));
+}
+
+.jg-diff-stat-del {
+  color: var(--jg-status-danger, var(--jg-danger));
+}
+
+.jg-diff-code-pane {
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: var(--jg-surface, transparent);
+  overflow-x: auto;
+}
+
+.jg-diff-code-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--jg-space-2, 8px);
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--jg-border-subtle, var(--jg-border));
+}
+
+.jg-diff-hint {
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+}
+
+.jg-diff-hunk-header {
+  padding: 4px 12px;
+  background: var(--jg-surface-raised, var(--jg-surface));
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.75rem);
+}
+
+.jg-diff-line {
+  display: grid;
+  grid-template-columns: 42px 42px 16px minmax(0, 1fr) 22px;
+  align-items: baseline;
+  padding: 2px 8px;
+  font-family: var(--jg-font-mono, ui-monospace, monospace);
+  font-size: var(--jg-font-size-xs, 0.8125rem);
+  cursor: pointer;
+}
+
+.jg-diff-line:hover {
+  background: var(--jg-surface-elevated, var(--jg-surface));
+}
+
+.jg-diff-line--add {
+  background: color-mix(in srgb, var(--jg-status-ok, var(--jg-accent)) 12%, transparent);
+}
+
+.jg-diff-line--del {
+  background: color-mix(in srgb, var(--jg-status-danger, var(--jg-danger)) 12%, transparent);
+}
+
+.jg-diff-gutter {
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+  text-align: right;
+  padding-right: 6px;
+  user-select: none;
+}
+
+.jg-diff-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.jg-diff-add-icon {
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+  opacity: 0.7;
+}
+
+.jg-diff-comment-card {
+  margin: 4px 12px 6px 48px;
+  padding: 8px 10px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-accent);
+  background: var(--jg-surface-elevated, var(--jg-surface));
+}
+
+.jg-diff-comment-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--jg-font-size-xs, 0.75rem);
+  color: var(--jg-text-secondary, var(--jg-text-muted));
+  margin-bottom: 4px;
+}
+
+.jg-diff-comment-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.jg-diff-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--jg-radius-xs, 4px);
+  border: 1px solid var(--jg-border-subtle, var(--jg-border));
+  background: transparent;
+  color: var(--jg-text-primary, var(--jg-text));
+  cursor: pointer;
+}
+
+.jg-diff-comment-body {
+  margin: 0;
+  font-size: var(--jg-font-size-sm, 0.875rem);
+  white-space: pre-wrap;
+}
+
+.jg-diff-composer {
+  margin: 4px 12px 8px 48px;
+  padding: 8px;
+  border-radius: var(--jg-radius-sm, 6px);
+  border: 1px solid var(--jg-border-strong, var(--jg-border));
+  background: var(--jg-surface-raised, var(--jg-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jg-diff-composer-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.jg-diff-submit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--jg-space-2, 8px);
+  padding-top: var(--jg-space-2, 8px);
+  border-top: 1px solid var(--jg-border-subtle, var(--jg-border));
+}
+
+.jg-diff-summary-input {
+  flex: 1 1 240px;
+}

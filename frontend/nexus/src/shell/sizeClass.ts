@@ -1,5 +1,7 @@
 // Single-source viewport size-class detector aligned 1:1 with packages/jaeger-design-tokens.
-// Keeps `document.documentElement.dataset.sizeClass` and `dataset.shortHeight` synced on resize/rotation.
+// Keeps `document.documentElement.dataset.sizeClass`, `dataset.region`, and `dataset.shortHeight` synced on resize/rotation.
+
+import { resolveDeviceRegion } from './responsiveRegion.ts';
 
 export type ViewportSizeClass = 'compact' | 'medium' | 'regular' | 'expanded' | 'wide';
 
@@ -24,6 +26,7 @@ export function applyViewportSizeClass(
   if (root) {
     root.dataset.sizeClass = sc;
     root.dataset.shortHeight = isShortHeightViewport(width, height) ? 'true' : 'false';
+    root.dataset.region = resolveDeviceRegion(width, height);
   }
   return sc;
 }

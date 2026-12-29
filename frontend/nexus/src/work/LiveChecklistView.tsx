@@ -18,7 +18,10 @@ import {
 } from 'lucide-react';
 import type { WorkVerification } from './liveWorkContract.ts';
 import type { LiveWorkViewProps } from './liveWorkPlugin.ts';
+import { ViewEmptyState, ViewLoadingState } from '../ui/ViewState.tsx';
 import { buildChecklistModel } from './liveChecklistModel.ts';
+import { LiveArtifactReview } from './LiveArtifactReview.tsx';
+import { resolveSafeRunLabels } from './liveWorkSafeLabels.ts';
 import './live-work.css';
 
 function verificationBadgeClass(v: WorkVerification): string {
@@ -63,7 +66,7 @@ export function LiveChecklistView({
   };
 
   if (connection === 'loading' && !snapshot) {
-    return <p className="jg-live-muted">Loading live work snapshot…</p>;
+    return <ViewLoadingState title="Loading live work snapshot…" detail="Connecting to active plans, runs, and verification receipts." />;
   }
 
   if (!snapshot) {
@@ -188,36 +191,38 @@ export function LiveChecklistView({
                 <span className="jg-live-muted">No project plans in snapshot</span>
               </div>
               <div className="jg-live-agent-grid">
-                {model.unlinkedRuns.map((run) => (
+                {model.unlinkedRuns.map((run) => {
+                  const labels = resolveSafeRunLabels(run, snapshot.plans);
+                  return (
                   <article key={run.run_id} className="jg-live-agent-card">
                     <div className="jg-live-agent-head">
                       <div>
-                        <strong>{run.agent}</strong>{' '}
+                        <strong>{labels.agent}</strong>{' '}
                         <span className="jg-live-muted">· {run.kind}</span>
                       </div>
                       <span
                         className={
-                          run.status === 'waiting_approval'
+                          labels.statusTone === 'waiting'
                             ? 'jg-live-pill jg-live-pill--degraded'
                             : 'jg-live-pill jg-live-pill--accent'
                         }
                       >
-                        {run.status}
+                        {labels.statusLabel}
                       </span>
                     </div>
-                    {run.task ? <p className="jg-live-muted">{run.task}</p> : null}
-                    {run.current_tool ? (
+                    <p className="jg-live-muted"><strong>Step:</strong> {labels.stepTitle}</p>
+                    {(labels.toolName !== '—' || labels.filePath || run.current_tool) ? (
                       <div className="jg-live-run-banner">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <span className="jg-live-pill jg-live-pill--accent">
-                            <Terminal size={11} aria-hidden="true" /> {run.current_tool.tool}
+                            <Terminal size={11} aria-hidden="true" /> {labels.toolName}
                           </span>
-                          {run.current_tool.file ? (
+                          {labels.filePath ? (
                             <span className="jg-live-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <FileCode2 size={12} aria-hidden="true" /> {run.current_tool.file}
+                              <FileCode2 size={12} aria-hidden="true" /> {labels.filePath}
                             </span>
                           ) : null}
-                          {run.current_tool.progress ? (
+                          {run.current_tool?.progress ? (
                             <span className="jg-live-muted">{run.current_tool.progress}</span>
                           ) : null}
                         </div>
@@ -235,11 +240,12 @@ export function LiveChecklistView({
                       </div>
                     ) : null}
                   </article>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ) : !model.selectedPlan ? (
-            <p className="jg-live-muted">Select a plan to inspect live steps and verification receipts.</p>
+            <ViewEmptyState title="Select a plan" description="Choose a project plan on the left to inspect live steps, artifacts, and verification receipts." />
           ) : (
             <>
               <div className="jg-live-panel-head">
@@ -292,14 +298,14 @@ export function LiveChecklistView({
                           </div>
                         </div>
 
-                        {/* Live run + active tool & file context */}
-                        {liveRun ? (
+                        {/* Live run + active tool & file context (safe labels) */}
+                        {liveRun ? (() => { const runLabels = resolveSafeRunLabels(liveRun, snapshot.plans); return (
                           <div className="jg-live-run-banner">
                             <div className="jg-live-run-top">
                               <span>
-                                <strong>{liveRun.agent}</strong>{' '}
+                                <strong>{runLabels.agent}</strong>{' '}
                                 <span className="jg-live-muted">
-                                  ({liveRun.kind} · {liveRun.status} · <span className="jg-live-mono">{liveRun.run_id}</span>)
+                                  ({liveRun.kind} · {runLabels.statusLabel} · {runLabels.stepTitle} · <span className="jg-live-mono">{liveRun.run_id}</span>)
                                 </span>
                               </span>
                               {liveRun.session_id ? (
@@ -313,22 +319,22 @@ export function LiveChecklistView({
                               ) : null}
                             </div>
 
-                            {activeTool ? (
+                            {(activeTool || runLabels.toolName !== '—' || runLabels.filePath) ? (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                                   <span className="jg-live-pill jg-live-pill--accent">
-                                    <Terminal size={11} aria-hidden="true" /> {activeTool.tool}
+                                    <Terminal size={11} aria-hidden="true" /> {runLabels.toolName}
                                   </span>
-                                  {activeTool.file ? (
+                                  {runLabels.filePath ? (
                                     <span className="jg-live-mono" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                                      <FileCode2 size={12} aria-hidden="true" /> {activeTool.file}
+                                      <FileCode2 size={12} aria-hidden="true" /> {runLabels.filePath}
                                     </span>
                                   ) : null}
-                                  {activeTool.progress ? (
+                                  {activeTool?.progress ? (
                                     <span className="jg-live-muted">{activeTool.progress}</span>
                                   ) : null}
                                 </div>
-                                {typeof activeTool.fraction === 'number' ? (
+                                {typeof activeTool?.fraction === 'number' ? (
                                   <div className="jg-live-progress-track" aria-label="Tool progress">
                                     <div
                                       className="jg-live-progress-fill"
@@ -339,7 +345,7 @@ export function LiveChecklistView({
                               </div>
                             ) : null}
                           </div>
-                        ) : null}
+                        ); })() : null}
 
                         {/* Deliverables */}
                         {step.deliverables.length > 0 ? (
@@ -406,6 +412,8 @@ export function LiveChecklistView({
           )}
         </section>
       </div>
+
+      <LiveArtifactReview snapshot={snapshot} selectedPlanId={model.selectedPlan?.plan_id ?? selectedPlanId} />
     </div>
   );
 }

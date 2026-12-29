@@ -8,12 +8,14 @@ import type {
   WorkStep,
   WorkToolCall,
 } from './liveWorkContract.ts';
+import { resolveSafeRunLabels, type SafeRunLabels } from './liveWorkSafeLabels.ts';
 
 export interface OfficeAgentRow {
   run: WorkRun;
   currentTool: WorkToolCall | null;
   assignedStep: WorkStep | null;
   assignedPlanTitle: string;
+  safeLabels: SafeRunLabels;
 }
 
 export interface OfficeHealthStrip {
@@ -84,11 +86,17 @@ export function buildOfficeModel(snapshot: LiveWorkSnapshot | null): OfficeViewM
 
   const agents: OfficeAgentRow[] = snapshot.runs.map((run) => {
     const assigned = findAssignedStepForRun(run, snapshot);
+    const baseLabels = resolveSafeRunLabels(run, snapshot.plans);
+    const safeLabels: SafeRunLabels =
+      assigned.step && !run.step_title && (!run.step_id || baseLabels.stepTitle === 'Active turn' || baseLabels.stepTitle === 'Subagent task')
+        ? { ...baseLabels, stepTitle: assigned.step.title || baseLabels.stepTitle }
+        : baseLabels;
     return {
       run,
       currentTool: run.current_tool,
       assignedStep: assigned.step,
       assignedPlanTitle: assigned.planTitle,
+      safeLabels,
     };
   });
 

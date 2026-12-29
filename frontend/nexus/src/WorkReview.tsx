@@ -2,10 +2,12 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { AlertTriangle, BookOpen, ChevronRight, Plus } from 'lucide-react';
 import { combineWork, localDate, matchesView, needs, sourceKey, summarizeFocus,
   type Coaching, type ReviewData, type WorkItem, type WorkSource } from './workReviewModel.ts';
+import { DiffReviewPanel } from './work/DiffReviewPanel.tsx';
+import { ViewErrorState } from './ui/ViewState.tsx';
 import './work-review.css';
 
 const views = [
-  ['today', 'Today'], ['inbox', 'Inbox'], ['next', 'Next'], ['waiting', 'Waiting'], ['all', 'All work'],
+  ['today', 'Today'], ['inbox', 'Inbox'], ['next', 'Next'], ['waiting', 'Waiting'], ['all', 'All work'], ['diff', 'Code diff'],
 ];
 const dispositions = [
   ['next', 'Next action'], ['waiting', 'Waiting'], ['inbox', 'Keep in inbox'],
@@ -108,7 +110,7 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
   const savedEditor = data?.items.find(item => editor && sourceKey(item) === sourceKey(editor));
 
   return <section className="work-review" aria-label="Life and work">
-    {error && <p className="review-feedback" role="alert">{error}</p>}
+    {error && <ViewErrorState compact title="Work review" message={error} />}
     {notice && <p className="review-feedback" role="status">{notice}</p>}
     {!!risks.length && <section className="review-risks" aria-label="Risks needing attention">
       <h2><AlertTriangle size={17} aria-hidden="true" /> Risks needing attention</h2>
@@ -128,6 +130,9 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
               <option key={name}>{name}</option>)}
           </select>
         </div>
+        {view === 'diff' ? (
+          <DiffReviewPanel onFeedbackDraft={onCoachDraft} />
+        ) : (<>
         <form className="review-capture" onSubmit={event => {
           event.preventDefault();
           if (!capture.trim() || pending) return;
@@ -162,6 +167,7 @@ export function WorkReview({sources, onCoachDraft}: {sources: WorkSource[]; onCo
           </li>)}
         </ul>
         {!filtered.length && <p className="work-empty">{view === 'today' ? 'Nothing due today. Check Inbox or Next for more.' : 'Nothing in this view yet.'}</p>}
+        </> )}
       </section>
       <section className="focus-card" aria-labelledby="work-pyramid">
         <header><h2 id="work-pyramid">Needs pyramid</h2>

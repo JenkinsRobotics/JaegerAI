@@ -2,6 +2,7 @@
 
 import { Suspense, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { ViewEmptyState, ViewErrorState, ViewLoadingState } from '../ui/ViewState.tsx';
 import { getLiveWorkView, listLiveWorkViews } from './liveWorkRegistry.ts';
 import { useLiveWorkFeed } from './useLiveWorkFeed.ts';
 import './live-work.css';
@@ -65,13 +66,11 @@ export function LiveWorkHost({
       </div>
 
       {error ? (
-        <div className="jg-plans-notice" role="alert">
-          {error}
-        </div>
+        <ViewErrorState compact title="Live feed connection issue" message={error} onRetry={refresh} />
       ) : null}
 
       {ActiveComponent ? (
-        <Suspense fallback={<p className="jg-live-muted">Loading view…</p>}>
+        <Suspense fallback={<ViewLoadingState title="Loading live work view…" />}>
           <ActiveComponent
             snapshot={snapshot}
             connection={connection}
@@ -82,7 +81,10 @@ export function LiveWorkHost({
           />
         </Suspense>
       ) : (
-        <p className="jg-live-muted">No live work views registered.</p>
+        <ViewEmptyState
+          title="No live work views registered"
+          description="Register a LiveWorkViewPlugin to inspect live agent work."
+        />
       )}
     </div>
   );
