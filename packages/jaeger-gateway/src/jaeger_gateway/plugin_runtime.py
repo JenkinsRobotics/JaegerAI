@@ -11,6 +11,7 @@ import sys
 from typing import TYPE_CHECKING, Any
 
 from jaeger_skills import (
+    PluginCatalog,
     PluginCatalogError,
     PluginCatalogGate,
     PluginLifecycleManager,
@@ -54,7 +55,14 @@ def check_plugin_allowed(
     enforce_catalog: bool = False,
 ) -> tuple[bool, str]:
     """Enforce curated catalog pin/hash/SPDX license policy before plugin load."""
-    active_gate = gate if gate is not None else PluginCatalogGate(load_plugin_catalog())
+    if gate is not None:
+        active_gate = gate
+    else:
+        try:
+            active_gate = PluginCatalogGate(load_plugin_catalog())
+        except PluginCatalogError:
+            logger.debug("Bundled plugin catalog directory unavailable; using empty catalog", exc_info=True)
+            active_gate = PluginCatalogGate(PluginCatalog(entries=()))
     in_catalog = active_gate.catalog.get(plugin_id) is not None
     removed_fn = getattr(active_gate.catalog, 'removed_entry', None)
     in_removed = (removed_fn(plugin_id) is not None) if callable(removed_fn) else False
@@ -90,7 +98,13 @@ class PluginRuntime:
             if slot_registry is not None
             else ExtensionSlotRegistry(state_dir=Path(store.db_path).parent)
         )
-        self._catalog = load_plugin_catalog(catalog_dir)
+        try:
+            self._catalog = load_plugin_catalog(catalog_dir)
+        except PluginCatalogError:
+            if catalog_dir is not None:
+                raise
+            logger.warning("Bundled plugin catalog directory unavailable; using empty catalog", exc_info=True)
+            self._catalog = PluginCatalog(entries=())
         self._catalog_gate = PluginCatalogGate(self._catalog)
         self._lifecycle = PluginLifecycleManager(self._catalog, self._plugins_dir)
         self._enforce_catalog_gate = bool(enforce_catalog_gate)
