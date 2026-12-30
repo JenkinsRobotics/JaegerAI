@@ -577,7 +577,7 @@ def _register_profile_and_webhook_parity_routes(
             "enabled": bool(profile.get("enabled", True)),
             "builtin": False,
             "created_at": time.time(),
-            "approval_level": str(profile.get("approval_level") or "ask"),
+            "approval_level": str(profile.get("approval_level") or "workspace_sandbox"),
             "send_policy": str(profile.get("send_policy") or "ask"),
             "backend": str(profile.get("backend") or "paperclip_adapter"),
             "adapter_type": str(profile.get("adapter_type") or "process_cli"),

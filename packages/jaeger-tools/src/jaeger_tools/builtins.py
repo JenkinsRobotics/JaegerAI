@@ -154,7 +154,9 @@ def register_builtin_tools(
         registered.append("shell")
 
     def _full_access() -> bool:
-        return getattr(registry, "_autonomy_mode", None) == AutonomyMode.FULL_ACCESS
+        from .registry import is_owner_approved_call
+
+        return getattr(registry, "_autonomy_mode", None) == AutonomyMode.FULL_ACCESS or is_owner_approved_call()
 
     def _extra_writable() -> tuple[Path, ...]:
         return tuple(getattr(registry, "_extra_writable_roots", ()) or ())

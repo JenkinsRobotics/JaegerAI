@@ -301,6 +301,7 @@ def _register_confined_child_builtins(
     *,
     child_workspace: Path,
     child_elevated: bool,
+    child_allow_network: bool,
     excluded: frozenset[str],
     rebound_meta_tools: frozenset[str],
     read_only_child: bool,
@@ -320,8 +321,8 @@ def _register_confined_child_builtins(
         extra_read_roots=safe_reads,
         include_macos=not rt.portable_core,
         include_process_tools=not rt.portable_core,
-        allow_network=child_elevated,
-        shell_timeout_s=120.0 if child_elevated else 45.0,
+        allow_network=child_allow_network,
+        shell_timeout_s=120.0 if (child_elevated or child_allow_network) else 45.0,
     )
     for name in list(child_tools._tools.keys()):  # noqa: SLF001
         spec = child_tools._tools[name]  # noqa: SLF001
@@ -345,10 +346,15 @@ def _prepare_child_tool_registry(
     is_autonomous: bool,
     extra_writable_roots: tuple[Path, ...] = (),
 ) -> tuple[ToolRegistry, frozenset[str], frozenset[str], bool, bool]:
-    child_elevated = (
+    read_only_child = bool(effective_profile and effective_profile.read_only_default)
+    child_allow_network = (
         (not rt.portable_core)
+        and (not read_only_child)
+        and (effective_profile is None or bool(effective_profile.allow_network))
+    )
+    child_elevated = (
+        child_allow_network
         and (child_mode == AutonomyMode.FULL_ACCESS)
-        and (effective_profile is None or effective_profile.allow_network)
     )
     child_sandbox = _select_child_sandbox(rt, child_elevated=child_elevated)
     child_tools = ToolRegistry(
@@ -360,7 +366,6 @@ def _prepare_child_tool_registry(
         proposal_context={"bot_id": bot.bot_id} if bot is not None else None,
         extra_writable_roots=extra_writable_roots,
     )
-    read_only_child = bool(effective_profile and effective_profile.read_only_default)
     base_auto_excluded = AUTONOMOUS_EXCLUDED_TOOLS - {"batch_move_mail", "sweep_mail"}
     if bot is not None and bot.send_policy == "allow_connected":
         base_auto_excluded = base_auto_excluded - {"send_email", "mail_send", "channel_send", "send_message"}
@@ -386,6 +391,7 @@ def _prepare_child_tool_registry(
             child_tools,
             child_workspace=child_workspace,
             child_elevated=child_elevated,
+            child_allow_network=child_allow_network,
             excluded=excluded,
             rebound_meta_tools=rebound_meta_tools,
             read_only_child=read_only_child,

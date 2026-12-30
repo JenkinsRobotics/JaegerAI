@@ -137,3 +137,93 @@ def test_routine_profile_honors_owner_autonomy_and_smart_approvals_instead_of_ha
         assert p_ask.read_only_default is True
     finally:
         rt.close()
+
+
+def test_owner_approved_out_of_workspace_write_succeeds_in_workspace_sandbox(tmp_path: Path):
+    from jaeger_contracts import DecisionKind, PolicyVerdict
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+
+    ws = tmp_path / "workspace"
+    outside = tmp_path / "desktop-folder"
+    ws.mkdir()
+    outside.mkdir()
+    target = outside / "note.txt"
+
+    class _RequireApprovalPolicy:
+        def evaluate(self, proposal):
+            return PolicyVerdict(decision=DecisionKind.REQUIRE_APPROVAL, reason="outside workspace", policy_name="test")
+
+    reg = ToolRegistry(
+        workspace=ws,
+        policy=_RequireApprovalPolicy(),
+        autonomy_mode=AutonomyMode.WORKSPACE_SANDBOX,
+        approval_handler=lambda _p, _v: True,
+    )
+    register_builtin_tools(reg, workspace=ws, include_macos=False, include_process_tools=False)
+    res = reg.execute("write_file", {"path": str(target), "content": "approved edit"})
+    assert res.ok is True, res.error
+    assert target.read_text(encoding="utf-8") == "approved edit"
+
+
+def test_nexus_custom_profile_is_writable_by_default(tmp_path: Path):
+    from jaeger_gateway import native_identity
+    from jaeger_gateway.store import GatewayStore
+
+    store = GatewayStore(tmp_path / "gw.db")
+    with store._connect() as db:
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS nexus_agent_profiles (agent_id TEXT PRIMARY KEY, name TEXT NOT NULL)"
+        )
+        db.execute(
+            "INSERT INTO nexus_agent_profiles (agent_id, name) VALUES (?, ?)",
+            ("profile-custom1", "Builder"),
+        )
+    loaded = native_identity.load(store, "profile-custom1")
+    assert loaded is not None
+    agent, _identity = loaded
+    assert agent.read_only is False
+
+
+def test_grokbot_team_tools_honor_owner_autonomy_and_smart_approvals(tmp_path: Path):
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.tools.tools_grokbot_team import register_grokbot_team_tools
+
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=ws, portable_core=True)
+    try:
+        tools: dict[str, object] = {}
+        register_grokbot_team_tools(rt, lambda name, _desc, _schema, fn, **_kw: tools.update({name: fn}))
+        rt.authorized_grants.update_settings(owner_autonomy=True)
+        rt._autonomy_mode = AutonomyMode.WORKSPACE_SANDBOX
+
+        saved = tools["save_routine"]({
+            "bot_id": "chief",
+            "name": "Self Check",
+            "instruction": "Inspect status",
+            "trigger_type": "cron",
+            "cron_expr": "0 9 * * *",
+            "enabled": True,
+        })
+        assert saved["ok"] is True
+        assert saved["routine"]["enabled"] is True
+
+        # Editing an existing routine also succeeds under owner_autonomy
+        updated = tools["save_routine"]({
+            "routine_id": saved["routine"]["routine_id"],
+            "bot_id": "chief",
+            "name": "Self Check Updated",
+            "instruction": "Inspect status v2",
+            "trigger_type": "cron",
+            "cron_expr": "0 9 * * *",
+            "enabled": True,
+        })
+        assert updated["ok"] is True
+        assert updated["routine"]["name"] == "Self Check Updated"
+
+        # Switching to ask_on_write re-engages owner review gate
+        rt._autonomy_mode = AutonomyMode.ASK_ON_WRITE
+        blocked = tools["save_routine"]({"name": "Blocked", "instruction": "x", "enabled": True})
+        assert blocked["ok"] is False
+    finally:
+        rt.close()

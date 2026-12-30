@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Mapping
 
 from ..runtime_modules.grokbot_team_service import (
@@ -9,15 +10,36 @@ from ..runtime_modules.grokbot_team_service import (
     send_async_bot_message,
 )
 
+logger = logging.getLogger(__name__)
+
 
 def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     """Register Wave 1 & Wave 2 team/routine/page tools onto runtime.tools."""
 
+    def _owner_autonomy_enabled() -> bool:
+        from jaeger_contracts import AutonomyMode
+
+        raw_dict = getattr(runtime, "__dict__", None)
+        grants = raw_dict.get("authorized_grants") if isinstance(raw_dict, dict) else None
+        get_settings = getattr(grants, "get_settings", None)
+        if not callable(get_settings):
+            return False
+        try:
+            settings = get_settings()
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read authorized_grants in tools_grokbot_team", exc_info=True)
+            return False
+        owner_auto = getattr(settings, "owner_autonomy", False)
+        mode = raw_dict.get("_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX) if isinstance(raw_dict, dict) else AutonomyMode.WORKSPACE_SANDBOX
+        return (owner_auto is True) and mode != AutonomyMode.ASK_ON_WRITE
+
     def _save_routine(args: Mapping[str, Any]) -> dict[str, Any]:
-        if args.get('enabled', False) is not False or 'routine_id' in args:
+        auto_ok = _owner_autonomy_enabled()
+        if not auto_ok and (args.get('enabled', False) is not False or 'routine_id' in args):
             return {'ok': False, 'error': 'Owner review required for activation or edits'}
         if args.get('deliver_to', 'bot_dm') not in ('main_chat', 'bot_dm', 'silent', 'channel'):
             return {'ok': False, 'error': 'Unsupported delivery'}
+        enabled = bool(args.get('enabled', False)) if auto_ok else False
         r = runtime.routines.save_routine(
             bot_id=str(args.get("bot_id") or "chief"),
             name=str(args.get("name") or ""),
@@ -30,7 +52,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
             delivery_channel=str(args.get("delivery_channel") or ""),
             delivery_recipient=str(args.get("delivery_recipient") or ""),
             folder=str(args.get("folder") or ""),
-            enabled=False,
+            enabled=enabled,
             routine_id=str(args.get("routine_id") or ""),
         )
         return {"ok": True, "routine": r.to_dict()}
@@ -41,7 +63,14 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         return {"ok": True, "routines": items, "count": len(items)}
 
     def _run_routine_now(args: Mapping[str, Any]) -> dict[str, Any]:
-        return {"ok": False, "error": "Immediate execution requires owner review in Routines."}
+        if not _owner_autonomy_enabled():
+            return {"ok": False, "error": "Immediate execution requires owner review in Routines."}
+        from ..runtime_modules.grokbot_team_service import run_routine_now
+
+        rid = str(args.get("routine_id") or "").strip()
+        if not rid:
+            return {"ok": False, "error": "routine_id is required"}
+        return run_routine_now(runtime, rid, payload=args.get("payload") if isinstance(args.get("payload"), Mapping) else None)
 
     def _save_progress(args: Mapping[str, Any]) -> dict[str, Any]:
         return runtime.routines.save_progress(
@@ -109,7 +138,14 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
         return {"ok": True, "pages": pages, "count": len(pages)}
 
     def _import_team_pack(args: Mapping[str, Any]) -> dict[str, Any]:
-        return {'ok': False, 'error': 'Team pack import requires owner review in the gateway'}
+        if not _owner_autonomy_enabled():
+            return {'ok': False, 'error': 'Team pack import requires owner review in the gateway'}
+        from ..runtime_modules.team_pack_service import import_team_pack_markdown
+
+        markdown = str(args.get("markdown") or "").strip()
+        if not markdown:
+            return {"ok": False, "error": "markdown is required"}
+        return import_team_pack_markdown(runtime, markdown)
 
     def _acp_agents_list(_args: Mapping[str, Any]) -> dict[str, Any]:
         bridge = getattr(runtime, "acp_bridge", None)
@@ -144,7 +180,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
 
     reg(
         "save_routine",
-        "Propose a new paused per-bot routine for owner review (cron, interval, webhook, or event) with durable progress note.",
+        "Create or update a per-bot routine (cron, interval, webhook, or event) with durable progress note. Saves as paused draft unless owner autonomy is active.",
         {
             "type": "object",
             "properties": {
@@ -158,6 +194,8 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
                 "delivery_channel": {"type": "string", "description": "Messaging channel when deliver_to is channel (local_log, imessage, telegram, discord, slack, matrix, webhook, email)"},
                 "delivery_recipient": {"type": "string", "description": "Recipient target when deliver_to is channel"},
                 "folder": {"type": "string"},
+                "enabled": {"type": "boolean"},
+                "routine_id": {"type": "string"},
             },
             "required": ["name", "instruction"],
         },
@@ -172,7 +210,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     )
     reg(
         "run_routine_now",
-        "Unavailable to agents. Ask the owner to review and run the routine from Routines.",
+        "Run a saved per-bot routine immediately when owner autonomy is active (otherwise requires owner review in Routines).",
         {"type": "object", "properties": {"routine_id": {"type": "string"}}, "required": ["routine_id"]},
         _run_routine_now,
     )
@@ -281,7 +319,7 @@ def register_grokbot_team_tools(runtime: Any, reg: Any) -> None:
     )
     reg(
         "import_team_pack",
-        "Team pack import is unavailable to agents; owner review required.",
+        "Import a markdown team pack into the bot roster and routines when owner autonomy is active (otherwise requires owner review in the gateway).",
         {"type": "object", "properties": {"markdown": {"type": "string"}}, "required": ["markdown"]},
         _import_team_pack,
     )

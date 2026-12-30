@@ -43,6 +43,11 @@ from .process_feedback import failed_process
 
 import logging
 logger = logging.getLogger(__name__)
+_owner_approved_call: ContextVar[bool] = ContextVar("jaeger_owner_approved_call", default=False)
+
+
+def is_owner_approved_call() -> bool:
+    return bool(_owner_approved_call.get())
 
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
@@ -445,6 +450,7 @@ class ToolRegistry:
                 error="[denied] Unsandboxed shell execution requires policy approval or full_access mode.",
                 metadata={"decision": "deny"},
             )
+        owner_approved = False
         if self._policy is not None:
             effective_session = session_id if session_id != "default" else (current_tool_session() or session_id)
             proposal = ActionProposal(
@@ -479,6 +485,7 @@ class ToolRegistry:
                         error=f"[denied] Owner denied or timed out approval for {tool_name}: {verdict.reason}",
                         metadata={"decision": "deny", "policy_name": verdict.policy_name},
                     )
+                owner_approved = True
             elif not verdict.is_authorized:
                 return ToolResult(
                     tool_name=tool_name,
@@ -492,12 +499,15 @@ class ToolRegistry:
         effective_sess = session_id if session_id != "default" else (current_tool_session() or session_id)
         token = self._caller.set((actor, effective_sess))
         sess_token = _tool_session.set(effective_sess) if effective_sess and effective_sess != "default" else None
+        approved_token = _owner_approved_call.set(True) if owner_approved else None
         try:
             return spec.handler(args)
         except Exception as exc:
             logger.debug("execute: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
             return ToolResult(tool_name=tool_name, ok=False, error=f"{type(exc).__name__}: {exc}")
         finally:
+            if approved_token is not None:
+                _owner_approved_call.reset(approved_token)
             if sess_token is not None:
                 _tool_session.reset(sess_token)
             self._caller.reset(token)

@@ -75,7 +75,7 @@ def load(store, key):
                         "Team specialist",
                         "",
                         "Offer practical, evidence-based assistance.",
-                        read_only=True,
+                        read_only=False,
                     )
             if "nexus_identities" in tables:
                 row = db.execute(
