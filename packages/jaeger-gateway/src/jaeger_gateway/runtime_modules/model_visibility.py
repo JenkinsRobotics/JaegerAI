@@ -178,6 +178,7 @@ def sync_subscription_connections(
                     if is_local
                     else ("provider_live" if isinstance(pct, (int, float)) else "local_estimate")
                 ),
+                preserve_suspension=True,
             )
         except Exception:  # noqa: BLE001
             logger.debug("Could not sync subscription bucket %s into ledger", target, exc_info=True)
@@ -188,7 +189,7 @@ def discover_google_ultra_models(state_dir: Path | None) -> list[dict[str, Any]]
     if state_dir is None:
         return []
     try:
-        from jaeger_models.google_ai_ultra import GOOGLE_ULTRA_MODELS, google_ultra_auth_status
+        from jaeger_models.google_ai_ultra import GOOGLE_AI_ULTRA_MODELS as GOOGLE_ULTRA_MODELS, google_ultra_auth_status
 
         cred_path = Path(state_dir) / "credentials" / "google_ai_ultra.json"
         st = google_ultra_auth_status(cred_path=cred_path)

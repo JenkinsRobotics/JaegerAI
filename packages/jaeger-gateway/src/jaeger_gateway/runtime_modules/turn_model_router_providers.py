@@ -25,7 +25,8 @@ def get_provider_health_monitor(rt: Any) -> ProviderHealthMonitor:
     monitor = getattr(rt, "provider_health", None)
     if isinstance(monitor, ProviderHealthMonitor):
         return monitor
-    monitor = ProviderHealthMonitor()
+    rests = getattr(rt, "provider_rests", None)
+    monitor = ProviderHealthMonitor(rests=rests) if rests is not None else ProviderHealthMonitor()
     try:
         rt.provider_health = monitor
     except AttributeError:
@@ -38,7 +39,7 @@ def get_provider_usage_registry(rt: Any) -> ProviderUsageRegistry:
     usage = getattr(rt, "provider_usage", None)
     if isinstance(usage, ProviderUsageRegistry):
         return usage
-    ledger = getattr(rt, "usage_ledger", None)
+    ledger = getattr(rt, "model_ledger", None) or getattr(rt, "usage_ledger", None)
     usage = build_default_usage_registry(ledger=ledger)
     try:
         rt.provider_usage = usage

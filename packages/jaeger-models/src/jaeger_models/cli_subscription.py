@@ -30,7 +30,10 @@ from .antigravity_cli import (
     parse_agy_stream_line,
     resolve_agy_effort_slug,
 )
-from .cli_subscription_binary import _find_binary as _find_binary
+from .cli_subscription_binary import (
+    _find_binary as _find_binary,
+    scrub_subscription_cli_env,
+)
 from .codex_oauth import (
     CodexOAuthFallbackError,
     complete_codex_oauth,
@@ -670,8 +673,7 @@ class CliSubscriptionModel:
                     "not CLI tools. For a needed declared tool, emit a literal <jaeger_tool_calls> JSON "
                     "block instead of narrating a plan. Wait for the host result before answering.",
                 ])
-        env = dict(os.environ)
-        env.setdefault("NO_COLOR", "1")
+        env = scrub_subscription_cli_env()
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.DEVNULL,

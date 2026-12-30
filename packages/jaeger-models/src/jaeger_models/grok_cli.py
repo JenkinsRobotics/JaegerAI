@@ -184,8 +184,9 @@ def parse_grok_usage_json(stdout: str) -> dict[str, Any] | None:
 
 
 def _run_grok_subcommand(binary: str, args: list[str], timeout_s: float = 10.0) -> str:
-    env = dict(os.environ)
-    env.setdefault("NO_COLOR", "1")
+    from .cli_subscription_binary import scrub_subscription_cli_env
+
+    env = scrub_subscription_cli_env()
     try:
         proc = subprocess.run(
             [binary, *args],

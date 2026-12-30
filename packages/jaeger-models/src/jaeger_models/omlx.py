@@ -108,6 +108,12 @@ def infer_local_model_backend(model_id: str) -> str | None:
         return None
     if low.startswith("ollama:"):
         return "ollama"
+    if ":" in low:
+        from .optional_providers import OPTIONAL_PROVIDER_BY_ID
+
+        opt_spec = OPTIONAL_PROVIDER_BY_ID.get(low.split(":", 1)[0])
+        if opt_spec is not None:
+            return opt_spec.id if opt_spec.kind == "local" else None
     if is_cloud_model_id(raw) or low.startswith(_CLOUD_PREFIXES) or low.startswith(_CLOUD_BARE_PREFIXES):
         return None
     if "/" in low:
@@ -671,11 +677,13 @@ class OmlxLocalModel(OpenAICompatModel):
         cancel_event: threading.Event | None = None,
         **_kwargs: Any,
     ) -> Mapping[str, Any]:
+        from .local_concurrency import shared_local_ollama_gate
         from .omlx_trace import trace_completion
 
-        with trace_completion(self.model_id):
-            res = dict(super().complete(
-                messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
-            ))
+        with shared_local_ollama_gate().slot():
+            with trace_completion(self.model_id):
+                res = dict(super().complete(
+                    messages, tools=tools, temperature=temperature, max_tokens=max_tokens, cancel_event=cancel_event,
+                ))
         res["model"] = self.model_id
         return res

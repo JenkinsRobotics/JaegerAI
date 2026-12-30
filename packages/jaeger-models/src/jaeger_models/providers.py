@@ -232,20 +232,28 @@ class OpenAICompatModel:
         api_key: str = "",
         timeout_s: float = 120.0,
         require_api_key: bool = False,
+        provider_id: str = "openai",
+        route_id: str = "",
     ) -> None:
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._timeout_s = timeout_s
         self._require_api_key = require_api_key
+        self._provider_id = str(provider_id or "openai").strip().lower() or "openai"
+        self._route_id = str(route_id or "").strip()
 
     @property
     def name(self) -> str:
-        return f"openai:{self._model}"
+        return self._route_id or f"{self._provider_id}:{self._model}"
 
     @property
     def model_id(self) -> str:
         return self._model
+
+    @property
+    def route_id(self) -> str:
+        return self._route_id or f"{self._provider_id}:{self._model}"
 
     def complete(
         self,
@@ -354,6 +362,7 @@ class OpenAICompatModel:
                     "cache_read_tokens": int((usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0),
                 },
                 "model": self._model,
+                "served_model": self._model,
                 "streamed": True,
             }
 
@@ -423,20 +432,26 @@ class AnthropicModel:
         base_url: str = "https://api.anthropic.com",
         timeout_s: float = 120.0,
         require_api_key: bool = False,
+        route_id: str = "",
     ) -> None:
         self._model = model
         self._api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
         self._base_url = base_url.rstrip("/")
         self._timeout_s = timeout_s
         self._require_api_key = require_api_key
+        self._route_id = str(route_id or "").strip()
 
     @property
     def name(self) -> str:
-        return f"anthropic:{self._model}"
+        return self._route_id or f"anthropic:{self._model}"
 
     @property
     def model_id(self) -> str:
         return self._model
+
+    @property
+    def route_id(self) -> str:
+        return self._route_id or f"anthropic:{self._model}"
 
     def complete(
         self,
@@ -637,6 +652,7 @@ class AnthropicModel:
                     "cache_creation_tokens": cache_creation_tokens,
                 },
                 "model": self._model,
+                "served_model": self._model,
                 "streamed": True,
             }
 

@@ -242,6 +242,8 @@ def register_intelligence_routes(
         return web.json_response({"ok": True, "settlement": out})
 
     async def routing_check_handler(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return web.json_response({"ok": False, "error": "Owner authentication required."}, status=403)
         if request.method == "POST":
             try:
                 body = await request.json() if request.can_read_body else {}

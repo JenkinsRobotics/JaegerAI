@@ -266,6 +266,7 @@ class IntelligenceUsageManager:
         quota_remaining_pct: float | None = None,
         quota_reset_at: float | None = None,
         estimate_source: str = "local_estimate",
+        preserve_suspension: bool = False,
     ) -> dict[str, Any]:
         pid = provider_id.strip().lower()
         spec = next((s for s in SUPPORTED_PROVIDERS if s["provider_id"] == pid), None)
@@ -276,8 +277,14 @@ class IntelligenceUsageManager:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
+            susp_sql = (
+                "suspended_until = CASE WHEN intelligence_connections.suspended_until > excluded.updated_at THEN intelligence_connections.suspended_until ELSE 0 END,\n"
+                "                    suspended_reason = CASE WHEN intelligence_connections.suspended_until > excluded.updated_at THEN intelligence_connections.suspended_reason ELSE '' END,"
+                if preserve_suspension
+                else "suspended_until = 0,\n                    suspended_reason = '',"
+            )
             conn.execute(
-                """
+                f"""
                 INSERT INTO intelligence_connections
                 (provider_id, label, billing_kind, status, qualified, model_id, account_label,
                  capabilities_json, quota_remaining_pct, quota_reset_at, estimate_source,
@@ -291,8 +298,7 @@ class IntelligenceUsageManager:
                     quota_remaining_pct = excluded.quota_remaining_pct,
                     quota_reset_at = excluded.quota_reset_at,
                     estimate_source = excluded.estimate_source,
-                    suspended_until = 0,
-                    suspended_reason = '',
+                    {susp_sql}
                     updated_at = excluded.updated_at
                 """,
                 (pid, label, bkind, status, int(bool(qualified)), model_id, account_label, caps, quota_remaining_pct, quota_reset_at, estimate_source, now),

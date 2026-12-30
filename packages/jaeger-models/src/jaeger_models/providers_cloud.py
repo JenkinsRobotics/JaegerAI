@@ -121,17 +121,20 @@ def build_default_model(
     preflight_gate: Any = None,
     is_autonomous: bool = False,
     allow_local_fallback: bool = True,
+    state_dir: Any = None,
 ) -> Any:
     """Resolve the active model provider from env, ContextVar overlay, or explicit override."""
-    built = _build_default_model_inner(model=model, ollama_url=ollama_url, timeout_s=timeout_s)
+    built = _build_default_model_inner(model=model, ollama_url=ollama_url, timeout_s=timeout_s, state_dir=state_dir)
     if preflight_gate is not None:
         from .preflight import PreflightGuardedModel
         if not isinstance(built, PreflightGuardedModel):
+            explicit_route = str(getattr(built, "route_id", "") or "")
             return PreflightGuardedModel(
                 built,
                 gate=preflight_gate,
                 is_autonomous=is_autonomous,
                 allow_local_fallback=allow_local_fallback,
+                route_id=explicit_route,
             )
     return built
 
@@ -141,6 +144,7 @@ def _build_default_model_inner(
     model: str | None = None,
     ollama_url: str | None = None,
     timeout_s: float | None = None,
+    state_dir: Any = None,
 ) -> Any:
     from .overlay import resolve_overlaid_model
 
@@ -178,6 +182,7 @@ def _build_default_model_inner(
             api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
             base_url=os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
             require_api_key=True,
+            route_id=chosen,
             **http_timeout,
         )
     if chosen.startswith("openai:"):
@@ -189,6 +194,8 @@ def _build_default_model_inner(
             api_key=os.environ.get("OPENAI_API_KEY", ""),
             base_url=base_url,
             require_api_key=not local,
+            provider_id="openai",
+            route_id=chosen,
             **http_timeout,
         )
     if chosen.startswith("openrouter:"):
@@ -197,20 +204,25 @@ def _build_default_model_inner(
             api_key=os.environ.get("OPENROUTER_API_KEY", ""),
             base_url=os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
             require_api_key=True,
+            provider_id="openrouter",
+            route_id=chosen,
             **http_timeout,
         )
-    if chosen.startswith("gemini:"):
+    if chosen.startswith(("gemini:", "google:")):
+        slug = chosen.split(":", 1)[1]
         return _prov().OpenAICompatModel(
-            chosen.split(":", 1)[1],
+            slug,
             api_key=os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY", ""),
             base_url=os.environ.get("GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta/openai"),
             require_api_key=True,
+            provider_id="gemini",
+            route_id=f"gemini:{slug}",
             **http_timeout,
         )
     if ":" in chosen and not chosen.startswith(("ollama:", "ollama_cloud:")):
         from .optional_providers import resolve_optional_provider_model
 
-        optional_model = resolve_optional_provider_model(chosen, timeout_s=timeout_s)
+        optional_model = resolve_optional_provider_model(chosen, state_dir=state_dir, timeout_s=timeout_s)
         if optional_model is not None:
             return optional_model
     declared_cloud = chosen.startswith("ollama_cloud:")
@@ -224,6 +236,8 @@ def _build_default_model_inner(
             api_key=cloud_key,
             base_url=_prov().ollama_cloud_base_url(),
             require_api_key=True,
+            provider_id="ollama_cloud",
+            route_id=f"ollama_cloud:{chosen}",
             **http_timeout,
         )
     return _prov().OllamaModel(

@@ -45,6 +45,8 @@ def infer_provider_key(model_id: str) -> str:
     for pref in (
         "chatgpt:",
         "xai-oauth:",
+        "google-ai-ultra:",
+        "nous:",
         "codex:",
         "agy:",
         "agy-gemini:",
@@ -64,6 +66,12 @@ def infer_provider_key(model_id: str) -> str:
         if raw.startswith(pref):
             key = pref.rstrip(":")
             return "gemini" if key == "google" else key
+    if ":" in raw:
+        from .optional_providers import OPTIONAL_PROVIDER_BY_ID
+
+        opt_prefix = raw.split(":", 1)[0]
+        if opt_prefix in OPTIONAL_PROVIDER_BY_ID:
+            return opt_prefix
     for pref, key in (("omlx:", "omlx"), ("mlx:", "mlx"), ("gguf:", "gguf"), ("ollama:", "ollama"), ("local/", "local")):
         if raw.startswith(pref):
             return key
@@ -347,8 +355,12 @@ class PreflightGate:
         blocked_by = ""
         block_reason = ""
 
-        # 1. Central spend / budget cap (hard stop — never bypassed by cloud failover!)
-        if cap >= 0.0 and spend >= cap:
+        # 1. Central spend / budget cap (hard stop for metered APIs — $0 included subscriptions are not USD-capped)
+        _included_sub_providers = {
+            "chatgpt", "xai-oauth", "google-ai-ultra", "nous", "codex",
+            "agy", "agy-gemini", "agy-claude", "agy-acp", "grok", "claude", "gemini-cli",
+        }
+        if provider not in _included_sub_providers and cap >= 0.0 and spend >= cap:
             blocked_by = "budget_cap"
             scope = "autonomous" if is_autonomous else "daily"
             block_reason = (
@@ -632,7 +644,12 @@ class PreflightGuardedModel:
         if self._route_id:
             return self._route_id
         base = getattr(self._inner, "active_model", getattr(self._inner, "primary", self._inner))
-        mid = str(getattr(base, "model_id", "") or getattr(base, "_model_id", "") or getattr(base, "name", ""))
+        mid = str(
+            getattr(base, "route_id", "")
+            or getattr(base, "model_id", "")
+            or getattr(base, "_model_id", "")
+            or getattr(base, "name", "")
+        )
         if mid.startswith("replay:"):
             mid = mid.split(":", 1)[1]
         return mid

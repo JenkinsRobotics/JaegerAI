@@ -603,7 +603,10 @@ def _consume_codex_sse_line(
             _emit_delta("thinking", delta)
     elif etype in ("error", "response.failed", "response.incomplete"):
         err_obj = (ev.get("response") or {}).get("error") or ev.get("error") or ev
-        raise CodexOAuthFallbackError(f"Codex OAuth stream error: {err_obj}")
+        raise CodexOAuthFallbackError(
+            f"Codex OAuth stream error: {err_obj}",
+            emitted_delta=bool(streamed_text or streamed_thinking),
+        )
     elif etype == "response.completed":
         raw_resp = ev.get("response")
         return raw_resp if isinstance(raw_resp, Mapping) else None

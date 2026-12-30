@@ -52,9 +52,14 @@ def _cloud_first_fallback_ids(rt: Any, primary_id: str, cfg: Any, *, local_ids: 
     """Failover legs for a cloud route: configured cloud routes, then other subscription buckets, then local."""
     from jaeger_models.fallback_chain import cloud_first_fallback_ids
 
+    primary_is_metered = is_metered_api_model_id(primary_id)
     configured = [
-        str(getattr(cfg, key, "") or "").strip()
-        for key in ("research_model", "coding_model", "background", "jev_cloud_model", "fallback")
+        mid
+        for mid in (
+            str(getattr(cfg, key, "") or "").strip()
+            for key in ("research_model", "coding_model", "background", "jev_cloud_model", "fallback")
+        )
+        if mid and (primary_is_metered or not is_metered_api_model_id(mid))
     ]
     buckets: list[str] = []
     allow_sub_failover = True
@@ -390,7 +395,11 @@ def build_runtime_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
         return rt.plan_access.model(model)
     if model.startswith("xai-oauth:"):
         return rt.xai_access.model(model, **({k: v for k, v in kwargs.items() if k == "timeout_s"}))
-    return build_default_model(model=resolve_served_omlx_model(model), **kwargs)
+    return build_default_model(
+        model=resolve_served_omlx_model(model),
+        state_dir=getattr(rt, "state_dir", None),
+        **kwargs,
+    )
 
 
 def build_active_model(rt: Any, *, explicit_model_id: str | None = None, allow_fallback: bool = True) -> Any:
@@ -510,12 +519,19 @@ def guard_with_preflight(
     gate = getattr(rt, "preflight_gate", None)
     if gate is None or isinstance(model, (UnconfiguredModel, PreflightGuardedModel)):
         return model
+    def _guarded_fallback_builder(fallback_id: str) -> Any:
+        from .model_governor_guard import guard_local_model_port
+
+        built = build_runtime_model(rt, model=fallback_id)
+        return guard_local_model_port(rt, built)
+
     return PreflightGuardedModel(
         model,
         gate=gate,
         is_autonomous=is_autonomous,
         allow_local_fallback=allow_local_fallback,
         allow_provider_failover=allow_provider_failover,
+        model_builder=_guarded_fallback_builder,
     )
 
 

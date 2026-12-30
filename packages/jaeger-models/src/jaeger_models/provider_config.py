@@ -329,7 +329,18 @@ class ProviderConfigStore:
                 raw_key = self._effective_env("GOOGLE_API_KEY")
             base_url = (self._effective_env(spec.base_url_env) if spec.base_url_env else "") or spec.default_base_url
 
-            if spec.id == "ollama":
+            if spec.id == "omlx":
+                from .omlx import list_omlx_models
+
+                omlx_models = list_omlx_models(base_url=base_url) if probe_ollama else []
+                configured = True
+                connected = len(omlx_models) > 0
+                detail = (
+                    f"{len(omlx_models)} local MLX model(s) served at {base_url}"
+                    if connected
+                    else f"oMLX server unreachable at {base_url}"
+                )
+            elif spec.id == "ollama":
                 configured = True
                 connected = bool(ollama_probe.get("ok"))
                 detail = (

@@ -203,8 +203,9 @@ def parse_agy_usage_output(stdout: str) -> dict[str, dict[str, Any]]:
 
 
 def _run_agy_subcommand(binary: str, subcommand: str, timeout_s: float = 12.0) -> str:
-    env = dict(os.environ)
-    env.setdefault("NO_COLOR", "1")
+    from .cli_subscription_binary import scrub_subscription_cli_env
+
+    env = scrub_subscription_cli_env()
     try:
         proc = subprocess.run(
             [binary, subcommand],

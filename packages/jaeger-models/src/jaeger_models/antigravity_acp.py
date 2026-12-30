@@ -133,8 +133,9 @@ class AntigravityAcpClient:
         binary = self._binary or find_agy_binary()
         if not binary:
             raise RuntimeError("Antigravity CLI (`agy`) is not installed.")
-        env = dict(os.environ)
-        env.setdefault("NO_COLOR", "1")
+        from .cli_subscription_binary import scrub_subscription_cli_env
+
+        env = scrub_subscription_cli_env()
         self._inbox = queue.Queue()
         self._stderr_lines = []
         self._proc = subprocess.Popen(
