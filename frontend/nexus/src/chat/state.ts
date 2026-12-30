@@ -42,6 +42,7 @@ export type ChatState = {
   health: HealthInfo | null; // the last successful health() result
   healthFailed: boolean; // the last health() call failed or reported not ok
   rows: ChatRow[];
+  loadingHistory?: boolean;
   pending: ReplyDraft | null; // the in-progress reply; null when nothing is streaming
   openRequest: OpenRequest | null; // an approval or clarification awaiting an answer; null otherwise
   turnState: string | null; // the last turn.state text, e.g. "thinking"
@@ -66,7 +67,7 @@ export type ChatAction =
   | { type: 'request.answered'; requestId: string }
   | { type: 'sessions.loaded'; sessions: SessionSummary[] }
   | { type: 'session.added'; session: SessionSummary }
-  | { type: 'session.selected'; sessionId: string }
+  | { type: 'session.selected'; sessionId: string; preview?: ChatRow[]; loading?: boolean }
   | { type: 'session.patch'; sessionId: string; patch: Partial<SessionSummary> }
   | { type: 'session.removed'; sessionId: string }
   | { type: 'health.checked'; health: HealthInfo | null }
@@ -226,7 +227,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
         }
         rows.push(toMessageRow(m, kind));
       }
-      return { ...state, rows, systemEvents, pending: null, openRequest: null, turnState: null };
+      return { ...state, rows, systemEvents, loadingHistory: false, pending: action.continuing ? state.pending : null, openRequest: null, turnState: null };
     }
 
     case 'coordination.stream': {
@@ -395,6 +396,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return { ...state, sessionMode: action.mode };
 
     case 'error': {
+      if (state.loadingHistory) state = { ...state, loadingHistory: false };
       const d = state.pending;
       if (d && (action.requestId === undefined || action.requestId === d.requestId)) {
         const row = finishDraft(d, 'failed', action.message);
@@ -443,7 +445,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };
 
     case 'session.selected':
-      return { ...state, sessionId: action.sessionId, rows: [], pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent' };
+      return { ...state, sessionId: action.sessionId, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent' };
 
     case 'session.patch':
       return { ...state, sessions: state.sessions.map((s) => (s.sessionId === action.sessionId ? { ...s, ...action.patch } : s)) };

@@ -242,6 +242,8 @@ class TaskConvergenceController:
         self.expected_artifacts = self.evidence.names
         self.stage: str = "localize"
         self.read_calls_since_edit: int = 0
+        self.repeated_read_calls: int = 0
+        self._seen_read_targets: set[tuple[str, str]] = set()
         self.edits_since_verify: int = 0
         self.shell_failures_in_row: int = 0
         self.finish_nudges_used: int = 0
@@ -373,6 +375,8 @@ class TaskConvergenceController:
                 self._browser_verified = False
             self.stage = "edit"
             self.read_calls_since_edit = 0
+            self.repeated_read_calls = 0
+            self._seen_read_targets.clear()
             self.poll_calls_in_row = 0
             self._poll_alarm_fired = False
             if self.needs_verification:
@@ -451,6 +455,8 @@ class TaskConvergenceController:
                     self.poll_calls_in_row = 0
                     self._poll_alarm_fired = False
                     self.read_calls_since_edit = 0
+                    self.repeated_read_calls = 0
+                    self._seen_read_targets.clear()
                     self._read_alarm_fired = False
             else:
                 self.shell_failures_in_row += 1
@@ -466,6 +472,21 @@ class TaskConvergenceController:
         if read_only is True or (read_only is None and name in _READ_TOOLS):
             if count_read_stall:
                 self.read_calls_since_edit += 1
+                args_map = arguments if isinstance(arguments, Mapping) else {}
+                target_key = str(
+                    args_map.get("path")
+                    or args_map.get("file_path")
+                    or args_map.get("query")
+                    or args_map.get("pattern")
+                    or args_map.get("url")
+                    or args_map.get("command")
+                    or ""
+                ).strip()
+                read_sig = (name, target_key)
+                if read_sig in self._seen_read_targets:
+                    self.repeated_read_calls += 1
+                else:
+                    self._seen_read_targets.add(read_sig)
             if (
                 not self._read_alarm_fired
                 and not self.mutated_files
@@ -486,6 +507,8 @@ class TaskConvergenceController:
             # A successful action is progress even when it is not a source-code edit.
             # Reset the exploration streak for personal-assistant and device tools.
             self.read_calls_since_edit = 0
+            self.repeated_read_calls = 0
+            self._seen_read_targets.clear()
             self._read_alarm_fired = False
         return None
 
@@ -517,8 +540,15 @@ class TaskConvergenceController:
                 "a successful targeted test command followed the last code edit. "
                 "Report the specific check that passed and any remaining gaps"
             )
-        hard_read_limit = self._max_read_stall * 2
-        if self._read_alarm_fired and self.read_calls_since_edit >= hard_read_limit:
+        if allow_continue_after_verify:
+            hard_distinct_limit = max(32, self._max_read_stall * 4)
+            read_stalled = (
+                self.repeated_read_calls >= self._max_read_stall
+                or self.read_calls_since_edit >= hard_distinct_limit
+            )
+        else:
+            read_stalled = self.read_calls_since_edit >= self._max_read_stall * 2
+        if self._read_alarm_fired and read_stalled:
             return (
                 f"made {self.read_calls_since_edit} consecutive read-only calls without taking an action "
                 "or answering after the convergence warning"

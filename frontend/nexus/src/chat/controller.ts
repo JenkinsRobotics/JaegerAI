@@ -24,6 +24,30 @@ export class ChatController {
   private pendingNotify = false;
   private sessionSeq = 0; // only the latest openSession result may become the transcript
   private historySeq = 0;
+  // Only passive display state crosses tab switches. Prompts and routing come from the gateway.
+  private previews = new Map<string, Pick<ChatState, 'rows'|'pending'|'turnState'|'todoSteps'|'todoRequestId'> & {unread: boolean}>();
+  private unsubscribeBackground?: () => void;
+
+  tabStatus(sid: string) {
+    const view = this.previews.get(sid);
+    if (!view || sid === this.state.sessionId) return '';
+    return view.pending || view.turnState === 'running' || view.turnState === 'recovering' ? 'Running' : view.unread ? 'Unread' : '';
+  }
+
+  private backgroundEvent(sid: string, event: GatewayEvent) {
+    const view = this.previews.get(sid);
+    if (!view || sid === this.state.sessionId) return;
+    const before = this.tabStatus(sid);
+    const next = reduce({...emptyState(), ...view, sessionId: sid}, {...event, sessionId: sid} as ChatAction);
+    const {pending, turnState, todoSteps, todoRequestId} = next;
+    this.previews.set(sid, {rows: next.rows.slice(-100), pending, turnState, todoSteps, todoRequestId,
+      unread: event.type !== 'history' && (view.unread || event.type === 'message.complete' || event.type === 'error')});
+    if (before !== this.tabStatus(sid)) {
+      this.state = {...this.state};
+      this.pendingNotify = true;
+      this.flushListeners();
+    }
+  }
   private localSeq = 0;
   private pendingClearSessions = new Set<string>();
   private started = false;
@@ -68,9 +92,24 @@ export class ChatController {
    * rapid streaming deltas while flushing immediately for lifecycle/finalization events.
    */
   private dispatch(action: ChatAction): void {
+    if (action.type === 'session.removed') this.previews.delete(action.sessionId);
+    if (action.type === 'history' && action.sessionId) this.previews.delete(action.sessionId);
+    const resume = action.type === 'session.selected' && action.loading ?
+      (action.sessionId === this.state.sessionId ? this.state : this.previews.get(action.sessionId)) : undefined;
+    if (action.type === 'session.selected') {
+      const { sessionId, rows, sessions } = this.state;
+      if (sessionId && (rows.length || isStreaming(this.state) || this.state.todoSteps.length) && sessions.some(s => s.sessionId === sessionId)) {
+        this.previews.delete(sessionId);
+        const {pending, turnState, todoSteps, todoRequestId} = this.state;
+        this.previews.set(sessionId, {rows: rows.slice(-100), pending, turnState, todoSteps, todoRequestId, unread: false});
+        if (this.previews.size > 5) this.previews.delete(this.previews.keys().next().value!);
+      }
+    }
     const next = reduce(this.state, action);
     if (next === this.state) return;
-    this.state = next;
+    if (action.type === 'session.selected') this.previews.delete(action.sessionId);
+    this.state = resume ? {...next, pending: resume.pending, turnState: resume.turnState,
+      todoSteps: resume.todoSteps, todoRequestId: resume.todoRequestId} : next;
     const isDelta = action.type === 'message.delta';
     if (!isDelta || typeof window === 'undefined') {
       this.pendingNotify = true;
@@ -102,6 +141,7 @@ export class ChatController {
 
   private async open(): Promise<void> {
     this.started = true;
+    this.unsubscribeBackground = this.gateway.onBackgroundEvent?.((sid, event) => this.backgroundEvent(sid, event));
     this.unsubscribe = this.gateway.onEvent((event) => this.onGatewayEvent(event));
     this.dispatch({ type: 'connection', state: 'connecting' });
     this.gateway.connect().then(
@@ -150,6 +190,10 @@ export class ChatController {
     }
     const tagged = event as GatewayEvent & { sessionId?: string };
     const eventSid = tagged.sessionId ?? this.state.sessionId ?? undefined;
+    if (tagged.sessionId && tagged.sessionId !== this.state.sessionId && !this.pendingClearSessions.has(tagged.sessionId)) {
+      this.backgroundEvent(tagged.sessionId, event);
+      return;
+    }
     if (eventSid && this.pendingClearSessions.has(eventSid)) {
       if (event.type === 'message.delta' || event.type === 'turn.state') return;
       if (event.type === 'message.complete') {
@@ -163,7 +207,7 @@ export class ChatController {
         this.pendingClearSessions.delete(eventSid);
       }
     }
-    if (event.type === 'history') this.historySeq++;
+    if (event.type === 'history' && eventSid === this.state.sessionId) this.historySeq++;
     const wasDisconnected = event.type === 'connection' && event.state === 'open' && this.state.connection !== 'open';
     this.dispatch({ ...tagged, sessionId: eventSid } as ChatAction);
     if (wasDisconnected || event.type === 'message.complete') {
@@ -179,6 +223,9 @@ export class ChatController {
 
   async dispose(): Promise<void> {
     this.started = false;
+    this.unsubscribeBackground?.();
+    this.previews.clear();
+    this.sessionSeq++;
     this.sessionListSeq++;
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.syncVisibleSessions);
     if (typeof window !== 'undefined') window.removeEventListener('focus', this.syncVisibleSessions);
@@ -313,11 +360,12 @@ export class ChatController {
     }
   }
 
-  /** Switch to a session: the transcript is cleared at once and filled when its history arrives. */
+  /** Switch to a session: paint recent rows immediately while resubscribing to live history. */
   async selectSession(sessionId: string): Promise<void> {
     if (!sessionId) return;
     if (!this.state.sessionId) composerDraftStore.adopt(sessionId);
-    this.dispatch({ type: 'session.selected', sessionId });
+    const preview = this.state.sessionId === sessionId ? this.state.rows : this.previews.get(sessionId)?.rows;
+    this.dispatch({ type: 'session.selected', sessionId, preview, loading: true });
     void this.refreshSessionMode(sessionId);
     void this.refreshRouting(sessionId);
     await this.openSession(sessionId);

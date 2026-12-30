@@ -449,10 +449,15 @@ test('late text from a streaming tab stays out of the selected chat during resum
     },
   }, undefined, async ({gateway, server}) => {
     const seen = collector();
+    const hidden: string[] = [];
+    gateway.onBackgroundEvent!((sid, event) => {
+      if(event.type==='message.delta') hidden.push(`${sid}:${event.delta}`);
+    });
     gateway.onEvent(seen.handler);
     await gateway.openSession(SESSION);
     const switching = gateway.openSession('second');
     await waitFor(() => seen.of('worldview.command').length === 1, 'frames during resume');
+    assert.deepEqual(hidden,[`${SESSION}:late text`]);
     finishResume!();
     await switching;
     server.clients()[0].pushEvent('message.delta', 'second', {request_id: 'current', delta: 'new text'}, 11, 1);

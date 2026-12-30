@@ -49,20 +49,20 @@ def turn_budget_profile(rt: Any) -> dict[str, int]:
     """Scale the bounded agent loop with the owner-selected reasoning effort."""
     effort = str(rt.routing.load().reasoning_effort or "medium").strip().lower()
     profiles = {
-        "none": {"max_steps": 10, "extra_slices": 0, "max_tool_calls": 10, "max_read_stall": 4, "max_mutating_calls_per_step": 2},
-        "minimal": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4, "max_mutating_calls_per_step": 2},
-        "low": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 4, "max_mutating_calls_per_step": 2},
-        "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8, "max_mutating_calls_per_step": 4},
-        "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
-        "xhigh": {"max_steps": 56, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
-        "max": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
-        "ultra": {"max_steps": 64, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12, "max_mutating_calls_per_step": 8},
+        "none": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 6, "max_mutating_calls_per_step": 2},
+        "minimal": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 24, "max_read_stall": 6, "max_mutating_calls_per_step": 2},
+        "low": {"max_steps": 24, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8, "max_mutating_calls_per_step": 4},
+        "medium": {"max_steps": 64, "extra_slices": 3, "max_tool_calls": 120, "max_read_stall": 20, "max_mutating_calls_per_step": 6},
+        "high": {"max_steps": 80, "extra_slices": 4, "max_tool_calls": 180, "max_read_stall": 24, "max_mutating_calls_per_step": 8},
+        "xhigh": {"max_steps": 96, "extra_slices": 4, "max_tool_calls": 240, "max_read_stall": 28, "max_mutating_calls_per_step": 8},
+        "max": {"max_steps": 96, "extra_slices": 5, "max_tool_calls": 280, "max_read_stall": 32, "max_mutating_calls_per_step": 10},
+        "ultra": {"max_steps": 96, "extra_slices": 5, "max_tool_calls": 280, "max_read_stall": 32, "max_mutating_calls_per_step": 10},
     }
     profile = dict(profiles.get(effort, profiles["medium"]))
     if os.environ.get("JAEGER_MAX_STEPS", "").strip():
-        profile["max_steps"] = max(4, min(int(os.environ["JAEGER_MAX_STEPS"]), 64))
+        profile["max_steps"] = max(4, min(int(os.environ["JAEGER_MAX_STEPS"]), 200))
     if os.environ.get("JAEGER_MAX_TOOL_CALLS", "").strip():
-        profile["max_tool_calls"] = max(4, min(int(os.environ["JAEGER_MAX_TOOL_CALLS"]), 64))
+        profile["max_tool_calls"] = max(4, min(int(os.environ["JAEGER_MAX_TOOL_CALLS"]), 400))
     return profile
 
 

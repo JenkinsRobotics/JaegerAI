@@ -672,7 +672,14 @@ class CliSubscriptionModel:
                 ])
         env = dict(os.environ)
         env.setdefault("NO_COLOR", "1")
-        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
         can_stream = (
             self._provider in ("codex", "agy", "agy-gemini", "agy-claude", "grok")
             and proc.stdout is not None

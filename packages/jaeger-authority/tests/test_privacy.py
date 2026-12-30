@@ -49,3 +49,14 @@ def test_worker_summary_compounds_are_not_secret_keys():
     assert not evaluate_cloud_egress(note, local_only_mode=True).cloud_allowed
     for key in ('sk-abc', 'sk-proj-test', 'xsk-ant-test', 'prefixsk-' + 'x' * 26, 'ghp_test'):
         assert not evaluate_cloud_egress(note + ' ' + key, local_only_mode=False).cloud_allowed
+
+
+def test_reactive_identity_boundaries_not_a_legal_agreement():
+    from jaeger_authority import evaluate_cloud_egress
+
+    note = ('[Reactive Worker Settlement — background workers finished]\n'
+            'Private relay messages: HTTP 403. Verification: duplicate delivery, identity boundaries an')
+    assert evaluate_cloud_egress(note, local_only_mode=False).cloud_allowed
+    assert not evaluate_cloud_egress(note, local_only_mode=True).cloud_allowed
+    for marker in ('NDA', 'ndas', 'signed_NDA.pdf', 'NDA2026', 'non-disclosure agreement', 'access_token'):
+        assert not evaluate_cloud_egress(note + ' ' + marker, local_only_mode=False).cloud_allowed

@@ -48,6 +48,7 @@ def render_tools_protocol_block(tools: Sequence[Mapping[str, Any]] | None) -> st
         '[{"name": "<tool_name>", "arguments": {<json_args>}}]',
         "</jaeger_tool_calls>",
         "Rules:",
+        "- CRITICAL: Do NOT invoke any native/built-in CLI tools (shell, edit_file, read_file, etc. from your host CLI). ONLY request tools by emitting a <jaeger_tool_calls> JSON block.",
         "- Emit ONLY valid JSON inside <jaeger_tool_calls>...</jaeger_tool_calls> using exact declared tool names.",
         "- You may batch multiple read-only tool calls in one array.",
         "- Do NOT fabricate tool outputs. Wait for [Tool result] messages before continuing.",

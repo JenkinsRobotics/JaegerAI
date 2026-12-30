@@ -341,6 +341,13 @@ class CoreGroupStore:
         metadata: Mapping[str, Any] | None = None, is_relay: bool = False,
     ) -> tuple[dict[str, Any], bool]:
         """Append a group message with hop-loop, cycle, status, and idempotency guards."""
+        if is_relay and metadata is not None:
+            if not isinstance(metadata, Mapping):
+                raise ValueError("relay metadata must be an object")
+            if any(metadata.get(key, False) is not False for key in ("private", "restricted", "internal")):
+                raise GroupRelayGuardError(
+                    "Private messages cannot be relayed to a group", code="private_relay", status=403,
+                )
         clean_sender = _normalize_id(sender_id, MEMBER_ID_RE, "sender_id")
         if not isinstance(content, str) or not content.strip() or len(content) > MAX_CONTENT_LEN:
             raise ValueError(f"content must be a non-empty string up to {MAX_CONTENT_LEN} chars")

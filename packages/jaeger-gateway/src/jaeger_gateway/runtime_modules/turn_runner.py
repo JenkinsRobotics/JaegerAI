@@ -719,9 +719,9 @@ def _execute_turn_inner(
         if workflow_meta.get("boost_budget"):
             turn_budget = {
                 **turn_budget,
-                "max_steps": max(int(turn_budget["max_steps"]), 48),
-                "extra_slices": max(int(turn_budget["extra_slices"]), 3 if workflow_meta.get("goal_mode") else 2),
-                "max_tool_calls": max(int(turn_budget["max_tool_calls"]), 96 if workflow_meta.get("goal_mode") else 80),
+                "max_steps": max(int(turn_budget["max_steps"]), 80),
+                "extra_slices": max(int(turn_budget["extra_slices"]), 5 if workflow_meta.get("goal_mode") else 4),
+                "max_tool_calls": max(int(turn_budget["max_tool_calls"]), 280 if workflow_meta.get("goal_mode") else 220),
             }
         active_mailbox = rt.coordinator.get_active_mailbox(session_id)
         if hook_rules:
@@ -749,7 +749,8 @@ def _execute_turn_inner(
                     history=loop.select_history(prompt, iter(recent_verbatim_newest)),
                     mailbox=active_mailbox,
                     goal_mode=bool(workflow_meta.get("goal_mode") or (prompt.lstrip().startswith("[Reactive Worker Settlement") and rt.learning.list_goals(status="active"))),
-                    allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode") or prompt.lstrip().startswith("[Reactive Worker Settlement")),
+                    allow_continue_after_verify=bool(workflow_meta.get("continue_after_verify") or workflow_meta.get("goal_mode") or prompt.lstrip().startswith("[Reactive Worker Settlement") or (not client_restricted and not guest and session_mode == AgentMode.AGENT and not turn_read_only_override)),
+                    auto_continue_multistep=bool(not client_restricted and not guest and session_mode == AgentMode.AGENT and not turn_read_only_override),
                 )
         except ProviderFailed as exc:
             return exc.result

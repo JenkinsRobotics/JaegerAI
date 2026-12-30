@@ -188,7 +188,7 @@ export type CoordinationStreamMetadata = {
 
 export type GatewayEvent =
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
-  | { type: 'history'; messages: HistoryMessage[] }
+  | { type: 'history'; messages: HistoryMessage[]; continuing?: boolean }
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
   | { type: 'tool.delta'; callId?: string; tool?: string; step?: number; delta: string; requestId?: string }
   | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string; durationMs?: number }
@@ -949,6 +949,7 @@ export interface Gateway {
   /** Mail Steward add-on: discover connected Apple Mail accounts from Jaeger (GET /v1/addons/mail-steward/accounts/discover). */
   discoverMailStewardAccounts?(): Promise<MailStewardDiscoveryResult>;
   pendingApprovals(): Promise<number>;
+  onBackgroundEvent?(handler: (sid: string, event: GatewayEvent) => void): () => void;
   onEvent(handler: (event: GatewayEvent) => void): () => void;
 }
 

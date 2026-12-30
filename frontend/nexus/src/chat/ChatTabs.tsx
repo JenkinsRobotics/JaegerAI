@@ -68,9 +68,10 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
   return <div className="nx-session-tabs" data-zone-tabstrip="">
     <div ref={strip} role="tablist" aria-label="Chat tabs">{tabs.map((key,i)=>{
       const session=state.sessions.find(s=>s.sessionId===key);
+      const status=controller.tabStatus(key);
       const title=session?.title || titles.current.get(key) || 'Untitled chat';
       return <div key={key} role="presentation" className="nx-session-tab-wrap" data-active={key===id || undefined}>
-        <button type="button" role="tab" title={title} aria-label={title} aria-selected={key===id} tabIndex={key===id?0:-1}
+        <button type="button" role="tab" title={title} aria-label={status ? `${title}, ${status}` : title} aria-selected={key===id} tabIndex={key===id?0:-1}
           onClick={()=>select(key)} onContextMenu={e=>{if(key===id){e.preventDefault();actions();}}}
           onKeyDown={e=>{
             if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)&&tabs.length>1){
@@ -78,13 +79,13 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
               if(pos!==i){select(tabs[pos]);requestAnimationFrame(()=>active()?.focus());}
             }
           }}>
-          {session?.pinned&&<Pin size={13}/>}<span>{title}</span>
+          {status&&<span aria-hidden="true" title={status}>{status==='Unread'?'●':'…'}</span>}{session?.pinned&&<Pin size={13}/>}<span>{title}</span>
         </button>
         {tabs.length>1&&key&&<button type="button" className="nx-session-tab-close" aria-label={'Close tab '+title} disabled={!!state.pending&&key===id}
           onKeyDown={e=>e.stopPropagation()} onClick={e=>{e.stopPropagation();remove(key);}}><X size={14}/></button>}
       </div>;
     })}
-      <button type="button" className="nx-session-tab-new" aria-label="New chat tab" title="New chat" disabled={!!state.pending}
+      <button type="button" className="nx-session-tab-new" aria-label="New chat tab" title="New chat"
         onClick={()=>void controller.newSession()}><Plus size={15}/></button>
     </div>
     <div ref={pop} className="nx-chat-tab-menu" role="dialog" aria-label="Chat actions" onKeyDown={e=>e.stopPropagation()}>

@@ -23,6 +23,7 @@ from .turn_harness import (
     _GOAL_DEFER_RE,
     _drain_step_mailbox,
     _finalize_step_budget_exhausted,
+    _finalize_tool_budget_exhausted,
     _maybe_goal_continuation_nudge,
     _maybe_retry_bare_intent_first_step,
     _maybe_retry_empty_first_step,
@@ -532,8 +533,9 @@ def execute_turn(
     mailbox: Any = None,
     cancel_scope: Any = None,
     goal_mode: bool = False,
-    max_goal_continuations: int = 2,
+    max_goal_continuations: int = 3,
     allow_continue_after_verify: bool = False,
+    auto_continue_multistep: bool = False,
 ) -> Mapping[str, Any]:
     from .primitives import MailPriority, instantiate_middlewares_for_run
 
@@ -553,7 +555,7 @@ def execute_turn(
             max_read_stall=max_read_stall, workspace=loop._workspace,
         )
         proof = convergence.evidence
-        tool_call_limit = max(4, min(int(max_tool_calls), 200))
+        tool_call_limit = max(4, min(int(max_tool_calls), 400))
         tool_warning_at = max(1, int(tool_call_limit * 0.85))
         available_tool_names = {str(t.get("name") or "").strip().lower() for t in (loop._tools.list_tools() or ()) if isinstance(t, Mapping)}
         has_edit_tool = bool(available_tool_names & _CODE_EDIT_TOOLS)
@@ -575,7 +577,7 @@ def execute_turn(
                                   "goal_mode": bool(goal_mode)})
 
         slice_steps = max(1, max_steps)
-        total_steps = slice_steps * (1 + min(4, max(0, extra_slices)))
+        total_steps = slice_steps * (1 + min(8, max(0, extra_slices)))
         for step in range(1, total_steps + 1):
             if halted := _check_step_interrupts(
                 loop, ctx, state, step=step, cancel_scope=cancel_scope, mailbox=mailbox, abort_priority=MailPriority.ABORT,
@@ -674,12 +676,17 @@ def execute_turn(
                     ):
                         ctx.messages.append({"role": "user", "content": nudge, "_synthetic_nudge": True})
                         continue
-                    if intent_nudge := _maybe_retry_bare_intent_first_step(loop, ctx, content, step=step, total_steps=total_steps, has_tools=bool(available_tool_names)):
+                    effective_req = prompt if user_request is None else user_request
+                    if intent_nudge := _maybe_retry_bare_intent_first_step(
+                        loop, ctx, content, step=step, total_steps=total_steps,
+                        has_tools=bool(available_tool_names), prompt=effective_req,
+                    ):
                         ctx.messages.append({"role": "user", "content": intent_nudge, "_synthetic_nudge": True})
                         continue
-                    if goal_mode and (goal_nudge := _maybe_goal_continuation_nudge(
+                    if (goal_mode or auto_continue_multistep) and (goal_nudge := _maybe_goal_continuation_nudge(
                         loop, ctx, content, step=step, has_tools=bool(available_tool_names),
                         goal_continuations=goal_continuations, max_goal_continuations=max(0, int(max_goal_continuations)),
+                        goal_mode=bool(goal_mode), prompt=effective_req,
                     )):
                         goal_continuations += 1
                         ctx.messages.append({"role": "user", "content": goal_nudge, "_synthetic_nudge": True})
@@ -737,14 +744,10 @@ def execute_turn(
                 )
 
             if tool_calls_made >= tool_call_limit or tool_calls_truncated:
-                loop._emit("turn.budget_exhausted", {"steps": step, "tool_calls": tool_calls_made})
-                content = state.summarize(
-                    f"The {tool_call_limit}-call turn budget is exhausted. Give a concise progress report for "
-                    f"the current request ({prompt[:300]}) using existing results only. State what was verified "
-                    "and anything incomplete; do not call tools or claim an unverified success."
-                ) or f"Stopped after the {tool_call_limit}-call turn budget was exhausted."
-                ctx.messages.append({"role": "assistant", "content": content})
-                return state.finish(content, step, budget=True)
+                return _finalize_tool_budget_exhausted(
+                    loop, ctx, state, prompt=prompt, step=step,
+                    tool_call_limit=tool_call_limit, tool_calls_made=tool_calls_made,
+                )
 
             if stopped := state.halted():
                 return stopped

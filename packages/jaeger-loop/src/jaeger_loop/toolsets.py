@@ -571,6 +571,10 @@ class DomainToolsetRouter:
         for name in ("tool_search", "tool_describe", "tool_call", "self_health", "ask_user"):
             _add(name)
 
+        # Prioritize authorized room history before engineering tools fill the cap.
+        if re.search(r"\b(?:group[ -]?chats?|channel history|room history)\b", prompt_text or "", re.I):
+            _add("channel_recall")
+
         # Project-plan requests also match the coding domain ("create ... project"),
         # whose exact tools can fill the 24-schema cap before work-plan tools.
         if _PROJECT_PLAN_PROMPT_RE.search(prompt_text or ""):

@@ -122,13 +122,13 @@ def test_reasoning_effort_scales_turn_budget(tmp_path: Path) -> None:
     rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path / "ws")
     try:
         expected = {
-            "minimal": {"max_steps": 12, "extra_slices": 0, "max_tool_calls": 12, "max_read_stall": 4,
+            "minimal": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 24, "max_read_stall": 6,
                         "max_mutating_calls_per_step": 2},
-            "low": {"max_steps": 16, "extra_slices": 0, "max_tool_calls": 16, "max_read_stall": 4,
-                    "max_mutating_calls_per_step": 2},
-            "medium": {"max_steps": 32, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
-                       "max_mutating_calls_per_step": 4},
-            "high": {"max_steps": 48, "extra_slices": 2, "max_tool_calls": 64, "max_read_stall": 12,
+            "low": {"max_steps": 24, "extra_slices": 1, "max_tool_calls": 40, "max_read_stall": 8,
+                    "max_mutating_calls_per_step": 4},
+            "medium": {"max_steps": 64, "extra_slices": 3, "max_tool_calls": 120, "max_read_stall": 20,
+                       "max_mutating_calls_per_step": 6},
+            "high": {"max_steps": 80, "extra_slices": 4, "max_tool_calls": 180, "max_read_stall": 24,
                      "max_mutating_calls_per_step": 8},
         }
         for effort, profile in expected.items():

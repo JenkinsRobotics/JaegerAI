@@ -8,12 +8,13 @@ can guard financial, medical, legal, and credential data from leaving local mode
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import Enum
-from typing import Any, Mapping, Sequence
-
 import logging
 import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any
+
 logger = logging.getLogger(__name__)
 
 
@@ -44,7 +45,7 @@ _MEDICAL_KEYWORDS = frozenset({
 })
 
 _LEGAL_KEYWORDS = frozenset({
-    "attorney-client", "privileged", "lawsuit", "nda", "confidential agreement",
+    "attorney-client", "privileged", "lawsuit", "non-disclosure agreement", "nondisclosure agreement", "confidential agreement",
     "court filing",
 })
 
@@ -95,6 +96,9 @@ def classify_sensitivity(
     if any(kw in low for kw in _FINANCIAL_KEYWORDS):
         return DataSensitivity.SENSITIVE
     if any(kw in low for kw in _MEDICAL_KEYWORDS):
+        return DataSensitivity.SENSITIVE
+    # Match NDA labels (including filenames), not ordinary words like boundaries.
+    if "NDA" in (content or "") or re.search(r"(?<![a-z])ndas?(?![a-z])", low):
         return DataSensitivity.SENSITIVE
     if any(kw in low for kw in _LEGAL_KEYWORDS):
         return DataSensitivity.SENSITIVE

@@ -235,3 +235,17 @@ def test_project_plan_request_activates_work_plan_tools_under_24_cap() -> None:
         assert name in plan.active_tools
     hello = router.select("hello there", available_tools=available)
     assert "propose_work_plan" not in hello.active_tools
+
+
+def test_group_history_request_prioritizes_only_available_recall():
+    router = DomainToolsetRouter()
+    tools = 'tool_search tool_describe tool_call self_health ask_user read_file shell'.split()
+    prompt = 'can u fix the stuff from the group chat'
+    limited = router.select(prompt, available_tools=tools, max_active=6)
+    assert 'channel_recall' not in limited.active_tools
+    tools.append('channel_recall')
+    plan = router.select(prompt, available_tools=tools, max_active=6)
+    assert 'channel_recall' in plan.active_tools
+    assert len(plan.active_tools) == 6
+    unrelated = router.select('fix the build', available_tools=tools, max_active=6)
+    assert 'channel_recall' not in unrelated.active_tools

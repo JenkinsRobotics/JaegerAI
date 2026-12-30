@@ -573,3 +573,57 @@ test('repeated failed retries retain the original photos and reuse stable inputI
   assert.deepEqual(ids, [ids[0], ids[0], ids[0]]);
   await controller.dispose();
 });
+
+test('returning to a tab paints its own rows before resume, without creating a chat', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('One', [{ id: 'a', role: 'user', content: 'one', createdAt: 1 }]);
+  fake.addSession('Two', [{ id: 'b', role: 'user', content: 'two', createdAt: 2 }]);
+  const c = await started(fake, {initialSessionId: 's1'});
+  try {
+    const cold = c.selectSession('s2');
+    assert.equal(c.getState().loadingHistory, true);
+    assert.deepEqual(c.getState().rows, []);
+    await cold;
+    const two = c.getState().rows;
+    let release!: () => void;
+    fake.gate = new Promise<void>(resolve => { release = resolve; });
+    const first = c.selectSession('s1');
+    const row = c.getState().rows[0];
+    assert.equal(row.kind === 'message' && row.content, 'one');
+    const last = c.selectSession('s2');
+    assert.deepEqual(c.getState().rows, two);
+    release();
+    await Promise.all([first, last]);
+    assert.equal(c.getState().sessionId, 's2');
+    assert.equal(c.getState().loadingHistory, false);
+    assert.deepEqual(c.getState().rows, two);
+    assert.equal(fake.callsTo('createSession').length, 0);
+  } finally { await c.dispose(); }
+});
+
+test('hidden chat continues, indicates unread, and never leaks into the selected chat', async () => {
+  const fake = new FakeGateway();
+  fake.addSession('One'); fake.addSession('Two');
+  const c = await started(fake, {initialSessionId:'s1'});
+  try {
+    const delta = (sessionId:string, text:string) => fake.emit({type:'message.delta',sessionId,requestId:'r',channel:'answer',delta:text} as GatewayEvent);
+    delta('s1','first');
+    await c.selectSession('s2');
+    delta('s2','second'); delta('s1',' reply');
+    assert.equal(c.tabStatus('s1'), 'Running');
+    fake.emit({type:'message.complete',sessionId:'s1',requestId:'r',content:''} as GatewayEvent);
+    assert.equal(c.tabStatus('s1'), 'Unread');
+    assert.equal(c.getState().pending?.answer, 'second');
+    const opening = c.selectSession('s1');
+    const row = c.getState().rows.at(-1);
+    assert.equal(row?.kind === 'reply' && row.answer, 'first reply');
+    assert.equal(c.tabStatus('s1'), '');
+    assert.equal(c.tabStatus('s2'), 'Running');
+    await opening;
+    const back = c.selectSession('s2');
+    fake.emit({type:'history', messages:[], continuing:true});
+    await back;
+    delta('s2',' reply');
+    assert.equal(c.getState().pending?.answer, 'second reply');
+  } finally { await c.dispose(); }
+});

@@ -267,6 +267,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   const origin = (options.url ?? defaultOrigin()).replace(/\/+$/, '');
   const mailStewardNativeProxy = options.mailStewardNativeProxy ?? createNativeMailStewardProxy();
   const rest = new RestClient({ baseUrl: origin, authToken: options.authToken, mailStewardNativeProxy });
+  const background = new Set<(sid: string, event: GatewayEvent) => void>();
   const handlers = new Set<(event: GatewayEvent) => void>();
   const drafts = new Map<string, { answer: string; reasoning: string }>();
   const openRequests = new Map<string, PendingPrompt>();
@@ -274,6 +275,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   let activeSessionId: string | null = null;
   let resuming: Promise<HistoryMessage[]> | null = null;
   let selection = 0;
+  const resumingIds = new Map<string, number>();
   let lastSettingsRevision = '';
 
   const emit = (event: GatewayEvent) => {
@@ -308,7 +310,17 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         for (const translated of translateEvent(event, drafts)) emit(translated);
         return;
       }
-      if (event.session_id && event.session_id !== activeSessionId) return; // another session: drop
+      if (event.session_id && event.session_id !== activeSessionId) {
+        // Only passive transcript events. Never route prompts or actions to a hidden view.
+        if (background.size && !resumingIds.has(event.session_id)) {
+          for (const item of translateEvent(event, new Map())) {
+            if (['message.delta','message.complete','history','turn.state','todo.updated','tool.start','tool.delta','tool.complete','error'].includes(item.type)) {
+              for (const handler of background) handler(event.session_id, item);
+            }
+          }
+        }
+        return;
+      }
       if (typeof event.execution_generation === 'number' && event.execution_generation > 0 && event.session_id) {
         generations.set(event.session_id, event.execution_generation);
       }
@@ -338,10 +350,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   const open = (sessionId: string, isResume: boolean): Promise<HistoryMessage[]> => {
     // Change the event filter before awaiting I/O. A previous tab may still be streaming.
     activeSessionId = sessionId;
-    const previous = resuming;
     const ticket = ++selection;
+    resumingIds.set(sessionId, ticket);
     resuming = (async () => {
-      if (previous) await previous.catch(() => undefined);
+      // A slow history fetch must not serialize otherwise independent tab opens.
       await socket.connect();
       if (ticket !== selection || sessionId !== activeSessionId) return [];
       drafts.clear();
@@ -365,7 +377,9 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
         generations.set(sessionId, snapshot.handle.execution_generation);
       }
       const messages = snapshot.messages.map(toHistoryMessage).filter((m): m is HistoryMessage => m !== null);
-      emit({ type: 'history', messages });
+      // Existing subscriptions keep pumping on the same socket; reconnects replay instead.
+      const continuing = !isResume && ['running','recovering'].includes(snapshot.handle.execution_state ?? '');
+      emit({ type: 'history', messages, ...(continuing ? {continuing: true} : {}) });
       for (const prompt of snapshot.open_requests ?? []) {
         openRequests.set(prompt.prompt_id, prompt);
         emit(toRequestOpenEvent(prompt));
@@ -375,6 +389,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
       return messages;
     })().finally(() => {
+      if (resumingIds.get(sessionId) === ticket) resumingIds.delete(sessionId);
       if (ticket === selection) resuming = null;
     });
     return resuming;
@@ -736,6 +751,10 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     listSkillCommands: () => rest.listSkillCommands(),
     worldview: createWorldviewClient(origin, options.authToken),
 
+    onBackgroundEvent(handler: (sid: string, event: GatewayEvent) => void) {
+      background.add(handler);
+      return () => { background.delete(handler); };
+    },
     onEvent(handler: (event: GatewayEvent) => void): () => void {
       handlers.add(handler);
       return () => {

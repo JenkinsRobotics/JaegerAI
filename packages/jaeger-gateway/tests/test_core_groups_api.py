@@ -195,6 +195,16 @@ async def test_core_groups_relay_estop_hop_loop_and_idempotency_guards(tmp_path:
             )
         ).status == 201
 
+        blocked = await client.post(
+            "/v1/groups/relay-room/relay",
+            headers=owner,
+            json={"sender_id": "agent-a", "content": "private note", "metadata": {"private": True}},
+        )
+        assert blocked.status == 403
+        assert (await blocked.json())["code"] == "private_relay"
+        assert not dispatched
+        assert CoreGroupStore(_store).list_messages("relay-room") == []
+
         # 1. Valid relay increments hop_count, updates relay_chain, and dispatches
         r1 = await client.post(
             "/v1/groups/relay-room/relay",

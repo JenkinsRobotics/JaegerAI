@@ -72,6 +72,31 @@ _BARE_INTENT_FINDING_RE = re.compile(
     r"(```|\b(?:but|however|already|proves?|proven|found|finding|verdict|confirmed|failed|passed|blocked|root cause|error:|traceback|line \d+|lines \d+)\b)",
     re.IGNORECASE,
 )
+_IMPERATIVE_ACTION_RE = re.compile(
+    r"\b(?:fix|build|implement|finish|complete|deploy|ship|refactor|update|patch|repair|create|add|remove|migrate|wire|do it(?: all)?|make it|get it done)\b",
+    re.IGNORECASE,
+)
+_PURE_QUESTION_START_RE = re.compile(
+    r"^\s*(?:how\s+(?:does|do|is|are|can)|what\s+(?:is|are|does|do)|why\s+(?:does|do|is|are)|when\s+(?:does|do)|where\s+(?:is|are)|explain|describe|compare|summarize|tell\s+me)\b",
+    re.IGNORECASE,
+)
+_ACTION_PLAN_ONLY_RE = re.compile(
+    r"(?:###?\s*(?:✅\s*)?(?:action\s+plan|execution\s+plan|implementation\s+plan|plan\b)|"
+    r"####?\s*step[- ]by[- ]step|\bstep[- ]by[- ]step\s*:|\bi['’]ll\s+(?:drive|start|tackle|handle|fix|build|implement)\b)",
+    re.IGNORECASE,
+)
+
+
+def is_imperative_action_request(prompt: str) -> bool:
+    """Return True when the user asked the agent to execute/fix/build rather than answer a question."""
+    text = (prompt or "").strip()
+    if not text:
+        return False
+    if text.endswith("?") and _PURE_QUESTION_START_RE.match(text):
+        return False
+    if _PURE_QUESTION_START_RE.match(text) and not re.search(r"\b(?:and\s+)?(?:fix|implement|build|patch|deploy)\b", text, re.IGNORECASE):
+        return False
+    return bool(_IMPERATIVE_ACTION_RE.search(text))
 
 
 def _maybe_retry_bare_intent_first_step(
@@ -82,24 +107,33 @@ def _maybe_retry_bare_intent_first_step(
     step: int,
     total_steps: int,
     has_tools: bool,
+    prompt: str = "",
 ) -> str | None:
-    """Retry once with an action-forcing nudge if step 1 returns only a bare promise with zero tool calls."""
+    """Retry once with an action-forcing nudge if step 1 returns only a bare promise or unexecuted plan with zero tool calls."""
     if not has_tools or step != 1 or step >= total_steps or len(ctx.tool_history) > 0:
         return None
     if int(ctx.metadata.get("_bare_intent_retries") or 0) >= 1:
         return None
     raw = (content or "").strip()
-    if not raw or len(raw) > 480 or _BARE_INTENT_FINDING_RE.search(raw):
+    if not raw:
         return None
-    cleaned = re.sub(r"[*_`]+", "", raw).strip()
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned) if s.strip()]
-    if not sentences or len(sentences) > 3 or not any(_BARE_INTENT_STEP1_RE.search(s) for s in sentences):
-        return None
+    unexecuted_action_plan = (
+        is_imperative_action_request(prompt)
+        and bool(_ACTION_PLAN_ONLY_RE.search(raw))
+        and not re.search(r"\b(?:verified|passed|test output|exit code|commit\s+[0-9a-f]{7})\b", raw, re.IGNORECASE)
+    )
+    if not unexecuted_action_plan:
+        if len(raw) > 480 or _BARE_INTENT_FINDING_RE.search(raw):
+            return None
+        cleaned = re.sub(r"[*_`]+", "", raw).strip()
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", cleaned) if s.strip()]
+        if not sentences or len(sentences) > 3 or not any(_BARE_INTENT_STEP1_RE.search(s) for s in sentences):
+            return None
     ctx.metadata["_bare_intent_retries"] = 1
-    loop._emit("turn.bare_intent_retry", {"step": step})
+    loop._emit("turn.bare_intent_retry", {"step": step, "action_plan": unexecuted_action_plan})
     return (
-        "[Action required] Do not narrate future intent without executing tools. "
-        "Call your first read/search/inspection tool now to gather real evidence, then report verified findings."
+        "[Action required] Do not stop after writing a plan or narrating future intent with zero tool execution. "
+        "Execute step 1 right now using your tools, verify each change, and continue until the requested work is complete."
     )
 
 
@@ -112,9 +146,13 @@ def _maybe_goal_continuation_nudge(
     has_tools: bool,
     goal_continuations: int,
     max_goal_continuations: int,
+    goal_mode: bool = True,
+    prompt: str = "",
 ) -> str | None:
-    """Prevent `/goal` turns from stopping early with deferral prose instead of executing & verifying."""
+    """Prevent `/goal` and imperative multi-step turns from stopping early with deferral prose."""
     if not has_tools or goal_continuations >= max_goal_continuations:
+        return None
+    if not goal_mode and not is_imperative_action_request(prompt):
         return None
     low = (content or "").strip()
     if not low:
@@ -125,16 +163,50 @@ def _maybe_goal_continuation_nudge(
         "<!-- goal_complete -->" in low_norm
         or "next step" in low_norm
         or "plan:" in low_norm
+        or "action plan" in low_norm
     )
     deferred = bool(_GOAL_DEFER_RE.search(low))
     if not deferred and not zero_tool_completion_claim:
         return None
-    loop._emit("turn.goal_continue", {"step": step, "continuation": goal_continuations + 1, "deferred": deferred})
+    loop._emit("turn.goal_continue", {"step": step, "continuation": goal_continuations + 1, "deferred": deferred, "goal_mode": goal_mode})
+    if goal_mode:
+        return (
+            "[Goal harness auto-continue] `/goal` mode is active: do NOT stop to ask for confirmation, defer work, "
+            "or emit `<!-- GOAL_COMPLETE -->` with zero tool execution. Execute the concrete steps right now using "
+            "your tools (or Tier-1 native agents), run real verification commands, and only finish once verified."
+        )
     return (
-        "[Goal harness auto-continue] `/goal` mode is active: do NOT stop to ask for confirmation, defer work, "
-        "or emit `<!-- GOAL_COMPLETE -->` with zero tool execution. Execute the concrete steps right now using "
-        "your tools (or Tier-1 native agents), run real verification commands, and only finish once verified."
+        "[Multi-step auto-continue] Do NOT stop to ask for confirmation or defer remaining steps that are already "
+        "within your permissions. Continue executing and verifying the remaining requested work now, and only stop "
+        "once everything requested is verified or genuinely blocked on owner input."
     )
+
+
+def format_budget_exhausted_fallback(ctx: TurnContext, receipt: Any, *, limit_label: str) -> str:
+    """Build a truthful factual progress report when the model summary on budget exhaustion is empty."""
+    history = list(ctx.tool_history or ())
+    total = len(history)
+    ok_cnt = sum(1 for row in history if row.get("ok") is True)
+    fail_cnt = total - ok_cnt
+    lines = [f"Paused after reaching the {limit_label} ({total} tool calls: {ok_cnt} succeeded, {fail_cnt} failed)."]
+    rec_dict = receipt.to_dict() if hasattr(receipt, "to_dict") else {}
+    edited = list(rec_dict.get("edited_files") or ())
+    if not edited:
+        seen_edits: list[str] = []
+        for row in history:
+            if row.get("ok") is True and str(row.get("tool") or "") in {"edit_file", "write_file", "patch", "apply_patch"}:
+                args = row.get("arguments") if isinstance(row.get("arguments"), Mapping) else {}
+                p = str(args.get("path") or args.get("file_path") or "").strip()
+                if p and p not in seen_edits:
+                    seen_edits.append(p)
+        edited = seen_edits
+    if edited:
+        lines.append("Modified files: " + ", ".join(edited[:10]))
+    passed_cmds = [str(c) for c in (rec_dict.get("passed_commands") or ()) if c]
+    if passed_cmds:
+        lines.append("Verified commands: " + "; ".join(passed_cmds[:5]))
+    lines.append("Reply `continue` to pick up cleanly from the saved checkpoint.")
+    return "\n".join(lines)
 
 
 def _start_liveness_watchdog(
@@ -280,6 +352,26 @@ def _drain_step_mailbox(
     }
 
 
+def _finalize_tool_budget_exhausted(
+    loop: AgentLoop,
+    ctx: TurnContext,
+    state: Any,
+    *,
+    prompt: str,
+    step: int,
+    tool_call_limit: int,
+    tool_calls_made: int,
+) -> dict[str, Any]:
+    loop._emit("turn.budget_exhausted", {"steps": step, "tool_calls": tool_calls_made})
+    content = state.summarize(
+        f"The {tool_call_limit}-call turn budget is exhausted. Give a concise progress report for "
+        f"the current request ({prompt[:300]}) using existing results only. State what was verified "
+        "and anything incomplete; do not call tools or claim an unverified success."
+    ) or format_budget_exhausted_fallback(ctx, state.receipt, limit_label=f"{tool_call_limit}-call turn budget")
+    ctx.messages.append({"role": "assistant", "content": content})
+    return state.finish(content, step, budget=True, checkpoint=True)
+
+
 def _finalize_step_budget_exhausted(
     loop: AgentLoop,
     ctx: TurnContext,
@@ -291,7 +383,8 @@ def _finalize_step_budget_exhausted(
     mailbox: Any,
 ) -> dict[str, Any]:
     loop._emit("turn.budget_exhausted", {"steps": total_steps})
-    content = f"Reached the {total_steps}-step tool limit. The tool results above show what ran."
+    fallback = format_budget_exhausted_fallback(ctx, getattr(state, "receipt", None), limit_label=f"{total_steps}-step turn limit")
+    content = fallback
     if not (cancel_scope and getattr(cancel_scope, "is_cancelled", False)) and not (
         mailbox and getattr(mailbox, "has_abort", lambda: False)()
     ):
@@ -300,6 +393,6 @@ def _finalize_step_budget_exhausted(
             "The tool-step limit for this turn has been reached. Give a concise answer or progress update "
             f"specifically for the current user request ({prompt[:300]}) using the tool results already available. "
             "State what was verified, anything incomplete or blocked, and the next step. Do not ask for or call tools."
-        ) or content
+        ) or fallback
     ctx.messages.append({"role": "assistant", "content": content})
-    return state.finish(content, total_steps, budget=True)
+    return state.finish(content, total_steps, budget=True, checkpoint=True)
