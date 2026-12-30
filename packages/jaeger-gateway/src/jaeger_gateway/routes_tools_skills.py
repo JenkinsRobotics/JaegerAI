@@ -363,7 +363,7 @@ def register_tools_skills_routes(
             sync_approval_mode_from_autonomy(request.app, sdir, str(res.get("autonomy_mode")))
         return web.json_response(res, status=200 if res.get("ok", True) else 400)
 
-    register_workspace_routes(app, tool_workspace, authorized_tasks)
+    register_workspace_routes(app, tool_workspace, authorized_tasks, store=store)
     app.router.add_get("/v1/workspace/head", workspace_head)
     app.router.add_get("/v1/tools", list_tools)
     app.router.add_get("/v1/tools/catalog", tool_catalog)

@@ -584,11 +584,30 @@ export function WorkspaceWorktreeBar({
                 <input
                   type="text"
                   className="nx-wt-search-input"
-                  placeholder="Filter projects…"
+                  placeholder="Filter projects or enter folder path (~/… or /…)…"
                   value={projectFilter}
                   onChange={(e) => setProjectFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      const raw = projectFilter.trim();
+                      if (raw.startsWith('/') || raw.startsWith('~/')) {
+                        e.preventDefault();
+                        void applyWorkspacePath(raw, null);
+                      }
+                    }
+                  }}
                   autoFocus
                 />
+                {(projectFilter.trim().startsWith('/') || projectFilter.trim().startsWith('~/')) && (
+                  <button
+                    type="button"
+                    className="nx-wt-action-btn"
+                    disabled={offline || !sessionId || busyId !== null}
+                    onClick={() => void applyWorkspacePath(projectFilter.trim(), null)}
+                  >
+                    Use folder
+                  </button>
+                )}
               </div>
               <div className="nx-wt-list">
                 {filteredProjects.length === 0 ? (

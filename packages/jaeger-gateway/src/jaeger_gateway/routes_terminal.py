@@ -186,11 +186,14 @@ def register_terminal_routes(
         project = session.get("workspace") or ""
         if session_id == MAIN_CHAT_SESSION_ID and not project and workspace:
             project = str(workspace.root)
-        return workbench_project(workspace, project)
+        extra_roots: list[Path] = []
+        if project:
+            extra_roots.append(Path(project).expanduser())
+        return workbench_project(workspace, project, extra_roots=tuple(extra_roots))
 
     def issue(origin: str, sid: str, cwd: str) -> _Ticket:
         project = project_for(sid)
-        cwd = workbench_project(workspace, cwd or project)
+        cwd = workbench_project(workspace, cwd or project, extra_roots=(Path(project),))
         if not Path(cwd).is_relative_to(project):
             raise ValueError("Open the terminal inside the selected project.")
         with _open_target(Path(cwd)) as (_, info):

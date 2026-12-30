@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import errno
+import logging
 import os
 import stat
 from collections.abc import Iterator, Mapping
@@ -18,6 +19,8 @@ from .authorized_tasks import AuthorizedTaskEngine
 from .routes_helpers import owner_local_only
 from .tool_workspace import ToolWorkspace
 from .workspace_git import GitReviewError, git_response
+
+logger = logging.getLogger(__name__)
 
 _TEXT_LIMIT = 512 * 1024
 _IMAGE_LIMIT = 4 * 1024 * 1024
@@ -43,7 +46,9 @@ _ROUTES = (
 
 
 def _roots(
-    workspace: ToolWorkspace | None, engine: AuthorizedTaskEngine | None
+    workspace: ToolWorkspace | None,
+    engine: AuthorizedTaskEngine | None,
+    store: Any = None,
 ) -> tuple[Path, ...]:
     roots = [workspace.root] if workspace else []
     if engine is not None:
@@ -51,17 +56,35 @@ def _roots(
         roots.extend(
             Path(row.root) for row in grants if "read_content" in row.operations
         )
+    if store is not None:
+        try:
+            from .projects_repo import ProjectsRepository
+
+            for proj in ProjectsRepository(store).list_projects():
+                rp = str(proj.get("root_path") or "").strip()
+                if rp:
+                    roots.append(Path(rp).expanduser())
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not load ProjectsRepository roots for workspace routes", exc_info=True)
+        if callable(getattr(store, "list_sessions", None)):
+            try:
+                for sess in store.list_sessions(limit=100) or ():
+                    sw = str(sess.get("workspace") or "").strip()
+                    if sw:
+                        roots.append(Path(sw).expanduser())
+            except Exception:  # noqa: BLE001
+                logger.debug("Could not load session workspace roots for workspace routes", exc_info=True)
     home = Path.home().resolve()
     return tuple(
         dict.fromkeys(
-            root
+            root.resolve(strict=False)
             for root in roots
             if root.is_absolute()
-            and root != root.parent
-            and root != home
+            and root.resolve(strict=False) != root.resolve(strict=False).parent
+            and root.resolve(strict=False) != home
             and ".." not in root.parts
             and ".git" not in (part.casefold() for part in root.parts)
-            and root.resolve(strict=False) == root
+            and _visible(root.relative_to(home) if root.resolve(strict=False).is_relative_to(home) else Path(root.name))
         )
     )
 
@@ -219,8 +242,9 @@ def _payload(
     query: Mapping[str, str],
     workspace: ToolWorkspace | None,
     engine: AuthorizedTaskEngine | None,
+    store: Any = None,
 ) -> Any:
-    roots = _roots(workspace, engine)
+    roots = _roots(workspace, engine, store=store)
     if route == "projects":
         return {
             "scan_enabled": True,
@@ -287,6 +311,8 @@ def register_workspace_routes(
     app: web.Application,
     workspace: ToolWorkspace | None,
     engine: AuthorizedTaskEngine | None,
+    *,
+    store: Any = None,
 ) -> None:
     slots = asyncio.Semaphore(2)
 
@@ -301,9 +327,10 @@ def register_workspace_routes(
             return _error("Open the workspace from the owner’s local WebUI.", 403)
         route = request.path.removeprefix("/v1/workspace/")
         try:
+            active_store = store or request.app.get("store")
             async with slots:
                 result = await asyncio.to_thread(
-                    _payload, route, dict(request.query), workspace, engine
+                    _payload, route, dict(request.query), workspace, engine, active_store
                 )
             return web.json_response(result, headers=_HEADERS)
         except GitReviewError as error:

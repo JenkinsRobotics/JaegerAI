@@ -35,12 +35,19 @@ final class ProjectPicker: NSObject, WKScriptMessageHandlerWithReply {
         if let monitor { NSEvent.removeMonitor(monitor) }
     }
 
+    private static let restrictedNames: Set<String> = [
+        ".ssh", ".aws", ".gnupg", ".kube", ".jaeger", ".git",
+    ]
+
     static func accepts(_ folder: URL, root: URL) -> Bool {
         let path = folder.path
-        guard folder.isFileURL, root.isFileURL, root.path != "/",
-              root.path != FileManager.default.homeDirectoryForCurrentUser.path,
-              path == root.path || path.hasPrefix(root.path + "/"),
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        guard folder.isFileURL,
+              path != "/",
+              path != home,
               folder.resolvingSymlinksInPath().path == path else { return false }
+        let components = folder.pathComponents.map { $0.lowercased() }
+        if components.contains(where: { restrictedNames.contains($0) }) { return false }
         var directory: ObjCBool = false
         return FileManager.default.fileExists(atPath: path, isDirectory: &directory) && directory.boolValue
     }
@@ -90,13 +97,13 @@ final class ProjectPicker: NSObject, WKScriptMessageHandlerWithReply {
             panel.allowsMultipleSelection = multiple
             panel.resolvesAliases = false
             panel.prompt = "Choose"
-            panel.message = "Choose a project inside the configured workspace. This does not grant new access."
+            panel.message = "Choose a project folder on this Mac."
             guard await panel.beginSheetModal(for: window) == .OK else {
                 replyHandler([], nil)
                 return
             }
             guard panel.urls.allSatisfy({ Self.accepts($0, root: root) }) else {
-                replyHandler(nil, "Choose a directory inside the configured workspace. Read grants are for browsing.")
+                replyHandler(nil, "Choose a project folder (not your home directory, root, or restricted credential folders).")
                 return
             }
             replyHandler(panel.urls.map(\.path), nil)

@@ -411,8 +411,22 @@ def launch_board_assignment(
         and autonomy_allows_writes
         and str(rt.initiative.get_config().get("auto_goal_mode") or "proactive").lower() in ("proactive", "balanced")
     )
+    worker_ws = rt.workspace
+    item_labels = getattr(item, "labels", None) or {}
+    proj_id = str(item_labels.get("project_id") or "").strip() if isinstance(item_labels, Mapping) else ""
+    if proj_id and getattr(rt, "store", None) is not None:
+        try:
+            from pathlib import Path
+            from ..projects_repo import ProjectsRepository
+
+            proj = ProjectsRepository(rt.store).get_project(proj_id)
+            raw_root = str((proj or {}).get("root_path") or "").strip()
+            if raw_root and Path(raw_root).expanduser().is_dir():
+                worker_ws = Path(raw_root).expanduser().resolve()
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not resolve project root for board item %s", item.item_id, exc_info=True)
     child_profile = SandboxProfile(
-        workspace=rt.workspace,
+        workspace=worker_ws,
         allow_network=allow_writes,
         read_only_default=not allow_writes,
     )

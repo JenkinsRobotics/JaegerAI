@@ -181,18 +181,26 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     except Exception:  # noqa: BLE001
         logger.debug("Suppressed exception", exc_info=True)
     rt.live_pages = LivePageStore(rt.state_dir)
-    default_workspace = rt.state_dir / "workspace" if portable_core else Path.cwd()
+    rt._runtime_source_root = runtime_source_root()
+    if portable_core:
+        default_workspace = rt.state_dir / "workspace"
+    else:
+        cwd_resolved = Path.cwd().resolve()
+        src_resolved = rt._runtime_source_root.resolve() if rt._runtime_source_root else None
+        if src_resolved is not None and (cwd_resolved == src_resolved or cwd_resolved.is_relative_to(src_resolved)):
+            default_workspace = Path.home() / "Jaeger Workspace"
+        else:
+            default_workspace = cwd_resolved
     rt.workspace = (
         Path(workspace).expanduser().resolve()
         if workspace is not None
         else Path(os.environ.get("JAEGER_WORKSPACE") or default_workspace).expanduser().resolve()
     )
-    if portable_core and rt.workspace == default_workspace.resolve():
+    if rt.workspace == default_workspace.resolve() and (portable_core or default_workspace == (Path.home() / "Jaeger Workspace")):
         rt.workspace.mkdir(parents=True, exist_ok=True)
 
     rt.tool_workspace = ToolWorkspace(rt.workspace)
     rt._started_at = time.time()
-    rt._runtime_source_root = runtime_source_root()
     rt._boot_git_commit = (
         probe_git_commit(rt._runtime_source_root) if rt._runtime_source_root else None
     ) or installed_git_commit()

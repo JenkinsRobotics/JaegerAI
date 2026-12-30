@@ -378,6 +378,9 @@ def _spawn_detached_gateway() -> int:
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env.setdefault("PYTHONPYCACHEPREFIX", str(Path.home() / ".cache" / "jaeger" / "pycache"))
+    default_user_ws = Path.home() / "Jaeger Workspace"
+    default_user_ws.mkdir(parents=True, exist_ok=True)
+    env.setdefault("JAEGER_WORKSPACE", str(default_user_ws))
 
     with log_path.open("ab") as log_handle:
         proc = subprocess.Popen(  # noqa: S603

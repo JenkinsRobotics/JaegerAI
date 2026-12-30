@@ -228,8 +228,19 @@ def _resolve_delegate_workspace(
     task_title: str,
     isolate_worktree: bool,
     resume_worktree: Path | None,
+    explicit_workspace: str | Path | None = None,
 ) -> tuple[Path, Path, dict[str, Any] | None, WorktreeManager | None]:
-    base_project = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
+    if explicit_workspace is not None and str(explicit_workspace).strip():
+        cand = Path(str(explicit_workspace).strip()).expanduser().resolve()
+        home = Path.home().resolve()
+        if cand == home or cand == cand.parent or not cand.is_dir():
+            raise ValueError("Subagent workspace must be an existing project folder (not home directory or root).")
+        restricted = {".ssh", ".aws", ".gnupg", ".kube", ".jaeger"}
+        if any(p.lower() in restricted for p in cand.parts):
+            raise ValueError("Subagent workspace cannot target restricted credential folders.")
+        base_project = cand
+    else:
+        base_project = workspace_for_session(rt, supervised, require_bound=True) if supervised else rt.workspace
     target_workspace = (
         resume_worktree.resolve()
         if (resume_worktree is not None and resume_worktree.is_dir())
@@ -317,6 +328,7 @@ def delegate_task(
     max_steps: int = 28,
     goal_id: str = "",
     title: str = "",
+    workspace: str | Path | None = None,
     isolate_worktree: bool = False,
     resume_worktree: Path | None = None,
 ) -> dict[str, Any]:
@@ -362,6 +374,7 @@ def delegate_task(
         task_title=task_title,
         isolate_worktree=isolate_worktree,
         resume_worktree=resume_worktree,
+        explicit_workspace=workspace,
     )
     origin = owner_origin(rt, supervised, project, target_workspace) if supervised else None
     parent_profile = SandboxProfile(

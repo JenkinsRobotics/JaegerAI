@@ -306,12 +306,18 @@ def _register_confined_child_builtins(
     read_only_child: bool,
 ) -> None:
     """Register builtins directly on child_tools so file/shell closures bind to child_mode & child_sandbox."""
+    src_root = getattr(rt, "_runtime_source_root", None)
+    safe_reads = tuple(
+        r
+        for r in (getattr(rt, "_safe_read_roots", ()) or ())
+        if src_root is None or r != src_root or child_workspace.is_relative_to(src_root)
+    )
     register_builtin_tools(
         child_tools,
         workspace=child_workspace,
         memory=rt.memory,
         workflows=rt.workflows,
-        extra_read_roots=rt._safe_read_roots,
+        extra_read_roots=safe_reads,
         include_macos=not rt.portable_core,
         include_process_tools=not rt.portable_core,
         allow_network=child_elevated,
@@ -511,9 +517,16 @@ def build_subagent_loop(
             untrusted=False,
         )
     else:
+        # Subagents stay folder-scoped (WORKSPACE_SANDBOX cap) even when the Main Agent is in FULL_ACCESS.
+        capped_chief = AutonomyMode.WORKSPACE_SANDBOX if rt._autonomy_mode == AutonomyMode.FULL_ACCESS else rt._autonomy_mode
+        capped_bot = (
+            AutonomyMode.WORKSPACE_SANDBOX
+            if (bot is not None and str(getattr(bot, "approval_level", "") or "").lower() == "full_access")
+            else (bot.approval_level if bot is not None else capped_chief)
+        )
         child_mode = resolve_effective_approval_level(
-            bot_level=bot.approval_level if bot is not None else rt._autonomy_mode,
-            chief_level=rt._autonomy_mode,
+            bot_level=capped_bot,
+            chief_level=capped_chief,
             untrusted=False,
         )
     if effective_profile is not None and not effective_profile.allow_network and child_mode == AutonomyMode.FULL_ACCESS:

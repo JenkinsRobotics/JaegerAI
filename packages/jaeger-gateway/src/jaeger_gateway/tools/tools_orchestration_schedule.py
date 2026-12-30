@@ -73,6 +73,11 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
                 "read_only": {"type": "boolean", "default": False},
                 "max_steps": {"type": "integer", "default": 28},
                 "goal_id": {"type": "string", "default": ""},
+                "workspace": {
+                    "type": "string",
+                    "default": "",
+                    "description": "Optional folder path to confine this subagent to (must be an existing project folder, not ~ or /).",
+                },
                 "isolate_worktree": {
                     "type": "boolean",
                     "default": False,
@@ -89,6 +94,7 @@ def register_orchestration_schedule_tools(runtime: Any, reg: ToolRegFn) -> None:
             **_dispatch_wait(args),
             max_steps=int(args.get("max_steps") or 28),
             goal_id=str(args.get("goal_id") or ""),
+            **({"workspace": str(args["workspace"])} if str(args.get("workspace") or "").strip() else {}),
             isolate_worktree=bool(args.get("isolate_worktree", False)),
         )),
         read_only=False,

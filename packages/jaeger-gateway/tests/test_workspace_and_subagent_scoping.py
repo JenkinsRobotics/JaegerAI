@@ -1,0 +1,108 @@
+"""Regression tests for workspace decoupling, arbitrary folder access, and subagent folder scoping."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from jaeger_contracts import AutonomyMode, SandboxProfile
+from jaeger_gateway import ModularGatewayRuntime
+from jaeger_gateway.projects_repo import ProjectsRepository
+from jaeger_gateway.routes_workspace import _roots
+from jaeger_gateway.runtime_modules.subagent_delegator import _resolve_delegate_workspace
+from jaeger_gateway.runtime_modules.subagent_loop_builder import build_subagent_loop
+from jaeger_gateway.store import GatewayStore
+from jaeger_gateway.tool_workspace import ToolWorkspace
+
+
+def test_workspace_routes_include_registered_projects_and_session_workspaces(tmp_path: Path):
+    base_ws = tmp_path / "jaeger-workspace"
+    other_proj = tmp_path / "my-app"
+    sess_dir = tmp_path / "notes-folder"
+    for d in (base_ws, other_proj, sess_dir):
+        d.mkdir()
+
+    store = GatewayStore(tmp_path / "modular_gateway.sqlite3")
+    ProjectsRepository(store).create_project(name="My App", root_path=str(other_proj))
+    store.create_session(title="Notes", workspace=str(sess_dir))
+
+    roots = _roots(ToolWorkspace(base_ws), None, store=store)
+    assert base_ws.resolve() in roots
+    assert other_proj.resolve() in roots
+    assert sess_dir.resolve() in roots
+
+
+def test_delegate_workspace_supports_explicit_folder_and_rejects_home_root_and_secrets(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("JAEGER_DISABLE_INTEGRATIONS", "1")
+    monkeypatch.setenv("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
+    default_ws = tmp_path / "default-ws"
+    target_dir = tmp_path / "focused-folder"
+    secret_dir = tmp_path / ".ssh"
+    for d in (default_ws, target_dir, secret_dir):
+        d.mkdir()
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=default_ws, portable_core=True)
+    try:
+        proj, target, _, _ = _resolve_delegate_workspace(
+            rt,
+            supervised=None,
+            clean_role="worker",
+            task_title="Edit focused folder",
+            isolate_worktree=False,
+            resume_worktree=None,
+            explicit_workspace=target_dir,
+        )
+        assert proj == target_dir.resolve()
+        assert target == target_dir.resolve()
+
+        with pytest.raises(ValueError, match="home directory or root"):
+            _resolve_delegate_workspace(
+                rt,
+                supervised=None,
+                clean_role="worker",
+                task_title="Bad home",
+                isolate_worktree=False,
+                resume_worktree=None,
+                explicit_workspace=Path.home(),
+            )
+
+        with pytest.raises(ValueError, match="restricted credential"):
+            _resolve_delegate_workspace(
+                rt,
+                supervised=None,
+                clean_role="worker",
+                task_title="Bad secret",
+                isolate_worktree=False,
+                resume_worktree=None,
+                explicit_workspace=secret_dir,
+            )
+    finally:
+        rt.close()
+
+
+def test_interactive_subagent_capped_at_workspace_sandbox_even_when_main_agent_is_full_access(
+    tmp_path: Path, monkeypatch,
+):
+    monkeypatch.setenv("JAEGER_DISABLE_INTEGRATIONS", "1")
+    monkeypatch.setenv("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
+    default_ws = tmp_path / "default-ws"
+    child_dir = tmp_path / "child-folder"
+    default_ws.mkdir()
+    child_dir.mkdir()
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=default_ws, portable_core=True)
+    try:
+        rt._autonomy_mode = AutonomyMode.FULL_ACCESS
+        profile = SandboxProfile(workspace=child_dir, allow_network=True, read_only_default=False)
+        loop = build_subagent_loop(
+            rt,
+            child_id="sub_test_scope",
+            role="worker",
+            effective_profile=profile,
+            is_autonomous=False,
+        )
+        assert loop._tools._autonomy_mode == AutonomyMode.WORKSPACE_SANDBOX
+        assert loop._tools._workspace == child_dir.resolve()
+    finally:
+        rt.close()
