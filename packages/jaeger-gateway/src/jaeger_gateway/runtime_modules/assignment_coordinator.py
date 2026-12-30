@@ -400,13 +400,21 @@ def run_assignment_worker(rt: Any, assignment_id: str) -> dict[str, Any]:
             meta = rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}
             meta.pop("inherited_route", None)
             bg_model_id = meta.get("model_id", rec.assignee)
-            record_turn_telemetry(rt, model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
+            record_turn_telemetry(
+                rt,
+                reason="assignment", automatic=True,
+                assignment_id=assignment_id,
+                model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms,
+            )
             ev = extract_turn_evidence(res, model_id=str(bg_model_id))
             full_content = str(res.get("content") or "").strip()
             summary = full_content[:4000]
             verdict = str(res.get("verdict") or "unknown").strip().lower()
             m_q = re.search(r"(?:NEEDS_OWNER_DECISION|NEEDS INPUT)\s*:\s*(.+)", full_content, re.IGNORECASE)
             needs_q = m_q.group(1).strip()[:500] if m_q else ""
+            if meta.pop("worker_exhausted", False) and not needs_q and not ev.mutating_tool_calls:
+                verdict = "deferred"
+                res.pop("error", None)
             settled = rt.assignments.record_execution_end(
                 assignment_id,
                 verdict=verdict,

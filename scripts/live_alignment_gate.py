@@ -195,7 +195,7 @@ def _run_playwright_check(
             page = ctx.new_page()
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda err: page_errors.append(str(err)))
-            page.goto(f"{jaeger_url}/", wait_until="networkidle", timeout=20000)
+            page.goto(f"{jaeger_url}/", wait_until="domcontentloaded", timeout=20000)
             page.wait_for_selector(".nx-rail-agent-sub", timeout=10000)
 
             primary_caret = page.locator(".nx-rail-agent-head-primary .nx-rail-agent-caret").first
@@ -241,7 +241,8 @@ def _run_playwright_check(
             mpage = mctx.new_page()
             mpage.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
             mpage.on("pageerror", lambda err: page_errors.append(str(err)))
-            mpage.goto(f"{jaeger_url}/", wait_until="networkidle", timeout=20000)
+            mpage.goto(f"{jaeger_url}/", wait_until="domcontentloaded", timeout=20000)
+            mpage.wait_for_load_state("load", timeout=10000)
             mpage.wait_for_timeout(600)
             mobile_overflow = mpage.evaluate("document.documentElement.scrollWidth - window.innerWidth")
             details["mobile_overflow_px"] = mobile_overflow

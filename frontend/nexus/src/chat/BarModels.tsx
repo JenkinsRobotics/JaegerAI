@@ -16,7 +16,11 @@ function usageText(model?:ModelInfo){
   const u=model?.usage;
   if(!u)return '';
   const reset=u.resets_at?new Date(u.resets_at):null;
-  return `${Math.round(u.remaining_percent)}% left`+(reset&&Number.isFinite(reset.valueOf())?' · resets '+reset.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'');
+  const resetPart=reset&&Number.isFinite(reset.valueOf())?' · resets '+reset.toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+  if(typeof u.five_hour_remaining_percent==='number'&&typeof u.weekly_remaining_percent==='number'){
+    return `5h ${Math.round(u.five_hour_remaining_percent)}% · Wk ${Math.round(u.weekly_remaining_percent)}% left${resetPart}`;
+  }
+  return `${Math.round(u.remaining_percent)}% left${resetPart}`;
 }
 const providerName=(m:ModelInfo)=>m.providerLabel||m.provider||'Other';
 const effortName=(e:string)=>EFFORTS.includes(e as Effort)?effortLabel(e as Effort):(e==='medium'?'Med':e.charAt(0).toUpperCase()+e.slice(1));
@@ -144,7 +148,7 @@ export function BarModels({state,api,pick,follow,refresh,close,effort,setEffort}
           <span title={name}>{name}</span>
           <em className="mp-count">{models.length}</em>
         </button>:<div className="mp-title"><span title={name}>{name}</span><em className="mp-count">{models.length}</em></div>}
-        {!groupCollapsed&&meter&&<div className="mp-quota" data-low={typeof pct==='number'&&pct<=15?true:undefined}>
+        {!groupCollapsed&&meter&&<div className="mp-quota" data-low={typeof pct==='number'&&pct<=25?true:undefined}>
           <div className="mp-quota-track"><div className="mp-quota-fill" style={{width:`${Math.max(0,Math.min(100,pct??0))}%`}}/></div>
           <small>{meter}</small>
         </div>}

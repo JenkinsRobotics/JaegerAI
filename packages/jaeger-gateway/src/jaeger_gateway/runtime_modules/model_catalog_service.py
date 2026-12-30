@@ -46,9 +46,12 @@ from jaeger_models.route_readiness import check_model_route
 from ..client_controls import local_model_endpoint
 from ..settings_providers import get_disconnected_providers, list_provider_endpoints
 from .model_visibility import (
+    PROVIDER_LABELS as _PROVIDER_LABELS,
     apply_model_visibility,
+    discover_google_ultra_models,
     load_model_visibility,
     save_model_visibility,
+    subscription_provider_rows,
     sync_subscription_connections,
 )
 from .subagent_loop_builder import guard_local_model_port
@@ -69,35 +72,6 @@ _NON_CHAT_MODEL_MARKERS = (
     "bge-",
     "rerank",
 )
-
-_PROVIDER_LABELS: dict[str, str] = {
-    "ollama": "Ollama (Local)",
-    "ollama_local": "Ollama (Local)",
-    "omlx_local": "oMLX (Local)",
-    "omlx": "oMLX (Local)",
-    "omlx_remote": "oMLX (Remote)",
-    "ollama_remote": "Ollama (Remote)",
-    "local_gguf": "On-Device GGUF",
-    "local_mlx": "On-Device MLX",
-    "ollama_cloud": "Ollama Cloud",
-    "codex": "OpenAI (ChatGPT OAuth)",
-    "chatgpt": "OpenAI (ChatGPT OAuth)",
-    "xai-oauth": "xAI Grok OAuth (SuperGrok / Premium+)",
-    "agy": "Antigravity",
-    "agy-gemini": "Google Gemini (Antigravity)",
-    "agy-claude": "Anthropic Claude (Antigravity)",
-    "agy-acp": "Antigravity Warm (ACP)",
-    "grok": "xAI Grok (SuperGrok CLI)",
-    "claude": "Anthropic Claude (CLI)",
-    "gemini-cli": "Google Gemini (CLI)",
-    "gemini": "Google Gemini",
-    "anthropic": "Anthropic",
-    "openai": "OpenAI",
-    "openrouter": "OpenRouter",
-    "xai": "xAI Grok",
-    "deepseek": "DeepSeek",
-}
-
 
 def is_chat_capable_model_id(model_id: str) -> bool:
     """Return False for TTS, STT/Whisper, embedding, and reranker models that cannot run chat turns."""
@@ -299,6 +273,8 @@ def models_info(rt: Any) -> dict[str, Any]:
         sub_entries = sorted(sub_entries, key=lambda e: order_rank.get(str(e.get("provider") or ""), 50))
     for sub_entry in sub_entries:
         _append(sub_entry)
+    for ultra_entry in discover_google_ultra_models(getattr(rt, "state_dir", None)):
+        _append(ultra_entry)
     for om_entry in omlx_entries:
         _append(om_entry)
     for nm in discover_local_models(rt.state_dir):
@@ -452,6 +428,8 @@ def check_routing(rt: Any, *, live: bool, candidate: str | None = None) -> dict[
 
 def update_routing(rt: Any, payload: Mapping[str, Any]) -> dict[str, Any]:
     cfg = rt.routing.update(
+        worker_policy=payload.get("worker_policy"),
+        allow_cross_provider=payload.get("allow_cross_provider"),
         primary_pinned=payload.get("primary_pinned"),
         reasoning_effort=payload.get("reasoning_effort"),
         primary=payload["primary"] if "primary" in payload else None,
@@ -510,6 +488,11 @@ def providers_info(rt: Any) -> dict[str, Any]:
     custom_endpoints = list_provider_endpoints(store)
     providers: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    for sub_row in subscription_provider_rows(rt, disconnected_ids=disconnected_ids):
+        pid = str(sub_row.get("id") or "").strip()
+        if pid and pid not in seen_ids:
+            seen_ids.add(pid)
+            providers.append(sub_row)
     for p in raw_providers:
         entry = dict(p)
         pid = str(entry.get("id") or "").strip()

@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 from jaeger_models.intelligence_manager import (
     IntelligenceUsageManager,
+    evaluate_subscription_pools,
     explain_model_route,
     plan_context_budget,
 )
@@ -111,7 +112,17 @@ def register_intelligence_routes(
             raise web.HTTPForbidden()
         qualified_only = request.query.get("qualified_only", "").lower() in ("1", "true", "yes")
         rows = await asyncio.to_thread(manager.list_connections, qualified_only=qualified_only)
-        return web.json_response({"ok": True, "connections": rows, "sign_in": access.status, "grok_sign_in": xai.status_dict()})
+        usage = await asyncio.to_thread(manager.usage_summary)
+        advisories = evaluate_subscription_pools(rows, usage.get("by_provider"))
+        return web.json_response(
+            {
+                "ok": True,
+                "connections": rows,
+                "pool_advisories": advisories,
+                "sign_in": access.status,
+                "grok_sign_in": xai.status_dict(),
+            }
+        )
 
     async def connections_post(request: web.Request) -> web.Response:
         if not local_owner(request):

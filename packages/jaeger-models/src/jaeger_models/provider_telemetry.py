@@ -521,6 +521,13 @@ class ModelUsageLedger:
                 CREATE INDEX IF NOT EXISTS idx_usage_model_ts
                     ON model_usage_events(model_id, created_at DESC);
 
+                CREATE TABLE IF NOT EXISTS usage_attribution (
+                    event_id INTEGER UNIQUE REFERENCES model_usage_events(id) ON DELETE CASCADE,
+                    created_at REAL NOT NULL, origin TEXT NOT NULL, reason TEXT NOT NULL,
+                    assignment_id TEXT NOT NULL, attempted_provider TEXT, served_provider TEXT,
+                    fallback INTEGER NOT NULL, outcome TEXT NOT NULL, duration_ms INTEGER NOT NULL,
+                    CHECK ((event_id IS NULL) = (outcome = 'native_skip'))
+                );
                 CREATE TABLE IF NOT EXISTS model_risk_cards (
                     model_id TEXT PRIMARY KEY,
                     provider TEXT NOT NULL,
@@ -528,6 +535,16 @@ class ModelUsageLedger:
                     updated_at REAL NOT NULL
                 );
                 """
+            )
+
+    def record_native_skip(self, *, origin: str, reason: str, assignment_id: str, duration_ms: int) -> None:
+        # Never inflate model call counts, health statistics or spend for native work.
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO usage_attribution
+                   (created_at, origin, reason, assignment_id, fallback, outcome, duration_ms)
+                   VALUES (?, ?, ?, ?, 0, 'native_skip', ?)""",
+                (time.time(), origin, reason, assignment_id, max(0, duration_ms)),
             )
 
     def record_call(
@@ -547,6 +564,13 @@ class ModelUsageLedger:
         rate_limit: RateLimitSnapshot | Mapping[str, Any] | None = None,
         now: float | None = None,
         client: Any = None,
+        origin: str = "unknown",
+        reason: str = "unknown",
+        assignment_id: str = "",
+        attempted_provider: str = "",
+        provider_confirmed: bool = True,
+        fallback: bool = False,
+        outcome: str = "",
     ) -> dict[str, Any]:
         """Append one usage event.
 
@@ -571,7 +595,7 @@ class ModelUsageLedger:
         )
         rate_limited = 1 if (http_status == 429 or rl_dict.get("low_headroom")) else 0
         with self._lock, self._connect() as conn:
-            conn.execute(
+            event = conn.execute(
                 """
                 INSERT INTO model_usage_events (
                     model_id, provider, prompt_tokens, cached_tokens, completion_tokens,
@@ -595,6 +619,15 @@ class ModelUsageLedger:
                     json.dumps(rl_dict, ensure_ascii=True),
                     ts,
                 ),
+            )
+            status = outcome or ("success" if 200 <= http_status < 300 else "failed")
+            conn.execute(
+                """INSERT INTO usage_attribution
+                   (event_id, created_at, origin, reason, assignment_id, attempted_provider,
+                    served_provider, fallback, outcome, duration_ms)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (event.lastrowid, ts, origin, reason, assignment_id, attempted_provider or provider,
+                 provider if status == "success" and provider_confirmed else None, int(fallback), status, latency_ms),
             )
         return {
             "model_id": model_id,

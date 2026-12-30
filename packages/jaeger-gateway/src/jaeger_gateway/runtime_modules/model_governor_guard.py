@@ -109,6 +109,7 @@ def guard_local_model_port(
             return model
         return PreflightGuardedModel(
             guarded_inner, gate=model._gate, is_autonomous=model._is_autonomous,  # noqa: SLF001
+            route_id=model._route_id, allow_provider_failover=model._allow_provider_failover,  # noqa: SLF001
             allow_local_fallback=model._allow_local_fallback,  # noqa: SLF001
             local_fallback_model=model._local_fallback_model, model_builder=model._model_builder,  # noqa: SLF001
         )

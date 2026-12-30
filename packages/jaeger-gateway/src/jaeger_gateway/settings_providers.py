@@ -263,6 +263,18 @@ def _sanitize_provider_row(raw: Mapping[str, Any], disconnected_ids: set[str]) -
     base_url = _safe_base_url_or_empty(raw.get("base_url"))
     if base_url:
         entry["base_url"] = base_url
+    billing_kind = str(raw.get("billing_kind") or "").strip()
+    if billing_kind:
+        entry["billing_kind"] = billing_kind
+    pct = raw.get("quota_remaining_pct")
+    if isinstance(pct, (int, float)) and not isinstance(pct, bool) and 0.0 <= float(pct) <= 100.0:
+        entry["quota_remaining_pct"] = round(float(pct), 1)
+    reset_at = raw.get("quota_reset_at")
+    if isinstance(reset_at, (int, float)) and not isinstance(reset_at, bool) and float(reset_at) > 0.0:
+        entry["quota_reset_at"] = float(reset_at)
+    advisory = str(raw.get("plan_advisory") or "").strip()
+    if advisory and not SENSITIVE_KEY_RE.search(advisory):
+        entry["plan_advisory"] = advisory[:240]
     return entry
 
 

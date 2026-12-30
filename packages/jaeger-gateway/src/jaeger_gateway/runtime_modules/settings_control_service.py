@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from jaeger_models import VALID_ROUTING_MODES, is_cloud_model_id
+from jaeger_models.hybrid_routing import VALID_WORKER_POLICIES
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..routes_settings import OPTIONS as NEXUS_PREF_OPTIONS
@@ -165,6 +166,16 @@ def configurable_settings_schema() -> dict[str, Any]:
             "category": "reasoning", "scope": "global", "allowed_values": list(VALID_REASONING_EFFORTS),
             "default": "medium", "restart_required": False, "sensitive": False,
             "description": "Reasoning deliberation level applied to turns.",
+        },
+        "worker_policy": {
+            "category": "routing", "scope": "global", "allowed_values": list(VALID_WORKER_POLICIES),
+            "restart_required": False, "sensitive": True,
+            "description": "Allowed execution locations and fallback order for workers.",
+        },
+        "allow_cross_provider": {
+            "category": "routing", "scope": "global", "type": "boolean", "default": False,
+            "restart_required": False, "sensitive": True,
+            "description": "Allow worker failover between configured cloud providers.",
         },
         "routing_mode": {
             "category": "routing", "scope": "global", "allowed_values": list(VALID_ROUTING_MODES),

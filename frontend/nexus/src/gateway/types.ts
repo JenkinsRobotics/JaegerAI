@@ -126,7 +126,7 @@ export type ModelOptions = { effort?:string; fast?:boolean; service_tier?:string
 export type ModelInfo = {
   roomCompany?:string;
   providerLabel?:string;
-  usage?:{remaining_percent:number;resets_at?:string};
+  usage?:{remaining_percent:number;resets_at?:string;five_hour_remaining_percent?:number;weekly_remaining_percent?:number};
   capabilities?:{fast?:boolean;reasoning_efforts?:string[];service_tiers?:string[];context_tokens?:number};
   options?:ModelOptions;
   scores?:{coding?:number;everyday?:number};
@@ -400,9 +400,34 @@ export type NavigationAgent = {
   kind?: 'agent' | 'runner';
 };
 
+export type PoolAdvisory = {
+  provider_id: string;
+  label: string;
+  status: 'exhausted' | 'low' | 'balanced' | 'underutilized' | 'unverified' | 'disconnected' | string;
+  remaining_percent: number | null;
+  resets_at: number | null;
+  requests_24h: number;
+  tokens_24h: number;
+  recommendation: string;
+};
+export type GrokSignInStatus = {
+  status: string;
+  connected?: boolean;
+  user_code?: string;
+  verification_uri?: string;
+  verification_uri_complete?: string;
+  expires_at?: number;
+  error?: string;
+};
 export type PlanSummary = {
-  connections: {provider_id:string; label:string; status:string; qualified:boolean; model_id:string; suspended:boolean; quota_reset_at:number|null}[];
+  connections: {
+    provider_id:string; label:string; billing_kind?:string; status:string; qualified:boolean;
+    model_id:string; suspended:boolean; quota_remaining_pct?:number|null; quota_reset_at:number|null;
+    estimate_source?:string;
+  }[];
+  pool_advisories?: PoolAdvisory[];
   sign_in:string;
+  grok_sign_in?: GrokSignInStatus;
 }
 export type GuidedLesson = {id:string; title:string; summary:string; prompt:string; permissions:string[]};
 export type WorkProfile = {id:string; name:string; instructions:string; version:number; template:boolean};
@@ -421,6 +446,8 @@ export interface Gateway {
   planSummary?(): Promise<PlanSummary>;
   planLogin?(): Promise<{url:string}>;
   planLogout?(): Promise<{remote_revoked:boolean}>;
+  grokLogin?(): Promise<GrokSignInStatus>;
+  grokLogout?(): Promise<{ok:boolean;status:string}>;
   planVerify?(): Promise<{ok:boolean}>;
   planUsage?(): Promise<{by_provider:{provider_id:string;requests:number;tokens_in:number;tokens_out:number}[];active_reservations:number}>;
   guidedLessons?(): Promise<{lessons:GuidedLesson[]}>;

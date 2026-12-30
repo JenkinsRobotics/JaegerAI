@@ -255,6 +255,8 @@ def settle_turn_execution(
         rt,
         model_id=actual_model_id,
         client=actual_base,
+        attempted_model=failed_attempts[0]["model"] if failed_attempts else model_id,
+        fallback=fallback_occurred,
         prompt=effective_prompt,
         result=result,
         elapsed_ms=turn_elapsed_ms,

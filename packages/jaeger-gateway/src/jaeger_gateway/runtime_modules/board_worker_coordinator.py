@@ -426,7 +426,12 @@ def launch_board_assignment(
             meta = rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}
             meta.pop("inherited_route", None)
             bg_model_id = meta.get("model_id", bot_id)
-            record_turn_telemetry(rt, model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms)
+            record_turn_telemetry(
+                rt,
+                reason="board", automatic=True,
+                assignment_id=assignment_id,
+                model_id=str(bg_model_id), prompt=prompt[:400], result=res, elapsed_ms=elapsed_ms,
+            )
             ev = extract_turn_evidence(res, model_id=str(bg_model_id))
             full_content = str(res.get("content") or "").strip()
             summary = full_content[:1500]
@@ -463,6 +468,17 @@ def launch_board_assignment(
                 if ev.verification.get("status") == "failed":
                     error = str(ev.verification["error"])
 
+            if (
+                meta.pop("worker_exhausted", False) and not needs_q and not ev.mutating_tool_calls
+                and cur_item and cur_item.state == "working" and cur_item.later_at is None
+                and cur_item.attempts == item.attempts
+            ):
+                delayed = rt.task_board.move(
+                    item.item_id, "later", actor_kind="dispatcher", expected_attempt=item.attempts,
+                    minutes=5, text="Retry when an authorized worker provider is available.",
+                )
+                if delayed.later_at is not None:
+                    verdict, error = "deferred", ""
             settled = rt.assignments.record_execution_end(
                 assignment_id,
                 verdict=verdict,

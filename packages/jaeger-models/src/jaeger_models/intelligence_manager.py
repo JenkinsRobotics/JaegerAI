@@ -565,15 +565,91 @@ class IntelligenceUsageManager:
                 (since,),
             ).fetchall()
             active_res = conn.execute("SELECT COUNT(*) AS c FROM usage_reservations WHERE state = 'reserved'").fetchone()
+            connections = self.list_connections()
+            by_provider = [dict(r) for r in totals]
             return {
                 "window_hours": 24,
                 "active_reservations": int(active_res["c"] or 0),
                 "policy": self.get_policy(),
-                "connections": self.list_connections(),
-                "by_provider": [dict(r) for r in totals],
+                "connections": connections,
+                "by_provider": by_provider,
+                "pool_advisories": evaluate_subscription_pools(connections, by_provider),
             }
         finally:
             conn.close()
+
+
+def evaluate_subscription_pools(
+    connections: list[dict[str, Any]],
+    usage_by_provider: list[dict[str, Any]] | None = None,
+    *,
+    now: float | None = None,
+) -> list[dict[str, Any]]:
+    """Compute honest, deterministic quota health & tier-fit advisories across subscription pools."""
+    ts = time.time() if now is None else float(now)
+    usage_map = {str(u.get("provider_id") or ""): u for u in (usage_by_provider or [])}
+    subs = [c for c in connections if str(c.get("billing_kind") or "") == "subscription"]
+    healthy_alts = sorted(
+        (
+            c
+            for c in subs
+            if c.get("status") == "connected"
+            and not c.get("suspended")
+            and isinstance(c.get("quota_remaining_pct"), (int, float))
+            and float(c["quota_remaining_pct"]) >= 40.0
+        ),
+        key=lambda c: float(c["quota_remaining_pct"]),
+        reverse=True,
+    )
+    advisories: list[dict[str, Any]] = []
+    for conn in subs:
+        pid = str(conn.get("provider_id") or "")
+        label = str(conn.get("label") or pid)
+        connected = conn.get("status") == "connected"
+        suspended = bool(conn.get("suspended"))
+        pct_raw = conn.get("quota_remaining_pct")
+        pct = float(pct_raw) if isinstance(pct_raw, (int, float)) else None
+        reset_raw = conn.get("quota_reset_at")
+        reset_at = float(reset_raw) if isinstance(reset_raw, (int, float)) and reset_raw > 0 else None
+        hours_to_reset = ((reset_at - ts) / 3600.0) if reset_at and reset_at > ts else None
+        u = usage_map.get(pid, {})
+        req_24h = int(u.get("requests") or 0)
+        tok_24h = int(u.get("tokens_in") or 0) + int(u.get("tokens_out") or 0)
+        alt = next((c for c in healthy_alts if c.get("provider_id") != pid), None)
+        alt_hint = f"{alt['label']} ({round(float(alt['quota_remaining_pct']))}% left)" if alt else "local oMLX"
+
+        if not connected:
+            status = "disconnected"
+            rec = f"Not connected. Sign in to include {label} in subscription failover and pool monitoring."
+        elif suspended or (pct is not None and pct <= 0.0):
+            status = "exhausted"
+            rec = f"Pool exhausted until reset — route active work to {alt_hint}, or upgrade this tier if limits hit regularly."
+        elif pct is None:
+            status = "unverified"
+            rec = f"Connected ({conn.get('model_id') or pid}), but live remaining allowance is not reported by this provider."
+        elif pct <= 30.0:
+            status = "low"
+            rec = f"Running low ({pct:.0f}% left) — save for high-value tasks and route routine turns to {alt_hint}."
+        elif (pct >= 85.0 and hours_to_reset is not None and hours_to_reset <= 48.0) or (pct >= 95.0 and req_24h == 0):
+            status = "underutilized"
+            rec = f"Plenty of unused headroom ({pct:.0f}% left) — route more daily work here or consider if a lower tier fits your usage."
+        else:
+            status = "balanced"
+            rec = f"Healthy utilization ({pct:.0f}% left) — current plan tier is well-matched to your workload."
+
+        advisories.append(
+            {
+                "provider_id": pid,
+                "label": label,
+                "status": status,
+                "remaining_percent": round(pct, 1) if pct is not None else None,
+                "resets_at": reset_at,
+                "requests_24h": req_24h,
+                "tokens_24h": tok_24h,
+                "recommendation": rec,
+            }
+        )
+    return advisories
 
 
 def explain_model_route(

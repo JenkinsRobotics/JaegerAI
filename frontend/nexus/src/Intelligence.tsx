@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Gateway, GuidedLesson, PlanSummary } from './gateway/types.ts'
+import type { Gateway, GrokSignInStatus, GuidedLesson, PlanSummary } from './gateway/types.ts'
 import './intelligence.css'
 
 export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(prompt:string)=>void}) {
@@ -9,8 +9,9 @@ export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(pro
   const [result, setResult] = useState<PlanSummary>()
   const [lessons, setLessons] = useState<GuidedLesson[]>([])
   const [missing, setMissing] = useState<string[]>([])
-  const [usage, setUsage] = useState('')
+  const [usageByProvider, setUsageByProvider] = useState<Record<string, {requests:number;tokens_in:number;tokens_out:number}>>({})
   const [url, setUrl] = useState('')
+  const [grokFlow, setGrokFlow] = useState<GrokSignInStatus>()
   const [devices, setDevices] = useState<{device_id:string;name:string;revoked:boolean;expired:boolean}[]>([])
   const [pairing, showPairing] = useState<{device_id:string;pair_token:string}>()
   const [policy, setPolicy] = useState<{camera_enabled:boolean;microphone_enabled:boolean}>()
@@ -21,6 +22,12 @@ export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(pro
   const [prompt, edit] = useState('')
   const plan = result?.connections.find(c => c.provider_id === 'chatgpt')
   const verified = plan?.qualified && plan.status === 'connected'
+  const grokConn = result?.connections.find(c => c.provider_id === 'grok')
+  const grokOauthConnected = result?.grok_sign_in?.connected === true
+  const advisories = result?.pool_advisories ?? []
+  const usageMap = usageByProvider
+  const chatgptUsage = usageMap.chatgpt
+  const usage = chatgptUsage ? `${chatgptUsage.requests} requests · ${chatgptUsage.tokens_in} input tokens · ${chatgptUsage.tokens_out} output tokens` : 'No recorded requests'
   useEffect(() => {
     if (!visible) return
     let active = true
@@ -34,9 +41,12 @@ export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(pro
         setResult(summary)
         setMissing(state.missing)
         setLessons(tasks.lessons)
-        const entry = totals.by_provider.find(c=>c.provider_id === 'chatgpt')
-        setUsage(entry ? `${entry.requests} requests · ${entry.tokens_in} input tokens · ${entry.tokens_out} output tokens` : 'No recorded requests')
-        if (['waiting','checking'].includes(summary.sign_in)) timer = setTimeout(update, 1800)
+        const byProv: Record<string, {requests:number;tokens_in:number;tokens_out:number}> = {}
+        for (const row of totals.by_provider) byProv[row.provider_id] = row
+        setUsageByProvider(byProv)
+        if (summary.grok_sign_in?.user_code) setGrokFlow(summary.grok_sign_in)
+        else if (summary.grok_sign_in?.connected) setGrokFlow(undefined)
+        if (['waiting','checking'].includes(summary.sign_in) || summary.grok_sign_in?.status === 'pending') timer = setTimeout(update, 1800)
         else setUrl('')
       } catch {
         if (active) setMessage('Could not read setup status. Open Jaeger on this Mac and try again.')
@@ -58,7 +68,7 @@ export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(pro
     <button type="button" onClick={()=>{setVisible(true);dialog.current?.showModal()}}>
       {onStart ? 'Set up JaegerAI or try a guided task' : 'Manage intelligence and usage'}
     </button>
-    <dialog ref={dialog} onClose={()=>{setVisible(false);showPairing(undefined);setUrl('')}} aria-label="Set up JaegerAI">
+    <dialog ref={dialog} onClose={()=>{setVisible(false);showPairing(undefined);setUrl('');setGrokFlow(undefined)}} aria-label="Set up JaegerAI">
       <header><strong>JaegerAI · Getting started</strong>
         <button type="button" onClick={()=>dialog.current?.close()}>Close</button>
       </header>
@@ -89,6 +99,33 @@ export function Intelligence({gateway, onStart}: {gateway:Gateway; onStart?:(pro
           })}>Disconnect</button>
         </>}
         <p>Recorded plan usage in the last 24 hours · {usage}. Check remaining allowance in your provider account. API keys are billed separately.</p>
+      </section>
+      <section>
+        <h3>Subscription pools &amp; tier monitoring</h3>
+        {advisories.length ? advisories.map(adv => {
+          const u = usageMap[adv.provider_id]
+          const resetText = adv.resets_at ? ` · resets ${new Date(adv.resets_at * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''
+          return <div key={adv.provider_id}>
+            <p><strong>{adv.label}</strong> · {adv.status}{typeof adv.remaining_percent === 'number' ? ` · ${Math.round(adv.remaining_percent)}% left` : ''}{resetText}</p>
+            <p>{adv.recommendation}{u ? ` (24h: ${u.requests} req · ${u.tokens_in + u.tokens_out} tok)` : ''}</p>
+          </div>
+        }) : <p>Connect ChatGPT, Gemini, or Grok subscriptions to track live pool limits and tier utilization.</p>}
+        {gateway.grokLogin && !grokOauthConnected && <>
+          {grokFlow?.user_code && grokFlow.verification_uri ? (
+            <p>Grok OAuth code: <code>{grokFlow.user_code}</code> — <a href={grokFlow.verification_uri_complete || grokFlow.verification_uri} target="_blank" rel="noreferrer">Authorize xAI Grok</a></p>
+          ) : (
+            <button type="button" disabled={busy} onClick={()=>run(async()=>{
+              const info = await gateway.grokLogin!()
+              setGrokFlow(info)
+            })}>{grokConn?.status === 'connected' ? 'Connect native xAI Grok OAuth (all models)' : 'Sign in with xAI Grok OAuth'}</button>
+          )}
+        </>}
+        {gateway.grokLogout && grokOauthConnected && (
+          <button type="button" disabled={busy} onClick={()=>run(async()=>{
+            await gateway.grokLogout!()
+            setMessage('Disconnected xAI Grok OAuth.')
+          })}>Disconnect xAI Grok OAuth</button>
+        )}
       </section>
       {policy && <section>
         <h3>Camera and voice · Experimental</h3>

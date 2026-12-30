@@ -12,6 +12,36 @@ from typing import Any, Mapping
 logger = logging.getLogger(__name__)
 
 
+PROVIDER_LABELS: dict[str, str] = {
+    "ollama": "Ollama (Local)",
+    "ollama_local": "Ollama (Local)",
+    "omlx_local": "oMLX (Local)",
+    "omlx": "oMLX (Local)",
+    "omlx_remote": "oMLX (Remote)",
+    "ollama_remote": "Ollama (Remote)",
+    "local_gguf": "On-Device GGUF",
+    "local_mlx": "On-Device MLX",
+    "ollama_cloud": "Ollama Cloud",
+    "codex": "OpenAI (ChatGPT OAuth)",
+    "chatgpt": "OpenAI (ChatGPT OAuth)",
+    "xai-oauth": "xAI Grok OAuth (SuperGrok / Premium+)",
+    "agy": "Antigravity",
+    "agy-gemini": "Google Gemini (Antigravity)",
+    "agy-claude": "Anthropic Claude (Antigravity)",
+    "agy-acp": "Antigravity Warm (ACP)",
+    "google-ai-ultra": "Google AI Ultra (OAuth)",
+    "grok": "xAI Grok (SuperGrok CLI)",
+    "claude": "Anthropic Claude (CLI)",
+    "gemini-cli": "Google Gemini (CLI)",
+    "gemini": "Google Gemini",
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "openrouter": "OpenRouter",
+    "xai": "xAI Grok",
+    "deepseek": "DeepSeek",
+}
+
+
 def load_model_visibility(state_dir: Path | None) -> dict[str, Any]:
     """Load persisted model visibility filter (`~/.jaeger/model_visibility.json`)."""
     out: dict[str, Any] = {
@@ -151,3 +181,132 @@ def sync_subscription_connections(
             )
         except Exception:  # noqa: BLE001
             logger.debug("Could not sync subscription bucket %s into ledger", target, exc_info=True)
+
+
+def discover_google_ultra_models(state_dir: Path | None) -> list[dict[str, Any]]:
+    """Return `google-ai-ultra:*` catalog models only when Google AI Ultra OAuth is connected."""
+    if state_dir is None:
+        return []
+    try:
+        from jaeger_models.google_ai_ultra import GOOGLE_ULTRA_MODELS, google_ultra_auth_status
+
+        cred_path = Path(state_dir) / "credentials" / "google_ai_ultra.json"
+        st = google_ultra_auth_status(cred_path=cred_path)
+    except Exception:  # noqa: BLE001
+        logger.debug("Google AI Ultra auth check skipped", exc_info=True)
+        return []
+    if not st.get("configured"):
+        return []
+    return [
+        {
+            "id": str(m["id"]),
+            "provider": "google-ai-ultra",
+            "label": str(m.get("label") or m["id"]),
+            "available": True,
+            "billing_mode": "included",
+            "auth_method": "oauth_pkce",
+            "supported_efforts": list(m.get("thinking_levels") or ()),
+        }
+        for m in GOOGLE_ULTRA_MODELS
+    ]
+
+
+def subscription_provider_rows(
+    rt: Any,
+    *,
+    disconnected_ids: set[str],
+) -> list[dict[str, Any]]:
+    """Build honest provider-status rows for subscription & OAuth pools."""
+    from jaeger_models import discover_cli_subscription_models
+    from jaeger_models.google_ai_ultra import google_ultra_auth_status
+    from jaeger_models.intelligence_manager import evaluate_subscription_pools
+
+    sub_models = discover_cli_subscription_models()
+    by_prov: dict[str, list[dict[str, Any]]] = {}
+    for entry in sub_models:
+        p = str(entry.get("provider") or "").strip().lower()
+        if p:
+            by_prov.setdefault(p, []).append(entry)
+
+    xai_connected = bool(getattr(rt, "xai_access", None) and rt.xai_access.connected())
+    if xai_connected:
+        by_prov["xai-oauth"] = rt.xai_access.list_models()
+    state_dir = getattr(rt, "state_dir", None)
+    ultra_cred = (Path(state_dir) / "credentials" / "google_ai_ultra.json") if state_dir is not None else None
+    ultra_status = google_ultra_auth_status(cred_path=ultra_cred)
+
+    plan_access = getattr(rt, "plan_access", None)
+    manager = getattr(plan_access, "manager", None)
+    advisories_by_bucket: dict[str, dict[str, Any]] = {}
+    if manager is not None:
+        try:
+            usage = manager.usage_summary()
+            for adv in evaluate_subscription_pools(usage.get("connections") or [], usage.get("by_provider") or []):
+                advisories_by_bucket[str(adv["provider_id"])] = adv
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not compute subscription pool advisories", exc_info=True)
+
+    specs: list[tuple[str, str, str, bool, bool]] = [
+        ("codex", "chatgpt", PROVIDER_LABELS["codex"], False, True),
+        (
+            "xai-oauth" if xai_connected else "grok",
+            "grok",
+            PROVIDER_LABELS["xai-oauth"] if xai_connected else PROVIDER_LABELS["grok"],
+            False,
+            True,
+        ),
+        ("agy-gemini", "gemini", PROVIDER_LABELS["agy-gemini"], True, False),
+        ("agy-claude", "claude", PROVIDER_LABELS["agy-claude"], True, False),
+        ("google-ai-ultra", "gemini", PROVIDER_LABELS["google-ai-ultra"], False, True),
+    ]
+    rows: list[dict[str, Any]] = []
+    for pid, bucket, label, inherited, split_sign_out in specs:
+        models_for_pid = by_prov.get(pid, [])
+        if pid == "google-ai-ultra":
+            raw_connected = bool(ultra_status.get("configured"))
+        elif pid == "xai-oauth":
+            raw_connected = xai_connected
+        else:
+            raw_connected = len(models_for_pid) > 0
+        is_disc = pid in disconnected_ids
+        connected = raw_connected and not is_disc
+        usage = next((m.get("provider_usage") for m in models_for_pid if isinstance(m.get("provider_usage"), Mapping)), None)
+        adv = advisories_by_bucket.get(bucket, {}) if connected else {}
+        pct = (usage.get("remaining_percent") if isinstance(usage, Mapping) else adv.get("remaining_percent")) if connected else None
+        reset_ep = (usage.get("resets_at_epoch") if isinstance(usage, Mapping) else adv.get("resets_at")) if connected else None
+        detail = (
+            f"Disconnected by user in Settings -> Providers"
+            if is_disc
+            else (
+                f"{len(models_for_pid)} model(s) ready"
+                + (f" · {round(float(pct))}% pool remaining" if isinstance(pct, (int, float)) else "")
+                if connected
+                else "Subscription not connected"
+            )
+        )
+        row: dict[str, Any] = {
+            "id": pid,
+            "name": label,
+            "label": label,
+            "flow": "oauth",
+            "billing_kind": "subscription",
+            "inherited": inherited,
+            "split_sign_out": split_sign_out,
+            "configured": raw_connected,
+            "key_configured": False,
+            "connected": connected,
+            "available": connected,
+            "disconnected": is_disc,
+            "has_api_key": False,
+            "api_key_masked": "",
+            "detail": detail,
+            "running_models": [],
+        }
+        if isinstance(pct, (int, float)):
+            row["quota_remaining_pct"] = round(float(pct), 1)
+        if isinstance(reset_ep, (int, float)) and reset_ep > 0:
+            row["quota_reset_at"] = float(reset_ep)
+        if adv.get("recommendation"):
+            row["plan_advisory"] = str(adv["recommendation"])
+        rows.append(row)
+    return rows

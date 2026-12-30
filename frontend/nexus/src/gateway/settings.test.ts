@@ -110,3 +110,41 @@ test('plugins settings read and actions validate payloads and block sensitive ke
   );
   assert.equal(requests.length, before);
 });
+
+test('providers settings read and actions validate payloads and block sensitive keys', async () => {
+  const requests: unknown[] = [];
+  const snap = {
+    ok: true,
+    providers: [
+      { id: 'codex', label: 'OpenAI (ChatGPT OAuth)', connected: true, key_configured: false, flow: 'oauth', split_sign_out: true, quota_remaining_pct: 98.0 },
+      { id: 'grok', label: 'xAI Grok (SuperGrok CLI)', connected: true, key_configured: false, flow: 'oauth', split_sign_out: true, quota_remaining_pct: 27.9 },
+    ],
+    endpoints: [],
+  };
+  const client = new RestClient({
+    baseUrl: 'http://localhost',
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(String(init?.body));
+      requests.push([url, init?.method, body]);
+      if (body.action === 'disconnect') {
+        return Response.json({ ok: true, result: { ok: true, action: 'disconnect', provider: 'ollama_cloud', connected: false, revoked: false, endpoints: [] } });
+      }
+      return Response.json({ ok: true, result: snap });
+    },
+  });
+
+  assert.deepEqual(await client.settings.read('providers'), snap);
+  const disc = await client.settings.action('providers', 'disconnect', { provider: 'ollama_cloud' });
+  assert.equal(disc.action, 'disconnect');
+
+  const before = requests.length;
+  await assert.rejects(
+    client.settings.action('providers', 'connect', { provider: 'openai', api_key: 'sk-nope' }),
+    /Invalid providers action input/,
+  );
+  await assert.rejects(
+    client.settings.action('providers', 'bogus', { provider: 'codex' }),
+    /Invalid providers action input/,
+  );
+  assert.equal(requests.length, before);
+});

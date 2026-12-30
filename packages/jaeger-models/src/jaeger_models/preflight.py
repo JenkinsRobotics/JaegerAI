@@ -608,8 +608,11 @@ class PreflightGuardedModel:
         allow_provider_failover: bool = True,
         local_fallback_model: str | None = None,
         model_builder: Callable[[str], Any] | None = None,
+        route_id: str = "",
     ) -> None:
         self._inner = inner
+        # API adapters sometimes expose only the bare (unprefixed) model name.
+        self._route_id = route_id
         self._gate = gate
         self._is_autonomous = is_autonomous
         self._allow_local_fallback = allow_local_fallback
@@ -626,6 +629,8 @@ class PreflightGuardedModel:
 
     @property
     def model_id(self) -> str:
+        if self._route_id:
+            return self._route_id
         base = getattr(self._inner, "active_model", getattr(self._inner, "primary", self._inner))
         mid = str(getattr(base, "model_id", "") or getattr(base, "_model_id", "") or getattr(base, "name", ""))
         if mid.startswith("replay:"):

@@ -5,7 +5,6 @@ from __future__ import annotations
 from .turn_model_router_providers import (discover_omlx_models_for_runtime, get_provider_health_monitor, get_provider_usage_registry, get_task_model_router, resolve_task_route)  # noqa: F401
 import logging
 
-from dataclasses import dataclass
 from datetime import datetime
 import json
 import os
@@ -15,6 +14,7 @@ import time
 from typing import Any, Mapping
 
 from .turn_chat_model_selection import selection_is_exact as selection_is_exact
+from .worker_policy import BackgroundRoute as BackgroundRoute
 from .turn_telemetry_warmup import (
     efficiency_report,
     install_jev_engine,
@@ -504,6 +504,9 @@ def guard_with_preflight(
     allow_provider_failover: bool = True,
 ) -> Any:
     """Wrap a ModelPort with the runtime central PreflightGate if configured."""
+    from .worker_policy import WorkerChain
+    if isinstance(model, WorkerChain):
+        return model  # Each leg is already guarded; an outer guard could redirect the whole chain.
     gate = getattr(rt, "preflight_gate", None)
     if gate is None or isinstance(model, (UnconfiguredModel, PreflightGuardedModel)):
         return model
@@ -632,44 +635,17 @@ def resolve_turn_model(
     return cached, route_kind
 
 
-@dataclass(frozen=True, repr=False)
-class BackgroundRoute:
-    """Keep the admission settings and lead together through the worker handoff."""
-
-    settings: HybridRoutingConfig
-    lead: Any
-    is_autonomous: bool
-
-    @classmethod
-    def capture(cls, rt: Any, *, is_autonomous: bool) -> BackgroundRoute:
-        lead = rt.model
-        settings = rt.routing.load()
-        if lead is not rt.model:
-            raise ValueError("Inherited model selection changed during dispatch. Dispatch again.")
-        return cls(settings, lead, is_autonomous)
-
-    def validate(self, rt: Any) -> None:
-        current = rt.routing.load()
-        if (
-            current.background != self.settings.background
-            or (self.is_autonomous and current != self.settings)
-            or (not self.settings.background and self.lead is not rt.model)
-        ):
-            raise ValueError("Inherited model selection changed before launch. Dispatch again.")
-
-    def launch(self, rt: Any) -> Any:
-        self.validate(rt)
-        return rt._background_model(is_autonomous=self.is_autonomous, routing_snapshot=self)
-
-
 def background_model(
     rt: Any, *, is_autonomous: bool = False, routing_snapshot: BackgroundRoute | None = None,
 ) -> Any:
     lead = routing_snapshot.lead if routing_snapshot is not None else rt.model
+    cfg = routing_snapshot.settings if routing_snapshot is not None else rt.routing.load()
+    if getattr(cfg, "worker_policy", ""):
+        from .worker_policy import policy_model
+        return policy_model(rt, cfg, is_autonomous=is_autonomous)
     base = getattr(lead, "active_model", lead)
     if not hasattr(base, "model_id"):
         return lead
-    cfg = routing_snapshot.settings if routing_snapshot is not None else rt.routing.load()
     local_id = (
         cfg.jev_local_model
         or (cfg.fallback if cfg.fallback and not is_cloud_model_id(cfg.fallback) else "")

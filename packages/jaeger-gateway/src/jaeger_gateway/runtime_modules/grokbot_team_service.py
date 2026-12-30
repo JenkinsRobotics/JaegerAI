@@ -130,6 +130,8 @@ def dispatch_routine_run(
             bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", routine.bot_id)
             record_turn_telemetry(
                 rt,
+                reason="routine", automatic=True,
+                assignment_id=routine.routine_id,
                 model_id=str(bg_model_id),
                 prompt=prompt[:400],
                 result=res,
@@ -275,6 +277,8 @@ def dispatch_follow_up(rt: Any, item: FollowUpItem) -> dict[str, Any]:
             bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", item.bot_id)
             record_turn_telemetry(
                 rt,
+                reason="follow_up", automatic=True,
+                assignment_id=item.follow_up_id,
                 model_id=str(bg_model_id),
                 prompt=prompt[:400],
                 result=res,

@@ -19,8 +19,9 @@ from typing import Any, Mapping
 
 from .reasoning_effort import VALID_REASONING_EFFORTS, normalize_reasoning_effort
 
-__all__ = ["HybridRoutingConfig", "HybridRoutingStore", "VALID_REASONING_EFFORTS", "VALID_ROUTING_MODES"]
+__all__ = ["HybridRoutingConfig", "HybridRoutingStore", "VALID_REASONING_EFFORTS", "VALID_ROUTING_MODES", "VALID_WORKER_POLICIES"]
 
+VALID_WORKER_POLICIES = ("cloud_only", "cloud_preferred", "local_only", "local_preferred")
 VALID_ROUTING_MODES: tuple[str, ...] = ("primary_fallback", "jev")
 
 
@@ -56,6 +57,15 @@ class HybridRoutingConfig:
     provider_error_circuit_threshold: int = 3
     # Manual selection is distinct from an intentionally configured hybrid route.
     primary_pinned: bool = False
+    # Empty only for installations predating explicit worker policy.
+    worker_policy: str = ""
+    allow_cross_provider: bool = False
+
+    def __post_init__(self) -> None:
+        if self.worker_policy not in ("", *VALID_WORKER_POLICIES):
+            raise ValueError("Unsupported worker_policy")
+        if type(self.allow_cross_provider) is not bool:
+            raise ValueError("allow_cross_provider must be a boolean")
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -91,6 +101,8 @@ class HybridRoutingStore:
             research_model=str(raw.get("research_model") or os.environ.get("JAEGER_RESEARCH_MODEL") or "").strip(),
             fallback=str(raw.get("fallback") or os.environ.get("JAEGER_FALLBACK_MODEL") or "").strip(),
             routing_mode=routing_mode,
+            worker_policy=raw.get("worker_policy", ""),
+            allow_cross_provider=raw.get("allow_cross_provider") is True,
             primary_pinned=raw.get("primary_pinned") is True,
             jev_decider_model=str(raw.get("jev_decider_model") or os.environ.get("JAEGER_JEV_DECIDER_MODEL") or "").strip(),
             jev_local_model=str(raw.get("jev_local_model") or os.environ.get("JAEGER_JEV_LOCAL_MODEL") or "").strip(),
@@ -129,6 +141,8 @@ class HybridRoutingStore:
         quiet_end_hour: int | None = None,
         ram_pressure_cloud_threshold_pct: float | None = None,
         provider_error_circuit_threshold: int | None = None,
+        worker_policy: str | None = None,
+        allow_cross_provider: bool | None = None,
         primary_pinned: bool | None = None,
     ) -> HybridRoutingConfig:
         cur = self.load()
@@ -152,7 +166,11 @@ class HybridRoutingStore:
                     f"Unsupported reasoning_effort {reasoning_effort!r}; expected one of {VALID_REASONING_EFFORTS}"
                 )
             reasoning_effort = norm_effort
+        if worker_policy == "":
+            raise ValueError("Select a worker policy")
         nxt = HybridRoutingConfig(
+            worker_policy=cur.worker_policy if worker_policy is None else worker_policy,
+            allow_cross_provider=cur.allow_cross_provider if allow_cross_provider is None else allow_cross_provider,
             primary_pinned=primary_pinned,
             reasoning_effort=cur.reasoning_effort if reasoning_effort is None else reasoning_effort,
             primary=cur.primary if primary is None else str(primary).strip(),

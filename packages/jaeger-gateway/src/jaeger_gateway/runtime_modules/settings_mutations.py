@@ -11,6 +11,7 @@ from typing import Any
 
 from jaeger_contracts import ActionProposal, AutonomyMode, DecisionKind, PolicyVerdict
 from jaeger_models import VALID_ROUTING_MODES
+from jaeger_models.hybrid_routing import VALID_WORKER_POLICIES
 
 from ..coordinator import ACTIVE_RUN_CONTEXT
 from ..routes_settings import OPTIONS as NEXUS_PREF_OPTIONS
@@ -41,6 +42,8 @@ ROUTING_EDITABLE_KEYS: frozenset[str] = frozenset(
     {
         "primary",
         "primary_pinned",
+        "worker_policy",
+        "allow_cross_provider",
         "reasoning_effort",
         "fallback",
         "coding_model",
@@ -78,6 +81,7 @@ _SECRET_KEY_MARKERS: tuple[str, ...] = (
 
 _BOOL_ROUTING_KEYS: frozenset[str] = frozenset({
     "primary_pinned",
+    "allow_cross_provider",
     "jev_sensitive_local_only",
     "overnight_local_first",
 })
@@ -125,6 +129,8 @@ def _validate_routing_value(key: str, val: Any) -> tuple[bool, Any, str]:
         if not isinstance(val, str) or eff not in VALID_REASONING_EFFORTS:
             return False, None, f"reasoning_effort must be one of {', '.join(VALID_REASONING_EFFORTS)}"
         return True, eff, ""
+    if key == "worker_policy" and val not in VALID_WORKER_POLICIES:
+        return False, None, f"worker_policy must be one of {', '.join(VALID_WORKER_POLICIES)}"
     if key == "routing_mode":
         rm = str(val or "").strip().lower()
         if not isinstance(val, str) or rm not in VALID_ROUTING_MODES:
@@ -159,6 +165,12 @@ def _detect_sensitive_changes(
     extended_changes: Mapping[str, Any],
 ) -> list[str]:
     sensitive: list[str] = []
+    if routing_changes.get("allow_cross_provider") and not current_routing.get("allow_cross_provider"):
+        sensitive.append("Allow worker prompts to fail over to other configured cloud providers")
+    if current_routing.get("worker_policy") in ("local_only", "cloud_only") and (
+        "worker_policy" in routing_changes and routing_changes["worker_policy"] != current_routing["worker_policy"]
+    ):
+        sensitive.append("Change strict worker routing policy")
     if (
         "jev_sensitive_local_only" in routing_changes
         and not bool(routing_changes["jev_sensitive_local_only"])

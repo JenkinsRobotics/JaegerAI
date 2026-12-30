@@ -21,8 +21,10 @@ test('provider, favorites, recent order and task preference',()=>{
 });
 import {toModelInfo} from '../gateway/rest.ts';
 test('picker keeps provider display name, zero remaining, availability and explicit speed support',()=>{
- const m=toModelInfo({id:'a',provider:'local_mlx',provider_label:'On-Device MLX',provider_usage:{remaining_percent:0},capabilities:{fast:true},available:false,chat_capable:false});
- assert.equal(m?.providerLabel,'On-Device MLX');assert.equal(m?.usage?.remaining_percent,0);assert.equal(m?.capabilities?.fast,true);
+ const m=toModelInfo({id:'a',provider:'local_mlx',provider_label:'On-Device MLX',provider_usage:{remaining_percent:0,five_hour_remaining_percent:95,weekly_remaining_percent:87},capabilities:{fast:true},available:false,chat_capable:false});
+ assert.equal(m?.providerLabel,'On-Device MLX');assert.equal(m?.usage?.remaining_percent,0);
+ assert.equal(m?.usage?.five_hour_remaining_percent,95);assert.equal(m?.usage?.weekly_remaining_percent,87);
+ assert.equal(m?.capabilities?.fast,true);
  assert.equal(m?.available,false);assert.equal(m?.chatCapable,false);
  assert.equal(toModelInfo({id:'a',provider_usage:{remaining_percent:120}})?.usage,undefined);
 });test('task scores outrank fallback; search includes the displayed provider',()=>{

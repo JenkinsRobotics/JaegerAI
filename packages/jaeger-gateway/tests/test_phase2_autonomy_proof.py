@@ -278,3 +278,36 @@ def test_task_board_reopen_clears_stale_verification(tmp_path: Path) -> None:
     reopened = board.move(item.item_id, "reopen", actor_kind="owner")
     assert reopened.state == "ready"
     assert reopened.verification == {}
+
+
+def test_cloud_exhaustion_defers_board_and_queues_assignment(tmp_path: Path) -> None:
+    from jaeger_gateway.runtime_modules.subagent_loop_builder import _worker_model
+    from jaeger_models.fallback_chain import FallbackReason
+    from jaeger_models.hybrid_routing import HybridRoutingStore
+    from jaeger_models.preflight import PreflightBlockedError, PreflightGate
+
+    def worker(aid, _ws, _prompt):
+        route = rt._subagent_meta[aid]["inherited_route"]
+        model = _worker_model(rt, aid, None, route, admitted=True, is_autonomous=True)
+        try:
+            model.complete([])
+        except PreflightBlockedError as exc:
+            return {"verdict": "failed", "error": str(exc)}
+        raise AssertionError("Exhausted providers should never execute")
+
+    rt = _make_runtime(tmp_path, worker_behavior=worker)
+    rt.routing = HybridRoutingStore(rt.state_dir)
+    rt.routing.update(worker_policy="cloud_only", primary="codex:a", fallback="omlx:b")
+    rt.preflight_gate = PreflightGate(config_provider=rt.routing.load)
+    rt.preflight_gate.rests.mark_resting("codex", FallbackReason.RATE_LIMITED)
+    item = rt.task_board.add_batch([{"title": "Retry cloud", "brief": "Retry", "for_bot": "codex"}])[0]
+    claimed = rt.task_board.move(item.item_id, "take", actor_kind="dispatcher", bot_id="codex")
+    enq = rt.assignments.enqueue(
+        assignee="codex", title=item.title, brief=item.brief,
+        requester="task_board", origin="board", reply="none", board_item_id=item.item_id,
+    )
+    aid = enq["assignment"]["assignment_id"]
+    assert launch_board_assignment(rt, claimed, "codex", aid)
+    assert rt.task_board.get(item.item_id).later_at is not None
+    assert rt.assignments.get(aid).status == "queued"
+    assert rt.assignments.get(aid).outcome == "deferred"

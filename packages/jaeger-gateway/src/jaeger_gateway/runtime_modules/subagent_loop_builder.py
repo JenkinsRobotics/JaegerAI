@@ -237,6 +237,19 @@ def _worker_model(
     rt: Any, child_id: str, bot: SpecialistBot | None, inherited_route: Any, *, admitted: bool, is_autonomous: bool,
 ) -> Any:
     """An admitted delegate must never fall through to a newly selected route."""
+    routing = getattr(rt, "routing", None)
+    cfg = routing.load() if routing is not None else None
+    if cfg is not None and getattr(cfg, "worker_policy", ""):
+        from .worker_policy import policy_model
+        if inherited_route is not None:
+            inherited_route.validate(rt)
+        override = bot.model_override.strip() if bot else ""
+        if admitted and not override and inherited_route is None:
+            raise ValueError("Missing admitted worker route. Dispatch again.")
+        meta = rt._subagent_meta.get(child_id, {})
+        model = policy_model(rt, cfg, is_autonomous=is_autonomous, override=override, meta=meta, owner=child_id)
+        meta["model_id"] = model.route_id
+        return model
     if bot is not None and (override := bot.model_override.strip()):
         from .turn_model_router import resolve_model_or_tier
         model, _ = resolve_model_or_tier(rt, override, allow_fallback=True, is_autonomous=is_autonomous)

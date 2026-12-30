@@ -3,9 +3,14 @@ import { Intelligence } from '../Intelligence.tsx'
 import type { TabProps } from './shared'
 
 type Model = Awaited<ReturnType<NonNullable<TabProps['gateway']>['listModels']>>[number]
-type Provider = { id: string; name: string; models: Model[]; connected?: boolean; configured?: boolean; external?: boolean; split?: boolean }
+type Provider = {
+  id: string; name: string; models: Model[]; connected?: boolean; configured?: boolean;
+  external?: boolean; split?: boolean; quotaPct?: number; quotaResetAt?: number; advisory?: string;
+}
 const views = ['Accounts', 'API keys', 'Custom endpoints', 'Local models'] as const
 type View = typeof views[number]
+
+const PROVIDER_ID_ALIAS: Record<string, string> = { omlx_local: 'omlx', ollama_local: 'ollama' }
 
 // Catalog membership is not evidence of a login, a saved key, or a working route.
 function group(models: Model[], metadata: unknown) {
@@ -16,12 +21,16 @@ function group(models: Model[], metadata: unknown) {
       id: row.id, name: typeof row.label === 'string' && row.label || row.id, models: [],
       connected: typeof row.connected === 'boolean' ? row.connected : undefined,
       configured: typeof row.key_configured === 'boolean' ? row.key_configured : undefined,
-      external: row.flow === 'external' || row.inherited === true, split: row.split_sign_out === true
+      external: row.flow === 'external' || row.inherited === true, split: row.split_sign_out === true,
+      quotaPct: typeof row.quota_remaining_pct === 'number' ? row.quota_remaining_pct : undefined,
+      quotaResetAt: typeof row.quota_reset_at === 'number' ? row.quota_reset_at : undefined,
+      advisory: typeof row.plan_advisory === 'string' && row.plan_advisory ? row.plan_advisory : undefined,
     })
   }
   for (const model of models) {
-    const id = model.provider
-    if (!id) continue
+    const rawId = model.provider
+    if (!rawId) continue
+    const id = providers.has(rawId) ? rawId : (PROVIDER_ID_ALIAS[rawId] && providers.has(PROVIDER_ID_ALIAS[rawId]) ? PROVIDER_ID_ALIAS[rawId] : rawId)
     const provider: Provider = providers.get(id) ?? { id, name: model.providerLabel || id, models: [] }
     provider.models.push(model)
     providers.set(id, provider)
@@ -166,7 +175,8 @@ export default function Page({gateway,open}:TabProps) {
       {!loading && view === 'Accounts' && <>
         {!providers.length && <div className="ns-line"><p>Provider accounts unavailable.</p></div>}
         {providers.map(p => <div className="ns-line" key={p.id}>
-          <div><strong>{p.name}</strong>{p.name !== p.id && <small> · {p.id}</small>}<p>{p.connected === undefined ? 'Connection unknown' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}</p>
+          <div><strong>{p.name}</strong>{p.name !== p.id && <small> · {p.id}</small>}<p>{p.connected === undefined ? 'Connection unknown' : p.connected ? 'Connected' : 'Not connected'}{p.external && ' · Managed externally'}{typeof p.quotaPct === 'number' && ` · ${Math.round(p.quotaPct)}% left`}{p.quotaResetAt ? ` · resets ${new Date(p.quotaResetAt * 1000).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}</p>
+            {p.advisory && <p>{p.advisory}</p>}
             {!!p.models.length && <details><summary>Catalog models ({p.models.length})</summary>{p.models.map(m => <p key={m.id}>{m.label || m.id}</p>)}</details>}
           </div>
           {p.configured ? <button onClick={() => { show('API keys'); expand(p.id) }}>API keys</button> : !p.external && (p.connected ? <div>

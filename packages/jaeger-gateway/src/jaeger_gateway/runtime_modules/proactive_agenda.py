@@ -166,6 +166,7 @@ def autonomous_agenda_step(rt: Any, _payload: dict[str, Any]) -> dict[str, Any]:
             bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", "proactive_agenda")
             record_turn_telemetry(
                 rt,
+                reason="proactive", automatic=True,
                 model_id=str(bg_model_id),
                 prompt=item["brief"][:400],
                 result=res,

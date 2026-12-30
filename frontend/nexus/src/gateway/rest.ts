@@ -13,7 +13,7 @@
 //  - `PUT  /v1/models/routing {patch}` -> same shape (`routes_models.py:240-257`)
 //  - `GET  /health`                    -> `{ok, status, version, model, ...runtime_info}` (`routes_system_admin.py:58-81`)
 
-import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult } from './settings.ts';
+import { supportsPreferences, validPreferences, validBackup, validUsageAnalyticsInput, validUsageInsights, validPluginActionInput, validPluginSettingsResult, validProvidersActionInput, validProvidersSettingsResult } from './settings.ts';
 import type { MailStewardNativeProxy } from './mail-steward-auth.ts';
 import {
   toMailStewardDiscoveryResult,
@@ -230,6 +230,12 @@ export function toModelInfo(entry: unknown): ModelInfo | null {
   if(isRecord(u)&&typeof u.remaining_percent==='number'&&u.remaining_percent>=0&&u.remaining_percent<=100){
     model.usage={remaining_percent:u.remaining_percent};
     if(text(u.resets_at)) model.usage.resets_at=text(u.resets_at);
+    if(typeof u.five_hour_remaining_percent==='number'&&u.five_hour_remaining_percent>=0&&u.five_hour_remaining_percent<=100){
+      model.usage.five_hour_remaining_percent=u.five_hour_remaining_percent;
+    }
+    if(typeof u.weekly_remaining_percent==='number'&&u.weekly_remaining_percent>=0&&u.weekly_remaining_percent<=100){
+      model.usage.weekly_remaining_percent=u.weekly_remaining_percent;
+    }
   }
   const c=entry.capabilities;
   const strings=(v:unknown)=>Array.isArray(v)?v.filter((s):s is string=>typeof s==='string'):undefined;
@@ -1033,11 +1039,15 @@ export class RestClient {
         if (!validPluginActionInput(payload.action, input)) {
           throw new Error('Invalid plugins action input');
         }
+      } else if (tab === 'providers' && typeof payload.action === 'string') {
+        if (!validProvidersActionInput(payload.action, input)) {
+          throw new Error('Invalid providers action input');
+        }
       } else {
         throw new Error('Unsupported settings action');
       }
-    } else if (operation === 'read' && (tab === 'usage' || tab === 'plugins')) {
-      // Owner usage insights or plugin settings snapshot read via POST /v1/settings/read.
+    } else if (operation === 'read' && (tab === 'usage' || tab === 'plugins' || tab === 'providers')) {
+      // Owner usage insights, plugin, or provider settings snapshot read via POST /v1/settings/read.
     } else {
       if (!supportsPreferences(tab)) throw new Error('Unsupported settings tab');
       const validPatch = tab === 'sessions'
@@ -1055,9 +1065,11 @@ export class RestClient {
         ? validUsageInsights(data.result)
         : tab === 'plugins'
           ? validPluginSettingsResult(actionName, data.result)
-          : tab === 'sessions'
-            ? validSessionPreferences(data.result)
-            : validPreferences(tab, data.result);
+          : tab === 'providers'
+            ? validProvidersSettingsResult(actionName, data.result)
+            : tab === 'sessions'
+              ? validSessionPreferences(data.result)
+              : validPreferences(tab, data.result);
     if (data.ok !== true || !isRecord(data.result) || !validResult) {
       throw new GatewayHttpError('Settings response was not confirmed', 502);
     }
@@ -4162,6 +4174,8 @@ export class RestClient {
   planSummary() { return this.call<import('./types.ts').PlanSummary>('GET','/v1/intelligence/connections'); }
   planLogin() { return this.call<{url:string}>('POST','/v1/intelligence/connections',{provider_id:'chatgpt',action:'sign_in'}); }
   planLogout() { return this.call<{remote_revoked:boolean}>('DELETE','/v1/intelligence/connections/chatgpt'); }
+  grokLogin() { return this.call<{status:string;user_code?:string;verification_uri?:string;verification_uri_complete?:string;expires_at?:number}>('POST','/v1/intelligence/connections',{provider_id:'grok',action:'sign_in'}); }
+  grokLogout() { return this.call<{ok:boolean;status:string}>('DELETE','/v1/intelligence/connections/grok'); }
   planVerify() { return this.call<{ok:boolean}>('POST','/v1/intelligence/connections/chatgpt/qualify',{action:'verify'}); }
   planUsage() { return this.call<{by_provider:{provider_id:string;requests:number;tokens_in:number;tokens_out:number}[];active_reservations:number}>('GET','/v1/intelligence/usage'); }
   guidedLessons() { return this.call<{lessons:import('./types.ts').GuidedLesson[]}>('GET','/v1/onboarding/lessons'); }

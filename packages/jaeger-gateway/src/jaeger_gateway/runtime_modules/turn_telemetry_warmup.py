@@ -166,6 +166,11 @@ def record_turn_telemetry(
     elapsed_ms: int,
     session_id: str = "",
     client: Any = None,
+    reason: str = "chat",
+    assignment_id: str = "",
+    attempted_model: str = "",
+    fallback: bool = False,
+    automatic: bool = False,
 ) -> None:
     """Record per-turn token usage, latency, and prompt-cache health in `ModelUsageLedger`."""
     from jaeger_models.provider_telemetry import estimate_model_pricing
@@ -174,6 +179,16 @@ def record_turn_telemetry(
 
     try:
         verdict = str(result.get("verdict") or "").strip().lower()
+        origin = "automatic" if automatic else "user"
+        if result.get("native_skip") is True or verdict == "native_skip":
+            rt.model_ledger.record_native_skip(
+                origin=origin, reason=reason, assignment_id=assignment_id, duration_ms=elapsed_ms,
+            )
+            return
+        attempted = infer_model_provider(attempted_model or model_id)
+        served = str(result.get("served_model") or "")
+        if client is None and served and ":" in served:
+            model_id = served
         content = str(result.get("content") or "")
         provider = (
             estimate_model_pricing(model_id, client=client).provider
@@ -181,24 +196,35 @@ def record_turn_telemetry(
             else infer_model_provider(model_id)
         )
         cancelled = (
-            verdict == "loop_halted"
+            verdict in ("loop_halted", "cancelled", "canceled", "aborted")
             or content.lstrip().lower().startswith(("aborted:", "cancelled", "halted by e-stop"))
         )
         http_status = 500 if (not cancelled and verdict in ("error", "failed", "timeout")) else 200
         usage = result.get("usage") if isinstance(result.get("usage"), Mapping) else {}
-        prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0) or max(
-            1, len(prompt or "") // 4
-        )
+        estimate = not cancelled and http_status == 200
+        prompt_tokens = int(usage.get("prompt_tokens", usage.get("input_tokens")) or 0)
+        if estimate and not {"prompt_tokens", "input_tokens"}.intersection(usage):
+            prompt_tokens = max(1, len(prompt or "") // 4)
         cached_tokens = max(0, int(usage.get("cache_read_tokens") or usage.get("cached_tokens") or 0))
-        completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0) or max(
-            1, len(content) // 4
-        )
+        completion_tokens = int(usage.get("completion_tokens", usage.get("output_tokens")) or 0)
+        if estimate and not {"completion_tokens", "output_tokens"}.intersection(usage):
+            completion_tokens = max(1, len(content) // 4)
         latency = max(1, int(elapsed_ms))
         tps = round(completion_tokens / max(0.05, latency / 1000.0), 2)
         rt.model_ledger.record_call(
             model_id=model_id or "unknown",
             provider=provider,
             client=client,
+            origin=origin,
+            reason=reason,
+            assignment_id=assignment_id,
+            attempted_provider=attempted if attempted_model or client is None else provider,
+            provider_confirmed=client is not None or bool(served and ":" in served),
+            fallback=fallback or result.get("fallback_occurred") is True or bool(
+                served and attempted != "unknown" and provider != attempted and client is None
+            ),
+            outcome="cancelled" if cancelled else ("failed" if http_status >= 400 else "success"),
+            reasoning_tokens=int(usage.get("reasoning_tokens") or 0),
             prompt_tokens=prompt_tokens,
             cached_tokens=cached_tokens,
             completion_tokens=completion_tokens,

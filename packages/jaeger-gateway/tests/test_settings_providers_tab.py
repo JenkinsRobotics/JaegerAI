@@ -218,3 +218,68 @@ async def test_settings_providers_read_actions_and_roundtrip_persistence(tmp_pat
         assert r_del.status == 200
         assert (await r_del.json())["result"]["deleted"] is True
         assert (await r_del.json())["result"]["endpoints"] == []
+
+
+def test_subscription_pool_advisories_and_sanitized_quota_fields() -> None:
+    from jaeger_gateway.settings_providers import _sanitize_provider_row
+    from jaeger_models.intelligence_manager import evaluate_subscription_pools
+
+    now = 1_800_000_000.0
+    advisories = evaluate_subscription_pools(
+        [
+            {"provider_id": "chatgpt", "label": "ChatGPT", "billing_kind": "subscription", "status": "connected", "suspended": False, "quota_remaining_pct": 98.0, "quota_reset_at": now + 10 * 3600},
+            {"provider_id": "grok", "label": "Grok", "billing_kind": "subscription", "status": "connected", "suspended": False, "quota_remaining_pct": 22.0, "quota_reset_at": now + 24 * 3600},
+            {"provider_id": "gemini", "label": "Gemini", "billing_kind": "subscription", "status": "connected", "suspended": False, "quota_remaining_pct": 65.0, "quota_reset_at": now + 72 * 3600},
+            {"provider_id": "claude", "label": "Claude", "billing_kind": "subscription", "status": "connected", "suspended": True, "quota_remaining_pct": 0.0, "quota_reset_at": now + 3600},
+            {"provider_id": "omlx", "label": "oMLX", "billing_kind": "local", "status": "connected", "suspended": False, "quota_remaining_pct": 100.0, "quota_reset_at": None},
+        ],
+        [{"provider_id": "grok", "requests": 14, "tokens_in": 1000, "tokens_out": 500}],
+        now=now,
+    )
+    by_id = {a["provider_id"]: a for a in advisories}
+    assert "omlx" not in by_id
+    assert by_id["chatgpt"]["status"] == "underutilized"
+    assert by_id["grok"]["status"] == "low"
+    assert "ChatGPT" in by_id["grok"]["recommendation"]
+    assert by_id["grok"]["requests_24h"] == 14
+    assert by_id["gemini"]["status"] == "balanced"
+    assert by_id["claude"]["status"] == "exhausted"
+
+    row = _sanitize_provider_row(
+        {
+            "id": "codex",
+            "label": "OpenAI (ChatGPT OAuth)",
+            "connected": True,
+            "flow": "oauth",
+            "billing_kind": "subscription",
+            "quota_remaining_pct": 98.0,
+            "quota_reset_at": now + 3600,
+            "plan_advisory": "Plenty of unused headroom (98% left).",
+            "api_key": "must-never-appear",
+        },
+        set(),
+    )
+    assert row is not None
+    assert row["quota_remaining_pct"] == 98.0
+    assert row["plan_advisory"] == "Plenty of unused headroom (98% left)."
+    assert "api_key" not in row
+
+
+def test_subscription_provider_rows_and_google_ultra_discovery(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from jaeger_gateway.runtime_modules.model_visibility import (
+        discover_google_ultra_models,
+        subscription_provider_rows,
+    )
+
+    assert discover_google_ultra_models(tmp_path) == []
+    rt = SimpleNamespace(state_dir=tmp_path, xai_access=None, plan_access=None)
+    rows = subscription_provider_rows(rt, disconnected_ids={"grok"})
+    by_id = {r["id"]: r for r in rows}
+    assert {"codex", "agy-gemini", "agy-claude", "google-ai-ultra"}.issubset(by_id)
+    assert by_id["google-ai-ultra"]["connected"] is False
+    assert "quota_remaining_pct" not in by_id["google-ai-ultra"]
+    assert "plan_advisory" not in by_id["google-ai-ultra"]
+    if "grok" in by_id:
+        assert by_id["grok"]["connected"] is False
+        assert by_id["grok"]["disconnected"] is True

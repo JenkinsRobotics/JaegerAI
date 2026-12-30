@@ -168,6 +168,7 @@ def autonomous_goal_step(rt: Any, payload: dict[str, Any]) -> dict[str, Any]:
             bg_model_id = (rt._subagent_meta.get(str(res.get("agent_id") or "")) or {}).get("model_id", "autonomous")
             record_turn_telemetry(
                 rt,
+                reason="autodream", automatic=True,
                 model_id=str(bg_model_id),
                 prompt=prompt[:400],
                 result=res,

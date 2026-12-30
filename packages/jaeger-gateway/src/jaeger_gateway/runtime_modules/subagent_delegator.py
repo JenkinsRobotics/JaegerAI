@@ -261,6 +261,7 @@ def _record_subagent_telemetry_and_dossier(
         bg_model_id = (rt._subagent_meta.get(aid) or {}).get("model_id", clean_role)
         record_turn_telemetry(
             rt,
+            reason="delegation", automatic=True,
             model_id=str(bg_model_id),
             prompt=clean_task[:400],
             result=res,

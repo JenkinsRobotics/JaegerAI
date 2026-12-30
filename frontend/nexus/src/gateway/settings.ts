@@ -115,3 +115,40 @@ export function validPluginSettingsResult(action: string | null, value: unknown)
   if (Object.hasOwn(value, 'catalog_count') && (typeof value.catalog_count !== 'number' || !Number.isInteger(value.catalog_count) || value.catalog_count < 0)) return false;
   return true;
 }
+
+const PROVIDER_ACTIONS = new Set([
+  'connect',
+  'disconnect',
+  'sign_out',
+  'manage_key',
+  'add_endpoint',
+  'edit_endpoint',
+  'delete_endpoint',
+]);
+
+export function validProvidersActionInput(action: string, value: unknown): boolean {
+  if (!PROVIDER_ACTIONS.has(action) || !object(value) || hasSensitivePluginKey(value)) return false;
+  const keys = Object.keys(value);
+  if (action === 'connect' || action === 'disconnect' || action === 'sign_out' || action === 'manage_key') {
+    return keys.length === 1 && keys[0] === 'provider' && typeof value.provider === 'string' && value.provider.trim().length > 0 && value.provider.trim().length <= 64;
+  }
+  if (action === 'delete_endpoint') {
+    return keys.length === 1 && keys[0] === 'id' && typeof value.id === 'string' && value.id.trim().length > 0 && value.id.trim().length <= 64;
+  }
+  const allowed = new Set(['id', 'name', 'base_url', 'provider', 'enabled']);
+  if (!keys.every(k => allowed.has(k))) return false;
+  if (action === 'edit_endpoint' && (typeof value.id !== 'string' || !value.id.trim())) return false;
+  if (Object.hasOwn(value, 'enabled') && typeof value.enabled !== 'boolean') return false;
+  return (['id', 'name', 'base_url', 'provider'] as const).every(k => !Object.hasOwn(value, k) || typeof value[k] === 'string');
+}
+
+export function validProvidersSettingsResult(action: string | null, value: unknown): boolean {
+  if (!object(value) || hasSensitivePluginKey(value)) return false;
+  if (value.ok !== true) return false;
+  if (action !== null) {
+    if (typeof value.action !== 'string' || !PROVIDER_ACTIONS.has(value.action)) return false;
+    return !Object.hasOwn(value, 'endpoints') || Array.isArray(value.endpoints);
+  }
+  return Array.isArray(value.providers) && Array.isArray(value.endpoints) &&
+    value.providers.every(p => object(p) && typeof p.id === 'string' && p.id.trim().length > 0);
+}
