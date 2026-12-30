@@ -289,9 +289,46 @@ def delete_bot_profile(rt: Any, bot_id: str) -> dict[str, Any]:
     return {"ok": True, "deleted": True, "bot_id": str(bot_id).strip().lower()}
 
 
+def resolve_specialist_bot(rt: Any, bot_id: str) -> Any | None:
+    """Resolve an agent from BotRoster first, then fallback to canonical specialist/Nexus profile."""
+    from jaeger_orchestration import SpecialistBot
+    from ..agent_registry import resolve_agent_id
+    from .. import native_identity
+
+    raw = str(bot_id or "").strip()
+    if not raw:
+        return None
+    canonical = resolve_agent_id(raw)
+    roster = getattr(rt, "bot_roster", None)
+    if roster is not None:
+        bot = roster.get(canonical) or (roster.get(raw) if raw.lower() != canonical else None)
+        if bot is None and hasattr(roster, "list_bots"):
+            bot = next((b for b in roster.list_bots() if resolve_agent_id(b.bot_id) == canonical), None)
+        if bot is not None:
+            return bot
+    store = getattr(rt, "store", None)
+    loaded = native_identity.load(store, canonical) if canonical else None
+    if loaded is None and raw != canonical:
+        loaded = native_identity.load(store, raw)
+    if loaded is None:
+        return None
+    agent, _identity = loaded
+    return SpecialistBot(
+        bot_id=agent.agent_id,
+        name=agent.name,
+        specialty=agent.role or agent.description or "Specialist agent",
+        instructions=agent.discipline or "",
+        enabled=True,
+        builtin=not agent.agent_id.startswith("profile-"),
+        approval_level="ask_on_write" if agent.read_only else "workspace_sandbox",
+        backend="jaeger_loop",
+        kind="agent",
+    )
+
+
 def get_bot_messages(rt: Any, bot_id: str, *, limit: int = 80) -> dict[str, Any]:
     """Return direct 1-on-1 DM thread and live assignment state for a specialist bot."""
-    bot = rt.bot_roster.get(bot_id)
+    bot = resolve_specialist_bot(rt, bot_id)
     if bot is None:
         return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
     sid = ensure_bot_dm_session(rt, bot.bot_id)
@@ -431,7 +468,7 @@ def send_bot_dm(rt: Any, bot_id: str, payload: Mapping[str, Any]) -> dict[str, A
     """Send a direct 1-on-1 message to a specialist bot."""
     from .assignment_coordinator import coordinate_bots, run_assignment_worker
 
-    bot = rt.bot_roster.get(bot_id)
+    bot = resolve_specialist_bot(rt, bot_id)
     if bot is None:
         return {"ok": False, "error": f"Unknown bot '{bot_id}'"}
     if "action" in payload:

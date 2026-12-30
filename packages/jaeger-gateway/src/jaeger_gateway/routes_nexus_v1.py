@@ -569,11 +569,23 @@ def _register_session_with_agent_route(app: web.Application, *, store: Any, bot_
         resolved = resolve_agent_id(agent_id)
         title = str(body.get("title") or f"Chat · {agent_id}").strip()[:200]
         if resolved in ("jaeger", "default", "") or agent_id.lower() in ("jaeger", "default"):
-            meta = {"agent_id": "jaeger"}
+            meta = {"kind": "chat", "agent_id": "jaeger"}
+            canonical_id = "jaeger"
         else:
             meta = {"kind": "agent_chat", "bot_id": resolved, "agent_id": resolved}
+            canonical_id = resolved or agent_id
         sess = store.create_session(title=title, metadata=meta)
-        return web.json_response({"ok": True, "session": {**sess, "agent_id": resolved or agent_id}}, status=201)
+        return web.json_response(
+            {
+                "ok": True,
+                "session": {
+                    **sess,
+                    "agent_id": canonical_id,
+                    "requested_agent_id": agent_id,
+                },
+            },
+            status=201,
+        )
 
     app.router.add_post("/v1/sessions/with-agent", create_session_with_agent)
 

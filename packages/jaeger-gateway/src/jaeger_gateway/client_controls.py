@@ -124,15 +124,22 @@ def offline_model(model) -> bool:
     """A user-selected name alone is not evidence of an on-device route."""
     from pathlib import Path
 
-    from jaeger_models import OllamaModel, OpenAICompatModel, ReplayModel, is_cloud_model_id
+    from jaeger_models import OllamaModel, OpenAICompatModel, ReplayModel, StickyFallbackModel, is_cloud_model_id
+    from jaeger_models.llama_server import WarmLlamaServerModel
     from jaeger_models.local_engine import LlamaCppChatModel, MlxLocalModel, resolve_mlx_source
 
+    if isinstance(model, StickyFallbackModel):
+        legs = [model.primary, *getattr(model, "fallbacks", ())]
+        return bool(legs) and all(offline_model(leg) for leg in legs)
     if isinstance(model, OllamaModel) and model.declared_cloud:
         return False
     if isinstance(model, ReplayModel):
         return not is_cloud_model_id(model.name)
     if isinstance(model, LlamaCppChatModel):
         return True
+    if isinstance(model, WarmLlamaServerModel):
+        url = str(getattr(model, "base_url", "") or getattr(model, "_base_url", "") or "")
+        return bool(url) and local_model_endpoint(url)
     if isinstance(model, MlxLocalModel):
         source = resolve_mlx_source(model.model_id, model._state_dir)
         return (Path(source) / "config.json").is_file()

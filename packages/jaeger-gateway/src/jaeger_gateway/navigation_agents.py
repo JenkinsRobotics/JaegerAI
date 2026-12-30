@@ -2,6 +2,39 @@
 from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
 
 
+def _profile_rows(store) -> list[dict]:
+    if not hasattr(store, '_connect'):
+        return []
+    try:
+        with store._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='nexus_agent_profiles'"
+            ).fetchone()
+            if not exists:
+                return []
+            return [
+                {'id': str(r[0]), 'name': str(r[1])}
+                for r in db.execute('SELECT agent_id, name FROM nexus_agent_profiles ORDER BY rowid')
+                if r and r[0]
+            ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _roster_bots(runtime) -> list:
+    roster = getattr(runtime, 'bot_roster', None)
+    list_fn = getattr(roster, 'list_bots', None)
+    if not callable(list_fn):
+        return []
+    try:
+        return [
+            b for b in list_fn()
+            if getattr(b, 'enabled', True) and str(getattr(b, 'kind', 'agent') or 'agent') != 'runner'
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def read_agents(store, params, *, runtime) -> dict:
     if not isinstance(params, dict) or set(params) - {'agentId'}:
         raise ValueError
@@ -21,12 +54,31 @@ def read_agents(store, params, *, runtime) -> dict:
             result = load(store, key)
             if result:
                 return dict(agentId=key, overview=dict(name=result[0].name, style='Custom identity'))
+        for bot in _roster_bots(runtime):
+            if str(getattr(bot, 'bot_id', '') or '') == key:
+                overview = dict(
+                    name=str(getattr(bot, 'name', '') or key),
+                    instructions='Configured' if str(getattr(bot, 'instructions', '') or '').strip() else 'Not configured',
+                    actions=str(getattr(bot, 'specialty', '') or 'Roster agent'),
+                )
+                return dict(agentId=key, overview=overview)
         raise KeyError(key)
     # Specialist definitions have no host, default-profile or section binding.
+    agents = [
+        {'id': a.agent_id, 'machine': None, 'isDefault': None, 'section': None}
+        for a in BUILTIN_SPECIALIST_AGENTS
+    ]
+    seen = {a['id'] for a in agents}
+    for row in _profile_rows(store):
+        if row['id'] not in seen:
+            agents.append({'id': row['id'], 'machine': None, 'isDefault': None, 'section': None})
+            seen.add(row['id'])
+    for bot in _roster_bots(runtime):
+        bid = str(getattr(bot, 'bot_id', '') or '').strip()
+        if bid and bid not in seen:
+            agents.append({'id': bid, 'machine': None, 'isDefault': None, 'section': None})
+            seen.add(bid)
     return {
         'sections': [],
-        'agents': [
-            {'id': a.agent_id, 'machine': None, 'isDefault': None, 'section': None}
-            for a in BUILTIN_SPECIALIST_AGENTS
-        ],
+        'agents': agents,
     }

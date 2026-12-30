@@ -1137,7 +1137,9 @@ export class RestClient {
     chat:async(agentId:string,title?:string)=>{
       const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId,...(title?.trim()?{title:title.trim()}:{})});
       const session=toSessionSummary(r.session);
-      if(!session||!isRecord(r.session)||r.session.agent_id!==agentId)throw Error('Agent not confirmed');return session;
+      const confirmed = isRecord(r.session) && typeof r.session.agent_id === 'string' && Boolean(r.session.agent_id.trim()) &&
+        (r.session.agent_id === agentId || r.session.requested_agent_id === agentId);
+      if(!session||!confirmed)throw Error('Agent not confirmed');return session;
     },
     openPersistent:async(agentId:string)=>{
       const r=await this.call<Json>('POST','/v1/sessions/with-agent',{agent_id:agentId,persistent:true,canonical:true});

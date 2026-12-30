@@ -67,6 +67,10 @@ def worker_specialist(
             from .assignment_coordinator import enabled_specialist
 
             bot = enabled_specialist(rt, key)
+        if bot is None and (canonical_key.startswith("profile-") or key.startswith("profile-")):
+            from .bot_dm_service import resolve_specialist_bot
+
+            bot = resolve_specialist_bot(rt, canonical_key or key)
     if bot is not None and not bot.enabled:
         raise ValueError(f"Specialist {bot.bot_id} is disabled.")
     if admission:

@@ -198,19 +198,29 @@ def _execute_turn_inner(
             if character_id is not None and character_id != saved_character:
                 return unavailable("character")
             character_id = saved_character
-        # Earlier archive-home builds persisted the UI label as a specialist ID.
-        saved_agent = metadata.get("agent_id")
-        if (saved_agent == "jaeger" and metadata.get("kind") == "chat"
-                and not metadata.get("bot_id") and sid == getattr(rt.store, "dispatch_id", None)):
-            saved_agent = None
+        from ..agent_registry import resolve_agent_id
+
+        # Treat primary agent ("jaeger") sessions as owner primary sessions (not specialist lookups).
+        saved_agent = str(metadata.get("agent_id") or "").strip().lower()
+        if (
+            saved_agent in ("jaeger", "default")
+            and not metadata.get("bot_id")
+            and metadata.get("kind") not in ("agent_chat", "bot_dm")
+        ):
+            saved_agent = ""
         saved_agents = {
-            str(v).strip().lower() for v in (metadata.get("bot_id"), saved_agent) if v and v != "default"
+            resolve_agent_id(str(v).strip().lower())
+            for v in (metadata.get("bot_id"), saved_agent)
+            if v and str(v).strip().lower() != "default"
         }
         if sid.startswith("sess_bot_"):
-            saved_agents.add(sid.removeprefix("sess_bot_"))
+            saved_agents.add(resolve_agent_id(sid.removeprefix("sess_bot_")))
         if metadata.get("kind") in ("agent_chat", "bot_dm") and not saved_agents:
             return unavailable("agent")
-        agent_id = str(run_ctx_initial.get("agent_id") or "").strip().lower()
+        raw_req_agent = str(run_ctx_initial.get("agent_id") or "").strip().lower()
+        if raw_req_agent in ("jaeger", "default") and not saved_agents:
+            raw_req_agent = ""
+        agent_id = resolve_agent_id(raw_req_agent) if raw_req_agent else ""
         if agent_id:
             saved_agents.add(agent_id)
         if len(saved_agents) > 1 or "" in saved_agents:
@@ -232,6 +242,13 @@ def _execute_turn_inner(
     direct_bot = None
     if agent_id and getattr(rt, "bot_roster", None) is not None:
         direct_bot = rt.bot_roster.get(agent_id)
+        if direct_bot is None and hasattr(rt.bot_roster, "list_bots"):
+            from ..agent_registry import resolve_agent_id
+
+            direct_bot = next(
+                (b for b in rt.bot_roster.list_bots() if resolve_agent_id(b.bot_id) == agent_id),
+                None,
+            )
         if direct_bot is not None and (
             not getattr(direct_bot, "enabled", True) or getattr(direct_bot, "backend", "jaeger_loop") == "acp"
         ):
@@ -250,6 +267,13 @@ def _execute_turn_inner(
             client_controls,
             disabled_tools=tuple(sorted(set(client_controls.disabled_tools).union(direct_bot.disabled_tools))),
         )
+    if (
+        active_agent is not None
+        and getattr(active_agent, "read_only", False)
+        and direct_bot is None
+        and not client_controls.read_only_tools
+    ):
+        client_controls = replace(client_controls, read_only_tools=True)
     client_restricted = not client_controls.tools_enabled or client_controls.read_only_tools or bool(client_controls.disabled_tools)
     owner_actions = share_owner_context and not client_restricted and not offline
     settings = rt.store.awake.chat_settings() if share_owner_context else {}

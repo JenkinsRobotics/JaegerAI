@@ -102,7 +102,16 @@ def register_agent_profile_routes(app: web.Application, store: GatewayStore) -> 
                 and is_owner_actor(request) and '*' in request.get(SCOPES_KEY, ())):
             roster = json.loads(response.body)
             if roster.get('ok') is True and isinstance(roster.get('agents'), list):
-                roster['agents'].extend(await asyncio.to_thread(_profiles, store))
+                seen = {
+                    str(row.get('agent_id') or row.get('id') or '').strip()
+                    for row in roster['agents']
+                    if isinstance(row, dict)
+                }
+                for profile in await asyncio.to_thread(_profiles, store):
+                    pid = str(profile.get('agent_id') or '').strip()
+                    if pid and pid not in seen:
+                        roster['agents'].append(profile)
+                        seen.add(pid)
                 response.text = json.dumps(roster)
                 response.headers['Cache-Control'] = 'private, no-store'
         return response
