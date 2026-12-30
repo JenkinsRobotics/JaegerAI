@@ -26,15 +26,24 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
   const [branches,setBranches]=useState<LineageRow[]|null>(null);
   const [message,report]=useState('');
   const pop=useRef<HTMLDivElement>(null),strip=useRef<HTMLDivElement>(null);
-  const tabs=opened.includes(id)?opened:[...opened,id];
+  const validOpened=opened.filter(Boolean);
+  const tabs=id?(validOpened.includes(id)?validOpened:[...validOpened,id]):validOpened;
   const current=state.sessions.find(s=>s.sessionId===id);
   const active=()=>strip.current?.querySelector<HTMLElement>('[aria-selected=true]');
   const close=()=>pop.current?.hidePopover();
   useLayoutEffect(()=>{
     pop.current?.setAttribute('popover','auto');
-    close();openChatTabs.open(id);
+    close();
+    if(id)openChatTabs.open(id);
     active()?.scrollIntoView({block:'nearest',inline:'nearest'});
   },[id]);
+  useEffect(()=>{
+    if(!state.sessionsLoaded)return;
+    const known=new Set(state.sessions.map(s=>s.sessionId));
+    for(const key of validOpened){
+      if(key!==id&&!known.has(key))openChatTabs.close(key);
+    }
+  },[state.sessionsLoaded,state.sessions,id,validOpened]);
   useEffect(()=>{
     const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&pop.current?.matches(':popover-open')){
       e.preventDefault();e.stopImmediatePropagation();close();active()?.focus();

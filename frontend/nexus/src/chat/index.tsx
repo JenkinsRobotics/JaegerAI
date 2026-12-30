@@ -259,7 +259,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   }, [controller]);
 
   useEffect(()=>{
-    if(!chatRequest||controller.getState().pending)return;
+    if(!chatRequest)return;
     closeDrawer();
     if(chatRequest.sid)void controller.selectSession(chatRequest.sid);
     else void controller.newSession();
@@ -483,6 +483,18 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   );
   const activeSessionTitle = activeSession?.title || 'Jaeger Session';
   const activeSessionWorkspace = activeSession?.workspace ?? null;
+  const activeAgentName = useMemo(() => {
+    if (activeSession?.isGroup) return activeSession.title || 'Group Chat';
+    const aid = (activeSession?.agentId || '').trim();
+    if (!aid || aid === 'jaeger' || aid === 'default') return name;
+    return aid.replace(/[_-]+/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }, [activeSession, name]);
+  const activeWorkspaceShort = useMemo(() => {
+    const p = (activeSessionWorkspace || state.health?.workspaceCwd || '').trim();
+    if (!p) return '';
+    const parts = p.replace(/\/+$/, '').split('/');
+    return parts[parts.length - 1] || p;
+  }, [activeSessionWorkspace, state.health?.workspaceCwd]);
 
   useEffect(() => {
     if (state.sessionId) {
@@ -619,19 +631,26 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           <ContextMeter state={state} controller={controller} disabled={offline} open={contextOpen}
             setOpen={setContextOpen} onOpenRewind={() => setRewindOpen(true)} />
         </header>
-        {!empty && (
+        {(state.sessionId || !empty) && (
           <div className="nx-chat-agent-pill-wrap">
-            <button type="button" className="nx-chat-agent-pill" onClick={toggleRight} title="Toggle agent Overview">
+            <button type="button" className="nx-chat-agent-pill" onClick={toggleRight} title={`Active agent: ${activeAgentName}${activeWorkspaceShort ? ` · Workspace: ${activeWorkspaceShort}` : ''}`}>
               <img src="jaeger-mark.svg" alt="" width={18} height={18} />
-              <span>{name}</span>
+              <span>{activeAgentName}</span>
+              {activeWorkspaceShort && <span className="nx-chat-agent-pill-ws">· {activeWorkspaceShort}</span>}
             </button>
           </div>
         )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
-        {empty && state.loadingHistory ? <div role="status" className="nx-chat-empty">Loading conversation…</div> : showWelcome ? <Welcome name={name} /> : (
+        {!state.sessionId && !state.sessionsLoaded && !startBlank ? (
+          <div role="status" className="nx-chat-empty">Opening workspace…</div>
+        ) : empty && state.loadingHistory ? (
+          <div role="status" className="nx-chat-empty">Loading conversation…</div>
+        ) : showWelcome ? (
+          <Welcome name={activeAgentName} />
+        ) : (
           <Transcript
             onOpenBotSession={(botId, targetSessionId) => { void controller.openPersistentAgentSession(botId, targetSessionId); }}
-            agentName={name}
+            agentName={activeAgentName}
             state={state}
             activeSubagents={activeSubagents}
             onStopSubagent={stopSubagent}
@@ -651,7 +670,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         )}
         <div className="nx-composer-fade" aria-hidden="true" />
         <Composer
-          agentName={name}
+          agentName={activeAgentName}
           focusRef={composer}
           simple={simple}
           api={controller.gateway.composer}
@@ -659,7 +678,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
           onDefault={() => controller.followDefault()}
           state={state}
           disabled={offline}
-          holdSend={!state.sessionId && !(initialRequest.current || startBlank)}
+          holdSend={!state.sessionId && !state.sessionsLoaded && !(initialRequest.current || startBlank)}
           onSend={(text, images, inputId) => {
             triggerIOSHaptic('light');
             return controller.send(text, images, inputId);

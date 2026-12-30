@@ -52,6 +52,8 @@ export class ChatController {
   private pendingClearSessions = new Set<string>();
   private started = false;
   private startPromise: Promise<void> | null = null;
+  private userNavigated = false;
+  private creatingSession: Promise<SessionSummary | null> | null = null;
 
   constructor(gateway: Gateway, options: ChatControllerOptions = {}) {
     this.gateway = gateway;
@@ -148,7 +150,11 @@ export class ChatController {
       () => this.dispatch({ type: 'connection', state: 'open' }),
       () => this.dispatch({ type: 'connection', state: 'closed' }),
     );
-    await Promise.all([this.refreshHealth(), this.refreshSessions(), this.refreshModels(), this.refreshRouting()]);
+    // Do not block initial chat selection on slow model-provider enumeration.
+    const bgHealth = this.refreshHealth();
+    const bgModels = this.refreshModels();
+    const bgRouting = this.refreshRouting();
+    await this.refreshSessions();
     const interval = this.options.healthIntervalMs ?? 15_000;
     if (!this.started) return;
     if (interval > 0) this.healthTimer = setInterval(() => {
@@ -158,13 +164,57 @@ export class ChatController {
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.syncVisibleSessions);
     if (typeof window !== 'undefined') window.addEventListener('focus', this.syncVisibleSessions);
 
-    if (this.options.startBlank && !this.state.sessionId) return;
-    const current = this.state.sessionId;
-    if (current) { await this.selectSession(current); return; } // a session id given by the host is trusted even if the list has not caught up
-    const latest = this.state.sessions.find(s => s.isDispatch && !s.archived)
-      ?? [...this.state.sessions].sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (latest) { await this.selectSession(latest.sessionId); return; }
-    if (this.state.sessionsLoaded) await this.newSession(undefined, true); // an empty account: start a first conversation and keep anything typed while it opened
+    if (this.options.startBlank && !this.state.sessionId) {
+      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+      return;
+    }
+    if (this.userNavigated || this.state.sessionId) {
+      const current = this.state.sessionId;
+      if (current) await this.selectSession(current);
+      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+      return;
+    }
+    let startView: 'new' | 'last' | null = null;
+    try {
+      const sessCfg = await (this.gateway as unknown as { getSettingsSection?: (id: string) => Promise<Record<string, unknown>> }).getSettingsSection?.('sessions');
+      if (sessCfg?.start_view === 'new' || sessCfg?.start_view === 'last') startView = sessCfg.start_view;
+    } catch {
+      // ignore if settings API unavailable
+    }
+    if (this.userNavigated || this.state.sessionId) {
+      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+      return;
+    }
+    if (startView === 'new') {
+      // Respect user preference: stay on a clean, working blank New Chat ready to send immediately.
+      void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+      return;
+    }
+    if (startView === 'last' && typeof window !== 'undefined') {
+      try {
+        const lastId = window.localStorage.getItem('jaeger.nexus.lastSessionId') || '';
+        const match = lastId ? this.state.sessions.find((s) => s.sessionId === lastId && !s.archived) : undefined;
+        if (match) {
+          await this.selectSession(match.sessionId);
+          void Promise.allSettled([bgHealth, bgModels, bgRouting]);
+          return;
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+    // Deterministic fallback: primary Jaeger/Ares dispatch home -> primary non-agent chat -> fresh chat.
+    // Never silently jump into an unrelated specialist agent's thread.
+    const primary = this.state.sessions.find((s) => s.isDispatch && !s.archived)
+      ?? [...this.state.sessions]
+        .filter((s) => !s.archived && !s.isGroup && (!s.agentId || s.agentId === 'jaeger' || s.agentId === 'default'))
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (primary) {
+      await this.selectSession(primary.sessionId);
+    } else if (this.state.sessionsLoaded) {
+      await this.newSession(undefined, true);
+    }
+    void Promise.allSettled([bgHealth, bgModels, bgRouting]);
   }
 
   /** Gateway events carry the session when the client knows it; otherwise they belong to the open session. */
@@ -363,7 +413,13 @@ export class ChatController {
   /** Switch to a session: paint recent rows immediately while resubscribing to live history. */
   async selectSession(sessionId: string): Promise<void> {
     if (!sessionId) return;
+    this.userNavigated = true;
     if (!this.state.sessionId) composerDraftStore.adopt(sessionId);
+    try {
+      if (typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', sessionId);
+    } catch {
+      // ignore storage errors
+    }
     const preview = this.state.sessionId === sessionId ? this.state.rows : this.previews.get(sessionId)?.rows;
     this.dispatch({ type: 'session.selected', sessionId, preview, loading: true });
     void this.refreshSessionMode(sessionId);
@@ -396,24 +452,41 @@ export class ChatController {
   }
 
   async newSession(title?: string, adoptEarly = false): Promise<SessionSummary | null> {
-    try {
-      const session = await this.gateway.createSession(title);
-      if (adoptEarly) composerDraftStore.adopt(session.sessionId);
-      this.dispatch({ type: 'session.added', session });
-      this.dispatch({ type: 'session.selected', sessionId: session.sessionId });
-      this.dispatch({ type: 'history', messages: [], sessionId: session.sessionId });
-      void this.refreshRouting(session.sessionId);
-      await this.refreshSessions();
-      return session;
-    } catch (e) {
-      this.dispatch({ type: 'error', message: `Could not start a new chat: ${errorMessage(e)}` });
-      return null;
-    }
+    if (this.creatingSession) return this.creatingSession;
+    this.userNavigated = true;
+    const job = (async () => {
+      try {
+        const session = await this.gateway.createSession(title);
+        this.sessionSeq++;
+        if (adoptEarly) composerDraftStore.adopt(session.sessionId);
+        try {
+          if (typeof window !== 'undefined') window.localStorage.setItem('jaeger.nexus.lastSessionId', session.sessionId);
+        } catch {
+          // ignore storage errors
+        }
+        this.dispatch({ type: 'session.added', session });
+        this.dispatch({ type: 'session.selected', sessionId: session.sessionId });
+        this.dispatch({ type: 'history', messages: [], sessionId: session.sessionId });
+        void this.refreshSessionMode(session.sessionId);
+        void this.refreshRouting(session.sessionId);
+        void this.openSession(session.sessionId);
+        await this.refreshSessions();
+        return session;
+      } catch (e) {
+        this.dispatch({ type: 'error', message: `Could not start a new chat: ${errorMessage(e)}` });
+        return null;
+      } finally {
+        this.creatingSession = null;
+      }
+    })();
+    this.creatingSession = job;
+    return job;
   }
 
   async startDirectSession(agentId:string,title:string) {
     const nav=this.gateway.navigation;
-    if (!nav || this.state.pending) throw Error('Chat unavailable');
+    if (!nav) throw Error('Chat unavailable');
+    this.userNavigated = true;
     const session=await nav.chat(agentId,title);
     if (session.isHome || session.isGroup || session.isDispatcher || session.isDispatch) throw Error('Expected separate session');
     this.dispatch({type:'session.added',session});
@@ -422,7 +495,8 @@ export class ChatController {
 
   async startWithAgent(agentIds:string[],title?:string,locks?:Record<string,string>){
     const nav=this.gateway.navigation;
-    if(!nav||this.state.pending)throw Error('Chat unavailable');
+    if(!nav)throw Error('Chat unavailable');
+    this.userNavigated = true;
     const session=title?await nav.createGroup(title,agentIds,locks):await nav.chat(agentIds[0]);
     this.dispatch({type:'session.added',session});
     await this.selectSession(session.sessionId);
@@ -678,9 +752,8 @@ export class ChatController {
   async send(text: string, images?: string[], clientInputId?: string): Promise<boolean> {
     const prompt = text.trim();
     if (!prompt) return false;
-    // Startup still shows Untitled until the primary chat is selected. Creating another chat here
-    // sends the turn somewhere the person is not looking, and the draft vanishes on session.resume.
-    if (!this.state.sessionId && !this.options.startBlank) return false;
+    // Allow sending immediately when on a working blank New Chat (startBlank or after startup loaded).
+    if (!this.state.sessionId && !this.options.startBlank && !this.state.sessionsLoaded) return false;
     const sessionId = await this.ensureSession();
     if (!sessionId) return false;
     const id = `local-${++this.localSeq}`;

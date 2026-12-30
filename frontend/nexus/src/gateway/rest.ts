@@ -2315,7 +2315,8 @@ export class RestClient {
     if(isRecord(data.status_metrics))out.statusMetrics=Object.fromEntries(Object.entries(data.status_metrics).filter((entry):entry is [string,string]=>typeof entry[1]==='string'));
     if (text(data.autonomy_mode)) out.autonomyMode = text(data.autonomy_mode);
     if (typeof data.unread_notifications==='number'&&Number.isSafeInteger(data.unread_notifications)&&data.unread_notifications>=0) out.unreadNotifications=data.unread_notifications;
-    if (text(data.workspace_cwd)) out.workspaceCwd=text(data.workspace_cwd);
+    const wsCwd = text(data.workspace_cwd) || text(data.workspace);
+    if (wsCwd) out.workspaceCwd = wsCwd;
     if (text(data.sandbox)) out.sandbox = text(data.sandbox);
     return out;
   }

@@ -438,8 +438,15 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return next.turnState === 'running' || next.turnState === 'recovering' ? { ...next, turnState: null } : next;
     }
 
-    case 'sessions.loaded':
-      return { ...state, sessions: action.sessions, sessionsLoaded: true };
+    case 'sessions.loaded': {
+      // Preserve an open canonical specialist DM (e.g. sess_bot_*) even if /v1/sessions omits internal DMs.
+      const active = state.sessionId ? state.sessions.find((s) => s.sessionId === state.sessionId) : undefined;
+      const merged =
+        active && !action.sessions.some((s) => s.sessionId === active.sessionId)
+          ? [active, ...action.sessions]
+          : action.sessions;
+      return { ...state, sessions: merged, sessionsLoaded: true };
+    }
 
     case 'session.added':
       return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };

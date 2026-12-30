@@ -246,9 +246,21 @@ export function ConversationRail({
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [agentsOpen, setAgentsOpen] = useState(true);
-  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(true);
   const [peerOpenMap, setPeerOpenMap] = useState<Record<string, boolean>>({});
   const [peerOlderOpen, setPeerOlderOpen] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!selectedId) return;
+    const sel = sessions.find((s) => s.sessionId === selectedId);
+    if (!sel) return;
+    const aid = (sel.agentId || '').trim();
+    if (!aid || aid === 'jaeger' || aid === 'default') {
+      setAgentOpen(true);
+    } else {
+      setPeerOpenMap((prev) => (prev[aid] ? prev : { ...prev, [aid]: true }));
+    }
+  }, [selectedId, sessions]);
   const [olderOpen, setOlderOpen] = useState(false);
   const [showAllSessions, setShowAllSessions] = useState(false);
   const [statusFilter, setStatusFilter] = useState<SessionBucketFilter>('all');
