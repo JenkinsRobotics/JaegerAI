@@ -59,12 +59,47 @@ def _bot_sandbox_profile(rt: Any, folder: str = "") -> SandboxProfile:
     return SandboxProfile(workspace=ws, allow_network=True, read_only_default=False)
 
 
-def _routine_profile(rt: Any, folder: str) -> SandboxProfile:
+def _routine_profile(rt: Any, folder: str, *, trigger_type: str = "") -> SandboxProfile:
+    from jaeger_contracts import AutonomyMode
+
     root = Path(rt.workspace).resolve(strict=True)
-    target = (root / Path(folder).expanduser()).resolve()
-    if not target.is_relative_to(root) or not target.is_dir():
-        raise ValueError('Invalid routine workspace')
-    return SandboxProfile(workspace=target, allow_network=False, read_only_default=True)
+    allowed_roots = [root]
+    src_root = getattr(rt, "_runtime_source_root", None)
+    if src_root is not None:
+        try:
+            allowed_roots.append(Path(src_root).resolve(strict=True))
+        except OSError:
+            logger.debug("Could not resolve runtime source root in _routine_profile", exc_info=True)
+    store = getattr(rt, "store", None)
+    if store is not None:
+        try:
+            from ..projects_repo import ProjectsRepository
+
+            for proj in ProjectsRepository(store).list_projects():
+                rp = str(proj.get("root_path") or "").strip()
+                if rp:
+                    allowed_roots.append(Path(rp).expanduser().resolve(strict=True))
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not load project roots for routine profile", exc_info=True)
+
+    raw_folder = Path(folder).expanduser()
+    target = (raw_folder if raw_folder.is_absolute() else (root / raw_folder)).resolve()
+    if not target.is_dir() or not any(target.is_relative_to(r) for r in allowed_roots):
+        raise ValueError("Invalid routine workspace")
+
+    # Honor Jaeger's existing smart-approval / owner_autonomy policy instead of a redundant read-only muzzle.
+    # Untrusted external webhooks or missing owner_autonomy / ask_on_write stay fail-closed read-only.
+    is_external_webhook = str(trigger_type or "").strip().lower() == "webhook"
+    grants = getattr(rt, "authorized_grants", None)
+    owner_autonomy = False
+    if grants is not None and callable(getattr(grants, "get_settings", None)):
+        try:
+            owner_autonomy = bool(grants.get_settings().owner_autonomy)
+        except Exception:  # noqa: BLE001
+            logger.debug("Could not read authorized_grants in _routine_profile", exc_info=True)
+    mode = getattr(rt, "_autonomy_mode", AutonomyMode.WORKSPACE_SANDBOX)
+    allow_writes = owner_autonomy and (not is_external_webhook) and mode != AutonomyMode.ASK_ON_WRITE
+    return SandboxProfile(workspace=target, allow_network=allow_writes, read_only_default=not allow_writes)
 
 
 def dispatch_routine_run(
@@ -83,8 +118,9 @@ def dispatch_routine_run(
     prompt = rt.routines.render_run_prompt(routine)
     if trigger_payload:
         prompt += f"\n\n[Trigger payload]\n{str(dict(trigger_payload))[:1500]}"
+    effective_trigger = str(trigger_type or getattr(routine, "trigger_type", "") or "").strip().lower()
     try:
-        profile = _routine_profile(rt, routine.folder or '')
+        profile = _routine_profile(rt, routine.folder or '', trigger_type=effective_trigger)
         if routine.deliver_to not in ('main_chat', 'bot_dm', 'silent', 'channel'):
             raise ValueError
         if routine.deliver_to == 'channel' and (
@@ -96,7 +132,6 @@ def dispatch_routine_run(
         rt.routines.record_outcome(routine.routine_id, 'blocked_scope')
         return {'ok': False, 'error': 'invalid_routine_scope'}
     sid = ensure_bot_dm_session(rt, routine.bot_id)
-    effective_trigger = str(trigger_type or getattr(routine, "trigger_type", "") or "").strip().lower()
     effective_chain_id = str(chain_id or "").strip()
     if effective_trigger in ("webhook", "event"):
         if not effective_chain_id:

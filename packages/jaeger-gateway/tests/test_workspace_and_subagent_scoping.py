@@ -106,3 +106,34 @@ def test_interactive_subagent_capped_at_workspace_sandbox_even_when_main_agent_i
         assert loop._tools._workspace == child_dir.resolve()
     finally:
         rt.close()
+
+
+def test_routine_profile_honors_owner_autonomy_and_smart_approvals_instead_of_hardcoded_readonly(
+    tmp_path: Path, monkeypatch,
+):
+    from jaeger_gateway.runtime_modules.grokbot_team_service import _routine_profile
+
+    monkeypatch.setenv("JAEGER_DISABLE_INTEGRATIONS", "1")
+    monkeypatch.setenv("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS", "1")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=ws, portable_core=True)
+    try:
+        # With owner_autonomy enabled + smart approvals (workspace_sandbox), scheduled routines can write
+        rt.authorized_grants.update_settings(owner_autonomy=True)
+        rt._autonomy_mode = AutonomyMode.WORKSPACE_SANDBOX
+        p_sched = _routine_profile(rt, "", trigger_type="schedule")
+        assert p_sched.read_only_default is False
+        assert p_sched.allow_network is True
+
+        # Untrusted external webhooks stay fail-closed read-only
+        p_hook = _routine_profile(rt, "", trigger_type="webhook")
+        assert p_hook.read_only_default is True
+        assert p_hook.allow_network is False
+
+        # ask_on_write stays read-only
+        rt._autonomy_mode = AutonomyMode.ASK_ON_WRITE
+        p_ask = _routine_profile(rt, "", trigger_type="schedule")
+        assert p_ask.read_only_default is True
+    finally:
+        rt.close()
