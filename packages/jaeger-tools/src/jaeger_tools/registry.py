@@ -44,10 +44,24 @@ from .process_feedback import failed_process
 import logging
 logger = logging.getLogger(__name__)
 _owner_approved_call: ContextVar[bool] = ContextVar("jaeger_owner_approved_call", default=False)
+_direct_owner_order: ContextVar[bool] = ContextVar("jaeger_direct_owner_order", default=False)
 
 
 def is_owner_approved_call() -> bool:
     return bool(_owner_approved_call.get())
+
+
+def is_direct_owner_order() -> bool:
+    return bool(_direct_owner_order.get())
+
+
+@contextmanager
+def bind_direct_owner_order(enabled: bool = True):
+    token = _direct_owner_order.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _direct_owner_order.reset(token)
 
 ToolHandler = Callable[[Mapping[str, Any]], ToolResult]
 ApprovalHandler = Callable[[ActionProposal, PolicyVerdict], bool]
@@ -451,8 +465,17 @@ class ToolRegistry:
                 metadata={"decision": "deny"},
             )
         owner_approved = False
+        direct_owner_turn = (
+            is_direct_owner_order()
+            and not self._proposal_context.get("bot_id")
+            and not getattr(self._sandbox, "workspace_only", False)
+            and self._autonomy_mode != AutonomyMode.ASK_ON_WRITE
+        )
         if self._policy is not None:
             effective_session = session_id if session_id != "default" else (current_tool_session() or session_id)
+            prop_ctx = dict(self._proposal_context)
+            if direct_owner_turn:
+                prop_ctx["direct_owner_order"] = True
             proposal = ActionProposal(
                 tool_name=spec.name,
                 arguments=args,
@@ -463,9 +486,11 @@ class ToolRegistry:
                 autonomy_mode=self._autonomy_mode,
                 tool_source=spec.source,
                 sandboxed=effective_sandboxed,
-                context=dict(self._proposal_context),
+                context=prop_ctx,
             )
             verdict = self._policy.evaluate(proposal)
+            if verdict.decision == DecisionKind.ALLOW and verdict.granted_by == "smart_approver":
+                owner_approved = True
             if verdict.decision == DecisionKind.REQUIRE_APPROVAL and self._approval_handler is not None:
                 approved = False
                 try:
@@ -540,7 +565,17 @@ class ToolRegistry:
                     cand = (self._workspace / Path(raw_cwd).expanduser()).resolve()
                 except (OSError, RuntimeError, ValueError):
                     return ToolResult("shell", False, error="Cannot resolve the working directory. Command did not run.")
-                allow_outside = not restricted and (self._autonomy_mode == AutonomyMode.FULL_ACCESS or unsandboxed)
+                direct_allowed = (
+                    is_direct_owner_order()
+                    and not self._proposal_context.get("bot_id")
+                    and self._autonomy_mode != AutonomyMode.ASK_ON_WRITE
+                )
+                allow_outside = not restricted and (
+                    self._autonomy_mode == AutonomyMode.FULL_ACCESS
+                    or unsandboxed
+                    or is_owner_approved_call()
+                    or direct_allowed
+                )
                 in_extra = (not restricted) and any(
                     cand == root or cand.is_relative_to(root) for root in self._extra_writable_roots
                 )
@@ -558,6 +593,8 @@ class ToolRegistry:
             backend = ""
             if self._sandbox is not None and not unsandboxed:
                 extra_roots = () if restricted else self._extra_writable_roots
+                if not restricted and run_cwd != self._workspace and self._workspace not in extra_roots:
+                    extra_roots = (*extra_roots, self._workspace)
                 profile = SandboxProfile(
                     workspace=self._workspace if restricted else run_cwd,
                     writable_roots=extra_roots,

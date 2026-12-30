@@ -172,6 +172,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
         self._playback_ended_at = 0.0
         self._play_deadline_mono = 0.0
         self.no_aec_cooldown_s = 0.75
+        self._tap_token = object()
         self._play_epoch = 0
         self._last_input_cb_at = 0.0
         self._input_callbacks = 0
@@ -293,17 +294,27 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
             self._play_fmt = None
             self._vp_active = False
             self._split_audio_routing = False
+            self._tap_token = object()
+            if hasattr(self, "_play_q"):
+                self._invalidate_playback_locked(time.monotonic())
+            self._pending_player_stop = None
             self._pending_cbs.clear()
-        try:
-            if player is not None:
-                player.stop()
-            if play_engine is not None:
-                play_engine.stop()
-            if engine is not None:
+        # Playback failures must never prevent microphone shutdown.
+        for device in (player, play_engine):
+            if device is not None:
+                try:
+                    device.stop()
+                except Exception:  # noqa: BLE001
+                    logger.warning("Playback stop failed", exc_info=True)
+        if engine is not None:
+            try:
                 engine.inputNode().removeTapOnBus_(0)
+            except Exception:  # noqa: BLE001
+                logger.warning("Input tap removal failed", exc_info=True)
+            try:
                 engine.stop()
-        except Exception:  # noqa: BLE001
-            logger.debug("Suppressed exception", exc_info=True)
+            except Exception:  # noqa: BLE001
+                logger.warning("Input engine stop failed", exc_info=True)
 
     def start(self) -> dict[str, Any]:
         """Start full-duplex audio, routing Jaeger's voice to Mac internal speakers without ducking other audio."""
@@ -337,7 +348,11 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
         #      macOS VoiceProcessingIO volume ducking on Safari / external monitor audio.
         use_split = bool(target_out_id is not None and sys_default_out is not None and target_out_id != sys_default_out)
 
+        tap_token = self._tap_token
+
         def _tap_block(buffer: Any, _when: Any) -> None:
+            if tap_token is not self._tap_token:
+                return
             try:
                 self._on_input_buffer(buffer)
             except Exception as exc:  # noqa: BLE001
@@ -568,24 +583,7 @@ class NativeFullDuplexAudio(NativeDuplexPlaybackMixin):
             self._play_worker.join(timeout=1.5)
         if self._watchdog_thread is not None and self._watchdog_thread.is_alive() and self._watchdog_thread is not threading.current_thread():
             self._watchdog_thread.join(timeout=1.5)
-        try:
-            if self._player is not None:
-                self._player.stop()
-            if self._play_engine is not None:
-                self._play_engine.stop()
-            if self._engine is not None:
-                self._engine.inputNode().removeTapOnBus_(0)
-                self._engine.stop()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("stop: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
-            print(f"[avaudio-duplex] stop warning: {exc}", file=sys.stderr)
-        finally:
-            self._engine = None
-            self._play_engine = None
-            self._player = None
-            self._play_fmt = None
-            self._vp_active = False
-            self._split_audio_routing = False
+        self._teardown_engines_only()
 
     def status(self) -> dict[str, Any]:
         return {

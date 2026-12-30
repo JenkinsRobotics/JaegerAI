@@ -28,7 +28,7 @@ from jaeger_contracts import ModelProfile
 
 from .antigravity_cli import find_agy_binary
 from .http_transport import ModelCallCancelled
-from .providers import _emit_delta, check_cancelled
+from .providers import PartialModelStreamError, _emit_delta, check_cancelled
 from .structured_tools import ToolTagStreamFilter
 
 logger = logging.getLogger(__name__)
@@ -178,7 +178,7 @@ class AntigravityAcpClient:
                     cancelled_sent = True
                     try:
                         self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session_id}})
-                    except OSError:
+                    except (OSError, RuntimeError):
                         logger.debug("Could not send ACP session/cancel", exc_info=True)
                 self.close()
                 check_cancelled(cancel_event)
@@ -285,9 +285,11 @@ class AntigravityAcpClient:
                 sid = self._open_session(model_slug=model_slug, timeout_s=timeout_s, cancel_event=cancel_event)
 
             chunks: list[str] = []
+            emitted_visible = False
             stream_filter = ToolTagStreamFilter(enabled=suppress_tool_tags)
 
             def _handle_update(params: Mapping[str, Any]) -> None:
+                nonlocal emitted_visible
                 upd = params.get("update")
                 if not isinstance(upd, Mapping):
                     return
@@ -300,6 +302,7 @@ class AntigravityAcpClient:
                     chunks.append(text)
                     visible = stream_filter.feed(text)
                     if visible:
+                        emitted_visible = True
                         _emit_delta("text", visible)
                 elif kind == "agent_thought_chunk":
                     _emit_delta("thinking", text)
@@ -313,13 +316,22 @@ class AntigravityAcpClient:
                     "params": {"sessionId": sid, "prompt": [{"type": "text", "text": effective_prompt}]},
                 }
             )
-            result = self._wait_response(
-                prompt_id,
-                timeout_s=timeout_s,
-                cancel_event=cancel_event,
-                session_id=sid,
-                on_update=_handle_update,
-            )
+            try:
+                result = self._wait_response(
+                    prompt_id,
+                    timeout_s=timeout_s,
+                    cancel_event=cancel_event,
+                    session_id=sid,
+                    on_update=_handle_update,
+                )
+            except (ModelCallCancelled, PartialModelStreamError):
+                raise
+            except Exception as exc:
+                if emitted_visible:
+                    raise PartialModelStreamError(
+                        f"Antigravity ACP failed after streaming part of its answer: {exc}"
+                    ) from exc
+                raise
             tail = stream_filter.flush()
             if tail:
                 _emit_delta("text", tail)

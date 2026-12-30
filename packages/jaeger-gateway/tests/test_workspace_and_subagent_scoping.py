@@ -227,3 +227,41 @@ def test_grokbot_team_tools_honor_owner_autonomy_and_smart_approvals(tmp_path: P
         assert blocked["ok"] is False
     finally:
         rt.close()
+
+
+def test_direct_owner_order_can_operate_outside_workspace_while_secrets_stay_blocked(tmp_path: Path):
+    from jaeger_authority import PolicyEngine
+    from jaeger_tools import ToolRegistry, register_builtin_tools
+    from jaeger_tools.registry import bind_direct_owner_order
+
+    ws = tmp_path / "workspace"
+    outside = tmp_path / "other-folder"
+    ws.mkdir()
+    outside.mkdir()
+    target = outside / "direct.txt"
+
+    reg = ToolRegistry(
+        workspace=ws,
+        policy=PolicyEngine(),
+        autonomy_mode=AutonomyMode.WORKSPACE_SANDBOX,
+    )
+    register_builtin_tools(reg, workspace=ws, include_macos=False, include_process_tools=True)
+
+    # Without direct owner order context, write outside workspace requires approval (no handler -> blocked)
+    blocked = reg.execute("write_file", {"path": str(target), "content": "nope"})
+    assert blocked.ok is False
+
+    # With a direct authenticated owner order in chat, non-secret outside-workspace read/write/shell work
+    with bind_direct_owner_order(True):
+        wrote = reg.execute("write_file", {"path": str(target), "content": "direct order ok"})
+        assert wrote.ok is True, wrote.error
+        read_res = reg.execute("read_file", {"path": str(target)})
+        assert read_res.ok is True and "direct order ok" in read_res.output
+        sh_res = reg.execute("shell", {"command": "pwd", "cwd": str(outside)})
+        assert sh_res.ok is True, sh_res.error
+        assert outside.name in sh_res.output
+
+        # Hard safety floor: protected secret stores (~/.ssh) STILL stay denied!
+        secret = reg.execute("read_file", {"path": "~/.ssh/id_rsa"})
+        assert secret.ok is False
+        assert "denied" in (secret.error or "").lower()

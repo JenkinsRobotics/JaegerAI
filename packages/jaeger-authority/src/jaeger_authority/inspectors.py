@@ -281,7 +281,12 @@ class BoundaryAndSecretsInspector:
                     proposal.autonomy_mode == AutonomyMode.FULL_ACCESS
                     and is_owner_actor(proposal.actor)
                 )
-                if not in_ws and not in_tmp and not in_allowed and not owner_full_access:
+                owner_direct_order = (
+                    bool(proposal.context.get("direct_owner_order"))
+                    and is_owner_actor(proposal.actor)
+                    and proposal.autonomy_mode != AutonomyMode.ASK_ON_WRITE
+                )
+                if not in_ws and not in_tmp and not in_allowed and not owner_full_access and not owner_direct_order:
                     return PolicyVerdict(
                         DecisionKind.REQUIRE_APPROVAL,
                         f"Write target {resolved} escapes workspace {ws}.",
@@ -572,10 +577,17 @@ class PrecedenceAndAutonomyInspector:
             return PolicyVerdict(DecisionKind.DENY, "Mutating action blocked in READ_ONLY mode.", self.name, proposal_id=proposal.proposal_id)
 
         if proposal.autonomy_mode == AutonomyMode.WORKSPACE_SANDBOX:
-            if proposal.tier in ("read_only", "write_local") and proposal.sandboxed:
+            direct_local_ok = (
+                bool((proposal.context or {}).get("direct_owner_order"))
+                and is_owner_actor(proposal.actor)
+                and proposal.tier in ("read_only", "write_local")
+            )
+            if (proposal.tier in ("read_only", "write_local") and proposal.sandboxed) or direct_local_ok:
                 return PolicyVerdict(
                     DecisionKind.ALLOW,
-                    "Auto-approved inside OS workspace sandbox.",
+                    "Auto-approved inside OS workspace sandbox."
+                    if proposal.sandboxed
+                    else "Auto-approved for direct owner order.",
                     self.name,
                     proposal_id=proposal.proposal_id,
                 )

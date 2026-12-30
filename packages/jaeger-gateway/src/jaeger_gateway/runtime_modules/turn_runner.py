@@ -725,8 +725,13 @@ def _execute_turn_inner(
                     return {"content": msg, "verdict": "blocked_by_hook", "tool_calls": []}
         turn_token = _ACTIVE_TURN_CONTEXT.set((session_id, generation))
         turn_started_mono = time.monotonic()
+        direct_owner_order = bool(
+            owner_actions and not guest and not offline and not is_reactive_wake and active_char is None
+            and intake.get("owner_local") is True and intake.get("owner_authenticated") is True and not client_restricted
+        )
+        from jaeger_tools.registry import bind_direct_owner_order
         try:
-            with live_events.bind(lambda ev, data: hub.publish(session_id, ev, dict(data), generation=generation)):
+            with live_events.bind(lambda ev, data: hub.publish(session_id, ev, dict(data), generation=generation)), bind_direct_owner_order(direct_owner_order):
                 result = loop.run_turn(
                     effective_prompt,
                     user_request=(

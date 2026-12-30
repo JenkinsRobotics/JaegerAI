@@ -85,20 +85,23 @@ class NativeDuplexPlaybackMixin:
         pcm = (np.clip(tone, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
         self.play_pcm16(pcm, sample_rate=sr)
 
+    def _invalidate_playback_locked(self, t0: float) -> None:
+        self._play_epoch += 1
+        while not self._play_q.empty():
+            try:
+                self._play_q.get_nowait()
+            except queue.Empty:
+                break
+        self._queued_buffers = 0
+        self._playing = False
+        self._playback_ended_at = t0
+        self._play_deadline_mono = 0.0
+
     def interrupt_playback(self) -> float:
         """Invalidate playback and wake its worker. Never stop the node on a Core Audio tap thread."""
         t0 = time.monotonic()
         with self._lock:
-            self._play_epoch += 1
-            while not self._play_q.empty():
-                try:
-                    self._play_q.get_nowait()
-                except queue.Empty:
-                    break
-            self._queued_buffers = 0
-            self._playing = False
-            self._playback_ended_at = t0
-            self._play_deadline_mono = 0.0
+            self._invalidate_playback_locked(t0)
             if self._player is not None and self._running:
                 self._pending_player_stop = t0
                 self._play_q.put_nowait(None)
@@ -152,25 +155,12 @@ class NativeDuplexPlaybackMixin:
                 pcm_buf.setFrameLength_(n)
                 floats = pcm_buf.floatChannelData()
                 floats[0][0:n] = piece.tolist()
+                _done = self._playback_completion(epoch, pcm_buf)
                 with self._lock:
                     if epoch != self._play_epoch:
                         break
                     self._queued_buffers += 1
                     self._playing = True
-
-                def _done(_cb_type: Any, expected_epoch: int = epoch, _buf: Any = pcm_buf) -> None:
-                    with self._lock:
-                        try:
-                            self._pending_cbs.remove(_done)
-                        except ValueError:
-                            logger.debug("Suppressed exception in avaudio_playback", exc_info=True)
-                        if expected_epoch == self._play_epoch:
-                            self._queued_buffers = max(0, self._queued_buffers - 1)
-                            if self._queued_buffers == 0 and self._play_q.empty():
-                                self._playing = False
-                                self._playback_ended_at = time.monotonic()
-
-                with self._lock:
                     self._pending_cbs.append(_done)
                 try:
                     player.scheduleBuffer_completionCallbackType_completionHandler_(
@@ -179,12 +169,25 @@ class NativeDuplexPlaybackMixin:
                         _done,
                     )
                 except Exception:  # noqa: BLE001
-                    with self._lock:
-                        try:
-                            self._pending_cbs.remove(_done)
-                        except ValueError:
-                            logger.debug("Suppressed exception in avaudio_playback", exc_info=True)
-                        self._queued_buffers = max(0, self._queued_buffers - 1)
+                    logger.debug("Playback scheduleBuffer failed; retiring buffer callback", exc_info=True)
+                    _done(None)
+
+    def _playback_completion(self, expected_epoch: int, pcm_buf: Any) -> Any:
+        # Each pending buffer needs its own callback binding and strong buffer reference.
+        def _done(_cb_type: Any, _buf: Any = pcm_buf) -> None:
+            with self._lock:
+                try:
+                    self._pending_cbs.remove(_done)
+                except ValueError:
+                    logger.debug("Playback callback already retired", exc_info=True)
+                    return
+                if expected_epoch == self._play_epoch:
+                    self._queued_buffers = max(0, self._queued_buffers - 1)
+                    if self._queued_buffers == 0 and self._play_q.empty():
+                        self._playing = False
+                        self._playback_ended_at = time.monotonic()
+
+        return _done
 
     def _on_input_buffer(self, buffer: Any) -> None:
         self._last_input_cb_at = time.monotonic()
