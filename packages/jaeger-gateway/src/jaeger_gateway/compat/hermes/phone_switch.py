@@ -195,6 +195,7 @@ def _persist_approval(
         state_path = getattr(state, "_path", None)
         if state_path is not None:
             try:
+                from pathlib import Path
                 from ...routes_nexus_v1 import _save_approval_mode, autonomy_to_approval_mode
 
                 _save_approval_mode(Path(state_path).parent, autonomy_to_approval_mode(enforced_autonomy))

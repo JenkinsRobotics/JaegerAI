@@ -62,7 +62,9 @@ from . import _ACTIVE_TURN_CONTEXT
 from .awareness_onboarding_service import awareness_brief
 from .character_catalog_service import (
     CharacterUnavailable,
+    resolve_direct_roster_bot,
     resolve_run_character_and_agent,
+    resolve_turn_agent_id,
 )
 from .execution_mode_service import get_effective_session_mode, set_session_mode
 from .memory_wiki_service import memory_snapshot_block, skills_index_prompt_block
@@ -198,34 +200,10 @@ def _execute_turn_inner(
             if character_id is not None and character_id != saved_character:
                 return unavailable("character")
             character_id = saved_character
-        from ..agent_registry import resolve_agent_id
-
-        # Treat primary agent ("jaeger") sessions as owner primary sessions (not specialist lookups).
-        saved_agent = str(metadata.get("agent_id") or "").strip().lower()
-        if (
-            saved_agent in ("jaeger", "default")
-            and not metadata.get("bot_id")
-            and metadata.get("kind") not in ("agent_chat", "bot_dm")
-        ):
-            saved_agent = ""
-        saved_agents = {
-            resolve_agent_id(str(v).strip().lower())
-            for v in (metadata.get("bot_id"), saved_agent)
-            if v and str(v).strip().lower() != "default"
-        }
-        if sid.startswith("sess_bot_"):
-            saved_agents.add(resolve_agent_id(sid.removeprefix("sess_bot_")))
-        if metadata.get("kind") in ("agent_chat", "bot_dm") and not saved_agents:
+        resolved_agent, agent_ok = resolve_turn_agent_id(sid, metadata, run_ctx_initial)
+        if not agent_ok:
             return unavailable("agent")
-        raw_req_agent = str(run_ctx_initial.get("agent_id") or "").strip().lower()
-        if raw_req_agent in ("jaeger", "default") and not saved_agents:
-            raw_req_agent = ""
-        agent_id = resolve_agent_id(raw_req_agent) if raw_req_agent else ""
-        if agent_id:
-            saved_agents.add(agent_id)
-        if len(saved_agents) > 1 or "" in saved_agents:
-            return unavailable("agent")
-        agent_id = next(iter(saved_agents), "")
+        agent_id = resolved_agent or ""
 
     try:
         active_char, active_agent = resolve_run_character_and_agent(rt, character_id=character_id, agent_id=agent_id)
@@ -239,20 +217,11 @@ def _execute_turn_inner(
             return failure("local_model_required")
         return execute_acp_bot_turn(rt, acp_bot, session_id, prompt, generation, hub)
 
-    direct_bot = None
-    if agent_id and getattr(rt, "bot_roster", None) is not None:
-        direct_bot = rt.bot_roster.get(agent_id)
-        if direct_bot is None and hasattr(rt.bot_roster, "list_bots"):
-            from ..agent_registry import resolve_agent_id
-
-            direct_bot = next(
-                (b for b in rt.bot_roster.list_bots() if resolve_agent_id(b.bot_id) == agent_id),
-                None,
-            )
-        if direct_bot is not None and (
-            not getattr(direct_bot, "enabled", True) or getattr(direct_bot, "backend", "jaeger_loop") == "acp"
-        ):
-            return unavailable("agent")
+    direct_bot = resolve_direct_roster_bot(rt, agent_id)
+    if direct_bot is not None and (
+        not getattr(direct_bot, "enabled", True) or getattr(direct_bot, "backend", "jaeger_loop") == "acp"
+    ):
+        return unavailable("agent")
 
     if agent_id and direct_bot is None and active_agent is None:
         return unavailable("agent")

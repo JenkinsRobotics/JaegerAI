@@ -165,6 +165,51 @@ def activate_character_card(rt: Any, character_id: str | None) -> dict[str, Any]
     }
 
 
+def resolve_turn_agent_id(
+    sid: str,
+    metadata: Mapping[str, Any],
+    run_ctx: Mapping[str, Any],
+) -> tuple[str | None, bool]:
+    """Resolve canonical agent_id for a session turn; returns (agent_id, ok)."""
+    from ..agent_registry import resolve_agent_id
+
+    saved_agent = str(metadata.get("agent_id") or "").strip().lower()
+    if (
+        saved_agent in ("jaeger", "default")
+        and not metadata.get("bot_id")
+        and metadata.get("kind") not in ("agent_chat", "bot_dm")
+    ):
+        saved_agent = ""
+    saved_agents = {
+        resolve_agent_id(str(v).strip().lower())
+        for v in (metadata.get("bot_id"), saved_agent)
+        if v and str(v).strip().lower() != "default"
+    }
+    if sid.startswith("sess_bot_"):
+        saved_agents.add(resolve_agent_id(sid.removeprefix("sess_bot_")))
+    if metadata.get("kind") in ("agent_chat", "bot_dm") and not saved_agents:
+        return None, False
+    raw_req = str(run_ctx.get("agent_id") or "").strip().lower()
+    if raw_req in ("jaeger", "default") and not saved_agents:
+        raw_req = ""
+    if raw_req:
+        saved_agents.add(resolve_agent_id(raw_req))
+    if len(saved_agents) > 1 or "" in saved_agents:
+        return None, False
+    return next(iter(saved_agents), ""), True
+
+
+def resolve_direct_roster_bot(rt: Any, agent_id: str) -> Any | None:
+    if not agent_id or getattr(rt, "bot_roster", None) is None:
+        return None
+    bot = rt.bot_roster.get(agent_id)
+    if bot is None and hasattr(rt.bot_roster, "list_bots"):
+        from ..agent_registry import resolve_agent_id
+
+        bot = next((b for b in rt.bot_roster.list_bots() if resolve_agent_id(b.bot_id) == agent_id), None)
+    return bot
+
+
 def list_specialist_agents(rt: Any) -> dict[str, Any]:
     business = rt.business
     canonical_by_id = {

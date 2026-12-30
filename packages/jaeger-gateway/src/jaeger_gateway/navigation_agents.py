@@ -1,5 +1,9 @@
 """Read the same specialist definitions as GET /v1/agents, without Office."""
+import logging
+
 from jaeger_cognition import BUILTIN_SPECIALIST_AGENTS
+
+logger = logging.getLogger(__name__)
 
 
 def _profile_rows(store) -> list[dict]:
@@ -18,6 +22,7 @@ def _profile_rows(store) -> list[dict]:
                 if r and r[0]
             ]
     except Exception:  # noqa: BLE001
+        logger.debug('Could not list nexus_agent_profiles in read_agents', exc_info=True)
         return []
 
 
@@ -32,6 +37,7 @@ def _roster_bots(runtime) -> list:
             if getattr(b, 'enabled', True) and str(getattr(b, 'kind', 'agent') or 'agent') != 'runner'
         ]
     except Exception:  # noqa: BLE001
+        logger.debug('Could not list bot_roster in read_agents', exc_info=True)
         return []
 
 

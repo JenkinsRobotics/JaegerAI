@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from ...contracts import ContractValidationError
+from .phone_groups_mirror import mirror_group_disband, mirror_group_members, mirror_group_message
 from .phone_api_state import PhoneBridgeState
 from .phone_ws_rpc_groups_relay import (
     build_groups_capabilities,
@@ -375,11 +376,7 @@ def handle_groups_ws_rpc(
             "groups",
             lambda s: {**s, gid: {**(s.get(gid) or grp), "status": "disbanded", "disbanded_at": now, "revision": int((s.get(gid) or grp).get("revision") or 1) + 1, "updated_at": now}},
         )
-        if cg_store is not None and callable(getattr(cg_store, "update_group", None)):
-            try:
-                cg_store.update_group(gid, {"status": "archived"})
-            except Exception:
-                _LOG.debug("Failed to mirror groups.disband %s into CoreGroupStore", gid, exc_info=True)
+        mirror_group_disband(cg_store, gid)
         return {"ok": True, "disbanded": gid, "room_id": gid, "tombstone": {"room_id": gid, "disbanded_at": now, "idempotent": False}}
 
     if method == "groups.members.update":
@@ -390,16 +387,7 @@ def handle_groups_ws_rpc(
             "groups",
             lambda s: {**s, gid: {**(s.get(gid) or grp), "members": members, "revision": int((s.get(gid) or grp).get("revision") or 1) + 1, "updated_at": time.time()}},
         )
-        if cg_store is not None and callable(getattr(cg_store, "upsert_member", None)):
-            try:
-                for m in members:
-                    mid = str(m.get("id") or m.get("agent_id") or m.get("name") or "").strip()
-                    raw_role = str(m.get("role") or "member").strip().lower()
-                    role = raw_role if raw_role in ("owner", "member", "observer") else "member"
-                    if mid:
-                        cg_store.upsert_member(gid, {"member_id": mid, "role": role})
-            except Exception:
-                _LOG.debug("Failed to mirror groups.members.update %s into CoreGroupStore", gid, exc_info=True)
+        mirror_group_members(cg_store, gid, members)
         return {"ok": True, "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id), "group": updated[gid]}
 
     if method == "groups.send":
@@ -491,18 +479,7 @@ def handle_groups_ws_rpc(
                 },
             },
         )
-        if cg_store is not None and callable(getattr(cg_store, "append_message", None)):
-            try:
-                cg_store.append_message(
-                    gid,
-                    sender_id=msg["sender"],
-                    content=msg["text"],
-                    sender_kind="human" if msg["sender"] in ("user", "owner", "human") else "agent",
-                    idempotency_key=idem_key or msg["id"],
-                    metadata={"source": "groups.send", "message_id": msg["id"]},
-                )
-            except Exception:
-                _LOG.debug("Failed to mirror groups.send %s into CoreGroupStore", gid, exc_info=True)
+        mirror_group_message(cg_store, gid, msg, idem_key=idem_key)
         return {
             "ok": True,
             "accepted": True,

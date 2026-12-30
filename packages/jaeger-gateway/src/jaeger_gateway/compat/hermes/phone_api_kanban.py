@@ -97,38 +97,9 @@ class _KanbanStore:
 
     @staticmethod
     def _tb_to_kanban_task(it: Any) -> dict[str, Any]:
-        state_to_col = {
-            "waiting": "backlog",
-            "ready": "ready",
-            "working": "in_progress",
-            "needs_person": "review",
-            "for_review": "review",
-            "done": "done",
-            "failed": "backlog",
-            "cancelled": "backlog",
-        }
-        prio_map = {1: "high", 2: "medium", 3: "low"}
-        return {
-            "id": it.item_id,
-            "title": it.title,
-            "description": it.brief,
-            "status": state_to_col.get(it.state, "backlog"),
-            "state": it.state,
-            "human_status": it.human_status(),
-            "priority": prio_map.get(it.priority, "medium"),
-            "assignee": it.holder or it.for_bot or "jaeger",
-            "for_bot": it.for_bot,
-            "holder": it.holder,
-            "goal_id": it.goal_id,
-            "result": it.result,
-            "tags": [f"{k}:{v}" for k, v in (it.labels or {}).items()],
-            "comments": [],
-            "log": [{"ts": it.created_at, "event": it.state}],
-            "home_channels": [],
-            "estimate": None,
-            "created_at": it.created_at,
-            "updated_at": it.updated_at,
-        }
+        from .phone_api_kanban_tb import tb_to_kanban_task
+
+        return tb_to_kanban_task(it)
 
     def snapshot(self, slug: str | None = None) -> dict[str, Any]:
         with self._lock:
@@ -177,25 +148,21 @@ class _KanbanStore:
             explicit_id = str(body.get("id") or "").strip()
             tb = self._task_board(create_if_missing=True) if not explicit_id else None
             if tb is not None:
-                try:
-                    prio_map = {"high": 1, "urgent": 1, "1": 1, "medium": 2, "2": 2, "low": 3, "3": 3}
-                    labels: dict[str, str] = {}
-                    if board_slug and board_slug != "default":
-                        labels["board"] = board_slug
-                    if tags:
-                        labels["tags"] = ",".join(str(t) for t in tags)
-                    item = tb.add_item(
-                        title=title,
-                        brief=description or title,
-                        for_bot=assignee,
-                        priority=prio_map.get(priority.lower(), 2),
-                        labels=labels,
-                    )
-                    out = self._tb_to_kanban_task(item)
-                    out["status"] = status
-                    return out
-                except Exception:  # noqa: BLE001
-                    logger.debug("TaskBoard add_item failed; falling back to local kanban JSON", exc_info=True)
+                from .phone_api_kanban_tb import create_task_board_item
+
+                tb_task = create_task_board_item(
+                    tb,
+                    title=title,
+                    description=description,
+                    assignee=assignee,
+                    priority=priority,
+                    status=status,
+                    board_slug=board_slug,
+                    tags=tags,
+                    to_kanban=self._tb_to_kanban_task,
+                )
+                if tb_task is not None:
+                    return tb_task
             tid = explicit_id or f"task_{uuid.uuid4().hex[:10]}"
             now = time.time()
             task = {
