@@ -256,3 +256,12 @@ def test_failed_batch_retry_and_stale_timer(tmp_path: Path) -> None:
         assert not enqueue("first-job") and not enqueue("second-job")
     finally:
         wake.close()
+
+
+def test_worker_summary_cannot_self_certify():
+    from jaeger_gateway.runtime_modules.assignment_reporting import _settlement_lines
+
+    line, = _settlement_lines([{"payload": {"status": "completed", "result": "tests passed",
+                             "evidence": {"ok_tool_calls": 20, "evidence_verified": True}}}])
+    assert "outcome unverified" in line
+    assert "verified tool calls" not in line

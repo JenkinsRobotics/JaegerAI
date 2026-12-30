@@ -20,6 +20,7 @@ from typing import Callable, Iterator, NamedTuple
 logger = logging.getLogger(__name__)
 
 DEFAULT_TURN_LIVENESS_TIMEOUT_S = 600.0
+MODEL_IDLE_LIMIT_S = 90.0
 DEFAULT_TURN_LIVENESS_POLL_S = 15.0
 MIN_TURN_LIVENESS_POLL_S = 0.01
 
@@ -130,6 +131,7 @@ class TurnLivenessWatchdog:
         self._generation = max(1, int(generation))
         self._activity_ts = self._meter.touch()
         self._last_activity_label = "turn_start"
+        self._awaiting_model = False
         self._paused_depth = 0
         self._active = True
         self._fired = False
@@ -169,6 +171,8 @@ class TurnLivenessWatchdog:
             self._activity_ts = self._meter.touch()
             if label:
                 self._last_activity_label = str(label)[:80]
+                if label.startswith("step_"):
+                    self._awaiting_model = label.endswith("_model")
             return self._activity_ts
 
     def start(self) -> TurnLivenessWatchdog:
@@ -201,7 +205,8 @@ class TurnLivenessWatchdog:
                 self._activity_ts = self._meter.touch()
                 return None
             idle_s = self._meter.idle_seconds()
-            if idle_s < self._timeout_s:
+            limit = min(self._timeout_s, MODEL_IDLE_LIMIT_S) if self._awaiting_model else self._timeout_s
+            if idle_s < limit:
                 return None
             # Revalidated under the exact same lock as touch(): safe to commit abort.
             snap = ActivitySnapshot(
@@ -214,7 +219,7 @@ class TurnLivenessWatchdog:
             label_note = f", last_activity={self._last_activity_label}" if self._last_activity_label else ""
             reason = (
                 f"Turn stalled with no awake activity for {idle_s:.1f}s "
-                f"(limit {self._timeout_s:.1f}s, generation={self._generation}{label_note})"
+                f"(limit {limit:.1f}s, generation={self._generation}{label_note})"
             )
             return snap, reason
 

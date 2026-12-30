@@ -476,8 +476,9 @@ def test_9_independent_verification_receipt_before_completion(tmp_path: Path) ->
         ok=True, returncode=0, output="ok commit=deadbeef1",
     )
     snap = receipt.to_dict()
-    assert snap["unit_tests_passed"] and snap["health_checks_passed"] and snap["live_verified"]
-    assert snap["live_commit"] == "deadbeef1"
+    assert snap["unit_tests_passed"] and snap["health_checks_passed"] and snap["probe_command_succeeded"]
+    assert not snap["live_verified"] and snap["live_commit"] is None
+    assert snap["probe_reported_commit"] == "deadbeef1"
 
     board = TaskBoard(tmp_path / "board")
     first, second = board.add_batch([

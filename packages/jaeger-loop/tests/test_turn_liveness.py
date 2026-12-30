@@ -97,3 +97,22 @@ def test_watchdog_fires_with_verified_snapshot_and_stop_prevents_abort() -> None
     ).start()
     wd2.stop()
     assert not fired2.is_set()
+
+
+def test_model_idle_limit_renews_on_stream_and_ends_before_tools():
+    now = [0.0]
+    wd = TurnLivenessWatchdog(session_id="test", generation=1, timeout_s=600, poll_s=1,
+                              on_timeout=lambda *_: None, awake_clock=lambda: now[0])
+    wd.touch(label="step_1_model")
+    now[0] = 85
+    wd.touch(label="stream_delta")
+    now[0] = 120
+    assert wd._check_once() is None
+    wd.touch(label="step_1_model_done")
+    wd.touch(label="tool_start:shell")
+    now[0] = 350
+    assert wd._check_once() is None
+    wd.touch(label="step_2_model")
+    now[0] = 440
+    assert "limit 90.0s" in wd._check_once()[1]
+    assert wd._check_once() is None

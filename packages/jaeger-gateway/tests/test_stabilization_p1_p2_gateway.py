@@ -21,21 +21,72 @@ from types import SimpleNamespace
 from typing import Any
 
 from jaeger_events import EventBus
+from jaeger_gateway.core_groups_store import CoreGroupStore
 from jaeger_gateway.global_events import GlobalEventBus
-from jaeger_gateway.runtime_modules.assignment_reporting import _reconcile_stalled_active_goals
-from jaeger_gateway.runtime_modules.board_worker_coordinator import _settle_working_board_item
+from jaeger_gateway.runtime_modules.assignment_reporting import (
+    _reconcile_stalled_active_goals,
+)
+from jaeger_gateway.runtime_modules.board_worker_coordinator import (
+    _settle_working_board_item,
+)
 from jaeger_gateway.runtime_modules.live_work_sources import (
     open_tools_map,
+)
+from jaeger_gateway.runtime_modules.live_work_sources import (
     subagents as live_work_subagents,
 )
 from jaeger_gateway.runtime_modules.live_work_wiring import install_live_work
-from jaeger_gateway.runtime_modules.reactive_wake_coordinator import ReactiveWakeCoordinator
-from jaeger_gateway.runtime_modules.subagent_completion import _make_delegate_on_done
-from jaeger_gateway.runtime_modules.worker_activity import worker_activity, worker_detail
+from jaeger_gateway.runtime_modules.reactive_wake_coordinator import (
+    ReactiveWakeCoordinator,
+)
+from jaeger_gateway.runtime_modules.subagent_completion import (
+    _make_delegate_on_done,
+    _mirror_group_handoff,
+)
+from jaeger_gateway.runtime_modules.worker_activity import (
+    worker_activity,
+    worker_detail,
+)
 from jaeger_gateway.store import GatewayStore
 from jaeger_orchestration import CheckBackStore
 from jaeger_orchestration.assignment_runtime import TurnEvidence
 from jaeger_orchestration.task_board import TaskBoard
+
+
+def test_worker_handoff_mirrors_only_to_active_origin_group(tmp_path: Path) -> None:
+    store = GatewayStore(tmp_path / "gateway.sqlite3")
+    groups = CoreGroupStore(store)
+    groups.create_group(name="Origin", group_id="grp_origin", members=[
+        {"member_id": "jaeger", "kind": "agent", "display_name": "Jaeger"},
+        {"member_id": "alpha", "kind": "agent", "display_name": "Alpha"},
+    ])
+    groups.create_group(name="Other", group_id="grp_other")
+    session = store.create_session(title="Origin", metadata={"kind": "group", "group_id": "grp_origin"})
+    sid = session["session_id"]
+    origin = SimpleNamespace(matches=lambda _rt: True)
+    rt = SimpleNamespace(store=store, governor=SimpleNamespace(snapshot=lambda: {"estop_active": False}))
+
+    def mirror() -> None:
+        _mirror_group_handoff(rt, origin=origin, session_id=sid, group_id_at_launch="grp_origin", handoff_id="handoff_1",
+                              role="alpha", title="Verify", summary="Checks passed",
+                              verdict="complete", steps=3)
+
+    mirror()
+    mirror()  # Idempotent after a callback retry.
+    assert len(groups.list_messages("grp_origin") or []) == 1
+    assert groups.list_messages("grp_other") == []
+    assert (groups.list_messages("grp_origin") or [])[0]["sender_id"] == "jaeger"
+    groups.remove_member("grp_origin", "jaeger")
+    _mirror_group_handoff(rt, origin=origin, session_id=sid, group_id_at_launch="grp_origin", handoff_id="handoff_2",
+                          role="alpha", title="Verify", summary="After revocation",
+                          verdict="complete", steps=3)
+    assert len(groups.list_messages("grp_origin") or []) == 1
+    groups.upsert_member("grp_origin", {"member_id": "jaeger", "kind": "agent", "display_name": "Jaeger"})
+    rt.governor = SimpleNamespace(snapshot=lambda: {"estop_active": True})
+    _mirror_group_handoff(rt, origin=origin, session_id=sid, group_id_at_launch="grp_origin", handoff_id="handoff_3",
+                          role="alpha", title="Verify", summary="While stopped",
+                          verdict="complete", steps=3)
+    assert len(groups.list_messages("grp_origin") or []) == 1
 
 
 def test_reactive_wake_fires_when_waiting_items_are_dependency_blocked(tmp_path: Path) -> None:
@@ -118,6 +169,7 @@ def test_subagent_completion_downgrades_unexecuted_prose_diff_to_failed(tmp_path
         worktree_info=None,
         origin=None,
         origin_session="sess_origin_1",
+        origin_group_id="",
         handoff_target=None,
         handoff_id="",
         spawn_request_id="",

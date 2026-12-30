@@ -13,6 +13,44 @@ from .reactive_wake_coordinator import detect_unexecuted_prose_diff
 logger = logging.getLogger(__name__)
 
 
+def _mirror_group_handoff(rt: Any, *, origin: Any, session_id: str, group_id_at_launch: str,
+                          handoff_id: str, role: str, title: str, summary: str,
+                          verdict: str, steps: int) -> None:
+    """Mirror a completed owner-launched handoff only to its still-active originating group.
+
+    The session handoff remains the durable receipt; the group log is a second,
+    idempotent presentation. Never mirror to a different group or a removed agent.
+    """
+    from ..core_groups_store import CoreGroupStore, is_group_estop_active
+
+    if origin is None or not origin.matches(rt):
+        return
+    row = rt.store.get_session(session_id)
+    meta = row.get("metadata") if isinstance(row, Mapping) else None
+    if not isinstance(meta, Mapping) or meta.get("kind") != "group":
+        return
+    group_id = str(meta.get("group_id") or "").strip()
+    if not group_id_at_launch or group_id != group_id_at_launch or is_group_estop_active(
+        getattr(rt, "state_dir", None), getattr(rt, "governor", None)
+    ):
+        return
+    groups = CoreGroupStore(rt.store)
+    group = groups.get_group(group_id)
+    if not group or group["status"] != "active":
+        return
+    members = {m["member_id"] for m in group["members"] if m.get("kind") == "agent"}
+    # The primary coordinator launched the assignment. Do not impersonate the
+    # worker, who might have been removed from the group while it was running.
+    if "jaeger" not in members:
+        return
+    text = f"**@{role} handoff ({verdict} · {steps} steps — {title})**\n\n{summary[:3000]}"
+    groups.append_message(
+        group_id, sender_id="jaeger", sender_kind="agent", content=text,
+        idempotency_key=f"worker-handoff:{handoff_id}",
+        metadata={"session_id": session_id, "source": "subagent_handoff", "worker_role": role},
+    )
+
+
 def _make_delegate_on_done(
     rt: Any,
     *,
@@ -28,6 +66,7 @@ def _make_delegate_on_done(
     worktree_info: Any,
     origin: Any,
     origin_session: Any,
+    origin_group_id: str,
     handoff_target: Any,
     handoff_id: str,
     spawn_request_id: str,
@@ -111,7 +150,7 @@ def _make_delegate_on_done(
                 kind="subagent_done",
                 meta={"agent_id": aid, "role": clean_role, "goal_id": goal_id, "verdict": verdict, "steps": steps},
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("Suppressed exception", exc_info=True)
         if summary and can_mirror():
             try:
@@ -122,7 +161,7 @@ def _make_delegate_on_done(
                     summary[:6000],
                     meta={"source": "delegate_task", "agent_id": aid, "goal_id": goal_id, "verdict": verdict, "steps": steps},
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
         same_chat = origin is None or origin.matches(rt)
         if not wait and origin_session and same_chat and summary:
@@ -142,6 +181,13 @@ def _make_delegate_on_done(
                 aid=aid,
                 goal_id=goal_id,
             )
+            try:
+                _mirror_group_handoff(
+                    rt, origin=origin, session_id=origin_session, group_id_at_launch=origin_group_id,
+                    handoff_id=handoff_id, role=clean_role, title=task_title, summary=summary, verdict=verdict, steps=steps,
+                )
+            except Exception:
+                logger.warning("Group handoff mirror failed for %s", origin_session, exc_info=True)
         done_payload = {
             "agent_id": aid,
             "role": clean_role,
@@ -158,7 +204,7 @@ def _make_delegate_on_done(
         if origin_session and same_chat and rt.hub is not None and (origin is None or origin.matches(rt)):
             try:
                 rt.hub.publish(origin_session, f"subagent.{status}", done_payload)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("Suppressed exception", exc_info=True)
         if not wait and spawn_request_id and same_chat and getattr(rt, "reactive_wake", None) is not None:
             rt.reactive_wake.on_subagent_settled(

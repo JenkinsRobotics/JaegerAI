@@ -251,15 +251,25 @@ def list_canonical_agents(
         )
 
     # 3. Persisted BotRoster entries (merge aliases into canonical IDs)
+    retired_ids: set[str] = set()
     if roster is not None and hasattr(roster, "list_bots"):
         bots = list(roster.list_bots())
+        # An explicit canonical disable is authoritative over active legacy aliases.
+        # Keep the alias records intact on disk, but never revive a retired agent.
+        retired_ids = {
+            resolve_agent_id(str(getattr(bot, "bot_id", "") or ""))
+            for bot in bots
+            if not bool(getattr(bot, "enabled", True))
+            and str(getattr(bot, "bot_id", "") or "").strip().lower()
+            == resolve_agent_id(str(getattr(bot, "bot_id", "") or ""))
+        }
         # Process alias entries first so exact canonical entries take precedence on conflicts,
         # while custom instructions from legacy aliases are preserved over generic defaults.
         bots.sort(key=lambda b: str(getattr(b, "bot_id", "") or "").strip().lower() == resolve_agent_id(str(getattr(b, "bot_id", "") or "")))
         for bot in bots:
             raw_id = str(getattr(bot, "bot_id", "") or "").strip().lower()
             cid = resolve_agent_id(raw_id)
-            if not cid or cid == "chief":
+            if not cid or cid == "chief" or cid in retired_ids:
                 continue
             is_exact = raw_id == cid
             existing = by_id.get(cid)
@@ -297,6 +307,8 @@ def list_canonical_agents(
 
     results: list[dict[str, Any]] = []
     for cid in order:
+        if cid in retired_ids:
+            continue
         item = dict(by_id[cid])
         merged = item.pop("_roster_merged", False)
         if configured_only and (not item.get("enabled") or (

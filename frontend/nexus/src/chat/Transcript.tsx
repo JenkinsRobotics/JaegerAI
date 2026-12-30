@@ -2,6 +2,7 @@
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
+import { useTranscriptJump } from './useTranscriptJump.ts';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
 import { CoordinationCard } from './CoordinationCard.tsx';
@@ -66,6 +67,10 @@ export function Transcript({
   const anchor = useRef<{ id: string; offset: number } | null>(null);
   const content = useRef<HTMLDivElement>(null);
   const pendingRestoreSid = useRef<string | null>(null);
+  // A temporary layout collapse can clamp scrollTop and then grow back before
+  // ResizeObserver runs. A scroll event alone isn't evidence of reader intent.
+  const readerUntil = useRef(0);
+  const markReader = () => { readerUntil.current = performance.now() + 500; };
   const touchStartY = useRef<number | null>(null);
 
   const setScrollTopProgrammatic = (el: HTMLDivElement, top: number) => {
@@ -113,6 +118,7 @@ export function Transcript({
     anchor.current = null;
     programmaticTop.current = null;
     touchStartY.current = null;
+    readerUntil.current = 0;
     pendingRestoreSid.current = state.sessionId;
     stick.current = true;
     setPinned(true);
@@ -141,7 +147,11 @@ export function Transcript({
     programmaticTop.current = null;
     if (expected === el.scrollTop || (pendingRestoreSid.current && !state.pending)) return;
     pendingRestoreSid.current = null;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM;
+    const atBottom = isLatest(el);
+    if (stick.current && !atBottom && performance.now() > readerUntil.current) {
+      follow(el);
+      return;
+    }
     stick.current = atBottom;
     setPinned(atBottom);
     if (state.sessionId) {
@@ -153,6 +163,7 @@ export function Transcript({
 
   // Explicit user upward scroll intent (wheel or touch drag) immediately unpins so streaming never fights the user.
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (e.deltaY < 0) markReader();
     if (e.deltaY < -2 && stick.current && e.currentTarget.scrollHeight > e.currentTarget.clientHeight) {
       stick.current = false;
       setPinned(false);
@@ -163,6 +174,7 @@ export function Transcript({
     touchStartY.current = e.touches[0]?.clientY ?? null;
   };
   const onTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    markReader();
     const startY = touchStartY.current;
     const curY = e.touches[0]?.clientY;
     if (startY !== null && curY !== undefined && curY - startY > 6 && stick.current && e.currentTarget.scrollHeight > e.currentTarget.clientHeight) {
@@ -210,6 +222,7 @@ export function Transcript({
     };
   }, [state.sessionId]);
 
+  const navigation = useTranscriptJump(scroller, state, pinned);
   const jump = () => {
     const el = scroller.current;
     if (!el) return;
@@ -220,6 +233,16 @@ export function Transcript({
     // Intermediate smooth-scroll events look like the reader scrolling away; snap instantly and
     // confirm on the next animation frame after the jump pill unmounts / layout settles.
     pendingRestoreSid.current = null;
+    readerUntil.current = 0;
+    const top = navigation.readTop(el);
+    if (top !== null && top < el.scrollHeight - el.clientHeight - NEAR_BOTTOM) {
+      setScrollTopProgrammatic(el, top);
+      stick.current = isLatest(el);
+      setPinned(stick.current);
+      if (!stick.current) captureAnchor(el);
+      if (state.sessionId) saveScrollMemory(state.sessionId, { scrollTop: el.scrollTop, pinned: stick.current });
+      return;
+    }
     stick.current = true;
     anchor.current = null;
     const confirm = () => {
@@ -247,7 +270,10 @@ export function Transcript({
 
   return (
     <div className="nx-chat-transcript-wrap">
-      <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} role="log" aria-live="polite" aria-label="Conversation">
+      <div className="nx-chat-transcript" ref={scroller} onScroll={onScroll} onWheel={onWheel}
+        onPointerDown={e => { if (e.target === e.currentTarget) markReader(); }}
+        onPointerMove={e => { if (e.buttons) markReader(); }}
+        onKeyDown={e => { if (['ArrowUp', 'PageUp', 'Home', ' '].includes(e.key)) markReader(); }} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} role="log" aria-live="polite" aria-label="Conversation">
         <div ref={content} className="nx-transcript-content">
           {state.rows.length === 0 && !state.pending && activeSubagents.length === 0 ? <EmptyTranscript /> : null}
           {segments.map((seg) => {
@@ -285,7 +311,7 @@ export function Transcript({
       </div>
       {!pinned ? (
         <button type="button" className="nx-chat-jump jg-glass-material" onClick={jump}>
-          <ChevronDown size={15} /> Jump to latest
+          <ChevronDown size={15} /> {navigation.label}
         </button>
       ) : null}
     </div>

@@ -108,10 +108,10 @@ class TurnVerificationReceipt:
             self._last_health_pass_epoch = self._edit_epoch
         elif kind == "typecheck" and passed:
             self._last_typecheck_pass_epoch = self._edit_epoch
-        elif kind == "live_probe" and passed:
-            self._last_live_pass_epoch = self._edit_epoch
-            if m := _COMMIT_RE.search(output or ""):
-                self._live_commit = m.group(1)
+        elif kind == "live_probe":
+            self._last_live_pass_epoch = self._edit_epoch if passed and returncode == 0 else -1
+            match = _COMMIT_RE.search(output or "")
+            self._live_commit = match.group(1) if match and self.probe_command_succeeded else None
 
     @property
     def unit_tests_passed(self) -> bool:
@@ -131,6 +131,12 @@ class TurnVerificationReceipt:
 
     @property
     def live_verified(self) -> bool:
+        # Legacy field. Shell text is never an independent feature witness.
+        # Only a separate, scoped acceptance runner may certify user outcomes.
+        return False
+
+    @property
+    def probe_command_succeeded(self) -> bool:
         return self._last_live_pass_epoch >= self._edit_epoch and self._last_live_pass_epoch >= 0
 
     @property
@@ -149,7 +155,9 @@ class TurnVerificationReceipt:
             "health_checks_passed": self.health_checks_passed,
             "typecheck_passed": self.typecheck_passed,
             "live_verified": self.live_verified,
-            "live_commit": self._live_commit,
+            "live_commit": None,
+            "probe_command_succeeded": self.probe_command_succeeded,
+            "probe_reported_commit": self._live_commit if self.probe_command_succeeded else None,
             "unverified_edits": self.unverified_edits,
         }
 

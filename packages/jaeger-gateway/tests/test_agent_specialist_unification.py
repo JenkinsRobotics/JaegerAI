@@ -175,6 +175,20 @@ def test_list_canonical_agents_deduplicates_legacy_roster_and_excludes_runners(t
     assert get_canonical_agent("rivet", store=store, roster=roster)["agent_id"] == "systems_principal"
 
 
+def test_retired_canonical_agent_cannot_be_revived_by_enabled_legacy_alias(tmp_path: Path):
+    roster = BotRoster(tmp_path, seed_specialists=False)
+    roster.upsert(bot_id="systems_principal", name="Systems Principal", specialty="Systems", enabled=False)
+    roster.upsert(bot_id="rivet", name="Rivet", specialty="Legacy", enabled=True)
+    roster.upsert(bot_id="vale", name="Vale", specialty="Reliability", enabled=True)
+
+    agents = list_canonical_agents(roster=roster)
+    assert "systems_principal" not in {agent["agent_id"] for agent in agents}
+    assert "reliability_auditor" in {agent["agent_id"] for agent in agents}
+    assert get_canonical_agent("rivet", roster=roster) is None
+    assert get_canonical_agent("systems_principal", roster=roster) is None
+    assert roster.get("rivet") is not None  # No deletion of owner configuration.
+
+
 def test_worker_specialist_resolves_aliases_and_runners(tmp_path: Path):
     roster = BotRoster(tmp_path, seed_specialists=False)
     roster.upsert(

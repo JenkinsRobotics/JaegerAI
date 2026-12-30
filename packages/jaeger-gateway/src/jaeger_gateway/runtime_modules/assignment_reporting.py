@@ -169,5 +169,5 @@ def _settlement_lines(inbox_items: list[dict[str, Any]]) -> list[str]:
             ok_t = int(ev.get("ok_tool_calls") or 0)
             st = str(p.get("status") or "completed")
             res_txt = str(p.get("result") or p.get("outcome_detail") or "")[:360]
-            lines.append(f"- **@{who} ({st}, {ok_t} verified tool calls)** on *{title}*: {res_txt}")
+            lines.append(f"- **@{who} ({st}, {ok_t} successful tool calls; outcome unverified)** on *{title}*: {res_txt}")
     return lines

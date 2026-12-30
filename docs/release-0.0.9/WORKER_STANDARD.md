@@ -1,0 +1,8 @@
+# Worker operating standard — implementation contract, not a release receipt
+
+Jaeger dispatches. Ares decides priorities and promotion. Alpha owns bounded operations and backend assignments. Escalate conflicts to Ares; do not expand the roster or permissions.
+
+1. Separate worker lifecycle from planned, executed and verified outcomes. Accept only runtime records bound to the assignment, required check, workspace, revision and post-edit diff digest. Record changed paths, command, real exit code and bounded redacted output. Reject missing, stale, mismatched, failed, fabricated or stub evidence. Independent verification of actual routes and state is required for promotion. Installation and authenticated live checks are separate outcomes. Abort silent model calls after 90 awake seconds without progress; never replay side effects.
+2. Detect repeated non-progress under a high safety ceiling. Yield on long jobs; wake once on settlement, honoring stop and redirects. Compact before exhaustion. Commit the new context only after durable checkpoint validation, preserving conversation, plan and facts; failure leaves prior context intact.
+3. One writer per mission. Declare authorized workspace and branch, exact targets, acceptance check and exclusions. Check current state before editing; never trust peer prose.
+4. Prefer deterministic checks and rollups. Route planning and review to reasoning models, mechanical work to faster models. Automatic runs use cloud; local only by explicit request. Report provider failure without silent substitution. Attribute usage, stalls and retries by task and agent.

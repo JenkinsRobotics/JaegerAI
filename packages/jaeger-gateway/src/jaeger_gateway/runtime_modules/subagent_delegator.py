@@ -422,6 +422,11 @@ def delegate_task(
         worktree_info=worktree_info,
         origin=origin,
         origin_session=origin_session,
+        origin_group_id=(
+            str((destination.get("metadata") or {}).get("group_id") or "").strip()
+            if destination and (destination.get("metadata") or {}).get("kind") == "group"
+            else ""
+        ),
         handoff_target=handoff_target,
         handoff_id=handoff_id,
         spawn_request_id=spawn_request_id,

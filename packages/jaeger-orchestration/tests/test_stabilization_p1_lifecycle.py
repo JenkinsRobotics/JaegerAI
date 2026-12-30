@@ -165,7 +165,7 @@ def test_delegation_result_distinguishes_narrative_claim_from_verified_evidence(
     assert tools_only.evidence_verified is False
     assert tools_only.verification_status == "unverified_tools_only"
 
-    verified = DelegationResult.from_raw_result(
+    claimed = DelegationResult.from_raw_result(
         {
             "status": "completed",
             "verdict": "complete",
@@ -173,6 +173,26 @@ def test_delegation_result_distinguishes_narrative_claim_from_verified_evidence(
             "steps": 3,
             "tool_calls": [{"name": "edit_file", "ok": True}, {"name": "shell", "ok": True}],
             "verification": {"status": "verified", "checks": ["pytest"]},
+        },
+        agent_id="sub_alpha_3",
+        context=ctx,
+        budget=budget,
+        elapsed_s=3.5,
+    )
+    assert claimed.evidence_verified is False
+    assert claimed.verification_status == "unverified_tools_only"
+
+    verified = DelegationResult.from_raw_result(
+        {
+            "status": "completed",
+            "verdict": "complete",
+            "content": "Implemented fix and tests pass.",
+            "steps": 3,
+            "tool_calls": [{"name": "edit_file", "ok": True}, {"name": "shell", "ok": True}],
+            "verification": {"status": "verified", "runs": [{"command": "pytest", "exit_code": 0}]},
+            "verification_receipt": {"unit_tests_passed": True, "commands_run": [
+                {"kind": "test", "command": "pytest", "ok": True, "exit_code": 0}
+            ]},
         },
         agent_id="sub_alpha_3",
         context=ctx,

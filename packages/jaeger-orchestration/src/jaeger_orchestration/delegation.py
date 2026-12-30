@@ -217,15 +217,23 @@ class DelegationResult:
         ver_status_raw = str(ver_map.get("status") or "").strip().lower()
         ver_runs = ver_map.get("runs") if isinstance(ver_map.get("runs"), Sequence) else ()
         ver_issues = ver_map.get("issues") if isinstance(ver_map.get("issues"), Sequence) else ()
-        receipt_passed = bool(receipt.get("passed")) or bool(receipt.get("verified"))
-        has_passing_run = any(
-            isinstance(r, Mapping) and int(r.get("exit_code", 1)) == 0
-            for r in ver_runs
-        )
+        # A completed turn, a status string or an unrelated green command is not a check.
+        commands = receipt.get("commands_run")
+        last = ver_runs[-1] if ver_runs else None
         evidence_verified = (
-            status == "completed"
-            and not ver_issues
-            and (ver_status_raw == "verified" or receipt_passed or has_passing_run)
+            status == "completed" and ok_calls > 0 and not ver_issues
+            and ver_status_raw in ("", "verified") and not receipt.get("unverified_edits")
+            and isinstance(last, Mapping) and type(last.get("exit_code")) is int
+            and last["exit_code"] == 0 and isinstance(last.get("command"), str)
+            and bool(last["command"].strip()) and isinstance(commands, list)
+            and any(
+                isinstance(row, Mapping) and row.get("command") == last["command"]
+                and row.get("ok") is True and type(row.get("exit_code")) is int
+                and row["exit_code"] == 0 and row.get("kind") in ("test", "typecheck", "health")
+                and receipt.get({"test": "unit_tests_passed", "typecheck": "typecheck_passed",
+                                 "health": "health_checks_passed"}[row["kind"]]) is True
+                for row in commands
+            )
         )
         if status != "completed":
             verification_status = "failed" if status in ("failed", "budget_exhausted") else "cancelled"

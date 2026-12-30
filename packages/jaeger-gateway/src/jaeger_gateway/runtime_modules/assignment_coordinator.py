@@ -207,9 +207,9 @@ def _deliver_check_back_result(rt: Any, rec: Any, asg: Mapping[str, Any], full_c
     body = (full_content or error or str(asg.get("outcome_detail") or "")).strip()
     if not body:
         return
-    report = f"**Check-back update (`@{rec.assignee}` · {st}) — {rec.title}**\n\n{body[:4000]}"
+    report = f"**Check-back update (`@{rec.assignee}` · {st} · outcome unverified) — {rec.title}**\n\n{body[:4000]}"
     meta = {"source": "check_back", "assignment_id": rec.assignment_id, "goal_id": rec.goal_id,
-            "assignee": rec.assignee, "status": st, "ok_tool_calls": ok_tools}
+            "assignee": rec.assignee, "status": st, "ok_tool_calls": ok_tools, "verification_status": "unverified"}
     for fn, args in (
         (getattr(getattr(rt, "store", None), "append_message", None), (target_sid, "assistant", report)),
         (getattr(getattr(rt, "hub", None), "publish", None), (target_sid, "message.appended", {"session_id": target_sid, "role": "assistant", "content": report, "metadata": meta})),
@@ -220,7 +220,7 @@ def _deliver_check_back_result(rt: Any, rec: Any, asg: Mapping[str, Any], full_c
             except Exception:  # noqa: BLE001
                 logger.debug("Check-back delivery step failed for %s", target_sid, exc_info=True)
     if getattr(rt, "reactive_wake", None) is not None:
-        line = f"- **@{rec.assignee} ({st}, {ok_tools} verified tool calls)** on *{rec.title[:90]}*: {body[:360]}"
+        line = f"- **@{rec.assignee} ({st}, {ok_tools} successful tool calls; outcome unverified)** on *{rec.title[:90]}*: {body[:360]}"
         rt.reactive_wake.on_assignment_wake(session_id=target_sid, summary_lines=[line], dedup_key=rec.assignment_id)
 
 

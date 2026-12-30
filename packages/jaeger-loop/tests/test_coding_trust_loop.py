@@ -36,7 +36,7 @@ def test_verification_receipt_separates_unit_tests_health_and_live_verified(tmp_
     r.record_tool("shell", {"command": "python3 scripts/check_health.py"}, ok=True, returncode=0)
     assert r.health_checks_passed is True
 
-    # Live health probe sets live_verified and captures commit hash
+    # A health command cannot certify a feature, even with a commit string.
     r.record_tool(
         "shell",
         {"command": "curl -fsS http://127.0.0.1:33418/health"},
@@ -44,8 +44,13 @@ def test_verification_receipt_separates_unit_tests_health_and_live_verified(tmp_
         returncode=0,
         output='LIVE OK: commit=3374a37c7 all_green=True',
     )
-    assert r.live_verified is True
-    assert r.to_dict()["live_commit"] == "3374a37c7"
+    assert r.live_verified is False
+    assert r.to_dict()["probe_command_succeeded"] is True
+    assert r.to_dict()["probe_reported_commit"] == "3374a37c7"
+    assert r.to_dict()["live_commit"] is None
+    r.record_tool("shell", {"command": "curl -f http://localhost:33418/health"}, ok=False, returncode=22)
+    assert not r.to_dict()["probe_command_succeeded"]
+    assert r.to_dict()["probe_reported_commit"] is None
 
     # A subsequent edit invalidates prior passes until re-verified!
     r.record_tool("edit_file", {"path": "app.py"}, ok=True)

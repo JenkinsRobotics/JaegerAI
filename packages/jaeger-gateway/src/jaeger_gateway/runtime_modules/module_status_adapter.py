@@ -431,7 +431,11 @@ class GatewayModuleStatusAdapter:
         if receipts_dir is not None:
             candidate_dirs = [Path(receipts_dir)]
         else:
-            candidate_dirs = [self._repo_root / "docs" / "evidence" / "receipts"]
+            # Installed wheels do not have a source checkout; use state/override receipts.
+            candidate_dirs = (
+                [self._repo_root / "docs" / "evidence" / "receipts"]
+                if self._repo_root is not None else []
+            )
             state_dir = getattr(self._rt, "state_dir", None)
             if state_dir is not None:
                 candidate_dirs.append(Path(state_dir) / "evidence" / "receipts")
