@@ -1290,6 +1290,15 @@ async def test_all_tools_visible_self_health_and_non_destructive_reset(
             assert r_reset_run.status == 200
             assert "Chat context reset cleanly" in (await r_reset_run.json())["result"]["content"]
 
+            before = rt.store.list_messages(sid, latest=True, limit=100)
+            fresh = await client.post(f"/v1/sessions/{sid}/runs", json={"prompt": "/fresh", "wait": True})
+            assert fresh.status == 200
+            result = (await fresh.json())["result"]
+            assert "Fresh session started" in result["content"]
+            assert rt.store.get_context_reset_after_id(sid) >= max(m["id"] for m in before)
+            after = rt.store.list_messages(sid, latest=True, limit=200)
+            assert {m["id"] for m in before} <= {m["id"] for m in after}
+
             # 4. Self-health audit & repair reconciles stuck claimed jobs and validates tools/DBs
             rt.store.create_scheduled_job(session_id=sid, prompt="stuck", due_at=1.0, job_id="job_stuck_1")
             rt.store.claim_due_job(now=2.0)

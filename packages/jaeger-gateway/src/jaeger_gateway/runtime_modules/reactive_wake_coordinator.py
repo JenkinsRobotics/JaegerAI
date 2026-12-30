@@ -4,7 +4,7 @@ Wakes Jaeger automatically (zero polling) when background subagents, root assign
 or linked TaskBoard plan/goal batches finish, while enforcing:
 - Sibling barrier (wait until all active workers for that session/group settle)
 - Short debounce window (coalesces simultaneous completions into a single wake)
-- Strict recursion depth cap (``MAX_REACTIVE_WAKE_DEPTH = 3``)
+- Strict recursion depth cap (``MAX_REACTIVE_WAKE_DEPTH = 12``)
 - Durable ``system_wake=True`` enqueue submit (never dropped into a dying ``TurnMailbox`` or injected into an active owner turn)
 """
 
@@ -20,7 +20,8 @@ from ..store import resolve_dispatch_session_id
 
 logger = logging.getLogger(__name__)
 
-MAX_REACTIVE_WAKE_DEPTH = 3
+MAX_REACTIVE_WAKE_DEPTH = 12
+MAX_PEER_REPLY_DEPTH = 3
 DEFAULT_DEBOUNCE_S = 0.25
 
 _UNIFIED_DIFF_RE = re.compile(
@@ -190,7 +191,7 @@ class ReactiveWakeCoordinator:
                 return False, "closed", None
             if any(key in self._delivered_keys for key in keys):
                 return False, "duplicate", None
-            if self._depths.get(sid, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+            if self._depths.get(sid, 0) >= MAX_PEER_REPLY_DEPTH:
                 return False, "depth", None
         if not self._can_wake(sid):
             return False, "blocked", None
@@ -200,7 +201,7 @@ class ReactiveWakeCoordinator:
             if any(key in self._delivered_keys for key in keys):
                 return False, "duplicate", None
             depth = self._depths.get(sid, 0)
-            if depth >= MAX_REACTIVE_WAKE_DEPTH:
+            if depth >= MAX_PEER_REPLY_DEPTH:
                 return False, "depth", None
             self._depths[sid] = depth + 1
             self._delivered_keys.update(keys)
@@ -269,7 +270,7 @@ class ReactiveWakeCoordinator:
                     return False, "closed"
                 if any(key in self._delivered_keys for key in keys):
                     return False, "duplicate"
-                if self._depths.get(sid, 0) >= MAX_REACTIVE_WAKE_DEPTH:
+                if self._depths.get(sid, 0) >= MAX_PEER_REPLY_DEPTH:
                     return False, "depth"
             if not self._can_wake(sid):
                 return False, "blocked"

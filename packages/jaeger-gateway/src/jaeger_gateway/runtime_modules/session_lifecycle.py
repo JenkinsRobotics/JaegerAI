@@ -29,6 +29,7 @@ def reset_session_context(
     session_id: str | None = None,
     *,
     reason: str = "owner_requested",
+    preserve_task: bool = False,
 ) -> dict[str, Any]:
     """Non-destructively start a fresh conversation context while preserving searchable history and memory."""
     sid = (session_id or "").strip() or getattr(rt.store, "dispatch_id", MAIN_CHAT_SESSION_ID)
@@ -37,7 +38,7 @@ def reset_session_context(
         reason=reason,
         runtime_signature=live_runtime_signature(rt),
     )
-    if hasattr(rt.store, "clear_active_task"):
+    if not preserve_task and hasattr(rt.store, "clear_active_task"):
         rt.store.clear_active_task(sid)
     rt.global_bus.publish(
         "session.context_reset",
@@ -378,7 +379,7 @@ def session_compress(
         and str((m.get("metadata") or {}).get("source") or "") != "compaction_tail_preserved"
     ]
     tail_keep = [m for m in real_turns[-keep_recent:]] if keep_recent > 0 and len(real_turns) > keep_recent else []
-    reset_info = reset_session_context(rt, session_id, reason=reason)
+    reset_info = reset_session_context(rt, session_id, reason=reason, preserve_task=True)
     if summary_text:
         rt.store.append_message(
             session_id,

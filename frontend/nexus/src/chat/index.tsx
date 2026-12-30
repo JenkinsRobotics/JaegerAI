@@ -315,7 +315,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   useEffect(()=>onSessionChange?.(state.sessionId ?? null),[state.sessionId,onSessionChange]);
   const offline = state.connection !== 'open' || state.healthFailed;
   const empty = state.rows.length === 0 && !state.pending;
-  const showWelcome = empty && !state.loadingHistory && activeSubagents.length === 0;
+  const showWelcome = !state.sessionId && empty && !state.loadingHistory && activeSubagents.length === 0;
   useEffect(() => {
     if (!showWelcome || offline || !state.sessionsLoaded || !matchMedia('(pointer: fine)').matches) return;
     const focused = document.activeElement;

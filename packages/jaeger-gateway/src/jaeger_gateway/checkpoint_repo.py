@@ -248,8 +248,13 @@ class CheckpointRepository:
             total_messages = int(max_row["total"] or 0)
             prev_reset = int(meta.get("context_reset_after_id") or 0)
             reset_count = int(meta.get("context_reset_count") or 0) + 1
-            new_topics = self.extract_topic_bullets(conn, session_id, after_id=prev_reset, upto_id=target_id)
-            meta["rolling_digest"] = self.merge_rolling_digest(meta.get("rolling_digest"), new_topics)
+            if reason == "fresh_session":
+                meta["rolling_digest"] = []
+                meta.pop("compaction_handoff", None)
+                meta.pop("preserved_invariants", None)
+            else:
+                new_topics = self.extract_topic_bullets(conn, session_id, after_id=prev_reset, upto_id=target_id)
+                meta["rolling_digest"] = self.merge_rolling_digest(meta.get("rolling_digest"), new_topics)
             meta["context_reset_after_id"] = target_id
             meta["context_reset_at"] = now
             meta["context_reset_reason"] = str(reason or "owner_requested")[:120]

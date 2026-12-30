@@ -508,6 +508,8 @@ def try_slash_command(
             f"Compressed session `{session_id}` ({comp_info.get('before_messages', 0)} messages → summary).\n\n"
             + str(comp_info.get("summary") or "")
         ).strip()
+        if not comp_n:
+            text = "Not enough conversation to compact. Context unchanged."
         res = _finish(text, {"context_compactions": comp_n, "usage": {"context_compactions": comp_n}, "compress": comp_info})
         if comp_n:
             hub.publish(
@@ -523,6 +525,9 @@ def try_slash_command(
                 generation=generation,
             )
         return res
+    if stripped == "/fresh":
+        info = reset_session_context(rt, session_id, reason="fresh_session", preserve_task=True)
+        return _finish("Fresh session started · History preserved", {"reset": info})
     if stripped in ("/reset", "/reset chat"):
         reset_info = reset_session_context(rt, session_id, reason="slash_reset")
         return _finish(
@@ -586,7 +591,7 @@ def execute_phone_slash_command(
         text, extra = common
         ok = extra.pop("ok", True)
         return {"ok": bool(ok), "command": cleaned, "output": text, **extra}
-    if rt is not None and verb in ("/chat", "/agent", "/plan", "/diff", "/fork", "/compress", "/compact", "/reset", "/health"):
+    if rt is not None and verb in ("/chat", "/agent", "/plan", "/diff", "/fork", "/compress", "/compact", "/reset", "/fresh", "/health"):
         class _NoopHub:
             def publish(self, *_a: Any, **_kw: Any) -> None:
                 return None

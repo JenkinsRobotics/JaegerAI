@@ -71,8 +71,8 @@ def test_reactive_wake_delivers_full_depth_cap_without_owner_prompt(
 
     rt.coordinator = RunCoordinator(store=store, hub=hub, executor=execute)
     try:
-        # Wake 1 & 2 via on_assignment_wake, Wake 3 via on_board_group_settled — zero owner prompts.
-        for idx in (1, 2):
+        # Wakes 1..(MAX_REACTIVE_WAKE_DEPTH - 1) via on_assignment_wake, final wake via on_board_group_settled — zero owner prompts.
+        for idx in range(1, MAX_REACTIVE_WAKE_DEPTH):
             assert rt.reactive_wake.on_assignment_wake(
                 session_id=sid,
                 summary_lines=[
@@ -84,7 +84,7 @@ def test_reactive_wake_delivers_full_depth_cap_without_owner_prompt(
                 f"Wake {idx} did not run (runs={len(runs)})"
             )
 
-        # Third autonomous continuation (depth == MAX_REACTIVE_WAKE_DEPTH - 1) via settled TaskBoard group.
+        # Final autonomous continuation (depth == MAX_REACTIVE_WAKE_DEPTH - 1) via settled TaskBoard group.
         created = board.add_batch(
             [{"goal_id": "goal-auto-3", "title": "Final check", "brief": "verify"}],
             created_by="chief",
@@ -112,13 +112,13 @@ def test_reactive_wake_delivers_full_depth_cap_without_owner_prompt(
             assert run["owner_authenticated"] is False
             assert run["owner_local"] is False
 
-        # 4th autonomous wake with still no owner prompt MUST be suppressed by depth cap.
+        # Next autonomous wake with still no owner prompt MUST be suppressed by depth cap.
         assert not rt.reactive_wake.on_assignment_wake(
             session_id=sid,
             summary_lines=[
-                "- **@systems_principal (completed, 1 verified tool calls)** on *step 4*: capped"
+                "- **@systems_principal (completed, 1 verified tool calls)** on *capped step*: capped"
             ],
-            dedup_key="asg-4",
+            dedup_key="asg-capped",
         )
         time.sleep(0.15)
         assert len(runs) == MAX_REACTIVE_WAKE_DEPTH
@@ -130,9 +130,9 @@ def test_reactive_wake_delivers_full_depth_cap_without_owner_prompt(
         assert rt.reactive_wake.on_assignment_wake(
             session_id=sid,
             summary_lines=[
-                "- **@systems_principal (completed, 1 verified tool calls)** on *step 5*: resumed"
+                "- **@systems_principal (completed, 1 verified tool calls)** on *resumed step*: resumed"
             ],
-            dedup_key="asg-5",
+            dedup_key="asg-resumed",
         )
         assert _wait_for(lambda: len(runs) == MAX_REACTIVE_WAKE_DEPTH + 1)
     finally:

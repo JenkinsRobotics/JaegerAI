@@ -95,8 +95,11 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
         <button onClick={()=>{close();agent();}}>Agent details</button>
         {id&&<><button onClick={()=>setMode('rename')}>Rename chat</button>
           <button disabled={!!state.pending} onClick={()=>{close();void controller.branchSession(id);}}>Branch chat</button>
+          <button disabled={!!state.pending || !!state.openRequest || state.connection !== 'open' || state.healthFailed}
+            onClick={()=>{close();void controller.send('/fresh');}}>Fresh session</button>
+          <button disabled={!!state.pending || !!state.openRequest || state.connection !== 'open' || state.healthFailed}
+            onClick={async()=>{try{const r=await controller.compressSession(id);if(!r)report('Checkpoint compaction is unavailable on this gateway.');else report(summarizeCompressResult(r));}catch(e){report(e instanceof Error?e.message:'Could not create checkpoint.');}}}>Continue with checkpoint</button>
           <button onClick={openBranches}>Branches…</button>
-          <button disabled={!!state.pending} onClick={async()=>{try{const r=await controller.compressSession(id);if(!r)report('Compaction is unavailable on this gateway.');else report(summarizeCompressResult(r));}catch(e){report(e instanceof Error?e.message:'Could not compact context.');}}}>Compact context</button>
           {review&&<button onClick={()=>{close();review();}}>Review changes…</button>}
           {tasks&&<button onClick={()=>{close();tasks();}}>Background tasks…</button>}
           {rewind&&<button disabled={!!state.pending} onClick={()=>{close();rewind();}}>Rewind…</button>}

@@ -95,6 +95,7 @@ SLASH_COMMAND_SPECS: tuple[dict[str, str], ...] = (
     {"name": "/compress", "usage": "/compress", "description": "Compress session context into a structured summary.", "category": "session"},
     {"name": "/diff", "usage": "/diff", "description": "Show uncommitted file edits in the current session.", "category": "session"},
     {"name": "/fork", "usage": "/fork", "description": "Fork the current session into a new Focus thread.", "category": "session"},
+    {"name": "/fresh", "usage": "/fresh", "description": "Start fresh in this chat without carrying forward its topic digest.", "category": "session"},
     {"name": "/reset", "usage": "/reset", "description": "Reset active chat context while preserving searchable history.", "category": "session"},
     {"name": "/clear", "usage": "/clear", "description": "Clear local view marker.", "category": "session"},
     # Mode, agent, model & system commands
