@@ -268,13 +268,15 @@ class EventJournalRepository:
                 "result": json.loads(row["result_json"] or "{}"),
             }, True
 
-    def recover_interrupted_runs(self) -> None:
+    def recover_interrupted_runs(self) -> list[dict[str, Any]]:
         """Save a restart handoff for abandoned running runs and sweep orphaned queued runs."""
         now = time.time()
+        recovered: list[dict[str, Any]] = []
         with self._db._lock, self._db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                "SELECT request_id, session_id, result_json FROM requests WHERE status = 'running'"
+                "SELECT request_id, session_id, admitted_prompt, updated_at, result_json "
+                "FROM requests WHERE status = 'running'"
             ).fetchall()
             for row in rows:
                 result = json.loads(row["result_json"])
@@ -306,8 +308,19 @@ class EventJournalRepository:
                     (json.dumps({**result, "ok": False, "error": content}), now, row["request_id"]),
                 )
                 conn.execute("UPDATE sessions SET status = 'idle' WHERE session_id = ?", (row["session_id"],))
+                recovered.append({
+                    "request_id": str(row["request_id"]),
+                    "session_id": str(row["session_id"]),
+                    "previous_status": "running",
+                    "admitted_prompt": str(row["admitted_prompt"] or ""),
+                    "updated_at": float(row["updated_at"] or now),
+                    "outcome_unknown": bool(review),
+                    "acp_continuation": bool(result.get("acp_continuation")),
+                    "tool_receipts": list(receipts[-8:]),
+                })
             queued_rows = conn.execute(
-                "SELECT request_id, session_id FROM requests WHERE status = 'queued'"
+                "SELECT request_id, session_id, admitted_prompt, updated_at "
+                "FROM requests WHERE status = 'queued'"
             ).fetchall()
             for qrow in queued_rows:
                 conn.execute(
@@ -326,6 +339,16 @@ class EventJournalRepository:
                     "UPDATE sessions SET status = 'idle' WHERE session_id = ? AND status IN ('queued', 'running')",
                     (qrow["session_id"],),
                 )
+                recovered.append({
+                    "request_id": str(qrow["request_id"]),
+                    "session_id": str(qrow["session_id"]),
+                    "previous_status": "queued",
+                    "admitted_prompt": str(qrow["admitted_prompt"] or ""),
+                    "updated_at": float(qrow["updated_at"] or now),
+                    "outcome_unknown": False,
+                    "acp_continuation": False,
+                    "tool_receipts": [],
+                })
             # In-flight tool approvals belong to a live turn's waiter in the previous process;
             # leaving them pending across a restart traps sessions in WAITING_APPROVAL forever.
             conn.execute(
@@ -334,6 +357,7 @@ class EventJournalRepository:
                    WHERE status = 'pending' AND tool_name != 'schedule-proposal'""",
                 (now,),
             )
+        return recovered
 
     def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:
         """Mark abandoned 'running' or 'queued' requests older than ``max_age_s`` as interrupted."""

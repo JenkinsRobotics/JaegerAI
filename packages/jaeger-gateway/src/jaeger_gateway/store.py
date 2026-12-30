@@ -611,8 +611,8 @@ class GatewayStore:
             session_id, prompt, request_id=request_id, extra=extra, journal_eligible=journal_eligible,
         )
 
-    def recover_interrupted_runs(self) -> None:
-        self._events.recover_interrupted_runs()
+    def recover_interrupted_runs(self) -> list[dict[str, Any]]:
+        return self._events.recover_interrupted_runs()
         self.clarifications.recover()
 
     def reconcile_stale_requests(self, *, max_age_s: float = 600.0) -> list[str]:

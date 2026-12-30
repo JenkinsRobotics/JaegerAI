@@ -587,6 +587,9 @@ def _init_tools_models_and_coordinator(
     rt.subsystem_supervisor = build_runtime_subsystem_supervisor(rt, portable_core=portable_core)
     if getattr(rt, "process_watchdog", None) is not None:
         rt.process_watchdog.mark_ready()
+    from .restart_resume_service import schedule_post_restart_resumes
+
+    rt._last_boot_chat_resume = schedule_post_restart_resumes(rt)
 
 
 def bootstrap_runtime(

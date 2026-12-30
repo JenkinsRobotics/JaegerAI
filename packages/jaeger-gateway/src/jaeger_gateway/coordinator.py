@@ -88,7 +88,7 @@ class RunCoordinator:
         self._active_generations: dict[str, int] = {}
         self._mailboxes: dict[str, TurnMailbox] = {}
         self._closed = False
-        self._store.recover_interrupted_runs()
+        self.recovered_interrupted_runs = self._store.recover_interrupted_runs() or []
         self._fiber = threading.Thread(target=self._loop, name="jaeger-run-coordinator", daemon=True)
         self._fiber.start()
 
