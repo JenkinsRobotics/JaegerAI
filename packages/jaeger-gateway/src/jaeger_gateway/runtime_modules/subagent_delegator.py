@@ -191,6 +191,29 @@ def _deliver_subagent_handoff(
             if attempt:
                 raise
             time.sleep(0.05)
+    # Mirror handoff into CoreGroupStore + live hub when originating from a group chat.
+    try:
+        sess_row = rt.store.get_session(origin_session) if hasattr(rt.store, "get_session") else None
+        sess_meta = (sess_row or {}).get("metadata") if isinstance(sess_row, Mapping) else None
+        group_id = str((sess_meta or {}).get("group_id") or "").strip() if isinstance(sess_meta, Mapping) else ""
+        if group_id:
+            from ..core_groups_store import CoreGroupStore
+
+            CoreGroupStore(rt.store).append_message(
+                group_id,
+                sender_id=clean_role,
+                content=handoff_text,
+                sender_kind="agent",
+                hop_count=1,
+                idempotency_key=f"handoff:{handoff_id}",
+                metadata={"session_id": origin_session, "sender_name": f"@{clean_role}", "handoff_id": handoff_id, "agent_id": aid},
+                is_relay=False,
+            )
+            hub = getattr(rt, "hub", None)
+            if hub is not None and callable(getattr(hub, "publish", None)):
+                hub.publish(origin_session, "text.delta", {"delta": f"\n\n---\n\n{handoff_text}"})
+    except Exception:  # noqa: BLE001
+        logger.debug("Group handoff mirror skipped for %s", origin_session, exc_info=True)
 
 
 def _resolve_delegate_workspace(

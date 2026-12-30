@@ -27,7 +27,14 @@ from ..model_failure import failure, provider_failure
 from ..room_connections import valid_locks
 from ..stream import SessionEventHub
 from .character_catalog_service import resolve_run_character_and_agent
-from .group_tool_executor import can_use_group_tools, format_member_action_summary, invoke_group_member
+from .group_tool_executor import (
+    build_group_turn_result,
+    can_use_group_tools,
+    enqueue_peer_followups,
+    format_member_action_summary,
+    invoke_group_member,
+    resolve_group_turn_model_or_error,
+)
 from .room_first_pass import first_pass
 from .turn_model_router import (
     UnconfiguredModel,
@@ -450,7 +457,7 @@ def _sync_group_owner_prompt(
     owner_label: str,
     prompt: str,
     user_mentions: list[str],
-) -> None:
+) -> bool:
     if core_store is not None and group_id:
         try:
             core_store.append_message(
@@ -459,22 +466,26 @@ def _sync_group_owner_prompt(
                 metadata={"session_id": session_id, "request_id": request_id}, is_relay=False,
             )
         except Exception:  # noqa: BLE001
-            logger.debug("CoreGroupStore user message sync skipped for %s", group_id, exc_info=True)
+            logger.exception("CoreGroupStore owner message persistence failed for %s", group_id)
+            return False
     _sync_phone_bridge_group_message(
         rt, group_id, sender_id="owner", display_name=owner_label, text=prompt,
         is_user=True, idempotency_key=f"user:{request_id}",
     )
+    return True
 
 
 def _persist_attributed_reply(
     rt: Any, core_store: Any, *, group_id: str, session_id: str, request_id: str,
     member: Any, reply_text: str, receipt: dict[str, Any],
+    hop_count: int = 1, turn_index: int = 0,
 ) -> bool:
     msg_meta: dict[str, Any] = {
         "request_id": request_id,
         "verdict": "complete",
         "kind": "group_reply",
         "group_id": group_id,
+        "hop_count": hop_count,
         **receipt,
         "sender_id": member.member_id,
         "sender_name": member.display_name,
@@ -482,10 +493,11 @@ def _persist_attributed_reply(
         "agent_id": member.member_id,
         "presentation": [{"type": "text", "text": reply_text}],
     }
-    has_transcript = hasattr(rt.store, "append_message")
-    if has_transcript:
-        rt.store.append_message(session_id, "assistant", reply_text, metadata=msg_meta)
+    if not callable(getattr(rt.store, "append_message", None)):
+        logger.error("Group transcript writer unavailable for %s", request_id)
+        return False
 
+    idem = f"reply:{request_id}:{member.member_id}" if turn_index == 0 else f"reply:{request_id}:{member.member_id}:h{turn_index}"
     if core_store is not None and group_id:
         try:
             core_store.append_message(
@@ -493,13 +505,20 @@ def _persist_attributed_reply(
                 sender_id=member.member_id,
                 content=reply_text,
                 sender_kind="agent",
-                hop_count=1,
-                idempotency_key=f"reply:{request_id}:{member.member_id}",
+                hop_count=hop_count,
+                idempotency_key=idem,
                 metadata={"session_id": session_id, "sender_name": member.display_name},
                 is_relay=False,
             )
         except Exception:  # noqa: BLE001
-            logger.debug("CoreGroupStore reply sync skipped for %s/%s", group_id, member.member_id, exc_info=True)
+            logger.warning("CoreGroupStore reply persistence failed for %s/%s", group_id, member.member_id, exc_info=True)
+            return False
+
+    try:
+        rt.store.append_message(session_id, "assistant", reply_text, metadata=msg_meta)
+    except Exception:  # noqa: BLE001
+        logger.exception("Group transcript persistence failed for %s/%s", group_id, member.member_id)
+        return False
 
     _sync_phone_bridge_group_message(
         rt,
@@ -508,10 +527,10 @@ def _persist_attributed_reply(
         display_name=member.display_name,
         text=reply_text,
         is_user=False,
-        idempotency_key=f"reply:{request_id}:{member.member_id}",
+        idempotency_key=idem,
     )
 
-    return has_transcript
+    return True
 
 
 def execute_group_turn(
@@ -564,10 +583,12 @@ def execute_group_turn(
 
     # Sync owner prompt into CoreGroupStore + PhoneBridgeState.
     user_mentions = [m.member_id for m in responders] if _MENTION_RE.search(prompt or "") else []
-    _sync_group_owner_prompt(
+    if not _sync_group_owner_prompt(
         rt, core_store, group_id=group_id, session_id=session_id, request_id=request_id,
         owner_label=owner_label, prompt=prompt, user_mentions=user_mentions,
-    )
+    ):
+        return {"ok": False, "verdict": "error", "error": "group_history_write_failed",
+                "content": "Your message could not be saved to the group history. No agents were started."}
 
     effective_prompt = prompt
     if images:
@@ -621,45 +642,39 @@ def execute_group_turn(
                 logger.warning("Room first pass stopped or unavailable", exc_info=True)
                 return {"ok": False, "verdict": "error", "error": "room_interrupted" if stopped() else "room_unavailable",
                         "content": "Round Table interrupted." if stopped() else "A locked model failed. No substitute was used."}
-        for idx, member in enumerate(responders):
+        queue: list[tuple[GroupMemberProfile, int, str]] = [(m, 0, "") for m in responders]
+        turns_per_member: dict[str, int] = {}
+        max_total_turns = min(6, len(responders) + 2)
+        max_turns_per_member = 2
+        max_hops = 2
+        turn_cursor = 0
+        while queue and len(replies) < max_total_turns:
+            member, hop, triggered_by = queue.pop(0)
+            turn_cursor += 1
             if stopped():
                 break
             hub.publish(
                 session_id,
                 "state",
-                {"text": f"{member.display_name} is replying ({idx + 1}/{len(responders)})…"},
+                {"text": f"{member.display_name} is replying ({turn_cursor}/{turn_cursor + len(queue)})…"},
                 generation=generation,
             )
             receipt = {}
+            res: dict[str, Any] | None = None
             if batch:
                 res, receipt = batch[member.member_id]
                 model_id = last_model_id = receipt["requested_model"]
             else:
-                try:
-                    turn_model, model_id = _resolve_member_model(
-                        rt,
-                        member,
-                        prompt=effective_prompt,
-                        client_controls=client_controls,
-                        session_model_override=session_model_override,
-                        offline=offline,
-                    )
-                except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
-                    if not replies:
-                        return provider_failure(exc)
-                    logger.warning("Group member %s model resolution failed: %s", member.member_id, exc)
+                turn_model, model_id, fatal = resolve_group_turn_model_or_error(
+                    rt, member, resolver=_resolve_member_model, prompt=effective_prompt,
+                    client_controls=client_controls, session_model_override=session_model_override,
+                    offline=offline, has_replies=bool(replies), provider_failure_fn=provider_failure,
+                    failure_fn=failure, unconfigured_cls=UnconfiguredModel,
+                )
+                if fatal is not None:
+                    return fatal
+                if turn_model is None:
                     continue
-
-                if turn_model is None and model_id == "local_model_required":
-                    if not replies:
-                        return failure("local_model_required")
-                    logger.warning("Group member %s requires local model after partial reply", member.member_id)
-                    continue
-                if isinstance(turn_model, UnconfiguredModel):
-                    if not replies:
-                        return failure("model_unavailable" if client_controls.model else "setup_required")
-                    continue
-
                 last_model_id = model_id or last_model_id
             try:
                 if not batch:
@@ -672,9 +687,9 @@ def execute_group_turn(
                         member=member, turn_model=turn_model, model_id=model_id,
                         sys_prompt=sys_prompt, turn_history=turn_history,
                         prior_actions=prior_actions, prior_mutating_calls=prior_mutating_calls,
-                        explicit_mention=explicit_mentions, use_tools=use_tools,
+                        explicit_mention=explicit_mentions or bool(triggered_by), use_tools=use_tools,
                         client_controls=client_controls, offline=offline, stopped=stopped,
-                        complete_fn=complete_model,
+                        peer_followup_from=triggered_by, complete_fn=complete_model,
                     )
                 reply_text = str((res or {}).get("content") or "").strip()
                 prefix_re = re.compile(
@@ -687,10 +702,13 @@ def execute_group_turn(
                 total_completion_tokens += int(usage.get("completion_tokens") or 0)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Group responder %s failed: %s", member.member_id, exc, exc_info=True)
-                if not replies and idx == len(responders) - 1:
+                if not replies and not queue:
                     return provider_failure(exc)
                 reply_text = f"(Could not reply right now: {type(exc).__name__})"
 
+            # Recheck cancellation immediately after generation so a stopped turn never persists or publishes.
+            if stopped():
+                break
             if not reply_text:
                 continue
 
@@ -700,17 +718,28 @@ def execute_group_turn(
                 prior_mutating_calls += mut_cnt
                 prior_actions.append(action_line)
 
-            if _persist_attributed_reply(
+            member_turn_idx = turns_per_member.get(member.member_id, 0)
+            if stopped():
+                break
+            if not _persist_attributed_reply(
                 rt, core_store, group_id=group_id, session_id=session_id, request_id=request_id,
                 member=member, reply_text=reply_text, receipt=receipt,
+                hop_count=hop + 1, turn_index=member_turn_idx,
             ):
-                persisted_any = True
+                return {"ok": False, "verdict": "error", "error": "group_history_write_failed",
+                        "content": "Group reply could not be saved to both histories; it was not published. "
+                                   "A partial record may exist; check histories before retrying."}
+            persisted_any = True
+            if stopped():
+                break
+            turns_per_member[member.member_id] = member_turn_idx + 1
 
             replies.append({
                 **receipt,
                 "sender_id": member.member_id,
                 "sender_name": member.display_name,
                 "sender_role": member.role,
+                "hop_count": hop + 1,
                 "content": reply_text,
                 "tool_calls": member_tools,
             })
@@ -721,33 +750,30 @@ def execute_group_turn(
                 chunk = chunk.replace("\n\n", f" · {receipt['requested_model']}\n\n", 1)
             delta = chunk if not streamed_chunks else f"\n\n---\n\n{chunk}"
             streamed_chunks.append(chunk)
-            hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
+            if not stopped():
+                hub.publish(session_id, "text.delta", {"delta": delta}, generation=generation)
+
+            if locks is None and not stopped():
+                enqueue_peer_followups(
+                    queue, reply_text=reply_text, member=member, members=members,
+                    hop=hop, max_hops=max_hops, turns_per_member=turns_per_member,
+                    max_turns_per_member=max_turns_per_member,
+                    replies_count=len(replies), max_total_turns=max_total_turns,
+                )
     finally:
         rt.governor.end_owner_work()
 
-    combined = "\n\n---\n\n".join(streamed_chunks)
-    if not replies:
-        return {
-            "ok": False,
-            "verdict": "error",
-            "content": "None of the group members were able to respond.",
-            "error": "no_group_replies",
-        }
-    return {
-        "ok": True,
-        "verdict": "complete",
-        "content": combined,
-        "group_id": group_id,
-        "group_messages_persisted": persisted_any,
-        "group_replies": replies,
-        "tool_calls": all_tool_calls,
-        "model_id": last_model_id,
-        "usage": {
-            "prompt_tokens": total_prompt_tokens,
-            "completion_tokens": total_completion_tokens,
-            "model_calls": len(replies),
-        },
-    }
+    return build_group_turn_result(
+        stopped=stopped(),
+        persisted_any=persisted_any,
+        replies=replies,
+        streamed_chunks=streamed_chunks,
+        group_id=group_id,
+        all_tool_calls=all_tool_calls,
+        last_model_id=last_model_id,
+        total_prompt_tokens=total_prompt_tokens,
+        total_completion_tokens=total_completion_tokens,
+    )
 
 
 def build_core_group_relay_dispatcher(store: Any, coordinator: Any) -> Any:

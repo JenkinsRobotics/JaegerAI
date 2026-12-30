@@ -35,6 +35,11 @@ export class ChatController {
     this.state = { ...this.state, sessionId: options.initialSessionId ?? null };
   }
 
+  /** Explicit shared-default action, separate from the chat-bar picker. */
+  async setGlobalDefault(modelId: string): Promise<RoutingInfo> {
+    return this.gateway.setRouting({primary:modelId});
+  }
+
   getState = (): ChatState => this.state;
 
   subscribe = (listener: ChatListener): (() => void) => {
@@ -259,25 +264,31 @@ export class ChatController {
     return true;
   }
 
-  async refreshRouting(): Promise<void> {
+  async refreshRouting(sessionId?: string | null): Promise<void> {
+    const sid = sessionId !== undefined ? sessionId : this.state.sessionId;
     try {
-      this.dispatch({ type: 'routing.set', routing: await this.gateway.getRouting() });
+      const routing = await this.gateway.getRouting(sid);
+      if (this.state.sessionId !== sid) return;
+      this.dispatch({ type: 'routing.set', routing });
     } catch {
       // keep the last known routing
     }
   }
 
-  /** Make a model the primary one; the gateway's answer is the new routing. */
+  /** Change only this conversation's model; never silently change the shared default. */
   async setPrimary(modelId: string): Promise<RoutingInfo | null> {
     try {
       const sid=this.state.sessionId;
       const provider=this.state.models.find(m=>m.id===modelId)?.provider??'Custom';
       let routing:RoutingInfo;
-      if(this.state.routing?.session_selection===true){
+      if(modelId==='auto'){
+        if(!this.gateway.composer?.followDefault)throw Error('Chat default selection unavailable');
+        routing=await this.gateway.composer.followDefault(sid);
+      }else{
         if(!this.gateway.composer?.selectModel)throw Error('Chat selection unavailable');
         routing=await this.gateway.composer.selectModel(sid,provider,modelId);
-        if(sid!==this.state.sessionId)return null;
-      }else routing=await this.gateway.setRouting({primary:modelId});
+      }
+      if(sid!==this.state.sessionId)return null;
       this.dispatch({ type: 'routing.set', routing });
       return routing;
     } catch (e) {
@@ -308,6 +319,7 @@ export class ChatController {
     if (!this.state.sessionId) composerDraftStore.adopt(sessionId);
     this.dispatch({ type: 'session.selected', sessionId });
     void this.refreshSessionMode(sessionId);
+    void this.refreshRouting(sessionId);
     await this.openSession(sessionId);
   }
 
@@ -342,6 +354,7 @@ export class ChatController {
       this.dispatch({ type: 'session.added', session });
       this.dispatch({ type: 'session.selected', sessionId: session.sessionId });
       this.dispatch({ type: 'history', messages: [], sessionId: session.sessionId });
+      void this.refreshRouting(session.sessionId);
       await this.refreshSessions();
       return session;
     } catch (e) {

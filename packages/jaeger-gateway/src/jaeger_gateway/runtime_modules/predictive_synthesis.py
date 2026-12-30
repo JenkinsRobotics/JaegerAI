@@ -53,11 +53,20 @@ def owner_plan_forecast(rt: Any) -> dict[str, Any]:
 
 
 def require_local_owner_dispatch_turn(rt: Any, *, require_prompt: bool = True) -> dict[str, Any]:
-    """Enforce interactive local owner turn in the active Dispatch (+ optional conversational prompt check)."""
+    """Enforce interactive local owner turn in the active Dispatch (or authenticated owner group for read-only audits)."""
     ctx = ACTIVE_RUN_CONTEXT.get() or {}
     sid = ctx.get("session_id")
     dispatch_sid = resolve_dispatch_session_id(rt)
-    if not ctx.get("owner_local") or not sid or sid != dispatch_sid or _TRUSTED_SUPERVISED_SESSION.get() != sid:
+    is_owner_group = False
+    if sid and not require_prompt and hasattr(getattr(rt, "store", None), "get_session"):
+        sess = rt.store.get_session(sid) or {}
+        smeta = sess.get("metadata") if isinstance(sess, Mapping) else {}
+        is_owner_group = bool(
+            isinstance(smeta, Mapping)
+            and (smeta.get("kind") in ("group", "core_group") or smeta.get("group_id"))
+        )
+    allowed_session = bool(sid and (sid == dispatch_sid or is_owner_group))
+    if not ctx.get("owner_local") or not allowed_session or _TRUSTED_SUPERVISED_SESSION.get() != sid:
         raise PermissionError("Work plan proposals require an interactive local owner turn in the active Dispatch.")
     if rt._workspace_for_session(sid).resolve() != rt.workspace.resolve():
         raise PermissionError("The plan board executes in the Gateway workspace, not this session's linked workspace.")

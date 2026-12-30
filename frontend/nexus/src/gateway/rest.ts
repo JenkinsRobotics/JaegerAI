@@ -203,8 +203,9 @@ const TRANSLATED = new Set(['primary', 'fallback', 'primary_pinned']);
 export function toRoutingInfo(body: unknown): RoutingInfo {
   const b = isRecord(body) ? body : {};
   const routing = isRecord(b.routing) ? b.routing : {};
+  const sessionModel = text(routing.session_model, text(b.session_model));
   const info: RoutingInfo = {
-    primary: text(routing.primary, text(b.active)),
+    primary: sessionModel || text(routing.primary, text(b.active)),
     fallback: text(routing.fallback),
     primaryPinned: bool(routing.primary_pinned, bool(b.primary_pinned)),
   };
@@ -2288,8 +2289,9 @@ export class RestClient {
     return chat.map(toModelInfo).filter((m): m is ModelInfo => m !== null);
   }
 
-  async getRouting(): Promise<RoutingInfo> {
-    return toRoutingInfo(await this.call<Json>('GET', '/v1/models/routing'));
+  async getRouting(sessionId?: string | null): Promise<RoutingInfo> {
+    const path = sessionId ? `/v1/models/routing?session_id=${encodeURIComponent(sessionId)}` : '/v1/models/routing';
+    return toRoutingInfo(await this.call<Json>('GET', path));
   }
 
   async setRouting(patch: Record<string, unknown>): Promise<RoutingInfo> {

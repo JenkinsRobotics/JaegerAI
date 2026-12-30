@@ -109,6 +109,18 @@ export class FakeGateway implements Gateway {
     this.routing = { ...this.routing, ...patch };
     return { ...this.routing };
   }
+  composer: Gateway['composer'] = {
+    selectModel: async (sid, provider, id) => {
+      this.record('selectModel', [sid, provider, id]);
+      return { ...this.routing, primary: id, session_selection: true };
+    },
+    followDefault: async (sid) => {
+      this.record('followDefault', [sid]);
+      return { ...this.routing, session_selection: false };
+    },
+    transcribe: async () => '',
+    steer: async () => {},
+  };
   async pendingApprovals(): Promise<number> {
     return 0;
   }
@@ -411,7 +423,7 @@ test('sessions: new, rename, delete with a confirm step upstream, and the open o
   await controller.dispose();
 });
 
-test('model picker: list, current routing, and setRouting({ primary })', async () => {
+test('model picker changes only its chat, even without the session_selection flag; default is a separate action', async () => {
   const fake = new FakeGateway();
   fake.addSession('Chat');
   const controller = await started(fake);
@@ -419,8 +431,24 @@ test('model picker: list, current routing, and setRouting({ primary })', async (
   assert.equal(controller.getState().routing?.primary, 'auto');
   const routing = await controller.setPrimary('cloud-big');
   assert.equal(routing?.primary, 'cloud-big');
-  assert.deepEqual(fake.callsTo('setRouting'), [[{ primary: 'cloud-big' }]]);
+  assert.deepEqual(fake.callsTo('selectModel'), [['s1', 'Custom', 'cloud-big']]);
+  assert.deepEqual(fake.callsTo('setRouting'), []);
   assert.equal(controller.getState().routing?.primary, 'cloud-big');
+  assert.equal((await controller.setPrimary('auto'))?.primary, 'auto');
+  assert.deepEqual(fake.callsTo('followDefault'), [['s1']]);
+  assert.deepEqual(fake.callsTo('setRouting'), []);
+  await controller.setGlobalDefault('local-small');
+  assert.deepEqual(fake.callsTo('setRouting'), [[{ primary: 'local-small' }]]);
+  await controller.dispose();
+});
+
+test('picker without session selection capability fails closed instead of updating global default', async () => {
+  const fake = new FakeGateway();
+  fake.composer = undefined;
+  fake.addSession('Chat');
+  const controller = await started(fake);
+  assert.equal(await controller.setPrimary('cloud-big'), null);
+  assert.deepEqual(fake.callsTo('setRouting'), []);
   await controller.dispose();
 });
 

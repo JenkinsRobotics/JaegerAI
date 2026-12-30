@@ -57,6 +57,30 @@ from .assignment_models import (
 from .assignment_reconcile import AssignmentReconcileMixin
 
 
+def _classify_completion_outcome(
+    ev: TurnEvidence,
+    failed_child: Mapping[str, Any] | None,
+) -> tuple[str, str, str]:
+    """Return `(status, outcome, detail)` for a normal-verdict execution settlement."""
+    if failed_child:
+        return (
+            "failed",
+            "dependency_failed",
+            f"Required child {failed_child['assignment_id']} ended {failed_child['status']}.",
+        )
+    if (
+        ev.failed_tool_calls >= 3
+        and ev.failed_tool_calls > ev.ok_tool_calls
+        and ev.verification.get("status") != "verified"
+    ):
+        return (
+            "failed",
+            "tool_errors",
+            f"Too many failed tool calls ({ev.failed_tool_calls} failed vs {ev.ok_tool_calls} ok) without verified completion.",
+        )
+    return "completed", "done", ""
+
+
 class AssignmentRuntime(AssignmentReconcileMixin):
     """SQLite WAL assignment ledger, loop guard, restart reconciler, and parent wake lane."""
 
@@ -623,12 +647,7 @@ class AssignmentRuntime(AssignmentReconcileMixin):
                            ORDER BY created_at LIMIT 1""",
                         (assignment_id,),
                     ).fetchone()
-                    status = "failed" if failed_child else "completed"
-                    outcome = "dependency_failed" if failed_child else "done"
-                    detail = (
-                        f"Required child {failed_child['assignment_id']} ended {failed_child['status']}."
-                        if failed_child else ""
-                    )
+                    status, outcome, detail = _classify_completion_outcome(ev, failed_child)
                     conn.execute(
                         """UPDATE assignments
                            SET status = ?, outcome = ?, outcome_detail = ?, result = ?,

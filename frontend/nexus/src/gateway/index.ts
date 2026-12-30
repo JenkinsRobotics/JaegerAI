@@ -475,7 +475,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     },
 
     listModels: (refresh?:boolean) => rest.listModels(refresh),
-    getRouting: () => rest.getRouting(),
+    getRouting: (sessionId?: string | null) => rest.getRouting(sessionId),
     setRouting: (patch: Record<string, unknown>) => rest.setRouting(patch),
     health: () => rest.health(),
     getModelProviders: () => rest.getModelProviders(),

@@ -599,7 +599,7 @@ def create_gateway_app(
         model_providers_getter=model_providers_getter, model_provider_updater=model_provider_updater,
         model_puller=model_puller, model_jev_tester=model_jev_tester, model_jev_status=model_jev_status,
         model_jev_installer=model_jev_installer, model_jev_upstream=model_jev_upstream,
-        routing_provider=routing_provider, routing_updater=routing_updater, routing_checker=routing_checker,
+        routing_provider=routing_provider, routing_updater=routing_updater, routing_checker=routing_checker, store=store,
         state_dir=Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None,
     )
     register_nexus_v1_routes(

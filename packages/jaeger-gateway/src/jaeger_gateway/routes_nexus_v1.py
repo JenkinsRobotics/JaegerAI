@@ -215,6 +215,10 @@ def _register_composer_model_routes(
                 after={"session_model": model_id, "routing": dict(routing)},
                 session_id=sid,
             )
+            global_primary = str(routing.get("primary") or routing_info.get("active") or "").strip()
+            routing["session_selection"] = True
+            if global_primary:
+                routing["global_primary"] = global_primary
             routing["session_model"] = model_id
             return web.json_response({
                 "ok": True,
@@ -306,6 +310,9 @@ def _register_composer_model_routes(
         active = str(routing_info.get("active") or routing.get("primary") or "jaeger")
         if not routing.get("primary"):
             routing["primary"] = active
+        routing["session_selection"] = True
+        routing["global_primary"] = str(routing.get("primary") or active)
+        routing["session_model"] = ""
         return web.json_response({
             "ok": True,
             "session_id": sid,

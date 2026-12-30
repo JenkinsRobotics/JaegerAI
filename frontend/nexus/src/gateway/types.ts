@@ -657,7 +657,7 @@ export interface Gateway {
   /** Pillar 4: toggle or update per-session disabled context IDs and attached files. */
   updateSessionContext?(sessionId: string, patch: { disabledIds?: string[]; attachedFiles?: string[] }): Promise<SessionContextSnapshot>;
   listModels(refresh?:boolean): Promise<ModelInfo[]>;
-  getRouting(): Promise<RoutingInfo>;
+  getRouting(sessionId?: string | null): Promise<RoutingInfo>;
   setRouting(patch: Record<string, unknown>): Promise<RoutingInfo>;
   health(): Promise<{ ok: boolean; version: string; model: string; machineName?: string; autonomyMode?: string; sandbox?: string; unreadNotifications?:number; workspaceCwd?:string; approvalMode?:string; statusMetrics?:Record<string,string>; accountName?:string }>;
   systemMonitor(): Promise<SystemSnapshot | null>;

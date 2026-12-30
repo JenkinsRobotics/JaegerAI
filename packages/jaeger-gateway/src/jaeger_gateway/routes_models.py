@@ -159,6 +159,30 @@ def _make_models_cache_loader(
     return models_cache, _load
 
 
+async def _decorate_session_routing(
+    payload: dict[str, Any],
+    *,
+    store: Any,
+    session_id: str,
+) -> dict[str, Any]:
+    """Attach per-session model override & `session_selection: True` without mutating global defaults."""
+    routing = dict(payload.get("routing") or {})
+    global_primary = str(routing.get("primary") or payload.get("active") or "").strip()
+    if global_primary:
+        routing.setdefault("global_primary", global_primary)
+    if store is not None and hasattr(store, "update_session_preferences") and hasattr(store, "get_session"):
+        routing["session_selection"] = True
+        sess_model = ""
+        if session_id:
+            sess = await asyncio.to_thread(store.get_session, session_id)
+            sess_model = str(((sess or {}).get("metadata") or {}).get("model") or "").strip()
+        routing["session_model"] = sess_model
+        if sess_model:
+            payload["active"] = sess_model
+    payload["routing"] = routing
+    return payload
+
+
 def register_models_routes(
     app: web.Application,
     *,
@@ -180,6 +204,7 @@ def register_models_routes(
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     routing_checker: Callable[..., dict[str, Any]] | None = None,
     state_dir: Path | None = None,
+    store: Any = None,
 ) -> None:
     """Register `/v1/models*` routes cleanly on the Gateway app."""
     models_cache, _models_info = _make_models_cache_loader(app, models_provider)
@@ -319,10 +344,13 @@ def register_models_routes(
             logger.debug("Handled exception", exc_info=True)
             return web.json_response({"ok": False, "error": str(exc)}, status=502)
 
-    async def get_model_routing(_request: web.Request) -> web.Response:
+    async def get_model_routing(request: web.Request) -> web.Response:
         if routing_provider is None:
             return web.json_response({"ok": True, "active": "", "routing": {}})
-        return web.json_response({"ok": True, **(await asyncio.to_thread(routing_provider))})
+        payload = dict(await asyncio.to_thread(routing_provider))
+        sid = (request.query.get("session_id") or "").strip()
+        payload = await _decorate_session_routing(payload, store=store, session_id=sid)
+        return web.json_response({"ok": True, **payload})
 
     async def put_model_routing(request: web.Request) -> web.Response:
         if not has_owner_access(request):
