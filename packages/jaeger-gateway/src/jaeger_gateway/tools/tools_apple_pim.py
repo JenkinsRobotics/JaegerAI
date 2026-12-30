@@ -380,7 +380,14 @@ def _register_apple_media_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
             return dict(mod.list_photo_albums(limit=limit))
         if action == "recent":
             return dict(mod.recent_photos(limit=limit))
-        return {"ok": False, "error": f"unsupported_photos_action:{action}", "hint": "Use 'list_albums' or 'recent'."}
+        if action == "export":
+            return dict(
+                mod.export_photo(
+                    filename=str(args.get("filename") or ""),
+                    index_from_latest=int(args.get("index_from_latest") or 1),
+                )
+            )
+        return {"ok": False, "error": f"unsupported_photos_action:{action}", "hint": "Use 'list_albums', 'recent', or 'export'."}
 
     def _music_tool(args: dict[str, Any]) -> dict[str, Any]:
         mod, err = _media_pim_guard(runtime, "Apple Music")
@@ -415,12 +422,14 @@ def _register_apple_media_pim_tools(runtime: Any, reg: ToolRegFn) -> None:
     )
     reg(
         "apple_photos",
-        "Read-only native Apple Photos inspection: list album names (`list_albums`) or latest media metadata (`recent`).",
+        "Read-only native Apple Photos inspection: list albums (`list_albums`), latest metadata (`recent`), or export a photo to a local path for vision inspection (`export`).",
         {
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list_albums", "recent"], "default": "recent"},
+                "action": {"type": "string", "enum": ["list_albums", "recent", "export"], "default": "recent"},
                 "limit": {"type": "integer", "default": 10, "minimum": 1, "maximum": 50},
+                "filename": {"type": "string", "description": "Optional filename to export when action is 'export'."},
+                "index_from_latest": {"type": "integer", "default": 1, "minimum": 1, "maximum": 100, "description": "1 = most recent photo when action is 'export' and filename is omitted."},
             },
             "required": ["action"],
         },

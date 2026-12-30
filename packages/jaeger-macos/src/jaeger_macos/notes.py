@@ -31,7 +31,7 @@ def _strip_html(raw: str) -> str:
 
 def list_note_folders(
     *,
-    timeout_seconds: float = 15.0,
+    timeout_seconds: float = 30.0,
     runner: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
     """Return all folder names from macOS Notes.app."""

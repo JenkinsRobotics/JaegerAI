@@ -81,7 +81,7 @@ def list_photo_albums(*, limit: int = 25, timeout_s: float = 8.0) -> dict[str, A
     return {"ok": True, "count": len(albums), "albums": albums}
 
 
-def recent_photos(*, limit: int = 10, timeout_s: float = 10.0) -> dict[str, Any]:
+def recent_photos(*, limit: int = 10, timeout_s: float = 30.0) -> dict[str, Any]:
     """Return metadata (filename, date, name) for the latest items in Apple Photos."""
     cap = max(1, min(int(limit), 25))
     script = (
@@ -117,6 +117,58 @@ def recent_photos(*, limit: int = 10, timeout_s: float = 10.0) -> dict[str, Any]
         parts = [p.strip() for p in line.split("|")]
         items.append({"filename": parts[0] if parts else "", "date": parts[1] if len(parts) > 1 else ""})
     return {"ok": True, "count": len(items), "items": items}
+
+
+def export_photo(
+    *,
+    filename: str = "",
+    index_from_latest: int = 1,
+    timeout_s: float = 30.0,
+) -> dict[str, Any]:
+    """Export a photo from Apple Photos into ~/.cache/jaeger/photos-export/ so vision tools can inspect it."""
+    import uuid
+    from pathlib import Path
+
+    export_dir = Path.home() / ".cache" / "jaeger" / "photos-export" / uuid.uuid4().hex[:12]
+    export_dir.mkdir(parents=True, exist_ok=True)
+    clean_name = str(filename or "").strip()
+    offset = max(1, min(int(index_from_latest or 1), 100))
+    dest_esc = escape_applescript(str(export_dir))
+    if clean_name:
+        needle_esc = escape_applescript(clean_name)
+        script = (
+            'tell application "Photos"\n'
+            f'  set matches to (media items whose filename is "{needle_esc}")\n'
+            "  if (count of matches) is 0 then error \"Photo not found\"\n"
+            "  set targetItem to item 1 of matches\n"
+            f'  export {{targetItem}} to POSIX file "{dest_esc}"\n'
+            "  return (filename of targetItem as text)\n"
+            "end tell"
+        )
+    else:
+        script = (
+            'tell application "Photos"\n'
+            "  set totalN to count of media items\n"
+            '  if totalN is 0 then error "No photos in library"\n'
+            f"  set idx to totalN - {offset} + 1\n"
+            "  if idx < 1 then set idx to 1\n"
+            "  set targetItem to media item idx\n"
+            f'  export {{targetItem}} to POSIX file "{dest_esc}"\n'
+            "  return (filename of targetItem as text)\n"
+            "end tell"
+        )
+    res = run_applescript(script, target="photos", timeout_seconds=timeout_s)
+    if not res.get("ok"):
+        return {**res, "path": ""}
+    exported = sorted(p for p in export_dir.iterdir() if p.is_file())
+    if not exported:
+        return {"ok": False, "error": "photos_export_empty", "path": ""}
+    return {
+        "ok": True,
+        "path": str(exported[0]),
+        "filename": str(res.get("stdout") or exported[0].name).strip(),
+        "count": len(exported),
+    }
 
 
 def music_now_playing(*, timeout_s: float = 6.0) -> dict[str, Any]:
