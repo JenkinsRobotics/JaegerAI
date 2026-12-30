@@ -66,8 +66,13 @@ def vision_model_candidates(rt: Any) -> list[str]:
 
 
 def _call_omlx_vision(model_id: str, *, b64_image: str, prompt: str, num_predict: int, timeout_s: int) -> str:
+    from urllib.request import ProxyHandler, build_opener
+    from jaeger_models.omlx import resolve_omlx_base_url
+
     slug = model_id.split(":", 1)[1].strip() if ":" in model_id else model_id
-    base = (os.environ.get("JAEGER_OMLX_URL") or "http://127.0.0.1:8000/v1").rstrip("/")
+    base = (os.environ.get("JAEGER_OMLX_URL") or resolve_omlx_base_url()).rstrip("/")
+    if not base.endswith("/v1"):
+        base = f"{base}/v1"
     mime = _detect_image_mime(b64_image)
     payload = {
         "model": slug,
@@ -83,12 +88,17 @@ def _call_omlx_vision(model_id: str, *, b64_image: str, prompt: str, num_predict
             }
         ],
     }
+    headers = {"Content-Type": "application/json"}
+    api_key = str(os.environ.get("OMLX_API_KEY") or "").strip()
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
     req = Request(
         f"{base}/chat/completions",
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
     )
-    with urlopen(req, timeout=timeout_s) as response:  # noqa: S310
+    opener = build_opener(ProxyHandler({}))
+    with opener.open(req, timeout=timeout_s) as response:  # noqa: S310
         body = json.load(response)
     choices = body.get("choices") if isinstance(body, dict) else None
     if isinstance(choices, list) and choices:

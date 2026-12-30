@@ -498,7 +498,15 @@ def providers_info(rt: Any) -> dict[str, Any]:
         pid = str(entry.get("id") or "").strip()
         if pid:
             seen_ids.add(pid)
-        if pid and pid in disconnected_ids:
+        is_disc = bool(
+            pid
+            and (
+                pid in disconnected_ids
+                or (pid == "omlx" and "omlx_local" in disconnected_ids)
+                or (pid == "omlx_local" and "omlx" in disconnected_ids)
+            )
+        )
+        if is_disc:
             entry["connected"] = False
             entry["available"] = False
             entry["disconnected"] = True

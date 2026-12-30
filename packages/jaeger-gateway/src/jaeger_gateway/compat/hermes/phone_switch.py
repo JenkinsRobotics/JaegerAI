@@ -192,6 +192,14 @@ def _persist_approval(
         )
         # Keep session overrides consistent with the live enforced profile mode.
         state.set_section("session_approval_mode", {sid: mode} if sid else {})
+        state_path = getattr(state, "_path", None)
+        if state_path is not None:
+            try:
+                from ...routes_nexus_v1 import _save_approval_mode, autonomy_to_approval_mode
+
+                _save_approval_mode(Path(state_path).parent, autonomy_to_approval_mode(enforced_autonomy))
+            except Exception:  # noqa: BLE001
+                _LOG.debug("Could not sync approval_mode.json from phone_switch", exc_info=True)
     return reported, {"approval_mode": mode, "yolo": enabled, "autonomy_mode": enforced_autonomy}
 
 

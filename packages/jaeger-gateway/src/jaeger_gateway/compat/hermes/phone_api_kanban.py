@@ -81,11 +81,11 @@ class _KanbanStore:
                 boards[key] = self._default()["boards"]["default"]
         return boards[key]
 
-    def _task_board(self) -> Any | None:
+    def _task_board(self, *, create_if_missing: bool = False) -> Any | None:
         if self._path is None:
             return None
         tb_db = self._path.parent / "task_board.sqlite3"
-        if not tb_db.is_file():
+        if not create_if_missing and not tb_db.is_file():
             return None
         try:
             from jaeger_orchestration import TaskBoard
@@ -152,7 +152,7 @@ class _KanbanStore:
                     try:
                         from jaeger_orchestration import KanbanBoard
 
-                        for c in KanbanBoard(self._path.parent).list_cards(limit=80):
+                        for c in KanbanBoard(self._path.parent / "task_board.sqlite3").list_cards(limit=80):
                             if c.card_id not in seen_ids and c.title.strip().lower() not in seen_titles:
                                 tasks.append({"id": c.card_id, "title": c.title, "description": c.notes, "status": "done" if c.column == "done" else "backlog", "priority": {1: "high", 2: "medium"}.get(c.priority, "low"), "assignee": "jaeger", "tags": list(c.tags), "comments": [], "log": [], "home_channels": [], "estimate": None, "created_at": c.created_at, "updated_at": c.updated_at})
                     except Exception:  # noqa: BLE001
@@ -166,17 +166,46 @@ class _KanbanStore:
 
     def create_task(self, body: Mapping[str, Any]) -> dict[str, Any]:
         with self._lock:
-            b = self.board(str(body.get("board") or "") or None)
-            tid = str(body.get("id") or f"task_{uuid.uuid4().hex[:10]}")
+            board_slug = str(body.get("board") or "") or self._data.get("active_board", "default")
+            b = self.board(board_slug)
+            title = str(body.get("title") or "Untitled task").strip()
+            description = str(body.get("description") or "")
+            status = str(body.get("status") or body.get("column") or "backlog")
+            priority = str(body.get("priority") or "medium")
+            assignee = str(body.get("assignee") or "jaeger")
+            tags = list(body.get("tags") or [])
+            explicit_id = str(body.get("id") or "").strip()
+            tb = self._task_board(create_if_missing=True) if not explicit_id else None
+            if tb is not None:
+                try:
+                    prio_map = {"high": 1, "urgent": 1, "1": 1, "medium": 2, "2": 2, "low": 3, "3": 3}
+                    labels: dict[str, str] = {}
+                    if board_slug and board_slug != "default":
+                        labels["board"] = board_slug
+                    if tags:
+                        labels["tags"] = ",".join(str(t) for t in tags)
+                    item = tb.add_item(
+                        title=title,
+                        brief=description or title,
+                        for_bot=assignee,
+                        priority=prio_map.get(priority.lower(), 2),
+                        labels=labels,
+                    )
+                    out = self._tb_to_kanban_task(item)
+                    out["status"] = status
+                    return out
+                except Exception:  # noqa: BLE001
+                    logger.debug("TaskBoard add_item failed; falling back to local kanban JSON", exc_info=True)
+            tid = explicit_id or f"task_{uuid.uuid4().hex[:10]}"
             now = time.time()
             task = {
                 "id": tid,
-                "title": str(body.get("title") or "Untitled task").strip(),
-                "description": str(body.get("description") or ""),
-                "status": str(body.get("status") or body.get("column") or "backlog"),
-                "priority": str(body.get("priority") or "medium"),
-                "assignee": str(body.get("assignee") or "jaeger"),
-                "tags": list(body.get("tags") or []),
+                "title": title,
+                "description": description,
+                "status": status,
+                "priority": priority,
+                "assignee": assignee,
+                "tags": tags,
                 "comments": [],
                 "log": [{"ts": now, "event": "created"}],
                 "home_channels": [],

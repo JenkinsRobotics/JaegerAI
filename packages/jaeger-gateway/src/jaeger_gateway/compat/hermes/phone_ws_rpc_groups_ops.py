@@ -373,8 +373,13 @@ def handle_groups_ws_rpc(
         now = time.time()
         state.update_section(
             "groups",
-            lambda s: {**s, gid: {**s[gid], "status": "disbanded", "disbanded_at": now, "revision": int(s[gid].get("revision") or 1) + 1, "updated_at": now}},
+            lambda s: {**s, gid: {**(s.get(gid) or grp), "status": "disbanded", "disbanded_at": now, "revision": int((s.get(gid) or grp).get("revision") or 1) + 1, "updated_at": now}},
         )
+        if cg_store is not None and callable(getattr(cg_store, "update_group", None)):
+            try:
+                cg_store.update_group(gid, {"status": "archived"})
+            except Exception:
+                _LOG.debug("Failed to mirror groups.disband %s into CoreGroupStore", gid, exc_info=True)
         return {"ok": True, "disbanded": gid, "room_id": gid, "tombstone": {"room_id": gid, "disbanded_at": now, "idempotent": False}}
 
     if method == "groups.members.update":
@@ -383,8 +388,18 @@ def handle_groups_ws_rpc(
         members = [normalize_room_member(m) for m in (params.get("members") or []) if m]
         updated = state.update_section(
             "groups",
-            lambda s: {**s, gid: {**s[gid], "members": members, "revision": int(s[gid].get("revision") or 1) + 1, "updated_at": time.time()}},
+            lambda s: {**s, gid: {**(s.get(gid) or grp), "members": members, "revision": int((s.get(gid) or grp).get("revision") or 1) + 1, "updated_at": time.time()}},
         )
+        if cg_store is not None and callable(getattr(cg_store, "upsert_member", None)):
+            try:
+                for m in members:
+                    mid = str(m.get("id") or m.get("agent_id") or m.get("name") or "").strip()
+                    raw_role = str(m.get("role") or "member").strip().lower()
+                    role = raw_role if raw_role in ("owner", "member", "observer") else "member"
+                    if mid:
+                        cg_store.upsert_member(gid, {"member_id": mid, "role": role})
+            except Exception:
+                _LOG.debug("Failed to mirror groups.members.update %s into CoreGroupStore", gid, exc_info=True)
         return {"ok": True, "room": format_hermes_room(updated[gid], authority_gateway_id=authority_gateway_id), "group": updated[gid]}
 
     if method == "groups.send":
@@ -466,16 +481,28 @@ def handle_groups_ws_rpc(
             lambda s: {
                 **s,
                 gid: {
-                    **s[gid],
-                    "messages": [*(s[gid].get("messages") or [])[-199:], msg],
-                    "log": [*(s[gid].get("log") or [])[-499:], ev],
+                    **(s.get(gid) or grp),
+                    "messages": [*((s.get(gid) or grp).get("messages") or [])[-199:], msg],
+                    "log": [*((s.get(gid) or grp).get("log") or [])[-499:], ev],
                     "latest_seq": next_seq,
-                    "revision": int(s[gid].get("revision") or 1) + 1,
+                    "revision": int((s.get(gid) or grp).get("revision") or 1) + 1,
                     "status": "active",
                     "updated_at": now,
                 },
             },
         )
+        if cg_store is not None and callable(getattr(cg_store, "append_message", None)):
+            try:
+                cg_store.append_message(
+                    gid,
+                    sender_id=msg["sender"],
+                    content=msg["text"],
+                    sender_kind="human" if msg["sender"] in ("user", "owner", "human") else "agent",
+                    idempotency_key=idem_key or msg["id"],
+                    metadata={"source": "groups.send", "message_id": msg["id"]},
+                )
+            except Exception:
+                _LOG.debug("Failed to mirror groups.send %s into CoreGroupStore", gid, exc_info=True)
         return {
             "ok": True,
             "accepted": True,
@@ -504,12 +531,12 @@ def handle_groups_ws_rpc(
             lambda s: {
                 **s,
                 gid: {
-                    **s[gid],
+                    **(s.get(gid) or grp),
                     "status": new_status,
                     "last_action": action,
                     "latest_seq": next_seq,
                     "authority_epoch": next_epoch,
-                    "authority_gateway_id": auth_gw if method == "groups.promote" else s[gid].get("authority_gateway_id", auth_gw),
+                    "authority_gateway_id": auth_gw if method == "groups.promote" else (s.get(gid) or grp).get("authority_gateway_id", auth_gw),
                     "updated_at": time.time(),
                 },
             },

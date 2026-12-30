@@ -98,22 +98,28 @@ def companion_instructions(profile: IdentityProfile) -> list[str]:
 class IdentityStore:
     """Durable user-owned identity store at ``<state_dir>/identity.json``."""
 
-    def __init__(self, state_dir: Path) -> None:
+    def __init__(
+        self,
+        state_dir: Path,
+        *,
+        learning_store: Any = None,
+        graph: Any = None,
+    ) -> None:
         self._dir = Path(state_dir)
         self._dir.mkdir(parents=True, exist_ok=True)
         self._path = self._dir / "identity.json"
-        learning_store: Any = None
-        try:
-            from jaeger_memory.learning import PersistentLearningStore
+        if learning_store is None:
+            try:
+                from jaeger_memory.learning import PersistentLearningStore
 
-            learning_store = PersistentLearningStore(self._dir)
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("__init__: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
-            learning_store = None
+                learning_store = PersistentLearningStore(self._dir)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("__init__: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)
+                learning_store = None
         self.owner_model = OwnerModel(
             self._dir,
             learning_store=learning_store,
-            graph=CognitiveGraphEngine(self._dir),
+            graph=graph if graph is not None else CognitiveGraphEngine(self._dir),
         )
         self.routine_learning = RoutineLearningStore(self._dir, owner_model=self.owner_model)
         self._lock = threading.RLock()

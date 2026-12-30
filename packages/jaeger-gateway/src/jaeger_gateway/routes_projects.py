@@ -91,7 +91,7 @@ def _register_project_plan_routes(
             roadmap_id = str(body.get("roadmap_id") or "").strip()
             objective_text = str(body.get("objective") or "").strip()
             if roadmap_id and not body.get("steps"):
-                rm_store = RoadmapStore(Path(store.db_path).expanduser().resolve().parent / "roadmaps.db")
+                rm_store = RoadmapStore(Path(store.db_path).expanduser().resolve().parent / "roadmaps.sqlite3")
                 rm = await asyncio.to_thread(rm_store.get_roadmap, roadmap_id)
                 if rm is None:
                     return web.json_response({"ok": False, "error": f"Roadmap {roadmap_id!r} not found"}, status=404)

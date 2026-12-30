@@ -728,6 +728,7 @@ def _register_footer_workspace_and_approval_routes(
                 "config_overrides",
                 lambda s: {**s, "approval_mode": hermes_mode, "approvals.mode": hermes_mode, "yolo": hermes_mode == "off"},
             )
+            pstate.set_section("session_approval_mode", {})
         await asyncio.to_thread(_save_approval_mode, state_dir, mode)
         return web.json_response(
             {"ok": True, "mode": mode, "autonomy_mode": str(enforced.get("autonomy_mode") or mapped)}

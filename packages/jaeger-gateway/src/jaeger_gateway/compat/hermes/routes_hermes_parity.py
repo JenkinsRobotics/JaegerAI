@@ -386,8 +386,11 @@ def _register_local_and_provider_parity_routes(
 
     def _fallback_providers_from_state(routing: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         store = None
-        db_path = state_dir / "gateway.db"
-        if db_path.is_file():
+        db_path = next(
+            (p for p in (state_dir / "modular_gateway.sqlite3", state_dir / "gateway.db", state_dir / "gateway.sqlite3") if p.is_file()),
+            None,
+        )
+        if db_path is not None:
             try:
                 from ...store import GatewayStore
 
@@ -407,7 +410,15 @@ def _register_local_and_provider_parity_routes(
                 pid = str(entry.get("id") or "").strip()
                 if pid:
                     seen_ids.add(pid)
-                if pid and pid in disconnected_ids:
+                is_disc = bool(
+                    pid
+                    and (
+                        pid in disconnected_ids
+                        or (pid == "omlx" and "omlx_local" in disconnected_ids)
+                        or (pid == "omlx_local" and "omlx" in disconnected_ids)
+                    )
+                )
+                if is_disc:
                     entry["connected"] = False
                     entry["available"] = False
                     entry["disconnected"] = True

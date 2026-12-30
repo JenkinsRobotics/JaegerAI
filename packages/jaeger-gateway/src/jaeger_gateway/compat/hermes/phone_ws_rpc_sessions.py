@@ -581,9 +581,16 @@ def handle_profiles_projects_rollback_ws_rpc(
         pid = str(params.get("id") or params.get("project_id") or "").strip()
         archived = bool(params.get("archived", True))
         projs = state.get_section("projects") or {}
-        if pid not in projs:
+        base_proj = projs.get(pid)
+        if not isinstance(base_proj, dict):
+            repo = _resolve_projects_repo(projects_repo, store)
+            if repo is not None and pid and callable(getattr(repo, "get_project", None)):
+                row = repo.get_project(pid)
+                if isinstance(row, Mapping):
+                    base_proj = _project_from_repo(row)
+        if not isinstance(base_proj, dict):
             raise ContractValidationError(4004, f"Project '{pid}' not found")
-        updated = state.update_section("projects", lambda s: {**s, pid: _norm_project({**s[pid], "archived": archived})})
+        updated = state.update_section("projects", lambda s: {**s, pid: _norm_project({**(s.get(pid) or base_proj), "archived": archived})})
         return {"ok": True, "project": updated[pid], "projects": [_norm_project(v) for v in updated.values() if isinstance(v, dict)]}
 
     if method == "projects.delete":
@@ -604,7 +611,12 @@ def handle_profiles_projects_rollback_ws_rpc(
     if method == "projects.set_active":
         pid = str(params.get("id") or params.get("project_id") or "").strip()
         projs = state.get_section("projects") or {}
+        exists_in_repo = False
         if pid and pid not in projs:
+            repo = _resolve_projects_repo(projects_repo, store)
+            if repo is not None and callable(getattr(repo, "get_project", None)):
+                exists_in_repo = isinstance(repo.get_project(pid), Mapping)
+        if pid and pid not in projs and not exists_in_repo:
             raise ContractValidationError(4004, f"Project '{pid}' not found")
         state.update_section("project_meta", lambda s: {**s, "active_project_id": pid})
         return {"ok": True, "active_project_id": pid}
@@ -612,7 +624,8 @@ def handle_profiles_projects_rollback_ws_rpc(
     if method == "projects.for_cwd":
         raw_cwd = str(params.get("cwd") or ".").strip()
         target = str(_safe_workspace_path(workspace_root, raw_cwd))
-        for p in (state.get_section("projects") or {}).values():
+        merged = _list_merged_projects(state, projects_repo, store).get("projects") or []
+        for p in merged:
             if isinstance(p, dict) and p.get("path") and target.startswith(str(p["path"])):
                 return {"cwd": target, "project": _norm_project(p)}
         return {"cwd": target, "project": None}
@@ -622,6 +635,12 @@ def handle_profiles_projects_rollback_ws_rpc(
 
         pid = str(params.get("id") or params.get("project_id") or "").strip()
         proj = (state.get_section("projects") or {}).get(pid)
+        if not isinstance(proj, dict):
+            repo = _resolve_projects_repo(projects_repo, store)
+            if repo is not None and pid and callable(getattr(repo, "get_project", None)):
+                row = repo.get_project(pid)
+                if isinstance(row, Mapping):
+                    proj = _project_from_repo(row)
         if not isinstance(proj, dict):
             raise ContractValidationError(4004, f"Project '{pid}' not found")
         cwds = state.get_section("session_cwds") or {}

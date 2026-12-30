@@ -285,7 +285,7 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
         on_sample=lambda snap: on_system_sample(rt, snap),
     )
     rt.world = WorldModelStore(rt.state_dir)
-    rt.identity = IdentityStore(rt.state_dir)
+    rt.identity = IdentityStore(rt.state_dir, learning_store=getattr(rt, "learning", None))
     rt.modules = ModuleToggleRegistry(rt.state_dir)
     rt.config_reloader = ConfigHotReloader(state_dir=rt.state_dir)
     rt.config_reloader.on_change("model_routing.json", lambda _fn, _data: rt.routing.load())
@@ -326,7 +326,10 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
         "draining": False, "requested_by": "", "reason": "",
         "requested_at": 0.0, "message_id": "", "ready_ack": False, "ack_note": "",
     }
-    rt.cognition_graph = CognitiveGraphEngine(rt.state_dir)
+    rt.cognition_graph = (
+        getattr(getattr(rt.identity, "owner_model", None), "_graph", None)
+        or CognitiveGraphEngine(rt.state_dir)
+    )
     rt.reflector = PostTaskReflector(
         learning_store=rt.learning,
         world_model=rt.world,

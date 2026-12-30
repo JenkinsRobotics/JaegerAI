@@ -84,7 +84,12 @@ class HermesImporter:
     def __init__(self, source_dir: Path | str, target_dir: Path | str, *, target_db: Path | str | None = None) -> None:
         self.source_dir = Path(source_dir).resolve()
         self.target_dir = Path(target_dir).resolve()
-        self.target_db = Path(target_db).resolve() if target_db is not None else (self.target_dir / "gateway.sqlite3")
+        if target_db is not None:
+            self.target_db = Path(target_db).resolve()
+        else:
+            canonical_db = self.target_dir / "modular_gateway.sqlite3"
+            legacy_db = self.target_dir / "gateway.sqlite3"
+            self.target_db = legacy_db if (legacy_db.is_file() and not canonical_db.is_file()) else canonical_db
 
     def inventory(self) -> ImportInventory:
         """Perform a read-only dry-run inventory without touching the target directory."""
