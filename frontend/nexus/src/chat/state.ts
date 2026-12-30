@@ -34,7 +34,7 @@ export type ReplyRow = { kind: 'reply'; id: string; requestId: string; answer: s
 export type FailedRow = { kind: 'failed'; id: string; message: string; prompt?: string; images?: string[]; inputId?: string };
 export type ChatRow = MessageRow | ReplyRow | FailedRow;
 
-export type HealthInfo = { ok: boolean; version: string; model: string };
+export type HealthInfo = { ok: boolean; version: string; model: string; workspaceCwd?: string };
 
 export type ChatState = {
   sessionId: string | null;

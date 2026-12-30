@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ChatController } from './controller.ts';
-import type { GatewayClient, SessionSummary } from '../gateway/index.ts';
+import type { Gateway, SessionSummary } from '../gateway/index.ts';
 
 function fakeSession(overrides: Partial<SessionSummary> & { sessionId: string }): SessionSummary {
   return {
@@ -14,7 +14,7 @@ function fakeSession(overrides: Partial<SessionSummary> & { sessionId: string })
   };
 }
 
-function makeGateway(sessions: SessionSummary[], startView?: 'new' | 'last'): GatewayClient {
+function makeGateway(sessions: SessionSummary[], startView?: 'new' | 'last'): Gateway {
   return {
     connect: async () => undefined,
     disconnect: () => undefined,
@@ -30,7 +30,7 @@ function makeGateway(sessions: SessionSummary[], startView?: 'new' | 'last'): Ga
     listModels: async () => [],
     getRouting: async () => null,
     getSettingsSection: async () => (startView ? { start_view: startView } : {}),
-  } as unknown as GatewayClient;
+  } as unknown as Gateway;
 }
 
 test('startup does not jump into a random specialist chat when dispatch home is absent', async () => {
@@ -50,7 +50,7 @@ test('startup honors start_view=new and allows sending immediately on blank New 
     [fakeSession({ sessionId: 'sess_old', title: 'Old Chat', updatedAt: 5000, isDispatch: true })],
     'new',
   );
-  gw.send = async (sid) => { sentTo = sid; };
+  gw.send = async (sid: string) => { sentTo = sid; return 'req_1'; };
   const ctrl = new ChatController(gw, { healthIntervalMs: 0 });
   await ctrl.start();
   assert.equal(ctrl.getState().sessionId, null);
