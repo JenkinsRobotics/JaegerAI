@@ -8,6 +8,13 @@ import { formatWorktreeChip } from './rail-helpers.ts';
 export function RailFrame({ actions, children }: { actions?: ReactNode; children: ReactNode }) {
   return (
     <aside className="nx-chat-rail nx-rail" aria-label="Chats">
+      <svg className="nx-rail-watermark" viewBox="0 0 240 240" fill="none" aria-hidden="true">
+        <circle cx="112" cy="84" r="24" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M120 62v68M98 130h44l14 22H84l14-22z" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M98 138C72 158 46 184 22 212M142 138c26 20 52 46 76 74M112 152l-28 66M128 152l28 66" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="44" y="176" width="38" height="24" rx="4" stroke="currentColor" strokeWidth="1.3" />
+        <rect x="158" y="176" width="38" height="24" rx="4" stroke="currentColor" strokeWidth="1.3" />
+      </svg>
       <div className="nx-chat-rail-head nx-rail-head">
         <h1 className="nx-chat-rail-heading nx-rail-wordmark">Chats</h1>
         <div className="nx-rail-head-actions">{actions}</div>

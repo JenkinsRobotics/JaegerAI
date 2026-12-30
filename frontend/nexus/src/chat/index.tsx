@@ -7,7 +7,9 @@ import { createRoot } from 'react-dom/client';
 import {createPortal} from 'react-dom';
 import {useContext} from 'react';
 import { PanelActions, View } from '../layout-editor/PanelActions.tsx';
+import { Columns2, Folder, X } from 'lucide-react';
 import { ChatTabs } from './ChatTabs.tsx';
+import { openChatTabs } from './openChatTabs.ts';
 import {FooterIcon} from '../status/FooterIcon.tsx';
 import {EdgeSheet} from './EdgeSheet.tsx';
 import {WorkspaceTool} from '../layout-editor/Tools.tsx';
@@ -78,9 +80,12 @@ export type ChatModuleProps = {
   /** Opens Nexus Settings, optionally focused on a specific tab (e.g. 'models' or 'connectors'). */
   onOpenSettings?: (tab?: string) => void;
   onOpenMachine?: () => void;
+  /** Internal flag when mounted as the secondary side-by-side Split Chat pane. */
+  isSplitChild?: boolean;
+  onCloseSplit?: () => void;
 };
 
-export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings }: ChatModuleProps) {
+export function ChatModule({ gateway, initialSessionId, controller: provided, shortcuts = 'document', onReady, name = 'Jaeger', suggestions = [], simple, estopActive = false, startBlank, onRoutines, onTogglePane, onSessionChange, chatRequest, tourRequest, onOpenLayouts, onOpenSettings, isSplitChild = false, onCloseSplit }: ChatModuleProps) {
   const initialRequest=useRef(chatRequest);
   const [created] = useState(() => provided ?? new ChatController(gateway, { initialSessionId, startBlank:initialRequest.current?true:startBlank }));
   const controller = created;
@@ -233,6 +238,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const [contextOpen, setContextOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [splitOpen, setSplitOpen] = useState(false);
+  const [coverWorkspaceOpen, setCoverWorkspaceOpen] = useState(false);
   const [sessionDiff, setSessionDiff] = useState<SessionDiffInfo | null>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const openSetup = () => setDrawer('setup');
@@ -345,12 +352,16 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
     return ids;
   }, [workers, runningSessionIds, state.sessions]);
 
+  const closeCoverTree = () => {
+    window.dispatchEvent(new CustomEvent('jaeger:cover-tree-set', { detail: { open: false } }));
+  };
+
   const railNode = (
       <ConversationRail api={controller.gateway.navigation} onDetails={()=>setDrawer('agent')}
-        onDirect={async(id,title)=>{await controller.startDirectSession(id,title);if(railOverlay)closeDrawer();}}
+        onDirect={async(id,title)=>{await controller.startDirectSession(id,title);if(railOverlay)closeDrawer();closeCoverTree();}}
         loadRoomModels={controller.gateway.listModels}
-        onStart={async(ids,title,locks)=>{await controller.startWithAgent(ids,title,locks);if(railOverlay)closeDrawer();}}
-        onOpenPersistent={async(agentId)=>{await controller.openPersistentAgentSession(agentId);if(railOverlay)closeDrawer();}}
+        onStart={async(ids,title,locks)=>{await controller.startWithAgent(ids,title,locks);if(railOverlay)closeDrawer();closeCoverTree();}}
+        onOpenPersistent={async(agentId)=>{await controller.openPersistentAgentSession(agentId);if(railOverlay)closeDrawer();closeCoverTree();}}
         connection={state.connection}
         agentName={name}
         machineName={machineName}
@@ -361,8 +372,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         runningSessionIds={runningSessionIds}
         selectedId={state.sessionId}
         loaded={state.sessionsLoaded}
-        onNew={async () => { if (await controller.newSession() && railOverlay) closeDrawer(); }}
-        onSelect={(id) => { void controller.selectSession(id); if(railOverlay) closeDrawer(); }}
+        onNew={async () => { if (await controller.newSession()) { if (railOverlay) closeDrawer(); closeCoverTree(); } }}
+        onSelect={(id) => { void controller.selectSession(id); if(railOverlay) closeDrawer(); closeCoverTree(); }}
         onSearchMessages={(query) => controller.searchChats(query)}
         onRename={(id, title) => void controller.renameSession(id, title)}
         onDelete={(id) => void controller.deleteSession(id)}
@@ -371,6 +382,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         onArchiveHome={async (sessionId) => {
           const next = await controller.archivePrimaryHome(sessionId);
           if (next && railOverlay) closeDrawer();
+          if (next) closeCoverTree();
           return next;
         }}
         onLoadArchived={() => controller.listArchivedSessions()}
@@ -497,10 +509,38 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   }, [activeSessionWorkspace, state.health?.workspaceCwd]);
 
   useEffect(() => {
-    if (state.sessionId) {
+    if (isSplitChild) return;
+    const count = sessionDiff?.changedFiles?.length ?? 0;
+    window.dispatchEvent(new CustomEvent('jaeger:session-diff-count', { detail: { count } }));
+  }, [sessionDiff, isSplitChild]);
+
+  useEffect(() => {
+    if (isSplitChild) return;
+    const onCoverAction = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === 'review') {
+        setReviewOpen(true);
+      } else if (action === 'workspace-sheet') {
+        setCoverWorkspaceOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('jaeger:cover-rail-action', onCoverAction);
+    return () => window.removeEventListener('jaeger:cover-rail-action', onCoverAction);
+  }, [isSplitChild]);
+
+  const splitSecondarySessionId = useMemo(() => {
+    if (!splitOpen || isSplitChild) return undefined;
+    const tabs = openChatTabs.snapshot().filter((id) => id && id !== state.sessionId);
+    if (tabs.length > 0) return tabs[0];
+    const other = state.sessions.find((s) => s.sessionId !== state.sessionId);
+    return other?.sessionId;
+  }, [splitOpen, isSplitChild, state.sessionId, state.sessions]);
+
+  useEffect(() => {
+    if (state.sessionId && !isSplitChild) {
       syncIOSHandoff(state.sessionId, activeSessionTitle);
     }
-  }, [state.sessionId, activeSessionTitle]);
+  }, [state.sessionId, activeSessionTitle, isSplitChild]);
 
   // Sync running agent progress & approval requests to iOS Dynamic Island / Lock Screen Live Activity & Widgets
   const liveActivityActiveRef = useRef(false);
@@ -581,8 +621,8 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
 
   const items = state.rows.flatMap(row => row.kind==='message' ? row.images ?? [] : []);
   return (
-    <div className="nx-chat" data-simple={!!simple} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
-      {railOverlay
+    <div className="nx-chat" data-simple={!!simple} data-split-open={splitOpen || undefined} data-split-child={isSplitChild || undefined} data-rail-open={railOverlay} data-nx-chat-session={state.sessionId ?? undefined} data-nx-chat-state={status}>
+      {isSplitChild ? null : railOverlay
         ? <EdgeSheet left close={closeDrawer}>{railNode}</EdgeSheet>
         : view?.sessions ? createPortal(railNode, view.sessions) : <div className="nx-chat-rail-host">{railNode}</div>}
       {drawer==='files'&&<EdgeSheet close={closeDrawer}>{gateway.workspace?<WorkspaceTool api={gateway.workspace} sid={state.sessionId} review={false}/>:<p>Workspace not connected.</p>}</EdgeSheet>}
@@ -619,27 +659,98 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         </WelcomeOptions>
       )}
       <main className={`nx-chat-main${empty ? ' nx-chat-main-empty' : ''}`} data-empty={empty || undefined} ref={root}>
+        {/* External Cover Soft-Fade Top Conversation Title (Reference 2; hidden automatically on Studio >= 600px) */}
+        {!isSplitChild && (
+          <header className="nx-cover-top-title">
+            <button
+              type="button"
+              className="nx-cover-title-btn"
+              aria-label="Workspace and session options"
+              aria-expanded={coverWorkspaceOpen}
+              onClick={() => setCoverWorkspaceOpen((o) => !o)}
+            >
+              <span className="nx-cover-h1">{activeSessionTitle}</span>
+              <span className="nx-cover-sub">
+                <Folder size={11} aria-hidden="true" />
+                <span>{activeAgentName}{activeWorkspaceShort ? ` · ${activeWorkspaceShort}` : ''}</span>
+              </span>
+            </button>
+          </header>
+        )}
+
+        {coverWorkspaceOpen && !isSplitChild && (
+          <div className="nx-cover-ws-sheet jg-glass-popover" role="dialog" aria-label="Workspace and branch">
+            <div className="nx-cover-ws-head">
+              <strong>Workspace &amp; Session</strong>
+              <button type="button" className="nx-chat-icon-button" aria-label="Close workspace options" onClick={() => setCoverWorkspaceOpen(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <WorkspaceWorktreeBar
+              gateway={gateway}
+              sessionId={state.sessionId}
+              sessionWorkspace={activeSessionWorkspace}
+              sessionDiff={sessionDiff}
+              offline={offline}
+              placement="top"
+              onOpenFiles={() => {
+                setCoverWorkspaceOpen(false);
+                setDrawer('files');
+              }}
+              onOpenReview={() => {
+                setCoverWorkspaceOpen(false);
+                handleOpenReview();
+              }}
+              onToggleBrowser={!simple ? onTogglePane : undefined}
+              onWorkspaceChanged={() => {
+                void controller.refreshSessions();
+                if (state.sessionId) {
+                  void controller.getSessionDiff(state.sessionId).then(setSessionDiff).catch(() => {});
+                }
+              }}
+            />
+          </div>
+        )}
+
         <header className="nx-chat-bar" data-window-drag="">
           <ChatTabs state={state} controller={controller} chats={()=>{if(!leftOpen)toggleLeft();}} agent={toggleRight} rewind={()=>setRewindOpen(true)} review={()=>setReviewOpen(true)} tasks={()=>setTasksOpen(true)}/>
           <div data-slot="portal-chat-bar-tools">
-            {leftControl}{rightControl}
-            <PanelActions label="View" sidebar={toggleRight} sideOpen={rightOpen} setup={openSetup}
-              context={state.sessionId ? () => setContextOpen(true) : undefined}
-              review={state.sessionId ? () => setReviewOpen(true) : undefined}
-              tasks={() => setTasksOpen(true)} pending={!!state.pending} attention={!!state.openRequest}/>
+            {!isSplitChild && (
+              <button
+                type="button"
+                className="nx-split-chat-btn"
+                aria-label={splitOpen ? 'Close split chat' : 'Split dual chat view'}
+                title={splitOpen ? 'Close Split View' : 'Split Dual-Agent View'}
+                aria-pressed={splitOpen}
+                onClick={() => setSplitOpen((v) => !v)}
+              >
+                <Columns2 size={14} aria-hidden="true" />
+                <span>Split</span>
+              </button>
+            )}
+            {isSplitChild && onCloseSplit ? (
+              <button
+                type="button"
+                className="nx-split-chat-btn"
+                aria-label="Close split pane"
+                title="Close split pane"
+                onClick={onCloseSplit}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            ) : (
+              <>
+                {leftControl}{rightControl}
+                <PanelActions label="View" sidebar={toggleRight} sideOpen={rightOpen} setup={openSetup}
+                  context={state.sessionId ? () => setContextOpen(true) : undefined}
+                  review={state.sessionId ? () => setReviewOpen(true) : undefined}
+                  tasks={() => setTasksOpen(true)} pending={!!state.pending} attention={!!state.openRequest}/>
+              </>
+            )}
           </div>
           <ContextMeter state={state} controller={controller} disabled={offline} open={contextOpen}
             setOpen={setContextOpen} onOpenRewind={() => setRewindOpen(true)} />
         </header>
-        {(state.sessionId || !empty) && (
-          <div className="nx-chat-agent-pill-wrap">
-            <button type="button" className="nx-chat-agent-pill" onClick={toggleRight} title={`Active agent: ${activeAgentName}${activeWorkspaceShort ? ` · Workspace: ${activeWorkspaceShort}` : ''}`}>
-              <img src="jaeger-mark.svg" alt="" width={18} height={18} />
-              <span>{activeAgentName}</span>
-              {activeWorkspaceShort && <span className="nx-chat-agent-pill-ws">· {activeWorkspaceShort}</span>}
-            </button>
-          </div>
-        )}
         <OfflineBanner state={state} onReconnect={() => void controller.reconnect()} />
         {!state.sessionId && !state.sessionsLoaded && !startBlank ? (
           <div role="status" className="nx-chat-empty">Opening workspace…</div>
@@ -704,29 +815,45 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
             />
           }
           workspaceBar={
-            <WorkspaceWorktreeBar
-              gateway={gateway}
-              sessionId={state.sessionId}
-              sessionWorkspace={activeSessionWorkspace}
-              sessionDiff={sessionDiff}
-              offline={offline}
-              placement="composer"
-              onOpenFiles={() => {
-                if (view?.openPanel && view.wide) view.openPanel('files');
-                else setDrawer('files');
-              }}
-              onOpenReview={handleOpenReview}
-              onToggleBrowser={!simple ? onTogglePane : undefined}
-              onWorkspaceChanged={() => {
-                void controller.refreshSessions();
-                if (state.sessionId) {
-                  void controller.getSessionDiff(state.sessionId).then(setSessionDiff).catch(() => {});
-                }
-              }}
-            />
+            isSplitChild ? undefined : (
+              <WorkspaceWorktreeBar
+                gateway={gateway}
+                sessionId={state.sessionId}
+                sessionWorkspace={activeSessionWorkspace}
+                sessionDiff={sessionDiff}
+                offline={offline}
+                placement="composer"
+                onOpenFiles={() => {
+                  if (view?.openPanel && view.wide) view.openPanel('files');
+                  else setDrawer('files');
+                }}
+                onOpenReview={handleOpenReview}
+                onToggleBrowser={!simple ? onTogglePane : undefined}
+                onWorkspaceChanged={() => {
+                  void controller.refreshSessions();
+                  if (state.sessionId) {
+                    void controller.getSessionDiff(state.sessionId).then(setSessionDiff).catch(() => {});
+                  }
+                }}
+              />
+            )
           }
         />
       </main>
+      {splitOpen && !isSplitChild && (
+        <section className="nx-chat-split-secondary" aria-label="Secondary split chat session">
+          <ChatModule
+            gateway={gateway}
+            initialSessionId={splitSecondarySessionId}
+            startBlank={!splitSecondarySessionId}
+            simple
+            isSplitChild
+            shortcuts="none"
+            estopActive={estopActive}
+            onCloseSplit={() => setSplitOpen(false)}
+          />
+        </section>
+      )}
       {rewindOpen && (
         <RewindDialog
           state={state}

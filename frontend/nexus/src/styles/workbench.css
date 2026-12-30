@@ -765,6 +765,28 @@
       min-height: 36px;
     }
   }
+
+  /* External Cover Full-Screen Agents & Group Chats Tree (< 600px & Short Cover Landscape) */
+  @media (max-width: 599px), (max-height: 499px) and (max-width: 960px) {
+    .jg-shell[data-cover-tree="true"] .jg-wb > .jg-wb-session-col {
+      display: flex;
+      flex: 1 1 100%;
+      width: 100%;
+      border-right: 0;
+    }
+    .jg-shell[data-cover-tree="true"] .jg-wb > .jg-wb-canvas {
+      display: none;
+    }
+  }
+
+  /* Internal Unfolded Duo Top-Right Corner Status Island Clearance (--jaeger-status-trailing):
+     Clears ONLY the 42px top header bar of the rightmost pane — ZERO full-height dead right gutter! */
+  @media (min-width: 600px) and (min-height: 500px) {
+    .jg-wb-split[data-direction="horizontal"] > .jg-wb-branch:last-child .jg-wb-group-bar,
+    .jg-wb-canvas > .jg-wb-group .jg-wb-group-bar {
+      padding-right: calc(10px + var(--jaeger-status-trailing, 0px));
+    }
+  }
 }
 @layer components {
   .nx-tool[data-files] { min-width:0; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }

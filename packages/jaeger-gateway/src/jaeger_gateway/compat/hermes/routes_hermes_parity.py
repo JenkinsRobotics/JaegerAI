@@ -152,12 +152,17 @@ def _read_json_file(path: Path, default: Any) -> Any:
 
 def _register_git_parity_routes(app: web.Application, repo_default: Path) -> None:
     async def git_status_get(request: web.Request) -> web.Response:
+        raw_repo = request.query.get("repo")
         try:
-            repo = _safe_repo_dir(request.query.get("repo"), repo_default)
+            repo = _safe_repo_dir(raw_repo, repo_default)
         except ValueError as exc:
+            if "not a git repository" in str(exc).lower():
+                return web.json_response({"ok": True, "is_git_repo": False, "repo": str(raw_repo or repo_default), "branch": "", "dirty_count": 0, "files": []})
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         rc, out, err = await asyncio.to_thread(_run_git, repo, ["status", "--porcelain=v1", "-b"])
         if rc != 0:
+            if "not a git repository" in err.lower():
+                return web.json_response({"ok": True, "is_git_repo": False, "repo": str(repo), "branch": "", "dirty_count": 0, "files": []})
             return web.json_response({"ok": False, "error": err.strip()}, status=400)
         lines = out.splitlines()
         branch = lines[0][3:].strip() if lines and lines[0].startswith("## ") else ""
@@ -165,14 +170,19 @@ def _register_git_parity_routes(app: web.Application, repo_default: Path) -> Non
         return web.json_response({"ok": True, "repo": str(repo), "branch": branch, "dirty_count": len(files), "files": files})
 
     async def git_branches_get(request: web.Request) -> web.Response:
+        raw_repo = request.query.get("repo")
         try:
-            repo = _safe_repo_dir(request.query.get("repo"), repo_default)
+            repo = _safe_repo_dir(raw_repo, repo_default)
         except ValueError as exc:
+            if "not a git repository" in str(exc).lower():
+                return web.json_response({"ok": True, "is_git_repo": False, "repo": str(raw_repo or repo_default), "branches": []})
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         rc, out, err = await asyncio.to_thread(
             _run_git, repo, ["branch", "--format=%(HEAD)|%(refname:short)|%(objectname:short)|%(subject)"]
         )
         if rc != 0:
+            if "not a git repository" in err.lower():
+                return web.json_response({"ok": True, "is_git_repo": False, "repo": str(repo), "branches": []})
             return web.json_response({"ok": False, "error": err.strip()}, status=400)
         branches = []
         for line in out.splitlines():
@@ -182,9 +192,12 @@ def _register_git_parity_routes(app: web.Application, repo_default: Path) -> Non
         return web.json_response({"ok": True, "repo": str(repo), "branches": branches})
 
     async def git_worktrees_get(request: web.Request) -> web.Response:
+        raw_repo = request.query.get("repo")
         try:
-            repo = _safe_repo_dir(request.query.get("repo"), repo_default)
+            repo = _safe_repo_dir(raw_repo, repo_default)
         except ValueError as exc:
+            if "not a git repository" in str(exc).lower():
+                return web.json_response({"ok": True, "is_git_repo": False, "repo": str(raw_repo or repo_default), "worktrees": []})
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
         rc, out, err = await asyncio.to_thread(_run_git, repo, ["worktree", "list", "--porcelain"])
         if rc != 0:

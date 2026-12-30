@@ -197,6 +197,11 @@ def _run_playwright_check(
             page.on("pageerror", lambda err: page_errors.append(str(err)))
             page.goto(f"{jaeger_url}/", wait_until="domcontentloaded", timeout=20000)
             page.wait_for_selector(".nx-rail-agent-sub", timeout=10000)
+            page.wait_for_function(
+                "() => !document.body.innerText.includes('Loading conversations…')",
+                timeout=10000,
+            )
+            page.wait_for_timeout(200)
 
             primary_caret = page.locator(".nx-rail-agent-head-primary .nx-rail-agent-caret").first
             if primary_caret.is_visible() and primary_caret.get_attribute("aria-expanded") != "true":

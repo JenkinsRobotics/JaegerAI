@@ -32,6 +32,8 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
+  position: relative;
+  overflow: hidden;
   container-type: inline-size;
   padding: 0;
   border-right: 0;
@@ -39,6 +41,18 @@
   color: var(--nx-rail-ink);
   font-size: 14px;
   line-height: 1.4;
+}
+.nx-chat .nx-rail .nx-rail-watermark {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(196px, 82%);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  pointer-events: none;
+  color: var(--nx-rail-fill-4);
+  z-index: 0;
 }
 :root[data-theme="light"] .nx-chat .nx-rail {
   --nx-rail-ink: #0f172a;
@@ -189,9 +203,12 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-height: 0;
   overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+  z-index: 1;
   padding: 0 var(--nx-rail-gutter) 20px;
 }
 
@@ -205,7 +222,21 @@
   text-align: left; cursor: pointer;
 }
 .nx-chat .nx-rail .nx-rail-show-more:hover { background: var(--nx-rail-fill-5); }
-.nx-chat .nx-rail .nx-rail-section-header { display: flex; flex: none; align-items: center; gap: 4px; padding: 10px 4px 8px 12px; }
+.nx-chat .nx-rail .nx-rail-section-header {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin: 0 calc(var(--nx-rail-gutter) * -1);
+  padding: 9px calc(var(--nx-rail-gutter) + 4px) 7px calc(var(--nx-rail-gutter) + 6px);
+  background: var(--glass-fill-strong, rgba(20, 22, 36, 0.92));
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border-bottom: 1px solid var(--nx-rail-rule);
+}
 .nx-chat .nx-rail .nx-rail-section-title {
   display: flex;
   flex: 1;
@@ -434,22 +465,21 @@
 .nx-chat .nx-rail .nx-rail-group-dots i:nth-child(2) { background: #facc15; }
 .nx-chat .nx-rail .nx-rail-group-dots i:nth-child(3) { background: #38bdf8; }
 
-/* The agent card: compact radius 9, 8px 10px padding, round orb, name + badge over live status. */
+/* Expressive character-blob agent row (References 4 & 7: clean unboxed rows + rounded └ L-tree branches) */
 .nx-chat .nx-rail .nx-rail-agent { display: flex; flex-direction: column; min-width: 0; }
 .nx-chat .nx-rail .nx-rail-agent-head {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--nx-rail-card);
-  outline: 1px solid var(--nx-rail-rule);
-  outline-offset: -1px;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 11px;
+  background: transparent;
+  outline: 0;
+  box-shadow: none;
+  transition: background-color 110ms ease;
 }
 .nx-chat .nx-rail .nx-rail-agent-head[data-selected='true'] {
-  background: var(--nx-rail-fill-5);
-  outline-color: var(--nx-rail-brand);
+  background: var(--nx-rail-fill-10);
 }
 .nx-chat .nx-rail .nx-rail-machine-row,
 .nx-chat .nx-rail .nx-rail-machine-status,
@@ -520,29 +550,67 @@
   display: inline-flex;
 }
 
-.nx-chat .nx-rail .nx-rail-agent-head:hover { background: var(--nx-rail-card-hover); }
-.nx-chat .nx-rail .nx-rail-orb {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  margin-right: 8px;
-  border-radius: 50%;
-  background: linear-gradient(135deg, #8585ff, #2323f0);
-  color: #f2f2f2;
-}
+.nx-chat .nx-rail .nx-rail-agent-head:hover { background: var(--nx-rail-fill-5); }
 .nx-chat .nx-rail .nx-rail-agent-text { display: flex; flex: 1; flex-direction: column; gap: 3px; min-width: 0; line-height: 1.2; padding: 0; }
-.nx-chat .nx-rail .nx-rail-agent-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; font-size: 13.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; color: var(--nx-rail-ink); }
+.nx-chat .nx-rail .nx-rail-agent-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; font-size: 14px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; color: var(--nx-rail-ink); }
 .nx-chat .nx-rail .nx-rail-agent-name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nx-chat .nx-rail .nx-rail-agent-sub { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; color: var(--nx-rail-ink-60); font-family: var(--nx-rail-font-mono); font-size: 11.5px; letter-spacing: 0.01em; text-overflow: ellipsis; white-space: nowrap; }
 .nx-chat .nx-rail .nx-rail-agent-action,
-.nx-chat .nx-rail .nx-rail-agent-caret { width: 24px; height: 24px; background: transparent; color: var(--nx-rail-ink-60); }
+.nx-chat .nx-rail .nx-rail-agent-caret { width: 24px; height: 24px; background: transparent; color: var(--nx-rail-ink-60); flex: none; }
 .nx-chat .nx-rail .nx-rail-agent-action:hover,
 .nx-chat .nx-rail .nx-rail-agent-caret:hover { background: var(--nx-rail-fill-10); color: var(--nx-rail-ink); }
-
-.nx-chat .nx-rail .nx-rail-agent-sessions { display: flex; flex-direction: column; gap: 1px; padding: 4px 0 0; }
+.nx-chat .nx-rail .nx-rail-agent-sessions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 6px 23px;
+  padding: 2px 0 0 14px;
+}
+.nx-chat .nx-rail .nx-rail-agent-sessions .nx-chat-rail-item {
+  position: relative;
+}
+.nx-chat .nx-rail .nx-rail-agent-sessions .nx-chat-rail-item:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -4px;
+  bottom: -4px;
+  width: 1.5px;
+  background: var(--nx-rail-rule);
+  pointer-events: none;
+}
+.nx-chat .nx-rail .nx-rail-agent-sessions .nx-chat-rail-item:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 10px;
+  height: 1.5px;
+  background: var(--nx-rail-rule);
+  pointer-events: none;
+}
+.nx-chat .nx-rail .nx-rail-agent-sessions .nx-chat-rail-item:last-child::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: -4px;
+  height: calc(50% + 5px);
+  width: 10px;
+  border-left: 1.5px solid var(--nx-rail-rule);
+  border-bottom: 1.5px solid var(--nx-rail-rule);
+  border-bottom-left-radius: 6px;
+  pointer-events: none;
+}
+@media (max-width: 599px) {
+  .nx-chat .nx-rail .nx-rail-head,
+  .nx-chat .nx-rail .nx-rail-new,
+  .nx-chat .nx-rail .nx-rail-machine-head {
+    display: none;
+  }
+  .nx-chat .nx-rail .nx-rail-list {
+    padding-top: calc(4px + env(safe-area-inset-top, 0px));
+  }
+}
 
 /* ---------- chat rows: compact 34 px, 10 px inset, title + optional worktree badge + age ---------- */
 

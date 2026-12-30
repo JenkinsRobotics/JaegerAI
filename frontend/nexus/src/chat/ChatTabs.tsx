@@ -1,6 +1,7 @@
 import {openChatTabs} from './openChatTabs.ts';
 import {useEffect,useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Pin, Plus, X} from 'lucide-react';
+import {AgentBlobAvatar, GroupClusterAvatar} from './AgentBlobAvatar.tsx';
 import type {ChatController} from './controller.ts';
 import type {ChatState} from './state.ts';
 import type {SessionExportFile} from '../gateway/index.ts';
@@ -79,6 +80,8 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
       const session=state.sessions.find(s=>s.sessionId===key);
       const status=controller.tabStatus(key);
       const title=session?.title || titles.current.get(key) || 'Untitled chat';
+      const isGroup=Boolean(session?.isGroup || key.startsWith('group'));
+      const agentId=(session as {agentId?:string|null}|undefined)?.agentId;
       return <div key={key} role="presentation" className="nx-session-tab-wrap" data-active={key===id || undefined}>
         <button type="button" role="tab" title={title} aria-label={status ? `${title}, ${status}` : title} aria-selected={key===id} tabIndex={key===id?0:-1}
           onClick={()=>select(key)} onContextMenu={e=>{if(key===id){e.preventDefault();actions();}}}
@@ -88,6 +91,7 @@ export function ChatTabs({state,controller,chats,agent,rewind,review,tasks}:{sta
               if(pos!==i){select(tabs[pos]);requestAnimationFrame(()=>active()?.focus());}
             }
           }}>
+          {isGroup ? <GroupClusterAvatar size={15} /> : <AgentBlobAvatar agentId={agentId} name={title} isPrimary={!agentId || agentId === 'jaeger' || agentId === 'default'} size={15} />}
           {status&&<span aria-hidden="true" title={status}>{status==='Unread'?'●':'…'}</span>}{session?.pinned&&<Pin size={13}/>}<span>{title}</span>
         </button>
         {tabs.length>1&&key&&<button type="button" className="nx-session-tab-close" aria-label={'Close tab '+title} disabled={!!state.pending&&key===id}

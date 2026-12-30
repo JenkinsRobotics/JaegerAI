@@ -27,6 +27,7 @@ import {
   type SessionBucketFilter,
 } from './rail-helpers.ts';
 import { AgentSessionGroups } from './AgentSessionGroups.tsx';
+import { AgentBlobAvatar, GroupClusterAvatar } from './AgentBlobAvatar.tsx';
 import { GroupCreator } from './RoomModels.tsx';
 import type { ChatSearchHit, NavigationAgent, SessionSummary } from '../gateway/index.ts';
 import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
@@ -477,6 +478,25 @@ export function ConversationRail({
     if (searchOpen) closeSearch();
     else { setFilterOpen(false); setSearchOpen(true); }
   };
+
+  useEffect(() => {
+    const onCoverAction = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === 'search') {
+        setSearchOpen((prev) => {
+          if (prev) setFilter((f) => ({ ...f, query: '' }));
+          else setFilterOpen(false);
+          return !prev;
+        });
+      } else if (action === 'filter') {
+        setFilterOpen((o) => !o);
+      } else if (action === 'new-chat') {
+        void onNew();
+      }
+    };
+    window.addEventListener('jaeger:cover-rail-action', onCoverAction);
+    return () => window.removeEventListener('jaeger:cover-rail-action', onCoverAction);
+  }, [onNew]);
   const pickBucket = (id: AgeBucket) => {
     setFilter((f) => ({ ...f, bucket: id }));
     setFilterOpen(false);
@@ -673,14 +693,13 @@ export function ConversationRail({
     return (
       <div key={g.sessionId} className={`nx-rail-group-row${g.sessionId === selectedId ? ' active' : ''}`}>
         <button type="button" className="nx-rail-group-select" onClick={() => onSelect(g.sessionId)}>
-          <span className="nx-rail-group-icon" aria-hidden="true"><Users size={15} /></span>
+          <GroupClusterAvatar memberCount={g.memberCount || 2} size={32} />
           <span className="nx-rail-group-meta">
             <span className="nx-rail-group-name">
               {isPinned ? <Pin size={11} className="nx-chat-rail-pin-badge" aria-label="Pinned group" /> : null}
               {g.title}
             </span>
             <span className="nx-rail-group-sub">
-              <span className="nx-rail-group-dots" aria-hidden="true"><i /><i /><i /></span>
               <span>{g.memberCount ? `${g.memberCount} ${g.memberCount === 1 ? 'agent' : 'agents'}` : 'Group chat'}</span>
             </span>
           </span>
@@ -756,9 +775,7 @@ export function ConversationRail({
     return (
       <div key={agent.id} className="nx-rail-agent nx-rail-agent-peer" data-open={isExpanded || undefined}>
         <div data-pulse={peerPulse.tone} className="nx-rail-agent-head" data-selected={isPeerPersistentSelected ? 'true' : undefined}>
-          <span className="nx-rail-orb" style={{ background: orbGradients[(idx + 1) % orbGradients.length] }} aria-hidden="true">
-            <Bot size={15} />
-          </span>
+          <AgentBlobAvatar agentId={agent.id} name={displayName} size={32} />
           <button
             type="button"
             className="nx-rail-agent-text"
@@ -848,7 +865,7 @@ export function ConversationRail({
               return (
             <div className="nx-rail-agent" data-open={agentOpen || undefined}>
               <div data-pulse={primaryPulse.tone} className="nx-rail-agent-head nx-rail-agent-head-primary" data-selected={isPrimaryPersistentSelected ? 'true' : undefined}>
-                <span className="nx-rail-orb" style={{ background: orbGradients[0] }} aria-hidden="true"><Bot size={16} /></span>
+                <AgentBlobAvatar agentId={primaryAgentId} name={agentName} isPrimary size={32} />
                 <button type="button" className="nx-rail-agent-text" title={`Open ${agentName} persistent chat`} aria-label={`Open ${agentName} persistent chat`} onClick={openPrimaryPersistent}>
                   <span className="nx-rail-agent-name">
                     {primaryPinned && <Pin size={11} className="nx-chat-rail-pin-badge" aria-label="Pinned agent" />}

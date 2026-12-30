@@ -1133,50 +1133,140 @@
     text-wrap: pretty;
   }
 
-  /* Agent header pill (top-left of non-empty transcript, toggles Overview right panel) */
-  .nx-chat .nx-chat-agent-pill-wrap {
-    position: absolute;
-    top: 52px;
-    left: 14px;
-    z-index: 6;
-    pointer-events: none;
+  /* External Cover Soft-Fade Top Title (Reference 2; hidden on Internal Studio >= 600px) */
+  .nx-cover-top-title {
+    display: none;
   }
 
-  .nx-chat .nx-chat-agent-pill {
-    pointer-events: auto;
+  .nx-cover-ws-sheet {
+    margin: 0 12px 6px;
+    padding: 10px 12px;
+    border-radius: var(--radius-pop-outer);
+    border: 1px solid var(--border-subtle);
+    background: var(--elevated-background);
+    box-shadow: var(--shadow-popover);
+    z-index: 25;
+  }
+
+  .nx-cover-ws-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 12.5px;
+    color: var(--ink-primary);
+  }
+
+  /* Internal Studio Dual-Session Split Button & Side-by-Side Secondary Chat Pane */
+  .nx-split-chat-btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 5px;
     height: 28px;
-    padding: 0 10px 0 6px;
-    border-radius: var(--radius-pill);
-    border: 0;
-    background: var(--glass-fill-strong);
-    background-image: var(--glass-sheen);
-    backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
-    box-shadow: var(--glass-rim-top), var(--glass-rim-bottom), var(--glass-rim-outer);
-    color: var(--ink-primary);
-    font: 600 12px/1 var(--font-sans);
+    padding: 0 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-secondary);
+    font: 500 12px/1 var(--font-sans);
     cursor: pointer;
-    transition: background-color var(--motion-fast) var(--motion-ease);
+    transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
   }
 
-  .nx-chat .nx-chat-agent-pill img {
-    border-radius: 50%;
-    object-fit: cover;
-    display: block;
+  .nx-split-chat-btn:hover {
+    background: var(--control-hover);
+    color: var(--ink-primary);
   }
 
-  @media (hover: hover) {
-    .nx-chat .nx-chat-agent-pill:hover {
-      background: var(--control-hover);
+  .nx-split-chat-btn[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+  }
+
+  .nx-chat-split-secondary {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--border-hairline);
+    background: var(--workspace-background);
+  }
+
+  @media (max-width: 679px), (max-height: 499px) {
+    .nx-split-chat-btn,
+    .nx-chat-split-secondary {
+      display: none;
     }
   }
 
-  @media (max-width: 599px) {
-    .nx-chat .nx-chat-agent-pill-wrap {
+  /* External Cover (< 600px & Short Landscape < 500px): Soft-fade top title instead of desktop ChatTabs bar */
+  @media (max-width: 599px), (max-height: 499px) and (max-width: 960px) {
+    .nx-chat .nx-chat-bar {
       display: none;
+    }
+
+    .nx-cover-top-title {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: calc(10px + var(--safe-top)) 12px 8px 14px;
+      flex: none;
+      z-index: 8;
+    }
+
+    .nx-cover-title-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      min-width: 0;
+      max-width: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: var(--ink-primary);
+      text-align: left;
+      cursor: pointer;
+    }
+
+    .nx-cover-h1 {
+      max-width: 100%;
+      font: 600 15px/1.25 var(--font-sans);
+      letter-spacing: -0.01em;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nx-cover-sub {
+      max-width: 100%;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font: 400 11.5px/1.2 var(--font-sans);
+      color: var(--ink-tertiary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  /* Internal Unfolded Duo Top-Right Corner Status Island Clearance (--jaeger-status-trailing):
+     Applies ONLY to the rightmost top 42px header bar & top user bubble — ZERO full-height dead right gutter! */
+  @media (min-width: 600px) and (min-height: 500px) {
+    .jg-wb-canvas > .jg-wb-group .nx-chat:not([data-split-open="true"]) > .nx-chat-main > .nx-chat-bar,
+    .jg-wb-canvas > .jg-wb-group .nx-chat-split-secondary .nx-chat-bar,
+    .jg-wb-split[data-direction="horizontal"] > .jg-wb-branch:last-child .nx-chat-bar,
+    .jg-page-header,
+    .nx-settings-tabs {
+      padding-right: calc(14px + var(--jaeger-status-trailing, 0px));
+    }
+
+    .jg-wb-canvas > .jg-wb-group .nx-chat:not([data-split-open="true"]) > .nx-chat-main .nx-transcript-content > .nx-chat-row-user:first-child {
+      padding-right: var(--jaeger-status-trailing, 0px);
     }
   }
 
@@ -1688,30 +1778,29 @@
       margin: auto auto calc(172px + var(--safe-bottom));
     }
     .nx-chat .nx-chat-transcript {
-      padding: 16px 14px max(220px, calc(var(--nx-composer-clearance, 120px) + 104px + var(--safe-bottom)));
-      padding-top: max(16px, calc(var(--jaeger-status-island-bottom, 0px) - 48px - var(--safe-top)));
+      padding: 12px 14px max(120px, calc(var(--nx-composer-clearance, 72px) + 24px + var(--safe-bottom)));
     }
     .nx-composer-fade {
-      height: 184px;
+      height: 112px;
     }
     .nx-chat .nx-chat-composer {
-      left: calc(12px + var(--safe-left));
-      right: calc(12px + var(--safe-right));
+      left: calc(10px + var(--safe-left));
+      right: 10px;
       width: auto;
       margin: 0;
-      bottom: calc(76px + var(--safe-bottom));
+      bottom: calc(12px + var(--safe-bottom));
     }
     .nx-chat .nx-chat-composer .nx-chat-input {
       font-size: 16px;
     }
     .jg-shell[data-keyboard-open="true"] .nx-chat .nx-chat-composer {
-      bottom: 12px;
+      bottom: 8px;
     }
     .nx-chat .nx-chat-jump {
-      bottom: max(calc(150px + var(--safe-bottom)), calc(var(--nx-composer-clearance, 76px) + 88px + var(--safe-bottom)));
+      bottom: max(calc(76px + var(--safe-bottom)), calc(var(--nx-composer-clearance, 64px) + 18px + var(--safe-bottom)));
     }
     .nd-view {
-      padding-bottom: calc(82px + var(--safe-bottom));
+      padding-bottom: calc(16px + var(--safe-bottom));
     }
   }
 

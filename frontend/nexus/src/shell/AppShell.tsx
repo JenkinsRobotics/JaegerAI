@@ -6,10 +6,12 @@ import {
   Bot,
   Briefcase,
   Building2,
+  ChevronLeft,
   Clock,
   FileText,
   Inbox,
   Laptop,
+  ListFilter,
   Menu,
   MessageSquare,
   MoreHorizontal,
@@ -17,6 +19,7 @@ import {
   ScrollText,
   Search,
   Settings,
+  SquarePen,
   User,
   X,
 } from 'lucide-react';
@@ -44,8 +47,8 @@ function readInitialCollapsed(): boolean {
     if (saved === '1') return true;
     if (saved === '0') return false;
   } catch { /* ignore */ }
-  // Approved defaults: Desktop (>=1024px) expanded (200px); Tablet (600-1023px) collapsed (64px).
-  return typeof window !== 'undefined' && window.innerWidth >= 600 && window.innerWidth < 1024;
+  // Desktop (>=1081px) expanded; Internal Unfolded Duo / Tablet (600-1080px) collapsed icon rail.
+  return typeof window !== 'undefined' && window.innerWidth >= 600 && window.innerWidth <= 1080;
 }
 
 function saveCollapsed(collapsed: boolean): void {
@@ -96,6 +99,29 @@ export function AppShell({
   const [internalSearchOpen, setInternalSearchOpen] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [sideStatus, setSideStatus] = useState(false);
+  const [coverTreeOpen, setCoverTreeOpen] = useState(false);
+  const [coverDiffCount, setCoverDiffCount] = useState(0);
+
+  useEffect(() => {
+    document.documentElement.dataset.coverTree = coverTreeOpen ? 'true' : 'false';
+  }, [coverTreeOpen]);
+
+  useEffect(() => {
+    const onSetTree = (e: Event) => {
+      const open = (e as CustomEvent<{ open?: boolean }>).detail?.open;
+      if (typeof open === 'boolean') setCoverTreeOpen(open);
+    };
+    const onDiffCount = (e: Event) => {
+      const count = (e as CustomEvent<{ count?: number }>).detail?.count;
+      if (typeof count === 'number' && Number.isFinite(count)) setCoverDiffCount(Math.max(0, count));
+    };
+    window.addEventListener('jaeger:cover-tree-set', onSetTree);
+    window.addEventListener('jaeger:session-diff-count', onDiffCount);
+    return () => {
+      window.removeEventListener('jaeger:cover-tree-set', onSetTree);
+      window.removeEventListener('jaeger:session-diff-count', onDiffCount);
+    };
+  }, []);
   useEffect(() => {
     const sync = () => {
       const root = document.documentElement;
@@ -183,7 +209,12 @@ export function AppShell({
 
   const select = (id: string) => {
     setDrawerOpen(false);
+    setCoverTreeOpen(false);
     onSelect(id);
+  };
+
+  const dispatchCoverAction = (action: string) => {
+    window.dispatchEvent(new CustomEvent('jaeger:cover-rail-action', { detail: { action } }));
   };
 
   const [tabs,changeTabs] = usePhoneTabs();
@@ -227,29 +258,8 @@ export function AppShell({
       data-drawer={drawerOpen}
       data-keyboard-open={keyboardOpen}
       data-side-status={sideStatus}
+      data-cover-tree={coverTreeOpen}
     >
-      {/* Mobile Compact Header (< 600px) */}
-      <header className="jg-mobile-header jg-glass-material" aria-label="Mobile navigation">
-        <button
-          type="button"
-          className="jg-mobile-btn"
-          aria-label="Open navigation"
-          aria-expanded={drawerOpen}
-          onClick={() => setDrawerOpen(true)}
-        >
-          <Menu size={20} strokeWidth={1.75} />
-        </button>
-        <span className="jg-mobile-title">{brandName} {brandSuffix}</span>
-        <button
-          type="button"
-          className="jg-mobile-btn"
-          aria-label="Search"
-          onClick={() => setSearchOpen(true)}
-        >
-          <Search size={18} strokeWidth={1.75} />
-        </button>
-      </header>
-
       <button
         type="button"
         className="jg-mobile-drawer-shade"
@@ -360,24 +370,132 @@ export function AppShell({
         </ErrorBoundary>
       </main>
 
-      {/* Mobile Floating Liquid Glass Bottom Capsule (< 600px) */}
-      <nav className="jg-mobile-bottom-bar mobile-capsule jg-glass-popover" aria-label="Mobile tabs">
-        {tabs.map((t) => {
-          const isMore = t.id === 'more';
-          const active = isMore ? drawerOpen || !tabs.some(d=>d.id===current) : !drawerOpen && current === t.id;
-          return (
+      {/* External Cover Circular Liquid Glass Rail (< 600px & Short Cover Landscape — Zero Top/Bottom Bar Redundancy) */}
+      <nav className="jg-cover-rail" aria-label="Quick actions">
+        {current === 'chat' && coverTreeOpen ? (
+          <>
+            <div className="jg-cover-rail-stack">
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Navigation and settings"
+                title="Navigation & Settings"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen((d) => !d)}
+              >
+                <Settings size={18} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Filter conversations"
+                title="Filter conversations"
+                onClick={() => dispatchCoverAction('filter')}
+              >
+                <ListFilter size={17} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Search conversations"
+                title="Search conversations"
+                onClick={() => dispatchCoverAction('search')}
+              >
+                <Search size={17} strokeWidth={1.8} />
+              </button>
+            </div>
             <button
-              key={t.id}
               type="button"
-              className="jg-mobile-tab"
-              aria-current={active ? 'page' : undefined}
-              onClick={() => (isMore ? setDrawerOpen((d) => !d) : select(t.id))}
+              className="jg-cover-circle"
+              aria-label="New chat"
+              title="New chat"
+              onClick={() => {
+                setCoverTreeOpen(false);
+                dispatchCoverAction('new-chat');
+              }}
             >
-              <NavIcon id={t.icon} />
-              <span>{t.phoneLabel ?? t.label}</span>
+              <SquarePen size={17} strokeWidth={1.8} />
             </button>
-          );
-        })}
+          </>
+        ) : current === 'chat' ? (
+          <>
+            <div className="jg-cover-rail-stack">
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Agents and Group chats"
+                title="Agents & Group chats"
+                onClick={() => setCoverTreeOpen(true)}
+              >
+                <ChevronLeft size={19} strokeWidth={2} />
+              </button>
+              <div className="jg-cover-capsule" role="group" aria-label="Changes and workspace options">
+                <button
+                  type="button"
+                  className="jg-cover-capsule-slot"
+                  aria-label={coverDiffCount > 0 ? `Review ${coverDiffCount} changed files` : 'Review changes'}
+                  title="Review changes"
+                  onClick={() => dispatchCoverAction('review')}
+                >
+                  <FileText size={15} strokeWidth={1.8} />
+                  {coverDiffCount > 0 && <span>{coverDiffCount}</span>}
+                </button>
+                <button
+                  type="button"
+                  className="jg-cover-capsule-slot"
+                  aria-label="Workspace and session options"
+                  title="Workspace & session options"
+                  onClick={() => dispatchCoverAction('workspace-sheet')}
+                >
+                  <MoreHorizontal size={16} strokeWidth={2} />
+                </button>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="jg-cover-circle"
+              aria-label="Navigation and settings"
+              title="Navigation & Settings"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((d) => !d)}
+            >
+              <Settings size={18} strokeWidth={1.75} />
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="jg-cover-rail-stack">
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Back to Chat"
+                title="Back to Chat"
+                onClick={() => select('chat')}
+              >
+                <ChevronLeft size={19} strokeWidth={2} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="Search"
+                title="Search"
+                onClick={() => setSearchOpen(true)}
+              >
+                <Search size={17} strokeWidth={1.8} />
+              </button>
+            </div>
+            <button
+              type="button"
+              className="jg-cover-circle"
+              aria-label="Navigation and settings"
+              title="Navigation & Settings"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((d) => !d)}
+            >
+              <Settings size={18} strokeWidth={1.75} />
+            </button>
+          </>
+        )}
       </nav>
 
       {/* Bottom Status Bar */}
