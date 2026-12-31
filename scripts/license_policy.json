@@ -180,6 +180,11 @@
         "id": "funasr-sensevoice",
         "pattern": "(?<![A-Za-z0-9_])(?:funasr|sense[-_]?voice)",
         "reason": "FunASR / SenseVoice uses the FunASR model license, which is not on the allowlist"
+      },
+      {
+        "id": "liquidai-lfm",
+        "pattern": "(?:liquid[-_ ]?ai(?:/|%2f)lfm[A-Za-z0-9_.-]*|(?<![A-Za-z0-9])lfm(?:[-_ .]?[0-9][A-Za-z0-9_.-]*|[-_][A-Za-z0-9_.-]+|omni[A-Za-z0-9_.-]*|(?![A-Za-z0-9]))|(?<![A-Za-z0-9])(?:liquid[-_]?ai|liquid4all)(?:/|[-_])[A-Za-z0-9_.-]+|(?<![A-Za-z0-9])leap[-_](?:llm|sdk)(?![A-Za-z0-9]))",
+        "reason": "LiquidAI LFM models and packages use the custom LFM Open License v1.0, which is not on the allowlist"
       }
     ],
     "catalog_files": [

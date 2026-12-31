@@ -137,3 +137,32 @@ def test_manifested_allowed_catalog_model_passes(tmp_path: Path) -> None:
 def test_permission_mode_yolo_is_not_a_weight_reference(tmp_path: Path) -> None:
     _write(tmp_path, "mode.py", 'MODE = "yolo"\n')
     assert _run(tmp_path) == []
+
+
+def test_liquidai_lfm3_omni_models_and_packages_are_flagged(tmp_path: Path) -> None:
+    denied = [
+        'MODEL = "LiquidAI/LFM3-Omni-2B-MLX-4bit"',
+        'OTHER = "LiquidAI/LFM2-1.2B"',
+        'A = "LFM3-Omni-2B-MLX-4bit"',
+        'B = "lfm-3-omni"',
+        'C = "lfm3_omni"',
+        "class Lfm3OmniS2sAdapter: pass",
+        "from mlx_audio.sts.models.lfm3_audio import Model",
+        "import lfm",
+        "import lfm_sdk",
+        'D = "leap-llm==1.0"',
+        'E = "@liquidai/leap"',
+    ]
+    allowed = [
+        "# Copyright (c) 2019 Gerrit Halfmann",
+    ]
+    _write(tmp_path, "models_ref.py", "\n".join(denied + allowed) + "\n")
+    _write(tmp_path, "requirements.txt", "lfm-sdk==1.0\n")
+    _write(tmp_path, "pyproject.toml", '[project]\ndependencies = ["lfm>=1"]\n')
+    findings = _run(tmp_path)
+    assert all(f.category == "denied_model_reference" for f in findings)
+    locations = {f.message.split(": ", 1)[0] for f in findings}
+    expected = {f"models_ref.py:{i}" for i in range(1, len(denied) + 1)}
+    expected.update({"requirements.txt:1", "pyproject.toml:2"})
+    assert locations == expected
+    assert all("(liquidai-lfm)" in f.message for f in findings)
