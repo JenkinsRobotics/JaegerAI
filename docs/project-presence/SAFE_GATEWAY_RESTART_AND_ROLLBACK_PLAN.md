@@ -8,10 +8,10 @@
 
 ## 1. Critical Dirty-Tree Contamination Finding (Why a Naive Restart Is Unsafe)
 
-A direct `launchctl kickstart` or `./jaeger start` from `/Users/matthewjenkins/GitHub/JaegerAI` **would accidentally load untested concurrent development changes** because both:
+A direct `launchctl kickstart` or `./jaeger start` from `<repo-root>` **would accidentally load untested concurrent development changes** because both:
 
-1. `~/.jaeger/venv/lib/python3.12/site-packages/__editable__.jaeger_gateway-0.1.0.pth` points directly to `/Users/matthewjenkins/GitHub/JaegerAI/packages/jaeger-gateway/src`, **and**
-2. `~/Library/LaunchAgents/com.jenkinsrobotics.jaeger-gateway.plist` sets `WorkingDirectory` and `PYTHONPATH` directly to `/Users/matthewjenkins/GitHub/JaegerAI/packages/*/src`.
+1. `~/.jaeger/venv/lib/python3.12/site-packages/__editable__.jaeger_gateway-0.1.0.pth` points directly to `<repo-root>/packages/jaeger-gateway/src`, **and**
+2. `~/Library/LaunchAgents/com.jenkinsrobotics.jaeger-gateway.plist` sets `WorkingDirectory` and `PYTHONPATH` directly to `<repo-root>/packages/*/src`.
 
 Meanwhile, the main working tree currently holds concurrent uncommitted work that must remain untouched until explicit handoff:
 - Modified backend files that **would be imported immediately on reload**:
@@ -28,7 +28,7 @@ Meanwhile, the main working tree currently holds concurrent uncommitted work tha
 ## 2. Two Safe Deployment Options (Owner Choice Required)
 
 ### Option A — Isolated Clean-Worktree Candidate Deployment (Recommended Now)
-Deploy the exact verified candidate commit `<CANDIDATE_SHA>` from a **clean detached git worktree** (zero concurrent dirty files), leaving `/Users/matthewjenkins/GitHub/JaegerAI` completely untouched for the concurrent session:
+Deploy the exact verified candidate commit `<CANDIDATE_SHA>` from a **clean detached git worktree** (zero concurrent dirty files), leaving `<repo-root>` completely untouched for the concurrent session:
 
 1. **Create clean candidate + rollback worktrees:**
    ```bash
@@ -56,7 +56,7 @@ Keep PID `72366` running untouched until the concurrent multiuser/Nexus session 
 
 Run immediately after reload before any iPhone or desk Droid owner pilot:
 
-1. **Process & Revision Identity:** Confirm new PID is listening on `127.0.0.1:33418`, `lsof`/`PYTHONPATH` resolves exclusively to `$HOME/.jaeger/releases/candidate-<CANDIDATE_SHA>` (zero imports from dirty `/Users/matthewjenkins/GitHub/JaegerAI`), and `/health` returns `{"ok": true, "sign_in_required": true}`.
+1. **Process & Revision Identity:** Confirm new PID is listening on `127.0.0.1:33418`, `lsof`/`PYTHONPATH` resolves exclusively to `$HOME/.jaeger/releases/candidate-<CANDIDATE_SHA>` (zero imports from dirty `<repo-root>`), and `/health` returns `{"ok": true, "sign_in_required": true}`.
 2. **Auth Boundary:** Unauthenticated `GET /v1/sessions`, `GET /api/sessions`, `GET /api/cron/jobs`, and `GET /v1/droid/status` all return `HTTP 401`.
 3. **Hermes iOS Fixes Verified Live (Authenticated):**
    - `GET /api/cron/jobs?profile=all` returns `1` collapsed interval routine (`minutes: 10`, `repeat.completed: 763`), NOT `764` duplicate ticks.

@@ -392,7 +392,7 @@ def test_inline_slash_anywhere_skills_and_goal_harness_auto_continue(tmp_path: P
 
     # Code-quoted slash tokens and plain filesystem paths must NOT trigger workflows
     assert extract_inline_slash_commands("Inspect `/Users/demo/plan` and `src/goal/x.py`", available_skills=skills_map) is None
-    assert extract_inline_slash_commands("Read /Users/matthewjenkins/plan.md please", available_skills=skills_map) is None
+    assert extract_inline_slash_commands("Read /Users/example/plan.md please", available_skills=skills_map) is None
 
     # /plan anywhere in prompt sets read_only_turn=True + plan_review_only=True + extra_allowed_tools={"propose_work_plan", "ask_user"}
     inline_plan = extract_inline_slash_commands("Add caching to the session repo /plan")

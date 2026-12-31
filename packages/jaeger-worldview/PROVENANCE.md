@@ -8,7 +8,7 @@
 - **Upstream Synced Revision:** `db607a44f15c037fefc4969a7fd607d7f625c171` (`db607a44`)
 - **Upstream License:** MIT License (`LICENSE`, added in upstream commit `afcf404`)
 - **Upstream Copyright:** `Copyright (c) 2026 Kevin (Khoa) To`
-- **Local Staging Reference:** `/Users/matthewjenkins/Documents/Ai  work /ares-worldview`
+- **Local Staging Reference:** `<local-staging>/ares-worldview`
 
 ## Component Origin Matrix
 

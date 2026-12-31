@@ -60,7 +60,7 @@ The blockers below combine **observed host/production state** (read-only) with *
 3. **Production Gateway `:33418` (`pid=72366`) Is Behind `0.0.9-dev`:**
    - The running `:33418` instance (`pid=72366`) is still on revision `670e6c66d` — predating `db4c779ee` (Hermes iOS routines collapsing, `billing_base_url` parity, thinking slider & slash model switching), `042e7ff76` (request-aware IDF skill retrieval), and this branch's P0 workout authority.
 4. **Cannot Safely Restart Production From the Current Main Working Tree:**
-   - `~/.jaeger/venv` is editable-installed against `/Users/matthewjenkins/GitHub/JaegerAI`, which currently holds concurrent uncommitted multiuser/prompt WIP (`standard_*`, `prompt_composer.py`, `turn_runner.py`, Nexus chat components). Restarting `:33418` from that dirty tree would load untested concurrent WIP. A clean, isolated candidate build + explicit owner reload approval + rollback SHA are required first.
+   - `~/.jaeger/venv` is editable-installed against `<repo-root>`, which currently holds concurrent uncommitted multiuser/prompt WIP (`standard_*`, `prompt_composer.py`, `turn_runner.py`, Nexus chat components). Restarting `:33418` from that dirty tree would load untested concurrent WIP. A clean, isolated candidate build + explicit owner reload approval + rollback SHA are required first.
 5. **Unauthenticated Voice/Droid Diagnostics Return `401`:**
    - `/v1/droid/*` and `/v1/perception/policy` require authenticated owner/client credentials (`Authorization: Bearer` / `X-Jaeger-Local-Key` from `~/.jaeger/run/gateway-client.key`); unauthenticated probes rightly fail closed with `401`.
 

@@ -17,7 +17,7 @@ from jaeger_orchestration.task_board import TaskBoard
 
 def test_sanitize_artifact_text_redacts_secrets_and_home_paths() -> None:
     raw = (
-        "Ran pytest in /Users/matthewjenkins/GitHub/JaegerAI with "
+        "Ran pytest in /Users/example/GitHub/JaegerAI with "
         "sk-secret1234567890 and api_key=supersecretvalue and Bearer abcdefghijklmno"
     )
     cleaned = sanitize_artifact_text(raw, max_len=240)
@@ -71,7 +71,7 @@ def test_live_work_snapshot_exposes_safe_plan_artifacts(tmp_path: Path) -> None:
         "plan_live",
         "implementation_plan",
         title="Live Work Plan",
-        summary="Expose artifacts from /Users/matthewjenkins/repo without sk-1234567890abcd",
+        summary="Expose artifacts from /Users/example/repo without sk-1234567890abcd",
     )
     record_walkthrough_evidence(
         board,

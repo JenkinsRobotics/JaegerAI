@@ -86,7 +86,7 @@ describe('Mac app 5-event menu & lifecycle bridge', () => {
           jaegerProject: {
             async postMessage(payload: { multiple: boolean }) {
               received.push(payload);
-              return payload.multiple ? ['/Users/matthewjenkins/GitHub/JaegerAI', '/tmp/demo'] : ['/Users/matthewjenkins/GitHub/JaegerAI'];
+              return payload.multiple ? ['/Users/example/GitHub/JaegerAI', '/tmp/demo'] : ['/Users/example/GitHub/JaegerAI'];
             },
           },
         },
@@ -96,8 +96,8 @@ describe('Mac app 5-event menu & lifecycle bridge', () => {
     assert.equal(isNativeProjectPickerAvailable(mockWin), true);
     const single = await pickNativeProjectPaths({ multiple: false }, mockWin);
     const multi = await pickNativeProjectPaths({ multiple: true }, mockWin);
-    assert.deepEqual(single, ['/Users/matthewjenkins/GitHub/JaegerAI']);
-    assert.deepEqual(multi, ['/Users/matthewjenkins/GitHub/JaegerAI', '/tmp/demo']);
+    assert.deepEqual(single, ['/Users/example/GitHub/JaegerAI']);
+    assert.deepEqual(multi, ['/Users/example/GitHub/JaegerAI', '/tmp/demo']);
     assert.deepEqual(received, [{ multiple: false }, { multiple: true }]);
   });
 });
