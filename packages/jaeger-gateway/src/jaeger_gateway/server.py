@@ -730,7 +730,13 @@ def create_gateway_app(
         headlights=(droid_os or {}).get("headlights") if isinstance(droid_os, Mapping) else None,
         headless_voice=(droid_os or {}).get("headless_voice") if isinstance(droid_os, Mapping) else None,
     )
-    register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
+    register_chat_audio_routes(
+        app,
+        policy=policy,
+        transcribe_clip_fn=transcribe_fn,
+        global_bus=global_bus,
+        initiative_engine=initiative_engine,
+    )
     register_hermes_compat_adapter(
         app, state_dir=_parity_state_dir, autonomy_subagents_handler=autonomy_subagents_handler, store=store,
         models_provider=models_provider, model_selector=model_selector, skills_provider=skills_provider,

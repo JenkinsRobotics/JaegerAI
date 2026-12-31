@@ -3,7 +3,7 @@
 // and works with camera, live-vision, and people-recognition modules OFF.
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Bot, ChevronDown, Mic, SlidersHorizontal, Sparkles, Square, VolumeX } from 'lucide-react';
+import { Bell, Bot, ChevronDown, Mic, SlidersHorizontal, Sparkles, Square, VolumeX } from 'lucide-react';
 import type { Gateway } from '../gateway/types.ts';
 import type { Face } from '../agent.ts';
 import type { RuntimeSnapshot } from '../runtime/types.ts';
@@ -24,12 +24,17 @@ import {
 } from '../gateway/characters.ts';
 import { CharacterProfilesDrawer } from '../overview/CharacterProfilesDrawer.tsx';
 import {
+  getSIConfig,
   listLocalPortraitCharacters,
   setAvatarLoopCharacter,
+  setSIProactivity,
   startAvatarLoop,
   stopAvatarLoop,
   subscribeAvatarLoopEvents,
+  subscribeSIImpulses,
   type AvatarLoopEvent,
+  type SIImpulseEvent,
+  type SIProactivityMode,
 } from '../gateway/avatarHomeClient.ts';
 import {
   AVATAR_CAMERA_REQUIRED,
@@ -174,6 +179,9 @@ export function AvatarSlate({
   const [catalogError, setCatalogError] = useState('');
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [droidMode, setDroidMode] = useState(false);
+  const [proactivity, setProactivity] = useState<SIProactivityMode>('balanced');
+  const [latestImpulse, setLatestImpulse] = useState<SIImpulseEvent | null>(null);
+  const lastSpokenSeqRef = useRef<number>(0);
 
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
@@ -260,6 +268,34 @@ export function AvatarSlate({
     sessionId: runtime?.activeSessionId,
     voiceId: activeProfile?.voice_id,
   });
+
+  useEffect(() => {
+    if (!gateway) return;
+    let active = true;
+    void getSIConfig().then((cfg) => {
+      if (active && cfg) setProactivity(cfg.proactivity);
+    });
+    const unsub = subscribeSIImpulses((impulse) => {
+      if (!active) return;
+      setLatestImpulse(impulse);
+      if (impulse.should_speak && impulse.seq > lastSpokenSeqRef.current) {
+        if (liveVoice.speakProactive(impulse.spoken_text || impulse.summary)) {
+          lastSpokenSeqRef.current = impulse.seq;
+        }
+      }
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [gateway, liveVoice.speakProactive]);
+
+  const handleCycleProactivity = useCallback(async () => {
+    const order: SIProactivityMode[] = ['quiet', 'balanced', 'proactive'];
+    const next = order[(order.indexOf(proactivity) + 1) % order.length]!;
+    setProactivity(next);
+    await setSIProactivity(next);
+  }, [proactivity]);
 
   const liveWork = useLiveWorkFeed();
   const runningRuns = useMemo(
@@ -409,9 +445,11 @@ export function AvatarSlate({
   const ambientLabel =
     waitingRuns.length > 0
       ? `${waitingRuns.length} item${waitingRuns.length === 1 ? '' : 's'} waiting on you`
-      : runningRuns.length > 0
-        ? `Ares · ${runningRuns.length} agent${runningRuns.length === 1 ? '' : 's'} working in background`
-        : '';
+      : latestImpulse?.summary
+        ? latestImpulse.summary
+        : runningRuns.length > 0
+          ? `Ares · ${runningRuns.length} agent${runningRuns.length === 1 ? '' : 's'} working in background`
+          : '';
 
   return (
     <section
@@ -446,6 +484,20 @@ export function AvatarSlate({
         </button>
 
         <div className="jg-avatar-slate-top-actions">
+          <button
+            type="button"
+            className="jg-avatar-mode-btn"
+            aria-pressed={proactivity !== 'quiet'}
+            title={`SI Proactivity: ${proactivity} (tap to cycle)`}
+            aria-label={`SI Proactivity: ${proactivity}`}
+            onClick={() => void handleCycleProactivity()}
+          >
+            <Bell size={15} aria-hidden="true" />
+            <span className="jg-avatar-mode-label">
+              {proactivity === 'quiet' ? 'Quiet' : proactivity === 'proactive' ? 'Proactive' : 'Balanced'}
+            </span>
+          </button>
+
           <button
             type="button"
             className="jg-avatar-mode-btn"
@@ -513,8 +565,12 @@ export function AvatarSlate({
           <button
             type="button"
             className="jg-si-ambient-pill"
-            data-attention={waitingRuns.length > 0 ? 'true' : 'false'}
-            onClick={() => navigate?.('work')}
+            data-attention={waitingRuns.length > 0 || latestImpulse?.salience === 'urgent' ? 'true' : 'false'}
+            onClick={() => {
+              const target = latestImpulse?.target_tab || 'work';
+              setLatestImpulse(null);
+              if (target !== 'home') navigate?.(target);
+            }}
           >
             <Sparkles size={13} aria-hidden="true" />
             <span>{ambientLabel}</span>

@@ -27,6 +27,7 @@ from jaeger_skills.plugin_catalog import check_weight_fetch
 from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
+from .si_nervous_system import register_si_nervous_routes
 from .voice_session_hub import VoiceSessionHub, ensure_voice_session_hub
 from .web_login import WEB_USER
 
@@ -283,6 +284,8 @@ def register_avatar_loop_routes(
     app: web.Application,
     *,
     policy: GatewayAuthPolicy,
+    global_bus: Any = None,
+    initiative_engine: Any = None,
 ) -> None:
     """Register /v1/avatar/loop/{start, {id}/stop, {id}/character, {id}/events}."""
     hub = ensure_voice_session_hub(app)
@@ -398,6 +401,12 @@ def register_avatar_loop_routes(
     app.router.add_put("/v1/avatar/loop/{loop_id}/character", set_character)
     app.router.add_get("/v1/avatar/loop/{loop_id}/events", stream_events)
     _register_avatar_portrait_routes(app, hub=hub, auth_fn=_auth)
+    register_si_nervous_routes(
+        app,
+        auth_fn=_auth,
+        global_bus=global_bus,
+        initiative_engine=initiative_engine,
+    )
 
 
 def _register_avatar_portrait_routes(

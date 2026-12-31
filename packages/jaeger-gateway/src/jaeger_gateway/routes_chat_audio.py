@@ -47,13 +47,20 @@ def register_chat_audio_routes(
     policy: GatewayAuthPolicy,
     transcribe_clip_fn: Callable[..., dict[str, Any]] | None = None,
     synthesize_fn: Callable[..., bytes] | None = None,
+    global_bus: Any = None,
+    initiative_engine: Any = None,
 ) -> None:
     """Register /api/audio/* and /v1/voice/session/* routes on the Gateway app."""
     bridge_registry = ensure_voice_bridge_registry(app)
     voice_hub = ensure_voice_session_hub(app)
     wake_service = ensure_wake_service(app, hub=voice_hub)
     register_voice_session_routes(app, policy=policy)
-    register_avatar_loop_routes(app, policy=policy)
+    register_avatar_loop_routes(
+        app,
+        policy=policy,
+        global_bus=global_bus,
+        initiative_engine=initiative_engine,
+    )
 
     async def _auth(request: web.Request) -> web.Response | None:
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")

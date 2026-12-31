@@ -25,6 +25,7 @@ export interface HomeLiveVoiceState {
   toggle: () => Promise<void>;
   stop: () => void;
   interrupt: () => void;
+  speakProactive: (text: string) => boolean;
 }
 
 export function useHomeLiveVoice(opts: {
@@ -284,6 +285,18 @@ export function useHomeLiveVoice(opts: {
     await start();
   }, [active, start, stop]);
 
+  const speakProactive = useCallback((text: string): boolean => {
+    const clean = text.trim();
+    if (!clean || !ctlRef.current || ctlRef.current.signal.aborted) return false;
+    if (busyRef.current || speakingRef.current || phase === 'hearing' || phase === 'transcribing') {
+      return false;
+    }
+    if (!streamerRef.current) return false;
+    setLastReply(clean);
+    streamerRef.current.flush(clean);
+    return true;
+  }, [phase]);
+
   return {
     active,
     phase,
@@ -293,5 +306,6 @@ export function useHomeLiveVoice(opts: {
     toggle,
     stop,
     interrupt,
+    speakProactive,
   };
 }

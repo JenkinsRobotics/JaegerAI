@@ -54,6 +54,20 @@ export interface LocalPortraitCharacter {
   kind: 'portrait';
 }
 
+export type SIProactivityMode = 'quiet' | 'balanced' | 'proactive';
+
+export interface SIImpulseEvent {
+  seq: number;
+  source: string;
+  event: string;
+  salience: 'low' | 'normal' | 'high' | 'urgent';
+  summary: string;
+  spoken_text: string;
+  should_speak: boolean;
+  target_tab: string;
+  timestamp: number;
+}
+
 export type AvatarClientResult<T> =
   | { ok: true; data: T }
   | { ok: false; unavailable: boolean; status?: number; error: string };
@@ -61,6 +75,7 @@ export type AvatarClientResult<T> =
 const API_V1 = ['', 'v1'].join('/');
 const AVATAR_LOOP_PATH = [API_V1, 'avatar', 'loop'].join('/');
 const AVATAR_PORTRAITS_PATH = [API_V1, 'avatar', 'portraits'].join('/');
+const SI_BASE_PATH = [API_V1, 'si'].join('/');
 const AVATARS_PATH = [API_V1, 'avatars'].join('/');
 
 function isUnavailableStatus(status: number): boolean {
@@ -234,6 +249,73 @@ export function subscribeAvatarLoopEvents(
       }
     } catch {
       if (!controller.signal.aborted) onUnavailable?.();
+    }
+  })();
+
+  return () => {
+    controller.abort();
+  };
+}
+
+export async function getSIConfig(
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ proactivity: SIProactivityMode; drives: Record<string, number> | null } | null> {
+  const res = await requestJson<{ proactivity?: string; drives?: Record<string, number> | null }>(
+    `${SI_BASE_PATH}/config`,
+    { method: 'GET' },
+    fetchImpl,
+  );
+  if (!res.ok) return null;
+  const raw = res.data.proactivity;
+  const proactivity: SIProactivityMode =
+    raw === 'quiet' || raw === 'proactive' ? raw : 'balanced';
+  return { proactivity, drives: res.data.drives ?? null };
+}
+
+export async function setSIProactivity(
+  proactivity: SIProactivityMode,
+  fetchImpl: typeof fetch = fetch,
+): Promise<SIProactivityMode | null> {
+  const res = await requestJson<{ proactivity?: string }>(
+    `${SI_BASE_PATH}/config`,
+    { method: 'PUT', body: JSON.stringify({ proactivity }) },
+    fetchImpl,
+  );
+  if (!res.ok) return null;
+  const raw = res.data.proactivity;
+  return raw === 'quiet' || raw === 'proactive' ? raw : 'balanced';
+}
+
+export function subscribeSIImpulses(
+  onImpulse: (impulse: SIImpulseEvent) => void,
+  fetchImpl: typeof fetch = fetch,
+): () => void {
+  const controller = new AbortController();
+  const url = `${SI_BASE_PATH}/events`;
+
+  void (async () => {
+    try {
+      const res = await fetchImpl(url, {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        headers: { Accept: 'text/event-stream' },
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) return;
+      for await (const frame of readSse(res.body, controller.signal)) {
+        if (!frame.data) continue;
+        try {
+          const parsed = JSON.parse(frame.data) as SIImpulseEvent;
+          if (parsed && typeof parsed.summary === 'string') {
+            onImpulse(parsed);
+          }
+        } catch {
+          // Ignore malformed impulse frames
+        }
+      }
+    } catch {
+      // Stream closed or unavailable
     }
   })();
 
