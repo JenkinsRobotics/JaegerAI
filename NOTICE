@@ -23,7 +23,7 @@ provider/channel interface conventions derived from or inspired by:
 This product includes a modular Worldview geospatial extension
 (packages/jaeger-worldview) whose globe/seismic concept and upstream
 attribution are derived from kevtoe/worldview (MIT License, Copyright (c) 2026
-Kevin (Khoa) To; upstream license preserved in packages/jaeger-worldview/LICENSE
+Kevin (Khoa) To; upstream license preserved in packages/jaeger-worldview/LICENSE-THIRD-PARTY
 and documented in packages/jaeger-worldview/PROVENANCE.md).
 
 This product includes vendored third-party JavaScript control primitives under

@@ -250,3 +250,14 @@ spdx_license = "GPL-3.0-only"
 commercial_use = false
 distribution = "runtime-dependency"
 evidence = "Dependency chain: jaeger-kokoro-tts==0.13.0 -> kokoro==0.9.4 -> misaki[en]==0.9.4 -> espeakng-loader==0.2.4 (UNKNOWN dist-info; bundles GPL-3.0 espeak-ng) + phonemizer-fork==3.3.2 (GPL-3.0-or-later); explicitly DENIED"
+
+[[asset]]
+id = "UsefulSensors/moonshine"
+name = "Moonshine STT (UsefulSensors)"
+kind = "stt-model"
+version = "390624ed33"
+source_url = "https://huggingface.co/UsefulSensors/moonshine-tiny"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/UsefulSensors/moonshine-tiny cardData.license=mit (sha 390624ed33)"

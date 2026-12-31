@@ -4,7 +4,7 @@
   "name": "Worldview",
   "version": "0.1.0",
   "description": "Modular 3D geospatial globe extension with Gateway-owned sourced events, swappable GlobeRenderer (Three.js initial slice, CesiumJS-ready), and scoped agent tools.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "upstream": {
     "repository": "https://github.com/kevtoe/worldview",
     "revision": "db607a44f15c037fefc4969a7fd607d7f625c171",
