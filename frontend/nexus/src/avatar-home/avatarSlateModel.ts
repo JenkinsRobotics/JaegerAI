@@ -3,7 +3,7 @@
 
 import rawManifest from './assets/manifest.json' with { type: 'json' };
 
-export type AvatarRenderMode = 'procedural' | 'vrm';
+export type AvatarRenderMode = 'procedural' | 'portrait' | 'vrm';
 
 export interface AvatarManifestCharacter {
   id: string;
@@ -14,9 +14,17 @@ export interface AvatarManifestCharacter {
   licenseBasis: string;
   creator: string;
   vrmPath: string | null;
+  portraitUrl?: string | null;
   sourceVroidPath: string | null;
   specialTermsParts: string[];
   sha256: string | null;
+}
+
+export interface LocalPortraitSummary {
+  id: string;
+  name: string;
+  role?: string;
+  portrait_url: string;
 }
 
 export interface AvatarManifest {
@@ -124,7 +132,56 @@ export function resolveEffectiveRenderMode(character: AvatarManifestCharacter): 
   if (character.renderMode === 'vrm' && typeof character.vrmPath === 'string' && character.vrmPath.trim().length > 0) {
     return 'vrm';
   }
+  if (typeof character.portraitUrl === 'string' && character.portraitUrl.trim().length > 0) {
+    return 'portrait';
+  }
   return 'procedural';
+}
+
+export function mergeLocalPortraitCharacters(
+  bundled: readonly AvatarManifestCharacter[],
+  locals: readonly LocalPortraitSummary[],
+): AvatarManifestCharacter[] {
+  const localById = new Map<string, LocalPortraitSummary>();
+  for (const item of locals) {
+    const id = item.id.trim().toLowerCase();
+    if (!id || !item.portrait_url.trim()) continue;
+    localById.set(id, { ...item, id });
+  }
+
+  const used = new Set<string>();
+  const merged: AvatarManifestCharacter[] = bundled.map((char) => {
+    const match = localById.get(char.id.toLowerCase());
+    if (!match) return char;
+    used.add(match.id);
+    const hasVrm = char.renderMode === 'vrm' && typeof char.vrmPath === 'string' && char.vrmPath.trim().length > 0;
+    return {
+      ...char,
+      portraitUrl: match.portrait_url,
+      renderMode: hasVrm ? 'vrm' : 'portrait',
+    };
+  });
+
+  const extras: AvatarManifestCharacter[] = [];
+  for (const item of localById.values()) {
+    if (used.has(item.id)) continue;
+    extras.push({
+      id: item.id,
+      name: item.name.trim() || item.id,
+      role: (item.role || '').trim() || '2D Portrait',
+      default: false,
+      renderMode: 'portrait',
+      licenseBasis: 'User-owned local portrait',
+      creator: 'Your library',
+      vrmPath: null,
+      portraitUrl: item.portrait_url,
+      sourceVroidPath: null,
+      specialTermsParts: [],
+      sha256: null,
+    });
+  }
+  extras.sort((a, b) => a.name.localeCompare(b.name));
+  return [...merged, ...extras];
 }
 
 export function hasBundledVrm(character: AvatarManifestCharacter): boolean {

@@ -6,11 +6,13 @@ import {
   AVATAR_CAMERA_REQUIRED,
   getBundledCharacters,
   hasBundledVrm,
+  mergeLocalPortraitCharacters,
   resolveDefaultCharacter,
   resolveEffectiveRenderMode,
   selectCharacterById,
 } from './avatarSlateModel.ts';
 import {
+  listLocalPortraitCharacters,
   listRemoteAvatars,
   setAvatarLoopCharacter,
   startAvatarLoop,
@@ -96,4 +98,25 @@ test('avatarHomeClient degrades gracefully on 404 when runtime routes are not ye
 
   const avatars = await listRemoteAvatars(notFoundFetch);
   assert.equal(avatars, null);
+
+  const portraits = await listLocalPortraitCharacters(notFoundFetch);
+  assert.deepEqual(portraits, []);
+});
+
+test('mergeLocalPortraitCharacters enables 2D portrait presence mode for local characters', () => {
+  const bundled = getBundledCharacters();
+  const merged = mergeLocalPortraitCharacters(bundled, [
+    { id: 'jaeger', name: 'Jaeger', role: 'Lead Portrait', portrait_url: '/v1/avatar/portraits/jaeger/image' },
+    { id: 'sol', name: 'Sol', role: 'Solar Strategist', portrait_url: '/v1/avatar/portraits/sol/image' },
+  ]);
+
+  const jaeger = selectCharacterById(merged, 'jaeger');
+  assert.equal(resolveEffectiveRenderMode(jaeger), 'portrait');
+  assert.equal(jaeger.portraitUrl, '/v1/avatar/portraits/jaeger/image');
+
+  const sol = selectCharacterById(merged, 'sol');
+  assert.equal(sol.name, 'Sol');
+  assert.equal(resolveEffectiveRenderMode(sol), 'portrait');
+  assert.equal(sol.portraitUrl, '/v1/avatar/portraits/sol/image');
+  assert.match(slateSource, /PortraitPresence/);
 });

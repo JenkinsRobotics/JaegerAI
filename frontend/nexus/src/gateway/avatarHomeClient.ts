@@ -46,12 +46,21 @@ export interface RemoteAvatarCharacter {
   creator?: string;
 }
 
+export interface LocalPortraitCharacter {
+  id: string;
+  name: string;
+  role: string;
+  portrait_url: string;
+  kind: 'portrait';
+}
+
 export type AvatarClientResult<T> =
   | { ok: true; data: T }
   | { ok: false; unavailable: boolean; status?: number; error: string };
 
 const API_V1 = ['', 'v1'].join('/');
 const AVATAR_LOOP_PATH = [API_V1, 'avatar', 'loop'].join('/');
+const AVATAR_PORTRAITS_PATH = [API_V1, 'avatar', 'portraits'].join('/');
 const AVATARS_PATH = [API_V1, 'avatars'].join('/');
 
 function isUnavailableStatus(status: number): boolean {
@@ -157,6 +166,35 @@ export async function listRemoteAvatars(
       vrm_url: typeof rec.vrm_url === 'string' && rec.vrm_url.trim() ? rec.vrm_url.trim() : null,
       license_basis: typeof rec.license_basis === 'string' ? rec.license_basis.trim() : undefined,
       creator: typeof rec.creator === 'string' ? rec.creator.trim() : undefined,
+    });
+  }
+  return out;
+}
+
+export async function listLocalPortraitCharacters(
+  fetchImpl: typeof fetch = fetch,
+): Promise<LocalPortraitCharacter[]> {
+  const res = await requestJson<{ characters?: unknown[] }>(
+    AVATAR_PORTRAITS_PATH,
+    { method: 'GET' },
+    fetchImpl,
+  );
+  if (!res.ok) return [];
+  const rows = Array.isArray(res.data.characters) ? res.data.characters : [];
+  const out: LocalPortraitCharacter[] = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object') continue;
+    const rec = row as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim() : '';
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const portraitUrl = typeof rec.portrait_url === 'string' ? rec.portrait_url.trim() : '';
+    if (!id || !name || !portraitUrl) continue;
+    out.push({
+      id,
+      name,
+      role: typeof rec.role === 'string' && rec.role.trim() ? rec.role.trim() : '2D Portrait',
+      portrait_url: portraitUrl,
+      kind: 'portrait',
     });
   }
   return out;

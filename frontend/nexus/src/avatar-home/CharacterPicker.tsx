@@ -2,8 +2,8 @@
 // Reuses the AetherStudio / Nexus modal dialog pattern: Escape to close, focus trap,
 // Arrow/Home/End keyboard navigation, and focus restoration to the invoking trigger.
 
-import { useEffect, useRef, type KeyboardEvent, type RefObject } from 'react';
-import { Check, Sparkles, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { Check, Search, Sparkles, X } from 'lucide-react';
 import {
   resolveEffectiveRenderMode,
   type AvatarManifestCharacter,
@@ -29,19 +29,35 @@ export function CharacterPicker({
   const dialogRef = useRef<HTMLDivElement>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const closeBtnRef = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState('');
+
+  useEffect(() => {
+    if (!open) setQuery('');
+  }, [open]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return characters;
+    return characters.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) ||
+        c.role.toLowerCase().includes(q) ||
+        c.id.toLowerCase().includes(q),
+    );
+  }, [characters, query]);
 
   useEffect(() => {
     if (!open) return;
     const selectedIndex = Math.max(
       0,
-      characters.findIndex((c) => c.id === selectedId),
+      filtered.findIndex((c) => c.id === selectedId),
     );
     const target = optionRefs.current[selectedIndex] ?? closeBtnRef.current;
     target?.focus();
     return () => {
       triggerRef?.current?.focus();
     };
-  }, [open, characters, selectedId, triggerRef]);
+  }, [open, selectedId, triggerRef]);
 
   useEffect(() => {
     if (!open) return;
@@ -53,7 +69,7 @@ export function CharacterPicker({
       }
       if (event.key === 'Tab' && dialogRef.current) {
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+          'button:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
         );
         if (focusables.length === 0) return;
         const first = focusables[0]!;
@@ -75,12 +91,12 @@ export function CharacterPicker({
   if (!open) return null;
 
   const handleOptionKeyDown = (index: number, event: KeyboardEvent<HTMLButtonElement>) => {
-    if (characters.length === 0) return;
+    if (filtered.length === 0) return;
     let nextIndex = -1;
-    if (event.key === 'ArrowDown') nextIndex = (index + 1) % characters.length;
-    else if (event.key === 'ArrowUp') nextIndex = (index - 1 + characters.length) % characters.length;
+    if (event.key === 'ArrowDown') nextIndex = (index + 1) % filtered.length;
+    else if (event.key === 'ArrowUp') nextIndex = (index - 1 + filtered.length) % filtered.length;
     else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = characters.length - 1;
+    else if (event.key === 'End') nextIndex = filtered.length - 1;
     if (nextIndex >= 0) {
       event.preventDefault();
       optionRefs.current[nextIndex]?.focus();
@@ -114,10 +130,25 @@ export function CharacterPicker({
           </button>
         </div>
 
+        {characters.length > 6 ? (
+          <label className="jg-avatar-picker-search">
+            <Search size={14} aria-hidden="true" className="jg-avatar-picker-search-icon" />
+            <input
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={`Search ${characters.length} characters…`}
+              aria-label="Filter characters"
+              className="jg-avatar-picker-search-input"
+            />
+          </label>
+        ) : null}
+
         <ul className="jg-avatar-picker-list" role="listbox" aria-label="Available characters">
-          {characters.map((character, index) => {
+          {filtered.map((character, index) => {
             const isSelected = character.id === selectedId;
             const mode = resolveEffectiveRenderMode(character);
+            const modeLabel = mode === 'vrm' ? 'VRM 3D' : mode === 'portrait' ? '2D Portrait' : 'Procedural';
             return (
               <li key={character.id} role="presentation">
                 <button
@@ -135,10 +166,21 @@ export function CharacterPicker({
                   }}
                   onKeyDown={(event) => handleOptionKeyDown(index, event)}
                 >
-                  <span className="jg-avatar-picker-option-main">
-                    <span className="jg-avatar-picker-option-name">{character.name}</span>
-                    <span className="jg-avatar-picker-option-meta">
-                      {character.role} · {mode === 'vrm' ? 'VRM 3D' : 'Procedural'} · {character.creator}
+                  <span className="jg-avatar-picker-option-lead">
+                    {character.portraitUrl ? (
+                      <img
+                        src={character.portraitUrl}
+                        alt=""
+                        aria-hidden="true"
+                        loading="lazy"
+                        className="jg-avatar-picker-thumb"
+                      />
+                    ) : null}
+                    <span className="jg-avatar-picker-option-main">
+                      <span className="jg-avatar-picker-option-name">{character.name}</span>
+                      <span className="jg-avatar-picker-option-meta">
+                        {character.role} · {modeLabel} · {character.creator}
+                      </span>
                     </span>
                   </span>
                   <span className="jg-avatar-picker-option-check" aria-hidden="true">
@@ -151,7 +193,7 @@ export function CharacterPicker({
         </ul>
 
         <p className="jg-avatar-picker-foot">
-          Verified permissive assets only. Camera stays off.
+          Your local 2D portraits and verified assets. Camera stays off.
         </p>
       </div>
     </div>

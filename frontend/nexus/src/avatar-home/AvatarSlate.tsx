@@ -11,6 +11,7 @@ import { StatusRing } from '../voice/StatusRing.tsx';
 import { voiceSessionStore, type VoiceSessionStore } from '../voice/voiceSessionStore.ts';
 import type { VoiceState } from '../voice/voiceSessionClient.ts';
 import {
+  listLocalPortraitCharacters,
   setAvatarLoopCharacter,
   startAvatarLoop,
   stopAvatarLoop,
@@ -20,7 +21,7 @@ import {
 import {
   AVATAR_CAMERA_REQUIRED,
   getBundledCharacters,
-  hasBundledVrm,
+  mergeLocalPortraitCharacters,
   resolveDefaultCharacter,
   resolveEffectiveRenderMode,
   selectCharacterById,
@@ -39,6 +40,63 @@ export interface AvatarSlateProps {
 
 const EMPTY_PLAYING = () => null;
 const ZERO_LEVEL = () => 0;
+const CHARACTER_STORAGE_KEY = 'jaeger.avatarHome.character.v1';
+
+function readStoredCharacterId(): string | null {
+  try {
+    return window.localStorage.getItem(CHARACTER_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredCharacterId(id: string): void {
+  try {
+    window.localStorage.setItem(CHARACTER_STORAGE_KEY, id);
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+function PortraitPresence({
+  character,
+  state,
+}: {
+  character: AvatarManifestCharacter;
+  state: VoiceState;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [character.id, character.portraitUrl]);
+
+  if (!character.portraitUrl || imgFailed) {
+    return <ProceduralPresence character={character} state={state} />;
+  }
+
+  return (
+    <div
+      className="jg-avatar-portrait"
+      data-state={state}
+      data-character={character.id}
+    >
+      <div className="jg-avatar-portrait-halo" aria-hidden="true" />
+      <div className="jg-avatar-portrait-ring" aria-hidden="true" />
+      <div className="jg-avatar-portrait-frame">
+        <img
+          src={character.portraitUrl}
+          alt={character.name}
+          className="jg-avatar-portrait-img"
+          decoding="async"
+          onError={() => setImgFailed(true)}
+        />
+      </div>
+      <span className="jg-avatar-presence-name">{character.name}</span>
+      <span className="jg-avatar-presence-role">{character.role}</span>
+    </div>
+  );
+}
 
 function ProceduralPresence({
   character,
@@ -83,16 +141,29 @@ export function AvatarSlate({
   initialCharacterId,
   voiceStore = voiceSessionStore,
 }: AvatarSlateProps) {
-  const characters = useMemo(
-    () => (propCharacters && propCharacters.length > 0 ? propCharacters : getBundledCharacters()),
-    [propCharacters],
-  );
+  const [localPortraits, setLocalPortraits] = useState<Awaited<ReturnType<typeof listLocalPortraitCharacters>>>([]);
 
-  const [selectedId, setSelectedId] = useState<string>(() =>
-    initialCharacterId
-      ? selectCharacterById(characters, initialCharacterId).id
-      : resolveDefaultCharacter(characters).id,
-  );
+  useEffect(() => {
+    if (propCharacters && propCharacters.length > 0) return;
+    let active = true;
+    void listLocalPortraitCharacters().then((items) => {
+      if (active && items.length > 0) setLocalPortraits(items);
+    });
+    return () => {
+      active = false;
+    };
+  }, [propCharacters]);
+
+  const characters = useMemo(() => {
+    if (propCharacters && propCharacters.length > 0) return propCharacters;
+    return mergeLocalPortraitCharacters(getBundledCharacters(), localPortraits);
+  }, [propCharacters, localPortraits]);
+
+  const [selectedId, setSelectedId] = useState<string>(() => {
+    const preferred = initialCharacterId ?? readStoredCharacterId();
+    if (preferred) return preferred;
+    return resolveDefaultCharacter(getBundledCharacters()).id;
+  });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [loopId, setLoopId] = useState<string | null>(null);
   const [loopStateOverride, setLoopStateOverride] = useState<VoiceState | null>(null);
@@ -118,7 +189,6 @@ export function AvatarSlate({
     : 'off';
 
   const renderMode = resolveEffectiveRenderMode(selected);
-  const hasVrm = hasBundledVrm(selected);
 
   const vrmFace = useMemo<Face | null>(() => {
     if (renderMode !== 'vrm' || !selected.vrmPath) return null;
@@ -204,6 +274,7 @@ export function AvatarSlate({
     (nextId: string) => {
       const next = selectCharacterById(characters, nextId);
       setSelectedId(next.id);
+      writeStoredCharacterId(next.id);
       if (loopId) {
         void setAvatarLoopCharacter(loopId, next.id).catch(() => undefined);
       }
@@ -244,6 +315,14 @@ export function AvatarSlate({
           aria-expanded={pickerOpen}
           onClick={() => setPickerOpen(true)}
         >
+          {selected.portraitUrl ? (
+            <img
+              src={selected.portraitUrl}
+              alt=""
+              aria-hidden="true"
+              className="jg-avatar-switcher-thumb"
+            />
+          ) : null}
           <span className="jg-avatar-switcher-name">{selected.name}</span>
           <span className="jg-avatar-switcher-role">{selected.role}</span>
           <ChevronDown size={14} aria-hidden="true" className="jg-avatar-switcher-caret" />
@@ -266,6 +345,8 @@ export function AvatarSlate({
             level={ZERO_LEVEL}
             playing={EMPTY_PLAYING}
           />
+        ) : renderMode === 'portrait' ? (
+          <PortraitPresence character={selected} state={effectiveState} />
         ) : (
           <ProceduralPresence character={selected} state={effectiveState} />
         )}
@@ -301,9 +382,9 @@ export function AvatarSlate({
           </button>
         </div>
 
-        {!hasVrm ? (
+        {renderMode === 'procedural' ? (
           <p className="jg-avatar-vrm-hint">
-            Procedural presence active · Export a VRM model to enable the 3D rig
+            Procedural presence active · Choose a 2D character or add a VRM model
           </p>
         ) : null}
       </footer>

@@ -99,3 +99,51 @@ def test_synthesize_pcm_stream_emits_visemes_frame_before_each_pcm_chunk(monkeyp
     assert viseme_items[0]["source"] == "pred_dur"
     assert len(viseme_items[0]["visemes"]) == 4
     assert isinstance(viseme_items[1], tuple) and viseme_items[1][2] == "kokoro_mlx"
+
+
+@pytest.mark.asyncio
+async def test_avatar_portrait_routes_discover_and_serve_local_2d_images(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JAEGER_STATE_DIR", str(tmp_path))
+    # Studio card.png directly in character folder + avatar.yaml metadata
+    sol_dir = tmp_path / "studio" / "avatars" / "sol"
+    sol_dir.mkdir(parents=True)
+    png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
+    (sol_dir / "card.png").write_bytes(png_bytes)
+    (sol_dir / "avatar.yaml").write_text("name: Sol\ndescription: Solar Strategist\n", encoding="utf-8")
+
+    # Nested sources/<name>/card.png
+    maya_src = tmp_path / "studio" / "avatars" / "maya" / "sources" / "hero"
+    maya_src.mkdir(parents=True)
+    (maya_src / "card.png").write_bytes(png_bytes)
+
+    hub = VoiceSessionHub(store=_FakeStore(), state_dir=tmp_path)
+    app = web.Application()
+    app[VOICE_SESSION_HUB_KEY] = hub
+    register_avatar_loop_routes(app, policy=GatewayAuthPolicy(allow_loopback_unauthenticated=True))
+
+    async with TestClient(TestServer(app)) as client:
+        r_list = await client.get("/v1/avatar/portraits")
+        assert r_list.status == 200
+        payload = await r_list.json()
+        assert payload["ok"] is True
+        by_id = {c["id"]: c for c in payload["characters"]}
+        assert set(by_id.keys()) == {"maya", "sol"}
+        assert by_id["sol"]["name"] == "Sol"
+        assert by_id["sol"]["role"] == "Solar Strategist"
+        assert by_id["sol"]["portrait_url"] == "/v1/avatar/portraits/sol/image"
+        assert by_id["maya"]["name"] == "Maya"
+
+        r_img = await client.get("/v1/avatar/portraits/sol/image")
+        assert r_img.status == 200
+        assert r_img.headers["Content-Type"].startswith("image/png")
+        assert r_img.headers["X-Content-Type-Options"] == "nosniff"
+        assert await r_img.read() == png_bytes
+
+        r_bad = await client.get("/v1/avatar/portraits/..bad/image")
+        assert r_bad.status == 400
+
+        r_missing = await client.get("/v1/avatar/portraits/nonexistent/image")
+        assert r_missing.status == 404

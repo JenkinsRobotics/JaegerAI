@@ -67,6 +67,16 @@
       transform var(--motion-fast) var(--motion-ease);
   }
 
+  .jg-avatar-switcher-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: var(--jg-radius-pill);
+    object-fit: cover;
+    object-position: center top;
+    flex-shrink: 0;
+    border: 1px solid var(--border-subtle);
+  }
+
   .jg-avatar-switcher-name {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -247,6 +257,102 @@
     color: var(--jg-text-secondary);
   }
 
+  /* Living 2D Portrait Presence */
+  .jg-avatar-portrait {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: min(100%, 24rem);
+    padding: 12px;
+    box-sizing: border-box;
+    text-align: center;
+  }
+
+  .jg-avatar-portrait-halo {
+    position: absolute;
+    width: clamp(200px, 42vmin, 340px);
+    height: clamp(240px, 48vmin, 400px);
+    border-radius: var(--radius-pop-outer);
+    background: var(--jg-accent-subtle);
+    filter: blur(44px);
+    opacity: 0.52;
+    pointer-events: none;
+    transition:
+      opacity var(--motion-base) var(--motion-ease),
+      transform var(--motion-base) var(--motion-ease);
+  }
+
+  .jg-avatar-portrait[data-state='listening'] .jg-avatar-portrait-halo,
+  .jg-avatar-portrait[data-state='speaking'] .jg-avatar-portrait-halo {
+    opacity: 0.88;
+    transform: scale(1.06);
+  }
+
+  .jg-avatar-portrait-ring {
+    position: absolute;
+    width: clamp(192px, 36vmin, 304px);
+    height: clamp(244px, 46vmin, 384px);
+    border-radius: var(--radius-pop-outer);
+    border: 1.5px solid var(--accent-border);
+    opacity: 0.45;
+    pointer-events: none;
+    transition:
+      border-color var(--motion-base) var(--motion-ease),
+      opacity var(--motion-base) var(--motion-ease),
+      transform var(--motion-base) var(--motion-ease);
+  }
+
+  .jg-avatar-portrait[data-state='listening'] .jg-avatar-portrait-ring {
+    border-color: var(--jg-success-text);
+    opacity: 0.9;
+    transform: scale(1.025);
+  }
+
+  .jg-avatar-portrait[data-state='thinking'] .jg-avatar-portrait-ring {
+    border-color: var(--jg-accent-text);
+    opacity: 0.85;
+  }
+
+  .jg-avatar-portrait[data-state='speaking'] .jg-avatar-portrait-ring {
+    border-color: var(--jg-accent);
+    opacity: 0.95;
+    transform: scale(1.03);
+  }
+
+  .jg-avatar-portrait[data-state='working'] .jg-avatar-portrait-ring {
+    border-color: var(--jg-warning-text);
+    opacity: 0.85;
+  }
+
+  .jg-avatar-portrait-frame {
+    position: relative;
+    z-index: 1;
+    width: clamp(180px, 34vmin, 288px);
+    height: clamp(232px, 44vmin, 368px);
+    border-radius: var(--radius-pop-outer);
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    background: var(--jg-surface-subtle);
+    box-shadow: var(--shadow-popover), var(--glass-rim-top);
+    animation: jg-avatar-breathe 6s var(--motion-ease) infinite;
+    transition: transform var(--motion-base) var(--motion-ease);
+  }
+
+  .jg-avatar-portrait[data-state='speaking'] .jg-avatar-portrait-frame {
+    animation-duration: 2.2s;
+  }
+
+  .jg-avatar-portrait-img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center top;
+  }
+
   .jg-avatar-slate-dock {
     position: relative;
     z-index: 2;
@@ -417,6 +523,32 @@
     outline-offset: 2px;
   }
 
+  .jg-avatar-picker-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: var(--radius-pop-inner);
+    border: 1px solid var(--border-hairline);
+    background: var(--jg-surface-subtle);
+  }
+
+  .jg-avatar-picker-search-icon {
+    flex-shrink: 0;
+    color: var(--jg-text-muted);
+  }
+
+  .jg-avatar-picker-search-input {
+    width: 100%;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--jg-text-primary);
+    font-family: var(--font-sans);
+    font-size: 0.8125rem;
+    outline: none;
+  }
+
   .jg-avatar-picker-list {
     list-style: none;
     margin: 0;
@@ -459,6 +591,25 @@
   .jg-avatar-picker-option:focus-visible {
     outline: 2px solid var(--jg-border-focus);
     outline-offset: 2px;
+  }
+
+  .jg-avatar-picker-option-lead {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .jg-avatar-picker-thumb {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--jg-radius-md);
+    object-fit: cover;
+    object-position: center top;
+    flex-shrink: 0;
+    border: 1px solid var(--border-hairline);
+    background: var(--jg-surface);
   }
 
   .jg-avatar-picker-option-main {
@@ -536,25 +687,40 @@
       height: 98px;
     }
 
+    .jg-avatar-portrait-frame {
+      width: 112px;
+      height: 140px;
+    }
+
+    .jg-avatar-portrait-ring {
+      width: 120px;
+      height: 148px;
+    }
+
     .jg-avatar-vrm-hint {
       display: none;
     }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .jg-avatar-orb-core {
+    .jg-avatar-orb-core,
+    .jg-avatar-portrait-frame {
       animation: none;
     }
 
     .jg-avatar-switcher-pill,
     .jg-avatar-talk-btn,
     .jg-avatar-orb-halo,
-    .jg-avatar-orb-ring {
+    .jg-avatar-orb-ring,
+    .jg-avatar-portrait-halo,
+    .jg-avatar-portrait-ring,
+    .jg-avatar-portrait-frame {
       transition: none;
     }
   }
 
-  :root[data-nexus-reduce] .jg-avatar-orb-core {
+  :root[data-nexus-reduce] .jg-avatar-orb-core,
+  :root[data-nexus-reduce] .jg-avatar-portrait-frame {
     animation: none;
   }
 }

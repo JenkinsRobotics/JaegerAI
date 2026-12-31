@@ -5,9 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
+import re
 import threading
 import uuid
 from collections import deque
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -29,6 +32,115 @@ from .voice_session_hub import VoiceSessionHub, ensure_voice_session_hub
 logger = logging.getLogger(__name__)
 
 AVATAR_LOOP_MANAGER_KEY: web.AppKey[AvatarLoopManager] = web.AppKey("avatar_loop_manager", object)  # type: ignore[arg-type]
+
+_PORTRAIT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_PORTRAIT_EXTS: tuple[tuple[str, str], ...] = (
+    (".png", "image/png"),
+    (".webp", "image/webp"),
+    (".jpg", "image/jpeg"),
+    (".jpeg", "image/jpeg"),
+)
+_YAML_SCALAR_RE = re.compile(r"^(name|description|role)\s*:\s*(.+?)\s*$")
+
+
+def _humanize_character_id(char_id: str) -> str:
+    return " ".join(part.capitalize() for part in re.split(r"[-_]+", char_id) if part) or char_id
+
+
+def _read_yaml_meta(yaml_path: Path) -> tuple[str | None, str | None]:
+    if not yaml_path.is_file():
+        return None, None
+    name: str | None = None
+    role: str | None = None
+    try:
+        for line in yaml_path.read_text(encoding="utf-8", errors="ignore").splitlines()[:40]:
+            m = _YAML_SCALAR_RE.match(line.strip())
+            if not m:
+                continue
+            key, raw_val = m.group(1), m.group(2).strip().strip("\"'")
+            if not raw_val or raw_val in ("|", ">", "|-", ">-"):
+                continue
+            if key == "name" and not name:
+                name = raw_val[:64]
+            elif key in ("role", "description") and not role:
+                role = raw_val[:96]
+    except OSError:
+        logger.debug("Unable to read avatar metadata from %s", yaml_path, exc_info=True)
+    return name, role
+
+
+def _find_portrait_file_in_dir(char_dir: Path) -> Path | None:
+    for stem in ("card", "portrait", "avatar"):
+        for ext, _mime in _PORTRAIT_EXTS:
+            candidate = char_dir / f"{stem}{ext}"
+            if candidate.is_file():
+                return candidate
+    sources_dir = char_dir / "sources"
+    if sources_dir.is_dir():
+        for src_sub in sorted(sources_dir.iterdir()):
+            if not src_sub.is_dir():
+                continue
+            for stem in ("card", "portrait", "avatar"):
+                for ext, _mime in _PORTRAIT_EXTS:
+                    candidate = src_sub / f"{stem}{ext}"
+                    if candidate.is_file():
+                        return candidate
+    return None
+
+
+def _resolve_portrait_state_dir(hub: VoiceSessionHub) -> Path:
+    env_dir = os.environ.get("JAEGER_STATE_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    for attr in ("state_dir", "_state_dir"):
+        val = getattr(hub, attr, None)
+        if isinstance(val, Path):
+            return val
+    return Path.home() / ".jaeger"
+
+
+def _discover_local_portraits(state_dir: Path) -> list[tuple[dict[str, Any], Path]]:
+    roots = (state_dir / "studio" / "avatars", state_dir / "avatars")
+    seen: set[str] = set()
+    found: list[tuple[dict[str, Any], Path]] = []
+    resolved_state = state_dir.resolve()
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for entry in sorted(root.iterdir(), key=lambda p: p.name.lower()):
+            if not entry.is_dir():
+                continue
+            cid = entry.name.lower()
+            if cid in seen or not _PORTRAIT_ID_RE.match(cid):
+                continue
+            img_path = _find_portrait_file_in_dir(entry)
+            if img_path is None:
+                continue
+            try:
+                resolved_img = img_path.resolve()
+                resolved_img.relative_to(resolved_state)
+            except (OSError, ValueError):
+                logger.debug("Skipping portrait outside state_dir: %s", img_path)
+                continue
+            seen.add(cid)
+            yaml_name, yaml_role = _read_yaml_meta(entry / "avatar.yaml")
+            record = {
+                "id": cid,
+                "name": yaml_name or _humanize_character_id(cid),
+                "role": yaml_role or "2D Portrait",
+                "portrait_url": f"/v1/avatar/portraits/{cid}/image",
+                "kind": "portrait",
+            }
+            found.append((record, resolved_img))
+    return found
+
+
+def _mime_for_portrait(path: Path) -> str:
+    suffix = path.suffix.lower()
+    for ext, mime in _PORTRAIT_EXTS:
+        if suffix == ext:
+            return mime
+    return "application/octet-stream"
 
 
 class _ManagedLoop:
@@ -280,6 +392,45 @@ def register_avatar_loop_routes(
     app.router.add_post("/v1/avatar/loop/{loop_id}/stop", stop_loop)
     app.router.add_put("/v1/avatar/loop/{loop_id}/character", set_character)
     app.router.add_get("/v1/avatar/loop/{loop_id}/events", stream_events)
+    _register_avatar_portrait_routes(app, hub=hub, auth_fn=_auth)
+
+
+def _register_avatar_portrait_routes(
+    app: web.Application,
+    *,
+    hub: VoiceSessionHub,
+    auth_fn: Any,
+) -> None:
+    """Register local user-owned 2D character portrait discovery and image routes."""
+
+    async def list_portraits(request: web.Request) -> web.Response:
+        if (err := await auth_fn(request)) is not None:
+            return err
+        state_dir = _resolve_portrait_state_dir(hub)
+        items = [rec for rec, _path in _discover_local_portraits(state_dir)]
+        return web.json_response({"ok": True, "characters": items})
+
+    async def get_portrait_image(request: web.Request) -> web.StreamResponse:
+        if (err := await auth_fn(request)) is not None:
+            return err
+        cid = request.match_info["character_id"].strip().lower()
+        if not _PORTRAIT_ID_RE.match(cid):
+            return web.json_response({"ok": False, "error": "invalid_character_id"}, status=400)
+        state_dir = _resolve_portrait_state_dir(hub)
+        for rec, img_path in _discover_local_portraits(state_dir):
+            if rec["id"] == cid:
+                return web.FileResponse(
+                    path=img_path,
+                    headers={
+                        "Content-Type": _mime_for_portrait(img_path),
+                        "X-Content-Type-Options": "nosniff",
+                        "Cache-Control": "private, max-age=300",
+                    },
+                )
+        return web.json_response({"ok": False, "error": "portrait_not_found"}, status=404)
+
+    app.router.add_get("/v1/avatar/portraits", list_portraits)
+    app.router.add_get("/v1/avatar/portraits/{character_id}/image", get_portrait_image)
 
 
 __all__ = [
