@@ -5,17 +5,19 @@ import ts from 'typescript';
 import { splitKeyRatio } from './split-keyboard.ts';
 
 test('every workbench close-tab button is reachable by Tab', () => {
-  const source = ts.createSourceFile('PanelGroup.tsx', readFileSync(new URL('./PanelGroup.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const panelSrc = readFileSync(new URL('./PanelGroup.tsx', import.meta.url), 'utf8');
+  assert.match(panelSrc, /closeLabel:\s*`Close \$\{label\} tab`/, 'PanelGroup must pass closeLabel to TabBar');
+  const source = ts.createSourceFile('TabBar.tsx', readFileSync(new URL('../ui/TabBar.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const closeButtons: ts.JsxOpeningElement[] = [];
   function visit(node: ts.Node): void {
     if (ts.isJsxOpeningElement(node) && node.tagName.getText(source) === 'button' &&
-        node.attributes.properties.some(attr => ts.isJsxAttribute(attr) && attr.name.getText(source) === 'aria-label' && attr.initializer?.getText(source).includes('Close ${label} tab'))) {
+        node.attributes.properties.some(attr => ts.isJsxAttribute(attr) && attr.name.getText(source) === 'className' && attr.initializer?.getText(source).includes('jg-tab-close'))) {
       closeButtons.push(node);
     }
     ts.forEachChild(node, visit);
   }
   visit(source);
-  assert.equal(closeButtons.length, 1, 'expected workbench close-tab control');
+  assert.equal(closeButtons.length, 1, 'expected workbench close-tab control in TabBar');
   for (const button of closeButtons) {
     const tabIndex = button.attributes.properties.find(attr => ts.isJsxAttribute(attr) && attr.name.getText(source) === 'tabIndex');
     assert.ok(!tabIndex, 'close-tab button must remain in the normal Tab order');

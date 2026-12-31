@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { Bot, Clock, RefreshCw, ScrollText, Terminal } from 'lucide-react';
 import './work.css';
+import { TabBar } from './ui/TabBar.tsx';
 
 type AgentSessionMsg = {
   id?: number;
@@ -137,26 +138,18 @@ export function Logs({ onOpenOfficeWork }: { onOpenOfficeWork: () => void }) {
         </div>
       </div>
 
-      <nav className="work-nav" role="tablist" aria-label="Log feeds">
-        {([
-          ['all', `All Feeds`],
-          ['agent_bus', `Agent-to-Agent (${agentMsgs.length})`],
-          ['workers', `Worker Runs (${runningCount} live · ${workers.length})`],
-          ['journal', `Autonomy Journal (${journal.length})`],
-          ['check_backs', `Check-Backs (${checkBacks.length})`],
-        ] as const).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={filter === key}
-            className={`work-nav-tab${filter === key ? ' on' : ''}`}
-            onClick={() => setFilter(key)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
+      <TabBar
+        tabs={[
+          { id: 'all', label: 'All Feeds' },
+          { id: 'agent_bus', label: `Agent-to-Agent (${agentMsgs.length})` },
+          { id: 'workers', label: `Worker Runs (${runningCount} live · ${workers.length})` },
+          { id: 'journal', label: `Autonomy Journal (${journal.length})` },
+          { id: 'check_backs', label: `Check-Backs (${checkBacks.length})` },
+        ]}
+        active={filter}
+        onSelect={(id) => setFilter(id as typeof filter)}
+        ariaLabel="Log feeds"
+      />
 
       {stale && <p role="status">Some feeds are unavailable. Displayed events may be out of date.</p>}
       {cancelError && <p role="alert">Cancellation failed. Refresh to check the current state.</p>}

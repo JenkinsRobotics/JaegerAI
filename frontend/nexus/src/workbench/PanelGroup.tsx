@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { TabBar, type TabItem } from '../ui/TabBar.tsx';
 import {
   Briefcase,
   Building2,
@@ -260,32 +261,36 @@ export function PanelGroup({
     >
       {!onlyChat && (
         <header className="jg-wb-group-bar">
-          <div className="jg-wb-tabs" role="tablist" aria-label="Panel tabs">
-            {group.tabs.map((tab, index) => {
-              const active = tab.instanceId === group.activeTabId;
+          <TabBar
+            className="jg-wb-tabs"
+            ariaLabel="Panel tabs"
+            active={group.activeTabId}
+            onSelect={(tabId) => onSelectTab(group.id, tabId)}
+            onClose={(tabId) => onCloseTab(group.id, tabId)}
+            tabs={group.tabs.map((tab, index): TabItem<string> => {
               const label = isValidPanelId(tab.panelId) ? PANEL_BY_ID[tab.panelId].label : tab.panelId;
-              const canClose = tab.panelId !== 'chat';
-              return (
-                <div
-                  key={tab.instanceId}
-                  role="presentation"
-                  className="jg-wb-tab"
-                  data-active={active || undefined}
-                  draggable
-                  onDragStart={(e) => {
+              return {
+                id: tab.instanceId,
+                label,
+                icon: <PanelGlyph id={tab.panelId} size={14} />,
+                canClose: tab.panelId !== 'chat',
+                closeLabel: `Close ${label} tab`,
+                dragProps: {
+                  draggable: true,
+                  onDragStart: (e) => {
                     e.dataTransfer.setData(
                       TAB_DRAG_MIME,
                       JSON.stringify({ groupId: group.id, instanceId: tab.instanceId, index }),
                     );
                     e.dataTransfer.effectAllowed = 'move';
-                  }}
-                  onDragOver={(e) => {
+                  },
+                  onDragOver: (e) => {
                     if (!e.dataTransfer.types.includes(TAB_DRAG_MIME)) return;
                     e.preventDefault();
                     e.stopPropagation();
                     if (dropZone !== null) setDropZone(null);
-                  }}
-                  onDrop={(e) => {
+                  },
+                  onDrop: (e) => {
                     const raw = e.dataTransfer.getData(TAB_DRAG_MIME);
                     if (!raw) return;
                     e.preventDefault();
@@ -299,43 +304,11 @@ export function PanelGroup({
                         onMoveTab(payload.groupId, payload.instanceId, group.id, 'center');
                       }
                     } catch { /* ignore */ }
-                  }}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    tabIndex={active ? 0 : -1}
-                    aria-selected={active}
-                    className="jg-wb-tab-btn"
-                    onClick={() => onSelectTab(group.id, tab.instanceId)}
-                    onKeyDown={(e) => {
-                      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
-                      e.preventDefault();
-                      const nextIdx =
-                        e.key === 'Home' ? 0
-                        : e.key === 'End' ? group.tabs.length - 1
-                        : (index + (e.key === 'ArrowRight' ? 1 : -1) + group.tabs.length) % group.tabs.length;
-                      const nextTab = group.tabs[nextIdx];
-                      if (nextTab) onSelectTab(group.id, nextTab.instanceId);
-                    }}
-                  >
-                    <PanelGlyph id={tab.panelId} size={14} />
-                    <span>{label}</span>
-                  </button>
-                  {canClose && (
-                    <button
-                      type="button"
-                      className="jg-wb-tab-close"
-                      aria-label={`Close ${label} tab`}
-                      onClick={() => onCloseTab(group.id, tab.instanceId)}
-                    >
-                      <X size={12} aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-              );
+                  },
+                },
+              };
             })}
-          </div>
+          />
           <div className="jg-wb-bar-tools">
             <AddPanelPopover
               existingPanels={existingPanels}

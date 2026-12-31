@@ -45,7 +45,7 @@ import {
   toggleTerminalPanel,
   type WorkbenchState,
 } from './workbench/model.ts';
-import { EventLog } from './layout-editor/LayoutZones.tsx';
+import { EventLog } from './layout-editor/EventLog.tsx';
 import { ChatModule } from './chat/index.tsx';
 import { AgentOverviewPane, Routines } from './chat/AgentPanel.tsx';
 import { BesideChat } from './BrowserPane.tsx';
@@ -56,6 +56,7 @@ import { onOpenStatusSheet } from './status/statusEvents.ts';
 import { openStatusSheetView } from './status/status-sheet-state.ts';
 import { WorkView, type WorkTabId } from './work/WorkView.tsx';
 import { PageHeader } from './ui/PageHeader.tsx';
+import { TabBar } from './ui/TabBar.tsx';
 import { ShortcutHelpModal } from './ui/ShortcutHelpModal.tsx';
 import { matchNavigationShortcut } from './ui/keyboardShortcuts.ts';
 import type { Target } from './status/FooterMenu.tsx';
@@ -536,14 +537,18 @@ function App() {
     if (page === 'machine') {
       return (
         <div className="nx-workspace-settings">
-          <nav className="nx-settings-tabs" aria-label="Machine and Droid sections">
-            {MAC_TABS.map((t) => (
-              <button key={t.id} type="button" aria-pressed={macTab === t.id} onClick={() => setMacTab(t.id as 'monitor' | 'droid' | 'stack')}>
-                {t.icon}<span>{t.label}</span>
+          <TabBar
+            tabs={MAC_TABS}
+            active={macTab}
+            onSelect={(id) => setMacTab(id as 'monitor' | 'droid' | 'stack')}
+            ariaLabel="Machine and Droid sections"
+            trailing={
+              <button type="button" className="jg-tab-btn" onClick={() => navigate('logs')}>
+                <ScrollText size={14} />
+                <span>Logs</span>
               </button>
-            ))}
-            <button type="button" onClick={() => navigate('logs')}><ScrollText size={14} /><span>Logs</span></button>
-          </nav>
+            }
+          />
           <div className="nx-settings-scroll">
             <Suspense fallback={<p className="nx-zone-empty">Loading Machine controls…</p>}>
               <LazyShell webui={location.origin} only={macTab} />

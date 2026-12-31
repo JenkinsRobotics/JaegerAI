@@ -13,6 +13,7 @@ import { ViewEmptyState, ViewErrorState } from '../ui/ViewState.tsx';
 import { buildLiveArtifactBundle, type ArtifactTabId } from './artifactReviewModel.ts';
 import type { LiveWorkSnapshot } from './liveWorkContract.ts';
 import './artifact-review.css';
+import { TabBar } from '../ui/TabBar.tsx';
 
 export interface LiveArtifactReviewProps {
   snapshot: LiveWorkSnapshot | null;
@@ -105,38 +106,16 @@ export function LiveArtifactReview({ snapshot, selectedPlanId }: LiveArtifactRev
           ) : null}
         </div>
 
-        <div className="jg-artifact-tabs" role="tablist" aria-label="Artifact views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'plan'}
-            className={tab === 'plan' ? 'jg-artifact-tab is-active' : 'jg-artifact-tab'}
-            onClick={() => setTab('plan')}
-          >
-            <ClipboardCheck size={13} aria-hidden="true" />
-            <span>Plan</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'tasks'}
-            className={tab === 'tasks' ? 'jg-artifact-tab is-active' : 'jg-artifact-tab'}
-            onClick={() => setTab('tasks')}
-          >
-            <ListChecks size={13} aria-hidden="true" />
-            <span>Task list ({bundle.taskCounts.done}/{bundle.taskCounts.total})</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'walkthrough'}
-            className={tab === 'walkthrough' ? 'jg-artifact-tab is-active' : 'jg-artifact-tab'}
-            onClick={() => setTab('walkthrough')}
-          >
-            <FileCheck2 size={13} aria-hidden="true" />
-            <span>Walkthrough ({bundle.walkthrough.length})</span>
-          </button>
-        </div>
+        <TabBar
+          tabs={[
+            { id: 'plan', label: 'Plan', icon: <ClipboardCheck size={13} aria-hidden="true" /> },
+            { id: 'tasks', label: `Task list (${bundle.taskCounts.done}/${bundle.taskCounts.total})`, icon: <ListChecks size={13} aria-hidden="true" /> },
+            { id: 'walkthrough', label: `Walkthrough (${bundle.walkthrough.length})`, icon: <FileCheck2 size={13} aria-hidden="true" /> },
+          ]}
+          active={tab}
+          onSelect={(nextTab) => setTab(nextTab as 'plan' | 'tasks' | 'walkthrough')}
+          ariaLabel="Artifact views"
+        />
       </div>
 
       {actionNotice ? (

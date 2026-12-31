@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { WorkReview } from './WorkReview.tsx';
 import './work.css';
+import { TabBar } from './ui/TabBar.tsx';
 
 export type Goal = {
   goal_id: string;
@@ -714,20 +715,16 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
       {failures.join(', ')} unavailable. <button className="ghost" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
     </div>}
 
-    <nav className="work-nav" role="tablist" aria-label="Work sections">
-      <button type="button" role="tab" aria-selected={section === 'mission'} className={`work-nav-tab${section === 'mission' ? ' on' : ''}`} onClick={() => setSection('mission')}>
-        <Rocket size={14} aria-hidden="true" /> Mission Control
-        {runningWorkers > 0 ? <span className="work-badge">{runningWorkers}</span> : null}
-      </button>
-      <button type="button" role="tab" aria-selected={section === 'autonomy'} className={`work-nav-tab${section === 'autonomy' ? ' on' : ''}`} onClick={() => setSection('autonomy')}>
-        <ShieldCheck size={14} aria-hidden="true" /> Autonomy &amp; Grants
-        {needsDecisionCount > 0 ? <span className="work-badge">{needsDecisionCount}</span> : null}
-      </button>
-      <button type="button" role="tab" aria-selected={section === 'jobs'} className={`work-nav-tab${section === 'jobs' ? ' on' : ''}`} onClick={() => setSection('jobs')}>
-        <ListChecks size={14} aria-hidden="true" /> Jobs &amp; Review
-        {pendingJobs.length > 0 ? <span className="work-badge">{pendingJobs.length}</span> : null}
-      </button>
-    </nav>
+    <TabBar
+      tabs={[
+        { id: 'mission', label: 'Mission Control', icon: <Rocket size={14} aria-hidden="true" />, count: runningWorkers },
+        { id: 'autonomy', label: 'Autonomy & Grants', icon: <ShieldCheck size={14} aria-hidden="true" />, count: needsDecisionCount },
+        { id: 'jobs', label: 'Jobs & Review', icon: <ListChecks size={14} aria-hidden="true" />, count: pendingJobs.length },
+      ]}
+      active={section}
+      onSelect={(id) => setSection(id as 'mission' | 'autonomy' | 'jobs')}
+      ariaLabel="Work sections"
+    />
 
     {section === 'mission' && <>
       <section className="work-card work-fleet" aria-labelledby="work-board-title">
@@ -1025,7 +1022,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
         <section aria-labelledby="work-goals">
           <div className="work-section-head">
             <h2 id="work-goals"><Target size={18} aria-hidden="true" /> Persistent Goals</h2>
-            <div className="work-tabs" role="tablist" aria-label="Filter goals">
+            <div className="work-tabs" role="group" aria-label="Filter goals">
               {([
                 ['active', `Active (${activeGoalCount})`],
                 ['paused', `Paused (${pausedGoalCount})`],
@@ -1035,8 +1032,7 @@ export function Work({ session, canJump, onJump, onCoachDraft }: {
                 <button
                   key={key}
                   type="button"
-                  role="tab"
-                  aria-selected={goalFilter === key}
+                  aria-pressed={goalFilter === key}
                   className={`work-tab${goalFilter === key ? ' on' : ''}`}
                   onClick={() => setGoalFilter(key)}
                 >

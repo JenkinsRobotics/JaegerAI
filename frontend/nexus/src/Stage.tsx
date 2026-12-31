@@ -4,6 +4,7 @@
 // 5-vowel lip-sync + live spectral formant fallback, speech emphasis, breathing, gestures, and drawFx particles)
 // so EVERY character card achieves Vita-grade life and visual consistency.
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { TabBar } from './ui/TabBar.tsx';
 import { Clock, Maximize2, Minimize2, Sparkles } from 'lucide-react';
 import { AvatarPerformanceDriver, type AvatarAction, type AvatarAffectEvent } from './avatarDriver.ts';
 import { FACE_MOODS, FaceAnimator } from './face/eyes.js';
@@ -252,23 +253,18 @@ export function FacePicker({ faces, worn, onWear }: { faces: Look[]; worn: strin
     living: faces.filter(f => categoryOf(f) === 'living'),
   };
   const visible = buckets[cat].length ? buckets[cat] : faces;
+  const catTabs = ([['core', 'Core'], ['vrm', '3D VRM'], ['living', 'Living']] as const)
+    .filter(([key]) => buckets[key].length > 0)
+    .map(([key, label]) => ({ id: key, label }));
   return (
     <div className="face-picker" role="region" aria-label="Avatar picker">
-      <div className="face-picker-cats" role="tablist" aria-label="Avatar category">
-        {([['core', 'Core'], ['vrm', '3D VRM'], ['living', 'Living']] as const).map(([key, label]) =>
-          buckets[key].length ? (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={cat === key}
-              onClick={() => setCat(key)}
-            >
-              {label}
-            </button>
-          ) : null,
-        )}
-      </div>
+      <TabBar
+        className="face-picker-cats"
+        tabs={catTabs}
+        active={cat}
+        onSelect={(key) => setCat(key as typeof cat)}
+        ariaLabel="Avatar category"
+      />
       <div className="face-picker-list" role="radiogroup" aria-label="Face">
         {visible.map(f => (
           <button key={f.id} type="button" role="radio" aria-checked={f.id === worn} onClick={() => onWear(f.id)}>

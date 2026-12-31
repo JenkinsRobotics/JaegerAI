@@ -26,6 +26,7 @@ import type {MailStewardStatusSnapshot, SystemModuleEntry, SystemModulesSnapshot
 import {deriveMarketAddonState, formatMailStewardError} from '../settings/mail-steward-model';
 import type {MarketProps} from './shared';
 import './market.css';
+import { TabBar } from '../ui/TabBar.tsx';
 
 const tabs = {tools: 'Jaeger tools', plugins: 'Plugins', skills: 'Skills'};
 type Tab = keyof typeof tabs;
@@ -370,10 +371,17 @@ export default function Page({gateway,go,back,items,pinned,busy,note,toggle}:Mar
       <p>Pin a shortcut without enabling or installing an add-on.</p>
     </header>
     <div className="nm-bar">
-      <div className="nm-tabs" role="group" aria-label="Market sections">
-        {(Object.keys(tabs) as Tab[]).map(key=><button key={key} aria-pressed={tab===key}
-          onClick={()=>{if(tab!==key){clear();setTab(key);}}}>{tabs[key]}</button>)}
-      </div>
+      <TabBar
+        tabs={(Object.keys(tabs) as Tab[]).map((key) => ({ id: key, label: tabs[key] }))}
+        active={tab}
+        onSelect={(key) => {
+          if (tab !== key) {
+            clear();
+            setTab(key as Tab);
+          }
+        }}
+        ariaLabel="Market sections"
+      />
       <div className="nm-controls">
         <label><Search size={15}/><input type="search" aria-label={`Search ${tabs[tab]}`} placeholder={`Search ${tabs[tab]}`}
           value={query} onChange={e=>setQuery(e.target.value)}/></label>

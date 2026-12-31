@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Clock, LayoutGrid, Plus, X } from 'lucide-react';
 import type { Gateway, Routine } from '../gateway/index.ts';
 import { PanelActions } from '../layout-editor/PanelActions.tsx';
+import { TabBar } from '../ui/TabBar.tsx';
 
 export function Routines({gateway, onOpen}: {gateway: Gateway; onOpen?: () => void}) {
   const [rows, setRows] = useState<Routine[] | null>(null);
@@ -77,10 +78,13 @@ export function AgentOverviewPane({
     <aside className="nx-overview-pane" aria-label="Agent overview">
       {!hideHeader && (
         <header className="nx-overview-bar">
-          <div className="nx-overview-tab" role="tab" aria-selected="true">
-            <LayoutGrid size={14} aria-hidden="true" />
-            <span>Overview</span>
-          </div>
+          <TabBar
+            tabs={[{ id: 'overview', label: 'Overview', icon: <LayoutGrid size={14} aria-hidden="true" /> }]}
+            active="overview"
+            onSelect={() => {}}
+            ariaLabel="Agent overview tabs"
+            className="nx-overview-tabbar"
+          />
           <div className="nx-overview-bar-tools">
             {onAddPane && (
               <button type="button" className="nx-overview-tool-btn" aria-label="Customize layout" title="Layouts" onClick={onAddPane}>

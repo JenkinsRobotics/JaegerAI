@@ -26,6 +26,7 @@ import { ArrowLeft, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { ChannelDraft } from '../gateway/types';
 import type { PageProps } from './shared';
 import './inbox.css';
+import { TabBar } from '../ui/TabBar.tsx';
 
 // Active profile, display-safe scheduled results only, not notifications.
 // read('inbox') -> {items: Item[]} newest first, delivered_at in Unix seconds.
@@ -282,14 +283,21 @@ export default function Page({ gateway, go, back }: PageProps) {
         <button className="ib-refresh" title={label} aria-label={label} disabled={activeBusy} onClick={() => refresh(v => v + 1)}>
           {activeBusy ? <LoaderCircle size={16}/> : <RefreshCw size={16}/>}
         </button>
-        {canDrafts && !selected && !selectedDraft && <div className="ib-tabs" role="tablist" aria-label="Inbox sections">
-          <button type="button" role="tab" aria-selected={tab === 'results'} data-active={tab === 'results'} onClick={() => { setTab('results'); setDraftNotice(''); }}>
-            Results
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'drafts'} data-active={tab === 'drafts'} onClick={() => { setTab('drafts'); setDraftError(''); }}>
-            Drafts{pendingDraftCount > 0 ? <span className="ib-badge">{pendingDraftCount}</span> : null}
-          </button>
-        </div>}
+        {canDrafts && !selected && !selectedDraft && (
+          <TabBar
+            tabs={[
+              { id: 'results', label: 'Results' },
+              { id: 'drafts', label: 'Drafts', count: pendingDraftCount },
+            ]}
+            active={tab}
+            onSelect={(nextTab) => {
+              setTab(nextTab as 'results' | 'drafts');
+              if (nextTab === 'results') setDraftNotice('');
+              else setDraftError('');
+            }}
+            ariaLabel="Inbox sections"
+          />
+        )}
         {tab === 'results'
           ? (selected
             ? <p>{new Date(selected.delivered_at * 1000).toLocaleString()} {(detail?.running ?? selected.running) && <span className="ib-running">Running</span>}</p>
