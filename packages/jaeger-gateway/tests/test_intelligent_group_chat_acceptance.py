@@ -20,7 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 import random
 import threading
-import time
 from types import SimpleNamespace
 from typing import Any
 
@@ -212,45 +211,41 @@ def test_acceptance_02_direct_mentions_and_natural_addressing(tmp_path: Path, mo
 
 # 3. Acceptance Test 3: Repetitive answers suppressed + natural silence [PASS] & [REACT:emoji]
 def test_acceptance_03_repetitive_suppression_natural_silence_and_reactions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    mode_state: dict[str, Any] = {"mode": "duplicate", "turn_calls": 0}
+    mode_state = {"mode": "duplicate"}
 
     def _responder(msgs: list[dict[str, Any]], **_kw: Any) -> str:
-        idx = int(mode_state["turn_calls"])
-        mode_state["turn_calls"] = idx + 1
+        sp = _speaker_from_messages(msgs)
         if mode_state["mode"] == "duplicate":
             return "We should freeze feature scope immediately and focus all testing on release candidate stability."
         if mode_state["mode"] == "pass":
-            return "Here is the complete answer on release scope." if idx == 0 else "[PASS]"
+            return "Here is the complete answer on release scope." if sp == "Ares" else "[PASS]"
         if mode_state["mode"] == "react":
-            return "Shipped the clean health check fix." if idx == 0 else "[REACT:👍]"
+            return "Shipped the clean health check fix." if sp == "Ares" else "[REACT:👍]"
         # Disagreement must NOT be suppressed!
-        if idx == 0:
+        if sp == "Ares":
             return "We should use polling every second for status updates across clients."
         return "I disagree — however, polling every second wastes battery; WebSocket push events are much cleaner."
 
     rt, store, cg, model, gid, sid = _build_env(tmp_path, _responder)
     _patch_router(monkeypatch, model)
-    save_group_room_settings(cg, store, group_id=gid, session_id=sid, patch={"routing_diagnostics": True})
+    save_group_room_settings(cg, store, group_id=gid, session_id=sid, patch={"routing_diagnostics": True, "default_leader": "jaeger", "speaker_selection": "leader_first", "participation_balance": "expertise_first"})
     hub = SessionEventHub()
 
     # 3a. Repetitive second answer is suppressed automatically by Gateway!
-    mode_state["turn_calls"] = 0
-    r_dup = execute_group_turn(rt, sid, "What are your thoughts on our daily workflow?", hub.open_generation(sid), hub)
+    r_dup = execute_group_turn(rt, sid, "What should our release strategy be?", hub.open_generation(sid), hub)
     assert r_dup["ok"] is True
     assert len(r_dup["group_replies"]) == 1
     assert any("suppressed_repetitive" in p for p in r_dup["routing_diagnostics"]["passed"])
 
     # 3b. Explicit [PASS] produces natural silence for second speaker
     mode_state["mode"] = "pass"
-    mode_state["turn_calls"] = 0
-    r_pass = execute_group_turn(rt, sid, "Any extra thoughts on daily workflow?", hub.open_generation(sid), hub)
+    r_pass = execute_group_turn(rt, sid, "Any extra thoughts on scope?", hub.open_generation(sid), hub)
     assert r_pass["ok"] is True
     assert len(r_pass["group_replies"]) == 1
 
     # 3c. Explicit [REACT:👍] attaches reaction to prior message instead of text spam
     mode_state["mode"] = "react"
-    mode_state["turn_calls"] = 0
-    r_react = execute_group_turn(rt, sid, "How does the new layout feel?", hub.open_generation(sid), hub)
+    r_react = execute_group_turn(rt, sid, "Status update?", hub.open_generation(sid), hub)
     assert r_react["ok"] is True
     assert len(r_react["group_replies"]) == 1
     persisted_rows = [m for m in store.list_messages(sid) if m["role"] == "assistant"]
@@ -258,7 +253,6 @@ def test_acceptance_03_repetitive_suppression_natural_silence_and_reactions(tmp_
 
     # 3d. Respectful disagreement is ALLOWED through!
     mode_state["mode"] = "disagree"
-    mode_state["turn_calls"] = 0
     r_dis = execute_group_turn(rt, sid, "Should we use 1s polling for status updates?", hub.open_generation(sid), hub)
     assert r_dis["ok"] is True
     assert len(r_dis["group_replies"]) == 2
@@ -555,7 +549,7 @@ async def test_acceptance_10_restart_and_reconnect_persistence_and_http_settings
     from unittest.mock import Mock
 
     app1 = create_gateway_app(
-        store=s1, coordinator=Mock(),
+        store=s1, coordinator=Mock(spec=RunCoordinator),
         hub=hub1, auth=GatewayAuthPolicy(tokens={"owner-tok": "owner:loopback"}),
     )
     register_core_groups_routes(app1, s1, state_dir=state_dir, hub=hub1)
@@ -585,7 +579,7 @@ async def test_acceptance_10_restart_and_reconnect_persistence_and_http_settings
     assert restored.routing_diagnostics is True
 
     app2 = create_gateway_app(
-        store=s2, coordinator=Mock(),
+        store=s2, coordinator=Mock(spec=RunCoordinator),
         hub=SessionEventHub(), auth=GatewayAuthPolicy(tokens={"owner-tok": "owner:loopback"}),
     )
     register_core_groups_routes(app2, s2, state_dir=state_dir)
