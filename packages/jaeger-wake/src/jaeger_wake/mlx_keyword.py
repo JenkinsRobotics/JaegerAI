@@ -112,6 +112,7 @@ class MlxKeywordWakeBackend:
         energy_threshold: float = 0.012,
         cooldown_s: float = 1.5,
         transcribe_fn: Callable[[Any, int], str] | None = None,
+        weight_license_checker: Callable[[str, str, str | None], Any] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         cleaned = tuple(
@@ -126,6 +127,7 @@ class MlxKeywordWakeBackend:
         self._energy_threshold = max(0.0, float(energy_threshold))
         self._cooldown_s = max(0.1, float(cooldown_s))
         self._transcribe_fn = transcribe_fn
+        self._weight_license_checker = weight_license_checker
         self._clock = clock
         self._lock = threading.Lock()
         self._model: Any = None
@@ -155,9 +157,21 @@ class MlxKeywordWakeBackend:
     def model_id(self) -> str:
         return self._model_id
 
+    def _verify_weight_license(self, model_id: str, *, revision: str = "", license_name: str = "MIT") -> None:
+        checker = self._weight_license_checker
+        if checker is None:
+            return
+        res = checker(model_id, revision, license_name)
+        if res is False:
+            raise RuntimeError(f"weight_license_blocked:{model_id}")
+        if hasattr(res, "allowed") and not bool(res.allowed):
+            reason = getattr(res, "reason", "denied")
+            raise RuntimeError(f"weight_license_blocked:{model_id}:{reason}")
+
     def _ensure_model(self) -> Any:
         if self._model is not None:
             return self._model
+        self._verify_weight_license(self._model_id, license_name="MIT")
         prev_offline = os.environ.get("HF_HUB_OFFLINE")
         os.environ["HF_HUB_OFFLINE"] = "1"
         try:

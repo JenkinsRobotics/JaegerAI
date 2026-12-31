@@ -8,14 +8,33 @@ import os
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
+
+WeightLicenseChecker = Callable[[str, str, str | None], Any]
+
+
+def _verify_weight_license(
+    checker: WeightLicenseChecker | None,
+    model_id: str,
+    *,
+    revision: str = "",
+    license_name: str | None = None,
+) -> None:
+    """Invoke an optional injected weight-license checker before downloading or loading weights."""
+    if checker is None:
+        return
+    res = checker(model_id, revision, license_name)
+    if res is False:
+        raise RuntimeError(f"weight_license_blocked:{model_id}")
+    if hasattr(res, "allowed") and not bool(res.allowed):
+        reason = getattr(res, "reason", "denied")
+        raise RuntimeError(f"weight_license_blocked:{model_id}:{reason}")
 
 from .engines import (
     EngineCapability,
     EngineProbeResult,
-    S2sTurnResult,
     SynthesisResult,
     TranscriptionResult,
     VoiceEngineRegistry,
@@ -99,6 +118,8 @@ class _BaseMlxTtsAdapter:
         valid_voices: tuple[str, ...] = (),
         sample_rate: int = 24000,
         notes: str = "",
+        license_name: str = "Apache-2.0",
+        weight_license_checker: WeightLicenseChecker | None = None,
     ) -> None:
         self.capability = EngineCapability(
             name=name,
@@ -111,6 +132,8 @@ class _BaseMlxTtsAdapter:
         )
         self._default_voice = default_voice
         self._valid_voices = valid_voices
+        self._license_name = license_name
+        self._weight_license_checker = weight_license_checker
         self._lock = threading.Lock()
         self._model: Any = None
 
@@ -139,6 +162,11 @@ class _BaseMlxTtsAdapter:
     def _ensure_model(self) -> Any:
         with self._lock:
             if self._model is None:
+                _verify_weight_license(
+                    self._weight_license_checker,
+                    self.capability.model_id,
+                    license_name=self._license_name,
+                )
                 from mlx_audio.tts.utils import load_model
 
                 self._model = _with_offline_hf(load_model, self.capability.model_id)
@@ -195,13 +223,21 @@ class _BaseMlxTtsAdapter:
 class KokoroTtsAdapter(_BaseMlxTtsAdapter):
     """Kokoro on MLX using bare misaki G2P, never mlx-audio's espeak pipeline."""
 
-    def __init__(self, model_id: str = "mlx-community/Kokoro-82M-bf16", default_voice: str = "af_heart") -> None:
+    def __init__(
+        self,
+        model_id: str = "mlx-community/Kokoro-82M-bf16",
+        default_voice: str = "af_heart",
+        *,
+        weight_license_checker: WeightLicenseChecker | None = None,
+    ) -> None:
         super().__init__(
             name="kokoro",
             model_id=model_id,
             default_voice=default_voice,
             sample_rate=24000,
             notes="Fast MLX Kokoro-82M bf16 local TTS",
+            license_name="Apache-2.0",
+            weight_license_checker=weight_license_checker,
         )
         self._bare = None
 
@@ -263,6 +299,8 @@ class Qwen3TtsAdapter(_BaseMlxTtsAdapter):
         self,
         model_id: str = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit",
         default_voice: str = "ryan",
+        *,
+        weight_license_checker: WeightLicenseChecker | None = None,
     ) -> None:
         super().__init__(
             name="qwen3_tts",
@@ -271,17 +309,26 @@ class Qwen3TtsAdapter(_BaseMlxTtsAdapter):
             valid_voices=self.SPEAKERS,
             sample_rate=24000,
             notes="MLX Qwen3-TTS 0.6B CustomVoice 8-bit",
+            license_name="Apache-2.0",
+            weight_license_checker=weight_license_checker,
         )
 
 
 class ChatterboxTurboTtsAdapter(_BaseMlxTtsAdapter):
-    def __init__(self, model_id: str = "mlx-community/chatterbox-turbo-8bit") -> None:
+    def __init__(
+        self,
+        model_id: str = "mlx-community/chatterbox-turbo-8bit",
+        *,
+        weight_license_checker: WeightLicenseChecker | None = None,
+    ) -> None:
         super().__init__(
             name="chatterbox_turbo",
             model_id=model_id,
             default_voice=None,
             sample_rate=24000,
             notes="MLX Chatterbox-Turbo 8-bit expressive TTS",
+            license_name="Apache-2.0",
+            weight_license_checker=weight_license_checker,
         )
 
     def _gen_kwargs(self, *, voice: str | None, speed: float) -> dict[str, Any]:
@@ -289,9 +336,14 @@ class ChatterboxTurboTtsAdapter(_BaseMlxTtsAdapter):
 
 
 class MoonshineSttAdapter:
-    """Local Moonshine STT adapter (MLX config or moonshine_onnx when installed)."""
+    """Local English Moonshine STT adapter (MLX-only, zero ONNX)."""
 
-    def __init__(self, model_id: str = "UsefulSensors/moonshine") -> None:
+    def __init__(
+        self,
+        model_id: str = "UsefulSensors/moonshine",
+        *,
+        weight_license_checker: WeightLicenseChecker | None = None,
+    ) -> None:
         self.capability = EngineCapability(
             name="moonshine",
             kind="stt",
@@ -299,8 +351,9 @@ class MoonshineSttAdapter:
             streaming=False,
             local_only=True,
             sample_rate=16000,
-            notes="UsefulSensors Moonshine fast local STT",
+            notes="UsefulSensors Moonshine English MLX-only local STT",
         )
+        self._weight_license_checker = weight_license_checker
         self._lock = threading.Lock()
         self._model: Any = None
 
@@ -325,18 +378,9 @@ class MoonshineSttAdapter:
                 reason=f"mlx_cached:{snap.name}",
                 sample_rate=16000,
             )
-        if (snap / "onnx").is_dir() and importlib.util.find_spec("moonshine_onnx") is not None:
-            return EngineProbeResult(
-                name=self.capability.name,
-                kind="stt",
-                model_id=self.capability.model_id,
-                available=True,
-                reason=f"onnx_cached:{snap.name}",
-                sample_rate=16000,
-            )
         detail = (
-            "snapshot_onnx_only_and_moonshine_onnx_not_installed"
-            if (snap / "onnx").is_dir()
+            "mlx_audio_not_installed"
+            if has_mlx_cfg
             else "missing_required_file:config.json"
         )
         return EngineProbeResult(
@@ -352,22 +396,21 @@ class MoonshineSttAdapter:
         probe = self.probe()
         if not probe.available:
             raise RuntimeError(f"moonshine_unavailable:{probe.reason}")
+        _verify_weight_license(
+            self._weight_license_checker,
+            self.capability.model_id,
+            license_name="MIT",
+        )
         t0 = time.monotonic()
         wav_path, cleanup = _write_temp_wav(audio_or_path, sample_rate)
         try:
-            if probe.reason.startswith("mlx_cached"):
-                with self._lock:
-                    if self._model is None:
-                        from mlx_audio.stt.utils import load_model
+            with self._lock:
+                if self._model is None:
+                    from mlx_audio.stt.utils import load_model
 
-                        self._model = _with_offline_hf(load_model, self.capability.model_id)
-                    res = self._model.generate(wav_path)
-                text = str(getattr(res, "text", res) or "").strip()
-            else:
-                import moonshine_onnx  # type: ignore[import-not-found]
-
-                lines = moonshine_onnx.transcribe(wav_path, "moonshine/base")
-                text = " ".join(str(x).strip() for x in lines if x).strip()
+                    self._model = _with_offline_hf(load_model, self.capability.model_id)
+                res = self._model.generate(wav_path)
+            text = str(getattr(res, "text", res) or "").strip()
             return TranscriptionResult(
                 engine=self.capability.name,
                 model_id=self.capability.model_id,
@@ -442,7 +485,12 @@ def _local_mlx_whisper_dir(model_name: str) -> Path | None:
 class WhisperFallbackSttAdapter:
     """Default STT adapter: Whisper on MLX, with pywhispercpp only as fallback."""
 
-    def __init__(self, model_name: str = "base.en") -> None:
+    def __init__(
+        self,
+        model_name: str = "base.en",
+        *,
+        weight_license_checker: WeightLicenseChecker | None = None,
+    ) -> None:
         self.capability = EngineCapability(
             name="whisper",
             kind="stt",
@@ -450,8 +498,9 @@ class WhisperFallbackSttAdapter:
             streaming=False,
             local_only=True,
             sample_rate=16000,
-            notes="pywhispercpp local Metal/CPU fallback STT",
+            notes="MLX Whisper local STT with pywhispercpp fallback",
         )
+        self._weight_license_checker = weight_license_checker
         self._lock = threading.Lock()
         self._model: Any = None
 
@@ -511,6 +560,11 @@ class WhisperFallbackSttAdapter:
         )
 
     def _transcribe_mlx(self, audio_or_path: Any, sample_rate: int, mlx_dir: Path) -> TranscriptionResult:
+        _verify_weight_license(
+            self._weight_license_checker,
+            f"openai/whisper-{self.capability.model_id}" if "/" not in self.capability.model_id else self.capability.model_id,
+            license_name="MIT",
+        )
         t0 = time.monotonic()
         wav_path, cleanup = _prepare_whisper_wav(audio_or_path, sample_rate)
         try:
@@ -579,18 +633,21 @@ class WhisperFallbackSttAdapter:
                     logger.debug("Failed to remove temporary Whisper wav %s", wav_path)
 
 
-def build_default_voice_registry() -> VoiceEngineRegistry:
+def build_default_voice_registry(
+    *,
+    weight_license_checker: WeightLicenseChecker | None = None,
+) -> VoiceEngineRegistry:
     """Build the default Mac Studio MLX-first live-voice engine registry."""
     reg = VoiceEngineRegistry(
         tts_preference=("kokoro", "chatterbox_turbo", "qwen3_tts"),
         stt_preference=("whisper", "moonshine"),
         s2s_preference=(),
     )
-    reg.register_tts(KokoroTtsAdapter())
-    reg.register_tts(ChatterboxTurboTtsAdapter())
-    reg.register_tts(Qwen3TtsAdapter())
-    reg.register_stt(MoonshineSttAdapter())
-    reg.register_stt(WhisperFallbackSttAdapter())
+    reg.register_tts(KokoroTtsAdapter(weight_license_checker=weight_license_checker))
+    reg.register_tts(ChatterboxTurboTtsAdapter(weight_license_checker=weight_license_checker))
+    reg.register_tts(Qwen3TtsAdapter(weight_license_checker=weight_license_checker))
+    reg.register_stt(MoonshineSttAdapter(weight_license_checker=weight_license_checker))
+    reg.register_stt(WhisperFallbackSttAdapter(weight_license_checker=weight_license_checker))
     return reg
 
 

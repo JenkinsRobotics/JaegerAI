@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import logging as _logging
 import os
-import threading
 import platform
 import re
 import sys
-from pathlib import Path
+import threading
 from typing import Any
 
 import numpy as np
@@ -55,6 +54,32 @@ _KOKORO_MODEL_FILENAMES = {
     "hexgrad/Kokoro-82M-v1.1-zh": "kokoro-v1_1-zh.pth",
 }
 _HF_TRUE_VALUES = {"1", "true", "yes", "on"}
+_WEIGHT_LICENSE_CHECKER: Any = None
+
+
+def set_weight_license_checker(checker: Any) -> None:
+    """Register an optional Gateway-injected weight license checker callable."""
+    global _WEIGHT_LICENSE_CHECKER
+    _WEIGHT_LICENSE_CHECKER = checker
+
+
+def verify_weight_license(
+    model_id: str,
+    *,
+    revision: str = "",
+    license_name: str = "Apache-2.0",
+    checker: Any = None,
+) -> None:
+    """Run an injected weight-license checker before downloading or loading weights."""
+    fn = checker if checker is not None else _WEIGHT_LICENSE_CHECKER
+    if fn is None:
+        return
+    res = fn(model_id, revision, license_name)
+    if res is False:
+        raise RuntimeError(f"weight_license_blocked:{model_id}")
+    if hasattr(res, "allowed") and not bool(res.allowed):
+        reason = getattr(res, "reason", "denied")
+        raise RuntimeError(f"weight_license_blocked:{model_id}:{reason}")
 
 
 def _env_true(name: str) -> bool:
@@ -103,7 +128,7 @@ def ensure_hf_offline_if_cached(
         # in this process (env var alone only affects a FIRST import).
         import huggingface_hub.constants as _hf_constants
         _hf_constants.HF_HUB_OFFLINE = True
-    except Exception:  # noqa: BLE001 — env var alone still helps
+    except Exception:
         _LOGGER.debug("Suppressed exception", exc_info=True)
     # `info`, not `debug`: "is the network on my boot critical path?" is
     # a once-per-boot fact an operator needs on a robot that may have no
@@ -224,7 +249,7 @@ class SpeechChunk(np.ndarray):
     marks: list = []
 
     @classmethod
-    def of(cls, audio: Any, marks: list | None = None) -> "SpeechChunk":
+    def of(cls, audio: Any, marks: list | None = None) -> SpeechChunk:
         chunk = np.asarray(audio, dtype=np.float32).reshape(-1).view(cls)
         chunk.marks = list(marks or [])
         return chunk
@@ -234,7 +259,12 @@ class _MlxPipeline:
     """Kokoro on the Apple GPU, called exactly like kokoro's ``KPipeline``
     so the rest of the engine cannot tell which one it has."""
 
-    def __init__(self, lang: str) -> None:
+    def __init__(self, lang: str, *, weight_license_checker: Any = None) -> None:
+        verify_weight_license(
+            KOKORO_MLX_REPO,
+            license_name="Apache-2.0",
+            checker=weight_license_checker,
+        )
         import mlx.core as mx
         from mlx_audio.tts.utils import load_model
         # A small buffer cache roughly halves the time per line (measured

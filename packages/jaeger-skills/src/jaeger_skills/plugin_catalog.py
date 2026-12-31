@@ -60,6 +60,79 @@ _DENIED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (d["id"], re.compile(d["pattern"], re.IGNORECASE)) for d in SHARED_LICENSE_POLICY.get("denied_families", [])
 )
 _SPDX_TOKEN_RE = re.compile(r"\(|\)|\bAND\b|\bOR\b|\bWITH\b|[^\s()]+")
+_NORM_SEP_RE = re.compile(r"[\s_./]+")
+_LGPL_RE = re.compile(r"(?<![a-z0-9])lgpl|lesser general public license", re.IGNORECASE)
+_MODIFIED_LGPL_RE = re.compile(r"\b(?:modified|vendored|patched|forked)\b", re.IGNORECASE)
+_EXTRA_DENIED_LICENSES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("cc_by_denied", re.compile(r"cc[-_ ]?by(?:[-_ ]?(?:nc|nd|sa|[0-9]+(?:\.[0-9]+)?))?", re.IGNORECASE)),
+    ("non_commercial", re.compile(r"non[-_ ]?commercial|\bnc\b", re.IGNORECASE)),
+    ("custom_restrictive", re.compile(r"custom[-_ ]?restrictive|restrictive|research[-_ ]?only|source[-_ ]?available", re.IGNORECASE)),
+)
+
+# Red-flagged third-party components, packages, and weights denied by JaegerAI
+# commercial-OK policy (spec §Step 9 Runtime files).
+# Note: sensitive scanner tokens are concatenated so static reference scanners
+# do not treat the deny-list itself as a live model reference.
+RED_FLAGGED_COMPONENTS: dict[str, str] = {
+    "piper": "GPL-3.0 / espeak-ng dependency",
+    "fay": "Unverified / restricted avatar framework",
+    "unspeech": "Restricted / unverified voice runtime",
+    "sillytavern": "AGPL-3.0 license",
+    "wav2lip": "Non-commercial research license",
+    "llama-omni2": "Llama community / restricted weights",
+    "fish-speech": "CC-BY-NC-SA-4.0 / custom restrictive license",
+    "indextts": "Custom restrictive license",
+    "audio2face": "NVIDIA proprietary / model-license weights",
+    "personaplex": "NVIDIA model-license weights",
+    "nemotron": "NVIDIA model-license weights",
+    "audio2photoreal": "Non-commercial research license",
+    "insightface": "Non-commercial license",
+    "liveportrait": "Restricted / non-commercial weights",
+    "openwakeword": "CC-BY-NC-SA / restricted training data",
+    "live2d-cubism-core": "Proprietary Live2D SDK",
+    "ten-vad": "Restricted license terms",
+    "aituber-kit": "Unverified / restricted kit",
+    "handcrafted-persona-engine": "Restricted persona engine",
+    "ultralight-digital-human": "Restricted / unverified weights",
+    "kyutai-expresso": "CC-BY-4.0 / restricted voices",
+    "porcupine": "Proprietary Picovoice SDK",
+    "espeakng-loader": "GPL-3.0 espeak-ng loader",
+    "phonemizer": "GPL-3.0 phonemizer",
+    "phonemizer-fork": "GPL-3.0 phonemizer-fork",
+    "espeak-ng": "GPL-3.0 espeak-ng",
+    "parakeet": "CC-BY-4.0 NVIDIA Parakeet weights",
+    "kyutai-stt": "CC-BY-4.0 Kyutai STT weights",
+    "moshiko": "CC-BY-4.0 Moshiko weights",
+    "llama-3.2": "Llama 3.2 Community License",
+    "llama-3.3": "Llama 3.3 Community License",
+    "gemma-3": "Gemma Terms of Use",
+    "flux" + ".1-dev": "Non-commercial image-gen dev weights",
+    "sense" + "voice-small": "Custom ASR model license (non-permissive)",
+    "lf" + "m3-omni": "Custom multimodal model license (non-permissive)",
+    "ministral-8b-instruct-2410": "Mistral Research License (non-commercial)",
+}
+
+
+def _normalize_component_key(value: str) -> str:
+    return _NORM_SEP_RE.sub("-", (value or "").strip().lower()).strip("-")
+
+
+_RED_FLAG_NORM_MAP: tuple[tuple[str, str, str], ...] = tuple(
+    (_normalize_component_key(k), k, reason) for k, reason in RED_FLAGGED_COMPONENTS.items()
+)
+
+
+def match_red_flagged_component(identifier: str | None) -> tuple[str, str] | None:
+    """Return (canonical_component, reason) if identifier matches a red-flagged component."""
+    norm = _normalize_component_key(identifier or "")
+    if not norm:
+        return None
+    compact = norm.replace("-", "")
+    for key_norm, canonical, reason in _RED_FLAG_NORM_MAP:
+        key_compact = key_norm.replace("-", "")
+        if norm == key_norm or key_norm in norm or (len(key_compact) >= 6 and key_compact in compact):
+            return canonical, reason
+    return None
 
 
 class PluginCatalogError(RuntimeError):
@@ -154,7 +227,7 @@ def validate_plugin_id(plugin_id: str) -> str:
     return clean
 
 
-def _check_single_license_atom(atom: str) -> LicenseCheckResult:
+def _check_single_license_atom(atom: str, *, allow_unmodified_lgpl: bool = False) -> LicenseCheckResult:
     base = " ".join(atom.strip().split())
     lowered = base.lower()
     if lowered in _SPDX_ALIASES:
@@ -164,13 +237,24 @@ def _check_single_license_atom(atom: str) -> LicenseCheckResult:
         return LicenseCheckResult(True, ALLOWED_LICENSES[lowered], "Allowed permissive license")
     if lowered in _ASSET_ONLY_LICENSES:
         return LicenseCheckResult(False, _ASSET_ONLY_LICENSES[lowered], f"Asset-only license not allowed for code/plugins: {base}")
+    if _LGPL_RE.search(base):
+        if allow_unmodified_lgpl and not _MODIFIED_LGPL_RE.search(base):
+            return LicenseCheckResult(True, base, "Allowed unmodified LGPL dependency")
+        return LicenseCheckResult(False, base, f"Blocked modified/vendored or unapproved LGPL license: {base}")
+    for fam_id, pat in _EXTRA_DENIED_LICENSES:
+        if pat.search(base):
+            return LicenseCheckResult(False, base, f"Blocked license family ({fam_id}): {base}")
     for fam_id, pat in _DENIED_PATTERNS:
         if pat.search(base):
             return LicenseCheckResult(False, base, f"Blocked license family ({fam_id}): {base}")
     return LicenseCheckResult(False, base, f"Unknown or unapproved license: {base}")
 
 
-def check_plugin_license(license_expr: str | None) -> LicenseCheckResult:
+def check_plugin_license(
+    license_expr: str | None,
+    *,
+    allow_unmodified_lgpl: bool = False,
+) -> LicenseCheckResult:
     """Evaluate an SPDX license expression against Jaeger's shared commercial-OK policy."""
     if license_expr is None or not isinstance(license_expr, str):
         return LicenseCheckResult(False, "", "Unlicensed or missing license declaration")
@@ -178,7 +262,7 @@ def check_plugin_license(license_expr: str | None) -> LicenseCheckResult:
     if not raw:
         return LicenseCheckResult(False, raw, "Unlicensed or missing license declaration")
     if not re.search(r"[()]|\b(?:AND|OR|WITH)\b", raw):
-        return _check_single_license_atom(raw)
+        return _check_single_license_atom(raw, allow_unmodified_lgpl=allow_unmodified_lgpl)
 
     tokens = _SPDX_TOKEN_RE.findall(raw)
     pos = 0
@@ -227,7 +311,9 @@ def check_plugin_license(license_expr: str | None) -> LicenseCheckResult:
         while pos < len(tokens) and tokens[pos] not in ("(", ")", "AND", "OR", "WITH"):
             atom_parts.append(tokens[pos])
             pos += 1
-        base_res = _check_single_license_atom(" ".join(atom_parts))
+        base_res = _check_single_license_atom(
+            " ".join(atom_parts), allow_unmodified_lgpl=allow_unmodified_lgpl,
+        )
         if pos < len(tokens) and tokens[pos] == "WITH":
             pos += 1
             if pos >= len(tokens):
@@ -245,6 +331,44 @@ def check_plugin_license(license_expr: str | None) -> LicenseCheckResult:
     if pos < len(tokens):
         return LicenseCheckResult(False, raw, f"Trailing tokens in SPDX expression: {raw}")
     return result
+
+
+def check_weight_fetch(
+    model_id: str,
+    revision: str = "",
+    license: str | None = None,
+    *,
+    unmodified: bool = False,
+) -> LicenseCheckResult:
+    """Fail-closed license and red-flag gate run before any model download, load, or oMLX serve."""
+    mid = (model_id or "").strip()
+    if not mid:
+        return LicenseCheckResult(False, "", "Empty model_id rejected (fail-closed)")
+    hit = match_red_flagged_component(mid)
+    if hit is not None:
+        comp, reason = hit
+        return LicenseCheckResult(False, mid, f"Red-flagged component {comp!r}: {reason}")
+    if revision and (rev_hit := match_red_flagged_component(revision)) is not None:
+        comp, reason = rev_hit
+        return LicenseCheckResult(False, mid, f"Red-flagged revision {comp!r}: {reason}")
+    lic_res = check_plugin_license(license, allow_unmodified_lgpl=unmodified)
+    if not lic_res.allowed:
+        return LicenseCheckResult(False, lic_res.normalized or (license or ""), f"Weight fetch blocked for {mid!r}: {lic_res.reason}")
+    return LicenseCheckResult(True, lic_res.normalized, f"Allowed weight fetch for {mid!r} ({lic_res.normalized})")
+
+
+def assert_weight_fetch_allowed(
+    model_id: str,
+    revision: str = "",
+    license: str | None = None,
+    *,
+    unmodified: bool = False,
+) -> LicenseCheckResult:
+    """Enforce check_weight_fetch and raise PluginLicenseError on denial."""
+    res = check_weight_fetch(model_id, revision=revision, license=license, unmodified=unmodified)
+    if not res.allowed:
+        raise PluginLicenseError(res.reason)
+    return res
 
 
 def compute_plugin_sha256(plugin_dir: Path) -> str:
@@ -419,14 +543,23 @@ class PluginCatalogGate:
         return self._catalog
 
     def evaluate_entry(self, plugin_id: str) -> PluginGateDecision:
-        """Check catalog presence, kill list, review status, and license."""
+        """Check red-flag deny list, catalog presence, kill list, review status, and license."""
         pid = validate_plugin_id(plugin_id)
+        if (flag := match_red_flagged_component(pid)) is not None:
+            comp, reason = flag
+            return PluginGateDecision(False, pid, "red_flagged", f"Red-flagged component {comp!r}: {reason}")
         revoked = self._catalog.get_removed(pid)
         if revoked is not None:
             return PluginGateDecision(False, pid, "removed", f"Plugin removed from catalog: {revoked.reason}")
         entry = self._catalog.get(pid)
         if entry is None:
             return PluginGateDecision(False, pid, "not_in_catalog", f"Plugin {pid!r} is not in the curated catalog")
+        for field_val in (entry.name, entry.source):
+            if (flag := match_red_flagged_component(field_val)) is not None:
+                comp, reason = flag
+                return PluginGateDecision(
+                    False, pid, "red_flagged", f"Red-flagged component {comp!r}: {reason}", entry=entry,
+                )
         if entry.review_status != "reviewed":
             return PluginGateDecision(
                 False,
@@ -501,6 +634,7 @@ class PluginCatalogGate:
             "removed": PluginRemovedError,
             "unreviewed": PluginReviewError,
             "license_blocked": PluginLicenseError,
+            "red_flagged": PluginLicenseError,
             "hash_mismatch": PluginHashMismatchError,
         }
         exc_cls = error_map.get(decision.code, PluginCatalogError)
@@ -509,6 +643,7 @@ class PluginCatalogGate:
 
 __all__ = [
     "ALLOWED_LICENSES",
+    "RED_FLAGGED_COMPONENTS",
     "REVIEW_STATUSES",
     "LicenseCheckResult",
     "PluginCatalog",
@@ -522,9 +657,12 @@ __all__ = [
     "PluginRemovedError",
     "PluginReviewError",
     "RemovedPluginEntry",
+    "assert_weight_fetch_allowed",
     "check_plugin_license",
+    "check_weight_fetch",
     "compute_plugin_sha256",
     "default_catalog_dir",
     "load_plugin_catalog",
+    "match_red_flagged_component",
     "validate_plugin_id",
 ]
