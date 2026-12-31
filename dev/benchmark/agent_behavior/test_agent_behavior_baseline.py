@@ -204,12 +204,13 @@ def test_committed_baseline_receipts_schema() -> None:
     old_receipt = BenchmarkReceipt.read_json(BASELINE_17_PATH)
     assert old_receipt.schema == SCHEMA_VERSION
     assert len(old_receipt.scenarios) == 17
+    assert old_receipt.failed_count > 0, "Historical unmodified baseline must expose real bugs"
 
     assert BASELINE_26_PATH.exists(), f"Missing 26-scenario dispatcher receipt: {BASELINE_26_PATH}"
     receipt = BenchmarkReceipt.read_json(BASELINE_26_PATH)
     assert receipt.schema == SCHEMA_VERSION
     assert len(receipt.scenarios) == 26
-    assert receipt.failed_count > 0, "Baseline on unmodified runtime must expose real bugs"
+    assert receipt.passed_count == 26 and receipt.failed_count == 0, "Ratcheted 26-scenario baseline must hold 26/26"
 
 
 @pytest.mark.asyncio
