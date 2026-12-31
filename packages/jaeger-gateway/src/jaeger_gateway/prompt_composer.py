@@ -13,6 +13,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
+from jaeger_loop.prompt_compiler import CompiledPrompt, PromptSection, compile_prompt
+
 _CORE_PROMPT = (
     "<core_operating_rules>\n"
     "Conversation & tone: Talk naturally and directly like a trusted partner—match the user's length and register. "
@@ -139,7 +141,31 @@ _TOOL_REF_RE = re.compile(r"`([a-z][a-z0-9_]{2,})(?:\([^)]*\))?`")
 
 def compose_core_prompt() -> str:
     """Return Tier 1 cache-stable core rules (< 500 tokens, zero hidden tools)."""
-    return _CORE_PROMPT
+    return compile_prompt(
+        "direct",
+        base_sections=[PromptSection(name="core_operating_rules", text=_CORE_PROMPT, kind="framework")],
+        milestone_updates=False,
+    ).text
+
+
+def compose_direct_prompt(
+    *,
+    prompt: str,
+    domains: Sequence[str] = (),
+    active_tools: Sequence[str] = (),
+    capability_truth: Mapping[str, Any] | None = None,
+    milestone_updates: bool = True,
+) -> CompiledPrompt:
+    """Compile a direct-turn prompt through the unified jaeger_loop.prompt_compiler."""
+    return compile_prompt(
+        "direct",
+        prompt=prompt,
+        base_sections=[PromptSection(name="core_operating_rules", text=_CORE_PROMPT, kind="framework")],
+        available_tools=active_tools,
+        domain_guidance=compose_domain_prompt(domains, active_tools=active_tools),
+        capability_tail=compose_capability_tail(capability_truth),
+        milestone_updates=milestone_updates,
+    )
 
 
 def compose_domain_prompt(
@@ -228,5 +254,6 @@ __all__ = [
     "compose_self_assessment",
     "compose_capability_tail",
     "compose_core_prompt",
+    "compose_direct_prompt",
     "compose_domain_prompt",
 ]

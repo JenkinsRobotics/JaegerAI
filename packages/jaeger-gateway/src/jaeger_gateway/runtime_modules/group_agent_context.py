@@ -16,6 +16,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from jaeger_loop.prompt_compiler import PromptSection, compile_prompt
 from typing import Any
 
 from jaeger_cognition import IdentityProfile, compile_layered_system_prompt
@@ -432,7 +434,16 @@ def build_independent_system_prompt(
         f"{silence_rule}"
         f"</group_chat_context>"
     )
-    return base + group_block
+    compiled = compile_prompt(
+        "group",
+        base_sections=[
+            PromptSection(name="member_identity", text=base, kind="instance"),
+            PromptSection(name="group_chat_context", text=group_block.strip(), kind="dynamic"),
+        ],
+        tools_enabled=tools_enabled,
+        milestone_updates=False,
+    )
+    return compiled.text
 
 
 __all__ = [

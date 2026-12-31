@@ -33,7 +33,7 @@ def test_small_direct_catalog_hides_bridge():
     loop = AgentLoop(model=ReplayModel([{"content": "ok"}]), tools=Tools(names))
     assert _visible(loop) == {"read_file", "write_file", "shell"}
     model = ReplayModel([{"content": "ok"}])
-    AgentLoop(model=model, tools=Tools(names)).run_turn("hello")
+    AgentLoop(model=model, tools=Tools(names)).run_turn("read sample.txt")
     sent = {t["name"] for t in model.calls[0]["kwargs"]["tools"]}
     assert not sent & BRIDGE and "read_file" in sent
 

@@ -40,6 +40,11 @@ from .ports import (
     StateMemoryPort,
     ToolPort,
 )
+from .context_receipt import (
+    ContextReceipt,
+    ContextSectionReceipt,
+    estimate_section_tokens,
+)
 from .live_work import (
     LIVE_WORK_SCHEMA,
     LiveWorkSnapshot,
@@ -154,6 +159,9 @@ __all__ = [
     "HiveEnvelope",
     "HiveMeshPort",
     "ImpactReport",
+    "ContextReceipt",
+    "ContextSectionReceipt",
+    "estimate_section_tokens",
     "LIVE_WORK_SCHEMA",
     "LiveWorkSnapshot",
     "LearningGap",

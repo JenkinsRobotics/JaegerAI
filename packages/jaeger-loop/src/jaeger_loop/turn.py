@@ -130,6 +130,7 @@ class _TurnState:
             "provider_confirmed": bool(self.served_model),
             "context_compactions": int(getattr(loop, "_compactions_in_turn", 0)),
             "verification_receipt": self.receipt.to_dict(),
+            **({"context_receipt": loop.last_context_receipt.to_dict()} if getattr(loop, "last_context_receipt", None) is not None else {}),
             **outcome,
         }
 
@@ -566,7 +567,7 @@ def execute_turn(
     liveness_wd: TurnLivenessWatchdog | None = None
     liveness_token = None
     try:
-        loop._apply_turn_toolset_routing(prompt)
+        loop._apply_turn_toolset_routing(prompt, user_request=user_request)
         loop._compactions_in_turn = 0
         ctx, used_call_ids = _initial_context(loop, prompt, history)
         issued_call_ids: set[str] = set()
@@ -721,6 +722,10 @@ def execute_turn(
                 cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox, step=step,
             )
             tool_calls_made += batch_count
+            if getattr(loop, "_read_budget_refused_in_batch", False):
+                msg = "Reached the per-file read budget for this turn; summarizing from content already read."
+                ctx.messages.append({"role": "assistant", "content": msg})
+                return state.finish(msg, step, checkpoint=True)
             if proof.awaiting_run and proof.rejected >= 3:
                 ctx.messages.append({"role": "assistant", "content": ""})
                 return state.finish("", step)

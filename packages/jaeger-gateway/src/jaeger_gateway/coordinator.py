@@ -687,6 +687,8 @@ class RunCoordinator:
             }
             if result.get("verification"):
                 asst_metadata["verification"] = result["verification"]
+            if isinstance(result.get("context_receipt"), Mapping) and result["context_receipt"]:
+                asst_metadata["context_receipt"] = dict(result["context_receipt"])
             if outbound_media:
                 asst_metadata["media"] = outbound_media
             if reply_visuals:
@@ -713,6 +715,7 @@ class RunCoordinator:
                 "usage": result.get("usage") or {}, "content": content,
                 "queue_remaining": len(next_q), "queue": next_q,
                 **({"message_id": asst_msg_id} if asst_msg_id > 0 else {}),
+                **({"context_receipt": asst_metadata["context_receipt"]} if "context_receipt" in asst_metadata else {}),
             }
             if incomplete:
                 completed_payload["error"] = result.get("error") or content

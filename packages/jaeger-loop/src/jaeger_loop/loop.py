@@ -39,7 +39,10 @@ from jaeger_memory.context_guard import ContextBudget, ContextGuard, ContextOver
 from jaeger_models.invocation import complete_model
 from jaeger_models.providers import bind_activity_heartbeat, invoke_model_attempt
 from jaeger_tools.builtins import bind_tool_session
+from jaeger_contracts.context_receipt import ContextReceipt
 from jaeger_tools.registry import bind_tool_execution_controls
+from .prompt_compiler import CompiledPrompt, PromptKind, compile_prompt
+from .read_budget import ReadBudget
 
 from .auto_recovery import (
     invoke_with_auto_recovery,
@@ -129,6 +132,11 @@ class AgentLoop:
         self._active_tool_order: list[str] = []
         self._active_tool_set: set[str] = set()
         self._deferred_catalog_block: str = ""
+        self._turn_tools_disabled: bool = False
+        self._last_compiled_prompt: CompiledPrompt | None = None
+        self._last_context_receipt: ContextReceipt | None = None
+        self._read_budget = ReadBudget(workspace=self._workspace)
+        self._read_budget_refused_in_batch: bool = False
         self._compactions_in_turn: int = 0
         self._context_guard = ContextGuard(
             ContextBudget(ctx_window=self._window),
@@ -207,8 +215,18 @@ class AgentLoop:
             self._active_tool_set.add(nm)
         self._deferred_catalog_block = _format_deferred_catalog(deferred)
 
+    @property
+    def last_context_receipt(self) -> ContextReceipt | None:
+        return self._last_context_receipt
+
+    @property
+    def read_budget(self) -> ReadBudget:
+        return self._read_budget
+
     def _model_tool_schemas(self) -> list[Mapping[str, Any]]:
         """Return model-visible tool schemas (append-only prefix order when progressive is active)."""
+        if self._turn_tools_disabled:
+            return []
         all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
         if not self._active_tool_order:
             # Every tool is already direct, so the bridge has nothing to defer. Showing a
@@ -514,6 +532,14 @@ class AgentLoop:
         else:
             return ToolResult(tool_name=tool_name, ok=False, error="Malformed non-dict tool arguments.")
 
+        rv = self._read_budget.check_and_record(tool_name, args)
+        if not rv.allowed:
+            self._read_budget_refused_in_batch = True
+            return ToolResult(
+                tool_name=tool_name, ok=False, error=rv.reason or "Read budget exceeded.",
+                metadata={"read_budget_exceeded": True, "path": rv.path, "file_reads": rv.file_count},
+            )
+
         def base(name: str, a: Mapping[str, Any]) -> ToolResult:
             return self._tools.execute(name, a)
 
@@ -581,6 +607,16 @@ class AgentLoop:
         class _CombinedCancel:
             @staticmethod
             def is_set() -> bool:
+                return _is_cancelled()
+
+            @staticmethod
+            def wait(timeout: float | None = None) -> bool:
+                if _is_cancelled():
+                    return True
+                abort_ev = getattr(mailbox, "abort_event", None)
+                if abort_ev is not None and hasattr(abort_ev, "wait"):
+                    abort_ev.wait(timeout=timeout)
+                    return _is_cancelled()
                 return _is_cancelled()
 
         prev_cancel = ctx.metadata.get("_tool_cancel_event")
@@ -675,14 +711,31 @@ class AgentLoop:
                     return self._is_read_only(inner)
         return False
 
-    def _apply_turn_toolset_routing(self, prompt: str) -> None:
-        """Deterministically pre-promote the matching Domain Toolset(s) before Step 1 (<= 24 schemas)."""
+    def _apply_turn_toolset_routing(
+        self, prompt: str, *, user_request: str | None = None, kind: PromptKind = "direct",
+    ) -> None:
+        """Compile turn policy/receipt, enforce zero-tool greetings, and pre-promote Domain Toolsets."""
+        self._read_budget.reset()
+        self._read_budget_refused_in_batch = False
+        self._milestone_policy_block = ""
+        all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
+        all_names = [str(t["name"]) for t in all_tools]
+        raw_prompt = user_request if (user_request is not None and user_request.strip()) else prompt
+        extra = [("volatile_context", self._volatile_system_suffix)] if self._volatile_system_suffix else []
+        compiled = compile_prompt(
+            kind, prompt=raw_prompt, base_sections=[("system_prompt", self._system_prompt)],
+            available_tools=all_names, extra_sections=extra,
+        )
+        self._last_compiled_prompt, self._last_context_receipt = compiled, compiled.receipt
+        if compiled.policy in ("greeting_zero_tools", "smalltalk_zero_tools"):
+            self._turn_tools_disabled = True
+            self._active_tool_order, self._active_tool_set, self._deferred_catalog_block = [], set(), ""
+            return
+        self._turn_tools_disabled = False
         if not self._progressive_tools or self._toolset_router is None:
             return
-        all_tools = [t for t in (self._tools.list_tools() or ()) if isinstance(t, Mapping) and t.get("name")]
         if len(all_tools) <= _PROGRESSIVE_THRESHOLD:
             return
-        all_names = [str(t["name"]) for t in all_tools]
         if not ({"tool_search", "tool_call"} <= set(all_names)):
             return
         plan = self._toolset_router.select(

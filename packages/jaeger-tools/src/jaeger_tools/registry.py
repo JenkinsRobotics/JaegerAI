@@ -22,6 +22,7 @@ import time
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from copy import deepcopy
+import inspect
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -97,6 +98,17 @@ def bind_tool_session(session_id: str):
 
 def current_tool_session() -> str | None:
     return _tool_session.get()
+
+
+def _handler_accepts_cancel_event(handler: Any) -> bool:
+    try:
+        params = inspect.signature(handler).parameters
+    except (TypeError, ValueError):
+        logger.debug("Signature inspection unavailable for %r", handler, exc_info=True)
+        return False
+    return "cancel_event" in params or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+    )
 
 
 @dataclass
@@ -529,7 +541,10 @@ class ToolRegistry:
         token = self._caller.set((actor, effective_sess))
         sess_token = _tool_session.set(effective_sess) if effective_sess and effective_sess != "default" else None
         approved_token = _owner_approved_call.set(True) if owner_approved else None
+        cancel_ev = _tool_cancel_event.get()
         try:
+            if cancel_ev is not None and _handler_accepts_cancel_event(spec.handler):
+                return spec.handler(args, cancel_event=cancel_ev)
             return spec.handler(args)
         except Exception as exc:
             logger.debug("execute: boundary catch (%s): %s", type(exc).__name__, exc, exc_info=True)

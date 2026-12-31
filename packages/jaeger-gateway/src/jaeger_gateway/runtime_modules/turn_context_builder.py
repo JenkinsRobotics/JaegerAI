@@ -6,6 +6,8 @@ from datetime import datetime
 import logging
 import os
 from pathlib import Path
+
+from jaeger_loop.prompt_compiler import PromptSection, compile_prompt
 import re
 import time
 from typing import Any, Mapping
@@ -317,7 +319,14 @@ def volatile_turn_tail(
                 parts.append(wi_note)
         except Exception:  # noqa: BLE001
             logger.debug("Workspace intelligence volatile note unavailable for %s", session_id, exc_info=True)
-    return "".join(parts)
+    compiled = compile_prompt(
+        "direct",
+        prompt="",
+        base_sections=[PromptSection(name=f"volatile_{i}", text=p, kind="dynamic") for i, p in enumerate(parts) if p.strip()],
+        milestone_updates=False,
+        tools_enabled=False,
+    )
+    return (chr(10) + compiled.text) if compiled.text else ""
 
 
 def collect_hysteresis_history(

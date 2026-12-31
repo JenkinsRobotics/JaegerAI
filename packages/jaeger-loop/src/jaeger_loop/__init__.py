@@ -1,6 +1,9 @@
 """jaeger-loop: standalone middleware-composable AgentLoop, state machine, mailbox, backstop & cancellation."""
 
-from . import auto_recovery, backstop, budget, hooks, interrupt, liveness, modes, nudge, primitives, safety, toolsets
+from . import auto_recovery, backstop, budget, hooks, interrupt, liveness, modes, nudge, primitives, prompt_compiler, read_budget, safety, toolsets, turn_policy
+from .prompt_compiler import CompiledPrompt, PromptKind, PromptSection, compile_prompt
+from .read_budget import DEFAULT_MAX_READS_PER_FILE, DEFAULT_MAX_READS_PER_TURN, FILE_READ_TOOLS, ReadBudget, ReadBudgetVerdict
+from .turn_policy import TurnIntent, TurnPolicyDecision, build_milestone_update_rule, classify_turn_intent, evaluate_turn_policy, should_emit_user_update
 from .auto_recovery import (
     ClassifiedError,
     DEFAULT_AUTO_RECOVERY_CYCLES,
