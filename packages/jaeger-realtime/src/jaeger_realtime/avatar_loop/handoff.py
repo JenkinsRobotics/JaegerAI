@@ -169,12 +169,10 @@ class AvatarHandoffTracker:
                     "status": final_status,
                     "detail": str(payload.get("summary") or "run_finished"),
                 }
-                if base_state == "speaking":
-                    next_state = "speaking"
-                elif self._active_runs:
-                    next_state = "working"
-                else:
-                    next_state = base_state if base_state != "working" else "listening"
+                next_state = (
+                    "speaking" if base_state == "speaking"
+                    else ("working" if self._active_runs else (base_state if base_state != "working" else "listening"))
+                )
             else:
                 return (
                     "working" if (self._active_runs and base_state not in ("speaking", "thinking", "off")) else base_state,

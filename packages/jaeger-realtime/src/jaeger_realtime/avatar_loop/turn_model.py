@@ -224,7 +224,7 @@ class AvatarTurnModel:
                     latency_ms=latency_ms,
                 )
         except json.JSONDecodeError:
-            pass
+            logger.debug("Avatar turn model returned non-JSON text; falling back to plain reply")
 
         should_handoff = bool(_TASK_HANDOFF_RE.search(transcript))
         return AvatarTurnDecision(

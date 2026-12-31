@@ -313,6 +313,19 @@ def register_teammate_routes(
         emit_global(_get_bus(), "teammate.updated", {"teammate_id": teammate["teammate_id"]})
         return web.json_response({"ok": True, "teammate": teammate}, headers={"Cache-Control": "private, no-store"})
 
+    app.router.add_get("/v1/teammates", list_teammates, allow_head=False)
+    app.router.add_post("/v1/teammates", create_teammate)
+    app.router.add_patch("/v1/teammates/{teammate_id}", patch_teammate)
+    _register_teammate_policy_routes(app, store, get_roster=_get_roster, get_bus=_get_bus)
+
+
+def _register_teammate_policy_routes(
+    app: web.Application,
+    store: GatewayStore,
+    *,
+    get_roster: Any,
+    get_bus: Any,
+) -> None:
     async def update_permissions(request: web.Request) -> web.Response:
         _require_owner(request)
         raw_id = request.match_info["teammate_id"]
@@ -336,7 +349,7 @@ def register_teammate_routes(
             return web.json_response({"ok": False, "error": "disabled_tools must be a list"}, status=400)
 
         def _save_perms() -> dict[str, Any] | None:
-            active_roster = _get_roster()
+            active_roster = get_roster()
             cid = resolve_agent_id(raw_id)
             existing_canonical = get_canonical_agent(cid, store=store, roster=active_roster)
             existing_bot = _find_roster_bot(active_roster, cid)
@@ -384,7 +397,7 @@ def register_teammate_routes(
         if teammate is None:
             return web.json_response({"ok": False, "error": f"Unknown teammate '{raw_id}'"}, status=404)
         emit_global(
-            _get_bus(),
+            get_bus(),
             "teammate.permissions_updated",
             {"teammate_id": teammate["teammate_id"], "approval_level": teammate["approval_level"]},
         )
@@ -410,7 +423,7 @@ def register_teammate_routes(
             return web.json_response({"ok": False, "error": "Cannot retire the Lead agent"}, status=400)
 
         def _retire() -> dict[str, Any] | None:
-            active_roster = _get_roster()
+            active_roster = get_roster()
             existing_canonical = get_canonical_agent(cid, store=store, roster=active_roster)
             existing_bot = _find_roster_bot(active_roster, cid)
             if existing_canonical is None and existing_bot is None:
@@ -456,14 +469,11 @@ def register_teammate_routes(
         teammate = await asyncio.to_thread(_retire)
         if teammate is None:
             return web.json_response({"ok": False, "error": f"Unknown teammate '{raw_id}'"}, status=404)
-        emit_global(_get_bus(), "teammate.retired", {"teammate_id": teammate["teammate_id"]})
+        emit_global(get_bus(), "teammate.retired", {"teammate_id": teammate["teammate_id"]})
         return web.json_response(
             {"ok": True, "retired": True, "teammate": teammate},
             headers={"Cache-Control": "private, no-store"},
         )
 
-    app.router.add_get("/v1/teammates", list_teammates, allow_head=False)
-    app.router.add_post("/v1/teammates", create_teammate)
-    app.router.add_patch("/v1/teammates/{teammate_id}", patch_teammate)
     app.router.add_put("/v1/teammates/{teammate_id}/permissions", update_permissions)
     app.router.add_post("/v1/teammates/{teammate_id}/retire", retire_teammate)

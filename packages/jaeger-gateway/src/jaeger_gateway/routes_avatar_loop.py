@@ -273,7 +273,7 @@ def register_avatar_loop_routes(
             try:
                 await resp.write_eof()
             except (ConnectionResetError, RuntimeError):
-                pass
+                logger.debug("Avatar loop SSE stream already closed for %s", loop_id)
         return resp
 
     app.router.add_post("/v1/avatar/loop/start", start_loop)
