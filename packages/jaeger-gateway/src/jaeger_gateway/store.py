@@ -660,6 +660,10 @@ class GatewayStore:
     def get_approval(self, approval_id: str) -> dict[str, Any] | None:
         return self._events.get_approval(approval_id)
 
+    def bind_generation_hub(self, hub: Any) -> None:
+        """Attach the session event hub used to fence approvals against live generations."""
+        self._events.bind_generation_hub(hub)
+
     def resolve_approval(
         self,
         approval_id: str,

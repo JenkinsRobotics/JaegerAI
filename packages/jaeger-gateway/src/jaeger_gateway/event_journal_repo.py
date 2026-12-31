@@ -6,6 +6,7 @@ import hashlib
 import json
 import time
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -37,6 +38,10 @@ class EventJournalRepository:
 
     def __init__(self, db: StoreDatabase) -> None:
         self._db = db
+        self._generation_hub: Any = None
+
+    def bind_generation_hub(self, hub: Any) -> None:
+        self._generation_hub = hub
 
     @staticmethod
     def fingerprint(prompt: str, extra: Mapping[str, Any] | None = None) -> str:
@@ -590,15 +595,32 @@ class EventJournalRepository:
     ) -> dict[str, Any] | None:
         now = time.time()
         status = "approved" if decision.lower() in ("approve", "approved", "allow", "allow_session", "session", "allow_always", "always", "yes") else "denied"
-        with self._db._lock, self._db.connect() as conn:
+        hub = self._generation_hub
+        fence = hub is not None and status == "approved"
+        guard = nullcontext()
+        locked_sid: str | None = None
+        if fence:
+            # Lock order: generation_lock first, then the hub and store locks.
+            pending = self.get_approval(approval_id)
+            if pending is not None and pending["tool_name"] != "schedule-proposal":
+                locked_sid = str(pending["session_id"] or "")
+                guard = hub.generation_lock(locked_sid)
+        with guard, self._db._lock, self._db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
                 "SELECT * FROM approvals WHERE approval_id = ? AND status = 'pending'", (approval_id,),
             ).fetchone()
             if row is None:
                 return None
-            if expected_generation is not None:
-                if expected_generation <= 0 or int(row["execution_generation"] or 0) != int(expected_generation):
+            if expected_generation is not None and (
+                expected_generation <= 0 or int(row["execution_generation"] or 0) != int(expected_generation)
+            ):
+                return None
+            if fence and row["tool_name"] != "schedule-proposal":
+                if locked_sid is None or str(row["session_id"] or "") != locked_sid:
+                    return None
+                live_generation = hub.current_generation(locked_sid)
+                if live_generation > 0 and live_generation != int(row["execution_generation"] or 0):
                     return None
             job_id = None
             if row["tool_name"] == "schedule-proposal":

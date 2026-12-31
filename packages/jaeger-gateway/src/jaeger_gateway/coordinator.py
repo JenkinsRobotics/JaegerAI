@@ -70,6 +70,8 @@ class RunCoordinator:
     ) -> None:
         self._store = store
         self._hub = hub
+        if isinstance(store, GatewayStore):
+            store.bind_generation_hub(hub)
         self._executor = executor
         self._worker_count = worker_count
         self._idle_restart = idle_restart

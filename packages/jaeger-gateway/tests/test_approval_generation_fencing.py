@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from pathlib import Path
@@ -38,7 +39,7 @@ def _make_runtime(tmp_path: Path):
         _approval_waiters_lock=threading.Lock(),
         _approval_waiters={},
         _approval_proposals={},
-        governor=SimpleNamespace(snapshot=lambda: {}),
+        governor=SimpleNamespace(snapshot=dict),
         permission_rules=SimpleNamespace(
             match_block=lambda *a, **kw: None,
             add_session_rule=lambda **kw: None,
@@ -221,6 +222,15 @@ async def test_http_approval_requires_execution_generation_and_matches_notify(tm
             r_missing = await client.post(f"/v1/approvals/{aid}/resolve", json={"decision": "approve"})
             assert r_missing.status == 400
 
+            for invalid_gen in (0, -1):
+                r_invalid = await client.post(
+                    f"/v1/approvals/{aid}/resolve",
+                    json={"decision": "approve", "execution_generation": invalid_gen},
+                )
+                assert r_invalid.status == 400
+                unchanged = store.get_approval(aid)
+                assert unchanged is not None and unchanged["status"] == "pending"
+
             # Valid execution_generation racing against open_generation() must remain consistent
             r_ok = await client.post(
                 f"/v1/approvals/{aid}/resolve",
@@ -239,5 +249,36 @@ async def test_http_approval_requires_execution_generation_and_matches_notify(tm
             assert holder == ["approved"], f"Contradiction: HTTP approved but waiter got {holder}"
         else:
             assert db_row["status"] != "approved"
+    finally:
+        coordinator.close()
+
+
+def test_store_rejects_direct_approve_after_hub_generation_advances(tmp_path: Path) -> None:
+    _, store, hub, _, coordinator = _make_runtime(tmp_path)
+    try:
+        sid = store.create_session(title="LiveGenFence")["session_id"]
+        assert hub.open_generation(sid, request_id="req_1") == 1
+        aid = store.create_approval(sid, "shell", "Run build?", execution_generation=1)["approval_id"]
+        deny_id = store.create_approval(sid, "shell", "Run other?", execution_generation=1)["approval_id"]
+        schedule_id = store.create_approval(
+            sid,
+            "schedule-proposal",
+            json.dumps({"prompt": "Run scheduled task", "due_at": time.time() + 60}),
+            execution_generation=1,
+        )["approval_id"]
+
+        assert hub.open_generation(sid, request_id="req_2") == 2
+        assert store.resolve_approval(aid, decision="approve", expected_generation=1) is None
+        stale = store.get_approval(aid)
+        assert stale is not None and stale["status"] == "pending"
+
+        denied = store.resolve_approval(deny_id, decision="deny")
+        assert denied is not None and denied["status"] == "denied"
+        scheduled = store.resolve_approval(schedule_id, decision="approve", allow_schedule_approval=True)
+        assert scheduled is not None and scheduled["status"] == "approved"
+
+        current_id = store.create_approval(sid, "shell", "Run current?", execution_generation=2)["approval_id"]
+        current = store.resolve_approval(current_id, decision="approve", expected_generation=2)
+        assert current is not None and current["status"] == "approved"
     finally:
         coordinator.close()

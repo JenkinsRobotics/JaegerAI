@@ -114,6 +114,9 @@ class CanonicalRpcAuthority:
         self._store = store
         self._coordinator = coordinator
         self._hub = hub
+        bind_generation_hub = getattr(store, "bind_generation_hub", None)
+        if callable(bind_generation_hub):
+            bind_generation_hub(hub)
         self._runtime_info = runtime_info
         self._approval_guard = approval_guard
         self._on_approval_resolved = on_approval_resolved
