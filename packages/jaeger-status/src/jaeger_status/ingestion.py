@@ -268,6 +268,48 @@ def _normalize_outcome_value(raw: Any) -> EvidenceOutcome | None:
     return None
 
 
+_PROVIDER_QUOTA_MARKERS: tuple[str, ...] = (
+    "antigravity subscription error",
+    "individual quota reached",
+    "quota reached",
+    "quota exceeded",
+    "insufficient_quota",
+    "provider_quota",
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    "resource_exhausted",
+    "http 429",
+    "status 429",
+)
+
+
+def _is_provider_quota_error(payload: Mapping[str, Any]) -> bool:
+    """Return True when an error payload reflects external provider quota/rate-limiting.
+
+    Provider subscription quota exhaustion is a provider-level condition, not a
+    defect in a JaegerAI module, and must not mark modules degraded or failing.
+    """
+    code = str(payload.get("error_code") or payload.get("code") or "").strip().lower()
+    if code in {"429", "rate_limit", "rate_limit_exceeded", "insufficient_quota", "provider_quota", "resource_exhausted"}:
+        return True
+    chunks: list[str] = []
+    for key in ("error", "reason", "message", "detail", "summary", "stderr", "exception"):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            chunks.append(val.lower())
+    verification = payload.get("verification")
+    if isinstance(verification, Mapping):
+        for key in ("error", "reason", "message", "detail"):
+            val = verification.get(key)
+            if isinstance(val, str) and val.strip():
+                chunks.append(val.lower())
+    if not chunks:
+        return False
+    blob = " ".join(chunks)
+    return any(marker in blob for marker in _PROVIDER_QUOTA_MARKERS)
+
+
 def _normalize_outcome(event_type: str, payload: Mapping[str, Any]) -> EvidenceOutcome | None:
     kind = EVENT_KIND_MAP.get(event_type)
 
@@ -443,6 +485,9 @@ class StatusEventIngestor:
 
         outcome = _normalize_outcome(envelope.event_type, payload)
         if outcome is None:
+            return ()
+        if outcome in (EvidenceOutcome.FAIL, EvidenceOutcome.ERROR) and _is_provider_quota_error(payload):
+            logger.debug("Ignoring provider quota error on %s; not attributing to module health", envelope.event_type)
             return ()
         commit_sha = (
             _non_empty_str(payload.get("commit_sha"))

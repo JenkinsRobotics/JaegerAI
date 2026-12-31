@@ -584,3 +584,49 @@ def test_extract_receipt_ref_helper_edge_cases() -> None:
     assert _extract_receipt_ref("assignment.result", {"verification": {"ok": True}}) is None
     assert _extract_receipt_ref("turn.verification_receipt", {"verification_receipt": {"receipt_id": "v-1"}}) == "v-1"
     assert _extract_receipt_ref("unknown.event", {"receipt_id": "r-1"}) is None
+
+
+def test_provider_quota_error_does_not_degrade_module(tmp_path: Path) -> None:
+    """Antigravity subscription / provider quota errors must not mark modules failing or degraded."""
+    from jaeger_contracts import EventEnvelope, HealthState
+    from jaeger_status.evaluator import compute_module_status
+    from jaeger_status.graph import ModuleGraph
+    from jaeger_status.ingestion import StatusEventIngestor
+    from jaeger_status.ledger import EvidenceLedger
+
+    repo_root = Path(__file__).resolve().parents[3]
+    graph = ModuleGraph.from_repo(repo_root)
+    ledger = EvidenceLedger(db_path=tmp_path / "status.sqlite3")
+    try:
+        ingestor = StatusEventIngestor(ledger=ledger, graph=graph, commit_sha="deadbeef")
+        pass_ev = EventEnvelope(
+            event_type="package.test_result",
+            session_id="s1",
+            seq=1,
+            payload={
+                "module": "jaeger-gateway",
+                "command": "pytest packages/jaeger-gateway/tests",
+                "passed": 10,
+                "failed": 0,
+                "exit_code": 0,
+                "package_hash": graph.compute_package_hash("jaeger-gateway"),
+            },
+        )
+        assert len(ingestor.ingest_envelope(pass_ev)) == 1
+
+        quota_ev = EventEnvelope(
+            event_type="subagent.failed",
+            session_id="s1",
+            seq=2,
+            payload={
+                "module": "jaeger-gateway",
+                "assignment_id": "asgn_quota_1",
+                "error": "RuntimeError: Antigravity subscription error: Individual quota reached. Please upgrade your subscription to increase your limits.",
+            },
+        )
+        assert ingestor.ingest_envelope(quota_ev) == ()
+
+        status = compute_module_status("jaeger-gateway", graph=graph, ledger=ledger)
+        assert status.health == HealthState.HEALTHY
+    finally:
+        ledger.close()
