@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import UIKit
 
 /// Notification posted when Siri, Spotlight, Shortcuts, Lock Screen Live Activities,
 /// or the iPhone Action Button invokes a Jaeger App Intent.

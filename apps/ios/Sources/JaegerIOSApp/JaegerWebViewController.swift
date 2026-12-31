@@ -418,26 +418,43 @@ final class JaegerWebViewController: UIViewController, WKNavigationDelegate, WKU
         type: WKMediaCaptureType,
         decisionHandler: @escaping (WKPermissionDecision) -> Void
     ) {
-        // Only allow microphone capture for the configured Jaeger Gateway origin; keep camera denied.
-        guard type == .microphone else {
-            decisionHandler(.deny)
-            return
-        }
         let expectedHost = gateway.host?.lowercased()
         let actualHost = origin.host.lowercased()
         guard expectedHost == nil || expectedHost == actualHost else {
             decisionHandler(.deny)
             return
         }
-        AVAudioSession.sharedInstance().requestRecordPermission { granted in
+
+        let needsAudio = (type == .microphone || type == .cameraAndMicrophone)
+        let needsVideo = (type == .camera || type == .cameraAndMicrophone)
+
+        let finish: (Bool, Bool) -> Void = { audioOk, videoOk in
             DispatchQueue.main.async {
-                if granted {
-                    JaegerAudioSession.configure(mode: "voice")
+                if (!needsAudio || audioOk) && (!needsVideo || videoOk) {
+                    if needsAudio { JaegerAudioSession.configure(mode: "voice") }
                     decisionHandler(.grant)
                 } else {
                     decisionHandler(.deny)
                 }
             }
+        }
+
+        let checkVideo: (Bool) -> Void = { audioOk in
+            guard needsVideo else {
+                finish(audioOk, true)
+                return
+            }
+            AVCaptureDevice.requestAccess(for: .video) { videoOk in
+                finish(audioOk, videoOk)
+            }
+        }
+
+        if needsAudio {
+            AVAudioSession.sharedInstance().requestRecordPermission { audioOk in
+                checkVideo(audioOk)
+            }
+        } else {
+            checkVideo(true)
         }
     }
 }
