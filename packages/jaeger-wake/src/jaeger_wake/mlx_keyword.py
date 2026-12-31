@@ -30,34 +30,40 @@ def _normalize_text(text: str) -> str:
     return _SPACE_RE.sub(" ", lowered).strip()
 
 
+_DENIED_WAKE_PREFIXES = ("mlx-community/", "nvidia/", "kyutai/", "openwakeword")
+
+
+def _validate_wake_model_license(repo_id: str) -> tuple[bool, str]:
+    """Fail closed on disallowed or unverified wake-model sources (MIT/Apache-2.0 local only)."""
+    low = (repo_id or "").strip().lower()
+    if not low:
+        return False, "empty_model_id"
+    for bad in _DENIED_WAKE_PREFIXES:
+        if bad in low:
+            return False, f"license_denied_source:{repo_id}"
+    return True, "ok"
+
+
 def _hf_snapshot_exists(repo_id: str) -> Path | None:
-    """Return the newest cached HF snapshot directory for repo_id if present."""
-    if not repo_id:
+    """Return the local converted MLX Whisper tiny.en directory (never mlx-community)."""
+    ok_lic, _ = _validate_wake_model_license(repo_id)
+    if not ok_lic:
         return None
+    env_dir = os.environ.get("JAEGER_MLX_WAKE_MODEL_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir).expanduser()
+        if cand.is_dir() and (cand / "config.json").is_file():
+            return cand
     direct = Path(repo_id).expanduser()
     if direct.is_dir() and (direct / "config.json").is_file():
         return direct
     local_converted = Path.home() / ".jaeger" / "models" / "mlx" / repo_id.split("/")[-1]
     if local_converted.is_dir() and (local_converted / "config.json").is_file():
         return local_converted
-    env_dir = os.environ.get("JAEGER_MLX_WAKE_MODEL_DIR", "").strip()
-    if env_dir:
-        cand = Path(env_dir).expanduser()
-        if cand.is_dir() and (cand / "config.json").is_file():
-            return cand
-    hub_root = Path(
-        os.environ.get("HF_HUB_CACHE")
-        or (Path(os.environ.get("HF_HOME", str(Path.home() / ".cache/huggingface"))) / "hub")
-    ).expanduser()
-    snaps = hub_root / f"models--{repo_id.replace('/', '--')}" / "snapshots"
-    if not snaps.is_dir():
-        return None
-    candidates = sorted(
-        (p for p in snaps.iterdir() if p.is_dir()),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    return candidates[0] if candidates else None
+    default_local = Path.home() / ".jaeger" / "models" / "mlx" / "whisper-tiny.en"
+    if default_local.is_dir() and (default_local / "config.json").is_file():
+        return default_local
+    return None
 
 
 def probe_mlx_keyword_available(model_id: str = DEFAULT_MLX_WAKE_MODEL) -> tuple[bool, str]:

@@ -13,7 +13,6 @@ Key behavior:
 from __future__ import annotations
 
 import logging
-import os
 import re
 import struct
 import threading
@@ -225,21 +224,22 @@ def build_default_backend(
     phrases: Iterable[str] | None = None,
     include_mlx: bool = True,
 ) -> WakeWordBackend | None:
-    """Auto-discover the best available local pre-STT wake backend without failing if uninstalled."""
-    env_dir = (os.environ.get("JAEGER_WAKE_MODEL_DIR") or "").strip()
-    cand_dir = Path(model_dir or env_dir or Path.home() / ".jaeger/models/wake").expanduser()
-    sherpa = SherpaOnnxWakeBackend(model_dir=cand_dir)
-    if sherpa.available:
-        return sherpa
-    oww = OpenWakeWordBackend()
-    if oww.available:
-        return oww
-    if include_mlx:
-        from .mlx_keyword import DEFAULT_WAKE_PHRASES, MlxKeywordWakeBackend
+    """Discover the local MLX Whisper tiny.en wake backend (no Sherpa-ONNX or openWakeWord)."""
+    if not include_mlx:
+        return None
+    from .mlx_keyword import (
+        DEFAULT_MLX_WAKE_MODEL,
+        DEFAULT_WAKE_PHRASES,
+        MlxKeywordWakeBackend,
+    )
 
-        mlx_wake = MlxKeywordWakeBackend(phrases=phrases or DEFAULT_WAKE_PHRASES)
-        if mlx_wake.available:
-            return mlx_wake
+    model_id = str(model_dir) if model_dir is not None else DEFAULT_MLX_WAKE_MODEL
+    mlx_wake = MlxKeywordWakeBackend(
+        model_id=model_id,
+        phrases=phrases or DEFAULT_WAKE_PHRASES,
+    )
+    if mlx_wake.available:
+        return mlx_wake
     return None
 
 

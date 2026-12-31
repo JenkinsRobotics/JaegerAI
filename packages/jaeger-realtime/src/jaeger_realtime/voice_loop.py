@@ -56,6 +56,7 @@ class FullDuplexVoiceBridge:
         use_llm_gate: bool = True,
         async_responder: AsyncResponder | None = None,
         async_tts: AsyncTtsFn | None = None,
+        on_state_change: Callable[[str], None] | None = None,
     ) -> None:
         self._responder = responder
         self._on_tts_start = on_tts_start
@@ -72,9 +73,14 @@ class FullDuplexVoiceBridge:
         )
         self._history: deque[dict[str, Any]] = deque(maxlen=256)
         self._turn_count = 0
+        self._on_state_change = on_state_change
         self._active_llm_task: asyncio.Task[str] | None = None
         self._active_tts_task: asyncio.Task[None] | None = None
         self._active_tts_cancel: threading.Event | None = None
+
+    def _emit_state(self, state: str) -> None:
+        if self._on_state_change is not None:
+            self._on_state_change(state)
 
     def _handle_barge_in(self, interrupting_text: str) -> None:
         self._cancelled_turns.append(interrupting_text)
@@ -82,6 +88,7 @@ class FullDuplexVoiceBridge:
             self._active_tts_cancel.set()
         if self._on_tts_cancel is not None:
             self._on_tts_cancel(interrupting_text)
+        self._emit_state("listening")
 
     @property
     def is_speaking(self) -> bool:
@@ -225,10 +232,15 @@ class FullDuplexVoiceBridge:
 
         active_responder = responder or self._async_responder
 
+        self._emit_state("thinking")
+
         async def _run_llm() -> str:
             if active_responder is None:
-                return await asyncio.to_thread(self._responder, decision.transcript)
-            result = active_responder(decision.transcript)
+                result: Any = await asyncio.to_thread(self._responder, decision.transcript)
+            else:
+                result = active_responder(decision.transcript)
+            if inspect.isawaitable(result):
+                result = await result
             if hasattr(result, "__aiter__"):
                 chunks: list[str] = []
                 async for piece in result:  # type: ignore[union-attr]
@@ -239,8 +251,6 @@ class FullDuplexVoiceBridge:
                         if inspect.isawaitable(cb_res):
                             await cb_res
                 return "".join(chunks)
-            if inspect.isawaitable(result):
-                return str(await result)
             return str(result)
 
         llm_task = asyncio.create_task(_run_llm())
@@ -262,10 +272,15 @@ class FullDuplexVoiceBridge:
             if self._active_llm_task is llm_task:
                 self._active_llm_task = None
 
-        reply = raw_reply
+        if hasattr(raw_reply, "__aiter__"):
+            collected: list[str] = []
+            async for piece in raw_reply:  # type: ignore[union-attr]
+                collected.append(str(piece))
+            raw_reply = "".join(collected)
+        reply = str(raw_reply)
         if self._use_llm_gate:
             llm_gate = LLMSpeechGate()
-            gate_action, cleaned = llm_gate.evaluate_complete(raw_reply)
+            gate_action, cleaned = llm_gate.evaluate_complete(reply)
             if gate_action == "ignore":
                 with self._lock:
                     self.session.note_llm_ignored()
@@ -291,6 +306,7 @@ class FullDuplexVoiceBridge:
             self.session.record_assistant_speech(reply, now=now)
             self.session.begin_speaking()
             self._active_tts_cancel = tts_cancel_ev
+        self._emit_state("speaking")
 
         async def _run_tts() -> None:
             if active_tts is not None:
@@ -321,6 +337,7 @@ class FullDuplexVoiceBridge:
                 self._active_tts_cancel = None
             with self._lock:
                 self.session.end_speaking()
+            self._emit_state("listening")
 
         if tts_cancel_ev.is_set():
             return {

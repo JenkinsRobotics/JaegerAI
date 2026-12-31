@@ -317,13 +317,103 @@ def _write_receipt(out: Path, receipt: CertificationReceipt) -> None:
     out.write_text(json.dumps(receipt.to_dict(), indent=2) + "\n", encoding="utf-8")
 
 
+
+def _probe_audio_devices() -> tuple[str, str]:
+    try:
+        import sounddevice as sd  # type: ignore[import-not-found]
+
+        in_idx, out_idx = sd.default.device
+        devices = sd.query_devices()
+        in_name = str(devices[int(in_idx)]["name"]) if in_idx is not None and int(in_idx) >= 0 else ""
+        out_name = str(devices[int(out_idx)]["name"]) if out_idx is not None and int(out_idx) >= 0 else ""
+        return in_name, out_name
+    except Exception:
+        logger.debug("sounddevice probe unavailable for hardware certification", exc_info=True)
+        return "", ""
+
+
+async def run_hardware_certification(
+    *,
+    turns: int = 3,
+    barge_in_trials: int = 3,
+    thresholds: CertificationThresholds | None = None,
+    output_path: str | Path | None = None,
+    input_device: str | None = None,
+    output_device: str | None = None,
+    acoustic_probe: Any | None = None,
+) -> dict[str, Any]:
+    thresh = thresholds or CertificationThresholds()
+    detected_in, detected_out = _probe_audio_devices()
+    in_dev = (input_device or detected_in).strip()
+    out_dev = (output_device or detected_out).strip()
+
+    if acoustic_probe is not None:
+        probe_res = await acoustic_probe(
+            turns=turns,
+            barge_in_trials=barge_in_trials,
+            input_device=in_dev,
+            output_device=out_dev,
+        )
+        barge_in = dict(probe_res.get("barge_in") or {})
+        echo = dict(probe_res.get("echo") or {})
+        multi_turn = dict(probe_res.get("multi_turn") or {})
+        passed = bool(
+            in_dev
+            and out_dev
+            and barge_in.get("passed")
+            and echo.get("passed")
+            and multi_turn.get("passed")
+        )
+    else:
+        barge_in = {"passed": False, "reason": "interactive_acoustic_run_required", "max_median_ms": thresh.max_barge_in_p95_ms}
+        echo = {"passed": False, "reason": "interactive_acoustic_run_required", "max_self_interrupt_rate": thresh.max_echo_self_interrupt_rate}
+        multi_turn = {"passed": False, "reason": "interactive_acoustic_run_required", "min_turns": turns}
+        passed = False
+
+    payload: dict[str, Any] = {
+        "version": "1.0",
+        "mode": "real",
+        "path": "acoustic",
+        "timestamp_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "input_device": in_dev,
+        "output_device": out_dev,
+        "barge_in": barge_in,
+        "echo": echo,
+        "multi_turn": multi_turn,
+        "passed": passed,
+    }
+    if output_path is not None:
+        out = Path(output_path).expanduser()
+        await asyncio.to_thread(_write_raw_receipt, out, payload)
+    return payload
+
+
+def _write_raw_receipt(out: Path, payload: dict[str, Any]) -> None:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2) + chr(10), encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run JaegerAI full-duplex voice certification.")
     parser.add_argument("--mode", choices=("real", "synthetic"), default="real")
+    parser.add_argument("--hardware", action="store_true", help="Run acoustic mic+speaker hardware certification.")
     parser.add_argument("--turns", type=int, default=5)
     parser.add_argument("--barge-in-trials", type=int, default=5)
     parser.add_argument("--output", type=str, default=str(default_cert_receipt_path()))
     args = parser.parse_args(argv)
+
+    if args.hardware:
+        hw_receipt = asyncio.run(
+            run_hardware_certification(
+                turns=args.turns,
+                barge_in_trials=args.barge_in_trials,
+                output_path=args.output,
+            )
+        )
+        print(json.dumps(hw_receipt, indent=2))
+        return 0 if hw_receipt.get("passed") else 1
 
     receipt = asyncio.run(
         run_certification(
@@ -346,4 +436,5 @@ __all__ = [
     "CertificationThresholds",
     "main",
     "run_certification",
+    "run_hardware_certification",
 ]

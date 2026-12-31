@@ -139,7 +139,7 @@ def test_duplex_policy_default_on_when_certified_and_fallback_otherwise(tmp_path
     assert d_failed.reason == "certification_failed"
 
     passed = tmp_path / "passed_cert.json"
-    passed.write_text(json.dumps({"passed": True, "mode": "real"}), encoding="utf-8")
+    passed.write_text(json.dumps({"passed": True, "mode": "real", "path": "acoustic"}), encoding="utf-8")
     d_ok = resolve_duplex_mode(receipt_path=passed, aec_available=True, env={})
     assert d_ok.mode == "full_duplex"
     assert d_ok.reason == "certified_default_on"
@@ -275,7 +275,7 @@ def _tone_24k() -> Any:
 
 def test_duplex_policy_only_real_receipts_certify(tmp_path: Path) -> None:
     real = tmp_path / "real.json"
-    real.write_text(json.dumps({"passed": True, "mode": "real"}), encoding="utf-8")
+    real.write_text(json.dumps({"passed": True, "mode": "real", "path": "acoustic"}), encoding="utf-8")
     d_real = resolve_duplex_mode(receipt_path=real, aec_available=True, env={})
     assert d_real.mode == "full_duplex"
     assert d_real.reason == "certified_default_on"
