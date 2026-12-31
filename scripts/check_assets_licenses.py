@@ -35,6 +35,7 @@ from scripts.check_licenses import (  # noqa: E402
     load_policy,
     normalize_pkg_name,
 )
+from scripts.check_model_references import scan_model_references
 from scripts.check_vroid_assets import (
     is_vrm_entry,
     is_vrm_reference,
@@ -186,6 +187,10 @@ def validate_manifest(
         for item in issues:
             scope = "unlisted_asset" if item[2] == "unlisted_in_manifest" else "vroid"
             findings.append(AssetFinding(scope, *item))
+
+    if repo_root is not None:
+        for item in scan_model_references(repo_root, policy, declared_ids):
+            findings.append(AssetFinding("model_reference", *item))
 
     if check_code_coverage and repo_root is not None:
         code_refs = discover_code_referenced_assets(repo_root)

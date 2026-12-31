@@ -158,5 +158,36 @@
         }
       ]
     }
+  },
+  "model_reference_rules": {
+    "denied_references": [
+      {
+        "id": "ultralytics",
+        "pattern": "(?<![A-Za-z0-9_])ultralytics(?:[-_][A-Za-z0-9]+)?(?![A-Za-z0-9_])",
+        "reason": "Ultralytics is AGPL-3.0 and is denied"
+      },
+      {
+        "id": "yolo-weights",
+        "pattern": "(?<![A-Za-z0-9_])yolo[A-Za-z0-9_.-]*\\.(?:pt|onnx|engine|mlpackage|mlmodel)\\b",
+        "reason": "YOLO weight references default to Ultralytics AGPL-3.0 and are denied"
+      },
+      {
+        "id": "flux-dev",
+        "pattern": "flux[._-]?1?[._-]?dev(?![A-Za-z0-9])",
+        "reason": "FLUX.1-dev uses a non-commercial license and is denied"
+      },
+      {
+        "id": "funasr-sensevoice",
+        "pattern": "(?<![A-Za-z0-9_])(?:funasr|sense[-_]?voice)",
+        "reason": "FunASR / SenseVoice uses the FunASR model license, which is not on the allowlist"
+      }
+    ],
+    "catalog_files": [
+      "packages/jaeger-models/src/jaeger_models/local_engine.py",
+      "packages/jaeger-models/src/jaeger_models/provider_config.py",
+      "packages/jaeger-models/src/jaeger_models/catalog.py",
+      "packages/jaeger-models/src/jaeger_models/hwfit.py",
+      "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/model_catalog_service.py"
+    ]
   }
 }
