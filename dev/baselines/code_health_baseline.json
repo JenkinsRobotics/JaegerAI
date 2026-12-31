@@ -143,10 +143,6 @@
     "packages/jaeger-models/src/jaeger_models/provider_config.py": {
       "JH001": 4
     },
-    "packages/jaeger-models/src/jaeger_models/provider_telemetry.py": {
-      "JH001": 6,
-      "JH003": 4
-    },
     "packages/jaeger-models/src/jaeger_models/providers.py": {
       "JH003": 1,
       "JH008": 1

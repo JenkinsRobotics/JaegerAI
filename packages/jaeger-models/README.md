@@ -16,6 +16,9 @@ Standalone ModelProfile catalog, local-first + auxiliary router, sticky fallback
 - `src/jaeger_models/provider_health.py`
 - `src/jaeger_models/mlx_discovery.py`
 - `src/jaeger_models/provider_usage.py`
+- `src/jaeger_models/provider_telemetry.py`
+- `src/jaeger_models/provider_telemetry_store.py`
+- `src/jaeger_models/provider_telemetry_summary.py`
 - `src/jaeger_models/task_router.py`
 - `tests/`: package unit tests.
 - `pyproject.toml`: package metadata and declared dependencies.

@@ -109,7 +109,6 @@ LEGACY_JH009_WAIVER_ALLOWLIST: frozenset[str] = frozenset({
     "packages/jaeger-gateway/src/jaeger_gateway/runtime_modules/grokbot_team_service.py",
     "packages/jaeger-gateway/src/jaeger_gateway/vault.py",
     "packages/jaeger-gateway/src/jaeger_gateway/web_push.py",
-    "packages/jaeger-models/src/jaeger_models/provider_telemetry.py",
     "packages/jaeger-orchestration/src/jaeger_orchestration/routines.py",
 })
 
@@ -163,7 +162,6 @@ LEGACY_JH001_ALLOWLIST: dict[str, int] = {
     "packages/jaeger-models/src/jaeger_models/local_budget.py": 2,
     "packages/jaeger-models/src/jaeger_models/local_engine.py": 3,
     "packages/jaeger-models/src/jaeger_models/provider_config.py": 4,
-    "packages/jaeger-models/src/jaeger_models/provider_telemetry.py": 6,
     "packages/jaeger-orchestration/src/jaeger_orchestration/deep_research.py": 3,
     "packages/jaeger-orchestration/src/jaeger_orchestration/roster.py": 1,
     "packages/jaeger-orchestration/src/jaeger_orchestration/sysmon.py": 2,
