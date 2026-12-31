@@ -31,7 +31,9 @@ def test_jh010_blocks_new_jh009_waiver_even_if_baselined() -> None:
 
 def test_jh010_allows_only_legacy_other_lane_paths() -> None:
     ch = _load_check_health()
-    assert len(ch.LEGACY_JH009_WAIVER_ALLOWLIST) == 8
+    assert len(ch.LEGACY_JH009_WAIVER_ALLOWLIST) == 7
+    # routines.py was split behind a facade (Workstream C); its waiver entry is gone.
+    assert "packages/jaeger-orchestration/src/jaeger_orchestration/routines.py" not in ch.LEGACY_JH009_WAIVER_ALLOWLIST
     # provider_telemetry.py was split (backend audit F-1); its waiver entry is gone.
     assert "packages/jaeger-models/src/jaeger_models/provider_telemetry.py" not in ch.LEGACY_JH009_WAIVER_ALLOWLIST
     for rel in ch.LEGACY_JH009_WAIVER_ALLOWLIST:
