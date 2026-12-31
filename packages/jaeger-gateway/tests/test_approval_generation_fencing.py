@@ -222,13 +222,15 @@ async def test_http_approval_requires_execution_generation_and_matches_notify(tm
             # Missing execution_generation on non-schedule approval must be rejected with 400
             r_missing = await client.post(f"/v1/approvals/{aid}/resolve", json={"decision": "approve"})
             assert r_missing.status == 400
+            assert (await r_missing.json())["error"] == "execution_generation is required"
 
-            for invalid_gen in (0, -1):
+            for invalid_gen in (0, -1, True, False, "1", 1.0, None):
                 r_invalid = await client.post(
                     f"/v1/approvals/{aid}/resolve",
                     json={"decision": "approve", "execution_generation": invalid_gen},
                 )
-                assert r_invalid.status == 400
+                assert r_invalid.status == 400, invalid_gen
+                assert (await r_invalid.json())["error"] == "execution_generation must be an integer ≥ 1", invalid_gen
                 unchanged = store.get_approval(aid)
                 assert unchanged is not None and unchanged["status"] == "pending"
 

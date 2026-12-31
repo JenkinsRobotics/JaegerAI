@@ -454,11 +454,11 @@ def register_runs_ws_routes(
             if body.get("decision") not in ("approve", "deny") or not set(body) <= {"decision", "note"}:
                 return web.json_response({"ok": False, "error": "decision must be approve or deny"}, status=400)
         else:
-            if "execution_generation" not in body or type(body["execution_generation"]) is not int:
+            if "execution_generation" not in body:
                 return web.json_response({"ok": False, "error": "execution_generation is required"}, status=400)
-            if body["execution_generation"] < 1:
+            if type(body["execution_generation"]) is not int or body["execution_generation"] < 1:
                 return web.json_response(
-                    {"ok": False, "error": "execution_generation must be at least 1"}, status=400
+                    {"ok": False, "error": "execution_generation must be an integer ≥ 1"}, status=400
                 )
             if (
                 ("session_id" in body and body["session_id"] != existing["session_id"])
