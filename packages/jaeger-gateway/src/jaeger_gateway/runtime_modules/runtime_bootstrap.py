@@ -446,6 +446,8 @@ def _init_autonomy_and_orchestration(rt: Any, *, portable_core: bool) -> None:
     rt.subagent_resume = SubagentResumeController(rt.assignments)
     rt._last_boot_auto_resume = rt.subagent_resume.run_post_restart_auto_resume()
     rt.task_board = TaskBoard(rt.state_dir)
+    from .lead_continuation import wire_workstream_c_runtime
+    wire_workstream_c_runtime(rt)
     rt.check_backs = CheckBackStore(rt.state_dir)
     rt._active_board_items = {}
     rt._dispatch_chat_lock = threading.RLock()

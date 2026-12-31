@@ -331,6 +331,11 @@ def delegate_task(
     workspace: str | Path | None = None,
     isolate_worktree: bool = False,
     resume_worktree: Path | None = None,
+    deliverables: list[str] | tuple[str, ...] | None = None,
+    output_schema: Mapping[str, Any] | None = None,
+    tool_scope: list[str] | tuple[str, ...] | None = None,
+    batch: list[Mapping[str, Any]] | None = None,
+    parent_agent_id: str = "",
 ) -> dict[str, Any]:
     if rt.governor.snapshot().get("estop_active"):
         raise RuntimeError("Subagent delegation blocked while E-Stop is active.")
@@ -450,6 +455,11 @@ def delegate_task(
             "full_task": clean_task[:3500],
             "workspace_path": str(target_workspace),
             "started_at": time.time(),
+            "deliverables": list(deliverables or ()),
+            "tool_scope": list(tool_scope or ()),
+            "output_schema": dict(output_schema) if isinstance(output_schema, Mapping) else None,
+            "parent_agent_id": parent_agent_id or parent_id,
+            "batch_size": len(batch) if batch else 0,
             **({"worktree": worktree_info} if worktree_info else {}),
         }
 

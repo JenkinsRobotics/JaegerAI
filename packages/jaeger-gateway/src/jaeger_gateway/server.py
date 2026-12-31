@@ -673,6 +673,8 @@ def create_gateway_app(
     register_paperclip_adapter_routes(app)
     from .routes_work_live import register_work_live_route
     register_work_live_route(app)
+    from .routes_assignments import register_assignment_routes
+    register_assignment_routes(app, runtime=navigation_runtime, assignments=active_subagent_resume.runtime if active_subagent_resume is not None else None, subagent_resume=active_subagent_resume, global_bus=global_bus)
     register_worldview_routes(app, store=store, hub=hub, worldview_provider=worldview_provider)
     _parity_state_dir = store.db_path.parent if getattr(store, "db_path", None) is not None else (Path.home() / ".jaeger")
     app[STATE_DIR_KEY] = _parity_state_dir

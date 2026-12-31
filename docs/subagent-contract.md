@@ -37,3 +37,15 @@ Each tool keeps its own fields and adds the following:
 4. `pending_approval`: tell the owner. Don't do the work yourself.
 
 Code: `packages/jaeger-agent/jaeger_agent/tools/call_agent.py` (`_contract`, `_with_contract`).
+
+
+## Registered tool correspondences (Gateway HEAD)
+
+The `jaeger.subagent.v1` names above remain unchanged. These are **correspondences, not aliases** to the tools registered in `packages/jaeger-gateway/src/jaeger_gateway/tools/tools_orchestration_schedule.py` (and `tools_grokbot_team.py`):
+
+| `jaeger.subagent.v1` name | Nearest registered Gateway tool | Behavioral differences |
+| --- | --- | --- |
+| `delegate` | `delegate_task` (Worker) | Registered call may return immediately (`wait=false`); accepts `deliverables`, `output_schema`, `tool_scope`, and `batch`. |
+| `call_agent` | `coordinate_bots` (one `bot_ids` entry, Teammate) | Targets a single persistent Teammate; may return immediately while the peer exchange runs. |
+| `run_team` | `coordinate_bots` (several `bot_ids` entries, Teammates) | Fan-out capped at 4 Teammates in parallel. |
+| `get_agent_result` | `assignment_status` or `delegate_status` (`drain_inbox=false`) | `assignment_status` takes `assignment_id`; `delegate_status` with `drain_inbox=false` is read-only. |

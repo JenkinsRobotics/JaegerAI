@@ -310,38 +310,6 @@ class BotExchangeStore:
             ).fetchall()
         return [self._row_to_dict(r) for r in rows]
 
-
-def collapse_consecutive_exchanges(
-    viewer_bot_id: str,
-    exchanges: Sequence[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    """Collapse consecutive exchanges with the same peer into compact rows ('3 messages with @ops')."""
-    me = str(viewer_bot_id or "").strip().lower()
-    groups: list[dict[str, Any]] = []
-    for ex in exchanges:
-        src = str(ex.get("source_bot_id") or "").lower()
-        dst = str(ex.get("target_bot_id") or "").lower()
-        peer = dst if src == me else src
-        failed = str(ex.get("status") or "") == "failed"
-        if groups and groups[-1]["peer_bot_id"] == peer:
-            groups[-1]["count"] += 1
-            groups[-1]["exchange_ids"].append(ex.get("exchange_id"))
-            groups[-1]["has_failure"] = groups[-1]["has_failure"] or failed
-            groups[-1]["label"] = f"{groups[-1]['count']} messages with @{peer}"
-        else:
-            verb = f"Messaged @{peer}" if src == me else f"Message from @{peer}"
-            groups.append(
-                {
-                    "peer_bot_id": peer,
-                    "count": 1,
-                    "exchange_ids": [ex.get("exchange_id")],
-                    "has_failure": failed,
-                    "label": verb,
-                }
-            )
-    return groups
-
-
     def add_settle_listener(self, fn: Any) -> None:
         """Register a callback invoked whenever an exchange transitions to a terminal status."""
         if fn not in self._settle_listeners:
@@ -385,3 +353,34 @@ def collapse_consecutive_exchanges(
                     [now, *ids],
                 )
         return [self._row_to_dict(r) for r in rows]
+
+def collapse_consecutive_exchanges(
+    viewer_bot_id: str,
+    exchanges: Sequence[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """Collapse consecutive exchanges with the same peer into compact rows ('3 messages with @ops')."""
+    me = str(viewer_bot_id or "").strip().lower()
+    groups: list[dict[str, Any]] = []
+    for ex in exchanges:
+        src = str(ex.get("source_bot_id") or "").lower()
+        dst = str(ex.get("target_bot_id") or "").lower()
+        peer = dst if src == me else src
+        failed = str(ex.get("status") or "") == "failed"
+        if groups and groups[-1]["peer_bot_id"] == peer:
+            groups[-1]["count"] += 1
+            groups[-1]["exchange_ids"].append(ex.get("exchange_id"))
+            groups[-1]["has_failure"] = groups[-1]["has_failure"] or failed
+            groups[-1]["label"] = f"{groups[-1]['count']} messages with @{peer}"
+        else:
+            verb = f"Messaged @{peer}" if src == me else f"Message from @{peer}"
+            groups.append(
+                {
+                    "peer_bot_id": peer,
+                    "count": 1,
+                    "exchange_ids": [ex.get("exchange_id")],
+                    "has_failure": failed,
+                    "label": verb,
+                }
+            )
+    return groups
+

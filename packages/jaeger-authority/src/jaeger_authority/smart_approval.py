@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import time
 from dataclasses import dataclass
 from enum import Enum
@@ -209,6 +210,10 @@ def build_guardian_prompts(
     return system_prompt, user_prompt, sanitized
 
 
+_OWNER_ONLY_EXTERNAL_RE = re.compile(r"\b(?:git\s+push|git\s+merge|gh\s+pr\s+merge|send_email|send_message|slack_post|post_tweet)\b", re.IGNORECASE)
+_NON_OWNER_ROLES = frozenset({"worker", "teammate", "subagent", "system_wake", "agent", "bot"})
+
+
 class SmartApprover:
     """Modular, fail-closed auxiliary-LLM risk triager with non-overridable safety floor."""
 
@@ -278,6 +283,16 @@ class SmartApprover:
                     SmartVerdict.DENY,
                     f"Non-overridable detector ({hit.detector}) blocked smart approval: {hit.reason}",
                 )
+        ctx = dict(context or {})
+        req_actor = str(ctx.get("requester_agent_id") or ctx.get("actor_id") or "").strip().lower()
+        app_actor = str(ctx.get("approver_agent_id") or "").strip().lower()
+        if ctx.get("self_approval") is True or (req_actor and app_actor and req_actor == app_actor):
+            return (SmartVerdict.DENY, f"Self-approval forbidden for actor {req_actor or 'agent'}.")
+        actor_role = str(ctx.get("actor_role") or ctx.get("source") or "").strip().lower()
+        owner_auth = ctx.get("owner_authenticated")
+        action_blob = f"{tool_name} {command}"
+        if (owner_auth is False or actor_role in _NON_OWNER_ROLES) and _OWNER_ONLY_EXTERNAL_RE.search(action_blob):
+            return (SmartVerdict.ESCALATE, "Only the owner may approve send, push, or merge actions; agents cannot self-approve.")
         cat = catastrophic_reason(tool_name, arguments)
         if cat:
             return (
