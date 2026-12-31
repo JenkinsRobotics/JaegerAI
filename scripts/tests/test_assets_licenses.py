@@ -154,12 +154,5 @@ def test_unlisted_code_referenced_asset_fails(tmp_path: Path) -> None:
 def test_repo_manifest_covers_all_code_assets_and_passes_strict_policy() -> None:
     policy = load_policy()
     count, findings = cal.validate_manifest(cal.DEFAULT_MANIFEST, policy, repo_root=cal.REPO_ROOT, check_code_coverage=True)
-    assert count >= 21
-    categories = {f.category for f in findings}
-    assert "denied_model_reference" in categories
-    assert "catalog_missing_manifest_row" in categories
-    ids = {f.asset_id for f in findings}
-    assert "kimi-k2.7-code:cloud" in ids
-    assert "glm-5.3:cloud" in ids
-    assert "mistral-large-4:cloud" in ids
-    assert not any("schnell" in f.asset_id.lower() or "schnell" in f.message.lower() for f in findings)
+    assert count >= 28
+    assert findings == [], f"Unexpected asset license findings: {findings}"
