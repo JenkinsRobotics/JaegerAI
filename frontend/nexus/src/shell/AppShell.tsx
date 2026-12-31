@@ -403,12 +403,12 @@ export function AppShell({
               <button
                 type="button"
                 className="jg-cover-circle"
-                aria-label="Navigation and settings"
-                title="Navigation & Settings"
+                aria-label="Open menu"
+                title="Open menu"
                 aria-expanded={drawerOpen}
                 onClick={() => setDrawerOpen((d) => !d)}
               >
-                <Settings size={18} strokeWidth={1.75} />
+                <Menu size={18} strokeWidth={1.75} />
               </button>
               <button
                 type="button"
@@ -479,12 +479,12 @@ export function AppShell({
             <button
               type="button"
               className="jg-cover-circle"
-              aria-label="Navigation and settings"
-              title="Navigation & Settings"
+              aria-label="Open menu"
+              title="Open menu"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((d) => !d)}
             >
-              <Settings size={18} strokeWidth={1.75} />
+              <Menu size={18} strokeWidth={1.75} />
             </button>
           </>
         ) : (
@@ -512,12 +512,12 @@ export function AppShell({
             <button
               type="button"
               className="jg-cover-circle"
-              aria-label="Navigation and settings"
-              title="Navigation & Settings"
+              aria-label="Open menu"
+              title="Open menu"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((d) => !d)}
             >
-              <Settings size={18} strokeWidth={1.75} />
+              <Menu size={18} strokeWidth={1.75} />
             </button>
           </>
         )}
