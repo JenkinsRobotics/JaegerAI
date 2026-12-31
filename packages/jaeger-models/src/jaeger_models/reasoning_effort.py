@@ -171,7 +171,7 @@ _VISION_MARKERS: tuple[str, ...] = (
     "-vl",
     "llava",
     "pixtral",
-    "gemma-3",
+    "ministral-3",
     "gemma-4",
     "llama-4",
 )

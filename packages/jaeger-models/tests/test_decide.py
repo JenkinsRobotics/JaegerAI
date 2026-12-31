@@ -522,17 +522,17 @@ def test_local_engine_discovery_and_provider_dispatch(tmp_path) -> None:
     (mlx_dir / "tokenizer_config.json").write_text('{}', encoding="utf-8")
     (mlx_dir / ".jaeger_repo.json").write_text('{"repo_id": "mlx-community/Qwen3-8B-4bit"}', encoding="utf-8")
 
-    asr_dir = tmp_path / "models" / "mlx" / "mlx-community--parakeet-tdt-0.6b-v2"
+    asr_dir = tmp_path / "models" / "mlx" / "mlx-community--whisper-large-v3-turbo"
     asr_dir.mkdir(parents=True)
-    (asr_dir / "config.json").write_text('{"model_type": "parakeet"}', encoding="utf-8")
-    (asr_dir / ".jaeger_repo.json").write_text('{"repo_id": "mlx-community/parakeet-tdt-0.6b-v2"}', encoding="utf-8")
+    (asr_dir / "config.json").write_text('{"model_type": "whisper"}', encoding="utf-8")
+    (asr_dir / ".jaeger_repo.json").write_text('{"repo_id": "mlx-community/whisper-large-v3-turbo"}', encoding="utf-8")
 
     found = discover_local_models(tmp_path)
     ids = {m["id"] for m in found}
     assert "gguf:Sample-Chat-Q4_K_M" in ids
     assert "mlx:mlx-community/Qwen3-8B-4bit" in ids
     assert "gguf:jevos-v5-q4_k_m" not in ids
-    assert "mlx:mlx-community/parakeet-tdt-0.6b-v2" not in ids
+    assert "mlx:mlx-community/whisper-large-v3-turbo" not in ids
 
     assert resolve_gguf_path("gguf:Sample-Chat-Q4_K_M", tmp_path) == chat_gguf.resolve()
     assert isinstance(build_default_model(model="mlx:mlx-community/Qwen3-8B-4bit"), MlxLocalModel)

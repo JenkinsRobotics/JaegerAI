@@ -21,7 +21,7 @@ from ..stream import SessionEventHub
 
 logger = logging.getLogger(__name__)
 
-_VISION_SLUG_HINTS = ("vl", "vision", "llava", "minicpm-v", "pixtral", "omni", "multimodal", "gemma3", "gemma-3", "gemma4", "gemma-4")
+_VISION_SLUG_HINTS = ("vl", "vision", "llava", "minicpm-v", "pixtral", "omni", "multimodal", "ministral-3", "ministral-3-14b", "gemma4", "gemma-4")
 
 
 def _is_likely_text_only_local(model_id: str) -> bool:
