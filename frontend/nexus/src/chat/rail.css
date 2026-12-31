@@ -604,6 +604,7 @@
 @media (max-width: 599px), (max-height: 499px) and (max-width: 960px) {
   .nx-chat .nx-rail .nx-rail-head,
   .nx-chat .nx-rail .nx-rail-new,
+  .nx-chat .nx-rail .nx-rail-list > .jg-roster-chips,
   .nx-chat .nx-rail .nx-rail-machine-head {
     display: none;
   }

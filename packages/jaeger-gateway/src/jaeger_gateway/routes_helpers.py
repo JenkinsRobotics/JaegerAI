@@ -24,11 +24,13 @@ def owner_local_only(request: web.Request) -> bool:
 
 
 def is_authenticated_owner_session(request: web.Request) -> bool:
-    """Allow local loopback owner OR an owner authenticated via web_login session cookie (Mac/iPhone)."""
+    """Allow local loopback owner, web_login owner session, or full-scope owner token (Mac/iPhone)."""
     if owner_local_only(request):
         return True
     from .web_login import WEB_USER
-    return WEB_USER in request
+    if WEB_USER in request:
+        return True
+    return has_owner_access(request)
 
 
 def is_owner_actor(request: web.Request) -> bool:

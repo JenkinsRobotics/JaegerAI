@@ -21,6 +21,7 @@ import {
   Settings,
   SquarePen,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -403,12 +404,23 @@ export function AppShell({
               <button
                 type="button"
                 className="jg-cover-circle"
-                aria-label="Open menu"
-                title="Open menu"
-                aria-expanded={drawerOpen}
-                onClick={() => setDrawerOpen((d) => !d)}
+                aria-label="New chat"
+                title="New chat"
+                onClick={() => {
+                  setCoverTreeOpen(false);
+                  dispatchCoverAction('new-chat');
+                }}
               >
-                <Menu size={18} strokeWidth={1.75} />
+                <SquarePen size={17} strokeWidth={1.8} />
+              </button>
+              <button
+                type="button"
+                className="jg-cover-circle"
+                aria-label="New group chat"
+                title="New group chat"
+                onClick={() => dispatchCoverAction('new-group')}
+              >
+                <Users size={17} strokeWidth={1.8} />
               </button>
               <button
                 type="button"
@@ -432,14 +444,12 @@ export function AppShell({
             <button
               type="button"
               className="jg-cover-circle"
-              aria-label="New chat"
-              title="New chat"
-              onClick={() => {
-                setCoverTreeOpen(false);
-                dispatchCoverAction('new-chat');
-              }}
+              aria-label="Open menu"
+              title="Open menu"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((d) => !d)}
             >
-              <SquarePen size={17} strokeWidth={1.8} />
+              <Menu size={17} strokeWidth={1.8} />
             </button>
           </>
         ) : current === 'chat' ? (
@@ -452,7 +462,7 @@ export function AppShell({
                 title="Agents & Group chats"
                 onClick={() => setCoverTreeOpen(true)}
               >
-                <ChevronLeft size={19} strokeWidth={2} />
+                <ChevronLeft size={17} strokeWidth={1.8} />
               </button>
               <div className="jg-cover-capsule" role="group" aria-label="Changes and workspace options">
                 <button
@@ -484,7 +494,7 @@ export function AppShell({
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((d) => !d)}
             >
-              <Menu size={18} strokeWidth={1.75} />
+              <Menu size={17} strokeWidth={1.8} />
             </button>
           </>
         ) : (
@@ -497,7 +507,7 @@ export function AppShell({
                 title="Back to Chat"
                 onClick={() => select('chat')}
               >
-                <ChevronLeft size={19} strokeWidth={2} />
+                <ChevronLeft size={17} strokeWidth={1.8} />
               </button>
               <button
                 type="button"
@@ -517,7 +527,7 @@ export function AppShell({
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen((d) => !d)}
             >
-              <Menu size={18} strokeWidth={1.75} />
+              <Menu size={17} strokeWidth={1.8} />
             </button>
           </>
         )}

@@ -11,7 +11,14 @@ from aiohttp import web
 from .routes_perception_controls import capture_enabled
 
 from .droid_voice import detect_voice_intent
-from .routes_helpers import emit_global, governor_estop_active, is_owner_actor, optional_json_body, owner_local_only
+from .routes_helpers import (
+    emit_global,
+    governor_estop_active,
+    is_authenticated_owner_session,
+    is_owner_actor,
+    optional_json_body,
+    owner_local_only,
+)
 import logging
 
 logger = logging.getLogger(__name__)
@@ -349,7 +356,7 @@ def register_embodiment_routes(
         if not capture_enabled(request, "microphone"):
             return web.json_response({"ok": False, "error": "microphone_disabled"}, status=403)
         dictation = request.path == "/v1/voice/transcribe"
-        if dictation and not owner_local_only(request):
+        if dictation and not is_authenticated_owner_session(request):
             return web.json_response({"error": "Dictation requires local owner access."}, status=403)
         if voice_lock.locked():
             return web.json_response({"error": "A voice clip is already being transcribed."}, status=409)

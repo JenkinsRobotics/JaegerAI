@@ -143,6 +143,28 @@ export function ConversationRail({
     setHits(null);
   };
 
+  useEffect(() => {
+    const onCoverAction = (e: Event) => {
+      const action = (e as CustomEvent<{ action?: string }>).detail?.action;
+      if (action === 'filter') {
+        setFilterOpen((v) => !v);
+      } else if (action === 'search') {
+        setSearchOpen((v) => {
+          if (v) {
+            setFilter((f) => ({ ...f, query: '' }));
+            setHits(null);
+            return false;
+          }
+          return true;
+        });
+      } else if (action === 'new-group' && onStart) {
+        setGroupOpen((v) => !v);
+      }
+    };
+    window.addEventListener('jaeger:cover-rail-action', onCoverAction);
+    return () => window.removeEventListener('jaeger:cover-rail-action', onCoverAction);
+  }, [onStart]);
+
   const filteredSessions = useMemo(() => {
     if (!loaded) return [] as RosterSessionSummary[];
     return filterSessions(sessions as RosterSessionSummary[], filter) as RosterSessionSummary[];

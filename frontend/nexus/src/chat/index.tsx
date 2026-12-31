@@ -585,11 +585,13 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         setReviewOpen(true);
       } else if (action === 'workspace-sheet') {
         setCoverWorkspaceOpen((prev) => !prev);
+      } else if (action === 'new-chat') {
+        void controller.newSession();
       }
     };
     window.addEventListener('jaeger:cover-rail-action', onCoverAction);
     return () => window.removeEventListener('jaeger:cover-rail-action', onCoverAction);
-  }, [isSplitChild]);
+  }, [isSplitChild, controller]);
 
   const splitSecondarySessionId = useMemo(() => {
     if (!splitOpen || isSplitChild) return undefined;

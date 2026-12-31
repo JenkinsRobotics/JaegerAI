@@ -68,6 +68,9 @@ def register_assignment_routes(
             records = active_assignments.list_assignments(limit=500)
             rows: list[dict[str, Any]] = []
             for rec in records:
+                raw_status = str(getattr(rec, "status", "") or "").strip().lower()
+                if raw_status in ("cancelled", "canceled") and state_filter not in ("cancelled", "canceled"):
+                    continue
                 spec = _resume_spec_dict(active_resume, rec.assignment_id)
                 summary = assignment_to_api_summary(rec, resume_spec=spec)
                 if agent_filter and str(summary["agent_id"]).lower() != agent_filter:

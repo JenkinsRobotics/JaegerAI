@@ -100,7 +100,7 @@ const STATE_WAITING = new Set([
   'waiting', 'blocked', 'interrupted', 'needs_input', 'waiting_input', 'waiting_approval', 'paused',
 ]);
 const STATE_STALLED = new Set([
-  'failed', 'error', 'timeout', 'timed_out', 'stalled', 'cancelled', 'canceled', 'stopped',
+  'failed', 'error', 'timeout', 'timed_out', 'stalled',
 ]);
 const STATE_WORKING = new Set([
   'planned', 'running', 'verifying', 'recovering', 'working', 'in_progress', 'thinking', 'executing', 'queued', 'starting',
