@@ -28,6 +28,7 @@ from .auth import GatewayAuthPolicy
 from .compat.hermes.phone_ws_rpc_dispatch import PHONE_REQUIRE_AUTH_KEY
 from .routes_helpers import ACTOR_KEY, SCOPES_KEY, optional_json_body
 from .voice_session_hub import VoiceSessionHub, ensure_voice_session_hub
+from .web_login import WEB_USER
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +289,10 @@ def register_avatar_loop_routes(
     manager = ensure_avatar_loop_manager(app, voice_hub=hub)
 
     async def _auth(request: web.Request) -> web.Response | None:
+        if WEB_USER in request:
+            request[ACTOR_KEY] = f"owner:web:{request[WEB_USER]}"
+            request[SCOPES_KEY] = frozenset({"chat", "audio"})
+            return None
         dec = policy.verify_http(request.headers, remote_addr=request.remote or "")
         if dec.allowed:
             request[ACTOR_KEY] = dec.actor
