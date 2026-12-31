@@ -148,7 +148,33 @@ from .system_soak_service import (
 )
 
 
-def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None, portable_core: bool) -> None:
+# Injection seam: embedders and tests may override the default for registering the
+# network residency backends (Ollama / oMLX). ``None`` follows the environment flag.
+_network_engines_default: bool | None = None
+
+
+def set_network_engines_default(enabled: bool | None) -> None:
+    """Override (or reset, with ``None``) the default for network residency backends."""
+    global _network_engines_default
+    _network_engines_default = enabled
+
+
+def _resolve_network_engines(include_network_engines: bool | None) -> bool:
+    if include_network_engines is not None:
+        return include_network_engines
+    if _network_engines_default is not None:
+        return _network_engines_default
+    return _env_truthy("JAEGER_ENABLE_RESIDENCY_BACKENDS", True)
+
+
+def _init_core_stores(
+    rt: Any,
+    *,
+    state_dir: Path | None,
+    workspace: Path | None,
+    portable_core: bool,
+    include_network_engines: bool | None = None,
+) -> None:
     rt.portable_core = portable_core
     rt.state_dir = resolve_effective_state_dir(state_dir, portable_core=portable_core)
     rt.state_dir.mkdir(parents=True, exist_ok=True)
@@ -272,10 +298,7 @@ def _init_core_stores(rt: Any, *, state_dir: Path | None, workspace: Path | None
     )
     register_default_residency_backends(
         rt.governor,
-        include_network_engines=(
-            not os.environ.get("PYTEST_CURRENT_TEST")
-            or _env_truthy("JAEGER_ENABLE_RESIDENCY_BACKENDS", False)
-        ),
+        include_network_engines=_resolve_network_engines(include_network_engines),
     )
     chassis_cfg_path = droid_state_dir / "chassis.yaml"
     if ChassisProfile is not None and DeviceRegistry is not None and SafetySupervisorDaemon is not None and rt.estop_latch is not None:
@@ -612,13 +635,26 @@ def bootstrap_runtime(
     static_ui_dir: Path | None = None,
     auth: GatewayAuthPolicy | None = None,
     portable_core: bool = False,
+    include_network_engines: bool | None = None,
 ) -> None:
+    """Build the gateway runtime.
+
+    ``include_network_engines`` controls registration of the network residency backends
+    (Ollama / oMLX). ``None`` follows ``JAEGER_ENABLE_RESIDENCY_BACKENDS`` (default on);
+    callers and tests can pass ``False`` to keep bootstrap off the network.
+    """
     effective_sd = resolve_effective_state_dir(state_dir)
     effective_portable = portable_core or _env_truthy(
         "JAEGER_PORTABLE_CORE",
         bool(load_startup_settings(effective_sd).get("portable_core", False)),
     )
-    _init_core_stores(rt, state_dir=state_dir, workspace=workspace, portable_core=effective_portable)
+    _init_core_stores(
+        rt,
+        state_dir=state_dir,
+        workspace=workspace,
+        portable_core=effective_portable,
+        include_network_engines=include_network_engines,
+    )
     rt.static_ui_dir = static_ui_dir
     init_embodiment_and_vision(rt, portable_core=effective_portable)
     _init_autonomy_and_orchestration(rt, portable_core=effective_portable)

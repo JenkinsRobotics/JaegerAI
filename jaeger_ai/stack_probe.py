@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 import http.client
 import logging
 
@@ -327,10 +327,22 @@ def _pid_matches_jaeger(pid: int) -> bool:
     return True
 
 
+# Injection seam: callers (including tests) may install a provider that supplies the
+# orphaned-portal PID list instead of scanning the live process table. ``None`` scans.
+_orphan_portal_pid_provider: Callable[[], list[int]] | None = None
+
+
+def set_orphan_portal_pid_provider(provider: Callable[[], list[int]] | None) -> None:
+    """Install (or clear, with ``None``) the orphaned-portal PID provider."""
+    global _orphan_portal_pid_provider
+    _orphan_portal_pid_provider = provider
+
+
 def _find_orphaned_standard_portal_pids() -> list[int]:
     """Locate legacy detached `jaeger_gateway.standard_portal` processes owned by the current user."""
-    if os.environ.get("PYTEST_CURRENT_TEST"):
-        return []
+    provider = _orphan_portal_pid_provider
+    if provider is not None:
+        return [int(pid) for pid in provider()]
     out: list[int] = []
     try:
         proc = subprocess.run(

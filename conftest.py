@@ -33,6 +33,26 @@ def _snapshot_jaeger_contextvars() -> list[tuple[contextvars.ContextVar[Any], An
 
 
 @pytest.fixture(autouse=True)
+def _no_live_process_or_network_probes():
+    """Keep tests off the live process table and network residency probes.
+
+    Injects through the production seams ``set_orphan_portal_pid_provider`` (stack
+    stop must never signal a real detached portal from a test) and
+    ``set_network_engines_default`` (bootstrap must not probe oMLX/Ollama).
+    """
+    from jaeger_ai import stack_probe
+    from jaeger_gateway.runtime_modules import runtime_bootstrap
+
+    stack_probe.set_orphan_portal_pid_provider(lambda: [])
+    runtime_bootstrap.set_network_engines_default(False)
+    try:
+        yield
+    finally:
+        stack_probe.set_orphan_portal_pid_provider(None)
+        runtime_bootstrap.set_network_engines_default(None)
+
+
+@pytest.fixture(autouse=True)
 def _isolate_tool_registry():
     snap = snapshot_registry()
     cv_snaps = _snapshot_jaeger_contextvars()

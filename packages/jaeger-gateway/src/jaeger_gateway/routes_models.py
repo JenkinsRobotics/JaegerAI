@@ -103,6 +103,8 @@ def _hydrate_catalog_models(
 def _make_models_cache_loader(
     app: web.Application,
     models_provider: Callable[[], dict[str, Any]] | None,
+    *,
+    prewarm_catalog: bool = True,
 ) -> tuple[dict[str, Any], Callable[..., Any]]:
     """Create a single-flight, stale-while-revalidate model catalog loader with startup pre-warm."""
     models_cache: dict[str, Any] = {"ts": 0.0, "info": None, "task": None}
@@ -133,9 +135,8 @@ def _make_models_cache_loader(
             models_cache["task"] = existing
         return await existing
 
-    if models_provider is not None and not (
-        os.environ.get("PYTEST_CURRENT_TEST")
-        or os.environ.get("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS") == "1"
+    if models_provider is not None and prewarm_catalog and not (
+        os.environ.get("JAEGER_DISABLE_ALL_OPTIONAL_WORKERS") == "1"
         or os.environ.get("JAEGER_DISABLE_INTEGRATIONS") == "1"
     ):
         async def _prewarm(_app: web.Application) -> None:
@@ -200,6 +201,7 @@ def register_models_routes(
     model_jev_status: Callable[[], dict[str, Any]] | None = None,
     model_jev_installer: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     model_jev_upstream: Callable[[], dict[str, Any]] | None = None,
+    prewarm_catalog: bool = True,
     routing_provider: Callable[[], dict[str, Any]] | None = None,
     routing_updater: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
     routing_checker: Callable[..., dict[str, Any]] | None = None,
@@ -207,7 +209,7 @@ def register_models_routes(
     store: Any = None,
 ) -> None:
     """Register `/v1/models*` routes cleanly on the Gateway app."""
-    models_cache, _models_info = _make_models_cache_loader(app, models_provider)
+    models_cache, _models_info = _make_models_cache_loader(app, models_provider, prewarm_catalog=prewarm_catalog)
 
     async def list_models(request: web.Request) -> web.Response:
         force_refresh = request.query.get("refresh") in ("1", "true", "yes")

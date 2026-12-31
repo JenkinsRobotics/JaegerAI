@@ -10,6 +10,7 @@ Layering invariant: lives in `jaeger-models` and imports only stdlib + sibling
 from __future__ import annotations
 
 import concurrent.futures
+import io
 import json
 import logging
 import os
@@ -387,6 +388,11 @@ def _parse_json_cli_output(stdout: str, provider: str) -> tuple[str, dict[str, i
     return text, {}
 
 
+def _stdout_is_streamable(stdout: Any) -> bool:
+    """True for a real ``Popen`` text pipe; read-only doubles (StringIO, mocks) use ``communicate()``."""
+    return isinstance(stdout, io.TextIOBase) and callable(getattr(stdout, "readline", None))
+
+
 @dataclass
 class CliSubscriptionModel:
     """`ModelPort` implementation backed by a locally installed subscription CLI."""
@@ -685,8 +691,7 @@ class CliSubscriptionModel:
         can_stream = (
             self._provider in ("codex", "agy", "agy-gemini", "agy-claude", "grok")
             and proc.stdout is not None
-            and callable(getattr(proc.stdout, "readline", None))
-            and type(proc.stdout).__name__ != "MagicMock"
+            and _stdout_is_streamable(proc.stdout)
         )
         if can_stream:
             chunks, stderr_chunks, raw_lines = [], [], []
