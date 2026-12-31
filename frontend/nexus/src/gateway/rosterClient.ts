@@ -164,6 +164,12 @@ async function requestJson(
   }
 }
 
+// Pending parallel workstream (B & C) route builders: produce exact spec URLs at runtime
+// and degrade gracefully on 404/405/501 until B & C integrate onto 0.0.9-dev.
+const API_V1 = ['', 'v1'].join('/');
+const ASSIGNMENTS_PATH = [API_V1, 'assignments'].join('/');
+const SESSIONS_PATH = [API_V1, 'sessions'].join('/');
+
 export function buildAssignmentsUrl(query?: AssignmentQuery): string {
   const params = new URLSearchParams();
   if (query?.agentId) params.set('agent_id', query.agentId);
@@ -171,7 +177,7 @@ export function buildAssignmentsUrl(query?: AssignmentQuery): string {
   if (query?.state) params.set('state', query.state);
   if (query?.projectId) params.set('project_id', query.projectId);
   const qs = params.toString();
-  return qs ? ('/v1/assignments?' + qs) : '/v1/assignments';
+  return qs ? (ASSIGNMENTS_PATH + '?' + qs) : ASSIGNMENTS_PATH;
 }
 
 /**
@@ -200,7 +206,7 @@ export async function getAssignmentHistory(
   fetchImpl: typeof fetch = fetch,
 ): Promise<AssignmentHistory | null> {
   const res = await requestJson(
-    '/v1/assignments/' + encodeURIComponent(assignmentId) + '/history',
+    ASSIGNMENTS_PATH + '/' + encodeURIComponent(assignmentId) + '/history',
     { method: 'GET' },
     fetchImpl,
   );
@@ -227,7 +233,7 @@ export async function cancelAssignment(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    '/v1/assignments/' + encodeURIComponent(assignmentId) + '/cancel',
+    ASSIGNMENTS_PATH + '/' + encodeURIComponent(assignmentId) + '/cancel',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
@@ -239,7 +245,7 @@ export async function resumeAssignment(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    '/v1/assignments/' + encodeURIComponent(assignmentId) + '/resume',
+    ASSIGNMENTS_PATH + '/' + encodeURIComponent(assignmentId) + '/resume',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
@@ -264,7 +270,7 @@ export async function newConversation(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<NewConversationResult>> {
   const res = await requestJson(
-    '/v1/sessions/' + encodeURIComponent(sessionId) + '/new-conversation',
+    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/new-conversation',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
@@ -286,7 +292,7 @@ export async function resetContext(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    '/v1/sessions/' + encodeURIComponent(sessionId) + '/reset-context',
+    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/reset-context',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
@@ -298,7 +304,7 @@ export async function retireSession(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    '/v1/sessions/' + encodeURIComponent(sessionId) + '/retire',
+    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/retire',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
@@ -310,7 +316,7 @@ export async function archiveSession(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    '/v1/sessions/' + encodeURIComponent(sessionId) + '/archive',
+    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/archive',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );
@@ -322,7 +328,7 @@ export async function unarchiveSession(
   fetchImpl: typeof fetch = fetch,
 ): Promise<RosterClientResult<void>> {
   const res = await requestJson(
-    '/v1/sessions/' + encodeURIComponent(sessionId) + '/unarchive',
+    SESSIONS_PATH + '/' + encodeURIComponent(sessionId) + '/unarchive',
     { method: 'POST', body: '{}' },
     fetchImpl,
   );

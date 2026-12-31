@@ -247,7 +247,17 @@ export function buildChatRoster(input: RosterInput): ChatRosterModel {
     const id = normalizeAgentId(a.id);
     const name = (a.callsign && a.callsign.trim()) || a.name;
     if (id === PRIMARY_AGENT_ID || name.toLowerCase() === leadName || meta.has(id)) continue;
-    const role = a.role?.trim() && a.role.trim().toLowerCase() !== name.toLowerCase() ? a.role.trim() : null;
+    const rawRole = a.role?.trim() ?? '';
+    const normRole = rawRole.toLowerCase();
+    const cleanRole =
+      !rawRole || normRole === name.toLowerCase()
+        ? null
+        : normRole === 'specialist' || normRole === 'bot'
+          ? 'Teammate'
+          : normRole === 'subagent' || normRole === 'sub-agent'
+            ? 'Worker'
+            : rawRole;
+    const role = cleanRole;
     meta.set(id, { name, role, source: 'directory' });
     order.push(id);
   }

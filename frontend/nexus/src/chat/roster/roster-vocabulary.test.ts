@@ -45,3 +45,21 @@ test('Roster TSX UI files contain no forbidden visible strings', () => {
     }
   }
 });
+
+test('Legacy backend role strings (specialist, subagent, bot) are mapped to §1 vocabulary', async () => {
+  const { buildChatRoster } = await import('./roster-model.ts');
+  const roster = buildChatRoster({
+    sessions: [{ sessionId: 'sess_jaeger_chat', title: 'Ares', isDispatcher: true, updatedAt: Date.now() }],
+    agents: [
+      { id: 'design', name: 'Design', role: 'specialist', kind: 'agent' },
+      { id: 'helper', name: 'Helper', role: 'subagent', kind: 'agent' },
+      { id: 'ops', name: 'Ops', role: 'bot', kind: 'agent' },
+    ],
+  });
+  for (const t of roster.team) {
+    assert.equal(FORBIDDEN.test(t.role ?? ''), false, 'Forbidden role leaked: ' + t.role);
+  }
+  assert.equal(roster.team.find((t) => t.id === 'design')?.role, 'Teammate');
+  assert.equal(roster.team.find((t) => t.id === 'helper')?.role, 'Worker');
+  assert.equal(roster.team.find((t) => t.id === 'ops')?.role, 'Teammate');
+});
