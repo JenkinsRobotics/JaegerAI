@@ -8,6 +8,7 @@ import os
 import threading
 import time
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,7 +26,11 @@ from ..permissions import (
 )
 from ..store import AGENT_SESSION_ID, MAIN_CHAT_SESSION_ID, resolve_dispatch_session_id
 from . import _ACTIVE_TURN_CONTEXT
-from .approval_policy import AutoReviewAuditStore, evaluate_jev_auto_review, resolve_effective_approval_level
+from .approval_policy import (
+    AutoReviewAuditStore,
+    evaluate_jev_auto_review,
+    resolve_effective_approval_level,
+)
 from .execution_mode_service import get_auto_review_config
 from .turn_model_router import resolve_jev_scorer
 from .worker_decisions import WorkerDecision
@@ -77,10 +82,21 @@ class _LiveApproval:
         return allowed
 
 
+def _session_generation_lock(hub: Any, session_id: str):
+    lock_fn = getattr(hub, "generation_lock", None) if session_id else None
+    return lock_fn(session_id) if callable(lock_fn) else nullcontext()
+
+
 def approval_problem(rt: Any, row: Mapping[str, Any], decision: str) -> str | None:
     """Check a live tool request before either transport records a positive decision."""
     if decision in ("deny", "denied", "reject", "cancel", "no"):
         return None
+    row_sid = str(row.get("session_id") or "")
+    with _session_generation_lock(getattr(rt, "hub", None), row_sid):
+        return _approval_problem_locked(rt, row, decision)
+
+
+def _approval_problem_locked(rt: Any, row: Mapping[str, Any], decision: str) -> str | None:
     with rt._approval_waiters_lock:
         pending = rt._approval_proposals.get(row["approval_id"])
     if isinstance(pending, _LiveApproval):
@@ -490,8 +506,13 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: Worke
             notify_approval_resolved(rt, aid, "denied", session_id)
 
 
-def notify_approval_resolved(rt: Any, approval_id: str, decision: str, session_id: str = "") -> None:
+def notify_approval_resolved(rt: Any, approval_id: str, decision: str, session_id: str = "") -> str:
     """Wake any blocked tool call waiting on this approval, save Always-Allow rule if chosen, and publish SSE."""
+    with _session_generation_lock(getattr(rt, "hub", None), session_id):
+        return _notify_approval_resolved_locked(rt, approval_id, decision, session_id)
+
+
+def _notify_approval_resolved_locked(rt: Any, approval_id: str, decision: str, session_id: str = "") -> str:
     clean_dec = str(decision or "denied").strip().lower()
     is_always = clean_dec in ("allow_always", "always")
     is_session = clean_dec in ("allow_session", "session")
@@ -544,3 +565,4 @@ def notify_approval_resolved(rt: Any, approval_id: str, decision: str, session_i
         except Exception:
             logger.debug("Could not stream resolved approval %s", approval_id, exc_info=True)
     rt.global_bus.publish("approval.resolved", {**resolved_payload, "session_id": session_id})
+    return "approved" if is_approved else "denied"

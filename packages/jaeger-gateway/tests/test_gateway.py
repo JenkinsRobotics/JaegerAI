@@ -495,7 +495,7 @@ async def test_gateway_http_and_sse_endpoints(tmp_path: Path) -> None:
             apr = store.create_approval(sid, "shell", "Run deploy?")
             res = await client.post(
                 f"/v1/approvals/{apr['approval_id']}/resolve",
-                json={"decision": "approve", "note": "lgtm"},
+                json={"decision": "approve", "note": "lgtm", "execution_generation": apr["execution_generation"]},
                 headers=headers,
             )
             assert res.status == 200
@@ -1608,7 +1608,10 @@ async def test_blocking_interactive_approval_wait_executes_tool_on_approve(tmp_p
             assert pending[0]["tool_name"] == "write_file"
 
             # Owner clicks Approve -> blocked tool wakes up and writes the file on the same turn
-            r_res = await client.post(f"/v1/approvals/{aid}/resolve", json={"decision": "approve"})
+            r_res = await client.post(
+                f"/v1/approvals/{aid}/resolve",
+                json={"decision": "approve", "execution_generation": pending[0]["execution_generation"]},
+            )
             assert r_res.status == 200
 
             for _ in range(60):

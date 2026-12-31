@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import logging
 import time
 import uuid
-
+from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from aiohttp import web
@@ -19,9 +17,16 @@ from .canonical_ws_helpers import (
     materialize_canonical_submission,
     validate_canonical_submission,
 )
-from .canonical_ws_history import check_fence, delete_idle_session, read_history, stored_messages
+from .canonical_ws_history import (
+    check_fence,
+    delete_idle_session,
+    read_history,
+    stored_messages,
+)
 from .clarifications import respond_to_clarification
 from .client_controls import ClientControls
+from .compat.hermes.phone_directory import PhoneDirectory
+from .compat.hermes.phone_profiles import session_profile
 from .contracts import (
     CANONICAL_METHODS,
     PROTOCOL_VERSION,
@@ -38,16 +43,14 @@ from .contracts.canonical import (
     RequestRespondParams,
     RuntimeDescribeParams,
     SessionCreateParams,
-    SessionEventsSinceParams,
     SessionDeleteParams,
+    SessionEventsSinceParams,
     SessionHistoryParams,
     SessionListParams,
     SessionMutateParams,
     SessionResumeParams,
 )
 from .contracts.events import ExecutionState
-from .routes_workspace import workbench_project
-from .tool_workspace import ToolWorkspace
 from .coordinator import RunCoordinator, SubmissionMaterializationError
 from .routes_helpers import (
     ACTOR_KEY,
@@ -56,10 +59,10 @@ from .routes_helpers import (
     is_owner_actor,
     owner_local_only,
 )
+from .routes_workspace import workbench_project
 from .store import GatewayStore, RequestConflictError
 from .stream import SessionEventHub
-from .compat.hermes.phone_directory import PhoneDirectory
-from .compat.hermes.phone_profiles import session_profile
+from .tool_workspace import ToolWorkspace
 
 logger = logging.getLogger(__name__)
 
@@ -688,36 +691,48 @@ class CanonicalRpcAuthority:
         decision = str(params.payload.get("decision") or "deny").strip().lower()
         if is_schedule and decision not in ("approve", "deny"):
             raise ContractValidationError(4001, "schedule-proposal decision must be approve or deny", field_path="payload.decision")
-        if self._approval_guard is not None:
-            problem = self._approval_guard(existing, decision)
-            if problem:
-                return {"ok": False, "prompt_id": params.prompt_id, "status": problem}
         always = (not is_schedule) and decision in ("allow_always", "always")
         session_grant = (not is_schedule) and decision in ("allow_session", "session")
+        is_positive = decision not in ("deny", "denied", "reject", "cancel", "no")
         note = str(params.payload.get("note") or ("approved_always" if always else ("approved_session" if session_grant else "")))
-        row = self._store.resolve_approval(
-            params.prompt_id,
-            decision="approve" if (always or session_grant) else decision,
-            note=note,
-            allow_schedule_approval=caller.is_owner_local,
-        )
-        if row is None:
-            return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
-        approved = row.get("status") == "approved"
-        notify_dec = (
-            "allow_always" if (always and approved)
-            else ("allow_session" if (session_grant and approved) else str(row.get("status") or decision))
-        )
-        if self._on_approval_resolved is not None:
-            self._on_approval_resolved(params.prompt_id, notify_dec, approval_sid)
-        self._hub.publish(
-            approval_sid,
-            "approval.resolved",
-            {"approval_id": params.prompt_id, "decision": notify_dec, "execution_generation": expected_gen,
-             "tool_name": existing["tool_name"]},
-            generation=self._hub.current_generation(approval_sid),
-        )
-        return {"ok": True, "prompt_id": params.prompt_id, "status": str(row.get("status") or notify_dec)}
+        with self._hub.generation_lock(approval_sid):
+            if not is_schedule and is_positive:
+                cur_gen = self._hub.current_generation(approval_sid)
+                if cur_gen > 0 and cur_gen != expected_gen:
+                    return {"ok": False, "prompt_id": params.prompt_id, "status": "expired"}
+            if self._approval_guard is not None:
+                problem = self._approval_guard(existing, decision)
+                if problem:
+                    return {"ok": False, "prompt_id": params.prompt_id, "status": problem}
+            row = self._store.resolve_approval(
+                params.prompt_id,
+                decision="approve" if (always or session_grant) else decision,
+                note=note,
+                allow_schedule_approval=caller.is_owner_local,
+                expected_generation=None if is_schedule else expected_gen,
+            )
+            if row is None:
+                return {"ok": False, "prompt_id": params.prompt_id, "status": "not_found"}
+            approved = row.get("status") == "approved"
+            notify_dec = (
+                "allow_always" if (always and approved)
+                else ("allow_session" if (session_grant and approved) else str(row.get("status") or decision))
+            )
+            effective_status = str(row.get("status") or notify_dec)
+            if self._on_approval_resolved is not None:
+                notified = self._on_approval_resolved(params.prompt_id, notify_dec, approval_sid)
+                if isinstance(notified, str) and notified in ("approved", "denied"):
+                    effective_status = notified
+                    if notified == "denied":
+                        notify_dec = "denied"
+            self._hub.publish(
+                approval_sid,
+                "approval.resolved",
+                {"approval_id": params.prompt_id, "decision": notify_dec, "execution_generation": expected_gen,
+                 "tool_name": existing["tool_name"]},
+                generation=self._hub.current_generation(approval_sid),
+            )
+            return {"ok": True, "prompt_id": params.prompt_id, "status": effective_status}
 
     def dispatch(
         self,

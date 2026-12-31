@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import logging
 import re
 import tempfile
 import time
@@ -24,7 +25,6 @@ from .routes_helpers import (
 )
 from .store import MAIN_CHAT_SESSION_ID, RequestConflictError
 from .stream import format_sse
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -445,41 +445,60 @@ def register_runs_ws_routes(
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
             return body
+        expected_gen: int | None = None
         if schedule_proposal:
             if body.get("decision") not in ("approve", "deny") or not set(body) <= {"decision", "note"}:
                 return web.json_response({"ok": False, "error": "decision must be approve or deny"}, status=400)
-        elif (
-            ("session_id" in body and body["session_id"] != existing["session_id"])
-            or ("execution_generation" in body and (
-                type(body["execution_generation"]) is not int
+        else:
+            if "execution_generation" not in body or type(body["execution_generation"]) is not int:
+                return web.json_response({"ok": False, "error": "execution_generation is required"}, status=400)
+            if (
+                ("session_id" in body and body["session_id"] != existing["session_id"])
                 or body["execution_generation"] != existing["execution_generation"]
-            ))
-        ):
-            return web.json_response({"ok": False, "error": "stale or unrelated approval"}, status=409)
+            ):
+                return web.json_response({"ok": False, "error": "stale or unrelated approval"}, status=409)
+            expected_gen = body["execution_generation"]
         if "always" in body and type(body["always"]) is not bool:
             return web.json_response({"ok": False, "error": "always must be a boolean"}, status=400)
         raw_decision = str(body.get("decision") or "deny").strip().lower()
         always = bool(body.get("always", False)) or raw_decision in ("allow_always", "always")
         session_grant = (not always) and raw_decision in ("allow_session", "session")
-        if approval_guard is not None:
-            problem = approval_guard(existing, "allow_always" if always else raw_decision)
-            if problem:
-                return web.json_response({"ok": False, "error": problem}, status=409)
+        is_positive = raw_decision not in ("deny", "denied", "reject", "cancel", "no")
         note = str(body.get("note") or ("approved_always" if always else ("approved_session" if session_grant else "")))
-        row = store.resolve_approval(aid, decision=raw_decision, note=note, allow_schedule_approval=owner_local)
-        if row is None:
-            return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
-        approved = row.get("status") == "approved"
-        notify_dec = (
-            "allow_always" if (always and approved)
-            else ("allow_session" if (session_grant and approved) else str(row.get("status") or raw_decision))
-        )
-        if on_approval_resolved is not None:
-            try:
-                on_approval_resolved(aid, notify_dec, str(row.get("session_id") or ""))
-            except Exception:  # noqa: BLE001
-                logger.debug("Suppressed exception", exc_info=True)
-        return web.json_response({"ok": True, "approval": row, "always": always})
+        approval_sid = str(existing["session_id"])
+        with hub.generation_lock(approval_sid):
+            if not schedule_proposal and is_positive and expected_gen is not None:
+                cur_gen = hub.current_generation(approval_sid)
+                if cur_gen > 0 and cur_gen != expected_gen:
+                    return web.json_response({"ok": False, "error": "expired"}, status=409)
+            if approval_guard is not None:
+                problem = approval_guard(existing, "allow_always" if always else raw_decision)
+                if problem:
+                    return web.json_response({"ok": False, "error": problem}, status=409)
+            row = store.resolve_approval(
+                aid,
+                decision=raw_decision,
+                note=note,
+                allow_schedule_approval=owner_local,
+                expected_generation=expected_gen,
+            )
+            if row is None:
+                return web.json_response({"ok": False, "error": "approval not found or already resolved"}, status=404)
+            approved = row.get("status") == "approved"
+            notify_dec = (
+                "allow_always" if (always and approved)
+                else ("allow_session" if (session_grant and approved) else str(row.get("status") or raw_decision))
+            )
+            if on_approval_resolved is not None:
+                try:
+                    notified = on_approval_resolved(aid, notify_dec, approval_sid)
+                    if isinstance(notified, str) and notified in ("approved", "denied"):
+                        row = {**row, "status": notified}
+                        if notified == "denied":
+                            always = False
+                except Exception:  # noqa: BLE001
+                    logger.debug("Suppressed exception", exc_info=True)
+            return web.json_response({"ok": True, "approval": row, "always": always})
 
     async def list_evidence_route(request: web.Request) -> web.Response:
         if evidence_store is None:

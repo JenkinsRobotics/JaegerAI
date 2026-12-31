@@ -11,10 +11,10 @@ from typing import Any, Mapping
 
 from . import routine_history
 from .awake import AwakeRepository
-from .dispatch import resolve_dispatch_session_id
 from .channel_agent_repo import ChannelAgentRepository
 from .checkpoint_repo import CheckpointRepository
 from .clarifications import Clarifications
+from .dispatch import resolve_dispatch_session_id
 from .event_journal_repo import EventJournalRepository
 from .schedule_office_repo import ScheduleOfficeRepository
 from .schedule_repo import ScheduleExecutionRepository, insert_pending_job
@@ -658,10 +658,20 @@ class GatewayStore:
         return self._events.get_approval(approval_id)
 
     def resolve_approval(
-        self, approval_id: str, *, decision: str, note: str = "", allow_schedule_approval: bool = False,
+        self,
+        approval_id: str,
+        *,
+        decision: str,
+        note: str = "",
+        allow_schedule_approval: bool = False,
+        expected_generation: int | None = None,
     ) -> dict[str, Any] | None:
         return self._events.resolve_approval(
-            approval_id, decision=decision, note=note, allow_schedule_approval=allow_schedule_approval,
+            approval_id,
+            decision=decision,
+            note=note,
+            allow_schedule_approval=allow_schedule_approval,
+            expected_generation=expected_generation,
         )
 
     def list_pending_approvals(self, *, session_id: str | None = None) -> list[dict[str, Any]]:

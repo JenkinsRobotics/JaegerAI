@@ -586,6 +586,7 @@ class EventJournalRepository:
         decision: str,
         note: str = "",
         allow_schedule_approval: bool = False,
+        expected_generation: int | None = None,
     ) -> dict[str, Any] | None:
         now = time.time()
         status = "approved" if decision.lower() in ("approve", "approved", "allow", "allow_session", "session", "allow_always", "always", "yes") else "denied"
@@ -596,6 +597,9 @@ class EventJournalRepository:
             ).fetchone()
             if row is None:
                 return None
+            if expected_generation is not None:
+                if expected_generation <= 0 or int(row["execution_generation"] or 0) != int(expected_generation):
+                    return None
             job_id = None
             if row["tool_name"] == "schedule-proposal":
                 if not allow_schedule_approval:

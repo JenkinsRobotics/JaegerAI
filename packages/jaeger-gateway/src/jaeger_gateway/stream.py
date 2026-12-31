@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 import time
 from typing import Any, Callable, Mapping
 
 from jaeger_authority import redact_text
 from jaeger_events import FencedEventStream, StaleWriterError
-import logging
+
 logger = logging.getLogger(__name__)
 
 
@@ -41,6 +42,7 @@ class SessionEventHub:
         self._stream = FencedEventStream()
         self._requests: dict[str, str] = {}
         self._doorbells: dict[str, threading.Condition] = {}
+        self._session_generation_locks: dict[str, threading.RLock] = {}
         self._async_waiters: dict[str, set[tuple[asyncio.AbstractEventLoop, asyncio.Event]]] = {}
         self._active_waiters: int = 0
         self._last_reader_at: float = 0.0
@@ -78,14 +80,24 @@ class SessionEventHub:
             except RuntimeError:
                 logger.debug("Suppressed exception", exc_info=True)
 
+    def generation_lock(self, session_id: str) -> threading.RLock:
+        """Return the per-session RLock fencing generation advances against approval resolves."""
+        with self._lock:
+            lock = self._session_generation_locks.get(session_id)
+            if lock is None:
+                lock = threading.RLock()
+                self._session_generation_locks[session_id] = lock
+            return lock
+
     def open_generation(self, session_id: str, *, floor_seq: int = 0, request_id: str = "") -> int:
         """Mint a new monotonic writer generation, fencing out any prior zombie worker."""
-        cond = self._cond(session_id)
-        with cond:
-            gen = self._stream.open_attempt(session_id, floor_seq=floor_seq)
-            self._requests[session_id] = request_id
-            self._notify_waiters_locked(session_id, cond)
-            return gen
+        with self.generation_lock(session_id):
+            cond = self._cond(session_id)
+            with cond:
+                gen = self._stream.open_attempt(session_id, floor_seq=floor_seq)
+                self._requests[session_id] = request_id
+                self._notify_waiters_locked(session_id, cond)
+                return gen
 
     def publish(
         self,

@@ -90,7 +90,7 @@ async def test_subagent_approval_routes_to_main_chat_and_allow_always_persists(t
             # Resolve with "allow_always" -> wakes worker AND persists rule!
             r_res = await client.post(
                 f"/v1/approvals/{aid}/resolve",
-                json={"decision": "allow_always", "always": True},
+                json={"decision": "allow_always", "always": True, "execution_generation": data["approvals"][0]["execution_generation"]},
             )
             assert r_res.status == 200
             res_body = await r_res.json()

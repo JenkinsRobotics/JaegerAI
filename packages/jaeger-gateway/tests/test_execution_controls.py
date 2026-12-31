@@ -72,9 +72,12 @@ async def pending(client, task, name):
 
 
 async def decide(client, row, decision, **extra):
+    payload = {"decision": decision, **extra}
+    if row.get("tool_name") != "schedule-proposal" and "execution_generation" not in payload:
+        payload["execution_generation"] = row["execution_generation"]
     return await client.post(
         f"/v1/approvals/{row['approval_id']}/resolve",
-        json={"decision": decision, **extra},
+        json=payload,
     )
 
 
