@@ -54,6 +54,7 @@ import {
 import type { OnboardingStatus, SessionDiffInfo } from '../gateway/index.ts';
 import type { ChatState } from './state.ts';
 import './chat.css';
+import './conversation.css';
 
 export type ChatModuleProps = {
   /** The gateway client from src/gateway (createGateway()). */
@@ -585,13 +586,11 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
         setReviewOpen(true);
       } else if (action === 'workspace-sheet') {
         setCoverWorkspaceOpen((prev) => !prev);
-      } else if (action === 'new-chat') {
-        void controller.newSession();
       }
     };
     window.addEventListener('jaeger:cover-rail-action', onCoverAction);
     return () => window.removeEventListener('jaeger:cover-rail-action', onCoverAction);
-  }, [isSplitChild, controller]);
+  }, [isSplitChild]);
 
   const splitSecondarySessionId = useMemo(() => {
     if (!splitOpen || isSplitChild) return undefined;

@@ -555,3 +555,210 @@
     transition: background-color 140ms ease, box-shadow 140ms ease;
   }
 }
+
+/* Hermes-style Start a new session / New Group bottom sheet */
+.jg-new-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: var(--scrim-background, oklch(0 0 0 / 0.45));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 12px;
+}
+
+.jg-new-sheet {
+  width: 100%;
+  max-width: 440px;
+  max-height: min(82dvh, 620px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 16px calc(16px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
+  border-radius: var(--jg-radius-xl, 24px);
+  border: 1px solid var(--border-subtle);
+  background: var(--jg-surface-elevated, var(--surface-elevated));
+  box-shadow: var(--shadow-popover);
+  color: var(--jg-text-primary, var(--ink-primary));
+  overflow: hidden;
+}
+
+.jg-new-sheet-grabber {
+  width: 38px;
+  height: 4px;
+  border-radius: var(--jg-radius-pill, 999px);
+  background: var(--border-strong);
+  margin: 0 auto 2px;
+  flex: none;
+}
+
+.jg-new-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.jg-new-sheet-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.jg-new-sheet-mode-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--jg-radius-pill, 999px);
+  border: 1px solid var(--border-subtle);
+  background: var(--jg-surface-subtle, var(--surface-subtle));
+  color: var(--jg-text-primary, var(--ink-primary));
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex: none;
+}
+
+.jg-new-sheet-mode-btn--active {
+  background: var(--jg-accent-subtle);
+  border-color: var(--accent-border);
+  color: var(--jg-accent-text, var(--jg-accent));
+}
+
+.jg-new-sheet-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--jg-radius-pill, 999px);
+  background: var(--jg-surface-subtle, var(--surface-subtle));
+  border: 1px solid var(--border-hairline);
+  color: var(--jg-text-muted);
+}
+
+.jg-new-sheet-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--jg-text-primary, var(--ink-primary));
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.jg-new-sheet-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.jg-new-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.jg-new-sheet-row:last-child {
+  border-bottom: 0;
+}
+
+.jg-new-sheet-avatar {
+  flex: none;
+}
+
+.jg-new-sheet-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 2px;
+}
+
+.jg-new-sheet-name {
+  font-size: 15px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-new-sheet-sub {
+  font-size: 12px;
+  color: var(--jg-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jg-new-sheet-check {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--jg-radius-pill, 999px);
+  border: 1.8px solid var(--border-strong);
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--jg-on-accent);
+}
+
+.jg-new-sheet-check--checked {
+  background: var(--jg-accent);
+  border-color: var(--jg-accent);
+}
+
+.jg-new-sheet-empty {
+  margin: 12px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--jg-text-muted);
+}
+
+.jg-new-sheet-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+.jg-new-sheet-name-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 16px;
+  border-radius: var(--jg-radius-pill, 999px);
+  border: 1px solid var(--border-subtle);
+  background: var(--jg-surface-subtle, var(--surface-subtle));
+  color: var(--jg-text-primary, var(--ink-primary));
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+
+.jg-new-sheet-create-btn {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: var(--jg-radius-pill, 999px);
+  border: 0;
+  background: var(--jg-accent);
+  color: var(--jg-on-accent);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jg-new-sheet-create-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

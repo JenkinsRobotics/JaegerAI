@@ -10,7 +10,7 @@ import {
   isFiltering,
   NO_FILTER,
 } from './rail-helpers.ts';
-import { GroupCreator } from './RoomModels.tsx';
+import { NewSessionSheet, type SheetAgentOption } from './NewSessionSheet.tsx';
 import type { ChatSearchHit, NavigationAgent, SessionSummary } from '../gateway/index.ts';
 import type { RosterSessionSummary } from '../gateway/rosterTypes.ts';
 import { excerptParts, groupHits, type ChatSearchGroup } from './search-helpers.ts';
@@ -21,12 +21,6 @@ import './group-entry.css';
 
 function agentTitle(agent: NavigationAgent): string {
   return (agent.callsign && agent.callsign.trim()) || agent.name;
-}
-
-function agentPickerLabel(agent: NavigationAgent): string {
-  const primary = agentTitle(agent);
-  const role = agent.role?.trim();
-  return role && role.toLowerCase() !== primary.toLowerCase() ? (primary + ' · ' + role) : primary;
 }
 
 export type ConversationRailProps = {
@@ -59,8 +53,8 @@ export type ConversationRailProps = {
 
 export function ConversationRail({
   api,
+  onDirect,
   onStart,
-  loadRoomModels,
   onOpenPersistent,
   sessions,
   needsInputSessionIds,
@@ -84,7 +78,7 @@ export function ConversationRail({
   const [filter, setFilter] = useState(NO_FILTER);
   const [filterOpen, setFilterOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [groupOpen, setGroupOpen] = useState(false);
+  const [sheetState, setSheetState] = useState<{ open: boolean; mode: 'direct' | 'group' }>({ open: false, mode: 'direct' });
   const [busy, setBusy] = useState(false);
   const [hits, setHits] = useState<{ query: string; groups: ChatSearchGroup[] | null } | null>(null);
   const filterRef = useRef<HTMLDivElement>(null);
@@ -157,8 +151,10 @@ export function ConversationRail({
           }
           return true;
         });
+      } else if (action === 'new-chat') {
+        setSheetState({ open: true, mode: 'direct' });
       } else if (action === 'new-group' && onStart) {
-        setGroupOpen((v) => !v);
+        setSheetState({ open: true, mode: 'group' });
       }
     };
     window.addEventListener('jaeger:cover-rail-action', onCoverAction);
@@ -170,22 +166,50 @@ export function ConversationRail({
     return filterSessions(sessions as RosterSessionSummary[], filter) as RosterSessionSummary[];
   }, [loaded, sessions, filter]);
 
-  const groupCandidateAgents = useMemo(
-    () => agents.filter((a) => a.kind !== 'runner'),
-    [agents],
-  );
+  const sheetAgents = useMemo<SheetAgentOption[]>(() => {
+    const list: SheetAgentOption[] = [
+      { id: 'jaeger', name: agentName, subtitle: 'Lead · Jaeger', isLead: true },
+    ];
+    const seen = new Set<string>(['jaeger', 'ares', agentName.toLowerCase()]);
+    for (const a of agents) {
+      if (a.kind === 'runner') continue;
+      const norm = a.id.trim().toLowerCase();
+      if (!norm || seen.has(norm)) continue;
+      seen.add(norm);
+      const title = agentTitle(a);
+      list.push({
+        id: a.id,
+        name: title,
+        subtitle: a.role?.trim() && a.role.trim().toLowerCase() !== title.toLowerCase() ? a.role.trim() : 'Jaeger',
+      });
+    }
+    return list;
+  }, [agents, agentName]);
 
-  const submitGroup = async (
-    ids: string[],
-    title?: string,
-    locks?: Record<string, string>,
-    mode?: string,
-  ) => {
+  const handleSelectDirect = async (agent: SheetAgentOption) => {
+    setBusy(true);
+    try {
+      setSheetState((s) => ({ ...s, open: false }));
+      if (agent.isLead || agent.id === 'jaeger') {
+        onNew();
+      } else if (onDirect) {
+        await onDirect(agent.id, agent.name);
+      } else if (onOpenPersistent) {
+        await onOpenPersistent(agent.id);
+      }
+      window.dispatchEvent(new CustomEvent('jaeger:close-cover-tree'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateGroup = async (ids: string[], title: string) => {
     if (!onStart) return;
     setBusy(true);
     try {
-      await onStart(ids, title, locks, mode);
-      setGroupOpen(false);
+      await onStart(ids, title, undefined, 'natural');
+      setSheetState((s) => ({ ...s, open: false }));
+      window.dispatchEvent(new CustomEvent('jaeger:close-cover-tree'));
     } finally {
       setBusy(false);
     }
@@ -291,14 +315,14 @@ export function ConversationRail({
 
       <div className="nx-chat-rail-list nx-rail-list" aria-label="Conversation list">
         <div className="jg-roster-chips jg-rail-create-bar" role="group" aria-label="Create conversation">
-          <NewChat disabled={busy} onNew={onNew} />
+          <NewChat disabled={busy} onNew={() => setSheetState({ open: true, mode: 'direct' })} />
           {onStart ? (
             <button
               type="button"
               className="jg-roster-chip"
-              aria-expanded={groupOpen}
+              aria-expanded={sheetState.open && sheetState.mode === 'group'}
               disabled={busy}
-              onClick={() => setGroupOpen((v) => !v)}
+              onClick={() => setSheetState({ open: true, mode: 'group' })}
             >
               <Users size={12} aria-hidden="true" />
               <Plus size={11} aria-hidden="true" />
@@ -307,32 +331,16 @@ export function ConversationRail({
           ) : null}
         </div>
 
-        {groupOpen && onStart ? (
-          <div
-            className="nx-agent-actions"
-            onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.stopPropagation();
-                setGroupOpen(false);
-              }
-            }}
-          >
-            <button
-              type="button"
-              aria-label="Close group creator"
-              style={{ float: 'right' }}
-              onClick={() => setGroupOpen(false)}
-            >
-              ×
-            </button>
-            <GroupCreator
-              busy={busy}
-              submit={submitGroup}
-              load={loadRoomModels}
-              agents={groupCandidateAgents.map((a) => ({ id: a.id, name: agentPickerLabel(a) }))}
-            />
-          </div>
-        ) : null}
+        <NewSessionSheet
+          open={sheetState.open}
+          initialMode={sheetState.mode}
+          agents={sheetAgents}
+          busy={busy}
+          canCreateGroup={Boolean(onStart)}
+          onClose={() => setSheetState((s) => ({ ...s, open: false }))}
+          onSelectDirect={handleSelectDirect}
+          onCreateGroup={handleCreateGroup}
+        />
 
         <ChatRoster
           sessions={filteredSessions}
@@ -347,7 +355,7 @@ export function ConversationRail({
           onOpenPersistent={onOpenPersistent}
           onPin={onPin}
           onLoadArchived={onLoadArchived ? () => onLoadArchived() as Promise<RosterSessionSummary[]> : undefined}
-          onNewGroup={onStart ? () => setGroupOpen((v) => !v) : undefined}
+          onNewGroup={onStart ? () => setSheetState({ open: true, mode: 'group' }) : undefined}
         />
       </div>
     </RailFrame>

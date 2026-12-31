@@ -254,6 +254,7 @@ def list_aligned_web_sessions(
     archived_mode: str = "exclude",
     include_internal: bool = False,
     include_external: bool = False,
+    include_groups: bool = False,
 ) -> list[dict[str, Any]]:
     """Return human conversations for `/v1/sessions` aligned 1:1 with iOS `/api/sessions`."""
     dispatch_id = getattr(store, "dispatch_id", MAIN_CHAT_SESSION_ID)
@@ -271,10 +272,13 @@ def list_aligned_web_sessions(
         if not batch:
             break
         for row in batch:
+            is_group = is_group_room_carrier(row)
+            if is_group and "· group only" in str(row.get("title") or "").lower():
+                continue
             if not is_human_chat_session(
                 row,
                 include_internal=include_internal,
-                include_groups=False,
+                include_groups=include_groups,
                 include_external=include_external,
             ):
                 continue
@@ -287,6 +291,11 @@ def list_aligned_web_sessions(
             enriched["pinned"] = is_session_pinned(row)
             enriched["archived"] = is_arch
             enriched["is_dispatch"] = row.get("session_id") == dispatch_id
+            if is_group:
+                enriched["is_group"] = True
+                md = _meta(row)
+                if isinstance(md.get("agent_ids"), list):
+                    enriched["agent_ids"] = list(md["agent_ids"])
             out.append(enriched)
             if len(out) >= limit:
                 break

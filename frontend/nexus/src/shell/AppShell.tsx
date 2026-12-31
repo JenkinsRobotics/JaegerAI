@@ -22,7 +22,6 @@ import {
   SlidersHorizontal,
   SquarePen,
   User,
-  Users,
   X,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -198,11 +197,14 @@ export function AppShell({
   useEffect(() => {
     const onOpenDrawer = () => setDrawerOpen(true);
     const onToggleDrawer = () => setDrawerOpen((d) => !d);
+    const onCloseCoverTree = () => setCoverTreeOpen(false);
     window.addEventListener('jaeger:open-nav-drawer', onOpenDrawer);
     window.addEventListener('jaeger:toggle-nav-drawer', onToggleDrawer);
+    window.addEventListener('jaeger:close-cover-tree', onCloseCoverTree);
     return () => {
       window.removeEventListener('jaeger:open-nav-drawer', onOpenDrawer);
       window.removeEventListener('jaeger:toggle-nav-drawer', onToggleDrawer);
+      window.removeEventListener('jaeger:close-cover-tree', onCloseCoverTree);
     };
   }, []);
 
@@ -434,23 +436,11 @@ export function AppShell({
               <button
                 type="button"
                 className="jg-cover-circle"
-                aria-label="New chat"
-                title="New chat"
-                onClick={() => {
-                  setCoverTreeOpen(false);
-                  dispatchCoverAction('new-chat');
-                }}
+                aria-label="Start a new session"
+                title="Start a new session"
+                onClick={() => dispatchCoverAction('new-chat')}
               >
                 <SquarePen size={17} strokeWidth={1.8} />
-              </button>
-              <button
-                type="button"
-                className="jg-cover-circle"
-                aria-label="New group chat"
-                title="New group chat"
-                onClick={() => dispatchCoverAction('new-group')}
-              >
-                <Users size={17} strokeWidth={1.8} />
               </button>
               <button
                 type="button"

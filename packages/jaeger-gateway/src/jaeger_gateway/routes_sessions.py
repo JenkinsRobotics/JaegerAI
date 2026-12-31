@@ -215,6 +215,7 @@ def register_session_routes(
         if archived_mode not in ("exclude", "only", "include"):
             return web.json_response({"ok": False, "error": "archived must be exclude, only, or include."}, status=400)
         include_internal = request.query.get("include_internal", "").strip().lower() in ("1", "true", "yes")
+        include_groups = request.query.get("include_groups", "1").strip().lower() not in ("0", "false", "no")
         worktree_pool = request.app.get(WORKTREE_POOL_KEY)
         visibility = ApprovalAudience.from_request(request).sessions
         include_external = owner_local_only(request)
@@ -229,6 +230,7 @@ def register_session_routes(
                 archived_mode=archived_mode,
                 include_internal=include_internal,
                 include_external=include_external,
+                include_groups=include_groups,
             )
             leases = _active_worktree_leases(worktree_pool)
             dispatch_sid = store.dispatch_id
