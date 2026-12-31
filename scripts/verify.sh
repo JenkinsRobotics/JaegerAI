@@ -94,6 +94,7 @@ run_stage0() {
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/gen_gateway_contracts.py" --check
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prompt_surface.py" check
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_licenses.py" --scan-env --requirements "${REPO_ROOT}/dev/requirements-verify.txt"
+  "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_assets_licenses.py"
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/check_repo_hygiene.py" --tracked-only
   "${VENV_PY}" -B "${REPO_ROOT}/scripts/prepare_release.py" --check
 }

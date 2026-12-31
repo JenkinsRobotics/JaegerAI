@@ -38,5 +38,7 @@ jobs:
         run: python -B scripts/check_repo_hygiene.py
       - name: Check license metadata and npm lockfile compliance
         run: python -B scripts/check_licenses.py
+      - name: Check model and asset license manifest
+        run: python -B scripts/check_assets_licenses.py
       - name: Check release metadata and required community docs
         run: python -B scripts/prepare_release.py --check

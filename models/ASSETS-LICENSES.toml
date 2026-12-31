@@ -1,0 +1,252 @@
+# JaegerAI Bundled & Runtime-Downloaded Model / Asset License Manifest
+#
+# Single source of truth for every bundled binary asset (fonts, audio, VRM,
+# weights) and runtime-downloaded model weight referenced in code.
+# Verified by scripts/check_assets_licenses.py against scripts/license_policy.json.
+#
+# Standing rule (Dec 30, 2026): commercial-OK permissive licenses only.
+# CC-BY-4.0, CC-BY-3.0, and all CC-BY-NC/ND/SA variants are DENIED everywhere.
+# LGPL is allowed ONLY when unmodified = true. espeak-ng and phonemizer-fork are
+# explicitly denied. Non-compliant entries below are recorded honestly so CI
+# surfaces them until replaced by the voice/models lanes.
+
+schema_version = 1
+
+# --- Bundled Fonts (frontend/nexus/public/fonts/) ---
+
+[[asset]]
+id = "frontend/nexus/public/fonts/JetBrainsMono-Regular-CA-Os4ii.woff2"
+name = "JetBrains Mono Regular"
+kind = "font"
+version = "2.304"
+source_url = "https://github.com/JetBrains/JetBrainsMono"
+spdx_license = "OFL-1.1"
+commercial_use = true
+distribution = "bundled"
+evidence = "JetBrains/JetBrainsMono upstream repository LICENSE (SIL Open Font License 1.1)"
+
+[[asset]]
+id = "frontend/nexus/public/fonts/MonaSans-CXU_jRqF.ttf"
+name = "Mona Sans"
+kind = "font"
+version = "1.0"
+source_url = "https://github.com/github/mona-sans"
+spdx_license = "OFL-1.1"
+commercial_use = true
+distribution = "bundled"
+evidence = "github/mona-sans upstream repository LICENSE (SIL Open Font License 1.1)"
+
+[[asset]]
+id = "frontend/nexus/public/fonts/Oswald-Btv4ouYq.ttf"
+name = "Oswald"
+kind = "font"
+version = "4.0"
+source_url = "https://github.com/googlefonts/OswaldFont"
+spdx_license = "OFL-1.1"
+commercial_use = true
+distribution = "bundled"
+evidence = "googlefonts/OswaldFont upstream repository OFL.txt (SIL Open Font License 1.1)"
+
+# --- Permissive Runtime-Downloaded Voice / TTS / STT Models ---
+
+[[asset]]
+id = "hexgrad/Kokoro-82M"
+name = "Kokoro-82M TTS"
+kind = "tts-model"
+version = "f3ff357179"
+source_url = "https://huggingface.co/hexgrad/Kokoro-82M"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/hexgrad/Kokoro-82M cardData.license=apache-2.0 (sha f3ff357179)"
+
+[[asset]]
+id = "hexgrad/Kokoro-82M-v1.1-zh"
+name = "Kokoro-82M v1.1-zh TTS"
+kind = "tts-model"
+version = "01e7505bd6"
+source_url = "https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/hexgrad/Kokoro-82M-v1.1-zh cardData.license=apache-2.0 (sha 01e7505bd6)"
+
+[[asset]]
+id = "mlx-community/Kokoro-82M-bf16"
+name = "Kokoro-82M MLX bf16 TTS"
+kind = "tts-model"
+version = "a71e4d38b2"
+source_url = "https://huggingface.co/mlx-community/Kokoro-82M-bf16"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/Kokoro-82M-bf16 cardData.license=apache-2.0 (sha a71e4d38b2)"
+
+[[asset]]
+id = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"
+name = "Qwen3-TTS 12Hz 0.6B CustomVoice (MLX 8-bit)"
+kind = "tts-model"
+version = "049ef77fe8"
+source_url = "https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit cardData.license=apache-2.0 (sha 049ef77fe8)"
+
+[[asset]]
+id = "mlx-community/chatterbox-turbo-8bit"
+name = "Chatterbox Turbo (MLX 8-bit)"
+kind = "tts-model"
+version = "2f2e21a038"
+source_url = "https://huggingface.co/mlx-community/chatterbox-turbo-8bit"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/chatterbox-turbo-8bit cardData.license=apache-2.0 (sha 2f2e21a038); upstream ResembleAI/chatterbox-turbo is MIT (sha 749d1c1a46)"
+
+[[asset]]
+id = "mlx-community/whisper-large-v3-turbo"
+name = "Whisper Large v3 Turbo (MLX)"
+kind = "stt-model"
+version = "a4aaeec063"
+source_url = "https://huggingface.co/mlx-community/whisper-large-v3-turbo"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Upstream openai/whisper-large-v3-turbo Hugging Face API cardData.license=mit (sha 41f01f3fe8); MLX conversion sha a4aaeec063"
+
+# --- Permissive Runtime-Downloaded Local LLM & Decision Models ---
+
+[[asset]]
+id = "mlx-community/Qwen3-8B-4bit"
+name = "Qwen3 8B (MLX 4-bit)"
+kind = "llm-model"
+version = "545dc4251c"
+source_url = "https://huggingface.co/mlx-community/Qwen3-8B-4bit"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/Qwen3-8B-4bit cardData.license=apache-2.0 (sha 545dc4251c); upstream Qwen/Qwen3-8B is Apache-2.0 (sha b968826d9c)"
+
+[[asset]]
+id = "mlx-community/Qwen3-32B-4bit"
+name = "Qwen3 32B (MLX 4-bit)"
+kind = "llm-model"
+version = "bcaaf7f538"
+source_url = "https://huggingface.co/mlx-community/Qwen3-32B-4bit"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/Qwen3-32B-4bit cardData.license=apache-2.0 (sha bcaaf7f538)"
+
+[[asset]]
+id = "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"
+name = "Qwen2.5 Coder 7B Instruct (MLX 4-bit)"
+kind = "llm-model"
+version = "019cc73c45"
+source_url = "https://huggingface.co/mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/Qwen2.5-Coder-7B-Instruct-4bit cardData.license=apache-2.0 (sha 019cc73c45); upstream Qwen/Qwen2.5-Coder-7B-Instruct is Apache-2.0"
+
+[[asset]]
+id = "bartowski/Qwen_Qwen3-1.7B-GGUF"
+name = "Qwen3 1.7B GGUF"
+kind = "llm-model"
+version = "dcb19155b9"
+source_url = "https://huggingface.co/bartowski/Qwen_Qwen3-1.7B-GGUF"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Upstream Qwen/Qwen3-1.7B Hugging Face API cardData.license=apache-2.0 (sha 70d244cc86); GGUF conversion sha dcb19155b9"
+
+[[asset]]
+id = "unsloth/gemma-4-E4B-it-GGUF"
+name = "Gemma 4 E4B IT GGUF"
+kind = "llm-model"
+version = "bfc15c3822"
+source_url = "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF"
+spdx_license = "Apache-2.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/unsloth/gemma-4-E4B-it-GGUF cardData.license=apache-2.0 (sha bfc15c3822) and upstream google/gemma-4-E4B-it cardData.license=apache-2.0 (sha 4ecc2ba63b)"
+
+[[asset]]
+id = "https://github.com/feder-cr/jev/releases/download/{JEVOS_RELEASE_VERSION}/jevos-v5-q4_k_m.gguf"
+name = "Jevos v5 Q4_K_M Decision Model"
+kind = "llm-model"
+version = "jevos-v5"
+source_url = "https://github.com/feder-cr/jev"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "THIRD_PARTY_NOTICES.md and packages/jaeger-models/src/jaeger_models/decide_gguf.py (feder-cr/jev MIT open weights, Copyright 2026 Loris Salsi, Federico Elia)"
+
+[[asset]]
+id = "https://github.com/feder-cr/jev/releases/download/{JEVOS_RELEASE_VERSION}/jevos-v5-q8_0.gguf"
+name = "Jevos v5 Q8_0 Decision Model"
+kind = "llm-model"
+version = "jevos-v5"
+source_url = "https://github.com/feder-cr/jev"
+spdx_license = "MIT"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "THIRD_PARTY_NOTICES.md and packages/jaeger-models/src/jaeger_models/decide_gguf.py (feder-cr/jev MIT open weights, Copyright 2026 Loris Salsi, Federico Elia)"
+
+# --- Disallowed / Non-Compliant Models & Runtime Dependencies (Honest Findings) ---
+
+[[asset]]
+id = "mlx-community/parakeet-tdt-0.6b-v2"
+name = "NVIDIA Parakeet TDT 0.6B v2 (MLX)"
+kind = "stt-model"
+version = "8ae155301e"
+source_url = "https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2"
+spdx_license = "CC-BY-4.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/parakeet-tdt-0.6b-v2 cardData.license=cc-by-4.0 (sha 8ae155301e) and upstream nvidia/parakeet-tdt-0.6b-v2 (sha c00e38779b); DENIED because CC-BY-4.0 is disallowed everywhere; replace with MIT mlx-community/whisper-large-v3-turbo or UsefulSensors/moonshine-tiny"
+
+[[asset]]
+id = "kyutai/moshiko-mlx-q4"
+name = "Kyutai Moshiko MLX Q4"
+kind = "voice-model"
+version = "18e4df760a"
+source_url = "https://huggingface.co/kyutai/moshiko-mlx-q4"
+spdx_license = "CC-BY-4.0"
+commercial_use = true
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/kyutai/moshiko-mlx-q4 cardData.license=cc-by-4.0 (sha 18e4df760a); DENIED because CC-BY-4.0 is disallowed everywhere; replace with MIT Whisper MLX + Apache-2.0 Kokoro/Qwen3-TTS"
+
+[[asset]]
+id = "mlx-community/Llama-3.2-3B-Instruct-4bit"
+name = "Llama 3.2 3B Instruct (MLX 4-bit)"
+kind = "llm-model"
+version = "7f0dc925e0"
+source_url = "https://huggingface.co/mlx-community/Llama-3.2-3B-Instruct-4bit"
+spdx_license = "llama3.2"
+commercial_use = false
+distribution = "runtime-download"
+evidence = "Hugging Face API /api/models/mlx-community/Llama-3.2-3B-Instruct-4bit cardData.license=llama3.2 (Meta Llama 3.2 Community License — custom commercial/MAU restrictions; DENIED; replace with Apache-2.0 Qwen3-4B/1.7B)"
+
+[[asset]]
+id = "mlx-community/gemma-3-12b-it-qat-4bit"
+name = "Gemma 3 12B IT QAT (MLX 4-bit)"
+kind = "llm-model"
+version = "66fc51ef25"
+source_url = "https://huggingface.co/mlx-community/gemma-3-12b-it-qat-4bit"
+spdx_license = "gemma-terms"
+commercial_use = false
+distribution = "runtime-download"
+evidence = "Upstream Google Gemma 3 Terms of Use (custom use restrictions; mlx-community card also mis-tagged license:other/qwen; DENIED; replace with Apache-2.0 unsloth/gemma-4-E4B-it-GGUF or mlx-community/Qwen3-8B-4bit)"
+
+[[asset]]
+id = "espeak-ng"
+name = "eSpeak NG (via espeakng-loader / phonemizer-fork in jaeger-kokoro-tts)"
+kind = "tts-phonemizer"
+version = "0.2.4"
+source_url = "https://github.com/espeak-ng/espeak-ng"
+spdx_license = "GPL-3.0-only"
+commercial_use = false
+distribution = "runtime-dependency"
+evidence = "Dependency chain: jaeger-kokoro-tts==0.13.0 -> kokoro==0.9.4 -> misaki[en]==0.9.4 -> espeakng-loader==0.2.4 (UNKNOWN dist-info; bundles GPL-3.0 espeak-ng) + phonemizer-fork==3.3.2 (GPL-3.0-or-later); explicitly DENIED"
