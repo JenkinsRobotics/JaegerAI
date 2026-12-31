@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
 import uuid
 from pathlib import Path
+
+logger = logging.getLogger(__name__)
 from typing import Any, Mapping, Sequence
 
 __all__ = [
@@ -49,6 +52,7 @@ class BotExchangeStore:
         self._dir.mkdir(parents=True, exist_ok=True)
         self._db = self._dir / "bot_routines.sqlite3"
         self._lock = threading.RLock()
+        self._settle_listeners: list[Any] = []
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
@@ -98,6 +102,8 @@ class BotExchangeStore:
                 conn.execute("ALTER TABLE bot_exchanges ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'")
             if "wake_on_reply" not in cols:
                 conn.execute("ALTER TABLE bot_exchanges ADD COLUMN wake_on_reply INTEGER NOT NULL DEFAULT 1")
+            if "held_delivered" not in cols:
+                conn.execute("ALTER TABLE bot_exchanges ADD COLUMN held_delivered INTEGER NOT NULL DEFAULT 0")
 
     @staticmethod
     def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
@@ -258,7 +264,15 @@ class BotExchangeStore:
             row = conn.execute("SELECT * FROM bot_exchanges WHERE exchange_id = ?", (str(exchange_id),)).fetchone()
             if row is None:
                 raise RoutineError("not_found", f"Exchange not found: {exchange_id}", status=404)
-        return self._row_to_dict(row), cur.rowcount == 1
+        settled = self._row_to_dict(row)
+        changed = cur.rowcount == 1
+        if changed:
+            for fn in list(self._settle_listeners):
+                try:
+                    fn(settled)
+                except (RuntimeError, ValueError, TypeError, OSError) as exc:
+                    logger.warning("BotExchange settle listener failed: %s", exc)
+        return settled, changed
 
     def agent_history(self, bot_id: str, *, limit: int = 100, since: float | None = None) -> list[dict[str, Any]]:
         """Recent incoming and outgoing handoffs, including late replies."""
@@ -326,3 +340,48 @@ def collapse_consecutive_exchanges(
                 }
             )
     return groups
+
+
+    def add_settle_listener(self, fn: Any) -> None:
+        """Register a callback invoked whenever an exchange transitions to a terminal status."""
+        if fn not in self._settle_listeners:
+            self._settle_listeners.append(fn)
+
+    def pending_held(self, target_bot_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        """List queued FYI/low-priority messages held for target_bot_id until its next turn."""
+        dst = str(target_bot_id or "").strip().lower()
+        if not dst:
+            return []
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                """SELECT * FROM bot_exchanges
+                   WHERE target_bot_id = ? AND wake_on_reply = 0 AND held_delivered = 0
+                     AND status = 'queued'
+                   ORDER BY created_at ASC LIMIT ?""",
+                (dst, max(1, min(200, int(limit)))),
+            ).fetchall()
+        return [self._row_to_dict(r) for r in rows]
+
+    def drain_held(self, target_bot_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
+        """Atomically mark held FYI messages as delivered for target_bot_id's next turn."""
+        dst = str(target_bot_id or "").strip().lower()
+        if not dst:
+            return []
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute(
+                """SELECT * FROM bot_exchanges
+                   WHERE target_bot_id = ? AND wake_on_reply = 0 AND held_delivered = 0
+                     AND status = 'queued'
+                   ORDER BY created_at ASC LIMIT ?""",
+                (dst, max(1, min(200, int(limit)))),
+            ).fetchall()
+            ids = [str(r["exchange_id"]) for r in rows]
+            if ids:
+                placeholders = ",".join("?" for _ in ids)
+                conn.execute(
+                    f"UPDATE bot_exchanges SET held_delivered = 1, updated_at = ? WHERE exchange_id IN ({placeholders})",
+                    [now, *ids],
+                )
+        return [self._row_to_dict(r) for r in rows]

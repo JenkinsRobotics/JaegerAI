@@ -117,6 +117,13 @@ class TaskBoardReviewsMixin:
                    WHERE item_id = ?""",
                 (new_result, now, item_id),
             )
+            author_ids = {a for a in (clean_req.lower(), str(item.holder or "").strip().lower()) if a and a != "owner"}
+            if clean_rev.lower() != "owner" and clean_rev.lower() in author_ids:
+                raise BoardError(
+                    "self_verification_forbidden",
+                    f"Peer verifier {clean_rev!r} must be different from author/holder.",
+                    status=409,
+                )
             conn.execute(
                 """INSERT INTO board_reviews(
                        review_id, item_id, status, requested_by, reviewer,
@@ -488,3 +495,42 @@ class TaskBoardReviewsMixin:
         return [_row_to_item(r) for r in rows]
 
 
+
+
+    def verify_and_approve_review(
+        self,
+        item_id: str,
+        *,
+        verifier_id: str,
+        captured_output: str,
+        command: str = "",
+        exit_code: int = 0,
+        review_id: str = "",
+    ) -> dict[str, Any]:
+        """Approve a review only after independent peer verification with captured command output."""
+        from .delegation import PeerVerificationError, verify_peer_receipt
+
+        item = self.get(item_id)
+        if item is None:
+            raise BoardError("board_not_found", f"Unknown task board item: {item_id}", status=404)
+        author_id = str(item.holder or item.for_bot or item.created_by or "").strip()
+        try:
+            receipt = verify_peer_receipt(
+                author_id=author_id,
+                verifier_id=verifier_id,
+                captured_output=captured_output,
+                command=command,
+                exit_code=exit_code,
+                assignment_id=item.active_run_id or item.item_id,
+            )
+        except PeerVerificationError as exc:
+            raise BoardError(exc.code, str(exc), status=409 if exc.code == "self_verification_forbidden" else 400) from exc
+        res = self.decide_review(
+            item_id,
+            decision="approve",
+            decided_by=verifier_id,
+            feedback=receipt["captured_output"][:500],
+            review_id=review_id,
+        )
+        res["receipt"] = receipt
+        return res

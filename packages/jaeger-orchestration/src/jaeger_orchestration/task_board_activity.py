@@ -394,3 +394,100 @@ class TaskBoardActivityMixin:
                 )
             return int(cur.rowcount or 0)
 
+
+
+    def record_finding(self, item_id: str, finding: str, *, actor: str = "jaeger") -> TaskBoardItem:
+        """Append a durable finding to a TaskBoardItem."""
+        clean = str(finding or "").strip()[:2000]
+        if not clean:
+            raise BoardError("board_bad_input", "Finding text is required.", status=400)
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            item = self._require_item_unlocked(conn, item_id)
+            findings = list(item.findings)
+            findings.append(clean)
+            conn.execute(
+                "UPDATE board_items SET findings_json = ?, updated_at = ? WHERE item_id = ?",
+                (json.dumps(findings[-50:]), now, item_id),
+            )
+            self._record_event_locked(
+                conn,
+                item_id=item_id,
+                event_type="finding_recorded",
+                actor=str(actor or "jaeger")[:80],
+                summary=clean[:200],
+                payload={"finding": clean},
+                now=now,
+            )
+            updated = self._require_item_unlocked(conn, item_id)
+        self._emit_change()
+        return updated
+
+    def set_waiting_on(self, item_id: str, waiting_on: str, *, actor: str = "jaeger") -> TaskBoardItem:
+        """Record an external party being waited on; keeps the task queued while waiting."""
+        clean = str(waiting_on or "").strip()[:300]
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            item = self._require_item_unlocked(conn, item_id)
+            next_state = "waiting" if clean and item.state not in ("done", "failed", "cancelled") else item.state
+            conn.execute(
+                "UPDATE board_items SET waiting_on = ?, state = ?, holder = '', holder_since = 0.0, updated_at = ? WHERE item_id = ?",
+                (clean, next_state, now, item_id),
+            )
+            self._record_event_locked(
+                conn,
+                item_id=item_id,
+                event_type="waiting_on_updated",
+                actor=str(actor or "jaeger")[:80],
+                summary=f"Waiting on: {clean}" if clean else "Cleared waiting_on",
+                payload={"waiting_on": clean, "state": next_state},
+                now=now,
+            )
+            updated = self._require_item_unlocked(conn, item_id)
+        self._emit_change()
+        return updated
+
+    def auto_close_on_delivery(
+        self,
+        item_id: str,
+        *,
+        result: str,
+        evidence: Mapping[str, Any],
+        actor: str = "jaeger",
+    ) -> TaskBoardItem:
+        """Automatically close a task to done when verified delivery evidence is recorded."""
+        from .assignment_states import has_completion_evidence
+
+        clean_result = str(result or "").strip()
+        if not clean_result or not has_completion_evidence(evidence, clean_result):
+            raise BoardError(
+                "board_evidence_required",
+                "Auto-close on delivery requires non-empty result and concrete evidence.",
+                status=400,
+            )
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            item = self._require_item_unlocked(conn, item_id)
+            self._require_dependencies(conn, item)
+            conn.execute(
+                """UPDATE board_items
+                   SET state = 'done', waiting_on = '', holder = '', holder_since = 0.0,
+                       result = ?, verification_json = ?, updated_at = ?
+                   WHERE item_id = ?""",
+                (clean_result[:4000], json.dumps(dict(evidence)), now, item_id),
+            )
+            self._record_event_locked(
+                conn,
+                item_id=item_id,
+                event_type="delivered_auto_closed",
+                actor=str(actor or "jaeger")[:80],
+                summary=clean_result[:200],
+                payload={"evidence": dict(evidence)},
+                now=now,
+            )
+            updated = self._require_item_unlocked(conn, item_id)
+        self._emit_change()
+        return updated

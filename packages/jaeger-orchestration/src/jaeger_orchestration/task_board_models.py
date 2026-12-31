@@ -136,6 +136,8 @@ class TaskBoardItem:
     later_note: str = ""
     later_count: int = 0
     result: str = ""
+    findings: list[str] = field(default_factory=list)
+    waiting_on: str = ""
     completion: dict[str, Any] = field(default_factory=dict)
     verification: dict[str, Any] = field(default_factory=dict)
     priority: int = 2
@@ -215,6 +217,8 @@ def _row_to_item(row: sqlite3.Row) -> TaskBoardItem:
         later_note=str(row["later_note"]),
         later_count=int(row["later_count"] or 0),
         result=str(row["result"]),
+        findings=json.loads(row["findings_json"] or "[]") if "findings_json" in row.keys() else [],
+        waiting_on=str(row["waiting_on"] or "") if "waiting_on" in row.keys() and row["waiting_on"] is not None else "",
         completion=json.loads(row["completion_json"] or "{}"),
         verification=json.loads(row["verification_json"] or "{}"),
         priority=int(row["priority"] or 2),
@@ -250,6 +254,8 @@ def init_task_board_schema(board: Any) -> None:
                 later_note TEXT NOT NULL DEFAULT '',
                 later_count INTEGER NOT NULL DEFAULT 0,
                 result TEXT NOT NULL DEFAULT '',
+                findings_json TEXT NOT NULL DEFAULT '[]',
+                waiting_on TEXT NOT NULL DEFAULT '',
                 completion_json TEXT NOT NULL DEFAULT '{}',
                 verification_json TEXT NOT NULL DEFAULT '{}',
                 priority INTEGER NOT NULL DEFAULT 2,
