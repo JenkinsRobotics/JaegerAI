@@ -347,11 +347,11 @@ id = "openai/whisper-base"
 name = "OpenAI Whisper base Multilingual (STT)"
 kind = "stt-model"
 version = "e37978b90c"
-source_url = "https://huggingface.co/openai/whisper-base"
+source_url = "https://github.com/openai/whisper/blob/main/LICENSE"
 spdx_license = "MIT"
 commercial_use = true
 distribution = "runtime-download"
-evidence = "Upstream openai/whisper MIT license (https://github.com/openai/whisper/blob/main/LICENSE; HF card openai/whisper-base sha e37978b90ca9030d5170a5c07aadb050351a65bb lists Apache-2.0); replaces SenseVoice Small (FunASR) via local MLX conversion."
+evidence = "MIT. OpenAI Whisper code and model weights: https://github.com/openai/whisper/blob/main/LICENSE and https://github.com/openai/whisper/blob/main/README.md#license; replaces SenseVoice Small (FunASR) via local MLX conversion."
 
 [[asset]]
 id = "PekingU/rtdetr_v2_r18vd"
