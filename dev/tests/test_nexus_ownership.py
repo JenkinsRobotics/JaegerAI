@@ -17,10 +17,17 @@ def test_workspace_pins_round_trip_through_gateway_allowlist():
 
 
 def test_home_and_work_share_sources():
-    for file in ('overview/Home.tsx', 'Work.tsx'):
-        src = (UI / file).read_text()
-        assert 'fetch(' not in src
-        for source in ('goals', 'board', 'agents', 'digest'):
-            assert f'workSources.{source}' in src
+    home_src = (UI / 'overview/Home.tsx').read_text()
+    assert 'fetch(' not in home_src
+    assert 'AvatarSlate' in home_src
+
+    work_src = (UI / 'Work.tsx').read_text()
+    assert 'fetch(' not in work_src
+    for source in ('goals', 'board', 'agents', 'digest'):
+        assert f'workSources.{source}' in work_src
+
+    attention_src = (UI / 'chat/roster/RosterAttention.tsx').read_text()
+    assert 'fetch(' not in attention_src
+
     for file in re.findall(r'\b[\w_]+\.py\b', (ROOT / 'docs/nexus-ownership.md').read_text()):
         assert (API / file).is_file(), file
