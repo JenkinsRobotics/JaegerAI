@@ -22,7 +22,7 @@ def _make_app() -> web.Application:
     def _fake_transcribe(raw: bytes, *, require_speaker_gate: bool = True) -> dict:
         assert require_speaker_gate is False
         assert raw == b"fake-mp3-bytes"
-        return {"transcript": "Hello Jaeger chat voice", "provider": "mlx_parakeet"}
+        return {"transcript": "Hello Jaeger chat voice", "provider": "mlx_whisper"}
 
     def _fake_synth(text: str, *, voice: str = "") -> bytes:
         assert text == "Hello back"
@@ -47,7 +47,7 @@ def test_chat_audio_routes_roundtrip():
             assert cfg["ok"] is True
             assert cfg["mode"] == "full_duplex"
             assert cfg["full_duplex"] is True
-            assert cfg["stt"]["provider"] in ("mlx_parakeet", "local_whisper")
+            assert cfg["stt"]["provider"] in ("mlx_whisper", "local_whisper")
             assert cfg["tts"]["provider"] in ("kokoro_mlx", "macos_say", "custom")
 
             r_lease = await client.post("/api/audio/stt-lease", json={"active": True, "lease": "chat:1"}, headers=hdr)
@@ -68,7 +68,7 @@ def test_chat_audio_routes_roundtrip():
             assert r_stt.status == 200
             stt = await r_stt.json()
             assert stt["ok"] is True
-            assert stt["provider"] == "mlx_parakeet"
+            assert stt["provider"] == "mlx_whisper"
             assert stt["transcript"] == "Hello Jaeger chat voice"
             assert stt["text"] == "Hello Jaeger chat voice"
 
@@ -150,7 +150,7 @@ def test_audio_stream_ws_supports_cancel_and_enforces_size_limit():
         def _fake_transcribe(raw: bytes, *, require_speaker_gate: bool = True) -> dict:
             nonlocal transcribe_calls
             transcribe_calls += 1
-            return {"transcript": f"len={len(raw)}", "provider": "mlx_parakeet"}
+            return {"transcript": f"len={len(raw)}", "provider": "mlx_whisper"}
 
         register_phone_local_models_and_audio_routes(
             app,
@@ -244,18 +244,18 @@ def test_speak_stream_ws_concurrent_barge_in_interrupts_mid_synthesis(monkeypatc
 
 
 def test_droid_voice_uses_in_process_mlx_stt_without_ffmpeg_for_16k_wav(monkeypatch):
-    """Regression test for BUG-006: 16 kHz mono WAV bypasses ffmpeg and uses in-process MLX Parakeet."""
+    """Regression test for BUG-006: 16 kHz mono WAV bypasses ffmpeg and uses in-process MLX Whisper."""
     import jaeger_gateway.droid_voice as dv
 
     called_paths = []
-    monkeypatch.setattr(dv, "parakeet_mlx_available", lambda: True)
+    monkeypatch.setattr(dv, "whisper_mlx_available", lambda: True)
     monkeypatch.setattr(dv, "transcribe_wav_mlx", lambda p: (called_paths.append(p), "Open the pod bay doors")[1])
     monkeypatch.setattr(dv.shutil, "which", lambda _name: None)
 
     wav_bytes = pcm16_to_wav(b"\x00\x00" * 1600, sample_rate=16000)
     res = transcribe_clip(wav_bytes, require_speaker_gate=False)
     assert res["transcript"] == "Open the pod bay doors"
-    assert res["provider"] == "mlx_parakeet"
+    assert res["provider"] == "mlx_whisper"
     assert len(called_paths) == 1
 
 

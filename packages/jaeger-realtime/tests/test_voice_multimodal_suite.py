@@ -122,7 +122,7 @@ def test_default_voice_registry_probes_all_families() -> None:
     reg = build_default_voice_registry()
     probed = reg.probe_all()
     assert {r.name for r in probed["tts"]} == {"kokoro", "chatterbox_turbo", "qwen3_tts"}
-    assert {r.name for r in probed["stt"]} == {"parakeet", "moonshine", "whisper"}
+    assert {r.name for r in probed["stt"]} == {"moonshine", "whisper"}
     assert {r.name for r in probed["s2s"]} == {"moshiko", "lfm3_omni"}
 
 
@@ -359,14 +359,14 @@ def test_registry_24khz_stt_failover_to_whisper_or_clean_failure(
     monkeypatch.setattr(whisper, "_find_cached_ggml", lambda: ggml)
     whisper._model = _FakeWhisper()
 
-    reg = VoiceEngineRegistry(stt_preference=("parakeet", "moonshine", "whisper"))
-    reg.register_stt(_FailingStt("parakeet"))
+    reg = VoiceEngineRegistry(stt_preference=("primary_stt", "moonshine", "whisper"))
+    reg.register_stt(_FailingStt("primary_stt"))
     reg.register_stt(_StubStt("moonshine", available=False))
     reg.register_stt(whisper)
     res = reg.transcribe(_tone_24k(), sample_rate=24000)
     assert res.engine == "whisper"
     assert res.text == "fallback ok"
-    assert res.fallback_chain == ("parakeet", "whisper")
+    assert res.fallback_chain == ("primary_stt", "whisper")
 
     class _BareBoom:
         def transcribe(self, path: str) -> list[Any]:

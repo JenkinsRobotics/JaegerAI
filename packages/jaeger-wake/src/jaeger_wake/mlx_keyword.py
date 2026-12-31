@@ -19,7 +19,7 @@ from .engine import WakeDetection
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_MLX_WAKE_MODEL = "mlx-community/parakeet-tdt-0.6b-v2"
+DEFAULT_MLX_WAKE_MODEL = "openai/whisper-tiny.en"
 DEFAULT_WAKE_PHRASES: tuple[str, ...] = ("hey jaeger", "jaeger")
 _NON_WORD_RE = re.compile(r"[^a-z0-9\s]+")
 _SPACE_RE = re.compile(r"\s+")

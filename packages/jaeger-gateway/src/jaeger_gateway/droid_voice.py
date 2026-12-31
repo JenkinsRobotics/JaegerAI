@@ -13,7 +13,7 @@ import tempfile
 import wave
 from pathlib import Path
 
-from .local_voice_mlx import parakeet_mlx_available, transcribe_wav_mlx
+from .local_voice_mlx import transcribe_wav_mlx, whisper_mlx_available
 
 logger = logging.getLogger(__name__)
 
@@ -170,7 +170,7 @@ def _transcribe_wav_whisper_cli(wav: Path, report: Path) -> str:
     whisper = shutil.which("whisper-cli")
     model = Path(os.environ.get("JAEGER_DROID_WHISPER_MODEL", "~/.whisper/ggml-base.en.bin")).expanduser()
     if not whisper or not model.is_file():
-        raise RuntimeError("Local Droid voice requires MLX Parakeet or whisper-cli + a Whisper model.")
+        raise RuntimeError("Local Droid voice requires MLX Whisper or whisper-cli + a Whisper model.")
     whisper_cmd = [whisper, "-m", str(model), "-f", str(wav), "-nt", "-t", "4", "-ng", "-oj", "-of", str(report)]
     subprocess.run(whisper_cmd, capture_output=True, check=True, timeout=30)
     segments = json.loads(report.with_suffix(".json").read_text())["transcription"]
@@ -220,12 +220,12 @@ def transcribe_clip(
 
             transcript = ""
             provider = "local_whisper"
-            if parakeet_mlx_available():
+            if whisper_mlx_available():
                 try:
                     transcript = transcribe_wav_mlx(wav)
-                    provider = "mlx_parakeet"
+                    provider = "mlx_whisper"
                 except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                    logger.warning("MLX Parakeet STT failed, falling back to whisper-cli: %s", exc)
+                    logger.warning("MLX Whisper STT failed, falling back to whisper-cli: %s", exc)
                     transcript = _transcribe_wav_whisper_cli(wav, report)
             else:
                 transcript = _transcribe_wav_whisper_cli(wav, report)

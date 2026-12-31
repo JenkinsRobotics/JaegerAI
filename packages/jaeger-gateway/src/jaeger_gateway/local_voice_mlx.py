@@ -1,4 +1,4 @@
-"""In-process Apple Silicon MLX voice helpers (Kokoro TTS + Parakeet STT) with graceful fallback."""
+"""In-process Apple Silicon MLX voice helpers (Kokoro TTS + Whisper STT) with graceful fallback."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 KOKORO_SAMPLE_RATE = 24000
-DEFAULT_PARAKEET_MODEL = "mlx-community/parakeet-tdt-0.6b-v2"
+DEFAULT_WHISPER_STT_MODEL = "openai/whisper-base.en"
 _KOKORO_VOICE_ID_RE = re.compile(r"^[a-z]{2}_[a-z0-9_]+$")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n{2,}")
 
@@ -27,10 +27,10 @@ _kokoro_lock = threading.Lock()
 _kokoro_engine: Any = None
 _kokoro_failed = False
 
-_parakeet_lock = threading.Lock()
-_parakeet_model: Any = None
-_parakeet_model_id: str = ""
-_parakeet_failed = False
+_whisper_mlx_lock = threading.Lock()
+_whisper_mlx_model: Any = None
+_whisper_mlx_model_id: str = ""
+_whisper_mlx_failed = False
 
 
 def _hf_model_cached(repo_id: str) -> bool:
@@ -57,24 +57,36 @@ def active_tts_provider() -> str:
     return "kokoro_mlx" if kokoro_mlx_available() else "macos_say"
 
 
-def parakeet_mlx_available() -> bool:
-    """Return True when in-process Parakeet MLX STT is installed and cached."""
+def _local_whisper_mlx_dir(model_id: str) -> Path | None:
+    direct = Path(model_id).expanduser()
+    if direct.is_dir() and (direct / "config.json").is_file():
+        return direct
+    local_converted = Path.home() / ".jaeger" / "models" / "mlx" / model_id.split("/")[-1]
+    if local_converted.is_dir() and (local_converted / "config.json").is_file():
+        return local_converted
+    return None
+
+
+def whisper_mlx_available() -> bool:
+    """Return True when in-process Whisper MLX STT is installed and locally cached."""
     pref = os.environ.get("JAEGER_STT_ENGINE", "auto").strip().lower()
-    if pref in ("whisper_cli", "whisper", "off", "disabled"):
+    if pref in ("whisper_cli", "off", "disabled"):
         return False
-    if _parakeet_failed:
+    if _whisper_mlx_failed:
         return False
     if importlib.util.find_spec("mlx_audio") is None:
         return False
-    model_id = os.environ.get("JAEGER_MLX_STT_MODEL", DEFAULT_PARAKEET_MODEL).strip() or DEFAULT_PARAKEET_MODEL
-    if pref == "parakeet":
+    model_id = os.environ.get("JAEGER_MLX_STT_MODEL", DEFAULT_WHISPER_STT_MODEL).strip() or DEFAULT_WHISPER_STT_MODEL
+    if _local_whisper_mlx_dir(model_id) is not None:
+        return True
+    if pref == "mlx_whisper":
         return True
     return _hf_model_cached(model_id)
 
 
 def active_stt_provider() -> str:
     """Return the active default STT provider identifier."""
-    return "mlx_parakeet" if parakeet_mlx_available() else "local_whisper"
+    return "mlx_whisper" if whisper_mlx_available() else "local_whisper"
 
 
 def split_speech_sentences(text: str, *, max_chars: int = 240) -> list[str]:
@@ -304,37 +316,39 @@ def synthesize_mp3_default(text: str, *, voice: str = "") -> bytes:
     return audio
 
 
-def _get_parakeet_model() -> Any:
-    global _parakeet_model, _parakeet_model_id, _parakeet_failed
-    model_id = os.environ.get("JAEGER_MLX_STT_MODEL", DEFAULT_PARAKEET_MODEL).strip() or DEFAULT_PARAKEET_MODEL
-    if _parakeet_model is not None and _parakeet_model_id == model_id:
-        return _parakeet_model
-    with _parakeet_lock:
-        if _parakeet_model is not None and _parakeet_model_id == model_id:
-            return _parakeet_model
+def _get_whisper_mlx_model() -> Any:
+    global _whisper_mlx_model, _whisper_mlx_model_id, _whisper_mlx_failed
+    model_id = os.environ.get("JAEGER_MLX_STT_MODEL", DEFAULT_WHISPER_STT_MODEL).strip() or DEFAULT_WHISPER_STT_MODEL
+    local_dir = _local_whisper_mlx_dir(model_id)
+    target = str(local_dir) if local_dir is not None else model_id
+    if _whisper_mlx_model is not None and _whisper_mlx_model_id == target:
+        return _whisper_mlx_model
+    with _whisper_mlx_lock:
+        if _whisper_mlx_model is not None and _whisper_mlx_model_id == target:
+            return _whisper_mlx_model
         prev_offline = os.environ.get("HF_HUB_OFFLINE")
-        if _hf_model_cached(model_id) and not prev_offline:
+        if (local_dir is not None or _hf_model_cached(model_id)) and not prev_offline:
             os.environ["HF_HUB_OFFLINE"] = "1"
         try:
             from mlx_audio.stt.utils import load_model
-            model = load_model(model_id)
-            _parakeet_model = model
-            _parakeet_model_id = model_id
-            logger.info("Loaded MLX Parakeet STT model=%s", model_id)
-            return _parakeet_model
+            model = load_model(target)
+            _whisper_mlx_model = model
+            _whisper_mlx_model_id = target
+            logger.info("Loaded MLX Whisper STT model=%s", target)
+            return _whisper_mlx_model
         except (ImportError, OSError, RuntimeError, ValueError) as exc:
-            _parakeet_failed = True
-            logger.warning("MLX Parakeet STT unavailable, will fall back to whisper-cli: %s", exc)
-            raise RuntimeError(f"MLX Parakeet STT unavailable: {exc}") from exc
+            _whisper_mlx_failed = True
+            logger.warning("MLX Whisper STT unavailable, will fall back to whisper-cli: %s", exc)
+            raise RuntimeError(f"MLX Whisper STT unavailable: {exc}") from exc
         finally:
             if prev_offline is None:
                 os.environ.pop("HF_HUB_OFFLINE", None)
 
 
 def transcribe_wav_mlx(wav_path: Path) -> str:
-    """Transcribe a 16 kHz mono WAV file in-process via Apple Silicon MLX Parakeet."""
-    model = _get_parakeet_model()
-    with _parakeet_lock:
+    """Transcribe a 16 kHz mono WAV file in-process via Apple Silicon MLX Whisper."""
+    model = _get_whisper_mlx_model()
+    with _whisper_mlx_lock:
         result = model.generate(str(wav_path))
     text = getattr(result, "text", None)
     if text is None:
@@ -343,12 +357,12 @@ def transcribe_wav_mlx(wav_path: Path) -> str:
 
 
 __all__ = [
-    "DEFAULT_PARAKEET_MODEL",
+    "DEFAULT_WHISPER_STT_MODEL",
     "KOKORO_SAMPLE_RATE",
     "active_stt_provider",
     "active_tts_provider",
     "kokoro_mlx_available",
-    "parakeet_mlx_available",
+    "whisper_mlx_available",
     "pcm16_to_mp3",
     "pcm16_to_wav",
     "split_speech_sentences",

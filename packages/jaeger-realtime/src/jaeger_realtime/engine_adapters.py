@@ -237,67 +237,6 @@ class ChatterboxTurboTtsAdapter(_BaseMlxTtsAdapter):
         return {}
 
 
-class ParakeetSttAdapter:
-    """In-process MLX Parakeet TDT 0.6B v2 STT adapter."""
-
-    def __init__(self, model_id: str = "mlx-community/parakeet-tdt-0.6b-v2") -> None:
-        self.capability = EngineCapability(
-            name="parakeet",
-            kind="stt",
-            model_id=model_id,
-            streaming=False,
-            local_only=True,
-            sample_rate=16000,
-            notes="MLX Parakeet-TDT 0.6B v2 GPU STT",
-        )
-        self._lock = threading.Lock()
-        self._model: Any = None
-
-    def probe(self) -> EngineProbeResult:
-        if importlib.util.find_spec("mlx_audio") is None:
-            return EngineProbeResult(
-                name=self.capability.name,
-                kind="stt",
-                model_id=self.capability.model_id,
-                available=False,
-                reason="mlx_audio_not_installed",
-                sample_rate=16000,
-            )
-        snap, reason = resolve_hf_snapshot(self.capability.model_id, required_files=("config.json",))
-        return EngineProbeResult(
-            name=self.capability.name,
-            kind="stt",
-            model_id=self.capability.model_id,
-            available=snap is not None,
-            reason=reason,
-            sample_rate=16000,
-        )
-
-    def transcribe(self, audio_or_path: Any, *, sample_rate: int = 16000) -> TranscriptionResult:
-        t0 = time.monotonic()
-        wav_path, cleanup = _write_temp_wav(audio_or_path, sample_rate)
-        try:
-            with self._lock:
-                if self._model is None:
-                    from mlx_audio.stt.utils import load_model
-
-                    self._model = _with_offline_hf(load_model, self.capability.model_id)
-                res = self._model.generate(wav_path)
-            text = str(getattr(res, "text", res) or "").strip()
-            return TranscriptionResult(
-                engine=self.capability.name,
-                model_id=self.capability.model_id,
-                text=text,
-                latency_ms=round((time.monotonic() - t0) * 1000.0, 2),
-            )
-        finally:
-            if cleanup:
-                try:
-                    os.unlink(wav_path)
-                except OSError:
-                    logger.debug("Failed to remove temporary STT wav %s", wav_path)
-
-
 class MoonshineSttAdapter:
     """Local Moonshine STT adapter (MLX config or moonshine_onnx when installed)."""
 
@@ -678,13 +617,12 @@ def build_default_voice_registry() -> VoiceEngineRegistry:
     """Build the default Mac Studio MLX-first live-voice engine registry."""
     reg = VoiceEngineRegistry(
         tts_preference=("kokoro", "chatterbox_turbo", "qwen3_tts"),
-        stt_preference=("parakeet", "moonshine", "whisper"),
+        stt_preference=("whisper", "moonshine"),
         s2s_preference=("moshiko", "lfm3_omni"),
     )
     reg.register_tts(KokoroTtsAdapter())
     reg.register_tts(ChatterboxTurboTtsAdapter())
     reg.register_tts(Qwen3TtsAdapter())
-    reg.register_stt(ParakeetSttAdapter())
     reg.register_stt(MoonshineSttAdapter())
     reg.register_stt(WhisperFallbackSttAdapter())
     reg.register_s2s(MoshikoS2sAdapter())
@@ -698,7 +636,6 @@ __all__ = [
     "Lfm3OmniS2sAdapter",
     "MoonshineSttAdapter",
     "MoshikoS2sAdapter",
-    "ParakeetSttAdapter",
     "Qwen3TtsAdapter",
     "WhisperFallbackSttAdapter",
     "build_default_voice_registry",

@@ -66,7 +66,6 @@ _NON_CHAT_MODEL_MARKERS = (
     "kokoro",
     "piper",
     "whisper",
-    "parakeet",
     "sensevoice",
     "embed",
     "bge-",
