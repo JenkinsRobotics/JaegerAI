@@ -41,14 +41,27 @@ export type ShellNavPalette = Pick<Parameters<typeof SearchPalette>[0], 'load' |
 
 const RAIL_STORAGE_KEY = 'nx-shell-jaeger-ai-rail';
 
+function hasSavedCollapsed(): boolean {
+  try {
+    const saved = localStorage.getItem(RAIL_STORAGE_KEY);
+    return saved === '1' || saved === '0';
+  } catch {
+    return false;
+  }
+}
+
+function defaultCollapsedForWidth(width: number): boolean {
+  // Desktop (>1080px) expanded; Internal Unfolded Duo / Tablet (600-1080px) collapsed icon rail.
+  return width >= 600 && width <= 1080;
+}
+
 function readInitialCollapsed(): boolean {
   try {
     const saved = localStorage.getItem(RAIL_STORAGE_KEY);
     if (saved === '1') return true;
     if (saved === '0') return false;
   } catch { /* ignore */ }
-  // Desktop (>=1081px) expanded; Internal Unfolded Duo / Tablet (600-1080px) collapsed icon rail.
-  return typeof window !== 'undefined' && window.innerWidth >= 600 && window.innerWidth <= 1080;
+  return typeof window !== 'undefined' && defaultCollapsedForWidth(window.innerWidth);
 }
 
 function saveCollapsed(collapsed: boolean): void {
@@ -126,17 +139,29 @@ export function AppShell({
     const sync = () => {
       const root = document.documentElement;
       const inset = (name: string) => parseFloat(root.style.getPropertyValue(name)) || 0;
-      setSideStatus(root.dataset.jaegerHost === 'ios' && (
-        inset('--jaeger-status-trailing') > 0 || inset('--jaeger-status-island-bottom') > 0 ||
-        (window.innerHeight > window.innerWidth && inset('--jaeger-native-safe-area-right') >= 44)
-      ));
+      const edge = root.dataset.islandEdge;
+      setSideStatus(
+        edge === 'right' ||
+        edge === 'left' ||
+        (root.dataset.jaegerHost === 'ios' && (
+          inset('--jaeger-status-trailing') > 0 ||
+          inset('--jaeger-status-island-bottom') > 0 ||
+          inset('--jaeger-native-safe-area-right') >= 38 ||
+          inset('--jaeger-native-safe-area-left') >= 38
+        )),
+      );
+      if (!hasSavedCollapsed()) {
+        setCollapsed(defaultCollapsedForWidth(window.innerWidth));
+      }
     };
     sync();
     window.addEventListener('jaeger:ios-scene', sync);
     window.addEventListener('resize', sync);
+    window.addEventListener('orientationchange', sync);
     return () => {
       window.removeEventListener('jaeger:ios-scene', sync);
       window.removeEventListener('resize', sync);
+      window.removeEventListener('orientationchange', sync);
     };
   }, []);
 

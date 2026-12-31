@@ -780,10 +780,10 @@
   }
 
   /* Internal Unfolded Duo Top-Right Corner Status Island Clearance (--jaeger-status-trailing):
-     Clears ONLY the 42px top header bar of the rightmost pane — ZERO full-height dead right gutter! */
+     Only needed when .jg-sidebar is NOT already docked in the right camera column (data-island-edge!="right"). */
   @media (min-width: 600px) and (min-height: 500px) {
-    .jg-wb-split[data-direction="horizontal"] > .jg-wb-branch:last-child .jg-wb-group-bar,
-    .jg-wb-canvas > .jg-wb-group .jg-wb-group-bar {
+    :root:not([data-island-edge="right"]) .jg-wb-split[data-direction="horizontal"] > .jg-wb-branch:last-child .jg-wb-group-bar,
+    :root:not([data-island-edge="right"]) .jg-wb-canvas > .jg-wb-group .jg-wb-group-bar {
       padding-right: calc(10px + var(--jaeger-status-trailing, 0px));
     }
   }

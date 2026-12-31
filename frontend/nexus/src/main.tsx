@@ -24,6 +24,7 @@ import { matchCommand } from './registry/commands.ts';
 import { AppShell } from './shell/AppShell.tsx';
 import { ErrorBoundary } from './shell/ErrorBoundary.tsx';
 import { installViewportSizeClass } from './shell/sizeClass.ts';
+import { installHardwareObstructionSensor } from './shell/hardwareObstruction.ts';
 import { installIOSBridgeListeners, setIOSAudioSession, triggerIOSHaptic } from './shell/iosBridge.ts';
 import { installMacMenuBridge, notifyNativeTheme } from './shell/macMenuBridge.ts';
 import { nativeThemeToNotify } from './shell/nativeThemeGate.ts';
@@ -195,6 +196,7 @@ function App() {
   useEffect(() => {
     applyDocumentTheme();
     const disposeSizeClass = installViewportSizeClass();
+    const disposeObstruction = installHardwareObstructionSensor();
     runtime.start();
     if (location.hash.startsWith('#/settings')) {
       const tab = location.hash.slice('#/settings'.length).replace(/^\//, '');
@@ -277,6 +279,7 @@ function App() {
     const disposeSceneBudget = installSceneBudgetScheduler();
     return () => {
       disposeSizeClass();
+      disposeObstruction();
       disposeIOSBridge();
       disposeMacBridge();
       disposeSceneBudget();

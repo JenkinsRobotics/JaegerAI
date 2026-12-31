@@ -457,14 +457,20 @@
     background: var(--control-hover);
   }
 
-  /* External Cover Portrait Layout (< 600px): Main Canvas + Right Circular Liquid Glass Rail (References 2, 4, 7) */
+  /* External Cover Portrait Layout (< 600px): Main Canvas + Hardware-Aware Circular Liquid Glass Rail (References 2, 4, 7) */
   @media (max-width: 599px) {
     .jg-shell,
     .jg-shell[data-sidebar-collapsed="true"] {
-      --cover-rail-col: max(56px, var(--safe-right), var(--jaeger-status-trailing, 0px));
+      --cover-rail-col: var(--jg-island-col-w, max(56px, var(--safe-right), var(--jaeger-status-trailing, 0px)));
       grid-template-columns: minmax(0, 1fr) var(--cover-rail-col);
       grid-template-rows: minmax(0, 1fr);
       background: var(--workspace-background);
+    }
+
+    :root[data-island-edge="left"] .jg-shell,
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"] {
+      --cover-rail-col: var(--jg-island-col-w, max(56px, var(--safe-left)));
+      grid-template-columns: var(--cover-rail-col) minmax(0, 1fr);
     }
 
     .jg-sidebar {
@@ -479,7 +485,17 @@
       transition: transform var(--motion-base) var(--motion-ease), visibility 0s linear var(--motion-base);
     }
 
-    .jg-shell[data-drawer="true"] .jg-sidebar {
+    /* When rotated 180deg so camera/Dynamic Island is on the left edge, slide drawer from clean right edge */
+    :root[data-island-edge="left"] .jg-sidebar {
+      inset: 0 0 0 auto;
+      padding: calc(16px + var(--safe-top)) calc(12px + var(--safe-right)) calc(16px + var(--safe-bottom)) 12px;
+      border-right: 0;
+      border-left: 1px solid var(--border-subtle);
+      transform: translateX(105%);
+    }
+
+    .jg-shell[data-drawer="true"] .jg-sidebar,
+    :root[data-island-edge="left"] .jg-shell[data-drawer="true"] .jg-sidebar {
       visibility: visible;
       transform: translateX(0);
       transition: transform var(--motion-base) var(--motion-ease), visibility 0s linear 0s;
@@ -523,6 +539,11 @@
       --safe-right: 0px;
     }
 
+    :root[data-island-edge="left"] .jg-main {
+      grid-column: 2;
+      --safe-left: 0px;
+    }
+
     .jg-status-bar-frame {
       display: none;
     }
@@ -534,15 +555,28 @@
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      padding: calc(max(var(--safe-top), var(--jaeger-status-island-bottom, 0px)) + 10px) 0 calc(12px + var(--safe-bottom));
+      padding: calc(max(var(--safe-top), var(--jaeger-status-island-bottom, 0px)) + 12px) 0 calc(12px + var(--safe-bottom));
       z-index: 25;
+    }
+
+    /* Duo Cover Right Camera / Dynamic Island: push top icons below camera + clock + Live Activity & align on optical axis */
+    :root[data-island-edge="right"] .jg-cover-rail {
+      padding: var(--jg-island-clear-top, 246px) 10px calc(12px + var(--safe-bottom)) 2px;
+    }
+
+    /* Duo Cover Rotated 180deg Left Camera / Dynamic Island: flip rail to left column & clear camera + clock */
+    :root[data-island-edge="left"] .jg-cover-rail {
+      grid-column: 1;
+      padding: var(--jg-island-clear-top, 246px) 2px calc(12px + var(--safe-bottom)) 10px;
     }
   }
 
   /* Short Cover Landscape Modifier (height < 500px): Left Compact Circular Glass Rail + Full-Width Canvas */
   @media (max-height: 499px) and (max-width: 960px) {
     .jg-shell,
-    .jg-shell[data-sidebar-collapsed="true"] {
+    .jg-shell[data-sidebar-collapsed="true"],
+    :root[data-island-edge="left"] .jg-shell,
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"] {
       grid-template-columns: calc(52px + var(--safe-left)) minmax(0, 1fr);
       grid-template-rows: minmax(0, 1fr);
       background: var(--workspace-background);
@@ -561,6 +595,7 @@
       padding: calc(12px + var(--safe-top)) 12px calc(12px + var(--safe-bottom)) calc(12px + var(--safe-left));
       z-index: 60;
       border-right: 1px solid var(--border-subtle);
+      border-left: 0;
       visibility: visible;
       transform: translateX(0);
     }
@@ -574,7 +609,9 @@
       z-index: 50;
     }
 
-    .jg-cover-rail {
+    .jg-cover-rail,
+    :root[data-island-edge="right"] .jg-cover-rail,
+    :root[data-island-edge="left"] .jg-cover-rail {
       grid-column: 1;
       grid-row: 1;
       display: flex;
@@ -586,25 +623,121 @@
       z-index: 25;
     }
 
-    .jg-main {
+    .jg-main,
+    :root[data-island-edge="left"] .jg-main {
       grid-column: 2;
       grid-row: 1;
       margin: 0;
       border-radius: 0;
       border: 0;
-      padding-right: var(--safe-right);
+      padding: var(--safe-top) var(--safe-right) 0 0;
+    }
+
+    .jg-main > *,
+    :root[data-island-edge="left"] .jg-main > * {
+      --safe-top: 0px;
+      --safe-right: 0px;
+      --safe-left: 0px;
     }
   }
 
-  /* Internal Unfolded Duo / iPadOS WKWebView safe-area frame clearance:
-     Never add a full-height right gutter when --jaeger-status-trailing handles the top-right Duo corner island! */
+  /* Internal Unfolded Duo / iPadOS Hardware Camera & Dynamic Island Edge Adaptation (>= 600px & >= 500px):
+     - data-island-edge="right" (Duo unfolded default): dock Studio Icon Rail into the right camera column below
+       the clock/battery ring — eliminating the empty 88px right gutter and freeing +56px of workspace width!
+     - data-island-edge="left" (Duo unfolded rotated 180deg): keep Studio Rail on left and push icons below camera.
+     - data-island-edge="top" / "bottom" (Duo unfolded rotated 90deg portrait): inset top/bottom safe area cleanly. */
   @media (min-width: 600px) and (min-height: 500px) {
-    :root[data-jaeger-host="ios"] .jg-shell {
+    :root[data-jaeger-host="ios"] .jg-shell,
+    :root[data-island-edge="top"] .jg-shell,
+    :root[data-island-edge="bottom"] .jg-shell {
       box-sizing: border-box;
       padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
     }
-    :root[data-jaeger-host="ios"] .jg-shell[data-side-status="true"] {
-      padding-right: 0;
+
+    :root[data-island-edge="top"] .jg-main,
+    :root[data-island-edge="bottom"] .jg-main,
+    :root[data-jaeger-host="ios"] .jg-main {
+      --safe-top: 0px;
+      --safe-bottom: 0px;
+    }
+
+    /* Right-edge Duo Camera & Clock: dock .jg-sidebar into grid-column 2 below clock/ring */
+    :root[data-island-edge="right"] .jg-shell {
+      box-sizing: border-box;
+      padding: var(--safe-top) 0 var(--safe-bottom) var(--safe-left);
+      grid-template-columns: minmax(0, 1fr) max(var(--sidebar-expanded-w), calc(148px + var(--safe-right)));
+    }
+
+    :root[data-island-edge="right"] .jg-shell[data-sidebar-collapsed="true"] {
+      grid-template-columns: minmax(0, 1fr) var(--jg-island-col-w, max(var(--sidebar-collapsed-w), var(--safe-right)));
+    }
+
+    :root[data-island-edge="right"] .jg-main {
+      grid-column: 1;
+      margin: var(--jg-shell-inset) 0 var(--jg-shell-inset) var(--jg-shell-inset);
+      --safe-right: 0px;
+      --jaeger-status-trailing: 0px;
+    }
+
+    :root[data-island-edge="right"] .jg-sidebar {
+      grid-column: 2;
+      gap: 6px;
+      padding: var(--jg-island-clear-top, 170px) 24px 10px 8px;
+    }
+
+    :root[data-island-edge="right"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-sidebar {
+      padding: var(--jg-island-clear-top, 170px) 24px 10px 8px;
+    }
+
+    /* Left-edge Duo Camera & Clock (rotated 180deg): keep .jg-sidebar in grid-column 1 and push icons below camera */
+    :root[data-island-edge="left"] .jg-shell {
+      box-sizing: border-box;
+      padding: var(--safe-top) var(--safe-right) var(--safe-bottom) 0;
+      grid-template-columns: max(var(--sidebar-expanded-w), calc(148px + var(--safe-left))) minmax(0, 1fr);
+    }
+
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"] {
+      grid-template-columns: var(--jg-island-col-w, max(var(--sidebar-collapsed-w), var(--safe-left))) minmax(0, 1fr);
+    }
+
+    :root[data-island-edge="left"] .jg-main {
+      grid-column: 2;
+      --safe-left: 0px;
+    }
+
+    :root[data-island-edge="left"] .jg-sidebar {
+      grid-column: 1;
+      gap: 6px;
+      padding: var(--jg-island-clear-top, 170px) 8px 10px 24px;
+    }
+
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-sidebar {
+      padding: var(--jg-island-clear-top, 170px) 8px 10px 24px;
+    }
+
+    /* Compact vertical rhythm on side-camera rails so all 9 Studio icons fit below clock/battery with zero scroll */
+    :root[data-island-edge="right"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-sidebar-scroll,
+    :root[data-island-edge="right"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-nav-group,
+    :root[data-island-edge="right"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-sidebar-footer,
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-sidebar-scroll,
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-nav-group,
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-sidebar-footer {
+      gap: 4px;
+    }
+
+    :root[data-island-edge="right"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-nav-row,
+    :root[data-island-edge="left"] .jg-shell[data-sidebar-collapsed="true"]:not([data-drawer="true"]) .jg-nav-row {
+      width: 38px;
+      height: 36px;
+      min-height: 36px;
+    }
+
+    :root[data-island-edge="right"] .jg-status-bar-frame {
+      padding-right: 16px;
+    }
+
+    :root[data-island-edge="left"] .jg-status-bar-frame {
+      padding-left: 16px;
     }
   }
 
