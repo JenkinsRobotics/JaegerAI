@@ -151,7 +151,6 @@ def test_group_turn_partial_reply_followed_by_local_model_required_does_not_dupl
             instructions="", model_override="", aliases=("beta",), is_primary=False,
         )
         monkeypatch.setattr(gtr, "resolve_group_members", lambda *_a, **_kw: ([m1, m2], None))
-        monkeypatch.setattr(gtr, "select_group_responders", lambda _p, members: list(members))
 
         def _fake_resolve(_rt, member, **_kw):
             if member.member_id == "m1":
@@ -162,7 +161,7 @@ def test_group_turn_partial_reply_followed_by_local_model_required_does_not_dupl
         monkeypatch.setattr(gtr, "complete_model", lambda m, *_a, **_kw: m.complete())
 
         gen = rt.hub.open_generation(sid)
-        out = execute_group_turn(rt, sid, "Check status", gen, rt.hub)
+        out = execute_group_turn(rt, sid, "Check status", gen, rt.hub, responder_selector=lambda _p, members: list(members))
         assert out["ok"] is True
         assert out["group_messages_persisted"] is True
         assert len(out["group_replies"]) == 1

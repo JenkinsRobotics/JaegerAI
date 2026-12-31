@@ -373,6 +373,26 @@ class ConversationManager:
                 },
             )
 
+        # 2b. Explicit @mentions that match no active member -> no forced responders + clear unmatched signal
+        raw_mentions = [normalize_member_token(tok) for tok in MENTION_RE.findall(prompt or "")]
+        unmatched_mentions = [m for m in raw_mentions if m and m not in BROADCAST_MENTIONS]
+        if unmatched_mentions:
+            return TurnRoutingPlan(
+                effective_mode=effective_mode,
+                speaker_selection="unmatched_mention",
+                initial_speakers=[],
+                allow_followups=False,
+                max_followups=0,
+                max_rounds=0,
+                max_total_turns=0,
+                diagnostics={
+                    "mode": effective_mode,
+                    "trigger": "unmatched_mention",
+                    "unmatched_mentions": unmatched_mentions,
+                    "selected": [],
+                },
+            )
+
         # 3. Mention-only mode (or automatic participation OFF) without direct mention
         if effective_mode == "mention_only" or settings.speaker_selection == "mention_only" or not settings.auto_participation:
             lead = next((m for m in active_members if m.member_id.lower() == effective_leader), None)

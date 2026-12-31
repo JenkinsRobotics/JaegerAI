@@ -142,6 +142,20 @@ def test_select_group_responders_mentions_and_broadcast():
         "systems_principal",
         "reliability_auditor",
     ]
+    # Unmatched explicit @mentions must NOT silently fall through to all members
+    assert select_group_responders("@ghost check this", members) == []
+    # Mixed matched + unmatched @mentions route only to matched members
+    assert [m.member_id for m in select_group_responders("@rivet @ghost check this", members)] == [
+        "systems_principal",
+    ]
+    # ConversationManager.plan_turn also returns no forced responders plus an unmatched signal
+    from jaeger_gateway.group_settings import GroupRoomSettings
+    from jaeger_gateway.runtime_modules.group_conversation_manager import ConversationManager
+    unmatched_plan = ConversationManager().plan_turn("@ghost check this", members, settings=GroupRoomSettings())
+    assert unmatched_plan.initial_speakers == []
+    assert unmatched_plan.speaker_selection == "unmatched_mention"
+    assert unmatched_plan.diagnostics["trigger"] == "unmatched_mention"
+    assert unmatched_plan.diagnostics["unmatched_mentions"] == ["ghost"]
 
 
 def test_execute_group_turn_dispatches_all_members_and_persists_attribution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):

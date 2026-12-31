@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+
 import logging
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -147,7 +148,10 @@ def select_group_responders(
     *,
     max_responders: int = _DEFAULT_MAX_RESPONDERS,
 ) -> list[GroupMemberProfile]:
-    """Select group responders for direct @mentions, natural addressing, or broadcast roll-calls."""
+    """Select group responders for direct @mentions, natural addressing, or broadcast roll-calls.
+
+    Unmatched explicit @mentions return an empty list rather than silently waking every member.
+    """
     if not members:
         return []
     cap = max(1, min(int(max_responders), 12))
@@ -157,12 +161,12 @@ def select_group_responders(
     if addressed:
         return addressed[:cap]
     raw_mentions = [normalize_member_token(tok) for tok in MENTION_RE.findall(prompt or "")]
-    if any(m in BROADCAST_MENTIONS for m in raw_mentions):
+    mentions = [m for m in raw_mentions if m]
+    if any(m in BROADCAST_MENTIONS for m in mentions):
         return members[:cap]
+    if mentions:
+        return []
     return members[:cap]
-
-
-_DEFAULT_SELECT_GROUP_RESPONDERS = select_group_responders
 
 
 def _resolve_member_model(
@@ -584,6 +588,7 @@ def execute_group_turn(
     *,
     images: list[str] | None = None,
     metadata: Mapping[str, Any] | None = None,
+    responder_selector: Callable[[str, list[GroupMemberProfile]], Sequence[GroupMemberProfile]] | None = None,
 ) -> Mapping[str, Any]:
     """Execute a multi-agent turn for a group chat session via Universal ConversationManager."""
     run_ctx = ACTIVE_RUN_CONTEXT.get() or {}
@@ -684,8 +689,8 @@ def execute_group_turn(
         active_prompt, members, settings=settings, recent_messages=recent_msgs,
         reply_to=reply_to, mode_override=mode_override, leader_override=leader_override,
     )
-    if select_group_responders is not _DEFAULT_SELECT_GROUP_RESPONDERS:
-        plan = replace(plan, initial_speakers=list(select_group_responders(active_prompt, list(members))))
+    if responder_selector is not None:
+        plan = replace(plan, initial_speakers=list(responder_selector(active_prompt, list(members))))
     if plan.next_round_robin_cursor is not None:
         settings = save_group_room_settings(
             core_store, getattr(rt, "store", None), group_id=group_id, session_id=session_id,
@@ -710,7 +715,7 @@ def execute_group_turn(
         if locks is not None:
             return execute_locked_round_table(
                 rt, core_store=core_store, group_id=group_id, session_id=session_id, request_id=request_id,
-                generation=generation, hub=hub, locks=locks, rt_speakers=select_group_responders(active_prompt, members),
+                generation=generation, hub=hub, locks=locks, rt_speakers=list(responder_selector(active_prompt, list(members))) if responder_selector is not None else select_group_responders(active_prompt, members),
                 all_members=members, settings=settings, group_name=group_name, group_description=group_description,
                 owner_label=owner_label, primary_name=primary_name, effective_prompt=effective_prompt, raw_prompt=prompt,
                 reply_to=reply_to, workspace_path=workspace_path, stopped=stopped, persist_fn=_persist_attributed_reply,
