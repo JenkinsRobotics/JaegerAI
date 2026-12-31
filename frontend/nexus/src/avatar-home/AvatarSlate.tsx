@@ -2,14 +2,25 @@
 // Default Home experience — never gated behind a switch, requires zero camera permission,
 // and works with camera, live-vision, and people-recognition modules OFF.
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ChevronDown, Mic, Square } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Bot, ChevronDown, Mic, SlidersHorizontal, Square } from 'lucide-react';
 import type { Gateway } from '../gateway/types.ts';
 import type { Face } from '../agent.ts';
+import type { RuntimeSnapshot } from '../runtime/types.ts';
+import type { LiveVowels, Playing } from '../voice.ts';
 import { Vrm } from '../Vrm.tsx';
 import { StatusRing } from '../voice/StatusRing.tsx';
 import { voiceSessionStore, type VoiceSessionStore } from '../voice/voiceSessionStore.ts';
 import type { VoiceState } from '../voice/voiceSessionClient.ts';
+import {
+  avatarPackToFace,
+  characterToFace,
+  listAvatarPacks,
+  listCharacters,
+  resolveActiveCharacter,
+  type CharactersCatalogResponse,
+} from '../gateway/characters.ts';
+import { CharacterProfilesDrawer } from '../overview/CharacterProfilesDrawer.tsx';
 import {
   listLocalPortraitCharacters,
   setAvatarLoopCharacter,
@@ -30,16 +41,23 @@ import {
 import { CharacterPicker } from './CharacterPicker.tsx';
 import './avatar-home.css';
 
+const LazyStage = lazy(() => import('../Stage.tsx').then((m) => ({ default: m.Stage })));
+
 export interface AvatarSlateProps {
   gateway?: Gateway;
   navigate?: (id: string) => void;
   characters?: readonly AvatarManifestCharacter[];
   initialCharacterId?: string;
   voiceStore?: VoiceSessionStore;
+  runtime?: RuntimeSnapshot;
+  level?: () => number;
+  vowels?: () => LiveVowels;
+  playing?: () => Playing | null;
 }
 
-const EMPTY_PLAYING = () => null;
+const EMPTY_PLAYING = (): Playing | null => null;
 const ZERO_LEVEL = () => 0;
+const ZERO_VOWELS = (): LiveVowels => ({ aa: 0, ee: 0, ih: 0, oh: 0, ou: 0, energy: 0 });
 const CHARACTER_STORAGE_KEY = 'jaeger.avatarHome.character.v1';
 
 function readStoredCharacterId(): string | null {
@@ -137,11 +155,56 @@ function ProceduralPresence({
 }
 
 export function AvatarSlate({
+  navigate,
   characters: propCharacters,
   initialCharacterId,
   voiceStore = voiceSessionStore,
+  runtime,
+  level = ZERO_LEVEL,
+  vowels = ZERO_VOWELS,
+  playing = EMPTY_PLAYING,
 }: AvatarSlateProps) {
   const [localPortraits, setLocalPortraits] = useState<Awaited<ReturnType<typeof listLocalPortraitCharacters>>>([]);
+  const [vrmPacks, setVrmPacks] = useState<AvatarManifestCharacter[]>([]);
+  const [catalog, setCatalog] = useState<CharactersCatalogResponse | null>(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
+  const [profilesOpen, setProfilesOpen] = useState(false);
+  const [droidMode, setDroidMode] = useState(false);
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    try {
+      const [res, packs] = await Promise.all([
+        listCharacters().catch(() => null),
+        listAvatarPacks().catch(() => []),
+      ]);
+      if (res) setCatalog(res);
+      const packChars: AvatarManifestCharacter[] = packs
+        .map(avatarPackToFace)
+        .filter((f): f is Face => Boolean(f && f.model))
+        .map((f) => ({
+          id: `vrm-pack-${f.id}`,
+          name: f.name,
+          role: '3D VRM Pack',
+          default: false,
+          renderMode: 'vrm',
+          licenseBasis: 'User-installed local VRM pack',
+          creator: 'Local VRM',
+          vrmPath: f.model ?? null,
+          portraitUrl: null,
+          sourceVroidPath: null,
+          specialTermsParts: [],
+          sha256: null,
+        }));
+      setVrmPacks(packChars);
+      setCatalogError('');
+    } catch (err) {
+      setCatalogError(err instanceof Error ? err.message : 'Character profiles unavailable.');
+    } finally {
+      setCatalogLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (propCharacters && propCharacters.length > 0) return;
@@ -149,15 +212,19 @@ export function AvatarSlate({
     void listLocalPortraitCharacters().then((items) => {
       if (active && items.length > 0) setLocalPortraits(items);
     });
+    void loadCatalog();
     return () => {
       active = false;
     };
-  }, [propCharacters]);
+  }, [propCharacters, loadCatalog]);
 
   const characters = useMemo(() => {
     if (propCharacters && propCharacters.length > 0) return propCharacters;
-    return mergeLocalPortraitCharacters(getBundledCharacters(), localPortraits);
-  }, [propCharacters, localPortraits]);
+    const withPortraits = mergeLocalPortraitCharacters(getBundledCharacters(), localPortraits);
+    if (vrmPacks.length === 0) return withPortraits;
+    const seen = new Set(withPortraits.map((c) => c.id));
+    return [...withPortraits, ...vrmPacks.filter((p) => !seen.has(p.id))];
+  }, [propCharacters, localPortraits, vrmPacks]);
 
   const [selectedId, setSelectedId] = useState<string>(() => {
     const preferred = initialCharacterId ?? readStoredCharacterId();
@@ -328,22 +395,61 @@ export function AvatarSlate({
           <ChevronDown size={14} aria-hidden="true" className="jg-avatar-switcher-caret" />
         </button>
 
-        <div className="jg-avatar-slate-status">
-          <StatusRing
-            state={effectiveState}
-            duplex={voiceSnap.duplex}
-            teammateId={selected.id === 'jaeger' ? null : selected.name}
-          />
+        <div className="jg-avatar-slate-top-actions">
+          <button
+            type="button"
+            className="jg-avatar-mode-btn"
+            aria-pressed={droidMode}
+            title="Toggle Droid Face"
+            aria-label="Toggle Droid Face"
+            onClick={() => setDroidMode((prev) => !prev)}
+          >
+            <Bot size={15} aria-hidden="true" />
+            <span className="jg-avatar-mode-label">Droid</span>
+          </button>
+
+          <button
+            type="button"
+            className="jg-avatar-mode-btn"
+            title="Personalities and Faces"
+            aria-label="Personalities and Faces"
+            onClick={() => setProfilesOpen(true)}
+          >
+            <SlidersHorizontal size={15} aria-hidden="true" />
+            <span className="jg-avatar-mode-label">Profiles</span>
+          </button>
+
+          <div className="jg-avatar-slate-status">
+            <StatusRing
+              state={effectiveState}
+              duplex={voiceSnap.duplex}
+              teammateId={selected.id === 'jaeger' ? null : selected.name}
+            />
+          </div>
         </div>
       </header>
 
       <div className="jg-avatar-slate-stage">
-        {vrmFace ? (
+        {droidMode ? (
+          <Suspense fallback={<ProceduralPresence character={selected} state={effectiveState} />}>
+            <LazyStage
+              look={characterToFace(resolveActiveCharacter(catalog), selected.name)}
+              mood={effectiveState === 'speaking' ? 'happy' : 'calm'}
+              level={level}
+              vowels={vowels}
+              playing={playing}
+              action={runtime?.avatarAction ?? null}
+              affect={runtime?.avatarAffect ?? null}
+              hud={runtime?.avatarHud ?? null}
+              offline={runtime?.connection === 'offline'}
+            />
+          </Suspense>
+        ) : vrmFace ? (
           <Vrm
             face={vrmFace}
             mood={effectiveState === 'speaking' ? 'happy' : 'calm'}
-            level={ZERO_LEVEL}
-            playing={EMPTY_PLAYING}
+            level={level}
+            playing={playing}
           />
         ) : renderMode === 'portrait' ? (
           <PortraitPresence character={selected} state={effectiveState} />
@@ -396,6 +502,19 @@ export function AvatarSlate({
         onSelect={handleSelectCharacter}
         onClose={() => setPickerOpen(false)}
         triggerRef={pickerTriggerRef}
+      />
+
+      <CharacterProfilesDrawer
+        open={profilesOpen}
+        catalog={catalog}
+        loading={catalogLoading}
+        error={catalogError}
+        onClose={() => setProfilesOpen(false)}
+        onRefresh={loadCatalog}
+        onOpenAgents={() => {
+          setProfilesOpen(false);
+          navigate?.('agents');
+        }}
       />
     </section>
   );

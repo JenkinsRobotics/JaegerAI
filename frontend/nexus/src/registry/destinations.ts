@@ -41,11 +41,10 @@ export type DestinationDef = {
  * Market lives under More / Add-ons.
  */
 export const CORE_DESTINATIONS: readonly DestinationDef[] = [
-  { id: 'home', label: 'Home', tier: 'core', icon: 'home', description: 'Objectives, attention and system health' },
+  { id: 'home', label: 'Home', tier: 'core', icon: 'home', description: 'Live presence, Droid face, personalities, and daily brief' },
   { id: 'chat', label: 'Chats', phoneLabel: 'Chat', tier: 'core', icon: 'message', description: 'Primary conversations and workspace' },
   { id: 'agents', label: 'Agents', tier: 'core', icon: 'robot', description: 'Manage Jaeger agents, roles, and memory' },
-  { id: 'work', label: 'Work', tier: 'core', icon: 'briefcase', description: 'Board, projects & plans, routines, inbox, and activity' },
-  { id: 'library', label: 'Library', phoneLabel: 'Research', tier: 'core', icon: 'file', description: 'Knowledge, research, docs, and files' },
+  { id: 'work', label: 'Artifacts', phoneLabel: 'Artifacts', tier: 'core', icon: 'briefcase', description: 'Things being created and created assets, plans, routines, and knowledge' },
 ];
 
 /**
@@ -84,7 +83,7 @@ export function findDestination(id: string): DestinationDef | undefined {
 export function resolveDestinationId(raw: string): string {
   if (raw === 'mac' || raw === 'system') return 'machine';
   if (raw === 'jaeger') return 'chat';
-  if (raw === 'memory-wiki' || raw === 'research') return 'library';
+  if (raw === 'library' || raw === 'memory-wiki' || raw === 'research' || raw === 'artifacts') return 'work';
   if (raw === 'automations' || raw === 'routines' || raw === 'inbox') return 'work';
   if (raw === 'connections') return 'settings';
   if (raw === 'studio' || raw === 'creator' || raw === 'creative' || raw === 'developer' || raw === 'robotics') return 'home';
@@ -93,8 +92,8 @@ export function resolveDestinationId(raw: string): string {
   return found.routesTo ?? found.id;
 }
 
-/** Locked 5-slot phone matrix: Chat / Agents / Work / Research (library) / More. */
-export const PHONE_DEFAULTS = ['chat', 'agents', 'work', 'library', 'more'] as const;
+/** Locked 5-slot phone matrix: Home / Chat / Agents / Artifacts / More. */
+export const PHONE_DEFAULTS = ['home', 'chat', 'agents', 'work', 'more'] as const;
 export const PHONE_CHOICES: readonly DestinationDef[] = [
   ...ALL_DESTINATIONS.filter((d) => !d.routesTo),
   { id: 'more', label: 'More', tier: 'footer', icon: 'more' },

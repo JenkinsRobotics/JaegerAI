@@ -165,7 +165,7 @@ function App() {
   const [chatRequest, setChatRequest] = useState<{ sid?: string } | undefined>(undefined);
   const [settingsRequest, setSettingsRequest] = useState<{ tab: string }>({ tab: '' });
   const [footerTarget, setFooterTarget] = useState<Target | null>(null);
-    const [workTab, setWorkTab] = useState<WorkTabId>('board');
+    const [workTab, setWorkTab] = useState<WorkTabId>('artifacts');
   const [statusSheetOpen, setStatusSheetOpen] = useState(false);
   const [statusSheetSection, setStatusSheetSection] = useState<StatusSheetSection>('overview');
   const [macTab, setMacTab] = useState<'monitor' | 'droid' | 'stack'>('monitor');
@@ -397,6 +397,16 @@ function App() {
       runtime.navigate('settings');
       return;
     }
+    if (rawId === 'library' || rawId === 'research') {
+      setWorkTab('library');
+      runtime.navigate('work');
+      return;
+    }
+    if (rawId === 'artifacts') {
+      setWorkTab('artifacts');
+      runtime.navigate('work');
+      return;
+    }
     if (rawId === 'routines' || rawId === 'automations') {
       setWorkTab('routines');
       runtime.navigate('work');
@@ -475,7 +485,14 @@ function App() {
       return (
         <div className="jg-page-scroll">
           <Suspense fallback={<p role="status">Loading Home…</p>}>
-            <Home gateway={gateway} navigate={navigate} />
+            <Home
+              gateway={gateway}
+              navigate={navigate}
+              runtime={snap}
+              level={speaker.level}
+              vowels={speaker.vowels}
+              playing={speaker.current}
+            />
           </Suspense>
         </div>
       );

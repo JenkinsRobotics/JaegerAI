@@ -11,7 +11,7 @@ import { ADD_MENU_PANELS, DOCKABLE_PANELS, PANEL_REGISTRY, isValidPanelId } from
 import { COMMAND_REGISTRY } from './commands.ts';
 
 test('core navigation is clean and duplicate aliases / empty launcher stubs are removed', () => {
-  assert.deepEqual(CORE_DESTINATIONS.map((d) => d.id), ['home', 'chat', 'agents', 'work', 'library']);
+  assert.deepEqual(CORE_DESTINATIONS.map((d) => d.id), ['home', 'chat', 'agents', 'work']);
   assert.equal(SECONDARY_DESTINATIONS.length, 0, 'Duplicate aliases Jaeger and Memory Wiki must be removed');
   assert.ok(!ADDON_DESTINATIONS.some((d) => d.id === 'work'));
   for (const dead of ['robotics', 'creative', 'developer']) {
@@ -21,22 +21,24 @@ test('core navigation is clean and duplicate aliases / empty launcher stubs are 
   for (const d of ADDON_DESTINATIONS) assert.equal(resolveDestinationId(sidebarKey(d.id)), d.id);
   // Deep-link backward compatibility
   assert.equal(resolveDestinationId('jaeger'), 'chat');
-  assert.equal(resolveDestinationId('memory-wiki'), 'library');
-  assert.equal(resolveDestinationId('research'), 'library');
+  assert.equal(resolveDestinationId('library'), 'work');
+  assert.equal(resolveDestinationId('artifacts'), 'work');
+  assert.equal(resolveDestinationId('memory-wiki'), 'work');
+  assert.equal(resolveDestinationId('research'), 'work');
   assert.equal(resolveDestinationId('routines'), 'work');
   assert.equal(resolveDestinationId('inbox'), 'work');
   assert.equal(resolveDestinationId('connections'), 'settings');
 });
 
-test('phone matrix defaults to Chat / Agents / Work / Research / More and rejects corrupt preferences', () => {
+test('phone matrix defaults to Home / Chat / Agents / Artifacts / More and rejects corrupt preferences', () => {
   const defaults = phoneTabs(null);
-  assert.deepEqual(defaults.map((d) => d.id), ['chat', 'agents', 'work', 'library', 'more']);
-  assert.deepEqual(defaults.map((d) => d.phoneLabel ?? d.label), ['Chat', 'Agents', 'Work', 'Research', 'More']);
+  assert.deepEqual(defaults.map((d) => d.id), ['home', 'chat', 'agents', 'work', 'more']);
+  assert.deepEqual(defaults.map((d) => d.phoneLabel ?? d.label), ['Home', 'Chat', 'Agents', 'Artifacts', 'More']);
 
   const custom = ['more', 'home', 'work', 'agents', 'chat'];
   assert.deepEqual(phoneTabs(custom).map((d) => d.id), custom);
-  for (const bad of [null, [], [...custom, 'library'], ['chat', ...custom.slice(1)], ['more', 'more', ...custom.slice(2)], ['more', 'bogus', ...custom.slice(2)]]) {
-    assert.deepEqual(phoneTabs(bad).map((d) => d.id), ['chat', 'agents', 'work', 'library', 'more']);
+  for (const bad of [null, [], [...custom, 'office'], ['chat', ...custom.slice(1)], ['more', 'more', ...custom.slice(2)], ['more', 'bogus', ...custom.slice(2)]]) {
+    assert.deepEqual(phoneTabs(bad).map((d) => d.id), ['home', 'chat', 'agents', 'work', 'more']);
   }
 });
 
@@ -45,7 +47,7 @@ test('All destinations and panels have unique IDs and valid definitions', () => 
   assert.equal(new Set(destIds).size, destIds.length, 'destination IDs must be unique');
   assert.equal(resolveDestinationId('mac'), 'machine');
   assert.equal(resolveDestinationId('unknown-route'), 'chat');
-  assert.equal(findDestination('work')?.label, 'Work');
+  assert.equal(findDestination('work')?.label, 'Artifacts');
 
   const panelIds = PANEL_REGISTRY.map((p) => p.id);
   assert.equal(new Set(panelIds).size, panelIds.length, 'panel IDs must be unique');

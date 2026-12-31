@@ -11,6 +11,7 @@ import { useLiveWorkFeed } from '../../work/useLiveWorkFeed.ts';
 import { TabBar, type TabItem } from '../../ui/TabBar.tsx';
 import { ViewEmptyState, ViewErrorState, ViewLoadingState } from '../../ui/ViewState.tsx';
 import { IdentityEditor } from '../native-identity.tsx';
+import { AgentCharacterPicker } from '../AgentCharacterPicker.tsx';
 import { AgentHistory } from '../AgentHistory.tsx';
 import { AgentMemoryTab } from '../AgentMemoryTab.tsx';
 import { TeamPanel } from '../specialist.tsx';
@@ -538,8 +539,13 @@ export function TeammateManager({ gateway, go, refreshSignal = 0 }: TeammateMana
                 ariaLabel="Teammate detail sections"
               />
 
-              {detailTab === 'identity' && gateway.navigation?.agentIdentity ? (
-                <IdentityEditor key={selected.teammate_id} id={selected.teammate_id} request={gateway.navigation.agentIdentity} />
+              {detailTab === 'identity' ? (
+                <>
+                  <AgentCharacterPicker onOpenHome={() => go('home')} />
+                  {gateway.navigation?.agentIdentity ? (
+                    <IdentityEditor key={selected.teammate_id} id={selected.teammate_id} request={gateway.navigation.agentIdentity} />
+                  ) : null}
+                </>
               ) : detailTab === 'settings' ? (
                 <form className="jg-agents-form" onSubmit={(e) => void handleSaveSettings(e)}>
                   <label>
