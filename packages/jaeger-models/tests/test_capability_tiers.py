@@ -82,7 +82,7 @@ def test_private_only_and_local_routine_fail_closed_without_local_model() -> Non
         primary="openai:gpt-5",
         background="anthropic:claude-haiku-4-5",
         coding_model="openai:gpt-5-codex",
-        fallback="openrouter:meta/llama-3",
+        fallback="openrouter:qwen/qwen3-8b",
         jev_local_model="",
     )
     with pytest.raises(PermissionError, match="private-only"):
@@ -94,9 +94,9 @@ def test_private_only_and_local_routine_fail_closed_without_local_model() -> Non
 def test_private_only_can_use_available_local_models() -> None:
     cloud_only = HybridRoutingConfig(primary="openai:gpt-5")
     po = resolve_capability_tier(
-        "private-only", cloud_only, available_local_models=("ollama:llama3.2:3b",),
+        "private-only", cloud_only, available_local_models=("ollama:qwen3:4b",),
     )
-    assert po.model_id == "ollama:llama3.2:3b"
+    assert po.model_id == "ollama:qwen3:4b"
     assert po.local_only is True
 
 

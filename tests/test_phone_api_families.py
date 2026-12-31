@@ -65,7 +65,7 @@ def _build_test_app(tmp_path: Path):
                     "capabilities": {"vision": False, "tools": True},
                 },
                 {
-                    "id": "gguf:llama-3.2",
+                    "id": "gguf:qwen3-1.7b",
                     "provider": "gguf",
                     "provider_label": "GGUF Local",
                     "chat_capable": True,
@@ -140,16 +140,16 @@ async def test_model_family_all_seven_doors(tmp_path: Path):
         assert any(p["slug"] == "gguf" for p in opts["providers"])
 
         rec = await (await client.get("/api/model/recommended-default?provider=gguf", headers=headers)).json()
-        assert rec == {"provider": "gguf", "model": "llama-3.2", "free_tier": None}
+        assert rec == {"provider": "gguf", "model": "qwen3-1.7b", "free_tier": None}
 
         set_resp = await client.post(
             "/api/model/set",
             headers=headers,
-            json={"scope": "main", "provider": "gguf", "model": "llama-3.2"},
+            json={"scope": "main", "provider": "gguf", "model": "qwen3-1.7b"},
         )
         assert set_resp.status == 200
         info2 = await (await client.get("/api/model/info", headers=headers)).json()
-        assert info2["provider"] == "gguf" and info2["model"] == "llama-3.2"
+        assert info2["provider"] == "gguf" and info2["model"] == "qwen3-1.7b"
 
         set_aux = await client.post(
             "/api/model/set",
@@ -171,12 +171,12 @@ async def test_model_family_all_seven_doors(tmp_path: Path):
             json={
                 "enabled": True,
                 "reference_models": [{"provider": "omlx", "model": "qwen3-coder"}],
-                "aggregator": {"provider": "gguf", "model": "llama-3.2"},
+                "aggregator": {"provider": "gguf", "model": "qwen3-1.7b"},
             },
         )
         assert good_moa.status == 200
         moa1 = await (await client.get("/api/model/moa", headers=headers)).json()
-        assert moa1["enabled"] is True and moa1["aggregator"]["model"] == "llama-3.2"
+        assert moa1["enabled"] is True and moa1["aggregator"]["model"] == "qwen3-1.7b"
 
 
 @pytest.mark.asyncio

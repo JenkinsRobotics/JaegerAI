@@ -91,10 +91,10 @@ def test_google_prefix_routes_to_gemini_not_ollama(monkeypatch):
 
 
 def test_optional_providers_classified_correctly_for_preflight_and_local_backend():
-    assert infer_provider_key("groq:llama-3.3-70b") == "groq"
+    assert infer_provider_key("groq:qwen3-32b") == "groq"
     assert infer_provider_key("nous:hermes-3-70b") == "nous"
     assert infer_provider_key("google-ai-ultra:gemini-4-neon") == "google-ai-ultra"
-    assert infer_local_model_backend("groq:llama-3.3-70b") is None
+    assert infer_local_model_backend("groq:qwen3-32b") is None
     assert infer_local_model_backend("lmstudio:qwen3") == "lmstudio"
 
 

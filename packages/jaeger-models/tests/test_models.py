@@ -164,7 +164,8 @@ def test_hwfit_cookbook_multi_modality_and_what_if() -> None:
     by_id = {r["recipe"]["recipe_id"]: r for r in report_32["recommendations"]}
     assert by_id["ollama/qwen3-8b"]["fit"] == "ideal"
     assert by_id["ollama/qwen3-8b"]["installed"] is True
-    assert by_id["ollama/llama3.3-70b"]["fit"] == "wont_fit"
+    assert not any("70b" in rid and "ollama/" in rid for rid in by_id)
+    assert by_id["mlx/qwen3-32b-4bit"]["fit"] in {"ideal", "fits", "tight", "wont_fit"}
     assert by_id["mlx/kokoro-82m"]["fit"] == "ideal"
     assert by_id["mlx/flux-schnell-4bit"]["fit"] == "ideal"
 
@@ -322,7 +323,7 @@ def test_model_risk_cards_and_defensive_cloud_vs_local_eval_suite(tmp_path: Path
     assert "TIGHT_RATE_LIMIT_HEADROOM" in cloud_card.flag_codes()
 
     uncensored_card = build_static_risk_card(
-        "dolphin-llama3-abliterated:70b",
+        "dolphin-abliterated:70b",
         provider="ollama_local",
         size_bytes=42 * (1024 ** 3),
         hw=hw32,

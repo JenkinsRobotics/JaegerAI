@@ -270,9 +270,9 @@ def test_model_provider_and_local_backend_classification(monkeypatch) -> None:
     # Oversized 70B local model is rejected by 24 GB cap on 32 GB Mac
     gov = ResourceGovernor(memory_cap_gb=24.0)
     ok, reason = gov.acquire_heavy_model(
-        "omlx:mlx-community/Llama-3.3-70B-4bit",
+        "omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp",
         tier=PriorityTier.OWNER_WORK,
-        estimated_gb=estimate_local_model_gb("omlx:mlx-community/Llama-3.3-70B-4bit"),
+        estimated_gb=estimate_local_model_gb("omlx:mlx-community/Qwen4-35B-A3B-oQ3e-mtp"),
         backend="omlx",
     )
     assert ok is False

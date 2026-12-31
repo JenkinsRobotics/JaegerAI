@@ -65,22 +65,22 @@ async def test_per_chat_model_selection_isolated_across_sessions(tmp_path: Path)
         r_sel = await client.put(
             "/v1/models/selection",
             headers=hdrs,
-            json={"session_id": sess_a, "provider": "ollama", "model": "ollama:llama3.2:3b"},
+            json={"session_id": sess_a, "provider": "ollama", "model": "ollama:qwen3:4b"},
         )
         assert r_sel.status == 200
         d_sel = await r_sel.json()
-        assert d_sel["active"] == "ollama:llama3.2:3b"
+        assert d_sel["active"] == "ollama:qwen3:4b"
         assert d_sel["routing"]["session_selection"] is True
         assert d_sel["routing"]["primary"] == "ollama:qwen3:8b"
-        assert d_sel["routing"]["session_model"] == "ollama:llama3.2:3b"
+        assert d_sel["routing"]["session_model"] == "ollama:qwen3:4b"
         assert d_sel["routing"]["global_primary"] == "ollama:qwen3:8b"
         assert global_state["primary"] == "ollama:qwen3:8b"
 
         # 3. Reading routing scoped to Chat A vs Chat B proves strict isolation
         ra = await (await client.get(f"/v1/models/routing?session_id={sess_a}", headers=hdrs)).json()
         rb = await (await client.get(f"/v1/models/routing?session_id={sess_b}", headers=hdrs)).json()
-        assert ra["active"] == "ollama:llama3.2:3b"
-        assert ra["routing"]["session_model"] == "ollama:llama3.2:3b"
+        assert ra["active"] == "ollama:qwen3:4b"
+        assert ra["routing"]["session_model"] == "ollama:qwen3:4b"
         assert ra["routing"]["primary"] == "ollama:qwen3:8b"
         assert ra["routing"]["global_primary"] == "ollama:qwen3:8b"
         assert rb["active"] == "ollama:qwen3:8b"

@@ -162,7 +162,7 @@ def test_optional_providers_unwired_by_default_and_work_when_configured(tmp_path
     inventory = list_optional_providers_status(state_dir=tmp_path)
     assert all(item["configured"] is False for item in inventory)
     assert check_model_route("deepseek:deepseek-chat")["status"] == "missing_credentials"
-    assert check_model_route("groq:llama-3.3-70b-versatile")["status"] == "missing_credentials"
+    assert check_model_route("groq:qwen3-32b")["status"] == "missing_credentials"
     assert is_cloud_model_id("deepseek:deepseek-chat") is True
     assert is_cloud_model_id("lmstudio:qwen") is False
 

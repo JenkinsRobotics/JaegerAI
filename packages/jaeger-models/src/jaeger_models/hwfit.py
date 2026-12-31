@@ -146,19 +146,6 @@ BUILTIN_COOKBOOK: tuple[ModelRecipe, ...] = (
         tags=("mlx", "reasoning", "heavy"),
         notes="Native Apple Silicon Metal inference via MLX; max 1 heavy model resident.",
     ),
-    ModelRecipe(
-        recipe_id="ollama/llama3.3-70b",
-        name="Llama 3.3 70B (Q4_K_M)",
-        modality="llm",
-        runtime="ollama",
-        pull_ref="llama3.3:70b",
-        quantization="Q4_K_M",
-        weights_gb=42.5,
-        kv_per_8k_gb=2.2,
-        default_ctx=32_768,
-        tags=("heavy", "64gb+"),
-        notes="Requires 64 GB+ unified RAM or dual-GPU server.",
-    ),
     # --- Local Vision / VLMs ---
     ModelRecipe(
         recipe_id="ollama/qwen2.5vl-7b",

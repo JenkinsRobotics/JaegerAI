@@ -205,7 +205,7 @@ source_url = "https://huggingface.co/mlx-community/Ministral-3-3B-Instruct-2512-
 spdx_license = "Apache-2.0"
 commercial_use = true
 distribution = "runtime-download"
-evidence = "Upstream mistralai/Ministral-3-3B-Instruct-2512 (sha d07744a1b6, cardData.license=apache-2.0) and MLX conversion mlx-community/Ministral-3-3B-Instruct-2512-4bit (sha a962dcb09e, cardData.license=apache-2.0); replaces Llama 3.2 3B."
+evidence = "Upstream mistralai/Ministral-3-3B-Instruct-2512 (sha d07744a1b6, cardData.license=apache-2.0) and MLX conversion mlx-community/Ministral-3-3B-Instruct-2512-4bit (sha a962dcb09e, cardData.license=apache-2.0); replaces the previous compact 3B instruct entry."
 
 [[asset]]
 id = "mlx-community/Ministral-3-14B-Instruct-2512-4bit"
@@ -216,7 +216,7 @@ source_url = "https://huggingface.co/mlx-community/Ministral-3-14B-Instruct-2512
 spdx_license = "Apache-2.0"
 commercial_use = true
 distribution = "runtime-download"
-evidence = "Upstream mistralai/Ministral-3-14B-Instruct-2512 (sha d5c22c88d8, cardData.license=apache-2.0) and MLX conversion mlx-community/Ministral-3-14B-Instruct-2512-4bit (sha 95b6f34547, cardData.license=apache-2.0); multimodal default for 16 GB+ Macs replacing Gemma 3 12B."
+evidence = "Upstream mistralai/Ministral-3-14B-Instruct-2512 (sha d5c22c88d8, cardData.license=apache-2.0) and MLX conversion mlx-community/Ministral-3-14B-Instruct-2512-4bit (sha 95b6f34547, cardData.license=apache-2.0); multimodal default for 16 GB+ Macs replacing the previous 12B multimodal entry."
 
 [[asset]]
 id = "openai/whisper-base.en"
@@ -238,7 +238,7 @@ source_url = "https://huggingface.co/openai/whisper-tiny.en"
 spdx_license = "MIT"
 commercial_use = true
 distribution = "runtime-download"
-evidence = "Upstream openai/whisper MIT license (https://github.com/openai/whisper/blob/main/LICENSE; HF card openai/whisper-tiny.en sha 87c7102498 lists Apache-2.0); wake-word model replacing Parakeet CC-BY-4.0."
+evidence = "Upstream openai/whisper MIT license (https://github.com/openai/whisper/blob/main/LICENSE; HF card openai/whisper-tiny.en sha 87c7102498 lists Apache-2.0); wake-word model replacing the previous CC-BY-4.0 keyword model."
 
 [[asset]]
 id = "UsefulSensors/moonshine"

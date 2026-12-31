@@ -50,33 +50,33 @@ def test_cc_by_non_commercial_and_denied_assets_fail(tmp_path: Path) -> None:
         """schema_version = 1
 
 [[asset]]
-id = "mlx-community/parakeet-tdt-0.6b-v2"
-name = "Parakeet"
+id = "example/denied-cc-by-4-stt"
+name = "Denied CC-BY STT"
 kind = "stt-model"
 version = "1.0"
-source_url = "https://huggingface.co/mlx-community/parakeet-tdt-0.6b-v2"
+source_url = "https://example.com/denied-cc-by-4-stt"
 spdx_license = "CC-BY-4.0"
 commercial_use = true
 distribution = "runtime-download"
 evidence = "HF card"
 
 [[asset]]
-id = "kyutai/stt-1b-en_fr"
-name = "Kyutai STT"
+id = "example/denied-cc-by-3-stt"
+name = "Denied CC-BY STT 3"
 kind = "stt-model"
 version = "1.0"
-source_url = "https://huggingface.co/kyutai/stt-1b-en_fr"
+source_url = "https://example.com/denied-cc-by-3-stt"
 spdx_license = "CC-BY-3.0"
 commercial_use = true
 distribution = "runtime-download"
 evidence = "HF card"
 
 [[asset]]
-id = "mlx-community/Llama-3.2-3B-Instruct-4bit"
-name = "Llama 3.2"
+id = "example/denied-restricted-3b"
+name = "Denied restricted 3B"
 kind = "llm-model"
 version = "1.0"
-source_url = "https://huggingface.co/mlx-community/Llama-3.2-3B-Instruct-4bit"
+source_url = "https://example.com/denied-restricted-3b"
 spdx_license = "llama3.2"
 commercial_use = false
 distribution = "runtime-download"
@@ -98,9 +98,9 @@ evidence = "Upstream GPL-3.0"
     _, findings = cal.validate_manifest(manifest, policy, repo_root=None, check_code_coverage=False)
     by_id = {f.asset_id for f in findings}
     assert by_id == {
-        "mlx-community/parakeet-tdt-0.6b-v2",
-        "kyutai/stt-1b-en_fr",
-        "mlx-community/Llama-3.2-3B-Instruct-4bit",
+        "example/denied-cc-by-4-stt",
+        "example/denied-cc-by-3-stt",
+        "example/denied-restricted-3b",
         "espeak-ng",
     }
 

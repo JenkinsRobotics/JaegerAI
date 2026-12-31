@@ -269,7 +269,7 @@ async def test_model_options_preserves_full_effort_ladder_and_router_reads_per_m
             ("codex:gpt-6-astra", "xhigh"),
             ("anthropic:claude-opus-4", "max"),
             ("ollama:qwen3:8b", "minimal"),
-            ("ollama:llama3:8b", "none"),
+            ("ollama:qwen2.5:7b", "none"),
             ("gemini:gemini-3-pro", "ultra"),
         ):
             prov = model_id.split(":", 1)[0]
