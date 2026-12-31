@@ -29,9 +29,10 @@ class CannedKnowledge:
 
 
 def _scheduler(store, board, wiki, readers, *, model=None, config=None, index=None):
+    # Pin triage clock to 2026-12-16T23:00:00Z (30m after fixture mail Date header) so 14-day cutoff never drifts with calendar date.
     return IntakeScheduler(
         store,
-        triage=TriageEngine(store, client=model or CannedKnowledge()),
+        triage=TriageEngine(store, client=model or CannedKnowledge(), clock=lambda: 1_797_462_000.0),
         actions=ActionSink(store, board),
         knowledge=KnowledgeWriter(store, wiki),
         readers=readers,

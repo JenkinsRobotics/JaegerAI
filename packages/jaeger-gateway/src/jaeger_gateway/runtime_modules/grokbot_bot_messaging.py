@@ -160,10 +160,17 @@ def send_async_bot_message(
     from . import grokbot_team_service as team
 
     MAX_BOT_EXCHANGE_HOPS = team.MAX_BOT_EXCHANGE_HOPS
-    src = str(source_bot_id or "chief").strip().lower()
-    dst = str(target_bot_id or "").strip().lower()
+    src = str(source_bot_id or "chief").strip().lstrip("@").lower() or "chief"
+    dst = str(target_bot_id or "").strip().lstrip("@").lower()
     if not dst:
         raise RoutineError("bad_input", "target_bot_id is required.", status=400)
+    primary_name = str(getattr(getattr(rt, "identity", None), "name", "") or "").strip().lower()
+    primary_aliases = {"chief", "jaeger", "ares", "primary"} | ({primary_name} if primary_name else set())
+    roster = getattr(rt, "bot_roster", None)
+    if dst in primary_aliases and (roster is None or roster.get(dst) is None):
+        dst = "chief"
+    if src in primary_aliases and (roster is None or roster.get(src) is None):
+        src = "chief"
     cap = MAX_BOT_EXCHANGE_HOPS
     if max_hops is not None:
         cap = max(1, min(int(max_hops), MAX_BOT_EXCHANGE_HOPS))

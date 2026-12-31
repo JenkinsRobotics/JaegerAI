@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 PROVENANCE_FILENAME = "build-provenance.json"
 PROVENANCE_SCHEMA_VERSION = "1.0"
-DEFAULT_BASELINE_NAME = "JaegerAI 0.0.9 — Engineering Qualification Baseline"
+DEFAULT_BASELINE_NAME = "JaegerAI 0.1.0-rc.1 — Qualified Release Candidate"
 
 
 def _sha256_file(path: Path) -> str | None:

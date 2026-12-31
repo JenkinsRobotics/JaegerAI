@@ -96,3 +96,10 @@ def test_hard_stop_after_tool_batch_never_calls_model_again(tmp_path: Path) -> N
     out = loop.run_turn("run tests", max_steps=5, max_tool_calls=4, cancel_scope=cancel)
     assert model.calls == 1, f"Expected immediate hard stop with 1 model call, got {model.calls}"
     assert out["verdict"] == "loop_halted"
+
+
+def test_test_mentions_do_not_verify(tmp_path: Path) -> None:
+    for cmd in ("echo pytest", "pytest --collect-only", "pytest && true"):
+        receipt = TurnVerificationReceipt(workspace=tmp_path)
+        receipt.record_tool("shell", {"command": cmd}, ok=True, returncode=0)
+        assert not receipt.unit_tests_passed, cmd

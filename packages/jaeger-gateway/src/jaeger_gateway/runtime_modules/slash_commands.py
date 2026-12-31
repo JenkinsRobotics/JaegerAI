@@ -46,7 +46,7 @@ def _handle_status(*, rt: Any = None, store: Any = None, session_id: str = MAIN_
             sessions_count = 0
     if rt is None:
         info = {"backend": "jaeger", "sessions_count": sessions_count, "pid": os.getpid()}
-        return f"JaegerAI Gateway is online (modular-standalone, 0.0.9, pid `{os.getpid()}`) · {sessions_count} session(s) stored.", {"status": info}
+        return f"JaegerAI Gateway is online (modular-standalone, 0.1.0, pid `{os.getpid()}`) · {sessions_count} session(s) stored.", {"status": info}
     autonomy = getattr(getattr(rt, "_autonomy_mode", None), "value", str(getattr(rt, "_autonomy_mode", "unknown")))
     sandbox = getattr(getattr(rt, "sandbox", None), "name", "unknown")
     uptime_s = max(0, int(time.time() - float(getattr(rt, "_started_at", time.time()))))

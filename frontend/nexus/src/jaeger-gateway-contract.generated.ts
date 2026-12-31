@@ -96,6 +96,45 @@ export interface GatewayReadyPayload {
   capabilities?: Array<string>;
 }
 
+export interface GroupReactionPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  group_id?: string;
+  message_id: string;
+  actor_id?: string;
+  reactions?: Array<Record<string, unknown>>;
+}
+
+export interface GroupSettingsUpdatedPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  group_id?: string;
+  settings?: Record<string, unknown>;
+}
+
+export interface GroupSpeakerCompletedPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  sender_id: string;
+  sender_name?: string;
+  sender_role?: string;
+  model_id?: string;
+  hop_count?: number;
+  consensus?: boolean;
+  content: string;
+}
+
+export interface GroupTypingPayload {
+  session_id: string;
+  request_id?: string;
+  execution_generation?: number;
+  mode?: string;
+  typing_agents?: Array<Record<string, unknown>>;
+}
+
 export interface MessageCompletePayload {
   session_id: string;
   request_id: string;
@@ -423,6 +462,8 @@ export interface ToolCompletePayload {
   output_preview?: string;
   error?: string | null;
   duration_ms?: number;
+  sender_id?: string | null;
+  sender_name?: string | null;
 }
 
 export interface ToolDeltaPayload {
@@ -454,6 +495,8 @@ export interface ToolStartPayload {
   step?: number;
   summary?: string;
   arguments?: Record<string, unknown>;
+  sender_id?: string | null;
+  sender_name?: string | null;
 }
 
 export interface TurnRecoveryWaitPayload {
@@ -520,6 +563,10 @@ export interface ServerRequestMap {
 
 export interface GatewayEventMap {
   "gateway.ready": GatewayReadyPayload;
+  "group.reaction": GroupReactionPayload;
+  "group.settings_updated": GroupSettingsUpdatedPayload;
+  "group.speaker_completed": GroupSpeakerCompletedPayload;
+  "group.typing": GroupTypingPayload;
   "message.complete": MessageCompletePayload;
   "message.delta": MessageDeltaPayload;
   "request.cancel": RequestCancelPayload;

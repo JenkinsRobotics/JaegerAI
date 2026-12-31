@@ -156,12 +156,17 @@ def register_builtin_tools(
     def _full_access() -> bool:
         from .registry import is_direct_owner_order, is_owner_approved_call
 
+        restricted = bool(
+            getattr(getattr(registry, "_sandbox", None), "workspace_only", False)
+            or (getattr(registry, "_proposal_context", None) or {}).get("workspace_only")
+        )
+        if restricted:
+            return False
         mode = getattr(registry, "_autonomy_mode", None)
         if mode == AutonomyMode.FULL_ACCESS or is_owner_approved_call():
             return True
-        restricted = getattr(getattr(registry, "_sandbox", None), "workspace_only", False)
         is_bot_child = bool((getattr(registry, "_proposal_context", None) or {}).get("bot_id"))
-        return (not restricted) and (not is_bot_child) and mode != AutonomyMode.ASK_ON_WRITE and is_direct_owner_order()
+        return (not is_bot_child) and mode != AutonomyMode.ASK_ON_WRITE and is_direct_owner_order()
 
     def _extra_writable() -> tuple[Path, ...]:
         return tuple(getattr(registry, "_extra_writable_roots", ()) or ())

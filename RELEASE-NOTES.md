@@ -1,10 +1,17 @@
-# Jaeger AI 0.0.9 Release Notes
+# Jaeger AI 0.1.0 Release Notes (0.1.0-rc.1 Release Candidate)
 
-**Release type:** Production-quality preview of `0.1.0` (source-installed macOS Apple Silicon host + portable Python Core).
+**Release type:** Qualified `0.1.0` Release Candidate (`0.1.0-rc.1`) — macOS Apple Silicon host, adaptive iOS/iPhone Duo Nexus UI, and portable Python Core.
 
 ---
 
-## Highlights Verified in 0.0.9
+## Highlights Verified in 0.1.0 (`0.1.0-rc.1`)
+
+### Consolidated Agent Architecture & Execution Reliability
+- **Cryptographic Execution Receipt Binding (`CheckBinding`):** Workers cannot certify completion via narrative claims or fabricated JSON fields; test/typecheck/health runs are bound outside worker output to the exact `assignment_id`, workspace Git revision, diff digest, and `edit_epoch`, automatically invalidating verification if any file changes afterward.
+- **Unified Agent Identity & Peer Handoff Routing:** Primary dispatcher (`jaeger` / `ares` / `chief`), roster agents (`alpha`), built-in specialists, and custom Nexus profiles share one canonical registry, deterministic session creation, read-only/tool-scope enforcement, and `@ares` / `jaeger` peer messaging across `message_bot` and `agent_bus`.
+- **Strict Per-Chat & Specialist Model Selection:** Exact cloud model picks (Codex, Gemini, Claude, Grok) stay pinned to the chosen provider across interactive turns, group chats, and subagent overrides with zero silent local fallback or cross-provider spillover.
+- **Conversation Continuity & Multi-Hop Group Chat:** Verified `/fresh` (`Fresh session`), `Continue with checkpoint`, post-restart interrupted-turn auto-resume, bounded multi-hop group chat routing (`@mentions`, room handoffs, owner preemption), and `~/Jaeger Workspace` decoupling.
+- **Adaptive iPhone Duo Cover & Internal Split Studio UI:** Live Dynamic Island & camera obstruction sensor (`data-island-edge`) dynamically positions circular Liquid Glass cover controls and docks the Internal Studio Icon Rail across all device postures and rotations, alongside Dual-Session `Split` View and `@container` single-row composer.
 
 ### Core Gateway, Security & Provenance
 - **Build-provenance receipts (`GET /v1/system/provenance` & `~/.jaeger/build-provenance.json`):** Cryptographically links live Gateway PID, exact 40-character Git commit SHA, clean/dirty working-tree state, cached WebUI artifact hash, lockfile hashes, and installed macOS app binary hash.

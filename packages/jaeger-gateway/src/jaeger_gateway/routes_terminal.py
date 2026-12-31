@@ -133,6 +133,7 @@ def register_terminal_routes(
     execution_mode_getter: Callable[[], dict[str, Any]] | None,
     session_mode_getter: Callable[[str], dict[str, Any]] | None,
     governor: Any,
+    authorized_tasks: Any = None,
 ) -> None:
     tickets: dict[str, _Ticket] = {}
     sockets: set[web.WebSocketResponse] = set()
@@ -188,7 +189,18 @@ def register_terminal_routes(
             project = str(workspace.root)
         extra_roots: list[Path] = []
         if project:
-            extra_roots.append(Path(project).expanduser())
+            proj_path = Path(project).expanduser()
+            browse_only = False
+            grants_store = getattr(authorized_tasks, "grants", None)
+            if grants_store is not None and callable(getattr(grants_store, "list_folder_grants", None)):
+                resolved_proj = proj_path.resolve(strict=False)
+                for row in grants_store.list_folder_grants(resolve_roots=False):
+                    grant_root = Path(row.root).expanduser().resolve(strict=False)
+                    if (resolved_proj == grant_root or resolved_proj.is_relative_to(grant_root)) and set(row.operations) <= {"read_content", "find_metadata"}:
+                        browse_only = True
+                        break
+            if not browse_only:
+                extra_roots.append(proj_path)
         return workbench_project(workspace, project, extra_roots=tuple(extra_roots))
 
     def issue(origin: str, sid: str, cwd: str) -> _Ticket:

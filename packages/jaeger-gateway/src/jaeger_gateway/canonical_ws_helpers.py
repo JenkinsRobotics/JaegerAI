@@ -122,6 +122,8 @@ def _translate_tool_hub_event(
                 "step": int(payload.get("step") or 0),
                 "summary": str(payload.get("summary") or ""),
                 "arguments": dict(payload.get("arguments") or {}) if isinstance(payload.get("arguments"), Mapping) else {},
+                **({"sender_id": str(payload["sender_id"])} if payload.get("sender_id") else {}),
+                **({"sender_name": str(payload["sender_name"])} if payload.get("sender_name") else {}),
             },
             gen,
         )
@@ -157,6 +159,8 @@ def _translate_tool_hub_event(
                 "output_preview": str(payload.get("output") or "")[:1000],
                 "error": str(payload.get("error")) if payload.get("error") else None,
                 "duration_ms": int(payload.get("duration_ms") or 0),
+                **({"sender_id": str(payload["sender_id"])} if payload.get("sender_id") else {}),
+                **({"sender_name": str(payload["sender_name"])} if payload.get("sender_name") else {}),
             },
             gen,
         )
@@ -347,6 +351,8 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             },
             gen,
         )
+    if raw_event in ("group.typing", "group.speaker.completed", "group.speaker_completed", "group.reaction", "group.settings_updated"):
+        return _translate_group_hub_event(raw_event, payload, sid, req_id, gen)
     if raw_event == "settings.updated":
         raw_keys = payload.get("changed_keys")
         keys = [str(k) for k in raw_keys if str(k).strip()] if isinstance(raw_keys, (list, tuple)) else []
@@ -361,6 +367,72 @@ def translate_hub_event(rec: Mapping[str, Any]) -> tuple[str, dict[str, Any], in
             gen,
         )
     return None
+
+
+def _translate_group_hub_event(
+    raw_event: str,
+    payload: Mapping[str, Any],
+    sid: str,
+    req_id: str,
+    gen: int,
+) -> tuple[str, dict[str, Any], int] | None:
+    if not sid:
+        return None
+    if raw_event == "group.typing":
+        return (
+            "group.typing",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "mode": str(payload.get("mode") or "natural"),
+                "typing_agents": list(payload.get("typing_agents") or []),
+            },
+            gen,
+        )
+    if raw_event in ("group.speaker.completed", "group.speaker_completed"):
+        return (
+            "group.speaker_completed",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "sender_id": str(payload.get("sender_id") or ""),
+                "sender_name": str(payload.get("sender_name") or ""),
+                "sender_role": str(payload.get("sender_role") or ""),
+                "model_id": str(payload.get("model_id") or ""),
+                "hop_count": int(payload.get("hop_count") or 1),
+                "consensus": bool(payload.get("consensus", False)),
+                "content": str(payload.get("content") or ""),
+            },
+            gen,
+        )
+    if raw_event == "group.reaction":
+        return (
+            "group.reaction",
+            {
+                "session_id": sid,
+                "request_id": req_id,
+                "execution_generation": gen,
+                "group_id": str(payload.get("group_id") or ""),
+                "message_id": str(payload.get("message_id") or ""),
+                "actor_id": str(payload.get("actor_id") or ""),
+                "reactions": list(payload.get("reactions") or []),
+            },
+            gen,
+        )
+    raw_settings = payload.get("settings")
+    return (
+        "group.settings_updated",
+        {
+            "session_id": sid,
+            "request_id": req_id,
+            "execution_generation": gen,
+            "group_id": str(payload.get("group_id") or ""),
+            "settings": dict(raw_settings) if isinstance(raw_settings, Mapping) else {},
+        },
+        gen,
+    )
 
 
 @dataclass(frozen=True)

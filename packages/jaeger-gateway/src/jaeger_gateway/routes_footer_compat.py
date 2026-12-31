@@ -24,7 +24,7 @@ def _read_gateway_version() -> str:
             return __version__.strip()
     except ImportError:
         logger.debug("jaeger_gateway.__version__ unavailable", exc_info=True)
-    return "0.0.9"
+    return "0.1.0"
 
 
 def _read_identity(state_dir: Path | None) -> dict[str, Any]:

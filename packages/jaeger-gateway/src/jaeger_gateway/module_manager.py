@@ -171,7 +171,7 @@ class CapabilityProvider:
     domain: str
     package: str
     label: str
-    version: str = "0.0.9"
+    version: str = "0.1.0"
     swappable: bool = True
     default_active: bool = False
     factory: Callable[[], Any] | None = None

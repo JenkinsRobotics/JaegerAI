@@ -23,6 +23,13 @@ from .core_groups_store import (
     GroupRelayGuardError,
     is_group_estop_active,
 )
+from .group_settings import (
+    CONVERSATION_MODES,
+    SPEAKER_SELECTIONS,
+    GroupPresetsStore,
+    load_group_room_settings,
+    save_group_room_settings,
+)
 from .routes_helpers import (
     emit_global,
     has_owner_access,
@@ -126,11 +133,109 @@ def _register_group_crud_routes(app: web.Application, cfg: dict[str, Any]) -> No
 
     app.router.add_get("/v1/groups", list_groups)
     app.router.add_post("/v1/groups", create_group)
+    app.router.add_get("/v1/groups/presets", _build_get_presets(cfg))
+    app.router.add_post("/v1/groups/presets", _build_save_preset(cfg))
     app.router.add_get("/v1/groups/{group_id}", get_group)
     app.router.add_patch("/v1/groups/{group_id}", patch_group)
     app.router.add_delete("/v1/groups/{group_id}", delete_group)
+    app.router.add_get("/v1/groups/{group_id}/settings", _build_get_group_settings(cfg))
+    app.router.add_patch("/v1/groups/{group_id}/settings", _build_patch_group_settings(cfg))
     app.router.add_post("/v1/groups/{group_id}/members", upsert_member)
     app.router.add_delete("/v1/groups/{group_id}/members/{member_id}", remove_member)
+
+
+def _build_get_presets(cfg: dict[str, Any]) -> Any:
+    async def get_presets(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return _err(403, "forbidden", "Owner access required")
+        data = await asyncio.to_thread(GroupPresetsStore(cfg.get("state_dir")).load_all)
+        return web.json_response({
+            "ok": True,
+            "modes": list(CONVERSATION_MODES),
+            "speaker_selections": list(SPEAKER_SELECTIONS),
+            **data,
+        })
+
+    return get_presets
+
+
+def _build_save_preset(cfg: dict[str, Any]) -> Any:
+    async def save_preset(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return _err(403, "forbidden", "Owner access required")
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        store = GroupPresetsStore(cfg.get("state_dir"))
+        if body.get("set_global_defaults") is True and isinstance(body.get("settings"), dict):
+            defaults = await asyncio.to_thread(store.save_global_defaults, body["settings"])
+            return web.json_response({"ok": True, "global_defaults": defaults.to_dict()})
+        settings_obj = body.get("settings")
+        if not isinstance(settings_obj, dict):
+            return _err(400, "invalid_argument", "settings object is required")
+        entry = await asyncio.to_thread(
+            store.upsert_preset,
+            preset_id=str(body.get("id") or body.get("name") or "preset"),
+            name=str(body.get("name") or "Custom Preset"),
+            description=str(body.get("description") or ""),
+            settings=settings_obj,
+        )
+        return web.json_response({"ok": True, "preset": entry}, status=201)
+
+    return save_preset
+
+
+def _build_get_group_settings(cfg: dict[str, Any]) -> Any:
+    async def get_settings(request: web.Request) -> web.Response:
+        if not is_owner_actor(request):
+            return _err(403, "forbidden", "Owner access required")
+        gid = request.match_info["group_id"]
+        group = await asyncio.to_thread(cfg["store"].get_group, gid)
+        if group is None:
+            return _err(404, "not_found", "Group not found")
+        sid = str((group.get("metadata") or {}).get("session_id") or "")
+        settings = await asyncio.to_thread(
+            load_group_room_settings,
+            cfg["store"],
+            cfg.get("session_store"),
+            group_id=gid,
+            session_id=sid,
+            state_dir=cfg.get("state_dir"),
+        )
+        return web.json_response({"ok": True, "group": group, "settings": settings.to_dict()})
+
+    return get_settings
+
+
+def _build_patch_group_settings(cfg: dict[str, Any]) -> Any:
+    async def patch_settings(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return _err(403, "forbidden", "Owner access required")
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        gid = request.match_info["group_id"]
+        group = await asyncio.to_thread(cfg["store"].get_group, gid)
+        if group is None:
+            return _err(404, "not_found", "Group not found")
+        sid = str((group.get("metadata") or {}).get("session_id") or "")
+        updated = await asyncio.to_thread(
+            save_group_room_settings,
+            cfg["store"],
+            cfg.get("session_store"),
+            group_id=gid,
+            session_id=sid,
+            patch=body,
+            state_dir=cfg.get("state_dir"),
+        )
+        refreshed = await asyncio.to_thread(cfg["store"].get_group, gid)
+        emit_global(cfg["bus"], "groups.updated", {"group_id": gid, "settings": updated.to_dict()})
+        hub = cfg.get("hub")
+        if hub is not None and sid and callable(getattr(hub, "publish", None)):
+            hub.publish(sid, "group.settings_updated", {"group_id": gid, "settings": updated.to_dict()})
+        return web.json_response({"ok": True, "group": refreshed, "settings": updated.to_dict()})
+
+    return patch_settings
 
 
 def _register_group_message_routes(app: web.Application, cfg: dict[str, Any]) -> None:
@@ -199,18 +304,152 @@ def _register_group_message_routes(app: web.Application, cfg: dict[str, Any]) ->
     async def stop_group(request: web.Request) -> web.Response:
         if not has_owner_access(request):
             return _err(403, "forbidden", "Owner access required")
-        await optional_json_body(request)
+        body = await optional_json_body(request)
         gid = request.match_info["group_id"]
-        group = await asyncio.to_thread(cfg["store"].update_group, gid, {"status": "stopped"})
+        keep_active = isinstance(body, dict) and body.get("keep_active") is True
+        group = await asyncio.to_thread(cfg["store"].get_group, gid)
         if group is None:
             return _err(404, "not_found", "Group not found")
-        emit_global(cfg["bus"], "groups.stopped", {"group_id": gid})
-        return web.json_response({"ok": True, "group": group})
+        if not keep_active:
+            group = await asyncio.to_thread(cfg["store"].update_group, gid, {"status": "stopped"})
+        cancelled_info: dict[str, Any] = {}
+        sid = str((group.get("metadata") or {}).get("session_id") or f"sess_group_{gid}")
+        coord = cfg.get("coordinator")
+        if coord is not None and callable(getattr(coord, "cancel_active", None)):
+            cancelled_info = coord.cancel_active(sid, reason="Group stopped by owner", cancel_queued=True)
+        emit_global(cfg["bus"], "groups.stopped", {"group_id": gid, "cancelled": cancelled_info})
+        return web.json_response({"ok": True, "group": group, "cancelled": cancelled_info})
+
+    async def pause_or_resume_group(request: web.Request, *, paused: bool) -> web.Response:
+        if not has_owner_access(request):
+            return _err(403, "forbidden", "Owner access required")
+        await optional_json_body(request)
+        gid = request.match_info["group_id"]
+        group = await asyncio.to_thread(cfg["store"].get_group, gid)
+        if group is None:
+            return _err(404, "not_found", "Group not found")
+        if not paused and group.get("status") == "stopped":
+            group = await asyncio.to_thread(cfg["store"].update_group, gid, {"status": "active"})
+        sid = str((group.get("metadata") or {}).get("session_id") or "")
+        settings = await asyncio.to_thread(
+            save_group_room_settings,
+            cfg["store"],
+            cfg.get("session_store"),
+            group_id=gid,
+            session_id=sid,
+            patch={"room_paused": paused},
+            state_dir=cfg.get("state_dir"),
+        )
+        if paused and cfg.get("coordinator") is not None and sid and callable(getattr(cfg["coordinator"], "cancel_active", None)):
+            cfg["coordinator"].cancel_active(sid, reason="Group paused by owner", cancel_queued=True)
+        hub = cfg.get("hub")
+        if hub is not None and sid and callable(getattr(hub, "publish", None)):
+            hub.publish(sid, "group.settings_updated", {"group_id": gid, "settings": settings.to_dict()})
+        return web.json_response({"ok": True, "group": group, "settings": settings.to_dict()})
+
+    async def pause_group(request: web.Request) -> web.Response:
+        return await pause_or_resume_group(request, paused=True)
+
+    async def resume_group(request: web.Request) -> web.Response:
+        return await pause_or_resume_group(request, paused=False)
+
+    async def react_message(request: web.Request) -> web.Response:
+        if not has_owner_access(request):
+            return _err(403, "forbidden", "Owner access required")
+        body = await strict_json_object(request)
+        if isinstance(body, web.Response):
+            return body
+        gid = request.match_info["group_id"]
+        emoji = str(body.get("emoji") or "").strip()
+        actor_id = str(body.get("actor_id") or "owner").strip()
+        actor_name = str(body.get("actor_name") or "Owner").strip()
+        target_msg_id = str(body.get("message_id") or "").strip()
+        session_row_id = body.get("session_message_id")
+        group = await asyncio.to_thread(cfg["store"].get_group, gid)
+        if group is None:
+            return _err(404, "not_found", "Group not found")
+        sid = str((group.get("metadata") or {}).get("session_id") or "")
+        updated_msg = None
+        if target_msg_id and target_msg_id.startswith("gmsg_"):
+            try:
+                updated_msg = await asyncio.to_thread(
+                    cfg["store"].toggle_reaction, gid, target_msg_id,
+                    emoji=emoji, actor_id=actor_id, actor_name=actor_name,
+                )
+            except ValueError as exc:
+                return _err(400, "invalid_argument", str(exc))
+        reactions_list = _mirror_reaction_to_session_store(
+            cfg.get("session_store"), sid, session_row_id or target_msg_id,
+            emoji=emoji, actor_id=actor_id, actor_name=actor_name,
+        )
+        final_reactions = (updated_msg.get("metadata", {}).get("reactions") if updated_msg else None) or reactions_list
+        hub = cfg.get("hub")
+        if hub is not None and sid and callable(getattr(hub, "publish", None)):
+            hub.publish(sid, "group.reaction", {
+                "group_id": gid,
+                "message_id": str(session_row_id or target_msg_id),
+                "reactions": final_reactions,
+            })
+        return web.json_response({"ok": True, "reactions": final_reactions, "message": updated_msg})
 
     app.router.add_get("/v1/groups/{group_id}/messages", list_messages)
     app.router.add_post("/v1/groups/{group_id}/messages", post_message)
     app.router.add_post("/v1/groups/{group_id}/relay", relay_message)
     app.router.add_post("/v1/groups/{group_id}/stop", stop_group)
+    app.router.add_post("/v1/groups/{group_id}/pause", pause_group)
+    app.router.add_post("/v1/groups/{group_id}/resume", resume_group)
+    app.router.add_post("/v1/groups/{group_id}/reactions", react_message)
+
+
+def _mirror_reaction_to_session_store(
+    session_store: Any,
+    session_id: str,
+    raw_message_id: Any,
+    *,
+    emoji: str,
+    actor_id: str,
+    actor_name: str,
+) -> list[dict[str, Any]]:
+    if session_store is None or not session_id or not hasattr(session_store, "_connect"):
+        return []
+    import json as _json
+
+    clean_emoji = str(emoji or "").strip()[:16]
+    if not clean_emoji:
+        return []
+    raw_str = str(raw_message_id or "").strip().removeprefix("msg_")
+    if not raw_str.isdigit():
+        return []
+    mid_int = int(raw_str)
+    with session_store._connect() as conn:
+        row = conn.execute(
+            "SELECT id, metadata_json FROM messages WHERE session_id = ? AND id = ?",
+            (session_id, mid_int),
+        ).fetchone()
+        if row is None:
+            return []
+        meta = _json.loads(str(row["metadata_json"] or "{}"))
+        reactions = list(meta.get("reactions") or []) if isinstance(meta.get("reactions"), list) else []
+        updated: list[dict[str, Any]] = []
+        matched = False
+        for entry in reactions:
+            if not isinstance(entry, dict) or str(entry.get("emoji") or "") != clean_emoji:
+                if isinstance(entry, dict):
+                    updated.append(dict(entry))
+                continue
+            matched = True
+            actors = [dict(a) for a in (entry.get("actors") or []) if isinstance(a, dict)]
+            if any(str(a.get("id") or "") == actor_id for a in actors):
+                actors = [a for a in actors if str(a.get("id") or "") != actor_id]
+            else:
+                actors.append({"id": actor_id, "name": actor_name[:80]})
+            if actors:
+                updated.append({"emoji": clean_emoji, "actors": actors, "count": len(actors)})
+        if not matched:
+            updated.append({"emoji": clean_emoji, "actors": [{"id": actor_id, "name": actor_name[:80]}], "count": 1})
+        meta["reactions"] = updated
+        conn.execute("UPDATE messages SET metadata_json = ? WHERE id = ?", (_json.dumps(meta), mid_int))
+        return updated
 
 
 def register_core_groups_routes(
@@ -222,28 +461,27 @@ def register_core_groups_routes(
     state_dir: Path | None = None,
     global_bus: Any = None,
     relay_dispatcher: Callable[[dict[str, Any], dict[str, Any]], Any] | None = None,
+    coordinator: Any = None,
+    hub: Any = None,
 ) -> CoreGroupStore:
     """Mount (or reconfigure) native `/v1/groups*` GroupChat CRUD and guarded relay endpoints."""
     repo = group_store or CoreGroupStore(store_or_path)
+    session_store = store_or_path if hasattr(store_or_path, "get_session") else None
     app[CORE_GROUP_STORE_KEY] = repo
-    if CORE_GROUPS_CONFIG_KEY in app:
-        app[CORE_GROUPS_CONFIG_KEY].update(
-            {
-                "store": repo,
-                "governor": governor,
-                "state_dir": state_dir,
-                "bus": global_bus,
-                "relay_dispatcher": relay_dispatcher,
-            }
-        )
-        return repo
-    cfg: dict[str, Any] = {
+    shared_vals = {
         "store": repo,
+        "session_store": session_store,
         "governor": governor,
         "state_dir": state_dir,
         "bus": global_bus,
         "relay_dispatcher": relay_dispatcher,
+        "coordinator": coordinator,
+        "hub": hub,
     }
+    if CORE_GROUPS_CONFIG_KEY in app:
+        app[CORE_GROUPS_CONFIG_KEY].update(shared_vals)
+        return repo
+    cfg: dict[str, Any] = dict(shared_vals)
     app[CORE_GROUPS_CONFIG_KEY] = cfg
     _register_group_crud_routes(app, cfg)
     _register_group_message_routes(app, cfg)

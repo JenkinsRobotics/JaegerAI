@@ -465,10 +465,14 @@ class ToolRegistry:
                 metadata={"decision": "deny"},
             )
         owner_approved = False
+        restricted_ws = bool(
+            getattr(self._sandbox, "workspace_only", False)
+            or self._proposal_context.get("workspace_only")
+        )
         direct_owner_turn = (
             is_direct_owner_order()
             and not self._proposal_context.get("bot_id")
-            and not getattr(self._sandbox, "workspace_only", False)
+            and not restricted_ws
             and self._autonomy_mode != AutonomyMode.ASK_ON_WRITE
         )
         if self._policy is not None:
@@ -489,7 +493,7 @@ class ToolRegistry:
                 context=prop_ctx,
             )
             verdict = self._policy.evaluate(proposal)
-            if verdict.decision == DecisionKind.ALLOW and verdict.granted_by == "smart_approver":
+            if verdict.decision == DecisionKind.ALLOW and verdict.granted_by == "smart_approver" and not restricted_ws:
                 owner_approved = True
             if verdict.decision == DecisionKind.REQUIRE_APPROVAL and self._approval_handler is not None:
                 approved = False

@@ -221,6 +221,11 @@ class _KanbanStore:
                 tb.move(tid, "done", actor_kind="owner", text="Marked done on Kanban")
             elif st in ("ready", "in_progress") and cur is not None and cur.state in ("failed", "cancelled", "done"):
                 tb.move(tid, "reopen", actor_kind="owner")
+                cur = tb.get(tid)
+                if st == "in_progress" and cur is not None and cur.state == "ready":
+                    tb.move(tid, "take", actor_kind="dispatcher", bot_id=cur.for_bot or new_bot or "jaeger")
+            elif st == "in_progress" and cur is not None and cur.state == "ready":
+                tb.move(tid, "take", actor_kind="dispatcher", bot_id=cur.for_bot or new_bot or "jaeger")
             elif st == "ready" and cur is not None and cur.state == "working":
                 tb.move(tid, "release", actor_kind="dispatcher")
             elif st == "backlog" and cur is not None and cur.state not in ("cancelled", "done"):

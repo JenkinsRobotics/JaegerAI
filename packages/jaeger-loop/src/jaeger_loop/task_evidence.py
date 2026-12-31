@@ -427,7 +427,11 @@ class TaskEvidence:
                 self.rejected += 1
                 self.needs_rerun = True
             else:
-                self.runs.append({"command": self.command, "exit_code": code})
+                actual = str(arguments.get("command") or arguments.get("cmd") or "").strip()
+                run = {"command": self.command, "exit_code": code}
+                if actual != self.command:
+                    run["actual_command"] = actual
+                self.runs.append(run)
                 self._missing_test_output = (
                     code == 0 and result.ok and not test_output_confirmed(tuple(self.command.split()), result)
                 )

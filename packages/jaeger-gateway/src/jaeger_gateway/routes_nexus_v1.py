@@ -391,28 +391,23 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
                     if not gid:
                         continue
                     cg_members = [
-                        {
-                            "member_id": str(m.get("member_id") or ""),
-                            "profile": str(m.get("member_id") or ""),
-                            "label": str(m.get("display_name") or m.get("member_id") or ""),
-                            "kind": str(m.get("kind") or "agent"),
-                            "status": "ready",
-                        }
-                        for m in (cg.get("members") or [])
-                        if isinstance(m, dict)
+                        {"member_id": str(m.get("member_id") or ""), "profile": str(m.get("member_id") or ""),
+                         "label": str(m.get("display_name") or m.get("member_id") or ""),
+                         "kind": str(m.get("kind") or "agent"), "status": "ready"}
+                        for m in (cg.get("members") or []) if isinstance(m, dict)
                     ]
                     meta = cg.get("metadata") if isinstance(cg.get("metadata"), dict) else {}
                     existing_rec = by_id.get(gid) or {}
+                    g_settings = meta.get("settings") if isinstance(meta.get("settings"), dict) else {}
                     by_id[gid] = {
-                        "id": gid,
-                        "group_id": gid,
+                        "id": gid, "group_id": gid,
                         "title": str(cg.get("name") or existing_rec.get("title") or "Group Chat"),
                         "members": cg_members or existing_rec.get("members") or [],
                         "status": str(cg.get("status") or existing_rec.get("status") or "active"),
-                        "updated_at": max(
-                            float(cg.get("updated_at") or cg.get("created_at") or 0.0),
-                            float(existing_rec.get("updated_at") or 0.0),
-                        ),
+                        "conversation_mode": str(g_settings.get("conversation_mode") or "natural"),
+                        "room_paused": bool(g_settings.get("room_paused", False)),
+                        "settings": g_settings,
+                        "updated_at": max(float(cg.get("updated_at") or cg.get("created_at") or 0.0), float(existing_rec.get("updated_at") or 0.0)),
                         "session_id": str(meta.get("session_id") or existing_rec.get("session_id") or f"group:{gid}"),
                         "is_cross_gateway": any(m.get("kind") == "peer" for m in cg_members),
                     }
@@ -432,14 +427,24 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
         agent_ids = [str(a).strip() for a in raw_ids if str(a).strip()] if isinstance(raw_ids, list) else ["jaeger"]
         if not agent_ids:
             agent_ids = ["jaeger"]
+        from .group_settings import GroupPresetsStore
         from .room_connections import valid_locks
 
-        room_options = {}
+        room_options: dict[str, Any] = {}
         if "room_models" in body:
             locks = body["room_models"]
             if not valid_locks(locks, agent_ids):
                 return web.json_response({"ok": False, "error": "Select two different model companies."}, status=400)
-            room_options = {"room_models": locks}
+            room_options["room_models"] = locks
+        db_parent = Path(store.db_path).parent if getattr(store, "db_path", None) is not None else None
+        base_settings = GroupPresetsStore(db_parent).global_defaults()
+        init_patch: dict[str, Any] = {}
+        if isinstance(body.get("settings"), dict):
+            init_patch.update(body["settings"])
+        if body.get("conversation_mode"):
+            init_patch["conversation_mode"] = str(body["conversation_mode"])
+        initial_settings = base_settings.merged(init_patch).to_dict()
+        room_options["group_settings"] = initial_settings
         gid = f"grp_{uuid.uuid4().hex[:10]}"
         now = time.time()
         sess = store.create_session(
@@ -487,7 +492,11 @@ def _register_session_group_routes(app: web.Application, *, store: Any) -> None:
                     name=title,
                     group_id=gid,
                     members=core_members,
-                    metadata={"session_id": sess["session_id"], "source": "nexus_sessions_groups"},
+                    metadata={
+                        "session_id": sess["session_id"],
+                        "source": "nexus_sessions_groups",
+                        "settings": initial_settings,
+                    },
                 )
             except (FileExistsError, ValueError) as exc:
                 logger.debug("CoreGroupStore sync skipped for %s: %s", gid, exc)

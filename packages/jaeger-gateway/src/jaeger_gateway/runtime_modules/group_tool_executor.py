@@ -1,9 +1,11 @@
 """Governed AgentLoop tool execution for authenticated local Group Chat turns (JAI-004).
 
-Keeps group chat execution strictly fail-closed:
+Keeps group chat execution strictly fail-closed while enforcing Phase 3 genuine agent
+independence:
 - Only owner-authenticated local turns with tools enabled and no Round Table locks get tools.
 - Relayed peer/channel messages (owner_authenticated=False) NEVER receive tool privileges.
-- Specialists receive workspace/audit/board tools without Main-Chat-only or private-DM recall.
+- Enforces each agent's individual `read_only`, `disabled_tools`, `tool_scope`, room
+  `tool_permission`, `requires_owner_context` exclusion, and session `/plan`/`/chat` mode.
 - Broadcast turns guard against duplicate concurrent file mutations by secondary responders.
 """
 
@@ -24,7 +26,8 @@ from jaeger_models.invocation import complete_model
 from jaeger_orchestration import PriorityTier
 from jaeger_reliability import ReliabilityEngine
 
-from ..client_controls import ClientControls, ClientToolGate, offline_tools
+from ..client_controls import ClientControls, ClientToolGate, offline_tools, requires_owner_context
+from ..group_settings import GroupRoomSettings
 from ..sse_middleware import _TRUSTED_SUPERVISED_SESSION
 from ..stream import SessionEventHub
 from .subagent_loop_builder import guard_local_model_port
@@ -83,6 +86,18 @@ def _resolve_group_workspace_and_tools(rt: Any, session_id: str, offline: str) -
     return workspace, tools
 
 
+def _session_interactive_mode(rt: Any, session_id: str) -> str:
+    try:
+        from .session_mode_service import get_effective_session_mode
+
+        mode = get_effective_session_mode(rt, session_id)
+        val = str(getattr(mode, "value", mode) or "agent").strip().lower()
+        return val
+    except Exception:  # noqa: BLE001
+        logger.debug("session_mode lookup fallback for %s", session_id, exc_info=True)
+        return "agent"
+
+
 def can_use_group_tools(
     rt: Any,
     run_ctx: Mapping[str, Any],
@@ -101,6 +116,8 @@ def can_use_group_tools(
         return False
     if not client_controls.tools_enabled:
         return False
+    if _session_interactive_mode(rt, session_id) == "chat":
+        return False
     _ws, tools = _resolve_group_workspace_and_tools(rt, session_id, offline)
     if tools is None or not callable(getattr(tools, "execute", None)):
         return False
@@ -110,16 +127,28 @@ def can_use_group_tools(
     return bool(list_fn())
 
 
-def _member_tool_scope(tools: Any, *, is_primary: bool, disabled: tuple[str, ...]) -> frozenset[str]:
+def _member_tool_scope(
+    tools: Any,
+    *,
+    member: Any,
+    disabled: tuple[str, ...],
+) -> frozenset[str]:
+    is_primary = bool(getattr(member, "is_primary", False))
+    member_disabled = set(getattr(member, "disabled_tools", ()) or ())
+    disabled_set = set(disabled) | member_disabled
+    explicit_scope = set(getattr(member, "tool_scope", ()) or ())
+
     names: set[str] = set()
-    disabled_set = set(disabled)
     for row in tools.list_tools() or ():
         if not isinstance(row, Mapping):
             continue
         name = str(row.get("name") or "").strip()
         if not name or name in _GROUP_FORBIDDEN_TOOLS or name in disabled_set:
             continue
-        if not is_primary and name in _PRIMARY_ONLY_GROUP_TOOLS:
+        if not is_primary:
+            if name in _PRIMARY_ONLY_GROUP_TOOLS or requires_owner_context(name):
+                continue
+        if explicit_scope and name not in explicit_scope:
             continue
         names.add(name)
     return frozenset(names)
@@ -135,8 +164,8 @@ def _format_group_loop_prompt(
         return ""
     latest = str(turn_history[-1].get("content") or "").strip()
     prior_lines = [
-        str(row.get("content") or "").strip()
-        for row in turn_history[:-1][-12:]
+        f"({row.get('role', 'user')}) {str(row.get('content') or '').strip()}"
+        for row in turn_history[:-1][-14:]
         if str(row.get("content") or "").strip()
     ]
     sections: list[str] = []
@@ -179,15 +208,17 @@ def extract_peer_followup_targets(
     targets: list[Any] = []
     seen: set[str] = {speaker_id}
     for tok in tokens:
+        clean_tok = re.sub(r"[^a-z0-9_-]+", "", tok)
         for member in members:
             mid = str(getattr(member, "member_id", "") or "").strip().lower()
             if not mid or mid in seen:
                 continue
-            dname = str(getattr(member, "display_name", "") or "").strip().lower()
-            aliases = {mid, dname}
+            dname = re.sub(r"[^a-z0-9_-]+", "", str(getattr(member, "display_name", "") or "").strip().lower())
+            aliases = {mid, dname, *(str(a).strip().lower() for a in (getattr(member, "aliases", ()) or ()))}
             if getattr(member, "is_primary", False):
-                aliases.update({"jaeger", "chief"})
-            if tok in aliases:
+                aliases.update({"jaeger", "chief", "ares", "primary"})
+            aliases.discard("")
+            if tok in aliases or clean_tok in aliases:
                 seen.add(mid)
                 targets.append(member)
                 break
@@ -206,19 +237,27 @@ def enqueue_peer_followups(
     max_turns_per_member: int,
     replies_count: int,
     max_total_turns: int,
+    muted_ids: frozenset[str] = frozenset(),
 ) -> None:
     """Append bounded peer follow-up turns when a reply explicitly @mentions another member."""
     if hop >= max_hops or reply_text.startswith("(Could not reply"):
         return
-    queued_ids = {q[0].member_id for q in queue}
+    queued_index = {q[0].member_id: idx for idx, q in enumerate(queue)}
     for target in extract_peer_followup_targets(reply_text, speaker=member, members=members):
+        if target.member_id.lower() in muted_ids:
+            continue
+        if target.member_id in queued_index:
+            idx = queued_index[target.member_id]
+            existing_target, existing_hop, existing_trigger = queue[idx]
+            if not existing_trigger:
+                queue[idx] = (existing_target, max(existing_hop, hop + 1), member.display_name)
+            continue
         if (
-            target.member_id not in queued_ids
-            and turns_per_member.get(target.member_id, 0) < max_turns_per_member
+            turns_per_member.get(target.member_id, 0) < max_turns_per_member
             and replies_count + len(queue) < max_total_turns
         ):
             queue.append((target, hop + 1, member.display_name))
-            queued_ids.add(target.member_id)
+            queued_index[target.member_id] = len(queue) - 1
 
 
 def resolve_group_turn_model_or_error(
@@ -234,13 +273,21 @@ def resolve_group_turn_model_or_error(
     provider_failure_fn: Any,
     failure_fn: Any,
     unconfigured_cls: type,
+    room_agent_model: str = "",
 ) -> tuple[Any, str, dict[str, Any] | None]:
     """Resolve one group member's model or return a fatal failure dict when no replies exist yet."""
     try:
-        turn_model, model_id = resolver(
-            rt, member, prompt=prompt, client_controls=client_controls,
-            session_model_override=session_model_override, offline=offline,
-        )
+        try:
+            turn_model, model_id = resolver(
+                rt, member, prompt=prompt, client_controls=client_controls,
+                session_model_override=session_model_override, offline=offline,
+                room_agent_model=room_agent_model,
+            )
+        except TypeError:
+            turn_model, model_id = resolver(
+                rt, member, prompt=prompt, client_controls=client_controls,
+                session_model_override=session_model_override, offline=offline,
+            )
     except (ImportError, OSError, ValueError, RuntimeError, PermissionError) as exc:
         if not has_replies:
             return None, "", provider_failure_fn(exc)
@@ -249,7 +296,7 @@ def resolve_group_turn_model_or_error(
     if turn_model is None and model_id == "local_model_required":
         return (None, "", failure_fn("local_model_required")) if not has_replies else (None, "", None)
     if isinstance(turn_model, unconfigured_cls):
-        err = "model_unavailable" if client_controls.model else "setup_required"
+        err = "model_unavailable" if (client_controls.model or room_agent_model) else "setup_required"
         return (None, "", failure_fn(err)) if not has_replies else (None, "", None)
     return turn_model, model_id, None
 
@@ -262,9 +309,14 @@ def _session_mailbox(rt: Any, session_id: str) -> Any:
     return None
 
 
-def _channel_recall_enabled(rt: Any, offline: str) -> bool:
+def _cross_room_recall_enabled(rt: Any, offline: str, settings: GroupRoomSettings | None) -> bool:
     if offline:
         return False
+    mode = settings.cross_room_memory if settings is not None else "opt_in"
+    if mode == "off":
+        return False
+    if mode == "on":
+        return True
     store = getattr(rt, "store", None)
     awake = getattr(store, "awake", None)
     if awake is None or not callable(getattr(awake, "chat_settings", None)):
@@ -310,22 +362,34 @@ def run_group_member_with_tools(
     offline: str,
     stopped: Any,
     peer_followup_from: str = "",
+    settings: GroupRoomSettings | None = None,
+    allow_collab_writes: bool = False,
     complete_fn: Any = complete_model,
 ) -> dict[str, Any]:
     """Execute one group member turn through a governed, live-streamed AgentLoop."""
     workspace, base_tools = _resolve_group_workspace_and_tools(rt, session_id, offline)
     is_primary = bool(getattr(member, "is_primary", False))
-    # Guard against duplicate concurrent file mutations by an unmentioned secondary responder,
-    # and keep peer-initiated specialist follow-ups fail-closed read-only.
+    agent_cfg = settings.agent_config(member.member_id) if settings is not None else None
+    tool_perm = agent_cfg.tool_permission if agent_cfg is not None else "default"
+    sess_mode = _session_interactive_mode(rt, session_id)
+
     member_controls = client_controls
-    if (prior_mutating_calls > 0 and not explicit_mention) or (peer_followup_from and not is_primary):
+    force_read_only = (
+        bool(getattr(member, "read_only", False))
+        or tool_perm == "read_only"
+        or sess_mode == "plan"
+        or (prior_mutating_calls > 0 and not explicit_mention)
+        or (bool(peer_followup_from) and not is_primary and not allow_collab_writes)
+    )
+    if force_read_only and tool_perm != "full":
         member_controls = replace(client_controls, read_only_tools=True)
+
     scope = _member_tool_scope(
         base_tools,
-        is_primary=is_primary,
+        member=member,
         disabled=member_controls.disabled_tools,
     )
-    channel_agent = member.member_id if _channel_recall_enabled(rt, offline) else ""
+    channel_agent = member.member_id if _cross_room_recall_enabled(rt, offline, settings) else ""
     tool_gate = ClientToolGate(
         member_controls,
         base_tools,
@@ -431,10 +495,16 @@ def invoke_group_member(
     offline: str,
     stopped: Any,
     peer_followup_from: str = "",
+    settings: GroupRoomSettings | None = None,
+    allow_collab_writes: bool = False,
+    max_tokens: int = 1400,
     complete_fn: Any = complete_model,
 ) -> dict[str, Any]:
     """Acquire local model slot if needed and invoke a group member (with governed tools or text-only)."""
     acquired = False
+    agent_cfg = settings.agent_config(member.member_id) if settings is not None else None
+    member_tools_allowed = use_tools and (agent_cfg is None or agent_cfg.tool_permission != "disabled")
+    eff_max_tokens = (agent_cfg.max_tokens if (agent_cfg and agent_cfg.max_tokens > 0) else max_tokens) or 1400
     try:
         local_backend = infer_local_model_backend(model_id)
         if local_backend is not None:
@@ -456,7 +526,7 @@ def invoke_group_member(
                 is_autonomous=False,
             )
 
-        if use_tools:
+        if member_tools_allowed:
             return run_group_member_with_tools(
                 rt,
                 session_id=session_id,
@@ -473,6 +543,8 @@ def invoke_group_member(
                 offline=offline,
                 stopped=stopped,
                 peer_followup_from=peer_followup_from,
+                settings=settings,
+                allow_collab_writes=allow_collab_writes,
             )
         model_messages = [{"role": "system", "content": sys_prompt}, *turn_history]
         if peer_followup_from:
@@ -480,7 +552,7 @@ def invoke_group_member(
                 "role": "user",
                 "content": f"{peer_followup_from} addressed you directly. Reply concisely to their specific point.",
             })
-        return dict(complete_fn(turn_model, model_messages, max_tokens=480, temperature=0.6) or {})
+        return dict(complete_fn(turn_model, model_messages, max_tokens=eff_max_tokens, temperature=0.6) or {})
     finally:
         if acquired and model_id:
             rt.governor.release_heavy_model(model_id)
@@ -511,6 +583,8 @@ def build_group_turn_result(
     last_model_id: str,
     total_prompt_tokens: int,
     total_completion_tokens: int,
+    natural_silence: bool = False,
+    routing_diagnostics: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the final structured return payload for an executed group turn."""
     if stopped:
@@ -520,6 +594,21 @@ def build_group_turn_result(
             "error": "group_interrupted",
             "content": "Group conversation interrupted.",
             "group_messages_persisted": persisted_any,
+            **({"routing_diagnostics": dict(routing_diagnostics)} if routing_diagnostics else {}),
+        }
+    if not replies and natural_silence:
+        return {
+            "ok": True,
+            "verdict": "complete",
+            "content": "",
+            "group_id": group_id,
+            "group_messages_persisted": True,
+            "group_replies": [],
+            "natural_silence": True,
+            "tool_calls": all_tool_calls,
+            "model_id": last_model_id,
+            "usage": {"prompt_tokens": total_prompt_tokens, "completion_tokens": total_completion_tokens, "model_calls": 0},
+            **({"routing_diagnostics": dict(routing_diagnostics)} if routing_diagnostics else {}),
         }
     if not replies:
         return {
@@ -542,4 +631,5 @@ def build_group_turn_result(
             "completion_tokens": total_completion_tokens,
             "model_calls": len(replies),
         },
+        **({"routing_diagnostics": dict(routing_diagnostics)} if routing_diagnostics else {}),
     }

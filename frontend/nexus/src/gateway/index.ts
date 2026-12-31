@@ -201,11 +201,11 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
     case 'session.cleared':
       return [{ type: 'history', messages: [] }];
     case 'tool.start':
-      return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined }];
+      return [{ type: 'tool.start', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', args: p.arguments ?? undefined, ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
     case 'tool.complete': {
       const error = text(p.error) || (p.ok === false ? 'tool failed' : undefined);
       const durationMs = typeof p.duration_ms === 'number' && Number.isFinite(p.duration_ms) ? p.duration_ms : undefined;
-      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}) }];
+      return [{ type: 'tool.complete', callId: text(p.call_id), tool: text(p.tool_name) || 'tool', output: text(p.output_preview) || undefined, error, ...(durationMs !== undefined ? { durationMs } : {}), ...(text(p.sender_id) ? { senderId: text(p.sender_id) } : {}), ...(text(p.sender_name) ? { senderName: text(p.sender_name) } : {}) }];
     }
     case 'run.steered': {
       const prompt = text(p.prompt).trim();
@@ -254,6 +254,45 @@ export function translateEvent(event: WireEvent, drafts: Map<string, { answer: s
       return [{ type: 'worldview.eventSelected', payload: p }];
     case 'worldview.command':
       return [{ type: 'worldview.command', payload: p }];
+    case 'group.typing': {
+      const rawList = Array.isArray(p.typing_agents) ? p.typing_agents : [];
+      const typingAgents = rawList
+        .filter(isRecord)
+        .map((item) => ({
+          agentId: text(item.agent_id),
+          name: text(item.name) || text(item.agent_id) || 'Agent',
+          ...(text(item.role) ? { role: text(item.role) } : {}),
+          ...(text(item.phase) ? { phase: text(item.phase) } : {}),
+        }))
+        .filter((a) => Boolean(a.agentId || a.name));
+      return [{ type: 'group.typing', mode: text(p.mode) || 'natural', typingAgents, ...(requestId ? { requestId } : {}) }];
+    }
+    case 'group.speaker_completed': {
+      const senderId = text(p.sender_id);
+      const content = text(p.content);
+      if (!senderId || !content) return [];
+      return [{
+        type: 'group.speaker_completed',
+        senderId,
+        senderName: text(p.sender_name) || senderId,
+        ...(text(p.sender_role) ? { senderRole: text(p.sender_role) } : {}),
+        ...(text(p.model_id) ? { modelId: text(p.model_id) } : {}),
+        ...(typeof p.hop_count === 'number' ? { hopCount: p.hop_count } : {}),
+        ...(p.consensus === true ? { consensus: true } : {}),
+        content,
+        ...(requestId ? { requestId } : {}),
+      }];
+    }
+    case 'group.reaction': {
+      const messageId = text(p.message_id);
+      const reactions = Array.isArray(p.reactions) ? (p.reactions as import('./types.ts').MessageReactionEntry[]) : [];
+      if (!messageId) return [];
+      return [{ type: 'group.reaction', groupId: text(p.group_id), messageId, reactions, ...(requestId ? { requestId } : {}) }];
+    }
+    case 'group.settings_updated': {
+      if (!isRecord(p.settings)) return [];
+      return [{ type: 'group.settings_updated', groupId: text(p.group_id), settings: p.settings as unknown as import('./types.ts').GroupRoomSettings }];
+    }
     case 'settings.updated': {
       const keys = Array.isArray(p.changed_keys) ? p.changed_keys.map((k) => text(k)).filter(Boolean) : [];
       return [{ type: 'settings.updated', revisionId: text(p.revision_id), changedKeys: keys, actor: text(p.actor) || undefined }];
@@ -749,6 +788,7 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     getSessionMode: (sessionId) => rest.getSessionMode(sessionId),
     setSessionMode: (sessionId, mode) => rest.setSessionMode(sessionId, mode),
     listSkillCommands: () => rest.listSkillCommands(),
+    groups: rest.groups,
     worldview: createWorldviewClient(origin, options.authToken),
 
     onBackgroundEvent(handler: (sid: string, event: GatewayEvent) => void) {

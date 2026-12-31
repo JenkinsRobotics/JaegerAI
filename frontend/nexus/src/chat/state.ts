@@ -1,7 +1,7 @@
 // Nexus chat state: a pure reducer from gateway events (and a few local actions) to the chat's state.
 // One transcript of rows (history messages, finished replies, failed rows), plus the single reply being streamed.
 // Answer text and reasoning text grow separately, by deltas. Nothing here touches the gateway; the controller feeds it.
-import type { ClarifyChoiceOption, RequestApprovalChoice, GatewayEvent, HistoryMessage, ModelInfo, RoutingInfo, SessionInteractiveMode, SessionSummary, TodoStep } from '../gateway/index.ts';
+import type { ClarifyChoiceOption, RequestApprovalChoice, GatewayEvent, GroupRoomSettings, GroupTypingAgent, HistoryMessage, ModelInfo, RoutingInfo, SessionInteractiveMode, SessionSummary, TodoStep } from '../gateway/index.ts';
 import { classifyMessage, type MessageClassification } from './routine-filter.ts';
 
 export type ConnectionState = 'unknown' | 'connecting' | 'open' | 'closed';
@@ -49,6 +49,8 @@ export type ChatState = {
   todoRequestId?: string | null;
   todoSteps: TodoStep[]; // live ordered step checklist from update_steps
   sessionMode: SessionInteractiveMode; // active interactive mode ('agent' | 'plan' | 'chat')
+  groupTyping: GroupTypingAgent[]; // individual or simultaneous active group chat speakers
+  groupSettings: GroupRoomSettings | null; // active room settings for open group session
   sessions: SessionSummary[];
   sessionsLoaded: boolean;
   models: ModelInfo[];
@@ -73,12 +75,13 @@ export type ChatAction =
   | { type: 'health.checked'; health: HealthInfo | null }
   | { type: 'models.loaded'; models: ModelInfo[] }
   | { type: 'routing.set'; routing: RoutingInfo }
-  | { type: 'session.mode.loaded'; sessionId?: string; mode: SessionInteractiveMode };
+  | { type: 'session.mode.loaded'; sessionId?: string; mode: SessionInteractiveMode }
+  | { type: 'group.settings.loaded'; sessionId?: string; settings: GroupRoomSettings | null };
 
 export function emptyState(): ChatState {
   return {
     sessionId: null, connection: 'unknown', health: null, healthFailed: false, rows: [], pending: null, openRequest: null, turnState: null,
-    todoSteps: [], sessionMode: 'agent',
+    todoSteps: [], sessionMode: 'agent', groupTyping: [], groupSettings: null,
     sessions: [], sessionsLoaded: false, models: [], routing: null, systemEvents: [],
   };
 }
@@ -87,6 +90,7 @@ const SCOPED = new Set<ChatAction['type']>([
   'coordination.stream',
   'connection', 'history', 'message.delta', 'tool.delta', 'tool.start', 'tool.complete', 'run.steered', 'request.open', 'message.complete', 'turn.state',
   'todo.updated', 'session.mode_changed', 'session.mode.loaded', 'error',
+  'group.typing', 'group.speaker_completed', 'group.reaction', 'group.settings_updated', 'group.settings.loaded',
   'sent', 'send.failed', 'resend.failed', 'stopped',
 ]);
 
@@ -378,11 +382,11 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       if (d && (d.requestId === action.requestId || d.requestId === '')) {
         const row = finishDraft(d.requestId === '' ? { ...d, requestId: action.requestId } : d, 'complete');
         if (action.content && action.content !== row.answer) row.answer = action.content;
-        return { ...state, rows: replaceReply(state.rows, row), pending: null, turnState: null };
+        return { ...state, rows: replaceReply(state.rows, row), pending: null, turnState: null, groupTyping: [] };
       }
       // No draft for this request: the final content still lands, as a reply row of its own.
       const row: ReplyRow = { kind: 'reply', id: `reply:${action.requestId}`, requestId: action.requestId, answer: action.content, reasoning: '', tools: [], status: 'complete', prompt: lastUserText(state) };
-      return { ...state, rows: replaceReply(state.rows, row), turnState: null };
+      return { ...state, rows: replaceReply(state.rows, row), turnState: null, groupTyping: [] };
     }
 
     case 'turn.state':
@@ -394,6 +398,24 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
     case 'session.mode_changed':
     case 'session.mode.loaded':
       return { ...state, sessionMode: action.mode };
+
+    case 'group.typing':
+      return { ...state, groupTyping: action.typingAgents };
+
+    case 'group.speaker_completed':
+      return state;
+
+    case 'group.reaction': {
+      const rows = state.rows.map((r): ChatRow => {
+        if (r.kind !== 'message' || r.id !== action.messageId) return r;
+        return { ...r, metadata: { ...(r.metadata ?? {}), reactions: action.reactions } };
+      });
+      return { ...state, rows };
+    }
+
+    case 'group.settings_updated':
+    case 'group.settings.loaded':
+      return { ...state, groupSettings: action.settings };
 
     case 'error': {
       if (state.loadingHistory) state = { ...state, loadingHistory: false };
@@ -435,7 +457,8 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
 
     case 'stopped': {
       const next = finishPending(state, 'stopped');
-      return next.turnState === 'running' || next.turnState === 'recovering' ? { ...next, turnState: null } : next;
+      const cleared = { ...next, groupTyping: [] };
+      return cleared.turnState === 'running' || cleared.turnState === 'recovering' ? { ...cleared, turnState: null } : cleared;
     }
 
     case 'sessions.loaded': {
@@ -452,7 +475,7 @@ export function reduce(state: ChatState, action: ChatAction): ChatState {
       return state.sessions.some((s) => s.sessionId === action.session.sessionId) ? state : { ...state, sessions: [action.session, ...state.sessions] };
 
     case 'session.selected':
-      return { ...state, sessionId: action.sessionId, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent' };
+      return { ...state, sessionId: action.sessionId, rows: action.preview ?? [], systemEvents: [], loadingHistory: !!action.loading, pending: null, openRequest: null, turnState: null, todoSteps: [], sessionMode: 'agent', groupTyping: [], groupSettings: null };
 
     case 'session.patch':
       return { ...state, sessions: state.sessions.map((s) => (s.sessionId === action.sessionId ? { ...s, ...action.patch } : s)) };

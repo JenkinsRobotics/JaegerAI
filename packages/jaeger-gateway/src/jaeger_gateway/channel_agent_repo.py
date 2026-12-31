@@ -210,8 +210,8 @@ class ChannelAgentRepository:
         reply_to: str | None = None,
     ) -> dict[str, Any]:
         """Persist a direct peer-agent message (never touches the owner's master chat log)."""
-        clean_from = (from_agent or "peer").strip()[:64]
-        clean_to = (to_agent or "jaeger").strip()[:64]
+        clean_from = (from_agent or "peer").strip().lstrip("@")[:64] or "peer"
+        clean_to = (to_agent or "jaeger").strip().lstrip("@")[:64] or "jaeger"
         clean_kind = (kind or "notice").strip()[:32]
         clean_subject = (subject or "").strip()[:160]
         clean_body = (body or "").strip()
@@ -258,11 +258,15 @@ class ChannelAgentRepository:
         clauses: list[str] = []
         params: list[Any] = []
         if to_agent:
-            clauses.append("(to_agent = ? OR to_agent = 'all')")
-            params.append(to_agent.strip())
+            clean_target = to_agent.strip().lstrip("@")
+            if clean_target.lower() in ("jaeger", "ares", "chief", "primary"):
+                clauses.append("(LOWER(to_agent) IN ('jaeger', 'ares', 'chief', 'primary', 'all'))")
+            else:
+                clauses.append("(to_agent = ? OR to_agent = 'all')")
+                params.append(clean_target)
         if from_agent:
             clauses.append("from_agent = ?")
-            params.append(from_agent.strip())
+            params.append(from_agent.strip().lstrip("@"))
         if status:
             clauses.append("status = ?")
             params.append(status.strip())
@@ -288,11 +292,17 @@ class ChannelAgentRepository:
         return out
 
     def count_unread_agent_messages(self, to_agent: str = "jaeger") -> int:
+        clean_target = (to_agent or "jaeger").strip().lstrip("@")
         with self._db._lock, self._db.connect() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) AS n FROM agent_messages WHERE (to_agent = ? OR to_agent = 'all') AND status = 'unread'",
-                (to_agent.strip(),),
-            ).fetchone()
+            if clean_target.lower() in ("jaeger", "ares", "chief", "primary"):
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM agent_messages WHERE LOWER(to_agent) IN ('jaeger', 'ares', 'chief', 'primary', 'all') AND status = 'unread'"
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT COUNT(*) AS n FROM agent_messages WHERE (to_agent = ? OR to_agent = 'all') AND status = 'unread'",
+                    (clean_target,),
+                ).fetchone()
         return int(row["n"]) if row else 0
 
     def office_message_presence(self, roster_ids: set[str], now: float) -> dict[str, Any]:

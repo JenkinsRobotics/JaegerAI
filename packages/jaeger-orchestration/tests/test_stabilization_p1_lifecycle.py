@@ -182,16 +182,16 @@ def test_delegation_result_distinguishes_narrative_claim_from_verified_evidence(
     assert claimed.evidence_verified is False
     assert claimed.verification_status == "unverified_tools_only"
 
-    verified = DelegationResult.from_raw_result(
+    unsigned = DelegationResult.from_raw_result(
         {
             "status": "completed",
             "verdict": "complete",
             "content": "Implemented fix and tests pass.",
             "steps": 3,
             "tool_calls": [{"name": "edit_file", "ok": True}, {"name": "shell", "ok": True}],
-            "verification": {"status": "verified", "runs": [{"command": "pytest", "exit_code": 0}]},
-            "verification_receipt": {"unit_tests_passed": True, "commands_run": [
-                {"kind": "test", "command": "pytest", "ok": True, "exit_code": 0}
+            "verification": {"status": "verified", "runs": [{"command": "pytest", "actual_command": "python -m pytest", "exit_code": 0}]},
+            "verification_receipt": {"unit_tests_passed": True, "edit_epoch": 1, "commands_run": [
+                {"kind": "test", "command": "python -m pytest", "edit_epoch": 1, "ok": True, "exit_code": 0}
             ]},
         },
         agent_id="sub_alpha_3",
@@ -199,8 +199,29 @@ def test_delegation_result_distinguishes_narrative_claim_from_verified_evidence(
         budget=budget,
         elapsed_s=3.5,
     )
-    assert verified.evidence_verified is True
-    assert verified.verification_status == "verified"
+    # Two matching serialized claims alone can no longer certify execution.
+    assert not unsigned.evidence_verified
+    assert unsigned.verification_status == "unverified_tools_only"
+
+    stale = DelegationResult.from_raw_result(
+        {
+            "status": "completed",
+            "tool_calls": [{"name": "shell", "ok": True}],
+            "verification": {"runs": [{"command": "pytest", "exit_code": 0}]},
+            "verification_receipt": {
+                "edit_epoch": 2,
+                "unit_tests_passed": True,
+                "commands_run": [
+                    {"command": "pytest", "kind": "test", "ok": True, "exit_code": 0, "edit_epoch": 1}
+                ],
+            },
+        },
+        agent_id="sub_alpha_3",
+        context=ctx,
+        budget=budget,
+        elapsed_s=3.5,
+    )
+    assert not stale.evidence_verified
 
     failed = DelegationResult.from_raw_result(
         {
@@ -273,3 +294,59 @@ def test_build_agent_progress_aggregates_multiple_tasks_under_single_permanent_a
     ares_view = views[1]
     assert ares_view.active_tasks == 1
     assert ares_view.activity_state == "blocked"
+
+
+def test_bound_pytest_execution(tmp_path: Path, monkeypatch) -> None:
+    import os
+    import subprocess
+    import sys
+
+    from jaeger_loop import AgentLoop
+    from jaeger_loop.check_binding import CheckBinding, active_check
+    from jaeger_models import ReplayModel
+    from jaeger_tools import ToolRegistry
+
+    venv_bin = str(Path(sys.executable).parent)
+    monkeypatch.setenv("PATH", f"{venv_bin}{os.pathsep}{os.environ.get('PATH', '')}")
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+
+    git("init", "-q")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "base")
+    test = tmp_path / "test_example.py"
+    test.write_text("def test_example(): assert True\n")
+    tools = ToolRegistry(workspace=tmp_path)
+    tools.register_shell_tool()
+    command = "python -m pytest -q test_example.py"
+    model = ReplayModel(
+        [
+            {"tool_calls": [{"name": "shell", "arguments": {"command": command, "cwd": "."}}]},
+            *[{"content": "Test completed."}] * 3,
+        ]
+    )
+    binding = CheckBinding("child", tmp_path)
+    token = active_check.set(binding)
+    try:
+        raw = dict(AgentLoop(model=model, tools=tools, workspace=tmp_path).run_turn("Run pytest."))
+    finally:
+        active_check.reset(token)
+    raw["status"] = "completed"
+
+    def settle(agent: str = "child") -> DelegationResult:
+        return DelegationResult.from_raw_result(
+            raw,
+            agent_id=agent,
+            context=DelegationContext(role="alpha", parent_id="test", task="Run pytest."),
+            budget=ToolBudget(),
+            elapsed_s=1,
+            trusted_check=binding.validate(),
+        )
+
+    verified = settle()
+    assert verified.evidence_verified is True, (raw.get("verification"), raw.get("verification_receipt"))
+    assert verified.verification_status == "verified"
+    assert verified.to_dict()["verified_check"]["command"] == command
+    assert not settle("other").evidence_verified
+    test.write_text("def test_example(): assert False\n")
+    assert not settle().evidence_verified

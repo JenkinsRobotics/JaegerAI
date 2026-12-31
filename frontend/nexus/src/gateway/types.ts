@@ -186,12 +186,82 @@ export type CoordinationStreamMetadata = {
   [key: string]: unknown;
 };
 
+export type GroupConversationMode =
+  | 'natural'
+  | 'casual'
+  | 'round_robin'
+  | 'independent'
+  | 'debate'
+  | 'consensus'
+  | 'collaboration'
+  | 'lead_reviewer'
+  | 'mention_only'
+  | 'custom';
+
+export type GroupAgentRoomConfig = {
+  muted?: boolean;
+  model?: string;
+  personality?: string;
+  speaking_weight?: number;
+  tool_permission?: 'default' | 'read_only' | 'disabled' | 'full' | string;
+  max_tokens?: number;
+};
+
+export type GroupRoomSettings = {
+  conversation_mode: GroupConversationMode | string;
+  speaker_selection: 'intelligent' | 'round_robin' | 'weighted_random' | 'leader_first' | 'mention_only' | string;
+  default_leader: string;
+  room_paused: boolean;
+  auto_participation: boolean;
+  agent_discussion: boolean;
+  independent_thinking: boolean;
+  suppress_repetitive: boolean;
+  allow_disagreements: boolean;
+  allow_silence: boolean;
+  owner_interruption: boolean;
+  auto_followups: number;
+  max_rounds: number;
+  response_delay: 'adaptive' | 'instant' | 'paced' | string;
+  participation_balance: 'balanced' | 'expertise_first' | 'free' | string;
+  shared_room_history: boolean;
+  individual_agent_memory: boolean;
+  shared_project_knowledge: boolean;
+  cross_room_memory: 'off' | 'opt_in' | 'on' | string;
+  agent_configs: Record<string, GroupAgentRoomConfig>;
+  token_budget: number;
+  cost_budget_usd: number;
+  custom_rules: string;
+  routing_diagnostics: boolean;
+  round_robin_cursor?: number;
+};
+
+export type GroupTypingAgent = {
+  agentId: string;
+  name: string;
+  role?: string;
+  phase?: string;
+};
+
+export type MessageReactionEntry = {
+  emoji: string;
+  count: number;
+  actors: Array<{ id: string; name: string }>;
+};
+
+export type GroupPresetEntry = {
+  id: string;
+  name: string;
+  description: string;
+  custom?: boolean;
+  settings: GroupRoomSettings;
+};
+
 export type GatewayEvent =
   | { type: 'connection'; state: 'connecting' | 'open' | 'closed' }
   | { type: 'history'; messages: HistoryMessage[]; continuing?: boolean }
   | { type: 'message.delta'; channel: 'answer' | 'reasoning'; delta: string; requestId: string }
   | { type: 'tool.delta'; callId?: string; tool?: string; step?: number; delta: string; requestId?: string }
-  | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string; durationMs?: number }
+  | { type: 'tool.start' | 'tool.complete'; callId: string; tool: string; args?: unknown; output?: string; error?: string; durationMs?: number; senderId?: string; senderName?: string }
   | { type: 'run.steered'; prompt: string; requestId?: string; messageId?: string; receiptId?: string; createdAt?: number }
   | {
       type: 'request.open';
@@ -212,6 +282,10 @@ export type GatewayEvent =
   | { type: 'session.mode_changed'; mode: SessionInteractiveMode; override?: boolean }
   | { type: 'scheduled.result'; summary?: string; payload?: Record<string, unknown> }
   | { type: 'coordination.stream'; sessionId: string; messageId: string; content?: string; createdAt?: number; metadata: CoordinationStreamMetadata }
+  | { type: 'group.typing'; mode: string; typingAgents: GroupTypingAgent[]; requestId?: string }
+  | { type: 'group.speaker_completed'; senderId: string; senderName: string; senderRole?: string; modelId?: string; hopCount?: number; content: string; consensus?: boolean; requestId?: string }
+  | { type: 'group.reaction'; groupId: string; messageId: string; reactions: MessageReactionEntry[]; requestId?: string }
+  | { type: 'group.settings_updated'; groupId: string; settings: GroupRoomSettings }
   | { type: 'worldview.eventSelected'; payload: Record<string, unknown> }
   | { type: 'worldview.command'; payload: Record<string, unknown> }
   | { type: 'settings.updated'; revisionId: string; changedKeys: string[]; actor?: string }
@@ -463,11 +537,23 @@ export interface Gateway {
     status():Promise<{inbox?:number;routineAlert?:boolean}>;
     agentIdentity?(id:string,identity?:Record<string,string>):Promise<Record<string,string>>;
     createAgent(name:string,identity?:Record<string,string>):Promise<{id:string;name:string}>;
-    createGroup(title:string,agentIds:string[],locks?:Record<string,string>):Promise<SessionSummary>;
-    listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number}>>;
+    createGroup(title:string,agentIds:string[],locks?:Record<string,string>,mode?:string):Promise<SessionSummary>;
+    listGroups?():Promise<Array<{sessionId:string;title:string;updatedAt:number;memberCount:number;groupId?:string;conversationMode?:string;roomPaused?:boolean}>>;
     agents():Promise<NavigationAgent[]>;
     chat(agentId:string,title?:string):Promise<SessionSummary>;
     openPersistent?(agentId:string):Promise<SessionSummary>;
+  };
+  groups?: {
+    getSettings(groupId: string): Promise<{ group: Record<string, unknown>; settings: GroupRoomSettings }>;
+    updateSettings(groupId: string, patch: Record<string, unknown>): Promise<{ group: Record<string, unknown>; settings: GroupRoomSettings }>;
+    listPresets(): Promise<{ modes: string[]; speaker_selections: string[]; global_defaults: GroupRoomSettings; presets: GroupPresetEntry[] }>;
+    savePreset(input: { name?: string; description?: string; settings: Record<string, unknown>; set_global_defaults?: boolean }): Promise<Record<string, unknown>>;
+    addMember(groupId: string, member: { member_id: string; display_name: string }): Promise<Record<string, unknown>>;
+    removeMember(groupId: string, memberId: string): Promise<Record<string, unknown>>;
+    stop(groupId: string, keepActive?: boolean): Promise<Record<string, unknown>>;
+    pause(groupId: string): Promise<{ settings: GroupRoomSettings }>;
+    resume(groupId: string): Promise<{ settings: GroupRoomSettings }>;
+    toggleReaction(groupId: string, input: { message_id?: string; session_message_id?: string; emoji: string; actor_id?: string; actor_name?: string }): Promise<{ reactions: MessageReactionEntry[] }>;
   };
   sidebarTabs?: { list():Promise<string[]>; set(id:string,added:boolean):Promise<void> };
   pinChat?:(id:string,pinned:boolean)=>Promise<void>;

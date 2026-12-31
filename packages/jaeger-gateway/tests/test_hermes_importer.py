@@ -186,7 +186,7 @@ def test_version_aware_schema_discovery_v1_fixture(tmp_path: Path) -> None:
     assert report.imported_counts["messages"] == 1
     assert report.verification is not None and report.verification.ok is True
 
-    conn = sqlite3.connect(str(dst / "gateway.sqlite3"))
+    conn = sqlite3.connect(str(dst / "modular_gateway.sqlite3"))
     try:
         row = conn.execute("SELECT title, workspace FROM sessions WHERE session_id = 'hermes_legacy-1'").fetchone()
         assert row == ("Legacy Chat", "/ws/legacy")
@@ -229,7 +229,7 @@ def test_full_import_safety_idempotency_identity_quarantine_and_verification(tmp
     assert "oauth_token" not in ref_profile and "api_key" not in ref_profile
 
     # Verify DB contents: cron disabled, skills quarantined & non-executable, secrets scrubbed
-    conn = sqlite3.connect(str(dst / "gateway.sqlite3"))
+    conn = sqlite3.connect(str(dst / "modular_gateway.sqlite3"))
     conn.row_factory = sqlite3.Row
     try:
         jobs = conn.execute("SELECT job_id, status, prompt, metadata_json FROM scheduled_jobs").fetchall()
@@ -304,7 +304,7 @@ def test_transactional_rollback_on_mid_import_error(tmp_path: Path) -> None:
         importer.run(dry_run=False, fault_injector=_boom)
 
     # SQLite transaction MUST have rolled back cleanly (0 rows in all tables)
-    conn = sqlite3.connect(str(dst / "gateway.sqlite3"))
+    conn = sqlite3.connect(str(dst / "modular_gateway.sqlite3"))
     try:
         for table in ("sessions", "messages", "projects", "scheduled_jobs", "imported_skills", "hermes_import_ledger"):
             count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]

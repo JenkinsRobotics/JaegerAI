@@ -149,11 +149,11 @@ def register(app: web.Application, origin: str | Callable[[web.Request], str], l
              prefix='', role=None, brokers=None) -> Callable[[web.Request], str]:
     """Install only standard-account routes; the caller owns session validation and revocation."""
     install_id = install_id or secrets.token_hex(16)
-    health = {"ok": True, "version": "0.0.9", "auth_required": True, "backend": "jaeger"}
+    health = {"ok": True, "version": "0.1.0", "auth_required": True, "backend": "jaeger"}
 
     async def discovery(request):
         if request.path == "/api/health":
-            return _json({**health, "displayVersion": "Jaeger AI 0.0.9"})
+            return _json({**health, "displayVersion": "Jaeger AI 0.1.0"})
         if request.path == "/api/auth/providers":
             return _json({"providers": [{"name": "basic", "display_name": "Username & Password",
                                          "supports_password": True}]})

@@ -350,7 +350,15 @@ class SubagentOrchestrator:
                 if "allow_continue_after_verify" in run_sig.parameters and not getattr(effective, "read_only_default", False):
                     run_kwargs["allow_continue_after_verify"] = True
                 prompt_text = eff_context.build_isolated_prompt() if context is not None else task
-                result = dict(loop.run_turn(prompt_text, **run_kwargs))
+                from jaeger_loop.check_binding import CheckBinding, active_check
+
+                binding = CheckBinding(child_id, getattr(effective, "workspace", None))
+                token = active_check.set(binding)
+                try:
+                    result = dict(loop.run_turn(prompt_text, **run_kwargs))
+                finally:
+                    active_check.reset(token)
+                trusted_check = binding.validate()
                 result["agent_id"] = child_id
                 result["role"] = role
                 result["goal_id"] = goal_id
@@ -386,6 +394,7 @@ class SubagentOrchestrator:
                         result,
                         agent_id=child_id,
                         context=eff_context,
+                        trusted_check=trusted_check,
                         budget=eff_budget,
                         elapsed_s=max(0.0, (rec["finished_at"] or time.time()) - now),
                     )

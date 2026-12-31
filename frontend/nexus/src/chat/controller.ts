@@ -493,13 +493,35 @@ export class ChatController {
     await this.selectSession(session.sessionId);
   }
 
-  async startWithAgent(agentIds:string[],title?:string,locks?:Record<string,string>){
+  async startWithAgent(agentIds:string[],title?:string,locks?:Record<string,string>,mode?:string){
     const nav=this.gateway.navigation;
     if(!nav)throw Error('Chat unavailable');
     this.userNavigated = true;
-    const session=title?await nav.createGroup(title,agentIds,locks):await nav.chat(agentIds[0]);
+    const session=title?await nav.createGroup(title,agentIds,locks,mode):await nav.chat(agentIds[0]);
     this.dispatch({type:'session.added',session});
     await this.selectSession(session.sessionId);
+  }
+
+  async loadGroupSettings(groupId: string): Promise<void> {
+    if (!groupId || !this.gateway.groups) return;
+    const targetSid = this.state.sessionId;
+    try {
+      const res = await this.gateway.groups.getSettings(groupId);
+      if (this.state.sessionId === targetSid) {
+        this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid ?? undefined, settings: res.settings });
+      }
+    } catch {
+      // Group settings endpoint optional on legacy mock gateways
+    }
+  }
+
+  async patchGroupSettings(groupId: string, patch: Record<string, unknown>): Promise<void> {
+    if (!groupId || !this.gateway.groups) return;
+    const targetSid = this.state.sessionId;
+    const res = await this.gateway.groups.updateSettings(groupId, patch);
+    if (this.state.sessionId === targetSid) {
+      this.dispatch({ type: 'group.settings.loaded', sessionId: targetSid ?? undefined, settings: res.settings });
+    }
   }
 
   async openPersistentAgentSession(agentId: string, targetSessionId?: string): Promise<void> {

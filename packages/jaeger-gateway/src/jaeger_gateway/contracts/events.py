@@ -62,6 +62,8 @@ class ToolStartPayload(Payload):
     step: int = 0
     summary: str = ""
     arguments: dict[str, JsonValue] = Field(default_factory=dict)
+    sender_id: str | None = None
+    sender_name: str | None = None
 
 
 class ToolDeltaPayload(Payload):
@@ -95,6 +97,8 @@ class ToolCompletePayload(Payload):
     output_preview: str = ""
     error: str | None = None
     duration_ms: int = 0
+    sender_id: str | None = None
+    sender_name: str | None = None
 
 
 class RunSteeredPayload(Payload):
@@ -197,6 +201,45 @@ class SessionModeChangedPayload(Payload):
     global_mode: str = "agent"
 
 
+class GroupTypingPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    mode: str = "natural"
+    typing_agents: list[dict[str, JsonValue]] = Field(default_factory=list)
+
+
+class GroupSpeakerCompletedPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    sender_id: str
+    sender_name: str = ""
+    sender_role: str = ""
+    model_id: str = ""
+    hop_count: int = 1
+    consensus: bool = False
+    content: str
+
+
+class GroupReactionPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    group_id: str = ""
+    message_id: str
+    actor_id: str = ""
+    reactions: list[dict[str, JsonValue]] = Field(default_factory=list)
+
+
+class GroupSettingsUpdatedPayload(Payload):
+    session_id: str
+    request_id: str = ""
+    execution_generation: int = 0
+    group_id: str = ""
+    settings: dict[str, JsonValue] = Field(default_factory=dict)
+
+
 gateway_event("gateway.ready", payload=GatewayReadyPayload, doc="Initial handshake announcement upon WebSocket upgrade.")
 gateway_event("message.delta", payload=MessageDeltaPayload, doc="Prefix-stable incremental assistant text or reasoning chunk.")
 gateway_event("message.complete", payload=MessageCompletePayload, doc="Terminal assistant turn payload sealing the streamed message.")
@@ -216,10 +259,18 @@ gateway_event("worldview.command", payload=WorldviewCommandPayload, doc="Gateway
 gateway_event("settings.updated", payload=SettingsUpdatedPayload, doc="Configuration or UI preferences changed via conversation or Settings UI.")
 gateway_event("todo.updated", payload=TodoUpdatedPayload, doc="Live ordered step checklist update from update_steps.")
 gateway_event("session.mode_changed", payload=SessionModeChangedPayload, doc="Per-session execution mode changed (agent, plan, or chat).")
+gateway_event("group.typing", payload=GroupTypingPayload, doc="Individual or simultaneous multi-agent typing state in a group chat.")
+gateway_event("group.speaker_completed", payload=GroupSpeakerCompletedPayload, doc="Attributed completion from one agent inside a multi-agent group chat turn.")
+gateway_event("group.reaction", payload=GroupReactionPayload, doc="Message reaction update inside a group chat room.")
+gateway_event("group.settings_updated", payload=GroupSettingsUpdatedPayload, doc="Group room conversation settings updated via drawer or conversational directive.")
 
 __all__ = [
     "ExecutionState",
     "GatewayReadyPayload",
+    "GroupReactionPayload",
+    "GroupSettingsUpdatedPayload",
+    "GroupSpeakerCompletedPayload",
+    "GroupTypingPayload",
     "MessageCompletePayload",
     "MessageDeltaPayload",
     "RequestCancelPayload",

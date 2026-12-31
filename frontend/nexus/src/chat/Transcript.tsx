@@ -1,7 +1,7 @@
 // The transcript: history, the reply being streamed (reasoning collapsed, tool cards, markdown), failed rows with Retry,
 // a thinking indicator while the first token is awaited, auto-follow near the bottom and a "Jump to latest" button.
 import { memo, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, FileDiff, PanelRight, RotateCcw, RotateCw, Wrench } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, CornerUpLeft, FileDiff, PanelRight, RotateCcw, RotateCw, SmilePlus, Wrench } from 'lucide-react';
 import { useTranscriptJump } from './useTranscriptJump.ts';
 import { Markdown } from './Markdown.tsx';
 import { RequestCard } from './RequestCard.tsx';
@@ -9,7 +9,9 @@ import { CoordinationCard } from './CoordinationCard.tsx';
 import { parseCoordinationMetadata } from './coordination-model.ts';
 import { summarize } from './format.ts';
 import { extractToolFiles, formatToolArgs, formatToolDuration, hasDisplayArgs } from './tool-card-model.ts';
-import type { RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
+import type { MessageReactionEntry, RequestDecision, SessionDiffInfo, SubagentRun } from '../gateway/index.ts';
+import { AgentBlobAvatar } from './AgentBlobAvatar.tsx';
+import { GroupTypingStrip } from './GroupRoomControls.tsx';
 import { summarizeAlertPill } from './routine-filter.ts';
 import { groupTranscriptRows } from './handoffs.ts';
 import { GroupedHandoffPill, LiveWorkingPill, SingleHandoffPill } from './HandoffIndicators.tsx';
@@ -30,6 +32,29 @@ function saveScrollMemory(sessionId: string, entry: { scrollTop: number; pinned:
   sessionScrollMemory.set(sessionId, entry);
 }
 
+export type ReplyTargetInfo = {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  excerpt: string;
+};
+
+const INLINE_REPLY_HEADER_RE = /^\s*>\s*\[Reply to @([A-Za-z0-9_-]+)(?:\s*·\s*([^\](]+?))?(?:\s*\(msg:([^)]+)\))?\]:\s*([^\n]+)\n+([\s\S]+)$/i;
+
+function parseInlineReply(content: string): { ref: ReplyTargetInfo | null; body: string } {
+  const m = content.match(INLINE_REPLY_HEADER_RE);
+  if (!m) return { ref: null, body: content };
+  return {
+    ref: {
+      senderId: (m[1] || '').trim(),
+      senderName: (m[2] || m[1] || 'Member').trim(),
+      messageId: (m[3] || '').trim(),
+      excerpt: (m[4] || '').trim(),
+    },
+    body: (m[5] || '').trim() || content,
+  };
+}
+
 export function Transcript({
   agentName = 'Jaeger',
   state,
@@ -44,6 +69,9 @@ export function Transcript({
   onOpenRewind,
   onPopOutCode,
   onOpenBotSession,
+  isGroup = false,
+  onReplyTo,
+  onToggleReaction,
 }: {
   agentName?: string;
   state: ChatState;
@@ -58,6 +86,9 @@ export function Transcript({
   onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
   onOpenBotSession?: (botId: string, targetSessionId?: string) => void;
+  isGroup?: boolean;
+  onReplyTo?: (target: ReplyTargetInfo) => void;
+  onToggleReaction?: (messageId: string, coreMessageId: string | undefined, emoji: string) => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true); // true while the view follows the newest content
@@ -300,13 +331,20 @@ export function Transcript({
                 onOpenRewind={onOpenRewind}
                 onPopOutCode={onPopOutCode}
                 onOpenBotSession={onOpenBotSession}
+                isGroup={isGroup}
+                onReplyTo={onReplyTo}
+                onToggleReaction={onToggleReaction}
               />
             );
           })}
           {state.pending ? <ReplyView agentName={agentName} reply={draftToReply(state.pending)} streaming onRetry={onRetry} onOpenReview={onOpenReview} onPopOutCode={onPopOutCode} /> : null}
           {state.openRequest && onRespond ? <RequestCard request={state.openRequest} onRespond={onRespond} /> : null}
           {activeSubagents.length > 0 ? <LiveWorkingPill subagents={activeSubagents} onStop={onStopSubagent} onInspect={onOpenAgents} /> : null}
-          {thinking ? <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div> : null}
+          {state.groupTyping.length > 0 ? (
+            <GroupTypingStrip typingAgents={state.groupTyping} />
+          ) : thinking ? (
+            <div className="nx-chat-thinking"><span className="nx-chat-dots"><i /><i /><i /></span>Thinking{state.turnState && state.turnState !== 'thinking' ? `: ${state.turnState}` : ''}…</div>
+          ) : null}
         </div>
       </div>
       {!pinned ? (
@@ -427,6 +465,9 @@ const RowView = memo(function RowView({
   onOpenRewind,
   onPopOutCode,
   onOpenBotSession,
+  isGroup = false,
+  onReplyTo,
+  onToggleReaction,
 }: {
   agentName: string;
   row: ChatRow;
@@ -437,7 +478,17 @@ const RowView = memo(function RowView({
   onOpenRewind?: (checkpointId?: string) => void;
   onPopOutCode?: (lang: string, code: string) => void;
   onOpenBotSession?: (botId: string, targetSessionId?: string) => void;
+  isGroup?: boolean;
+  onReplyTo?: (target: ReplyTargetInfo) => void;
+  onToggleReaction?: (messageId: string, coreMessageId: string | undefined, emoji: string) => void;
 }) {
+  const [reactionPickerOpen, setReactionPickerOpen] = useState(false);
+  const scrollToMessage = (targetId?: string) => {
+    if (!targetId || typeof document === 'undefined') return;
+    const el = document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(targetId)}"]`);
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
   if (row.kind === 'failed') {
     return (
       <div className="nx-chat-row nx-chat-failed" data-message-id={row.id} role="alert">
@@ -448,15 +499,27 @@ const RowView = memo(function RowView({
   }
   if (row.kind === 'message') {
     if (row.classification === 'alert') return <AlertPillRow row={row} onOpenActivity={onOpenActivity} />;
-    // handoff rows grouped in Transcript
     if (row.role === 'user') {
       const isSteered = row.metadata?.steered === true;
+      const parsedUser = parseInlineReply(row.content);
       return (
         <div className={'nx-chat-row nx-chat-row-user' + (isSteered ? ' nx-chat-row-steered' : '')} data-message-id={row.id}>
           <div className="nx-chat-bubble">
             {isSteered ? <span className="nx-chat-steer-badge">Steered</span> : null}
+            {parsedUser.ref ? (
+              <button
+                type="button"
+                className="nx-chat-reply-ref"
+                onClick={() => scrollToMessage(parsedUser.ref?.messageId)}
+                aria-label={`Replying to ${parsedUser.ref.senderName}`}
+              >
+                <CornerUpLeft size={11} aria-hidden="true" />
+                <strong>{parsedUser.ref.senderName}:</strong>
+                <span className="nx-chat-reply-ref-text">{parsedUser.ref.excerpt}</span>
+              </button>
+            ) : null}
             {row.images?.length ? <div className="nx-chat-attachments">{row.images.map((src, i) => <img key={i} src={src} alt={`attachment ${i + 1}`} />)}</div> : null}
-            <div className="nx-chat-user-text">{row.content}</div>
+            <div className="nx-chat-user-text">{parsedUser.body}</div>
           </div>
         </div>
       );
@@ -466,19 +529,84 @@ const RowView = memo(function RowView({
       return <CoordinationCard messageId={row.id} model={coord} createdAt={row.createdAt} onOpenBotSession={onOpenBotSession} />;
     }
     const meta = row.metadata;
+    const senderId =
+      (typeof meta?.sender_id === 'string' && meta.sender_id.trim()) ||
+      (typeof meta?.agent_id === 'string' && meta.agent_id.trim()) ||
+      '';
     const rowSpeaker =
       (typeof meta?.sender_name === 'string' && meta.sender_name.trim()) ||
       (typeof meta?.agent_name === 'string' && meta.agent_name.trim()) ||
       agentName;
     const rowRole =
       typeof meta?.sender_role === 'string' && meta.sender_role.trim() ? meta.sender_role.trim() : '';
+    const isGroupMsg = isGroup || meta?.kind === 'group_reply' || Boolean(senderId);
+    const coreMessageId = typeof meta?.core_message_id === 'string' ? meta.core_message_id : undefined;
+    const reactions = Array.isArray(meta?.reactions) ? (meta.reactions as MessageReactionEntry[]) : [];
+    const replyMeta = meta?.reply_to && typeof meta.reply_to === 'object' ? (meta.reply_to as Record<string, unknown>) : null;
+    const routingDiag = meta?.routing_diagnostics && typeof meta.routing_diagnostics === 'object'
+      ? (meta.routing_diagnostics as Record<string, unknown>)
+      : null;
+    const consensusContrib = Array.isArray(meta?.consensus_contributors)
+      ? (meta.consensus_contributors as Array<{ agent_id?: string; name?: string; excerpt?: string }>)
+      : null;
+    const modelUsed = typeof meta?.model_id === 'string' && meta.model_id.trim() ? meta.model_id.trim() : '';
+
     return (
       <div className="nx-chat-row nx-chat-row-assistant" data-message-id={row.id}>
         <div className="nx-chat-assistant-head">
-          <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
+          {isGroupMsg ? (
+            <AgentBlobAvatar
+              agentId={senderId || rowSpeaker}
+              name={rowSpeaker}
+              isPrimary={!senderId || senderId === 'jaeger'}
+              size={24}
+            />
+          ) : (
+            <img className="nx-chat-assistant-avatar" src="jaeger-mark.svg" alt="" width={24} height={24} />
+          )}
           <span className="nx-chat-assistant-name">{rowSpeaker}</span>
           {rowRole ? <span className="nx-chat-meta-time">{rowRole}</span> : null}
+          {isGroup && onReplyTo ? (
+            <span className="nx-chat-msg-quick-actions">
+              <button
+                type="button"
+                className="nx-chat-msg-action-btn"
+                aria-label={`Reply to ${rowSpeaker}`}
+                onClick={() => onReplyTo({
+                  messageId: row.id,
+                  senderId: senderId || 'jaeger',
+                  senderName: rowSpeaker,
+                  excerpt: row.content.replace(/\s+/g, ' ').trim().slice(0, 110),
+                })}
+              >
+                <CornerUpLeft size={12} aria-hidden="true" />
+                <span>Reply</span>
+              </button>
+              {onToggleReaction ? (
+                <button
+                  type="button"
+                  className="nx-chat-msg-action-btn"
+                  aria-label={`React to ${rowSpeaker}`}
+                  aria-expanded={reactionPickerOpen}
+                  onClick={() => setReactionPickerOpen((v) => !v)}
+                >
+                  <SmilePlus size={12} aria-hidden="true" />
+                </button>
+              ) : null}
+            </span>
+          ) : null}
         </div>
+        {replyMeta ? (
+          <button
+            type="button"
+            className="nx-chat-reply-ref"
+            onClick={() => scrollToMessage(typeof replyMeta.message_id === 'string' ? replyMeta.message_id : undefined)}
+          >
+            <CornerUpLeft size={11} aria-hidden="true" />
+            <strong>{String(replyMeta.sender_name || replyMeta.sender_id || 'Message')}:</strong>
+            <span className="nx-chat-reply-ref-text">{String(replyMeta.excerpt || '')}</span>
+          </button>
+        ) : null}
         {row.error ? <div className="nx-chat-inline-error">{row.error}</div> : null}
         {row.thinking ? <Reasoning text={row.thinking} /> : null}
         {row.tools?.length ? (
@@ -487,6 +615,79 @@ const RowView = memo(function RowView({
           </div>
         ) : null}
         {row.content ? <Markdown text={row.content} onPopOut={onPopOutCode} /> : null}
+        {reactionPickerOpen && onToggleReaction ? (
+          <div className="nx-chat-reactions-row" role="group" aria-label="Quick reactions">
+            {['👍', '👀', '✅', '🔥', '🤔'].map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                className="nx-chat-reaction-pill"
+                aria-label={`React with ${emoji}`}
+                onClick={() => {
+                  onToggleReaction(row.id, coreMessageId, emoji);
+                  setReactionPickerOpen(false);
+                }}
+              >
+                <span>{emoji}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {reactions.length > 0 ? (
+          <div className="nx-chat-reactions-row">
+            {reactions.map((rx) => {
+              const mine = rx.actors?.some((a) => a.id === 'owner');
+              const who = rx.actors?.map((a) => a.name).join(', ') || '';
+              return (
+                <button
+                  key={rx.emoji}
+                  type="button"
+                  className="nx-chat-reaction-pill"
+                  data-mine={mine || undefined}
+                  title={who ? `${rx.emoji} by ${who}` : rx.emoji}
+                  aria-label={`${rx.emoji} (${rx.count})${who ? ` by ${who}` : ''}`}
+                  onClick={() => onToggleReaction?.(row.id, coreMessageId, rx.emoji)}
+                >
+                  <span>{rx.emoji}</span>
+                  <span>{rx.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        {(routingDiag || (consensusContrib && consensusContrib.length > 1)) ? (
+          <details className="nx-chat-routing-diag">
+            <summary>
+              {consensusContrib && consensusContrib.length > 1
+                ? `Room Consensus · ${consensusContrib.length} agents deliberated`
+                : `Routing · ${String(routingDiag?.mode || meta?.mode || 'natural')}${modelUsed ? ` · ${modelUsed}` : ''}`}
+            </summary>
+            <div className="nx-chat-routing-diag-body">
+              {modelUsed ? <div>Model: <code>{modelUsed}</code>{typeof meta?.hop_count === 'number' ? ` · Hop ${meta.hop_count}` : ''}</div> : null}
+              {routingDiag?.trigger ? <div>Selection trigger: {String(routingDiag.trigger)}</div> : null}
+              {Array.isArray(routingDiag?.passed) && routingDiag.passed.length > 0 ? (
+                <div>Chose silence / suppressed duplicate: {(routingDiag.passed as string[]).join(', ')}</div>
+              ) : null}
+              {Array.isArray(routingDiag?.scores) ? (
+                <div>
+                  Scores:{' '}
+                  {(routingDiag.scores as Array<{ name?: string; score?: number; reasons?: string[] }>)
+                    .map((s) => `${s.name ?? 'Agent'} (${s.score ?? 0}${s.reasons?.length ? `: ${s.reasons.join(', ')}` : ''})`)
+                    .join(' · ')}
+                </div>
+              ) : null}
+              {consensusContrib && consensusContrib.length > 1 ? (
+                <div>
+                  {consensusContrib.map((c, idx) => (
+                    <div key={c.agent_id || idx} style={{ marginTop: 4 }}>
+                      <strong>{c.name || c.agent_id}:</strong> {c.excerpt}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </details>
+        ) : null}
         {checkpoint ? <CheckpointPill badge={checkpoint} onOpenReview={onOpenReview} onOpenRewind={onOpenRewind} /> : null}
         <CopyMeta text={row.content} createdAt={row.createdAt} />
       </div>

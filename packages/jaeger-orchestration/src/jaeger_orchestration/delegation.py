@@ -156,6 +156,7 @@ class DelegationResult:
     error: str = ""
     evidence_verified: bool = False
     verification_status: str = "unverified"
+    verified_check: Mapping[str, Any] = field(default_factory=dict)
     tool_summary: Mapping[str, int] = field(default_factory=dict)
 
     @classmethod
@@ -167,6 +168,7 @@ class DelegationResult:
         context: DelegationContext,
         budget: ToolBudget,
         elapsed_s: float,
+        trusted_check: tuple[dict[str, Any], dict[str, Any]] | None = None,
     ) -> DelegationResult:
         """Normalize a raw loop result into a structured DelegationResult."""
         verdict = str(raw.get("verdict") or "").strip().lower()
@@ -226,8 +228,14 @@ class DelegationResult:
             and isinstance(last, Mapping) and type(last.get("exit_code")) is int
             and last["exit_code"] == 0 and isinstance(last.get("command"), str)
             and bool(last["command"].strip()) and isinstance(commands, list)
+            and trusted_check is not None and trusted_check[0].get("assignment_id") == agent_id
+            and last == trusted_check[1]
             and any(
-                isinstance(row, Mapping) and row.get("command") == last["command"]
+                isinstance(row, Mapping) and row == trusted_check[0]
+                and type(receipt.get("edit_epoch")) is int and receipt["edit_epoch"] >= 0
+                and type(row.get("edit_epoch")) is int and row["edit_epoch"] == receipt["edit_epoch"]
+                and row.get("command") == last.get("actual_command", last["command"])
+                and bool(row.get("command"))
                 and row.get("ok") is True and type(row.get("exit_code")) is int
                 and row["exit_code"] == 0 and row.get("kind") in ("test", "typecheck", "health")
                 and receipt.get({"test": "unit_tests_passed", "typecheck": "typecheck_passed",
@@ -275,6 +283,7 @@ class DelegationResult:
             error=error,
             evidence_verified=evidence_verified,
             verification_status=verification_status,
+            verified_check=dict(trusted_check[0]) if evidence_verified and trusted_check else {},
             tool_summary=tool_summary,
         )
 
@@ -296,6 +305,7 @@ class DelegationResult:
             "error": self.error,
             "evidence_verified": self.evidence_verified,
             "verification_status": self.verification_status,
+            "verified_check": dict(self.verified_check),
             "tool_summary": dict(self.tool_summary),
         }
 

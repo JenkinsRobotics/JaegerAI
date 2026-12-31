@@ -395,9 +395,15 @@ def build_runtime_model(rt: Any, *, model: str, **kwargs: Any) -> Any:
         return rt.plan_access.model(model)
     if model.startswith("xai-oauth:"):
         return rt.xai_access.model(model, **({k: v for k, v in kwargs.items() if k == "timeout_s"}))
+    state_dir = getattr(rt, "state_dir", None)
+    if state_dir is not None and "state_dir" not in kwargs:
+        import inspect
+
+        params = inspect.signature(build_default_model).parameters
+        if "state_dir" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            kwargs["state_dir"] = state_dir
     return build_default_model(
         model=resolve_served_omlx_model(model),
-        state_dir=getattr(rt, "state_dir", None),
         **kwargs,
     )
 

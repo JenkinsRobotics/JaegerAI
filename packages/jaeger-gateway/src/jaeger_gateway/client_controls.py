@@ -89,6 +89,7 @@ def offline_tools(rt, workspace, scope: str, *, session_id: str = ""):
     registry = ToolRegistry(
         workspace=workspace, policy=rt.policy, sandbox=sandbox, autonomy_mode=mode,
         approval_handler=rt._request_tool_approval, allowed_tools=frozenset(name for name in _LOCAL_TOOLS if rt.tools.get_spec(name)),
+        proposal_context={"workspace_only": True},
     )
     register_builtin_tools(
         registry, workspace=workspace, include_macos=False, include_process_tools=shell,

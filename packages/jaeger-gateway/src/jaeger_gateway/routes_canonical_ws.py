@@ -264,7 +264,7 @@ def register_canonical_ws_routes(
     model_selector: Callable[[str], Any] | None = None,
     execution_mode_getter: Callable[[], Any] | None = None,
     execution_mode_setter: Callable[..., Any] | None = None,
-    gateway_version: str = "0.0.9",
+    gateway_version: str = "0.1.0",
 ) -> CanonicalRpcAuthority:
     """Mount `/v1/rpc/ws` canonical JSON-RPC WebSocket transport onto ``app``."""
     if routing_provider is not None:

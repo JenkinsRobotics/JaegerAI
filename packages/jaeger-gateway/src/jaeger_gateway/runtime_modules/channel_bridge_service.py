@@ -382,15 +382,17 @@ def agent_bus_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     if action == "status":
         return agent_bus_status(rt)
     if action == "inbox":
+        target = str(args.get("to_agent") or "jaeger").strip().lstrip("@") or "jaeger"
         items = rt.store.list_agent_messages(
-            to_agent="jaeger",
+            to_agent=target,
             limit=int(args.get("limit") or 20),
         )
         return {"ok": True, "count": len(items), "messages": items, "restart_status": agent_bus_status(rt)}
     if action == "send":
+        sender = str(args.get("from_agent") or "jaeger").strip().lstrip("@") or "jaeger"
         msg = rt.store.send_agent_message(
-            from_agent="jaeger",
-            to_agent=str(args.get("to_agent") or "all"),
+            from_agent=sender,
+            to_agent=str(args.get("to_agent") or "all").strip().lstrip("@") or "all",
             body=str(args.get("body") or ""),
             kind=str(args.get("kind") or "notice"),
             subject=str(args.get("subject") or ""),
@@ -399,7 +401,7 @@ def agent_bus_tool(rt: Any, args: Mapping[str, Any]) -> dict[str, Any]:
     if action == "ack":
         return agent_bus_http(rt, "ack", {
             "message_id": str(args.get("message_id") or ""),
-            "acked_by": "jaeger",
+            "acked_by": str(args.get("from_agent") or "jaeger").strip().lstrip("@") or "jaeger",
             "reply_body": str(args.get("body") or ""),
         })
     if action == "ready_for_restart":

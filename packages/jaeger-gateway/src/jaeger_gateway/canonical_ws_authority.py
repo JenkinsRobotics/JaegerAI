@@ -104,7 +104,7 @@ class CanonicalRpcAuthority:
         extensions_provider: Callable[[], list[dict]] | None = None,
         agent_available: Callable[[str], bool] | None = None,
         tool_workspace: ToolWorkspace | None = None,
-        gateway_version: str = "0.0.9",
+        gateway_version: str = "0.1.0",
     ) -> None:
         self._agent_available = agent_available
         self._tool_workspace = tool_workspace
@@ -594,8 +594,14 @@ class CanonicalRpcAuthority:
         self._require_owner(caller, "prompt.stop")
         if not self._check_session_visible(caller, params.session_id):
             raise ContractValidationError(4004, f"Session not found: {params.session_id}", field_path="session_id")
+        sess = self._store.get_session(params.session_id)
+        is_group = bool(isinstance(sess, Mapping) and isinstance(sess.get("metadata"), Mapping) and sess["metadata"].get("kind") == "group")
         active_gen = self._coordinator.active_generation(params.session_id)
         if active_gen == 0:
+            if is_group:
+                res_q = self._coordinator.cancel_active(params.session_id, reason="Stopped via canonical RPC", cancel_queued=True)
+                if res_q.get("cancelled"):
+                    return {"ok": True, "session_id": params.session_id, "execution_generation": 0, "detail": "cancelled_queued"}
             return {"ok": False, "session_id": params.session_id, "execution_generation": 0, "detail": "no_active_run"}
         if params.execution_generation != active_gen:
             return {
@@ -604,7 +610,12 @@ class CanonicalRpcAuthority:
                 "execution_generation": active_gen,
                 "detail": f"stale_generation: expected {active_gen}, got {params.execution_generation}",
             }
-        res = self._coordinator.cancel_active(params.session_id, reason="Stopped via canonical RPC", expected_generation=params.execution_generation)
+        res = self._coordinator.cancel_active(
+            params.session_id,
+            reason="Stopped via canonical RPC",
+            expected_generation=params.execution_generation,
+            cancel_queued=is_group,
+        )
         return {
             "ok": bool(res.get("cancelled")),
             "session_id": params.session_id,

@@ -18,7 +18,7 @@ from .stack import stack_up
 from .webui import installed_webui
 
 ROOT = Path(__file__).resolve().parents[1]
-MACOS_APP_VERSION = "0.0.9"
+MACOS_APP_VERSION = "0.1.0"
 _BUNDLE_ID = "com.jenkinsrobotics.jaeger.app"
 _SIGN_IDENTITY_ENV = "JAEGER_MACOS_SIGN_IDENTITY"
 _SIGN_IDENTITY_RE = re.compile(r"[0-9a-fA-F]{40}")

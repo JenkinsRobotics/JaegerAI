@@ -46,6 +46,11 @@ export type ComposerProps = {
   skills?: ReadonlyArray<{ name: string; description?: string }>;
   /** Switch per-session interactive mode ('agent' | 'plan' | 'chat'). */
   onSetSessionMode?: (mode: SessionInteractiveMode) => Promise<boolean> | void;
+  /** Group room members for `@agent` mention autocomplete. */
+  groupMembers?: ReadonlyArray<{ id: string; name: string }>;
+  /** Active reply-to message target in group chats. */
+  replyTo?: { messageId: string; senderId: string; senderName: string; excerpt: string } | null;
+  onClearReplyTo?: () => void;
 };
 
 const MAX_IMAGES = 4;
@@ -94,7 +99,7 @@ const SLASH_COMMANDS: ReadonlyArray<SlashMenuItem> = [
   { token: '/help', label: '/help', hint: 'List all slash commands', immediate: true },
 ];
 
-export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, workspaceBar, commands = [], skills = [], onSetSessionMode }: ComposerProps) {
+export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, onRefresh, disabled, focusRef, onSend, onStop, holdSend = false, onPickModel, onOpenModels, onSetEffort, planBar, workspaceBar, commands = [], skills = [], onSetSessionMode, groupMembers = [], replyTo = null, onClearReplyTo }: ComposerProps) {
   const sid = state.sessionId;
   // BUG-015: restore this session's persisted queued messages on mount and on session switch.
   // Declared before the store subscription reads the draft so the first render already sees them.
@@ -347,6 +352,9 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
   async function submit(steer = false) {
     if (holdSend) { setNotice('Chat is still opening. Your draft is kept.'); return; }
     if (!prompt || lock) return;
+    const outboundPrompt = replyTo
+      ? `> [Reply to @${replyTo.senderId} · ${replyTo.senderName} (msg:${replyTo.messageId})]: ${replyTo.excerpt.replace(/\n+/g, ' ')}\n\n${prompt}`
+      : prompt;
     if (streaming && !steer && sid) {
       if (paused) { setNotice('Edit or remove paused messages before queuing another.'); return; }
       const inputId = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function' ? `in_${crypto.randomUUID()}` : `in_${Date.now()}`;
@@ -354,17 +362,20 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
         awaiting.current = state.pending?.requestId || '__pending__';
         queuedAfterRowId.current = last?.id ?? null;
       }
-      enqueue((q) => [...q, { sid, prompt, images, inputId }]);
+      enqueue((q) => [...q, { sid, prompt: outboundPrompt, images, inputId }]);
+      onClearReplyTo?.();
       clear();
       return;
     }
     setSending(true);
     try {
       if (steer && sid && api) {
-        await api.steer(sid, prompt);
+        await api.steer(sid, outboundPrompt);
         setNotice('Sent guidance to the active reply.');
+        onClearReplyTo?.();
         clear();
-      } else if (!streaming && (await onSend(prompt, images)) !== false) {
+      } else if (!streaming && (await onSend(outboundPrompt, images)) !== false) {
+        onClearReplyTo?.();
         clear();
       }
     } catch (e) {
@@ -589,8 +600,17 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
       )}
       {streaming && prompt && (
         <div className="nb-strip">
-          {!images.length && api && <button disabled={lock} onClick={() => void submit(true)}><CornerUpRight size={14} />Steer</button>}
+          {!images.length && api && <button disabled={lock} onClick={() => void submit(true)}><CornerUpRight size={14} />{groupMembers.length > 0 ? 'Interrupt / Steer' : 'Steer'}</button>}
           <button disabled={lock} onClick={() => void submit()}><ListPlus size={14} />Queue message</button>
+        </div>
+      )}
+      {replyTo && (
+        <div className="nx-composer-reply-bar" role="status">
+          <span>Replying to <strong>{replyTo.senderName}</strong></span>
+          <span className="nx-composer-reply-excerpt">“{replyTo.excerpt}”</span>
+          <button type="button" aria-label="Cancel reply" onClick={() => onClearReplyTo?.()}>
+            <X size={13} />
+          </button>
         </div>
       )}
       {(docs.length > 0 || images.length > 0 || (state.sessionMode && state.sessionMode !== 'agent')) && (
@@ -630,12 +650,23 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
           ))}
         </div>
       )}
-      {/(?:^|\s)@[a-z]*$/i.test(text) && !offline && (
+      {/(?:^|\s)@[a-z0-9_-]*$/i.test(text) && !offline && (
         <div className="nx-mention-bar jg-glass-popover" role="listbox" aria-label="Context mentions">
-          {CONTEXT_MENTIONS.filter((m) => {
-            const match = text.match(/(?:^|\s)@([a-z]*)$/i);
+          {[
+            ...(groupMembers.length > 0
+              ? [
+                  { token: '@everyone ', label: '@everyone', hint: 'Address everyone in this group room' },
+                  ...groupMembers.map((gm) => {
+                    const handle = gm.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '') || gm.id;
+                    return { token: `@${handle} `, label: `@${handle}`, hint: `Address ${gm.name} directly` };
+                  }),
+                ]
+              : []),
+            ...CONTEXT_MENTIONS,
+          ].filter((m) => {
+            const match = text.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
             const q = (match?.[1] ?? '').toLowerCase();
-            return !q || m.label.slice(1).startsWith(q);
+            return !q || m.label.slice(1).toLowerCase().startsWith(q);
           }).map((m) => (
             <button
               key={m.label}
@@ -644,7 +675,7 @@ export function Composer({ agentName = 'Jaeger', state, simple, api, onDefault, 
               className="nx-mention-chip"
               title={m.hint}
               onClick={() => {
-                setText((prev) => prev.replace(/(?:^|\s)@[a-z]*$/i, (s) => (s.startsWith(' ') ? ' ' : '') + m.token));
+                setText((prev) => prev.replace(/(?:^|\s)@[a-z0-9_-]*$/i, (s) => (s.startsWith(' ') ? ' ' : '') + m.token));
                 textarea.current?.focus();
               }}
             >

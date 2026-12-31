@@ -46,3 +46,60 @@ def test_agent_bus_send_list_count_and_ack(tmp_path: Path) -> None:
     )
     assert bcast["to_agent"] == "all"
     assert any(m["message_id"] == bcast["message_id"] for m in store.list_agent_messages(to_agent="antigravity"))
+
+
+def test_agent_bus_and_bot_messaging_resolve_ares_primary_aliases(tmp_path: Path) -> None:
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.runtime_modules.grokbot_bot_messaging import send_async_bot_message
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        msg = rt.store.send_agent_message(
+            from_agent="@alpha",
+            to_agent="@ares",
+            kind="handoff",
+            subject="Reliability upgrade handoff",
+            body="Build receipt-gated completion and strict model routing.",
+        )
+        assert msg["from_agent"] == "alpha"
+        assert msg["to_agent"] == "ares"
+        # Messages addressed to 'ares' or '@ares' appear in Jaeger's primary dispatcher inbox
+        assert rt.store.count_unread_agent_messages("jaeger") >= 1
+        assert any(m["message_id"] == msg["message_id"] for m in rt.store.list_agent_messages(to_agent="jaeger"))
+
+        # message_bot('@ares') routes cleanly to 'chief' instead of 404 unknown_bot
+        res = send_async_bot_message(
+            rt,
+            source_bot_id="@alpha",
+            target_bot_id="@ares",
+            text="Ready for review.",
+            dispatch=False,
+        )
+        assert res["ok"] is True
+        assert res["exchange"]["source_bot_id"] == "alpha"
+        assert res["exchange"]["target_bot_id"] == "chief"
+    finally:
+        rt.close()
+
+
+def test_worker_model_exact_cloud_override_disables_silent_local_fallback(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+    from jaeger_gateway.runtime import ModularGatewayRuntime
+    from jaeger_gateway.runtime_modules.subagent_loop_builder import _worker_model
+    from jaeger_models import PreflightGuardedModel, StickyFallbackModel
+
+    rt = ModularGatewayRuntime(state_dir=tmp_path / "state", workspace=tmp_path)
+    try:
+        # Default model_routing.json has worker_policy="" so specialist model_override branch is exercised directly
+        rt.routing.update(fallback="ollama:qwen2.5:7b")
+        bot = SimpleNamespace(model_override="codex:gpt-6.3-astra")
+        model = _worker_model(rt, "sub_alpha_1", bot, None, admitted=False, is_autonomous=True)
+        inner = getattr(model, "_inner", model)
+        if isinstance(inner, PreflightGuardedModel):
+            assert inner._allow_local_fallback is False
+            assert inner._allow_provider_failover is False
+            assert not isinstance(inner._primary, StickyFallbackModel)
+        else:
+            assert not isinstance(inner, StickyFallbackModel)
+    finally:
+        rt.close()

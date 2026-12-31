@@ -524,6 +524,10 @@ async def launch_worker(rt, socket, role, script):
         ),
     )
     assert seen["role"] == role
+    for _ in range(50):
+        if not rt.coordinator.queue_state(sid)["active"]:
+            break
+        await asyncio.sleep(0.02)
     return sid, seen["agent_id"]
 
 

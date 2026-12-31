@@ -250,9 +250,11 @@ def _worker_model(
         model = policy_model(rt, cfg, is_autonomous=is_autonomous, override=override, meta=meta, owner=child_id)
         meta["model_id"] = model.route_id
         return model
+    exact_override = False
     if bot is not None and (override := bot.model_override.strip()):
-        from .turn_model_router import resolve_model_or_tier
-        model, _ = resolve_model_or_tier(rt, override, allow_fallback=True, is_autonomous=is_autonomous)
+        from .turn_model_router import resolve_model_or_tier, selection_is_exact
+        exact_override = selection_is_exact(override)
+        model, _ = resolve_model_or_tier(rt, override, allow_fallback=not exact_override, is_autonomous=is_autonomous)
     elif inherited_route is not None:
         model = inherited_route.launch(rt)
     elif admitted:
@@ -264,7 +266,13 @@ def _worker_model(
     if child_id in rt._subagent_meta:
         rt._subagent_meta[child_id]["model_id"] = resolved_mid
     from .turn_model_router import guard_with_preflight
-    model = guard_with_preflight(rt, model, is_autonomous=is_autonomous, allow_local_fallback=True)
+    model = guard_with_preflight(
+        rt,
+        model,
+        is_autonomous=is_autonomous,
+        allow_local_fallback=not exact_override,
+        allow_provider_failover=not exact_override,
+    )
     if getattr(rt, "governor", None) is not None:
         def _cloud_fallback() -> Any:
             cand = getattr(rt, "model", None)

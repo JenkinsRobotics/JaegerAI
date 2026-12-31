@@ -248,8 +248,8 @@ class CoreGroupStore:
                 "INSERT INTO core_groups VALUES (?, ?, ?, 'active', ?, ?, ?, ?)",
                 (gid, name.strip()[:160], str(description or "").strip()[:2000], hops, json.dumps(dict(metadata or {})), now, now),
             )
-            for m in members or ():
-                self._upsert_member_row(conn, gid, m, now)
+            for idx, m in enumerate(members or ()):
+                self._upsert_member_row(conn, gid, m, now + idx * 1e-4)
             return self._format_group(conn, conn.execute("SELECT * FROM core_groups WHERE group_id = ?", (gid,)).fetchone())
 
     def update_group(self, group_id: str, patch: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -399,6 +399,64 @@ class CoreGroupStore:
             )
             conn.execute("UPDATE core_groups SET updated_at = ? WHERE group_id = ?", (now, group_id))
             return self._format_message(conn.execute("SELECT * FROM core_group_messages WHERE message_id = ?", (msg_id,)).fetchone()), False
+
+    def toggle_reaction(
+        self,
+        group_id: str,
+        message_id: str,
+        *,
+        emoji: str,
+        actor_id: str,
+        actor_name: str = "",
+        mode: str = "toggle",
+    ) -> dict[str, Any] | None:
+        """Add, remove, or toggle an attributed emoji reaction on a group message."""
+        clean_emoji = str(emoji or "").strip()[:16]
+        clean_actor = str(actor_id or "owner").strip()[:96]
+        if not clean_emoji or not clean_actor:
+            raise ValueError("emoji and actor_id are required")
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM core_group_messages WHERE group_id = ? AND message_id = ?",
+                (group_id, message_id),
+            ).fetchone()
+            if row is None:
+                return None
+            meta = json.loads(str(row["metadata_json"] or "{}"))
+            reactions = list(meta.get("reactions") or []) if isinstance(meta.get("reactions"), list) else []
+            updated: list[dict[str, Any]] = []
+            matched = False
+            for entry in reactions:
+                if not isinstance(entry, Mapping) or str(entry.get("emoji") or "") != clean_emoji:
+                    if isinstance(entry, Mapping):
+                        updated.append(dict(entry))
+                    continue
+                matched = True
+                actors = [dict(a) for a in (entry.get("actors") or []) if isinstance(a, Mapping)]
+                has_actor = any(str(a.get("id") or "") == clean_actor for a in actors)
+                if has_actor and mode in ("toggle", "remove"):
+                    actors = [a for a in actors if str(a.get("id") or "") != clean_actor]
+                elif not has_actor and mode in ("toggle", "add"):
+                    actors.append({"id": clean_actor, "name": str(actor_name or clean_actor)[:80]})
+                if actors:
+                    updated.append({"emoji": clean_emoji, "actors": actors, "count": len(actors)})
+            if not matched and mode in ("toggle", "add"):
+                updated.append({
+                    "emoji": clean_emoji,
+                    "actors": [{"id": clean_actor, "name": str(actor_name or clean_actor)[:80]}],
+                    "count": 1,
+                })
+            meta["reactions"] = updated
+            conn.execute(
+                "UPDATE core_group_messages SET metadata_json = ? WHERE group_id = ? AND message_id = ?",
+                (json.dumps(meta), group_id, message_id),
+            )
+            return self._format_message(
+                conn.execute(
+                    "SELECT * FROM core_group_messages WHERE group_id = ? AND message_id = ?",
+                    (group_id, message_id),
+                ).fetchone()
+            )
 
 
 __all__ = [

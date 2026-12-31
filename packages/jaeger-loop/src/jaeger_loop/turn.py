@@ -14,6 +14,7 @@ from jaeger_models.http_transport import ModelCallCancelled
 
 from .auto_recovery import RecoveryInterruptedError
 from .backstop import MAX_TOOL_CALLS
+from .check_binding import capture_shell_check, snapshot_before_shell_check
 from .convergence import _CODE_EDIT_TOOLS, _VERIFY_TOOLS, TaskConvergenceController
 from .liveness import ACTIVE_LIVENESS_WATCHDOG, TurnLivenessWatchdog
 from .skill_hints import attach_request_skill_hints
@@ -233,7 +234,7 @@ class _TurnState:
             return proof.answer.literal
         return None
 
-    def record_batch(self, batch_results) -> str | None:
+    def record_batch(self, batch_results, before=None, prior_runs=0) -> str | None:
         loop, ctx, step = self.loop, self.ctx, self.ctx.step
         strategy_hint: str | None = None
         step_read_counted = False
@@ -245,6 +246,8 @@ class _TurnState:
             count_this_read = not step_read_counted
             if is_ro:
                 step_read_counted = True
+            runs = self.convergence.evidence.runs
+            previous = prior_runs, len(self.receipt.commands_run)
             self.receipt.record_tool(
                 t_name,
                 t_args,
@@ -279,6 +282,7 @@ class _TurnState:
                 verify_edits=loop._verify_after_edit,
                 count_read_stall=count_this_read,
             )
+            capture_shell_check(before, previous, t_name, res, self.receipt.commands_run, runs)
             if hint:
                 strategy_hint = hint
             res_meta = res.metadata if isinstance(res.metadata, Mapping) else {}
@@ -518,6 +522,24 @@ def _attach_proof_hints(loop: AgentLoop, ctx: TurnContext, proof: Any, available
         ctx.messages[-1]["content"] += "\n\n" + proof.repair_hint(loop._workspace, False, True)
 
 
+def _execute_and_record_tool_batch(
+    loop: AgentLoop, ctx: Any, state: _TurnState, tool_calls: Sequence[Mapping[str, Any]],
+    *, has_edit_tool: bool, quality_baseline: dict[str, Any], cancel_scope: Any,
+    call_errors: dict[str, str], mailbox: Any, step: int,
+) -> tuple[int, str | None]:
+    from .quality_gate import snapshot_quality_if_needed
+
+    snapshot_quality_if_needed(loop._workspace, has_edit_tool, tool_calls, quality_baseline)
+    prior_runs = len(state.convergence.evidence.runs)
+    before = snapshot_before_shell_check(loop._workspace, state.convergence.evidence.command, tool_calls)
+    batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox)
+    strategy_hint = state.record_batch(batch_results, before, prior_runs)
+    if lsp_note := _drain_deferred_lsp_notes(ctx.session_id, wait_s=0.0):
+        loop._emit("turn.lsp_deferred_delivered", {"step": step, "session_id": ctx.session_id})
+        strategy_hint = f"{strategy_hint}\n\n{lsp_note}" if strategy_hint else lsp_note
+    return len(batch_results), strategy_hint
+
+
 def execute_turn(
     loop: AgentLoop,
     prompt: str,
@@ -693,15 +715,12 @@ def execute_turn(
                         continue
                 return state.finish(content, step, checkpoint=True)
 
-            from .quality_gate import snapshot_quality_if_needed
-
-            snapshot_quality_if_needed(loop._workspace, has_edit_tool, tool_calls, quality_baseline)
-            batch_results = loop._execute_tool_batch(ctx, tool_calls, cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox)
-            tool_calls_made += len(batch_results)
-            strategy_hint = state.record_batch(batch_results)
-            if lsp_note := _drain_deferred_lsp_notes(ctx.session_id, wait_s=0.0):
-                loop._emit("turn.lsp_deferred_delivered", {"step": step, "session_id": ctx.session_id})
-                strategy_hint = f"{strategy_hint}\n\n{lsp_note}" if strategy_hint else lsp_note
+            batch_count, strategy_hint = _execute_and_record_tool_batch(
+                loop, ctx, state, tool_calls,
+                has_edit_tool=has_edit_tool, quality_baseline=quality_baseline,
+                cancel_scope=cancel_scope, call_errors=call_errors, mailbox=mailbox, step=step,
+            )
+            tool_calls_made += batch_count
             if proof.awaiting_run and proof.rejected >= 3:
                 ctx.messages.append({"role": "assistant", "content": ""})
                 return state.finish("", step)

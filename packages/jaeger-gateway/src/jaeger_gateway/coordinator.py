@@ -288,24 +288,34 @@ class RunCoordinator:
         self._publish_queue_state(session_id)
         return self.steer(session_id, removed.prompt)
 
-    def cancel_active(self, session_id: str, *, reason: str = "Stopped by owner", expected_generation: int | None = None) -> dict[str, Any]:
-        """Request graceful abort of the currently running turn via TurnMailbox ABORT."""
+    def cancel_active(
+        self, session_id: str, *, reason: str = "Stopped by owner",
+        expected_generation: int | None = None, cancel_queued: bool = False,
+    ) -> dict[str, Any]:
+        """Request graceful abort of the currently running turn (and optionally queued work)."""
+        dropped: list[_QueuedRun] = []
         with self._doorbell:
             mailbox = self._mailboxes.get(session_id)
             if expected_generation is not None and self._active_generations.get(session_id) != expected_generation:
                 return {"ok": False, "cancelled": False, "message": "stale_generation", "session_id": session_id}
+            if cancel_queued and (pending := self._queues.get(session_id)):
+                dropped.extend(pending)
+                pending.clear()
             active_rid = self._active_requests.get(session_id)
-            if not active_rid or mailbox is None or session_id not in self._active_sessions:
-                return {"ok": True, "cancelled": False, "session_id": session_id, "message": "No active run."}
-            self._stop_requests.add(active_rid)
-            mailbox.abort(reason)
-        return {
-            "ok": True,
-            "cancelled": True,
-            "session_id": session_id,
-            "active_request_id": active_rid,
-            "reason": reason,
-        }
+            has_active = bool(active_rid and mailbox is not None and session_id in self._active_sessions)
+            if has_active:
+                self._stop_requests.add(active_rid)
+                mailbox.abort(reason)
+        for item in dropped:
+            outcome = {"ok": False, "verdict": "interrupted", "content": ""}
+            self._store.settle_request(item.request_id, "interrupted", outcome)
+            if not item.future.done():
+                item.future.set_result(outcome)
+        if dropped:
+            self._publish_queue_state(session_id)
+        if not has_active and not dropped:
+            return {"ok": True, "cancelled": False, "queued_cancelled": 0, "session_id": session_id, "message": "No active run."}
+        return {"ok": True, "cancelled": True, "queued_cancelled": len(dropped), "session_id": session_id, "active_request_id": active_rid, "reason": reason}
 
     def archive_home(self, session_id: str) -> dict[str, Any]:
         """Atomically fence incoming sends against primary-home archival under one session lock."""
@@ -632,7 +642,8 @@ class RunCoordinator:
                 stopped, result = False, review
             elif stopped:
                 saved = (self._store.get_request(item.request_id) or {}).get("result") or {}
-                result = {k: result[k] for k in ("usage", "tool_calls", "worktree", "agent_id", "model_id") if k in result}
+                kept = ("usage", "tool_calls", "worktree", "agent_id", "model_id", "group_messages_persisted", "group_replies", "group_id")
+                result = {k: result[k] for k in kept if k in result}
                 result.update(ok=False, verdict="interrupted", content="Aborted: Stopped by owner",
                               tool_receipts=saved.get("tool_receipts", []))
                 run_ctx_data["outbound_media"] = []
@@ -640,13 +651,7 @@ class RunCoordinator:
             if outbound_media:
                 result["media"] = outbound_media
             content = str(result.get("content") or "")
-            was_superseded = (
-                mailbox.abort_event.is_set()
-                and (
-                    "Superseded by newer turn" in content
-                    or "Voice barge-in" in content
-                )
-            )
+            was_superseded = mailbox.abort_event.is_set() and ("Superseded by newer turn" in content or "Voice barge-in" in content)
             if was_superseded:
                 settle("interrupted", {"ok": False, "verdict": "interrupted", "content": ""})
                 with self._doorbell:
@@ -655,11 +660,7 @@ class RunCoordinator:
                 if not item.future.done():
                     item.future.set_result({"ok": False, "verdict": "interrupted", "content": ""})
                 return
-            reply_visuals = extract_reply_visuals(
-                content,
-                outbound_media,
-                result.get("visuals") if isinstance(result.get("visuals"), list) else None,
-            )
+            reply_visuals = extract_reply_visuals(content, outbound_media, result.get("visuals") if isinstance(result.get("visuals"), list) else None)
             if reply_visuals:
                 result["visuals"] = reply_visuals
             incomplete = result.get("verdict") in ("outcome_unknown", "incomplete", "loop_halted", "budget_exhausted", "error", "failed")
@@ -706,12 +707,9 @@ class RunCoordinator:
                 next_q = self._queue_snapshot_locked(item.session_id)
             self._safe_set_status(item.session_id, "queued" if next_q else "idle")
             completed_payload: dict[str, Any] = {
-                "request_id": item.request_id,
-                "verdict": result.get("verdict", "complete"),
-                "usage": result.get("usage") or {},
-                "content": content,
-                "queue_remaining": len(next_q),
-                "queue": next_q,
+                "request_id": item.request_id, "verdict": result.get("verdict", "complete"),
+                "usage": result.get("usage") or {}, "content": content,
+                "queue_remaining": len(next_q), "queue": next_q,
                 **({"message_id": asst_msg_id} if asst_msg_id > 0 else {}),
             }
             if incomplete:
@@ -723,12 +721,8 @@ class RunCoordinator:
             if reply_visuals:
                 completed_payload["visuals"] = reply_visuals
             try:
-                self._hub.publish(
-                    item.session_id,
-                    "run.cancelled" if stopped else "run.failed" if incomplete else "run.completed",
-                    completed_payload,
-                    generation=gen,
-                )
+                ev_name = "run.cancelled" if stopped else "run.failed" if incomplete else "run.completed"
+                self._hub.publish(item.session_id, ev_name, completed_payload, generation=gen)
             except StaleWriterError:
                 logger.debug("Suppressed exception", exc_info=True)
             item.future.set_result(result)

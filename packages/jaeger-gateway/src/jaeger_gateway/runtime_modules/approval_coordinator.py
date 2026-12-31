@@ -95,6 +95,11 @@ def approval_problem(rt: Any, row: Mapping[str, Any], decision: str) -> str | No
     else:
         if str(row.get("prompt") or "").startswith("[Worker @"):
             return "expired"
+        if row["tool_name"] != "schedule-proposal":
+            row_sid = str(row.get("session_id") or "")
+            row_gen = int(row.get("execution_generation") or 0)
+            if row_sid and row_gen > 0 and rt.hub.current_generation(row_sid) != row_gen:
+                return "expired"
         # Stored schedule proposals and ACP permissions have separate lifetimes.
         once_only = is_external_effect_tool(row["tool_name"])
     if once_only and decision not in ("approve", "approved", "allow", "yes"):
@@ -477,10 +482,11 @@ def request_tool_approval(rt: Any, proposal: Any, verdict: Any, *, worker: Worke
                     return bool(holder and holder[0] == "approved" and pending.current(rt, reserve_spend=True))
         return False
     finally:
+        closed_row = rt.store.resolve_approval(aid, decision="deny", note="Approval window closed")
         with rt._approval_waiters_lock:
             rt._approval_waiters.pop(aid, None)
             rt._approval_proposals.pop(aid, None)
-        if rt.store.resolve_approval(aid, decision="deny", note="Approval window closed"):
+        if closed_row:
             notify_approval_resolved(rt, aid, "denied", session_id)
 
 

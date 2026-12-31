@@ -572,6 +572,7 @@ def create_gateway_app(
     register_terminal_routes(
         app, store=store, workspace=tool_workspace, manager=terminal_manager, governor=governor,
         execution_mode_getter=execution_mode_getter, session_mode_getter=session_mode_getter,
+        authorized_tasks=authorized_tasks,
     )
     register_tools_skills_routes(
         app, tools_provider=tools_provider, tool_workspace=tool_workspace, skills_provider=skills_provider, store=store,
@@ -692,20 +693,16 @@ def create_gateway_app(
     register_core_groups_routes(
         app, store, governor=governor, state_dir=_parity_state_dir, global_bus=global_bus,
         relay_dispatcher=build_core_group_relay_dispatcher(store, coordinator),
+        coordinator=coordinator, hub=hub,
     )
     register_personal_life_routes(app, state_dir=_parity_state_dir)
     register_intelligence_routes(
-        app, state_dir=_parity_state_dir,
-        access=getattr(navigation_runtime, "plan_access", None),
-        xai_access=getattr(navigation_runtime, "xai_access", None),
-        routing_updater=routing_updater,
+        app, state_dir=_parity_state_dir, access=getattr(navigation_runtime, "plan_access", None),
+        xai_access=getattr(navigation_runtime, "xai_access", None), routing_updater=routing_updater,
     )
     register_session_context_routes(
-        app,
-        state_dir=_parity_state_dir,
-        workspace=getattr(navigation_runtime, "workspace", None),
-        store=store,
-        runtime=navigation_runtime,
+        app, state_dir=_parity_state_dir, workspace=getattr(navigation_runtime, "workspace", None),
+        store=store, runtime=navigation_runtime,
     )
     register_perception_control_routes(app, state_dir=_parity_state_dir, vision=live_vision_controller, voice=(droid_os or {}).get("headless_voice"))
     register_presence_workout_routes(app, store)
@@ -733,24 +730,12 @@ def create_gateway_app(
     )
     register_chat_audio_routes(app, policy=policy, transcribe_clip_fn=transcribe_fn)
     register_hermes_compat_adapter(
-        app,
-        state_dir=_parity_state_dir,
-        autonomy_subagents_handler=autonomy_subagents_handler,
-        store=store,
-        models_provider=models_provider,
-        model_selector=model_selector,
-        skills_provider=skills_provider,
-        tools_provider=tools_provider,
-        tool_workspace=tool_workspace,
-        mcp_provider=mcp_provider,
-        memory_store=memory_store,
-        channel_hub=channel_hub,
-        cookbook_provider=cookbook_provider,
-        model_puller=model_puller,
-        governor=governor,
-        transcribe_clip_fn=transcribe_fn,
-        gateway_restarter=gateway_restarter,
-        terminal_manager=terminal_manager,
+        app, state_dir=_parity_state_dir, autonomy_subagents_handler=autonomy_subagents_handler, store=store,
+        models_provider=models_provider, model_selector=model_selector, skills_provider=skills_provider,
+        tools_provider=tools_provider, tool_workspace=tool_workspace, mcp_provider=mcp_provider,
+        memory_store=memory_store, channel_hub=channel_hub, cookbook_provider=cookbook_provider,
+        model_puller=model_puller, governor=governor, transcribe_clip_fn=transcribe_fn,
+        gateway_restarter=gateway_restarter, terminal_manager=terminal_manager,
     )
 
     if active_supervisor is not None:

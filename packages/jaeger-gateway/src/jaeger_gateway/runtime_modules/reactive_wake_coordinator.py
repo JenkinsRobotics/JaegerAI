@@ -394,7 +394,7 @@ class ReactiveWakeCoordinator:
             "[Reactive Worker Settlement — background workers finished]\n"
             f"{wake_body}\n\n"
             "Do NOT stop with only 'Next step: ...' prose while active goals still have open work. "
-            "Act on the verified results above right now: dispatch the next specialist or Task Board item "
+            "Treat worker reports as unverified. Check task-specific receipts before accepting claims, then dispatch the next specialist or Task Board item "
             "(or schedule a check_back with made_progress=true if waiting on a long run), or explicitly mark the goal completed/blocked. "
             "Do NOT re-run work that already succeeded. Keep your owner update concise."
         )

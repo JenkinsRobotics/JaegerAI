@@ -2,7 +2,7 @@
   "name": "jaeger-ai-nexus-ui",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.0.9",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "build": "tsc --noEmit && vite build",

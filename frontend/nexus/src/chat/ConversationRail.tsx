@@ -68,7 +68,7 @@ export type ConversationRailProps = {
   api?: import('../gateway/index.ts').Gateway['navigation'];
   onDirect?: (id:string,title:string)=>Promise<void>;
   loadRoomModels?: import('../gateway/index.ts').Gateway['listModels'];
-  onStart?: (agents: string[], title?: string, locks?: Record<string,string>) => Promise<void>;
+  onStart?: (agents: string[], title?: string, locks?: Record<string,string>, mode?: string) => Promise<void>;
   onOpenPersistent?: (agentId: string) => Promise<void>;
   onDetails?: () => void;
   onSelect: (sessionId: string) => void;
@@ -205,7 +205,7 @@ export function ConversationRail({
     return () => { live = false; };
   }, [api, panel]);
 
-  async function submit(ids: string[], title?: string, locks?: Record<string,string>) {
+  async function submit(ids: string[], title?: string, locks?: Record<string,string>, mode?: string) {
     if (busy) return;
     working(true);
     try {
@@ -214,7 +214,7 @@ export function ConversationRail({
         setAgents((old) => [...old, agent]);
         report('Created ' + agent.name);
       } else if (onStart) {
-        await onStart(ids, title, locks);
+        await onStart(ids, title, locks, mode);
         pick(null);
       }
     } catch {

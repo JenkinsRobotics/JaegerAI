@@ -1120,8 +1120,8 @@ export class RestClient {
          typeof agent.agent_id!=='string'||!agent.agent_id.trim())throw Error('Agent profile not confirmed');
       return {id:agent.agent_id,name};
     },
-    createGroup:async(title:string,agentIds:string[],locks?:Record<string,string>)=>{
-      const r=await this.call<Json>('POST','/v1/sessions/groups',{title,agent_ids:agentIds,...(locks?{room_models:locks}:{})});
+    createGroup:async(title:string,agentIds:string[],locks?:Record<string,string>,mode?:string)=>{
+      const r=await this.call<Json>('POST','/v1/sessions/groups',{title,agent_ids:agentIds,...(locks?{room_models:locks}:{}),...(mode?{conversation_mode:mode}:{})});
       const session=toSessionSummary(r.session);if(!session)throw Error('Group not confirmed');return session;
     },
     listGroups:async()=>{
@@ -1129,9 +1129,12 @@ export class RestClient {
       const rows=Array.isArray(r.groups)?r.groups:[];
       return rows.filter(isRecord).map(g=>({
         sessionId:text(g.session_id)||text(g.group_id)||text(g.id),
+        groupId:text(g.group_id)||text(g.id)||undefined,
         title:text(g.title)||'Group Chat',
         updatedAt:secondsToMs(g.updated_at),
         memberCount:Array.isArray(g.members)?g.members.length:0,
+        conversationMode:text(g.conversation_mode)||undefined,
+        roomPaused:g.room_paused===true,
       })).filter(g=>Boolean(g.sessionId));
     },
     chat:async(agentId:string,title?:string)=>{
@@ -1152,6 +1155,51 @@ export class RestClient {
       const session=toSessionSummary(direct ? {...row,metadata:{...meta,internal:false}} : row);
       if(!session)throw Error('Persistent session not confirmed');
       return session;
+    },
+  };
+  readonly groups = {
+    getSettings: async (groupId: string) => {
+      const r = await this.call<Json>('GET', `/v1/groups/${encodeURIComponent(groupId)}/settings`);
+      return {
+        group: isRecord(r.group) ? r.group : {},
+        settings: (isRecord(r.settings) ? r.settings : {}) as unknown as import('./types.ts').GroupRoomSettings,
+      };
+    },
+    updateSettings: async (groupId: string, patch: Record<string, unknown>) => {
+      const r = await this.call<Json>('PATCH', `/v1/groups/${encodeURIComponent(groupId)}/settings`, patch);
+      return {
+        group: isRecord(r.group) ? r.group : {},
+        settings: (isRecord(r.settings) ? r.settings : {}) as unknown as import('./types.ts').GroupRoomSettings,
+      };
+    },
+    listPresets: async () => {
+      const r = await this.call<Json>('GET', '/v1/groups/presets');
+      return {
+        modes: Array.isArray(r.modes) ? r.modes.map((m) => text(m)).filter(Boolean) : [],
+        speaker_selections: Array.isArray(r.speaker_selections) ? r.speaker_selections.map((s) => text(s)).filter(Boolean) : [],
+        global_defaults: (isRecord(r.global_defaults) ? r.global_defaults : {}) as unknown as import('./types.ts').GroupRoomSettings,
+        presets: (Array.isArray(r.presets) ? r.presets.filter(isRecord) : []) as unknown as import('./types.ts').GroupPresetEntry[],
+      };
+    },
+    savePreset: (input: { name?: string; description?: string; settings: Record<string, unknown>; set_global_defaults?: boolean }) =>
+      this.call<Json>('POST', '/v1/groups/presets', input),
+    addMember: (groupId: string, member: { member_id: string; display_name: string }) =>
+      this.call<Json>('POST', `/v1/groups/${encodeURIComponent(groupId)}/members`, { ...member, kind: 'agent', role: 'member' }),
+    removeMember: (groupId: string, memberId: string) =>
+      this.call<Json>('DELETE', `/v1/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}`),
+    stop: (groupId: string, keepActive = true) =>
+      this.call<Json>('POST', `/v1/groups/${encodeURIComponent(groupId)}/stop`, { keep_active: keepActive }),
+    pause: async (groupId: string) => {
+      const r = await this.call<Json>('POST', `/v1/groups/${encodeURIComponent(groupId)}/pause`, {});
+      return { settings: (isRecord(r.settings) ? r.settings : {}) as unknown as import('./types.ts').GroupRoomSettings };
+    },
+    resume: async (groupId: string) => {
+      const r = await this.call<Json>('POST', `/v1/groups/${encodeURIComponent(groupId)}/resume`, {});
+      return { settings: (isRecord(r.settings) ? r.settings : {}) as unknown as import('./types.ts').GroupRoomSettings };
+    },
+    toggleReaction: async (groupId: string, input: { message_id?: string; session_message_id?: string; emoji: string; actor_id?: string; actor_name?: string }) => {
+      const r = await this.call<Json>('POST', `/v1/groups/${encodeURIComponent(groupId)}/reactions`, input);
+      return { reactions: (Array.isArray(r.reactions) ? r.reactions : []) as unknown as import('./types.ts').MessageReactionEntry[] };
     },
   };
   readonly destinations: DestinationsAPI = {

@@ -184,7 +184,7 @@ def _run_probe_05_sync(scratch_dir: Path) -> dict[str, Any]:
     if any(v != 0 for v in second.imported_counts.values()):
         raise AssertionError(f"Hermes re-import was not idempotent: {second.imported_counts}")
 
-    with sqlite3.connect(str(dst / "gateway.sqlite3")) as conn:
+    with sqlite3.connect(str(dst / "modular_gateway.sqlite3")) as conn:
         conn.row_factory = sqlite3.Row
         job = conn.execute("SELECT status, metadata_json FROM scheduled_jobs").fetchone()
         if not job or job["status"] != "paused" or json.loads(job["metadata_json"])["enabled"] is not False:
@@ -210,7 +210,7 @@ def _run_probe_05_sync(scratch_dir: Path) -> dict[str, Any]:
         rolled_back = True
     if not rolled_back:
         raise AssertionError("Fault injector did not trigger rollback")
-    with sqlite3.connect(str(rb_dst / "gateway.sqlite3")) as conn:
+    with sqlite3.connect(str(rb_dst / "modular_gateway.sqlite3")) as conn:
         if conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0] != 0:
             raise AssertionError("Rollback left uncommitted sessions")
 

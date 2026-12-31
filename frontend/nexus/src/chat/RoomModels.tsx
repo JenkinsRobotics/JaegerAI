@@ -1,23 +1,31 @@
 import { useEffect, useState } from 'react';
 import type { ModelInfo } from '../gateway/types.ts';
+import { CONVERSATION_MODE_OPTIONS } from './GroupRoomControls.tsx';
 
 type Props = {
   agents: {id:string; name:string}[];
   load?: () => Promise<ModelInfo[]>;
   busy: boolean;
-  submit: (ids:string[], title:string, locks?:Record<string,string>) => Promise<void>;
+  submit: (ids:string[], title:string, locks?:Record<string,string>, mode?:string) => Promise<void>;
 };
 
 export function GroupCreator({agents, load, busy, submit}: Props) {
   const [selection, select] = useState<string[] | null>(null);
+  const [mode, setMode] = useState<string>('natural');
   const [round, setRound] = useState(false);
   const [models, setModels] = useState<ModelInfo[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
   const [choices, choose] = useState<Record<string,string>>({});
-  const members = agents.filter(a => selection === null ? agents.length === 2 : selection.includes(a.id));
+  // Preserve the user's exact selection order instead of forcing primary index 0!
+  const members = selection === null
+    ? (agents.length === 2 ? agents : [])
+    : selection
+        .map((id) => agents.find((a) => a.id === id))
+        .filter((a): a is {id: string; name: string} => Boolean(a));
   const ids = members.map(a => a.id);
   const fallback = members.length === 2 ? members.map(a => a.name).join(' & ') : 'Group chat';
+
   useEffect(() => {
     if (!round || !load) return;
     let live = true;
@@ -50,7 +58,7 @@ export function GroupCreator({agents, load, busy, submit}: Props) {
     e.preventDefault();
     if (busy || issue) return;
     const name = String(new FormData(e.currentTarget).get('name') || '').trim();
-    void submit(ids, name || fallback, round ? locks : undefined);
+    void submit(ids, name || fallback, round ? locks : undefined, mode);
   }}>
     <strong>New group chat</strong>
     <fieldset>
@@ -63,6 +71,15 @@ export function GroupCreator({agents, load, busy, submit}: Props) {
     <label className="nx-group-name">Group name (optional)
       <input name="name" placeholder={fallback} />
     </label>
+    {!round && (
+      <label className="nx-group-name">Conversation mode
+        <select value={mode} onChange={e => setMode(e.target.value)}>
+          {CONVERSATION_MODE_OPTIONS.map(opt => (
+            <option key={opt.id} value={opt.id}>{opt.label}</option>
+          ))}
+        </select>
+      </label>
+    )}
     {load && <label><input type="checkbox" checked={round} onChange={e => setRound(e.target.checked)} />Round Table</label>}
     {round && <small>Each agent replies independently. Both providers receive this chat.</small>}
     {round && !issue && <details>

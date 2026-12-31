@@ -44,7 +44,7 @@ def classify_command_kind(tool_name: str, args: Mapping[str, Any], workspace: Pa
         return "health"
     if _TYPECHECK_RE.search(cmd):
         return "typecheck"
-    if direct_test_command(tool_name, args, workspace) or re.search(r"\b(?:pytest|vitest|unittest|cargo\s+test|go\s+test)\b", cmd):
+    if direct_test_command(tool_name, args, workspace):
         return "test"
     return "other"
 
@@ -149,6 +149,7 @@ class TurnVerificationReceipt:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "edit_epoch": self._edit_epoch,
             "edited_files": list(self.edited_files),
             "commands_run": list(self.commands_run),
             "unit_tests_passed": self.unit_tests_passed,

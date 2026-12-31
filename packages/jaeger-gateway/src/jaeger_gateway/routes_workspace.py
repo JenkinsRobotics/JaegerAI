@@ -77,14 +77,15 @@ def _roots(
     home = Path.home().resolve()
     return tuple(
         dict.fromkeys(
-            root.resolve(strict=False)
+            root
             for root in roots
             if root.is_absolute()
-            and root.resolve(strict=False) != root.resolve(strict=False).parent
-            and root.resolve(strict=False) != home
+            and root.resolve(strict=False) == root
+            and root != root.parent
+            and root != home
             and ".." not in root.parts
             and ".git" not in (part.casefold() for part in root.parts)
-            and _visible(root.relative_to(home) if root.resolve(strict=False).is_relative_to(home) else Path(root.name))
+            and _visible(root.relative_to(home) if root.is_relative_to(home) else Path(root.name))
         )
     )
 
