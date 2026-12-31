@@ -300,7 +300,7 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
   const overlayRight=!simple&&!view?.wide&&!view?.sideOpen;
   const rightOpen=drawer==='files'||drawer==='agent'||!!view?.sideOpen||!!view?.overviewOpen;
   function toggleLeft(){
-    if(view?.wide){closeDrawer();view.toggleRail();}
+    if(view?.wide || view?.rail){closeDrawer();view.toggleRail();}
     else setDrawer(old=>old==='chats'?null:'chats');
   }
   function toggleRight(){
@@ -786,7 +786,11 @@ export function ChatModule({ gateway, initialSessionId, controller: provided, sh
                 aria-label={splitOpen ? 'Close split chat' : 'Split dual chat view'}
                 title={splitOpen ? 'Close Split View' : 'Split Dual-Agent View'}
                 aria-pressed={splitOpen}
-                onClick={() => setSplitOpen((v) => !v)}
+                onClick={() => {
+                  const next = !splitOpen;
+                  setSplitOpen(next);
+                  if (next && (leftOpen || view?.rail)) toggleLeft();
+                }}
               >
                 <Columns2 size={14} aria-hidden="true" />
                 <span>Split</span>
