@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, RefreshCw, Square, X } from 'lucide-react';
 import type { Gateway, GatewayRunRecord, SubagentRun } from '../gateway/index.ts';
 import type { ChatController } from './controller.ts';
 import type { ChatState } from './state.ts';
+import { useLiveWorkFeed } from '../work/useLiveWorkFeed.ts';
 import {
   buildTaskRoster,
   countTaskRoster,
@@ -40,6 +41,7 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
   const [inputOpen, setInputOpen] = useState<Record<string, 'message' | 'resume' | null>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [readIds, setReadIds] = useState<Set<string>>(() => readReadTaskIds());
+  const { snapshot: liveWork } = useLiveWorkFeed();
 
   const refresh = useCallback(async () => {
     if (offline) return;
@@ -59,12 +61,10 @@ export function TaskRoster({ state, controller, gateway, offline, onClose }: Tas
     }
   }, [gateway, offline]);
 
+  // One initial snapshot, then refresh driven by live work.* SSE cursor updates (zero polling).
   useEffect(() => {
     void refresh();
-    if (offline) return;
-    const timer = window.setInterval(() => { void refresh(); }, 4000);
-    return () => window.clearInterval(timer);
-  }, [refresh, offline]);
+  }, [refresh, offline, liveWork?.cursor]);
 
   const allCards = useMemo(() => buildTaskRoster({ state, subagents, runs, readIds }), [state, subagents, runs, readIds]);
   const counts = useMemo(() => countTaskRoster(allCards), [allCards]);
