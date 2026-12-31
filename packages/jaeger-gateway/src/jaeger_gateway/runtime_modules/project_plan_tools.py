@@ -139,7 +139,19 @@ def project_board_update(
     if move_norm not in _PROJECT_PLAN_MOVES:
         if not str(item_id or "").strip():
             return {"ok": False, "code": "board_bad_input", "error": f"item_id is required for board move {move_norm!r}."}
-        return rt._task_board_update(item_id=item_id, move=move, text=text, minutes=minutes)
+        from ..coordinator import ACTIVE_RUN_CONTEXT
+
+        active_ctx = ACTIVE_RUN_CONTEXT.get() or {}
+        active_agent = str(active_ctx.get("agent_id") or "").strip().lower()
+        is_lead = (not active_agent) or active_agent in ("jaeger", "ares", "default")
+        return rt._task_board_update(
+            item_id=item_id,
+            move=move,
+            text=text,
+            minutes=minutes,
+            actor_kind="owner" if is_lead else "bot",
+            actor_id="jaeger" if is_lead else active_agent,
+        )
     ctx = require_local_owner_dispatch_turn(rt, require_prompt=(move_norm in _WORK_STARTING_MOVES))
     pid = str(project_id or "").strip()
     if not pid:

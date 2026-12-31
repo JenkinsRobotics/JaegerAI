@@ -16,6 +16,7 @@ from aiohttp import web
 from .routes_helpers import (
     ApprovalAudience,
     external_session_guard,
+    is_authenticated_owner_session,
     is_owner_actor,
     optional_json_body,
     BOT_ROSTER_KEY,
@@ -156,7 +157,7 @@ def register_session_routes(
     async def dispatch_home(request: web.Request) -> web.Response:
         from .dispatch import promote
 
-        if not owner_local_only(request):
+        if not is_authenticated_owner_session(request):
             return web.json_response({"ok": False, "error": "Local owner required"}, status=403)
         if request.method == "POST":
             body = await strict_json_object(request)
@@ -177,7 +178,7 @@ def register_session_routes(
     async def archive_primary_home(request: web.Request) -> web.Response:
         from .dispatch import archive_home
 
-        if not owner_local_only(request):
+        if not is_authenticated_owner_session(request):
             return web.json_response({"ok": False, "error": "Local owner required"}, status=403)
         body = await strict_json_object(request)
         if isinstance(body, web.Response):
